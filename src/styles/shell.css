@@ -1,0 +1,53 @@
+/**
+ * 画布应用外壳样式 —— 逐字照抄应用自己的 `index.html` 内联 `<style>`。
+ *
+ * 出处：`data/developer-apps/.versions/canvas/1.0.351+10351-d32f7a1c/source/index.html`
+ *       （源文件 1,056 字符，其中内联样式 1,042 字符）
+ * 为什么单独放：这段不在 `DpuTZ_H6.css` 里，是 HTML 内联的，属于应用外壳的一部分。
+ * `.canvas-boot`（启动转圈）保留原文，虽然复刻里不会用到，但保持与标的同源。
+ */
+
+html,
+body,
+#app {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+}
+html {
+    background: #f5f5f7;
+    color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+    html {
+        background: #25262a;
+        color-scheme: dark;
+    }
+}
+.canvas-boot {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: inherit;
+    color: #7a7d84;
+    font: 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.canvas-boot span {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+.canvas-boot i {
+    width: 15px;
+    height: 15px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: canvas-boot-spin 0.7s linear infinite;
+}
+@keyframes canvas-boot-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}

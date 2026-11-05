@@ -1,0 +1,141 @@
+/**
+ * 交互意图层（命令）—— 接缝 C。
+ *
+ * 目的：把"用户做了什么"与"怎么改数据/要不要提交后端"分开：
+ *   视图/手势 → 产生 Intent（纯数据） → applyIntent 本地生效 → 可选 submit 给后端
+ * 现在只做本地生效；后端同步协议未定，故只留 submit 钩子（不猜协议）。
+ *
+ * 规则：
+ *   1. 所有写入仍走 NodeModel 纯变换（tableOps 等），本层不碰 DOM
+ *   2. 一个 Intent 只描述一件事，便于将来做 undo/同步/审计
+ */
+import type { NodeModel } from "../nodes/nodeModel";
+import {
+    addColumn,
+    addRow,
+    removeColumn,
+    removeRow,
+    setCell,
+    setColumnName,
+    setColumnWidth,
+    setRowHeight,
+    setRowHeightLimit,
+    resetSize,
+} from "../nodes/table/tableOps";
+
+/** 文档级：连线（源码 connections 数组，不属于单个节点数据） */
+export type ConnectionRecord = {
+    id: string;
+    from: string;
+    to: string;
+    fromPort?: string;
+    toPort?: string;
+    kind: "ref" | "flow";
+    hub?: unknown;
+};
+
+export type Intent =
+    | { type: "node.move"; id: string; x: number; y: number }
+    | { type: "node.resize"; id: string; w: number; h: number }
+    | { type: "table.setCell"; id: string; row: number; col: number; value: string }
+    | { type: "table.setColumnName"; id: string; col: number; name: string }
+    | { type: "table.addRow"; id: string }
+    | { type: "table.removeRow"; id: string; row: number }
+    | { type: "table.addColumn"; id: string }
+    | { type: "table.removeColumn"; id: string; col: number }
+    | { type: "table.setColumnWidth"; id: string; index: number; width: number; isInput?: boolean }
+    | { type: "table.setRowHeight"; id: string; index: number; height: number }
+    | { type: "table.resetSize"; id: string; kind: "column" | "row" | "input"; index: number }
+    | { type: "table.setRowHeightLimit"; id: string; which: "min" | "max"; value: number }
+    | { type: "connection.add"; connection: ConnectionRecord }
+    | { type: "connection.remove"; id: string }
+    | { type: "table.openFullscreen"; id: string }
+    | { type: "table.closeFullscreen"; id: string };
+
+/** 纯应用：不满足前置条件时返回 null（调用方据此判断是否真的改了） */
+export function applyIntent(node: NodeModel, intent: Intent): NodeModel | null {
+    switch (intent.type) {
+        case "node.move":
+            return { ...node, x: intent.x, y: intent.y };
+        case "node.resize":
+            return { ...node, w: intent.w, h: intent.h };
+        case "table.setCell":
+            return setCell(node, intent.row, intent.col, intent.value);
+        case "table.setColumnName":
+            return setColumnName(node, intent.col, intent.name);
+        case "table.addRow":
+            return addRow(node);
+        case "table.removeRow":
+            return removeRow(node, intent.row);
+        case "table.addColumn":
+            return addColumn(node);
+        case "table.removeColumn":
+            return removeColumn(node, intent.col);
+        case "table.setColumnWidth":
+            return setColumnWidth(node, intent.index, intent.width, intent.isInput);
+        case "table.setRowHeight":
+            return setRowHeight(node, intent.index, intent.height);
+        case "table.resetSize":
+            return resetSize(node, intent.kind, intent.index);
+        case "table.setRowHeightLimit":
+            return setRowHeightLimit(node, intent.which, intent.value);
+        // 连线是文档级数据，由 dispatchIntent 单独处理
+        case "connection.add":
+        case "connection.remove":
+        // 全屏开合属于视图态，不是节点数据；由视图层处理
+        case "table.openFullscreen":
+        case "table.closeFullscreen":
+            return null;
+        default:
+            return null;
+    }
+}
+
+export type IntentDeps = {
+    /** 读当前节点（调用方保证是最新数据） */
+    getNode(id: string): NodeModel | undefined;
+    /** 写回（现有单一写入口） */
+    updateNode(id: string, updater: (n: NodeModel) => NodeModel): void;
+    /** 文档级：读当前连线集合 */
+    getConnections?: () => ConnectionRecord[];
+    /** 文档级：写连线集合（唯一入口） */
+    updateConnections?: (updater: (list: ConnectionRecord[]) => ConnectionRecord[]) => void;
+    /** 可选：提交给后端（协议未定，先不实现；接后端时在此处接入） */
+    submit?: (intent: Intent) => Promise<void>;
+};
+
+/** 分发：本地生效 + 可选提交；返回是否真正改变了数据 */
+export async function dispatchIntent(deps: IntentDeps, intent: Intent): Promise<boolean> {
+    // 文档级：连线
+    if (intent.type === "connection.add" || intent.type === "connection.remove") {
+        if (!deps.getConnections || !deps.updateConnections) return false;
+        deps.updateConnections((list) => {
+            if (intent.type === "connection.remove") {
+                // 源码 Vb L61328：按 id 移除
+                return list.filter((c) => c.id !== intent.id);
+            }
+            const next = intent.connection;
+            // 源码 Xi L61039 第9步：from/to/fromPort/toPort 完全相同则不重复添加
+            const dup = list.some(
+                (c) => c.from === next.from && c.to === next.to && (c.fromPort || "") === (next.fromPort || "") && (c.toPort || "") === (next.toPort || ""),
+            );
+            return dup ? list : [...list, next];
+        });
+        if (deps.submit) await deps.submit(intent);
+        return true;
+    }
+    const node = deps.getNode(intent.id);
+    if (!node) return false;
+    const next = applyIntent(node, intent);
+    if (!next) return false;
+    deps.updateNode(intent.id, () => next);
+    if (deps.submit) {
+        try {
+            await deps.submit(intent);
+        } catch {
+            // 提交失败不吞错：由调用方决定重试/回滚（协议未定，暂不实现）
+            throw new Error("intent submit failed");
+        }
+    }
+    return true;
+}

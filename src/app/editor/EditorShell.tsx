@@ -1,0 +1,40 @@
+/**
+ * 编辑器外壳 —— `.canvas-app > .editor`（活体实测 1689.5×926 @0,0）。
+ *
+ * 【证据】
+ *   活体 DOM：`.editor` 只带 `data-v-11564ed9`，子节点顺序为
+ *     `div.topbar` → `div.top-actions` → `div.stage.tool-select`
+ *   反编译代码：`.topbar` L67496、`.top-actions` L67526、`.stage` L67832-67866
+ *   （三者是同一组件 render 返回数组里的兄弟节点）
+ *
+ * 【未定位】`.editor` 这个 class 字符串在应用 JS 里没搜到（`class: "editor"` 0 处），
+ *   推测它由某个「无自身 scoped 样式的子组件」根节点产生（因此只继承父 scope）。
+ *   结构以活体 DOM 为准，此项记录在案，不猜。
+ */
+import { V } from "@/shared/scopes";
+import { EditorTopBar } from "./EditorTopBar";
+import { EditorTopActions } from "./EditorTopActions";
+import { EditorStage } from "./EditorStage";
+import { registerAllKinds } from "./kinds";
+
+// 注册全部节点类型（执行一次；Map 赋值幂等）
+registerAllKinds();
+
+export type EditorShellProps = {
+    /** 画布标题（标的 `C.value?.title`；复刻演示用固定值） */
+    title: string;
+    /** 只读态（标的 `C.value?.access === "read"`） */
+    readOnly?: boolean;
+    agentOpen: boolean;
+    onAgentToggle: () => void;
+};
+
+export function EditorShell({ title, readOnly, agentOpen, onAgentToggle }: EditorShellProps) {
+    return (
+        <div className="editor" {...V}>
+            <EditorTopBar title={title} readOnly={readOnly} />
+            <EditorTopActions agentOpen={agentOpen} onAgentToggle={onAgentToggle} />
+            <EditorStage />
+        </div>
+    );
+}

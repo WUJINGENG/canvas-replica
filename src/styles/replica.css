@@ -1,0 +1,28 @@
+/**
+ * 复刻版自己需要的**最小**补齐样式 —— 只有这几条，不碰任何标的视觉。
+ *
+ * 为什么必须单独一个文件：canvas.css 是标的 scoped 样式，它假设自己被挂在
+ * 一个已经撑满窗口的容器里（`.canvas-app{display:flex;height:100%}`）。
+ * 网页里没有那个外壳，所以这里只补「让 100% 真的有高度」这一件事。
+ * 除此之外一律不改 —— 改了就没法和标的对比了。
+ */
+
+html,
+body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #f6f7f7; /* = 标的 --canvas-bg，避免首帧白闪 */
+}
+
+#root {
+    height: 100%;
+    min-height: 100%;
+}
+
+/* 卡片整体可拖动时不要选中文字（标的靠 .stage 的 user-select:none 已覆盖，这里兜底） */
+#root,
+#root * {
+    -webkit-tap-highlight-color: transparent;
+}

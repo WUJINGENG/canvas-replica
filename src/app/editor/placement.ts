@@ -1,0 +1,98 @@
+/**
+ * 放置（placement）—— 默认尺寸表与预览几何，逐行对应反编译源码。
+ *
+ * 【尺寸表】`r8`（L40940-40999）：
+ *   sticky 240×220 / prompt 300×180 / image-compare 520×340 / mosaic 380×300 /
+ *   group 560×380 / junction 68×42 / generator Zp×y2 = 300×380（L39582-39583）/
+ *   llm 360×310 / table 520×320 / 其余（含 image）300×220
+ *
+ * 【预览几何】`OP`（L41000-41014）：
+ *   const scale = viewport.scale;
+ *   const w = size.w * scale;
+ *   const h = size.h * scale;
+ *   return { left: pointer.x - w/2, top: pointer.y - h/2, width: w, height: h };
+ *   （pointer 是**舞台局部坐标**）
+ *
+ * 【DOM】实测：`<div class="placement-preview preview-<kind>" style="left/top/width/height">
+ *        <small>条目文案</small></div>`（文本节点：116.088×69.6525 @ scale 0.386958 = 300×180×scale）
+ */
+import type { ToolId } from "./CanvasTools";
+
+export type Size = { w: number; h: number };
+
+/** 工具 → 卡片种类（有的工具名与 kind 不同，比如 prompt 工具生成 prompt 卡） */
+const TOOL_KIND: Partial<Record<ToolId, string>> = {
+    prompt: "prompt",
+    image: "image",
+    "image-compare": "image-compare",
+    group: "group",
+    junction: "junction",
+    sticky: "sticky",
+    generator: "generator",
+    llm: "llm",
+    table: "table",
+};
+
+/** 默认尺寸表（源码 r8；generator 用 Zp/y2 常量） */
+const SIZES: Record<string, Size> = {
+    sticky: { w: 240, h: 220 },
+    prompt: { w: 300, h: 180 },
+    "image-compare": { w: 520, h: 340 },
+    mosaic: { w: 380, h: 300 },
+    group: { w: 560, h: 380 },
+    junction: { w: 68, h: 42 },
+    generator: { w: 300, h: 380 },
+    llm: { w: 360, h: 310 },
+    table: { w: 520, h: 320 },
+};
+/** 兜底尺寸（源码 r8 末尾 return { w: 300, h: 220 }） */
+const FALLBACK: Size = { w: 300, h: 220 };
+
+/** 该工具是否会进入放置模式（select / hand 不是） */
+export function isPlacementTool(tool: ToolId): boolean {
+    return typeof TOOL_KIND[tool] === "string";
+}
+
+/** 工具对应的卡片 kind */
+export function kindOfTool(tool: ToolId): string | null {
+    return TOOL_KIND[tool] ?? null;
+}
+
+/** 默认尺寸（源码 r8） */
+export function defaultSize(kind: string): Size {
+    return SIZES[kind] ?? FALLBACK;
+}
+
+/** 预览矩形（源码 OP）：pointer 为舞台局部坐标 */
+export function previewRect(point: { x: number; y: number }, size: Size, scale: number): { left: number; top: number; width: number; height: number } {
+    const w = size.w * scale;
+    const h = size.h * scale;
+    return { left: point.x - w / 2, top: point.y - h / 2, width: w, height: h };
+}
+
+/**
+ * 预览里的文案 —— 源码 L74277 的三元链（按 kind 固定，**不是**菜单条目文案）：
+ *   sticky→便签 / prompt→文本节点 / image→上传 / image-compare→图像对比 / mosaic→图片拼接
+ *   group→分组 / junction→转接点 / llm→LLM 节点 / table→多维表格 / 其它→生成卡片
+ */
+const PREVIEW_LABEL: Record<string, string> = {
+    sticky: "便签",
+    prompt: "文本节点",
+    image: "上传",
+    "image-compare": "图像对比",
+    mosaic: "图片拼接",
+    group: "分组",
+    junction: "转接点",
+    llm: "LLM 节点",
+    table: "多维表格",
+    generator: "生成卡片",
+};
+
+export function previewLabel(kind: string): string {
+    return PREVIEW_LABEL[kind] ?? "生成卡片";
+}
+
+/** 预览元素的 class（实测 `placement-preview preview-prompt`） */
+export function previewClassName(kind: string): string {
+    return `placement-preview preview-${kind}`;
+}

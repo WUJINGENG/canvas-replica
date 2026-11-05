@@ -1,0 +1,72 @@
+/**
+ * 连线几何的类型声明 —— 实现见 connectionGeometry.js（移植自源码，公式一字未改）。
+ * 来源行号：_w L66624 / r0 L66641 / u0 L66647 / TC L66701 / cx L61159 / ms L6766
+ *          谓词 Gi L52712 / Ss L54367 / Ii L58427 / To L56520 / II L57997 / Lp L58001 / Nt L56492 / zi L56486
+ */
+
+export type GeoCard = {
+    id: string;
+    kind?: string;
+    nodeType?: string;
+    appId?: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    inputs?: unknown[];
+    result?: unknown;
+    pluginDefinition?: { inputs?: { id: string }[]; outputs?: { id: string }[] } | null;
+};
+
+export type GeoCtx = {
+    /** 源码 rn(t) */
+    visualH: (card: GeoCard) => number;
+    /** 源码 Kn(t)：表格输入通道 */
+    channelsOf?: (card: GeoCard) => { id: string }[];
+    /** 源码 Nc 格口 DOM 实测；缺省 null 表示未命中（走 u0 后续分支） */
+    cellRectOf?: (
+        key: string,
+    ) => {
+        cellLeft: number;
+        cellTop: number;
+        cellWidth: number;
+        cellHeight: number;
+        cardLeft: number;
+        cardTop: number;
+        cardWidth: number;
+    } | null;
+};
+
+export function parseCellPort(portId?: string): { channelId: string; row: number } | null;
+export function isColorRestore(card: GeoCard): boolean;
+export function isMosaic(card: GeoCard): boolean;
+export function isImageCompare(card: GeoCard): boolean;
+export function pluginDefinition(card: GeoCard): { inputs?: { id: string }[]; outputs?: { id: string }[] } | null;
+export function isGenerator(card: GeoCard): boolean;
+export function zi(card: GeoCard): unknown;
+export function acceptsInput(card: GeoCard): boolean;
+export function producesOutput(card: GeoCard): boolean;
+export function portOffset(
+    card: GeoCard,
+    portId: string | undefined,
+    dir: "input" | "output",
+    visualH: (c: GeoCard) => number,
+): number;
+export function outputAnchor(card: GeoCard, portId: string | undefined, visualH: (c: GeoCard) => number): { x: number; y: number };
+export function inputAnchor(card: GeoCard, portId: string | undefined, ctx: GeoCtx): { x: number; y: number };
+export function connectionPath(
+    fromCard: GeoCard | null,
+    toCard: GeoCard | null,
+    toPort: string | undefined,
+    fromPort: string | undefined,
+    ctx: GeoCtx,
+): string;
+export function connectionMidpoint(
+    conn: { from: string; to: string; fromPort?: string; toPort?: string },
+    cardById: (id: string) => GeoCard | null,
+    ctx: GeoCtx,
+): { x: number; y: number };
+/** 正向 draft 路径（源码 d0 L66714） */
+export function draftForward(fromCard: GeoCard | null, fromPort: string | undefined, pointerX: number, pointerY: number, visualH: (c: GeoCard) => number): string;
+/** 反向 draft 路径（源码 eN） */
+export function draftReverse(toCard: GeoCard | null, toPort: string | undefined, pointerX: number, pointerY: number, ctx: GeoCtx): string;

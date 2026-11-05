@@ -1,0 +1,290 @@
+/**
+ * 连线拖拽 + 磁吸 —— 按源码整块实现（规格见 canvas-decompiled/62-连线创建删除完整链.md）。
+ *
+ * 【状态对应】
+ *   pi  ← 源码 pi.value：正向拖线 { fromId, fromPort?, x, y }（世界坐标）
+ *   tr  ← 源码 tr.value：反向（从输入口往外拉）{ toId, toPort?, x, y }
+ *   ka  ← 源码 ka.value：当前磁吸命中的目标卡 id（驱动 .link-target）
+ *   es  ← 源码 es.value：磁吸命中的目标端口 id
+ *   mu  ← 源码 mu：{ x, y, moved }（位移 > 4px 才算拖动，L61468）
+ *   ng  ← 源码 ng：端口扫描表（yx 结果）
+ *
+ * 【磁吸（bx L61605）】
+ *   候选 = yx 扫描表里的 .port-in（跳过 fromId 自己、跳过不可见）
+ *   命中半径 48（屏幕像素）；baseX = rect.left + rect.width/2 - magnetX * scale
+ *   取距离最小者
+ *
+ * 【松开三分支（vx L61481）】
+ *   1) 没移动（o=true）→ 源码 j7：进入"从输出口继续拉"态（依赖 as/gx，本版未实现，见下）
+ *   2) 命中目标 g      → 源码 A7 → Xi：建一条 { id, from, to, kind:"ref", fromPort, toPort }
+ *   3) 空白落点        → 源码 k4：打开 quick-create-panel（属面板层，未实现）
+ *
+ * 【未实现（未定位/依赖其它层，不假装）】
+ *   - j7 的"继续拉"态（as.value/gx/hx）
+ *   - k4 的快速创建面板
+ *   - 插件端口兼容校验 _7/z2、mosaic/color-restore 的媒体类型校验（Ir/kr/to）
+ *   - 批量多选拖线 batchFromIds
+ */
+import { useCallback, useRef, useState } from "react";
+import {
+    acceptsInput,
+    producesOutput,
+    parseCellPort,
+    type GeoCard,
+    type GeoCtx,
+} from "./connectionGeometry";
+import type { PaintConnection } from "./useConnectionPainter";
+
+/** 源码 yx 扫描到的端口项 */
+type ScannedPort = {
+    element: HTMLElement;
+    cardId: string;
+    portId?: string;
+    baseX: number;
+    baseY: number;
+};
+
+export type DragState = {
+    /** 正向拖线（源码 pi.value） */
+    fromId: string;
+    fromPort?: string;
+    /** 当前指针世界坐标（源码 la） */
+    x: number;
+    y: number;
+} | null;
+
+export type ReverseState = {
+    /** 反向拖线（源码 tr.value） */
+    toId: string;
+    toPort?: string;
+    x: number;
+    y: number;
+} | null;
+
+export function useConnectionDrag(args: {
+    stageEl: () => HTMLElement | null;
+    viewport: () => { x: number; y: number; scale: number };
+    cardById: (id: string) => GeoCard | null;
+    geoCtx: GeoCtx;
+    canEdit: () => boolean;
+    /** 建线唯一入口（源码 Xi 的 push） */
+    addConnection: (c: PaintConnection) => void;
+    /** 源码 Ve.value = [目标]：建线后选中目标卡 */
+    onSelectCard?: (id: string) => void;
+    /** 源码 cs(e.id)：按下端口先选中源卡 */
+    onSelectCardAtStart?: (id: string) => void;
+}) {
+    const { stageEl, viewport, cardById, geoCtx, canEdit, addConnection, onSelectCard, onSelectCardAtStart } = args;
+
+    const [drag, setDrag] = useState<DragState>(null);
+    const [reverse, setReverse] = useState<ReverseState>(null);
+    /** 磁吸命中（源码 ka/es） */
+    const [linkTarget, setLinkTarget] = useState<{ cardId: string | null; portId: string | null }>({ cardId: null, portId: null });
+
+    const ref = useRef({
+        drag,
+        reverse,
+        linkTarget,
+        ports: [] as ScannedPort[],
+        start: { x: 0, y: 0 },
+        moved: false,
+    });
+    ref.current.drag = drag;
+    ref.current.reverse = reverse;
+    ref.current.linkTarget = linkTarget;
+
+    /** 屏幕 → 世界（源码 ri()） */
+    const toWorld = useCallback(
+        (clientX: number, clientY: number) => {
+            const el = stageEl();
+            const vp = viewport();
+            const r = el?.getBoundingClientRect();
+            const x = clientX - (r?.left ?? 0);
+            const y = clientY - (r?.top ?? 0);
+            return { x: (x - vp.x) / vp.scale, y: (y - vp.y) / vp.scale };
+        },
+        [stageEl, viewport],
+    );
+
+    /** 源码 yx L61563：扫描端口表（只取可见的；表格格口做滚动裁剪） */
+    const scanPorts = useCallback((fromId: string): ScannedPort[] => {
+        // 源码 yx 收下 fromId 但不做过滤（跳过自身在 bx 里做）
+        void fromId;
+        const el = stageEl();
+        if (!el) return [];
+        const vp = viewport();
+        const e = Math.max(0.001, vp.scale * (el.getBoundingClientRect().width && el.offsetWidth ? el.getBoundingClientRect().width / el.offsetWidth : 1));
+        const ports: ScannedPort[] = [];
+        for (const c of el.querySelectorAll<HTMLElement>(".node-port, .table-cell-port")) {
+            const cardId = c.dataset.cardId || "";
+            if (!cardId || c.offsetParent === null) continue;
+            const mx = Number(c.dataset.magnetX || 0);
+            const my = Number(c.dataset.magnetY || 0);
+            const r = c.getBoundingClientRect();
+            if (c.classList.contains("table-cell-port")) {
+                const grid = c.closest(".table-node-grid")?.getBoundingClientRect();
+                if (grid && (r.top < grid.top || r.bottom > grid.bottom || r.left < grid.left || r.right > grid.right)) continue;
+            }
+            ports.push({
+                element: c,
+                cardId,
+                ...(c.dataset.inputPort ? { portId: c.dataset.inputPort } : {}),
+                baseX: r.left + r.width / 2 - mx * e,
+                baseY: r.top + r.height / 2 - my * e,
+            });
+        }
+        return ports;
+    }, [stageEl, viewport]);
+
+    /** 源码 bx L61605：48px 内取最近的 .port-in，跳过自己 */
+    const magnetHit = useCallback(
+        (clientX: number, clientY: number, fromId: string) => {
+            let best: { cardId: string; portId?: string; distance: number } | null = null;
+            for (const u of ref.current.ports) {
+                if (u.cardId === fromId) continue;
+                if (!u.element.classList.contains("port-in")) continue;
+                const d = Math.hypot(clientX - u.baseX, clientY - u.baseY);
+                if (d <= 48 && (!best || d < best.distance)) best = { cardId: u.cardId, ...(u.portId ? { portId: u.portId } : {}), distance: d };
+            }
+            return best;
+        },
+        [],
+    );
+
+    /** 源码 Bb：松开后磁吸复位 */
+    const resetMagnets = useCallback(() => {
+        const el = stageEl();
+        if (!el) return;
+        for (const p of el.querySelectorAll<HTMLElement>(".node-port")) {
+            p.dataset.magnetX = "0";
+            p.dataset.magnetY = "0";
+            p.style.setProperty("--port-magnet-x", "0px");
+            p.style.setProperty("--port-magnet-y", "0px");
+            p.classList.remove("magnet-active");
+        }
+    }, [stageEl]);
+
+    const cleanup = useCallback(() => {
+        window.removeEventListener("pointermove", onMoveRef.current);
+        window.removeEventListener("pointerup", onUpRef.current);
+        window.removeEventListener("pointercancel", onUpRef.current);
+    }, []);
+
+    const onMoveRef = useRef<(e: PointerEvent) => void>(() => {});
+    const onUpRef = useRef<(e: PointerEvent) => void>(() => {});
+
+    /** 源码 Ub L61468 + vx L61481 */
+    onMoveRef.current = (e: PointerEvent) => {
+        const st = ref.current;
+        if (!st.drag && !st.reverse) return;
+        if (Math.hypot(e.clientX - st.start.x, e.clientY - st.start.y) > 4) st.moved = true;
+        const w = toWorld(e.clientX, e.clientY);
+        const fromId = st.drag?.fromId ?? "";
+        const hit = magnetHit(e.clientX, e.clientY, fromId);
+        setLinkTarget({ cardId: hit?.cardId ?? null, portId: hit?.portId ?? null });
+        if (st.drag) setDrag({ ...st.drag, x: w.x, y: w.y });
+        if (st.reverse) setReverse({ ...st.reverse, x: w.x, y: w.y });
+    };
+
+    onUpRef.current = (e: PointerEvent) => {
+        const st = ref.current;
+        const wasDrag = st.drag;
+        const moved = st.moved;
+        // 源码 vx L61481：先取 ka_value，再用松开坐标做一次 bx（c），g = ka_value || c?.id
+        const kaValue = st.linkTarget;
+        const fromId = wasDrag?.fromId ?? "";
+        const c = wasDrag ? magnetHit(e.clientX, e.clientY, fromId) : null;
+        const target = kaValue.cardId ? kaValue : c ? { cardId: c.cardId, portId: c.portId ?? null } : { cardId: null, portId: null };
+        cleanup();
+        resetMagnets();
+        setDrag(null);
+        setReverse(null);
+        setLinkTarget({ cardId: null, portId: null });
+        if (!wasDrag) return;
+
+        // 源码 vx 三分支
+        if (!moved) {
+            // 1) 未移动 → j7（继续拉态，依赖 as/gx，未实现）：这里只清态，不建线
+            return;
+        }
+        const toId = target.cardId;
+        if (!toId) {
+            // 3) 空白落点 → k4（快速创建面板，属面板层，未实现）
+            return;
+        }
+        // 2) 命中目标 → A7 → Xi
+        const from = cardById(wasDrag.fromId);
+        const to = cardById(toId);
+        if (!from || !to) return;
+        if (!canEdit()) return;
+        // 源码 Xi 前置：t===e、Lp(源)、II(目标)
+        if (wasDrag.fromId === toId) return;
+        if (!producesOutput(from) || !acceptsInput(to)) return;
+
+        // 源码 Xi 第 8 步：目标是表格时，toPort 落到通道（非法/缺省 → 第一个通道）
+        let toPort = target.portId ?? undefined;
+        if (to.kind === "table" && toPort && !parseCellPort(toPort)) {
+            const channels = geoCtx.channelsOf?.(to) ?? [];
+            if (channels.length && !channels.some((c) => c.id === toPort)) toPort = channels[0].id;
+        } else if (to.kind === "table" && !toPort) {
+            const channels = geoCtx.channelsOf?.(to) ?? [];
+            toPort = channels[0]?.id;
+        }
+
+        const id = (globalThis.crypto?.randomUUID?.() as string) || `conn_${Date.now()}`;
+        addConnection({
+            id,
+            from: wasDrag.fromId,
+            to: toId,
+            kind: "ref",
+            ...(wasDrag.fromPort ? { fromPort: wasDrag.fromPort } : {}),
+            ...(toPort ? { toPort } : {}),
+        });
+        // 源码 Xi 第 11 步：Ve.value = [目标]
+        onSelectCard?.(toId);
+    };
+
+    /** 源码 mx L61372：按下输出口 */
+    const startFromOutput = useCallback(
+        (cardId: string, portId: string | undefined, e: React.PointerEvent | PointerEvent) => {
+            if (!canEdit()) return;
+            const card = cardById(cardId);
+            if (!card || !producesOutput(card)) return;
+            e.stopPropagation();
+            e.preventDefault();
+            onSelectCardAtStart?.(cardId);
+            const w = toWorld(e.clientX, e.clientY);
+            ref.current.ports = scanPorts(cardId);
+            ref.current.start = { x: e.clientX, y: e.clientY };
+            ref.current.moved = false;
+            setDrag({ fromId: cardId, ...(portId ? { fromPort: portId } : {}), x: w.x, y: w.y });
+            setLinkTarget({ cardId: null, portId: null });
+            cleanup();
+            window.addEventListener("pointermove", onMoveRef.current);
+            window.addEventListener("pointerup", onUpRef.current, { once: true });
+            window.addEventListener("pointercancel", onUpRef.current, { once: true });
+        },
+        [canEdit, cardById, onSelectCardAtStart, scanPorts, toWorld, cleanup],
+    );
+
+    /** 源码 Hf L61411：按下输入口（反向拉） */
+    const startFromInput = useCallback(
+        (cardId: string, portId: string | undefined, e: React.PointerEvent | PointerEvent) => {
+            if (!canEdit()) return;
+            e.stopPropagation();
+            onSelectCardAtStart?.(cardId);
+            const w = toWorld(e.clientX, e.clientY);
+            ref.current.ports = scanPorts(cardId);
+            ref.current.start = { x: e.clientX, y: e.clientY };
+            ref.current.moved = false;
+            setReverse({ toId: cardId, ...(portId ? { toPort: portId } : {}), x: w.x, y: w.y });
+            cleanup();
+            window.addEventListener("pointermove", onMoveRef.current);
+            window.addEventListener("pointerup", onUpRef.current, { once: true });
+            window.addEventListener("pointercancel", onUpRef.current, { once: true });
+        },
+        [canEdit, onSelectCardAtStart, scanPorts, toWorld, cleanup],
+    );
+
+    return { drag, reverse, linkTarget, startFromOutput, startFromInput };
+}

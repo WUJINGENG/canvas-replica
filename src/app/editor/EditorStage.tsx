@@ -1,0 +1,715 @@
+/**
+ * 画布舞台 —— `.editor > div.stage`。
+ *
+ * 【结构证据】
+ *   活体：`.stage.tool-select(1689.5×926)` 内依次为
+ *     `.camera-viewport > .camera-layer > (canvas.connection-canvas,
+ *                                          canvas.connection-canvas.connection-overlay-canvas,
+ *                                          .viewport-layer > .world > svg.conn-layer)`
+ *     `nav.canvas-tools` / `.minimap-cluster` / `.stage-hint`
+ *   反编译 L67832-67866：class 数组 = ["stage", [{drag-over, space-pan, card-dragging,
+ *     composer-expanded, agent-node-picking, canvas-far-overview}, `tool-${ss.value}`]]
+ *     style = Rt(g_)，g_ 在 L47062：`--canvas-grid-step: round(16*dpr)/dpr px`
+ *   反编译 L67873-67900：两块 canvas 与 conn-layer 的位置关系
+ *
+ * 【尺寸证据】canvas 的 CSS 尺寸 / 偏移 / 后备缓冲全部由 canvasSize.ts 的
+ *   `canvasBox()` 按标的公式算出（margin = V8()，见该文件头注释）。
+ *   实测：stage 1689.5×926 → canvas 2366×1602 @-338,-338，与公式一致。
+ *
+ * 【交互】滚轮缩放 + 中键/手型平移 + 框选已接入（useViewportInteraction，唯一入口）；
+ *   拖卡 / 连线拖动 / 磁吸仍待做。
+ */
+import { useRef, useState, useEffect } from "react";
+import { CanvasTools } from "./CanvasTools";
+import { useOverlayState } from "./state/useOverlayState";
+import { useCanvasToolState } from "./state/useCanvasToolState";
+import { useCanvasDoc } from "./state/useCanvasDoc";
+import { useStageEnvironment } from "./state/useStageEnvironment";
+import { isEditable } from "./state/editability";
+import { deriveMultiBounds, derivePositions, deriveSelectedItems } from "./state/derive";
+import { V, cssVars } from "@/shared/scopes";
+import { canvasBox, canvasMargin } from "./canvasSize";
+import { useConnectionPainter } from "./useConnectionPainter";
+import { useConnectionDrag } from "./useConnectionDrag";
+import type { GeoCard } from "./connectionGeometry";
+import { deriveTableInputs } from "./deriveTableInputs";
+import { tableConfigOf, inputChannelsOf } from "./nodes/table/tableModel";
+import { isImageCompare, isMosaic, isColorRestore, isGenerator } from "./connectionGeometry";
+import { worldUiVars } from "./fixedUi";
+import { NodeCard } from "./nodes/NodeCard";
+import { BodyDocProvider } from "./nodes/BodyContext";
+import { TableFullscreenPanel } from "./view/TableFullscreenPanel";
+import { Connections } from "./nodes/Connections";
+import { DEMO_CONNECTIONS, type ConnectionModel } from "./nodes/demoConnections";
+import { dispatchIntent } from "./interaction/intents";
+import { useViewportInteraction } from "./useViewportInteraction";
+import { AlignmentGuides } from "./view/AlignmentGuides";
+import type { MarqueeRect } from "./marquee";
+import { MENU_TOOL, QuickCreatePanel } from "./QuickCreatePanel";
+import { defaultSize, kindOfTool, previewClassName, previewLabel, previewRect } from "./placement";
+import { PREVIEW_ICONS } from "./previewIcons";
+import { createCardAt } from "./creation";
+import { showsResizeHandles } from "./resize";
+import { visualHeightOf } from "./nodes/visualHeight";
+import { constraintsOf, frameStyle, scaleSelection, type Bounds, type ResizeItem } from "./multiResize";
+import { RESIZE_CORNERS } from "./resize";
+import type { NodeModel } from "./nodes/nodeModel";
+import { DEMO_NODES } from "./nodes/demoNodes";
+import { StageMinimap } from "./StageMinimap";
+import { organizeCanvas } from "./organize";
+import { useCanvasPersistence } from "./state/useCanvasPersistence";
+import { Toast } from "./view/Toast";
+import { StageHint } from "./StageHint";
+
+export type Viewport = { x: number; y: number; scale: number };
+
+export type StageCard = {
+    id: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+};
+
+export function EditorStage() {
+    const stageRef = useRef<HTMLDivElement | null>(null);
+    /** 浮层状态（源码 Qn/wo/ji/Xc + 小地图折叠）：结构上独立的一层，不放在本组件里 */
+    const {
+        createOpen,
+        setCreateOpen,
+        menuPos,
+        setMenuPos,
+        menuArrange,
+        setMenuArrange,
+        settingsCardId,
+        setSettingsCardId,
+        tableFullscreenId,
+        openTableFullscreen,
+        closeTableFullscreen,
+        minimapCollapsed,
+        setMinimapCollapsed,
+        closeMenu,
+    } = useOverlayState();
+    /** 工具状态（源码 Oa/fd/bl/Ui/aa）：工具/空格/放置点 + changeTool 唯一入口 */
+    const {
+        tool,
+        changeTool,
+        lastNavToolRef,
+        spaceHeld,
+        setSpaceHeld,
+        placementPoint,
+        setPlacementPoint,
+    } = useCanvasToolState();
+    /** 画布文档（源码 C.value / Ve / Ro）：卡片、选中、llm 实测高，纯数据层 */
+    const { nodes, setNodes, selection, setSelection, measured, setMeasured, removeCards } = useCanvasDoc();
+    /** 环境层：stage 尺寸 + 视口（唯一真相） */
+    const { size, viewport, setViewport } = useStageEnvironment(stageRef);
+    /** 拖动中的吸附参考线（世界坐标；null=不显示）。源码 xs（L74252） */
+    const [guide, setGuide] = useState<{ x: number | null; y: number | null } | null>(null);
+    /** 连线集合（源码 C.value.connections）：文档级数据，唯一写入走 dispatchIntent */
+    const [connections, setConnections] = useState<ConnectionModel[]>(DEMO_CONNECTIONS);
+    /** 选中的连线（源码 na.value） */
+    const [selectedConnection, setSelectedConnection] = useState<string | null>(null);
+
+    /** 持久化接缝：权限（源码 je）+ 600ms 防抖存档（源码 ke）*/
+    const persistence = useCanvasPersistence("p1", null);
+    /** 轻提示（替代宿主 h.notify） */
+    const [toast, setToast] = useState<string | null>(null);
+    useEffect(() => {
+        if (!toast) return;
+        const t = window.setTimeout(() => setToast(null), 2600);
+        return () => window.clearTimeout(t);
+    }, [toast]);
+    /** 框选结果（卡片 id 集合） */
+    /** 生效工具：按住空格时等于 hand（不是另开一套逻辑） */
+    const effectiveTool = spaceHeld ? ("hand" as const) : tool;
+    /** 放置模式：指针在舞台内的局部坐标（null = 还没移动过） */
+    /** 创建菜单是否展开（活体实测：点「创建卡片」按钮的开合状态） */
+    /** 正在拖拽的框选矩形（舞台局部屏幕坐标；null = 没在框选） */
+    const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
+    /** 卡片集合：拖卡改 x/y（两阶段），落卡时追加（数据层单一持有） */
+    /** llm 卡的实测高度（源码 Ro）：由卡片测量后上报，这里统一持有 */
+    /** 按 id 取当前坐标（拖卡基准用） */
+    const positions = derivePositions(nodes);
+    /** 拖卡起点快照（**多张卡**的起点表；源码 L64773-64786 origin 就是选中集合的起点表） */
+    const dragBase = useRef<Record<string, { x: number; y: number }> | null>(null);
+    /** 9 张卡的真实几何（见 nodes/demoNodes.ts） */
+    const [cards] = useState<StageCard[]>(DEMO_NODES);
+
+    const box = canvasBox(size.w, size.h, window.devicePixelRatio || 1);
+    /** 标的 .camera-layer 里两个 canvas 的引用（源码 ref u8 / d8，L67876/L67882） */
+    const connCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const connOverlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const canvasStyle = {
+        left: `${box.left}px`,
+        top: `${box.top}px`,
+        width: `${box.cssW}px`,
+        height: `${box.cssH}px`,
+    };
+
+        /**
+     * 连线绘制：标的可见的线画在 canvas 上（CSS 把 SVG 的 .conn 设成 transparent!important），
+     * SVG 只负责 14px 命中区。此前只做了 SVG → 线看不见。
+     */
+    useConnectionPainter({
+        baseCanvas: connCanvasRef,
+        overlayCanvas: connOverlayCanvasRef,
+        box,
+        margin: canvasMargin(size.w, size.h),
+        viewport,
+        connections,
+        cardById: (cid) => {
+            const n = nodes.find((x) => x.id === cid);
+            return n ? { id: n.id, kind: n.kind, nodeType: n.nodeType, appId: n.appId, x: n.x, y: n.y, w: n.w, h: n.h, inputs: n.inputs, result: n.result } : null;
+        },
+        geoCtx: {
+            visualH: (gc) => {
+                const n = nodes.find((x) => x.id === gc.id);
+                return n ? visualHeightOf(n, measured[n.id] ?? null) : gc.h;
+            },
+            channelsOf: (gc) => {
+                const n = nodes.find((x) => x.id === gc.id);
+                if (!n) return [];
+                const pp = (n.params as { protocolParams?: Record<string, unknown> } | undefined)?.protocolParams;
+                const chs = pp?.tableInputChannels;
+                return Array.isArray(chs) ? (chs as { id: string }[]) : [{ id: "input-1" }];
+            },
+            cellRectOf: () => null,
+        },
+        dark: document.documentElement.dataset.theme === "dark",
+        selectedId: selectedConnection,
+    });
+
+    /**
+     * 拖线 + 磁吸（源码 mx/Hf/Ub/vx + yx/bx/Bb，规格见 62 文档）。
+     * 建线唯一入口仍是 dispatchIntent（后端提交钩子在那一层）。
+     */
+    const geoCtxForDrag = {
+        visualH: (gc: GeoCard) => {
+            const n = nodes.find((x) => x.id === gc.id);
+            return n ? visualHeightOf(n, measured[n.id] ?? null) : gc.h;
+        },
+        channelsOf: (gc: GeoCard) => {
+            const n = nodes.find((x) => x.id === gc.id);
+            if (!n) return [];
+            const pp = (n.params as { protocolParams?: Record<string, unknown> } | undefined)?.protocolParams;
+            const chs = pp?.tableInputChannels;
+            return Array.isArray(chs) ? (chs as { id: string }[]) : [{ id: "input-1" }];
+        },
+        cellRectOf: () => null,
+    };
+    /**
+     * 连线变化 → 表格 inputs 派生（源码：Xi 建线成功后调 Op(u,c)，c 为 table 时走 Tf L59741）。
+     * 单一 owner：只在连线集合变化时派生，渲染期不再重复计算。
+     */
+    useEffect(() => {
+        setNodes((prev) => {
+            const ctx = { cards: prev, connections };
+            // 表格配置/通道读取口径由 tableModel 单点提供（避免第二个 owner 把表格读空）
+            const helpers = {
+                configOf: tableConfigOf,
+                channelsOf: inputChannelsOf,
+                isImageCompare,
+                isMosaic,
+                isColorRestore,
+                isGenerator,
+            };
+            let touched = false;
+            const next = prev.map((n) => {
+                if (n.kind !== "table") return n;
+                const r = deriveTableInputs(n as never, ctx as never, helpers as never);
+                if (!r.changed) return n;
+                touched = true;
+                return { ...n, inputs: r.node.inputs, params: r.node.params } as typeof n;
+            });
+            return touched ? next : prev;
+        });
+    }, [connections]);
+
+    const connDrag = useConnectionDrag({
+        stageEl: () => stageRef.current,
+        viewport: () => viewport,
+        cardById: (cid) => {
+            const n = nodes.find((x) => x.id === cid);
+            return n ? { id: n.id, kind: n.kind, nodeType: n.nodeType, appId: n.appId, x: n.x, y: n.y, w: n.w, h: n.h, inputs: n.inputs, result: n.result } : null;
+        },
+        geoCtx: geoCtxForDrag,
+        canEdit: () => persistence.canEdit,
+        addConnection: (c) => {
+            void dispatchIntent(
+                {
+                    getNode: () => undefined,
+                    updateNode: () => {},
+                    getConnections: () => connections,
+                    updateConnections: (updater) => setConnections((prev) => updater(prev) as ConnectionModel[]),
+                },
+                { type: "connection.add", connection: c },
+            );
+        },
+        onSelectCard: (cid) => setSelection([cid]),
+        onSelectCardAtStart: (cid) => { if (!selection.includes(cid)) setSelection([cid]); },
+    });
+
+    /** 选中卡的几何（含视觉高），用于多选包围盒 */
+    const selectedItems: ResizeItem[] = deriveSelectedItems(nodes, selection, measured);
+    /** 多选包围盒（>=2 张才有） */
+    const multiBounds: Bounds | null = deriveMultiBounds(selectedItems);
+    /** 源码 a6：按 kind 置手动尺寸标志（单卡缩放与多选整体缩放共用） */
+    const applyManual = (n: NodeModel): NodeModel => {
+        const manual = { ...(n.manual ?? {}) };
+        if (n.kind === "llm") manual.llm = true;
+        else if (n.kind === "table") manual.table = true;
+        else if (n.kind === "generator") manual.generation = true;
+        else if (n.mediaSize) manual.media = true;
+        return { ...n, manual };
+    };
+
+    /**
+     * 删除卡片 —— 源码 `K9(id)`（L56347，76 行）里与我们模型相关的部分：
+     *   · 从 cards 移除；若删的是分组，源码会把子卡的 groupId 摘掉（我们无 groupId，等价于子卡保留）
+     *   · 源码还会清连线、取消生成任务、转接点重排（rI）—— 我们没有连线/生成任务，不涉及
+     *   · 同步清选中与图片设置面板
+     * 唯一入口：快捷菜单「删除」与键盘 Delete 都走这里，不再各写一份
+     */
+    const deleteCards = (ids: string[]) => {
+        removeCards(ids); // 数据层删除（useCanvasDoc）
+        // UI 收尾：如果删的正是"图片设置"展开的卡，面板一起关（源码 K9 里同类收尾）
+        const idSet = new Set(ids);
+        setSettingsCardId((prev) => (prev && idSet.has(prev) ? null : prev));
+    };
+    /** 多选缩放起点快照 */
+    const multiBase = useRef<{ corner: string; items: ResizeItem[]; bounds: Bounds } | null>(null);
+
+    /** 渲染与交互共用同一份节点表 */
+    const positionedNodes = nodes;
+
+    /* 滚轮缩放 / 中键或手型工具平移：**唯一入口**，组件内不再有第二处处理视口 */
+    useViewportInteraction(stageRef, viewport, setViewport, tool, {
+        // 吸附必须用**实时**节点坐标（原来用静态 DEMO_NODES，拖过之后吸附基准就错了）
+        cards: () => nodes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h })),
+        selection: () => selection,
+        onMarquee: setMarquee,
+        onSelection: setSelection,
+        onSelect: setSelection,
+        onDragStart: (ids) => {
+            dragBase.current = Object.fromEntries(
+                ids.map((id) => [id, positions[id] ?? { x: 0, y: 0 }]),
+            );
+        },
+        onDragMove: (ids, dx, dy) => {
+            const baseMap = dragBase.current;
+            if (!baseMap) return;
+            setNodes((prev) =>
+                prev.map((n) => {
+                    if (!ids.includes(n.id)) return n;
+                    const base = baseMap[n.id];
+                    return base ? { ...n, x: base.x + dx, y: base.y + dy } : n;
+                }),
+            );
+        },
+        onGuides: setGuide,
+        // 源码 Ai: `if (!je.value) return`，而 je = (access !== "read") —— 是**权限**不是缩放门槛。
+        // 复刻暂无只读态，故恒可拖；将来接权限时改这一处。
+        canDragCard: () => true,
+        onPlacementMove: (p) => setPlacementPoint(p),
+        onPlacementLeave: () => setPlacementPoint(null),
+        onSpaceHeld: setSpaceHeld,
+        onEscape: () => {
+            // 源码 fC Esc 分支：有放置态 → xi()（把工具恢复成上次导航工具 fd）+ 清 Ui/aa
+            // 有创建菜单 → vr()（关闭面板）
+            changeTool(lastNavToolRef.current);
+            setPlacementPoint(null);
+            closeMenu();
+        },
+        onDeleteSelection: () => {
+            // 源码 L65635：Delete/Backspace 且有选中 → onDelete（走同一个 deleteCards）
+            deleteCards(selection);
+        },
+        getNode: (id, manual) => {
+            const n = nodes.find((x) => x.id === id);
+            return n
+                ? {
+                      kind: n.kind,
+                      nodeType: n.nodeType,
+                      mediaSize: n.mediaSize,
+                      x: n.x,
+                      y: n.y,
+                      w: n.w,
+                      h: n.h,
+                      // 缩放起点用**视觉高度**（源码 h: rn(e)）
+                      visualH: manual ? n.h : visualHeightOf(n, measured[n.id] ?? null),
+                  }
+                : null;
+        },
+        onMultiResizeStart: (corner) => {
+            if (!multiBounds) return;
+            // 源码 p_：先对每张选中卡 a6()（切成手动尺寸），再记起点
+            setNodes((prev) => prev.map((n) => (selection.includes(n.id) ? applyManual(n) : n)));
+            multiBase.current = { corner, items: selectedItems, bounds: multiBounds };
+        },
+        onMultiResize: (corner, dx, dy) => {
+            const base = multiBase.current;
+            if (!base) return;
+            const next = scaleSelection(base.items, base.bounds, corner, dx, dy, (id) => {
+                const n = nodes.find((x) => x.id === id);
+                return constraintsOf(n ?? { kind: "asset" });
+            });
+            setNodes((prev) =>
+                prev.map((n) => {
+                    const found = next.find((v) => v.id === n.id);
+                    return found ? { ...n, x: found.x, y: found.y, w: found.w, h: found.h, visualH: found.h } : n;
+                }),
+            );
+        },
+        onMultiResizeEnd: () => {
+            multiBase.current = null;
+        },
+        onResizeBegin: (id) => {
+            // 源码 a6：按 kind 置手动尺寸标志（与多选缩放同一函数）
+            setNodes((prev) => prev.map((n) => (n.id === id ? applyManual(n) : n)));
+        },
+        onResize: (id, patch) => {
+            setNodes((prev) => prev.map((n) => (n.id === id ? { ...n, ...patch, visualH: patch.h } : n)));
+        },
+        onResizeEnd: () => {
+            // 第二阶段：提交（撤销栈待做）
+        },
+        onPlacementClick: (p) => {
+            // 舞台局部屏幕坐标 → 世界坐标（源码 ri()：先减平移再除缩放）
+            const worldX = (p.x - viewport.x) / viewport.scale;
+            const worldY = (p.y - viewport.y) / viewport.scale;
+            const created = createCardAt(tool, worldX, worldY);
+            if (!created) return;
+            setNodes((prev) => [...prev, created]);
+            // 源码各创建函数末尾调用 `xi()`（canvas 组件内定义：`Oa.value = fd.value`）
+            //   → 落卡后**工具恢复成上次导航工具**（select/hand），所以预览不会粘在鼠标上；
+            //   之前只清了预览点、没恢复工具，鼠标一动就又贴回来。
+            changeTool(lastNavToolRef.current);
+            // 同时清 Ui/aa（源码各创建函数：`Ui.value = null; aa.value = null`）
+            setPlacementPoint(null);
+            // 源码创建后 `Ve.value = [card.id]`：新卡自动选中
+            setSelection([created.id]);
+        },
+        onDragEnd: () => {
+            // 第二阶段：提交。位置已在 state 里，这里只清掉拖拽基准
+            dragBase.current = null;
+        },
+    });
+
+    /* 网格步长：--canvas-grid-step = round(16*dpr)/dpr（L47062-47065） */
+    const dpr = Math.max(0.75, Math.min(4, window.devicePixelRatio || 1));
+    const gridVars = { "--canvas-grid-step": `${Math.round(16 * dpr) / dpr}px` };
+
+    return (
+        <div
+            ref={stageRef}
+            className={["stage", `tool-${effectiveTool}`, spaceHeld ? "space-pan" : ""].join(" ")}
+            style={cssVars(gridVars)}
+            {...V}
+        >
+            <div className="camera-viewport" {...V}>
+                {/* 吸附参考线：世界坐标 → 屏幕坐标（源码 L74252） */}
+                <AlignmentGuides guide={guide} scale={viewport.scale} viewportX={viewport.x} viewportY={viewport.y} />
+                <div className="camera-layer" {...V}>
+                    {/* 第一块：静态连线；第二块：移动/高亮叠层（活体两块同尺寸同偏移） */}
+                    <canvas
+                        ref={connCanvasRef}
+                        className="connection-canvas"
+                        aria-hidden="true"
+                        style={canvasStyle}
+                        width={box.bufW}
+                        height={box.bufH}
+                        {...V}
+                    />
+                    <canvas
+                        ref={connOverlayCanvasRef}
+                        className="connection-canvas connection-overlay-canvas"
+                        aria-hidden="true"
+                        style={canvasStyle}
+                        width={box.bufW}
+                        height={box.bufH}
+                        {...V}
+                    />
+                    {/* 平移只作用在 .viewport-layer（实测 transform: translate(x,y)） */}
+                    <div
+                        className="viewport-layer"
+                        style={{ transform: `translate(${viewport.x}px, ${viewport.y}px)` }}
+                        {...V}
+                    >
+                        {/* 缩放与 fixed-UI 补偿变量挂在 .world 上（实测 + L46015 公式） */}
+                        <div
+                            className="world"
+                            style={{
+                                transform: `scale(${viewport.scale})`,
+                                ...cssVars(worldUiVars(viewport.scale) as unknown as Record<string, string>),
+                            }}
+                            {...V}
+                        >
+                            {/* 连线命中层：真实连线画在 canvas 上，这一层只放透明命中路径 */}
+                                        <Connections
+                    cards={nodes.map((n) => ({
+                        id: n.id,
+                        kind: n.kind,
+                        nodeType: n.nodeType,
+                        appId: n.appId,
+                        x: n.x,
+                        y: n.y,
+                        w: n.w,
+                        h: n.h,
+                        inputs: n.inputs,
+                        result: n.result,
+                    }))}
+                    visualH={(c) => {
+                        const n = nodes.find((x) => x.id === c.id);
+                        return n ? visualHeightOf(n, measured[n.id] ?? null) : c.h;
+                    }}
+                    editable={persistence.canEdit}
+                    items={connections}
+                    selectedId={selectedConnection}
+                    draft={connDrag.drag ? { from: connDrag.drag.fromId, fromPort: connDrag.drag.fromPort, x: connDrag.drag.x, y: connDrag.drag.y } : null}
+                    reverseDraft={connDrag.reverse ? { to: connDrag.reverse.toId, toPort: connDrag.reverse.toPort, x: connDrag.reverse.x, y: connDrag.reverse.y } : null}
+                    onSelect={(id) => setSelectedConnection(id)}
+                    onDelete={(id) => {
+                        // 源码 Vb(id)：按 id 移除；写入统一走意图层（后端提交钩子在此）
+                        void dispatchIntent(
+                            {
+                                getNode: () => undefined,
+                                updateNode: () => {},
+                                getConnections: () => connections,
+                                updateConnections: (updater) => setConnections((prev) => updater(prev) as ConnectionModel[]),
+                            },
+                            { type: "connection.remove", id },
+                        );
+                        setSelectedConnection((cur) => (cur === id ? null : cur));
+                    }}
+                />
+                            <BodyDocProvider
+                nodes={nodes}
+                scale={viewport.scale}
+                editable={(id) => isEditable({ scale: viewport.scale, editingCardId: tableFullscreenId, passive: true }) && Boolean(id)}
+                openTableFullscreen={openTableFullscreen}
+                onUpdateNode={(id, updater) => setNodes((prev) => prev.map((n) => (n.id === id ? updater(n) : n)))}
+            >
+            {positionedNodes.map((n) => (
+                                <NodeCard
+                                    key={n.id}
+                                    node={n}
+                                    selected={selection.includes(n.id)}
+                                    showResize={showsResizeHandles(selection.length, n.kind)}
+                                    measuredH={measured[n.id] ?? null}
+                                    selectionCount={selection.length}
+                                    settingsOpen={settingsCardId === n.id}
+                                    onToggleSettings={() =>
+                                        setSettingsCardId((prev) => (prev === n.id ? null : n.id))
+                                    }
+                                    onDelete={() => deleteCards([n.id])}
+                                    onPortPointerDown={(info, e) => {
+                                        if (info.dir === "out") connDrag.startFromOutput(info.cardId, info.portId, e);
+                                        else connDrag.startFromInput(info.cardId, info.portId, e);
+                                    }}
+                                    linkTargetCard={connDrag.linkTarget.cardId === n.id}
+                                    linkTargetPort={connDrag.linkTarget.cardId === n.id ? connDrag.linkTarget.portId : null}
+                                    onExpand={n.kind === "table" ? () => openTableFullscreen(n.id) : undefined}
+                                    onOpenCard={n.kind === "table" ? () => { if (tableFullscreenId !== n.id) openTableFullscreen(n.id); } : undefined}
+                                    onCardContextMenu={(e) => {
+                                        // 源码 _T（L53249）：未选中则先选中该卡；关其它面板；
+                                        // 以鼠标位置（舞台局部 +8）打开同一个创建面板
+                                        if (!selection.includes(n.id)) setSelection([n.id]);
+                                        setSettingsCardId(null);
+                                        const rect = stageRef.current?.getBoundingClientRect();
+                                        if (!rect) return;
+                                        setMenuPos({ x: e.clientX - rect.left + 8, y: e.clientY - rect.top + 8 });
+                                        setMenuArrange(true);
+                                        setCreateOpen(true);
+                                    }}
+                                    onMeasured={(id, h) =>
+                                        setMeasured((prev) => (prev[id] === h ? prev : { ...prev, [id]: h }))
+                                    }
+                                />
+                            ))}
+            </BodyDocProvider>
+                {/* 多选整体缩放外框（源码 L67989-68039）：>=2 张被选中且不在编辑态 */}
+                {multiBounds && !createOpen ? (
+                    <div className="multi-selection-frame" style={frameStyle(multiBounds)} {...V}>
+                        {RESIZE_CORNERS.map((corner) => (
+                            <button
+                                key={corner}
+                                type="button"
+                                className={`multi-selection-resize resize-${corner}`}
+                                title="拖动整体缩放所选节点"
+                                aria-label={`从 ${corner} 方向整体缩放所选节点`}
+                                {...V}
+                            />
+                        ))}
+                    </div>
+                ) : null}
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* 框选矩形：与活体同结构（L74266 `<div class="selection-box" style="left/top/width/height">`） */}
+            {marquee ? (
+                <div
+                    className="selection-box"
+                    style={{
+                        left: `${marquee.x}px`,
+                        top: `${marquee.y}px`,
+                        width: `${marquee.w}px`,
+                        height: `${marquee.h}px`,
+                    }}
+                    {...V}
+                />
+            ) : null}
+
+            <CanvasTools
+                tool={effectiveTool}
+                onToolChange={(t: Parameters<typeof changeTool>[0]) => {
+                    changeTool(t);
+                    // 源码 L53115：切工具时清 Ui/aa（预览消失）
+                    setPlacementPoint(null);
+                }}
+                createOpen={createOpen}
+                onCreate={() => (createOpen ? closeMenu() : setCreateOpen(true))}
+                onHistory={() => {}}
+                onAssetLibrary={() => {}}
+            />
+
+            {/* 放置预览：结构与几何均照抄活体（控件类名实测 + 源码 OP 公式） */}
+            {(() => {
+                const kind = kindOfTool(tool);
+                if (!kind || !placementPoint || spaceHeld) return null;
+                const rect = previewRect(placementPoint, defaultSize(kind), viewport.scale);
+                const label = previewLabel(kind);
+                return (
+                    <div
+                        className={previewClassName(kind)}
+                        style={{
+                            left: `${rect.left}px`,
+                            top: `${rect.top}px`,
+                            width: `${rect.width}px`,
+                            height: `${rect.height}px`,
+                        }}
+                        {...V}
+                    >
+                        {PREVIEW_ICONS[kind as keyof typeof PREVIEW_ICONS] ? (
+                            <span
+                                dangerouslySetInnerHTML={{ __html: PREVIEW_ICONS[kind as keyof typeof PREVIEW_ICONS] }}
+                                {...V}
+                            />
+                        ) : null}
+                        <small {...V}>{label}</small>
+                    </div>
+                );
+            })()}
+
+            {/* 遮罩：源码 L74319 —— `Qn||Vi||jn||Xo` 时渲染 `.canvas-panel-backdrop`，
+                pointerdown → vr()（关闭所有面板，含创建菜单）；不在遮罩上做框选/放置 */}
+            {createOpen ? (
+                <div
+                    className="canvas-panel-backdrop"
+                    onPointerDown={(e) => {
+                        e.stopPropagation();
+                        closeMenu();
+                    }}
+                    {...V}
+                />
+            ) : null}
+
+            {/* 创建菜单：结构/文案/图标均照抄活体（35-创建菜单.html） */}
+            {createOpen ? (
+                <QuickCreatePanel
+                    contextual={!!menuPos}
+                    arrange={menuArrange}
+                    resourceContext={menuArrange && selection.length > 0}
+                    pos={menuPos}
+                    panelRef={(el) => {
+                        // 源码 _T 里的 Qt 回调：把面板夹进舞台，保留 10px 边距
+                        if (!el || !menuPos) return;
+                        const maxX = Math.max(10, size.w - el.offsetWidth - 10);
+                        const maxY = Math.max(10, size.h - el.offsetHeight - 10);
+                        const nx = Math.max(10, Math.min(menuPos.x, maxX));
+                        const ny = Math.max(10, Math.min(menuPos.y, maxY));
+                        if (nx !== menuPos.x || ny !== menuPos.y) setMenuPos({ x: nx, y: ny });
+                    }}
+                    onPick={(label) => {
+                        const next = MENU_TOOL[label];
+                        if (next) changeTool(next as typeof tool);
+                        closeMenu();
+                    }}
+                />
+            ) : null}
+
+            <Toast message={toast} />
+
+            <StageMinimap
+                collapsed={minimapCollapsed}
+                onToggle={() => setMinimapCollapsed((v) => !v)}
+                onOrganize={() => {
+                    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+                    const result = organizeCanvas(selection.length ? selection : undefined, {
+                        cards: nodes.map((n) => ({
+                            id: n.id,
+                            x: n.x,
+                            y: n.y,
+                            w: n.w,
+                            h: n.h,
+                            kind: n.kind,
+                            groupId: null,
+                            // 归一化：源码算法假定 params 一定存在（be.params.protocolParams?.generatedFrom）
+                            params: (n.params ?? {}) as { protocolParams?: Record<string, unknown> },
+                        })),
+                        // 连线模型尚未接入（C7），当前画布无连接数据；算法内部对空连接会走网格/分层回退
+                        connections: [],
+                        canEdit: true,
+                        visualH: (c) => {
+                            const n = nodeById.get(c.id);
+                            return n ? visualHeightOf(n, measured[n.id] ?? null) : c.h;
+                        },
+                    });
+                    if (result.ok && result.updates?.length) {
+                        const byId = new Map(result.updates.map((u) => [u.id, u]));
+                        setNodes((prev) =>
+                            prev.map((n) => {
+                                const u = byId.get(n.id);
+                                return u ? { ...n, x: u.x, y: u.y } : n;
+                            }),
+                        );
+                    }
+                    // 源码 h.notify(message)：宿主能力不可复制，走本地位移提示（同一文案）
+                    setToast(result.message);
+                    // 源码 ke()：整理后存档（本层只管排队，后端实现由 platform/backend 决定）
+                    persistence.requestSave();
+                }}
+                stageW={size.w}
+                stageH={size.h}
+                viewport={viewport}
+                nodes={positionedNodes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h }))}
+                selectedIds={selection}
+                // 源码：整理按钮 disabled = !je（权限）；.on 与文案看 Ve.length（选中数）
+                canEdit={persistence.canEdit}
+                selectionCount={selection.length}
+                onPanTo={(worldX, worldY) => {
+                    // 源码 d6：viewport.x = stageW/2 - worldX*scale
+                    setViewport((v) => ({ ...v, x: size.w / 2 - worldX * v.scale, y: size.h / 2 - worldY * v.scale }));
+                }}
+            />
+
+            {cards.length === 0 ? <StageHint /> : null}
+            {tableFullscreenId ? (
+                <BodyDocProvider
+                    nodes={nodes}
+                    scale={viewport.scale}
+                    editable={() => true}
+                    openTableFullscreen={openTableFullscreen}
+                    onUpdateNode={(id, updater) => setNodes((prev) => prev.map((n) => (n.id === id ? updater(n) : n)))}
+                >
+                    {(() => {
+                        const fsNode = nodes.find((n) => n.id === tableFullscreenId);
+                        return fsNode ? <TableFullscreenPanel node={fsNode} onClose={closeTableFullscreen} /> : null;
+                    })()}
+                </BodyDocProvider>
+            ) : null}
+        </div>
+    );
+}

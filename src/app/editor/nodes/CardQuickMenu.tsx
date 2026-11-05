@@ -1,0 +1,212 @@
+/**
+ * 卡片快捷菜单 `.card-quick-menu` + 图片设置面板 `.card-quick-settings` —— 结构与条件照抄源码。
+ *
+ * 【外框】L68194：`div.card-quick-menu`，style S9(l)，onPointerdown stop
+ * 【显示】L8(单选) && t9(非 junction / 非 color-restore)
+ * 【图片组】顺序与条件（L68227-68336）：
+ *   1. `Po(l)?.kind === "image"`            → 复制图片到系统剪切板（icon ma）
+ *   2. `je && Po(l)?.kind === "image"`      → 一键分层（om 里的 layer-split）
+ *                                            → om 里 brush / crop 两个按钮
+ *                                            → 图片设置（icon Pr，class on 当 Xc===id）
+ *                                            → 打开时渲染 `.card-quick-settings`
+ *                                              （om 里排除 layer-split/brush/crop：remove-bg、grid-crop、resize、filter）
+ *                                            → 360° 全景预览（icon C0）
+ *                                            → 分隔线 i
+ * 【分组】`je && kind==="group"` → 一键整理分组内容（icon vi）
+ * 【便签】`je && kind==="sticky"` → 六色行 + 分隔线
+ * 【提示词】`je && kind==="prompt"` → 加入提示词库（icon p2）
+ * 【删除】`je` → 删除卡片（class danger，icon Pc）
+ *
+ * 【状态归属】设置展开 id = 源码 `Xc`（L40888），由 `OT`（L53695）切换：
+ *   `Xc.value = Xc.value === id ? null : id`；执行操作 `Yy`（L53698）会先关面板再跑 f9。
+ *   我们把它放在 EditorStage（单一 owner），通过 props 下传。
+ *
+ * 【未实现（源码有、依赖引擎）】一键分层/抠图/画笔/裁剪/宫格/尺寸/滤镜的实际执行（f9/引擎）、
+ *   360° 全景预览容器、全屏/还原（Ky/nc/HT）、视频组、表格通道、结果分组下载/合并。
+ */
+import type { NodeModel } from "./nodeModel";
+import { QUICK_MENU_ICONS } from "./quickMenuIcons";
+import { IMAGE_OPS } from "./imageOps";
+
+/**
+ * 按钮规则表 —— 源码没有"单一动作函数"，规则是【两级】：
+ *   ① 菜单是否出现：t9(l)（L54160）= kind!==junction && !Gi(l)；再加 L8 单选
+ *   ② 每个按钮自己的谓词（本表逐条转写，含源码行号）
+ * 判据来源必须照搬：Po(l) = 卡片媒体（按媒体类型，不按 kind）；Xc/So = UI 状态。
+ */
+export type MenuCtx = {
+    node: NodeModel;
+    /** 源码 Po(l)?.kind —— 按媒体类型判，不是按卡片 kind */
+    mediaKind: "image" | "video" | "audio" | null;
+    settingsOpen: boolean;
+};
+
+export const QUICK_MENU_RULES: {
+    id: string;
+    label: string;
+    title: string;
+    icon?: keyof typeof QUICK_MENU_ICONS;
+    op?: (typeof IMAGE_OPS)[number]["id"];
+    /** 渲染时的额外类（如 danger） */
+    cls?: string;
+    source: string;
+    when: (c: MenuCtx) => boolean;
+    /** 动态文案（全屏按钮：打开导演台/还原/全屏查看/全屏编辑表格） */
+    labelOf?: (c: MenuCtx) => string;
+    /** true = 源码有该按钮，但依赖的能力未实现（谓词恒 false，不渲染） */
+    unsupported?: boolean;
+    titleOf?: (c: MenuCtx) => string;
+}[] = [
+    {
+        id: "expand",
+        label: "全屏",
+        title: "全屏查看",
+        icon: "EXPAND",
+        source: "L68200",
+        // 源码：Ky(l) = Nt(t) ? nc(t)（生成类看媒体） : HT(t)=pa||Nt||prompt||table||A4(t)
+        // 其中 A4(t) 未读 → 先只覆盖有证据的种类；其它保持不显示（不猜）
+        when: (c) => c.node.kind === "prompt" || c.node.kind === "table" || (c.node.kind === "generator" && c.mediaKind !== null),
+        // 源码标题：pa(t)?"打开导演台" : So===id?"还原" : kind==="table"?"全屏编辑表格" : "全屏查看"
+        labelOf: (c) => (c.node.kind === "table" ? "全屏" : "全屏"),
+        titleOf: (c) => (c.node.kind === "table" ? "全屏编辑表格" : "全屏查看"),
+    },
+    { id: "copy", label: "复制", title: "复制图片到系统剪切板", icon: "COPY", source: "L68227", when: (c) => c.mediaKind === "image" },
+    { id: "layer-split", label: "一键分层", title: "一键分层", op: "layer-split", source: "L68241", when: (c) => c.mediaKind === "image" },
+    { id: "brush", label: "画笔", title: "画笔", op: "brush", source: "L68257", when: (c) => c.mediaKind === "image" },
+    { id: "crop", label: "裁剪/扩图", title: "裁剪/扩图", op: "crop", source: "L68257", when: (c) => c.mediaKind === "image" },
+    { id: "settings", label: "设置", title: "图片设置", icon: "SETTINGS", source: "L68277", when: (c) => c.mediaKind === "image" },
+    { id: "panorama", label: "360° 全景", title: "360° 全景预览", icon: "PANORAMA", source: "L68323", when: (c) => c.mediaKind === "image" },
+    { id: "arrange", label: "整理", title: "一键整理分组内容", icon: "ARRANGE", source: "L68460", when: (c) => c.node.kind === "group" },
+    { id: "prompt-lib", label: "加入提示词库", title: "加入提示词库", icon: "PROMPT_LIB", source: "L68502", when: (c) => c.node.kind === "prompt" },
+    // —— 以下为源码存在、我们能力未实现的行（谓词恒 false，保留在表中，不漏） ——
+    { id: "export-director", label: "导出项目", title: "导出导演台项目", icon: "EXPAND", source: "L68213", unsupported: true, when: () => false },
+    { id: "video-trim", label: "视频裁剪", title: "选取视频片段，生成独立视频并保留原文件", icon: "SETTINGS", source: "L68334", unsupported: true, when: () => false },
+    { id: "video-clip", label: "视频裁剪", title: "视频裁剪", icon: "SETTINGS", source: "L68347", unsupported: true, when: () => false },
+    { id: "video-mp4", label: "转为 MP4", title: "转为兼容 MP4，生成独立文件并保留原视频", icon: "COPY", source: "L68355", unsupported: true, when: () => false },
+    { id: "audio-split", label: "分离音频", title: "分离音频", icon: "COPY", source: "L68370", unsupported: true, when: () => false },
+    { id: "audio-crop", label: "裁切音频", title: "裁切音频", icon: "SETTINGS", source: "L68384", unsupported: true, when: () => false },
+    { id: "asset-library", label: "加入资产库", title: "加入资产库", icon: "COPY", source: "L68398", unsupported: true, when: () => false },
+    { id: "download", label: "下载", title: "下载", icon: "COPY", source: "L68410", unsupported: true, when: () => false },
+    { id: "group-download", label: "下载全部", title: "下载分组内所有图片", icon: "COPY", source: "L68430", unsupported: true, when: () => false },
+    { id: "merge-grid", label: "合并宫格", title: "合并多宫格", icon: "GRID", source: "L68446", unsupported: true, when: () => false },
+    { id: "delete", label: "删除", title: "删除卡片", icon: "DELETE", cls: "danger", source: "L68517", when: () => true },
+];
+
+/** 便签颜色（源码 eb，L54163） */
+export const STICKY_COLORS = [
+    { id: "yellow", label: "黄色", background: "#fff1a8", foreground: "#4b4018" },
+    { id: "rose", label: "粉色", background: "#ffd1dc", foreground: "#5c2634" },
+    { id: "orange", label: "橙色", background: "#ffd8b5", foreground: "#5a3420" },
+    { id: "green", label: "绿色", background: "#cceecb", foreground: "#244a2b" },
+    { id: "blue", label: "蓝色", background: "#cde7ff", foreground: "#24445f" },
+    { id: "purple", label: "紫色", background: "#dfd4ff", foreground: "#3f315f" },
+] as const;
+
+/**
+ * 是否显示快捷菜单 —— 源码条件：`L8.value?.id === l.id && t9(l) && (je || Ky(l) || gr(l))`
+ *   L8 = 选中集合只有 1 张时的那张卡（L45352）→ **必须是"这张卡"且是唯一选中**
+ *   t9 = kind !== "junction" && !Gi(t)（L54160）
+ */
+export function showsQuickMenu(
+    isThisCardSelected: boolean,
+    selectionCount: number,
+    node: Pick<NodeModel, "kind" | "nodeType">,
+): boolean {
+    return isThisCardSelected && selectionCount === 1 && node.kind !== "junction" && node.nodeType !== "builtin.color-restore";
+}
+
+
+export function CardQuickMenu({
+    node,
+    settingsOpen,
+    onToggleSettings,
+    hasImageMedia,
+    onDelete,
+    onExpand,
+}: {
+    node: NodeModel;
+    settingsOpen: boolean;
+    onToggleSettings: () => void;
+    hasImageMedia: boolean;
+    onDelete?: () => void;
+    /** 全屏/打开（表格卡） */
+    onExpand?: () => void;
+}) {
+    const extra = node.kind === "prompt" || node.kind === "table" ? 28 : 0;
+    const style = {
+        top: `calc(-38px - var(--canvas-menu-ui-offset, 8px) - ${extra}px)`,
+        transform: "translateX(-50%) scale(var(--canvas-menu-ui-scale, 1))",
+    } as const;
+
+    // 判据：媒体类型（源码 Po(l)?.kind），空上传卡 mediaKind=null → 只有删除
+    const mediaKind = hasImageMedia ? "image" : null;
+    const ctx: MenuCtx = { node, mediaKind, settingsOpen };
+
+    const renderBtn = (rule: (typeof QUICK_MENU_RULES)[number]) => {
+        if (rule.unsupported) return null;
+        if (!rule.when(ctx)) return null;
+        const op = rule.op ? IMAGE_OPS.find((o) => o.id === rule.op) : undefined;
+        const svg = op ? op.icon : rule.icon ? QUICK_MENU_ICONS[rule.icon] : "";
+        return (
+            <button
+                key={rule.id}
+                type="button"
+                className={[rule.cls ?? "", rule.id === "settings" && settingsOpen ? "on" : ""].filter(Boolean).join(" ")}
+                title={rule.titleOf ? rule.titleOf(ctx) : rule.title}
+                aria-label={rule.titleOf ? rule.titleOf(ctx) : rule.title}
+                onClick={() => {
+                    if (rule.id === "expand") onExpand?.();
+                    if (rule.id === "settings") onToggleSettings();
+                    if (rule.id === "delete") onDelete?.();
+                }}
+                data-v-11564ed9=""
+            >
+                <span dangerouslySetInnerHTML={{ __html: svg }} data-v-11564ed9="" />
+                <b data-v-11564ed9="">{rule.labelOf ? rule.labelOf(ctx) : rule.label}</b>
+            </button>
+        );
+    };
+
+    // 便签色块（源码 eb，L54163；只对 sticky）
+    const stickyRow =
+        node.kind === "sticky" ? (
+            <>
+                <div className="sticky-color-options" aria-label="便签颜色" data-v-11564ed9="">
+                    {STICKY_COLORS.map((c) => (
+                        <button
+                            key={c.id}
+                            type="button"
+                            className="sticky-color-option"
+                            title={c.label}
+                            aria-label={`${c.label}便签`}
+                            aria-pressed={false}
+                            data-v-11564ed9=""
+                        >
+                            <span style={{ background: c.background }} data-v-11564ed9="" />
+                        </button>
+                    ))}
+                </div>
+                <i data-v-11564ed9="" />
+            </>
+        ) : null;
+
+    return (
+        <div className="card-quick-menu" style={style} onPointerDown={(e) => e.stopPropagation()} data-v-11564ed9="">
+            {QUICK_MENU_RULES.filter((r) => !["arrange", "prompt-lib", "delete"].includes(r.id)).map(renderBtn)}
+            {settingsOpen ? (
+                <div className="card-quick-settings" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()} data-v-11564ed9="">
+                    {IMAGE_OPS.filter((op) => !["layer-split", "brush", "crop"].includes(op.id)).map((op) => (
+                        <button key={op.id} type="button" title={op.label} aria-label={op.label} data-v-11564ed9="">
+                            <span dangerouslySetInnerHTML={{ __html: op.icon }} data-v-11564ed9="" />
+                            <b data-v-11564ed9="">{op.label}</b>
+                        </button>
+                    ))}
+                </div>
+            ) : null}
+            {renderBtn(QUICK_MENU_RULES.find((r) => r.id === "arrange")!)}
+            {stickyRow}
+            {renderBtn(QUICK_MENU_RULES.find((r) => r.id === "prompt-lib")!)}
+            {renderBtn(QUICK_MENU_RULES.find((r) => r.id === "delete")!)}
+        </div>
+    );
+}

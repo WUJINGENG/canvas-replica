@@ -1,0 +1,412 @@
+/**
+ * 视口交互 —— 滚轮缩放 / 平移 / 框选的**唯一入口**（同一处按手势分派，绝不出现第二个 owner）。
+ *
+ * 【证据】
+ *   滚轮：L65153-65189（数学在 `viewportMath.ts`）
+ *   平移：L64576 `if (t.button === 1 || ss.value === "hand" && !s)`；移动 L64916-64926
+ *   框选：L64593-64606 起点（`wp()` 舞台局部坐标）→ L64991-64999 移动 → L65094-65112 结束求交
+ *   框选矩形 DOM：`<div class="selection-box">`（L74266）
+ *
+ * 【为什么用原生监听】React 的 wheel 是 passive，源码第一步就 preventDefault，必须 { passive:false }。
+ */
+import { useEffect, useRef, type RefObject } from "react";
+import { panTo, zoomAtPoint, type Viewport } from "./viewportMath";
+import { intersectCards, marqueeFrom, mergeSelection, toWorldRect, type CardBox, type MarqueeRect } from "./marquee";
+import { dragDelta, dragMoved, dragOrigin, type DragOrigin } from "./dragMath";
+import { applySnap, buildSnapPlan, type SnapPlan } from "./snap";
+import { POINTER_OWNERS, WHEEL_OWNERS } from "./interaction/eventBoundary";
+import { isPlacementTool } from "./placement";
+import { makeResizeStart, resizeTo, type Corner, type ResizeNodeGeom, type ResizeStart } from "./resize";
+import type { ToolId } from "./CanvasTools";
+
+type PanState = {
+    vx: number;
+    vy: number;
+    scale: number;
+    startX: number;
+    startY: number;
+    pointerScaleX: number;
+    pointerScaleY: number;
+};
+
+type MarqueeState = {
+    startX: number;
+    startY: number;
+    additive: boolean;
+};
+
+export type ViewportInteractionOptions = {
+    /** 当前所有卡片的世界矩形（求交用） */
+    cards: () => CardBox[];
+    /** 当前选中 id（additive 合并用） */
+    selection: () => string[];
+    /** 框选矩形变化（null = 结束/取消） */
+    onMarquee: (rect: MarqueeRect | null) => void;
+    /** 框选结束后的选中结果 */
+    onSelection: (ids: string[]) => void;
+    /** 点卡时更新选中（additive = shift/meta/ctrl，源码 L64754-64756） */
+    onSelect: (ids: string[]) => void;
+    /** 拖卡开始（所有参与拖动的卡片 id，源码 origin 是选中集合的起点表） */
+    onDragStart: (ids: string[]) => void;
+    /** 拖卡中（世界位移，相对按下位置） */
+    onDragMove: (ids: string[], dx: number, dy: number) => void;
+    /** 拖卡结束（第二阶段：提交；moved 表示是否真的拖动过） */
+    onDragEnd: (ids: string[], moved: boolean) => void;
+    /** 是否允许拖动卡片（源码 Ai: `if (!je.value) return`，非编辑态只选中不拖） */
+    canDragCard?: () => boolean;
+    /** 拖动中的吸附参考线（世界坐标；null=无）。源码 xs = {x,y}（L74252） */
+    onGuides?: (guide: { x: number | null; y: number | null } | null) => void;
+    /** 空格按住 = 临时抓手（源码 bl：ss 计算属性 bl?"hand":工具；预览条件含 !bl） */
+    onSpaceHeld: (held: boolean) => void;
+    /** Esc（源码：有放置态 → 清 Ui/aa；有面板 → 关面板） */
+    onEscape: () => void;
+    /** Delete/Backspace（源码：选中非空时 onDelete） */
+    onDeleteSelection: () => void;
+    /** 放置模式：指针离开画布（清预览，源码 OE） */
+    onPlacementLeave: () => void;
+    /** 放置模式：指针在舞台内移动（舞台局部坐标） */
+    onPlacementMove: (p: { x: number; y: number }) => void;
+    /** 放置模式：点击落点（舞台局部坐标） */
+    onPlacementClick: (p: { x: number; y: number }) => void;
+    /** 取节点几何（缩放手势需要 kind / x / y / w / h） */
+    /** manual=true 表示按"手动尺寸"取视觉高（等价 a6 之后的 rn(t)=t.h） */
+    getNode: (id: string, manual?: boolean) => ResizeNodeGeom | null;
+    /** 多选整体缩放：按下（corner 是 nw/ne/sw/se） */
+    onMultiResizeStart: (corner: Corner) => void;
+    /** 多选整体缩放：移动（世界位移） */
+    onMultiResize: (corner: Corner, dx: number, dy: number) => void;
+    /** 多选整体缩放：结束 */
+    onMultiResizeEnd: () => void;
+    /** 缩放开始（等价源码 a6：把卡片切成手动尺寸） */
+    onResizeBegin: (id: string) => void;
+    /** 缩放中：新的几何 */
+    onResize: (id: string, patch: { x: number; y: number; w: number; h: number }) => void;
+    /** 缩放结束（提交） */
+    onResizeEnd: (id: string) => void;
+};
+
+export function useViewportInteraction(
+    stageRef: RefObject<HTMLElement | null>,
+    viewport: Viewport,
+    setViewport: (v: Viewport) => void,
+    tool: string,
+    options: ViewportInteractionOptions,
+): void {
+    const vpRef = useRef(viewport);
+    vpRef.current = viewport;
+    const toolRef = useRef(tool);
+    toolRef.current = tool;
+    const setRef = useRef(setViewport);
+    setRef.current = setViewport;
+    /** options 里的回调每次都可能是新函数，用 ref 保证监听只装一次 */
+    const optRef = useRef(options);
+    optRef.current = options;
+
+    useEffect(() => {
+        const el = stageRef.current;
+        if (!el) return;
+
+        let pan: PanState | null = null;
+        let marquee: MarqueeState | null = null;
+        let drag: { ids: string[]; origin: DragOrigin; plan: SnapPlan | null } | null = null;
+        let resize: { start: ResizeStart } | null = null;
+        /** 多选整体缩放：起点世界坐标 + 角 */
+        let multi: { corner: Corner; startWorldX: number; startWorldY: number } | null = null;
+        let activePointer: number | null = null;
+
+        const onWheel = (e: WheelEvent) => {
+            // 源码：这些元素自己 stop wheel（不缩放画布）
+            const t = e.target as Element | null;
+            if (t && WHEEL_OWNERS.some((sel: string) => t.closest?.(sel))) return;
+            e.preventDefault();
+            const rect = el.getBoundingClientRect();
+            const anchor = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+            setRef.current(zoomAtPoint(vpRef.current, anchor, e.deltaY, e.deltaMode, el.clientHeight));
+        };
+
+        /**
+         * 手势期间把 pointermove/up 挂到 window（源码不依赖 pointer capture）。
+         * 为什么不用 setPointerCapture：捕获会把后续事件（含 dblclick）的目标改成捕获元素，
+         * 导致卡片内部的 onDoubleClick 永远收不到 —— 真实鼠标双击因此失效（实测发现）。
+         */
+        const trackPointer = () => {
+            window.addEventListener("pointermove", onPointerMove);
+            window.addEventListener("pointerup", endGesture);
+            window.addEventListener("pointercancel", endGesture);
+        };
+        const untrackPointer = () => {
+            window.removeEventListener("pointermove", onPointerMove);
+            window.removeEventListener("pointerup", endGesture);
+            window.removeEventListener("pointercancel", endGesture);
+        };
+
+        const onPointerDown = (e: PointerEvent) => {
+            // UI 区（工具栏 / 顶栏 / 小地图 / 创建菜单）的点击**不能**被舞台吞掉：
+            // 舞台在这里 preventDefault 会让浏览器不再派发 click，按钮的 onClick 就永远不触发。
+            const uiTarget = (e.target as Element | null)?.closest?.(
+                ".canvas-tools, .topbar, .top-actions, .minimap-cluster, .quick-create-panel, .canvas-panel-backdrop, .stage-hint",
+            );
+            if (uiTarget) return;
+            /**
+             * 事件边界（源码语义）：这些元素的 handler 带 stop，舞台 fC 本应收不到。
+             * React 合成事件在原生冒泡之后才跑，所以这里必须主动让位，
+             * 否则会误启动框选/拖卡，并且 preventDefault 会抑制元素自己的 click。
+             */
+            const tgt = e.target as Element | null;
+            if (tgt && POINTER_OWNERS.some((sel: string) => tgt.closest?.(sel))) return;
+            /**
+             * 端口：源码由端口自己的 handler（mx/Hf）处理并 stopPropagation。
+             * 这里只让位（不 preventDefault、不 stopPropagation），
+             * 否则 React 层的端口 handler 收不到事件 —— 舞台原生监听比 React 委托更早跑。
+             */
+            if ((e.target as Element | null)?.closest?.(".node-port, .table-cell-port")) {
+                return;
+            }
+            // 多选整体缩放手柄（源码 p_，L46879）
+            if (e.button === 0) {
+                const mh = (e.target as Element | null)?.closest?.(".multi-selection-resize");
+                if (mh) {
+                    const cm = /resize-(nw|ne|sw|se)/.exec(mh.className || "");
+                    if (cm) {
+                        e.preventDefault();
+                        const rect = el.getBoundingClientRect();
+                        multi = {
+                            corner: cm[1] as Corner,
+                            startWorldX: ((e.clientX - rect.left) - vpRef.current.x) / vpRef.current.scale,
+                            startWorldY: ((e.clientY - rect.top) - vpRef.current.y) / vpRef.current.scale,
+                        };
+                        trackPointer();
+                        activePointer = e.pointerId;
+                        optRef.current.onMultiResizeStart(multi.corner);
+                        return;
+                    }
+                }
+            }
+            // 缩放手柄：左键按住手柄开始缩放（源码 f_，L46975）
+            if (e.button === 0) {
+                const handle = (e.target as Element | null)?.closest?.(".node-resize");
+                if (handle) {
+                    const cardEl = handle.closest("[data-card-id]");
+                    const id = cardEl?.getAttribute("data-card-id");
+                    const m = /resize-(nw|ne|sw|se)/.exec(handle.className || "");
+                    const node = id ? optRef.current.getNode(id, true) : null;
+                    if (id && m && node) {
+                        e.preventDefault();
+                        const rect = el.getBoundingClientRect();
+                        const worldX = ((e.clientX - rect.left) - vpRef.current.x) / vpRef.current.scale;
+                        const worldY = ((e.clientY - rect.top) - vpRef.current.y) / vpRef.current.scale;
+                        // 先置手动尺寸标志（源码 f_ 里先 cs() 再 a6() 再记起点）
+                        optRef.current.onResizeBegin(id);
+                        resize = { start: makeResizeStart(id, node, m[1] as Corner, worldX, worldY) };
+                        trackPointer();
+                        activePointer = e.pointerId;
+                        return;
+                    }
+                }
+            }
+            // 放置模式：左键点击 = 落点，交给上层创建卡片
+            if (e.button === 0 && isPlacementTool(toolRef.current as ToolId)) {
+                e.preventDefault();
+                const rect = el.getBoundingClientRect();
+                optRef.current.onPlacementClick({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                return;
+            }
+            const isMiddle = e.button === 1;
+            const isHandLeft = toolRef.current === "hand" && e.button === 0 && !e.ctrlKey;
+            /** 指针是否落在卡片上（源码卡片正文 onPointerdown=Ai 里先 stopPropagation，所以 stage 不会平移） */
+            const hitCardEl = (e.target as Element | null)?.closest?.("[data-card-id]");
+
+            if ((isMiddle || isHandLeft) && !(isHandLeft && hitCardEl)) {
+                e.preventDefault();
+                const rect = el.getBoundingClientRect();
+                pan = {
+                    vx: vpRef.current.x,
+                    vy: vpRef.current.y,
+                    scale: vpRef.current.scale,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    pointerScaleX: rect.width ? el.offsetWidth / rect.width : 1,
+                    pointerScaleY: rect.height ? el.offsetHeight / rect.height : 1,
+                };
+                trackPointer();
+                activePointer = e.pointerId;
+                return;
+            }
+
+            // 左键落在卡片上 → 拖卡（源码 L64796-64839 的 type:"move"）
+            if (e.button === 0) {
+                const cardEl = (e.target as Element | null)?.closest?.("[data-card-id]");
+                const id = cardEl?.getAttribute("data-card-id");
+                if (id) {
+                    e.preventDefault();
+                    // 源码 L64754-64756：按了修饰键，或该卡不在选中集合 → 改选中；
+                    // 否则（已选中且无修饰键）保持多选，用于「多选一起拖」
+                    const additive = e.shiftKey || e.metaKey || e.ctrlKey;
+                    const current = optRef.current.selection();
+                    const effective = additive || !current.includes(id)
+                        ? (additive ? [...new Set([...current, id])] : [id])
+                        : current;
+                    if (effective !== current) optRef.current.onSelect(effective);
+                    // 源码 Ai：非编辑态只选中，不进入拖拽
+                    if (optRef.current.canDragCard && !optRef.current.canDragCard()) return;
+                    trackPointer();
+                    activePointer = e.pointerId;
+                    const origin = dragOrigin(vpRef.current, el, e.clientX, e.clientY);
+                    // 吸附计划：移动集合=被拖的卡，其余卡提供对齐线；阈值 7 屏幕像素（源码 L64828）
+                    const all = optRef.current.cards();
+                    const idSet = new Set(effective);
+                    const moving = all.filter((c) => idSet.has(c.id));
+                    const others = all.filter((c) => !idSet.has(c.id));
+                    const threshold = Math.max(
+                        7 * origin.pointerWorldScaleX,
+                        7 * origin.pointerWorldScaleY,
+                    );
+                    const plan = moving.length ? buildSnapPlan(moving, others, threshold) : null;
+                    drag = { ids: effective, origin, plan };
+                    optRef.current.onDragStart(effective);
+                    return;
+                }
+            }
+
+            if (e.button !== 0) return;
+
+            // 左键落空 → 框选（源码 else 分支：type: "marquee"）
+            const rect = el.getBoundingClientRect();
+            const local = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+            marquee = {
+                startX: local.x,
+                startY: local.y,
+                // 源码 L64599：additive = shiftKey || metaKey || ctrlKey
+                additive: e.shiftKey || e.metaKey || e.ctrlKey,
+            };
+            optRef.current.onMarquee({ x: local.x, y: local.y, w: 0, h: 0 });
+            trackPointer();
+            activePointer = e.pointerId;
+        };
+
+        const onPointerMove = (e: PointerEvent) => {
+            // 放置模式：只要没在拖拽/框选/平移，就把舞台局部坐标报给上层（画放置预览）
+            if (!pan && !marquee && !drag && isPlacementTool(toolRef.current as never)) {
+                const rect = el.getBoundingClientRect();
+                optRef.current.onPlacementMove({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+            }
+            if (activePointer !== e.pointerId) return;
+            if (pan) {
+                // 首次真正移动才加 viewport-interacting：该类的 CSS 会给 .camera-layer 设 pointer-events:none，
+                // 若在 pointerdown 就加，会把双击的第二下打到 stage，导致卡片级双击（源码 yf）收不到。
+                el.classList.add("viewport-interacting");
+                setRef.current(panTo(pan, e.clientX, e.clientY));
+                return;
+            }
+            if (multi) {
+                const rect = el.getBoundingClientRect();
+                const worldX = ((e.clientX - rect.left) - vpRef.current.x) / vpRef.current.scale;
+                const worldY = ((e.clientY - rect.top) - vpRef.current.y) / vpRef.current.scale;
+                optRef.current.onMultiResize(multi.corner, worldX - multi.startWorldX, worldY - multi.startWorldY);
+                return;
+            }
+            if (resize) {
+                const rect = el.getBoundingClientRect();
+                const worldX = ((e.clientX - rect.left) - vpRef.current.x) / vpRef.current.scale;
+                const worldY = ((e.clientY - rect.top) - vpRef.current.y) / vpRef.current.scale;
+                const patch = resizeTo(resize.start, worldX - resize.start.startWorldX, worldY - resize.start.startWorldY);
+                optRef.current.onResize(resize.start.id, patch);
+                return;
+            }
+            if (drag) {
+                el.classList.add("card-dragging");
+                const { dx, dy } = dragDelta(drag.origin, e.clientX, e.clientY);
+                const snapped = drag.plan ? applySnap(drag.plan, dx, dy) : { dx, dy };
+                optRef.current.onDragMove(drag.ids, snapped.dx, snapped.dy);
+                // 参考线：applySnap 已算好对齐线世界坐标（guideX/guideY），这里只上报，不重算
+                const gx = "guideX" in snapped ? snapped.guideX : null;
+                const gy = "guideY" in snapped ? snapped.guideY : null;
+                optRef.current.onGuides?.({ x: gx, y: gy });
+                return;
+            }
+            if (marquee) {
+                const rect = el.getBoundingClientRect();
+                const local = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+                optRef.current.onMarquee(marqueeFrom({ x: marquee.startX, y: marquee.startY }, local));
+            }
+        };
+
+        const endGesture = (e: PointerEvent) => {
+            if (activePointer !== e.pointerId) return;
+            if (multi) {
+                optRef.current.onMultiResizeEnd();
+                multi = null;
+            } else if (resize) {
+                optRef.current.onResizeEnd(resize.start.id);
+                resize = null;
+            } else if (drag) {
+                const moved = dragMoved(drag.origin, e.clientX, e.clientY);
+                optRef.current.onDragEnd(drag.ids, moved);
+                optRef.current.onGuides?.(null);
+                el.classList.remove("card-dragging");
+                drag = null;
+            } else if (pan) {
+                pan = null;
+                el.classList.remove("viewport-interacting");
+            } else if (marquee) {
+                const rect = el.getBoundingClientRect();
+                const local = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+                const screenRect = marqueeFrom({ x: marquee.startX, y: marquee.startY }, local);
+                const worldRect = toWorldRect(screenRect, vpRef.current);
+                const ids = intersectCards(optRef.current.cards(), worldRect).map((c) => c.id);
+                optRef.current.onSelection(mergeSelection(optRef.current.selection(), ids, marquee.additive));
+                optRef.current.onMarquee(null);
+                marquee = null;
+            }
+            activePointer = null;
+            untrackPointer();
+        };
+
+        /**
+         * 键盘也是交互层的一部分 → 与指针同一个 owner（不再允许别处加 key 监听）
+         * 源码 L65635 起：输入框内不处理；Space→bl；Esc→取消放置/关面板；Delete→删选中
+         */
+        const isTypingTarget = (t: EventTarget | null) =>
+            !!(t as Element | null)?.closest?.('input, textarea, select, [contenteditable="true"], [role="textbox"]');
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (isTypingTarget(e.target)) return;
+            if (e.code === "Space") {
+                e.preventDefault();
+                optRef.current.onSpaceHeld(true);
+                return;
+            }
+            if (e.key === "Escape") {
+                optRef.current.onEscape();
+                return;
+            }
+            if ((e.key === "Delete" || e.key === "Backspace") && optRef.current.selection().length) {
+                e.preventDefault();
+                optRef.current.onDeleteSelection();
+            }
+        };
+        const onKeyUp = (e: KeyboardEvent) => {
+            if (e.code === "Space") optRef.current.onSpaceHeld(false);
+        };
+        window.addEventListener("keydown", onKeyDown);
+        window.addEventListener("keyup", onKeyUp);
+
+        el.addEventListener("wheel", onWheel, { passive: false });
+        el.addEventListener("pointerdown", onPointerDown);
+        el.addEventListener("pointermove", onPointerMove);
+        el.addEventListener("pointerup", endGesture);
+        el.addEventListener("pointercancel", endGesture);
+        // 指针离开画布：源码 OE()（L65003）清 Ui/aa → 预览消失
+        const onLeave = () => optRef.current.onPlacementLeave();
+        el.addEventListener("pointerleave", onLeave);
+        return () => {
+            el.removeEventListener("wheel", onWheel);
+            el.removeEventListener("pointerdown", onPointerDown);
+            el.removeEventListener("pointermove", onPointerMove);
+            el.removeEventListener("pointerup", endGesture);
+            el.removeEventListener("pointercancel", endGesture);
+            el.removeEventListener("pointerleave", onLeave);
+            window.removeEventListener("keydown", onKeyDown);
+            window.removeEventListener("keyup", onKeyUp);
+        };
+    }, [stageRef]);
+}

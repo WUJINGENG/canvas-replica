@@ -1,0 +1,124 @@
+/**
+ * 连线层 —— `.world > svg.conn-layer > g.connection-group`。
+ *
+ * 【结构（源码 L67906–67990）】
+ *   g.connection-group[data-connection-id]
+ *     path.conn.ref           d = TC(...)
+ *     path.conn-hit           d = TC(...)（同一路径，加宽命中区）
+ *     g.conn-delete[transform="translate(cx cy)"]   ← 仅编辑态（源码 je.value）
+ *       g.conn-delete-control > circle[r=9] + path[d="M-3 -3 3 3M3 -3-3 3"]
+ *
+ * 【几何】d 与删除按钮位置**实时计算**，来自 connectionGeometry.js（源码公式原样移植）：
+ *   TC L66701 / cx L61159 / r0 L66641 / u0 L66647
+ * 卡片移动后连线自动跟随（此前存静态 d 不会跟）。
+ */
+import { V } from "@/shared/scopes";
+import { DEMO_CONNECTIONS, type ConnectionModel } from "./demoConnections";
+import { connectionPath, connectionMidpoint, draftForward, draftReverse, type GeoCard } from "../connectionGeometry";
+
+/** 连线需要的卡片几何（源码 Et.value 里的 card）；类型与几何模块共用，避免两处不一致 */
+export type ConnCard = GeoCard;
+
+export function Connections({
+    cards = [],
+    items = DEMO_CONNECTIONS,
+    visualH = (c) => c.h,
+    channelsOf,
+    editable = true,
+    selectedId = null,
+    onSelect,
+    onDelete,
+    draft = null,
+    reverseDraft = null,
+}: {
+    cards?: ConnCard[];
+    items?: ConnectionModel[];
+    /** 源码 rn(t)：视觉高度 */
+    visualH?: (card: ConnCard) => number;
+    /** 源码 Kn(t)：表格输入通道（通道口锚点用） */
+    channelsOf?: (card: ConnCard) => { id: string }[];
+    /** 源码 je.value：只读时不渲染删除按钮 */
+    editable?: boolean;
+    /** 源码 na.value：当前选中的连线 id */
+    selectedId?: string | null;
+    /** 源码 na.value = l.id（单击 conn-hit 选中） */
+    onSelect?: (id: string) => void;
+    /** 源码 Vb(id)（双击 conn-hit / 点 conn-delete 删除） */
+    onDelete?: (id: string) => void;
+    /** 正向拖线（源码 pi.value → path.conn.draft，d0()） */
+    draft?: { from: string; fromPort?: string; x: number; y: number } | null;
+    /** 反向拖线（源码 tr.value → path.conn.draft，eN()） */
+    reverseDraft?: { to: string; toPort?: string; x: number; y: number } | null;
+}) {
+    const byId = new Map(cards.map((c) => [c.id, c]));
+    const ctx = { visualH, channelsOf: channelsOf ?? (() => []), cellRectOf: () => null };
+
+    return (
+        <svg className="conn-layer" {...V}>
+            {/* 源码 L67970/L67975：pi.value → d0()，tr.value → eN()，两条 class="conn draft" */}
+            {draft
+                ? (() => {
+                      const from = byId.get(draft.from) ?? null;
+                      const d = draftForward(from, draft.fromPort, draft.x, draft.y, visualH);
+                      return d ? <path className="conn draft" d={d} {...V} /> : null;
+                  })()
+                : null}
+            {reverseDraft
+                ? (() => {
+                      const to = byId.get(reverseDraft.to) ?? null;
+                      const d = draftReverse(to, reverseDraft.toPort, reverseDraft.x, reverseDraft.y, ctx);
+                      return d ? <path className="conn draft" d={d} {...V} /> : null;
+                  })()
+                : null}
+            {items.map((c) => {
+                const from = byId.get(c.from);
+                const to = byId.get(c.to);
+                if (!from || !to) return null;
+                const d = connectionPath(from, to, c.toPort, c.fromPort, ctx);
+                if (!d) return null;
+                const mid = connectionMidpoint(c, (id: string) => byId.get(id) ?? null, ctx);
+                // 源码 L67906：class = ["connection-group", { selected, related, running, "cut-hover" }]
+                //   related(b_)/running(w_)/cut-hover(R7) 三个谓词未读 → 不实现（标未定位），只做 selected
+                const groupCls = ["connection-group", selectedId === c.id ? "selected" : ""].filter(Boolean).join(" ");
+                // 源码 path.conn 的 class = ["conn", l.kind, {…}]（kind 即 ref/flow）
+                const connCls = ["conn", c.kind ?? "ref"].join(" ");
+                return (
+                    <g key={c.id} className={groupCls} data-connection-id={c.id} {...V}>
+                        <path className={connCls} d={d} {...V} />
+                        <path
+                            className="conn-hit"
+                            d={d}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                onSelect?.(c.id);
+                            }}
+                            onDoubleClick={(e) => {
+                                e.stopPropagation();
+                                onDelete?.(c.id);
+                            }}
+                            {...V}
+                        />
+                        {editable ? (
+                            <g
+                                className="conn-delete"
+                                transform={`translate(${mid.x} ${mid.y})`}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    onDelete?.(c.id);
+                                }}
+                                {...V}
+                            >
+                                <g className="conn-delete-control" {...V}>
+                                    <circle r={9} {...V} />
+                                    <path d="M-3 -3 3 3M3 -3-3 3" {...V} />
+                                </g>
+                            </g>
+                        ) : null}
+                    </g>
+                );
+            })}
+        </svg>
+    );
+}
