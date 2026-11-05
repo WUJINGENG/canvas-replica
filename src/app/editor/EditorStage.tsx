@@ -227,6 +227,22 @@ export function EditorStage() {
         });
     }, [connections]);
 
+    /**
+     * 正文层写操作的唯一入口：绑定 dispatchIntent（意图层）。
+     * deps 在这里组装一次，Provider 与建卡路径共用（机制十三：单一口径）。
+     */
+    const runIntentForDoc = (intent: Parameters<typeof dispatchIntent>[1]) => {
+        void dispatchIntent(
+            {
+                getNode: (id) => nodes.find((x) => x.id === id),
+                updateNode: (id, updater) => setNodes((prev) => prev.map((x) => (x.id === id ? updater(x) : x))),
+                getConnections: () => connections,
+                updateConnections: (updater) => setConnections((prev) => updater(prev) as ConnectionModel[]),
+            },
+            intent,
+        );
+    };
+
     const connDrag = useConnectionDrag({
         stageEl: () => stageRef.current,
         viewport: () => viewport,
@@ -497,6 +513,8 @@ export function EditorStage() {
                 editable={(id) => isEditable({ scale: viewport.scale, editingCardId: tableFullscreenId, passive: true }) && Boolean(id)}
                 openTableFullscreen={openTableFullscreen}
                 onUpdateNode={(id, updater) => setNodes((prev) => prev.map((n) => (n.id === id ? updater(n) : n)))}
+                connections={() => connections}
+                runIntent={runIntentForDoc}
             >
             {positionedNodes.map((n) => (
                                 <NodeCard
@@ -760,6 +778,8 @@ export function EditorStage() {
                     nodes={nodes}
                     scale={viewport.scale}
                     editable={() => true}
+                connections={() => connections}
+                runIntent={runIntentForDoc}
                     openTableFullscreen={openTableFullscreen}
                     onUpdateNode={(id, updater) => setNodes((prev) => prev.map((n) => (n.id === id ? updater(n) : n)))}
                 >

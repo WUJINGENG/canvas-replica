@@ -47,6 +47,21 @@ export type Intent =
     | { type: "table.setRowHeight"; id: string; index: number; height: number }
     | { type: "table.resetSize"; id: string; kind: "column" | "row" | "input"; index: number }
     | { type: "table.setRowHeightLimit"; id: string; which: "min" | "max"; value: number }
+    /**
+     * 写 protocolParams 某键 —— 源码 Xg L51748：
+     *   t.params.protocolParams = { ...t.params.protocolParams || {}, [e]: o }; t.updatedAt = Date.now(); ke();
+     */
+    | { type: "node.setProtocolParam"; id: string; key: string; value: unknown }
+    /**
+     * 写 params 某键 —— 源码 QA L51769（换引擎同时重置 model）等
+     */
+    | { type: "node.setParam"; id: string; key: string; value: unknown }
+    /**
+     * 写提示词 —— 源码 Hp L59884：`t.params.prompt = e` 之后按输入变化清理并回算 mode。
+     * 输入清理依赖 n3/br/Ru/qi/fi（未全读）→ 本版只做 prompt 写入 + updatedAt，
+     * 清理逻辑登记为未定位，不猜。
+     */
+    | { type: "node.setPrompt"; id: string; prompt: string }
     | { type: "connection.add"; connection: ConnectionRecord }
     | { type: "connection.remove"; id: string }
     | { type: "table.openFullscreen"; id: string }
@@ -57,6 +72,15 @@ export function applyIntent(node: NodeModel, intent: Intent): NodeModel | null {
     switch (intent.type) {
         case "node.move":
             return { ...node, x: intent.x, y: intent.y };
+        case "node.setProtocolParam": {
+            const pp = { ...((node.params?.protocolParams as Record<string, unknown>) || {}) };
+            pp[intent.key] = intent.value;
+            return { ...node, params: { ...(node.params || {}), protocolParams: pp }, updatedAt: Date.now() };
+        }
+        case "node.setParam":
+            return { ...node, params: { ...(node.params || {}), [intent.key]: intent.value }, updatedAt: Date.now() };
+        case "node.setPrompt":
+            return { ...node, params: { ...(node.params || {}), prompt: intent.prompt }, updatedAt: Date.now() };
         case "node.resize":
             return { ...node, w: intent.w, h: intent.h };
         case "table.setCell":

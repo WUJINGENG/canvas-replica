@@ -29,6 +29,8 @@ import { visualHeightOf } from "./visualHeight";
 import { CardQuickMenu, showsQuickMenu } from "./CardQuickMenu";
 import { NewBadge, generationUnread } from "./NewBadge";
 import { buildCardPorts } from "./portsForCard";
+import { MidjourneyNode, showsMidjourneyBody } from "./MidjourneyNode";
+import { isMidjourney } from "../connectionGeometry";
 import { inputChannelsOf } from "./table/tableModel";
 import { NodeLod } from "./NodeLod";
 import { allowsResize, lodPlaceholderFor } from "./kindRegistry";
@@ -276,6 +278,9 @@ export function NodeCard({
                     ) : null}
                     {portsNode}
                     {(() => {
+                        // 源码正文链最后一项（L70587）：`isMidjourney(l) ? g("", true) : div.node-visual`
+                        // → MJ 卡**不走 kind 正文**，它的正文是 Fragment 第 13 项（下面单独渲染）
+                        if (isMidjourney(node as never)) return null;
                         const Body = getNodeBody(node.kind, node.nodeType);
                         if (!Body) return null;
                         // 声明 handlesPorts 的正文自己摆放端口（源码 asset 卡 meta 与 node-visual 之间）
@@ -293,6 +298,9 @@ export function NodeCard({
                             />
                         ))
                     ) : null}
+                    {/* 源码 L71527（Fragment 第 13 项，key 27，在手柄之后）：
+                        je && isMidjourney(l) && ir(l) → div.midjourney-card-body */}
+                    {showsMidjourneyBody(node, editable) ? <MidjourneyNode node={node} /> : null}
                 </>
             )}
         </article>
