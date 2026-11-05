@@ -20,9 +20,10 @@
  *   · junction / color-restore 有固定/下限规则
  */
 import { Pl } from "../resize";
+import { isMidjourney, protocolParamString } from "../connectionGeometry";
 import type { NodeModel } from "./nodeModel";
 
-export type VisualHeightInput = Pick<NodeModel, "kind" | "nodeType" | "w" | "h"> & {
+export type VisualHeightInput = Pick<NodeModel, "kind" | "nodeType" | "w" | "h" | "params" | "appId"> & {
     mediaSize?: { w: number; h: number };
 };
 
@@ -52,7 +53,29 @@ export function visualHeightOf(node: VisualHeightInput, measured: number | null)
     void measured;
 
     // 图像对比 / mediaFrameLocked：模型高度
+    // 源码分支 5（L46266）：`if (Ii(t) || t.params.protocolParams?.mediaFrameLocked === true) return t.h`
+    // mediaFrameLocked 写入点：L32135/32739/32774/44800/46222（媒体框尺寸确定后置 true）
+    const protocolParams = (node.params as { protocolParams?: Record<string, unknown> } | undefined)?.protocolParams;
     if (node.kind === "image-compare" || node.nodeType === "builtin.image-compare") return node.h;
+    if (protocolParams?.mediaFrameLocked === true) return node.h;
+
+    // Midjourney 卡：源码分支 6（L46270–46280），必须在"生成类返回 h"之前
+    //   if (isMidjourney(t)) {
+    //     if (t.params.protocolParams?.generationManualSize === true || yl.has(t.id)) return t.h;
+    //     if (Fa(t, "mjTaskId")) return 670;
+    //     return 470;
+    //   }
+    // yl（L40357）与 generationManualSize 由 a6（L46847）**同时写入**、Mg（L46430）同时清除：
+    //   a6: yl.add(t.id) + generationManualSize: true
+    //   Mg: yl.delete(t.id) + generationManualSize: false
+    // → 读 protocolParams.generationManualSize 即等价（且它是持久化的那份，yl 只是内存镜像），
+    //   不另建集合，避免第二个状态源。
+    if (isMidjourney(node as never)) {
+        if (protocolParams?.generationManualSize === true) return node.h;
+        // Fa(t, "mjTaskId") L51741：null/空串 → ""（假），否则 String（真）
+        const mjTaskId = protocolParamString({ params: node.params } as never, "mjTaskId", "");
+        return mjTaskId ? 670 : 470;
+    }
 
     // 生成类（generator）：模型高度
     if (node.kind === "generator") return node.h;

@@ -196,3 +196,56 @@ export function draftReverse(toCard, toPort, pointerX, pointerY, ctx) {
     const s = Math.max(40, Math.abs(b.x - pointerX) / 2);
     return `M ${pointerX} ${pointerY} C ${pointerX + s} ${pointerY}, ${b.x - s} ${b.y}, ${b.x} ${b.y}`;
 }
+
+/** isMidjourney(t) L51738：Midjourney 生成卡（nodeType 或 appId 任一命中） */
+export function isMidjourney(card) {
+    return card.nodeType === "builtin.midjourney-generator" || card.appId === "canvas.generate.midjourney";
+}
+
+/** Fa(t, e, o = "") L51741：读 protocolParams[e]，null/空串 → 默认值，否则 String */
+export function protocolParamString(card, key, fallback) {
+    const s = card.params?.protocolParams?.[key];
+    if (s == null || s === "") {
+        return fallback;
+    }
+    return String(s);
+}
+
+/** fi(t) L62383：由 mode 判媒体类型（视频模式 → video，否则 image） */
+export function fi(card) {
+    const mode = card.params?.mode;
+    if (["t2v", "i2v", "v2v", "ia2v"].includes(mode)) {
+        return "video";
+    }
+    return "image";
+}
+
+/** Gt(t) L56495：生成媒体类型（appId 优先，否则 fi） */
+export function Gt(card) {
+    if (card.appId === "canvas.generate.audio") return "audio";
+    if (card.appId === "canvas.generate.video") return "video";
+    return fi(card);
+}
+
+/**
+ * Ir(t) L60647：卡片的图片输出列表（源码 h4 用它筛"选中里前 2 张有图的"）。
+ * 原文：
+ *   e = kind==="group" ? _a(t) : (kind==="junction"||kind==="prompt") ? t.inputs : [to(t)].filter(Boolean)
+ *   o = kind==="image" || nodeType==="builtin.image-asset" || nodeType==="builtin.image-generator" || (Nt(t) && Gt(t)==="image")
+ *   return e.flatMap(s => (s.kind==="image" || (!s.kind && o)) ? [{...s, kind:"image"}] : [])
+ * ⚠ group 分支依赖 _a（wr/g8/RH 未读全）→ 返回空数组并标注，不猜成员。
+ */
+export function imageOutputs(card) {
+    const list =
+        card.kind === "group"
+            ? []
+            : card.kind === "junction" || card.kind === "prompt"
+                ? card.inputs || []
+                : [to(card)].filter((s) => !!s);
+    const isImageish =
+        card.kind === "image" ||
+        card.nodeType === "builtin.image-asset" ||
+        card.nodeType === "builtin.image-generator" ||
+        (isGenerator(card) && Gt(card) === "image");
+    return list.flatMap((s) => (s.kind === "image" || (!s.kind && isImageish) ? [{ ...s, kind: "image" }] : []));
+}

@@ -48,7 +48,8 @@ import type { MarqueeRect } from "./marquee";
 import { MENU_TOOL, QuickCreatePanel } from "./QuickCreatePanel";
 import { defaultSize, kindOfTool, previewClassName, previewLabel, previewRect } from "./placement";
 import { PREVIEW_ICONS } from "./previewIcons";
-import { createCardAt } from "./creation";
+import { createCardAt, createCardByMenu, isMenuAction } from "./creation";
+import { imageOutputs } from "./connectionGeometry";
 import { showsResizeHandles } from "./resize";
 import { visualHeightOf } from "./nodes/visualHeight";
 import { constraintsOf, frameStyle, scaleSelection, type Bounds, type ResizeItem } from "./multiResize";
@@ -374,6 +375,13 @@ export function EditorStage() {
         onResizeEnd: () => {
             // 第二阶段：提交（撤销栈待做）
         },
+        /**
+         * 面板动作的落点 —— 源码 o1()（L53580）逐字：
+         *   if (!wo.value || !Uo.value) return Qo();
+         *   return ri(rect.left + wo.x, rect.top + wo.y);
+         * Qo()（L50489）= 视口中心的世界坐标：((stageW/2 - vp.x)/scale, (stageH/2 - vp.y)/scale)
+         * 之前要求 menuPos 必存在，从工具栏打开面板（menuPos=null）时直接 return → 卡片根本建不出来。
+         */
         onPlacementClick: (p) => {
             // 舞台局部屏幕坐标 → 世界坐标（源码 ri()：先减平移再除缩放）
             const worldX = (p.x - viewport.x) / viewport.scale;
@@ -633,6 +641,57 @@ export function EditorStage() {
                         if (nx !== menuPos.x || ny !== menuPos.y) setMenuPos({ x: nx, y: ny });
                     }}
                     onPick={(label) => {
+                        // 源码面板按钮两类 onClick：
+                        //   · (l)=>Ki(tool) → 切放置工具（MENU_TOOL）
+                        //   · h4 / Jg() / y4() → **不切工具，直接在鼠标处建卡**（MENU_ACTION）
+                        // 之前把动作型记成 tool-select 空操作，导致修复色调/MJ/导演台点不出来。
+                        if (isMenuAction(label)) {
+                            closeMenu();
+                            // 源码 o1()：有面板落点用落点，否则回落视口中心 Qo()
+                            const world = menuPos
+                                ? {
+                                      x: (menuPos.x - viewport.x) / viewport.scale,
+                                      y: (menuPos.y - viewport.y) / viewport.scale,
+                                  }
+                                : {
+                                      x: (size.w / 2 - viewport.x) / viewport.scale,
+                                      y: (size.h / 2 - viewport.y) / viewport.scale,
+                                  };
+                            const worldX = world.x;
+                            const worldY = world.y;
+                            const created = createCardByMenu(label, worldX, worldY);
+                            if (!created) return;
+                            // 源码 h4：
+                            //   const t = Ve.value.map(find).filter(s => Ir(s).length > 0).slice(0, 2)
+                            //   t.forEach(s => Xi(s.id, o.id, "images"))
+                            // ⚠ 不能在 setNodes 的 updater 里做副作用（StrictMode 下 updater 执行两次）
+                            //   → 源卡与连线都在 updater 外算好，两个 setter 各自幂等。
+                            const srcs =
+                                label === "修复色调节点"
+                                    ? selection
+                                          .map((cid) => nodes.find((x) => x.id === cid))
+                                          .filter((x) => !!x && imageOutputs(x as never).length > 0)
+                                          .slice(0, 2)
+                                    : [];
+                            setNodes((prev) => (prev.some((x) => x.id === created.id) ? prev : [...prev, created]));
+                            if (srcs.length) {
+                                setConnections((cur) => [
+                                    ...cur,
+                                    ...srcs
+                                        .filter((sc) => !cur.some((c) => c.from === sc!.id && c.to === created.id && (c.toPort || "") === "images"))
+                                        .map((sc) => ({
+                                            id: crypto.randomUUID?.() || `conn_${Date.now()}`,
+                                            from: sc!.id,
+                                            to: created.id,
+                                            toPort: "images",
+                                            kind: "ref",
+                                        })) as ConnectionModel[],
+                                ]);
+                            }
+                            // 源码 Ve.value = [o.id]；h4 还做 Qn.value=false; wo.value=null（关面板）
+                            setSelection([created.id]);
+                            return;
+                        }
                         const next = MENU_TOOL[label];
                         if (next) changeTool(next as typeof tool);
                         closeMenu();

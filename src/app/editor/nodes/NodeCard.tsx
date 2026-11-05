@@ -163,14 +163,17 @@ export function NodeCard({
     const visualH = visualHeightOf(node, measuredH);
 
 
-    // 五项内联样式 = 活体实测格式（left/top/width/height + --node-visual-h）
+    // 五项内联样式 = 源码 d7（L59871）原文：
+    //   const e = rn(t);
+    //   return { left: t.x, top: t.y, width: t.w, height: e, "--node-visual-h": e }
+    // ⚠ height 与 --node-visual-h **同源 rn(t)**，不是 t.h。
+    //   多数卡 rn === t.h（真实文档 26 张里 24 张如此），但 MJ 卡不同：
+    //   文档 750a2583/20d04939 的 t.h=534，而 rn 按分支 6 返回 470（无 mjTaskId）。
     const style = {
         left: `${node.x}px`,
         top: `${node.y}px`,
         width: `${node.w}px`,
-        // 卡片高度 = node.h（源码 article style height: t.h）；--node-visual-h 才是"内容视觉高"
-        // 证据：基线 llm 卡 article 高 310，而 .llm-node 自身 style 高 375/429/428（内容溢出卡片）
-        height: `${node.h}px`,
+        height: `${visualH}px`,
         "--node-visual-h": `${visualH}px`,
     } as CSSProperties;
 

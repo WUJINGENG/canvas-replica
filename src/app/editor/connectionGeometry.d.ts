@@ -70,3 +70,12 @@ export function connectionMidpoint(
 export function draftForward(fromCard: GeoCard | null, fromPort: string | undefined, pointerX: number, pointerY: number, visualH: (c: GeoCard) => number): string;
 /** 反向 draft 路径（源码 eN） */
 export function draftReverse(toCard: GeoCard | null, toPort: string | undefined, pointerX: number, pointerY: number, ctx: GeoCtx): string;
+/** isMidjourney L51738 */
+export function isMidjourney(card: GeoCard): boolean;
+/** Fa L51741：protocolParams[key] 字符串化（null/空 → fallback） */
+export function protocolParamString(card: { params?: { protocolParams?: Record<string, unknown> } }, key: string, fallback?: string): string;
+/** fi L62383 / Gt L56495 */
+export function fi(card: GeoCard): "video" | "image";
+export function Gt(card: GeoCard): "audio" | "video" | "image";
+/** Ir L60647：图片输出列表（group 分支未实现，返回空） */
+export function imageOutputs(card: GeoCard): { kind: "image"; [k: string]: unknown }[];
