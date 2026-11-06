@@ -11,13 +11,12 @@
  *                                      （requestBase L47-69、getToken L26-28、setToken L31-33、
  *                                        DEFAULT_BACKEND_URL L14 = http://127.0.0.1:3001）
  *   接口路径与请求体格式             → CostPro-Backend-V2/src/routes/api.js 与 api-v2.js 实际路由
- *   业务数据契约（ReviewRow / 12 列） → 见 business/reviewColumns.ts（另立文件）
+ *   业务数据契约（ReviewRow / 12 列） → 见 business/reviewRows.ts（另立文件）
  *
  * 【重要：不做静默兜底】
  *   源项目原文：「一律不做静默兜底：失败就抛错，由调用方显示错误并进入只读」。
  *   本文件照抄：非 2xx 一律抛 CanvasApiError，由调用方决定怎么显示。
  */
-import { BUSINESS_REVIEW_COLUMNS } from "../editor/business/reviewColumns";
 
 export type Project = { id: string; name: string; mine: boolean; updatedAt?: string };
 export type CanvasDocMeta = { id: string; projectId: string; title: string; updatedAt?: string };
@@ -123,6 +122,8 @@ export interface Backend {
     isLoggedIn(): boolean;
     /** 退出登录（清 token） */
     logout(): void;
+    /** 按附件相对路径取回原始字节（照抄源项目 canvas-api.ts L339-353） */
+    fetchAttachmentBytes(path: string): Promise<Uint8Array>;
 
     /* ── 业务链路（照抄源项目 canvas-api.ts） ── */
 
@@ -193,6 +194,33 @@ export function setToken(token: string): void {
     localStorage.setItem(TOKEN_KEY, token.trim());
 }
 
+/**
+ * 附件相对路径规整（照抄源项目 canvas-api.ts L309-313）
+ *   去掉前缀 uploads/ 与前导斜杠 —— 后端静态路由挂在 /uploads 下
+ */
+export function toAttachmentRelPath(path: string): string {
+    return String(path || "")
+        .trim()
+        .replace(/^\/?uploads\//, "")
+        .replace(/^\/+/, "");
+}
+
+/**
+ * 按附件相对路径取回原始字节（照抄源项目 canvas-api.ts L339-353）
+ * 用途：打开画布时按 path 重新解析 DXF（几何不进画布文档）、取回模板图/产品主图原图。
+ */
+export async function fetchAttachmentBytes(path: string): Promise<Uint8Array> {
+    const token = getToken();
+    if (!token) throw new CanvasApiError("未登录：请先登录", 401);
+    const rel = toAttachmentRelPath(path);
+    if (!rel) throw new CanvasApiError("附件路径为空", 400);
+    const res = await fetch(`${getBackendUrl()}/uploads/${rel}`, {
+        headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) throw new CanvasApiError(`附件读取失败（HTTP ${res.status}）`, res.status);
+    return new Uint8Array(await res.arrayBuffer());
+}
+
 /* ══════════════ mock（离线调试用，不代表真实功能） ══════════════ */
 
 /** 开发用 mock：固定数据，不联网；仅用于界面调试 */
@@ -232,6 +260,7 @@ export function createMockBackend(): Backend {
         },
         isLoggedIn: () => Boolean(getToken()),
         logout: () => setToken(""),
+        fetchAttachmentBytes: async () => new Uint8Array(),
         uploadAttachment: async () => ({ path: "" }),
         startRecognition: async () => ({ id: `r-${Date.now()}`, status: "pending" }),
         getRecognitionTask: async (taskId) => ({ id: taskId, status: "done" }),
@@ -431,6 +460,10 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
             return res.data ?? { id: taskId, status: "unknown" };
         },
 
+        async fetchAttachmentBytes(path: string) {
+            return fetchAttachmentBytes(path);
+        },
+
         async cancelRecognition(taskId: string) {
             // 后端 routes/api.js L217：POST /ai/recognize/:taskId/cancel
             await requestBase("/api", `/ai/recognize/${encodeURIComponent(taskId)}/cancel`, { method: "POST" });
@@ -457,5 +490,5 @@ export function setBackend(next: Backend): void {
     current = next;
 }
 
-/** 核对表 12 列表头（转出去给表格卡用；唯一来源是 business/reviewColumns.ts） */
-export { BUSINESS_REVIEW_COLUMNS };
+/** 核对表 12 列表头（转出去给表格卡用；唯一来源是 business/reviewRows.ts） */
+export { REVIEW_COLUMNS, REVIEW_HEADERS, COL, REVIEW_COLUMN_COUNT } from "../editor/business/reviewRows";

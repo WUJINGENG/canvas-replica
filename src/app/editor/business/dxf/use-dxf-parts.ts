@@ -1,0 +1,83 @@
+import { useEffect, useState } from "react";
+
+import { fetchAttachmentBytes } from "../../../platform/backend";
+import type { CanvasNodeData } from "./dxfTypes";
+
+import { parseDxfToParts, type DxfPart } from "./parts.js";
+
+/**
+ * use-dxf-parts.ts —— DXF 节点 → 裁片几何（打开节点时按 path 拉原文重解析）
+ *
+ * 为什么不把几何存进画布文档：一个 3MB 的 DXF 解析出近 5 万个点，存进 graph 会让每次保存
+ * 多传几百 KB（实测压缩后仍 60~300KB/文件）。所以文档里只有 `path` + 行数据，
+ * 几何**打开时按需重算**（实测 158~432ms，同 path 只算一次，之后走缓存）。
+ * 这与老项目 dxf-parts/vectorArchive.js 的口径完全一致（"轮廓不落库，只存引用"）。
+ */
+export type DxfPartsState = {
+    status: "idle" | "loading" | "ready" | "error";
+    /** 裁片（含轮廓点、内孔、片名、尺寸、包围盒） */
+    parts: DxfPart[];
+    error?: string;
+};
+
+/** 同一份图纸（同一 path）只解析一次，多节点/重渲染共用 */
+const cache = new Map<string, DxfPart[]>();
+const pending = new Map<string, Promise<DxfPart[]>>();
+
+function loadParts(path: string, fileName: string): Promise<DxfPart[]> {
+    const cached = cache.get(path);
+    if (cached) return Promise.resolve(cached);
+    const inflight = pending.get(path);
+    if (inflight) return inflight;
+    const task = (async () => {
+        const bytes = await fetchAttachmentBytes(path);
+        const result = parseDxfToParts(bytes, { fileName });
+        cache.set(path, result.parts);
+        return result.parts;
+    })().finally(() => {
+        pending.delete(path);
+    });
+    pending.set(path, task);
+    return task;
+}
+
+/** 供调试/测试：清掉解析缓存 */
+export function clearDxfPartsCache() {
+    cache.clear();
+    pending.clear();
+}
+
+export function useDxfParts(node: CanvasNodeData): DxfPartsState {
+    const path = node.metadata?.dxf?.path || "";
+    const fileName = node.metadata?.dxf?.fileName || "";
+    const cached = path ? cache.get(path) : undefined;
+    const [state, setState] = useState<DxfPartsState>(() =>
+        cached ? { status: "ready", parts: cached } : { status: path ? "loading" : "idle", parts: [] },
+    );
+
+    useEffect(() => {
+        if (!path) {
+            setState({ status: "idle", parts: [] });
+            return;
+        }
+        const hit = cache.get(path);
+        if (hit) {
+            setState({ status: "ready", parts: hit });
+            return;
+        }
+        let alive = true;
+        setState({ status: "loading", parts: [] });
+        loadParts(path, fileName)
+            .then((parts) => {
+                if (alive) setState({ status: "ready", parts });
+            })
+            .catch((error: unknown) => {
+                if (alive) setState({ status: "error", parts: [], error: error instanceof Error ? error.message : String(error) });
+            });
+        return () => {
+            alive = false;
+        };
+    }, [path, fileName]);
+
+    return state;
+}
