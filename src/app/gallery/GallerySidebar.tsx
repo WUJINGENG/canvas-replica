@@ -9,7 +9,7 @@
  *   nav.gallery-nav 270×433 @19,136
  *     div.gallery-nav-label「画布」270×29
  *     button.on 270×36 > span.nav-item-main(i>svg 16×16, b「全部画布」) + small「2」
- *     button 270×36「本地资产库」+ small「1」/「在线资产库」/「最近使用」
+ *     button 270×36「本地资产库」+ small「1」/「最近使用」
  *     div.project-tree-root 270×36 > button.project-tree-toggle + button.project-tree-add「＋」(20.64)
  *     div.project-page-list 255×69 > div.project-page-row 243×31
  *        > button.project-page-select(span.project-node-name + small「2」)
@@ -23,11 +23,11 @@ import { V } from "@/shared/scopes";
 import { GALLERY_ICONS, GALLERY_LOGO } from "./galleryIcons";
 import { NEW_API_ICON } from "./newApiIcon";
 
-export type NavKey = "all" | "local" | "online" | "recent" | "shared" | "trash" | "newApi";
+export type NavKey = "all" | "local" | "recent" | "shared" | "trash" | "newApi";
 
 export type GallerySidebarProps = {
     version: string;
-    counts: { all: number; local: number; online?: number; shared: number; trash: number };
+    counts: { all: number; local: number; shared: number; trash: number };
     active: NavKey;
     onNav: (key: NavKey) => void;
     /** showActions：该行是否显示重命名/删除按钮（活体只有部分行显示，属数据状态，不靠下标猜） */
@@ -68,12 +68,12 @@ export function GallerySidebar({ version, counts, active, onNav, groups }: Galle
                     画布
                 </div>
 
-                {/* 四个主导航项：图标来自活体 innerHTML 原文 */}
+                {/* 主导航项：图标来自活体 innerHTML 原文。
+                    「在线资产库」按用户要求已移除（2026-11）；剩余项由 .gallery-nav 的 gap 自动闭合，不留空位。 */}
                 {(
                     [
                         ["all", GALLERY_ICONS.ALL_CANVASES, "全部画布", counts.all],
                         ["local", GALLERY_ICONS.LOCAL_ASSETS, "本地资产库", counts.local],
-                        ["online", GALLERY_ICONS.ONLINE_ASSETS, "在线资产库", undefined],
                         ["recent", GALLERY_ICONS.RECENT, "最近使用", undefined],
                     ] as const
                 ).map(([key, icon, label, count]) =>
