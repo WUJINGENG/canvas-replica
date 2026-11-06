@@ -35,7 +35,7 @@ import { useConnectionDrag } from "./useConnectionDrag";
 import type { GeoCard } from "./connectionGeometry";
 import { deriveTableInputs } from "./deriveTableInputs";
 import { tableConfigOf, inputChannelsOf } from "./nodes/table/tableModel";
-import { isImageCompare, isMosaic, isColorRestore, isGenerator, Un } from "./connectionGeometry";
+import { isImageCompare, isMosaic, isColorRestore, isGenerator, Un, toGeoCard } from "./connectionGeometry";
 import { worldUiVars } from "./fixedUi";
 import { NodeCard } from "./nodes/NodeCard";
 import { BodyDocProvider } from "./nodes/BodyContext";
@@ -198,10 +198,7 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
         margin: canvasMargin(size.w, size.h),
         viewport,
         connections,
-        cardById: (cid) => {
-            const n = nodes.find((x) => x.id === cid);
-            return n ? { id: n.id, kind: n.kind, nodeType: n.nodeType, appId: n.appId, x: n.x, y: n.y, w: n.w, h: n.h, inputs: n.inputs, result: n.result } : null;
-        },
+        cardById: (cid) => toGeoCard(nodes.find((x) => x.id === cid)),
         geoCtx: {
             visualH: (gc) => {
                 const n = nodes.find((x) => x.id === gc.id);
@@ -285,10 +282,7 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
     const connDrag = useConnectionDrag({
         stageEl: () => stageRef.current,
         viewport: () => viewport,
-        cardById: (cid) => {
-            const n = nodes.find((x) => x.id === cid);
-            return n ? { id: n.id, kind: n.kind, nodeType: n.nodeType, appId: n.appId, x: n.x, y: n.y, w: n.w, h: n.h, inputs: n.inputs, result: n.result } : null;
-        },
+        cardById: (cid) => toGeoCard(nodes.find((x) => x.id === cid)),
         geoCtx: geoCtxForDrag,
         canEdit: () => persistence.canEdit,
         addConnection: (c) => {
@@ -772,18 +766,7 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
                         >
                             {/* 连线命中层：真实连线画在 canvas 上，这一层只放透明命中路径 */}
                                         <Connections
-                    cards={nodes.map((n) => ({
-                        id: n.id,
-                        kind: n.kind,
-                        nodeType: n.nodeType,
-                        appId: n.appId,
-                        x: n.x,
-                        y: n.y,
-                        w: n.w,
-                        h: n.h,
-                        inputs: n.inputs,
-                        result: n.result,
-                    }))}
+                    cards={nodes.map(toGeoCard) as never}
                     visualH={(c) => {
                         const n = nodes.find((x) => x.id === c.id);
                         return n ? visualHeightOf(n, measured[n.id] ?? null) : c.h;
