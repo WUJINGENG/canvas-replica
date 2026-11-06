@@ -1,35 +1,34 @@
 /**
- * 新建站点页的样式 —— 版面与「全部画布」页**完全对齐**，颜色字体 100% 走令牌。
+ * 新建站点页的样式 —— 版面与「全部画布」页对齐，颜色字体 100% 走令牌。
  *
- * 【版面基准】直接取本项目现有页面的数值（src/styles/canvas-app.css）：
- *   .gallery-head          min-height:118px; padding:58px 30px 14px; gap:16px
- *   .gallery-head h1       font-size:22px; font-weight:740; letter-spacing:-.45px
- *   .gallery-sub           margin:4px 0 0; font-size:11.5px; line-height:1.4; color:var(--ink-faint); max-width:560px
- *   .gallery-eyebrow       （沿用现有规则，不覆盖）
- *   .grid                  （卡片区，padding 侧向与 head 对齐）
- *   → 所以本文件只负责：内容区左右内边距 = 30px（与 head 相同），内容最大宽 = 560px 视觉列。
+ * 【版面基准】本项目现有页面数值（src/styles/canvas-app.css）：
+ *   .gallery-head   min-height:118px; padding:58px 30px 14px; gap:16px
+ *   .gallery-head h1  font-size:22px; font-weight:740; letter-spacing:-.45px
+ *   .gallery-sub    margin:4px 0 0; font-size:11.5px; line-height:1.4;
+ *                   color:var(--ink-faint); max-width:560px
+ *   .grid           padding:22px 28px 34px; gap:16px
+ *   → 页面对齐口径：左右内边距 30px（与标题区同一条竖线），内容铺满到右边缘（不设 max-width）。
  *
  * 【表单数值】标的 Bj9zVhB9.css（ApiSettings 的 scoped 样式）：
- *   .field                 display:flex; flex-direction:column; gap:6px; margin-bottom:14px
- *   .field label           font-size:13px; color:var(--ink-soft); font-weight:650
- *   .ghost                 border:1px solid mix(--line 80%,transparent)
- *                          background:mix(--glass-hi 70%,transparent)
- *                          border-radius:9px; padding:7px 12px; font-size:12px
- *   .ghost.sm              padding:3px 9px; font-size:11px; border-radius:7px
- *   .ghost:hover:not(:disabled)  border-color/color:var(--accent); background:mix(--accent 8%,--glass-hi)
- *   .ghost:disabled        opacity:.45
+ *   .field          display:flex; flex-direction:column; gap:6px; margin-bottom:14px
+ *   .field label    font-size:13px; color:var(--ink-soft); font-weight:650
+ *   .ghost          border:1px solid mix(--line 80%,transparent);
+ *                   background:mix(--glass-hi 70%,transparent);
+ *                   border-radius:9px; padding:7px 12px; font-size:12px
+ *   .ghost.sm       padding:3px 9px; font-size:11px; border-radius:7px
+ *   .ghost:hover    border-color/color:var(--accent); background:mix(--accent 8%,--glass-hi)
+ *   .ghost:disabled opacity:.45
  *   .secret-input:not(:placeholder-shown)  text-security:disc
  *
- * 【颜色纪律】本文件**不出现任何 #rrggbb / rgb() 字面量**，
- *   全部使用 theme.css 的令牌：--ink --ink-soft --ink-faint --line --line-soft
- *   --glass-hi --accent --canvas-input-line --canvas-param-popover --canvas-param-fill --font。
+ * 【颜色纪律】样式规则里不出现任何 #rrggbb / rgb() 字面量，也没有 font-family 硬编码。
+ *   全部走 theme.css 令牌：--ink --ink-soft --ink-faint --line --line-soft --glass-hi
+ *   --accent --canvas-input-line --canvas-param-popover --canvas-param-fill --font。
  *
- * 【绿色高亮框】标的源码 `.field.guide-focus > input{border-color:#20c875}` 里的 #20c875
- *   是标的写死的值，本项目没有对应令牌。为了不引入硬编码，这里改用 --good 令牌
- *   （= #30d158，同为绿色系），视觉等价且仍然只依赖令牌。已在提交信息里注明这处差异。
+ * 【输入框状态】普通 focus 与其它输入框完全一致（--accent 边框 + 13% 光晕），
+ *   **不使用**标的的绿色 guide-focus（那是协议引导流程态，用户明确不要）。
  */
 
-/* 内容区：与 .gallery-head 的侧向内边距一致（30px） */
+/* 内容区：左右内边距与 .gallery-head 一致（30px），内容铺满到右边缘 */
 .api-site-page {
     display: flex;
     flex-direction: column;
@@ -37,12 +36,11 @@
     font-family: var(--font);
 }
 
-/* 正文列宽：与 .gallery-sub 的 max-width 560px 对齐，保证文字排版同列 */
+/* 表单：铺满可用宽度（与卡片区一致，不再限制 560px） */
 .api-site-form {
     display: flex;
     flex-direction: column;
     width: 100%;
-    max-width: 560px;
 }
 
 /* 源码 .field */
@@ -104,17 +102,12 @@
 .api-site-form textarea::placeholder {
     color: var(--ink-faint);
 }
+/* 所有输入框统一同一套 focus（与其他页面一致，不用绿色引导态） */
 .api-site-form input:focus,
 .api-site-form select:focus,
 .api-site-form textarea:focus {
     border-color: var(--accent);
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 13%, transparent);
-}
-
-/* 绿色高亮（标的用 #20c875 写死；这里用 --good 令牌替代，不引入硬编码） */
-.api-site-form .field.guide-focus > input {
-    border-color: var(--good);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 16%, transparent);
 }
 
 /* 源码 .secret-input */
@@ -123,7 +116,7 @@
     text-security: disc;
 }
 
-/* Base URL + 连接协议 两列 */
+/* Base URL + 连接协议 两列：右侧列固定 200px，其余留给左列 */
 .api-site-form .field-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 200px;
@@ -142,7 +135,7 @@
     line-height: 1.4;
 }
 
-/* 区段标题（模型 / 快速测试）：与 .field label 同级 */
+/* 区段标题（模型 / 快速测试） */
 .api-site-form .field-label {
     display: flex;
     align-items: center;
@@ -155,6 +148,10 @@
 .api-site-form .field-label > span {
     color: var(--ink-faint);
     font-weight: 400;
+}
+/* 「模型」与它下面的空态提示紧挨着 */
+.api-site-form .field-label + .field-hint {
+    margin-top: -2px;
 }
 
 /* 按钮 —— 源码 .ghost / .ghost.sm */
@@ -196,10 +193,10 @@
     margin-bottom: 14px;
 }
 
-/* 手动添加模型行 */
+/* 手动添加模型行：输入框铺满，右侧两个控件固定宽，整行右边缘与其它输入框对齐 */
 .api-site-form .model-add {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 110px auto;
+    grid-template-columns: minmax(0, 1fr) 110px 72px;
     gap: 8px;
     align-items: center;
     margin-bottom: 18px;

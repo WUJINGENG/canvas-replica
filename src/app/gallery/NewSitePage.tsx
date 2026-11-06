@@ -7,7 +7,7 @@
  *   所以外观天然和别的页一致，**不需要另造一套页面外壳**。
  *
  * 【表单结构来源】ApiSettings-DgA4aHQ3.js 真实模板：
- *   div.field[.guide-focus] > label + input      （名称）
+ *   div.field > label + input                    （名称）
  *   div.field.grow > label + input               （Base URL 列）
  *   div > label + select                         （连接协议列）
  *   p                                            （协议 summary）
@@ -26,9 +26,9 @@
  *   api.quickTest=快速测试 · api.testPlaceholder=输入测试内容…
  *   api.enable=启用 · api.save=保存 · api.cancel=取消
  *
- * 【绿色高亮框】源码 `.field.guide-focus > input{border-color:#20c875}`（Bj9zVhB9.css 原值）。
- *   源码触发条件是协议引导流程的当前焦点（`Xo.value && !Wo.value`），不是输入校验；
- *   复刻版无引导流程，按截图（名称框是绿框）固定呈现，此处如实注明来源差异。
+ * 【输入框状态】所有输入框统一用本项目的 focus 样式（--accent 边框 + 13% 光晕），
+ *   **不使用**标的的绿色引导态 `.field.guide-focus`（那是协议引导流程的当前焦点，
+ *   源码触发条件为 `Xo.value && !Wo.value`，与输入校验无关）。
  */
 import { useState } from "react";
 import { V } from "@/shared/scopes";
@@ -118,8 +118,8 @@ export function NewSitePage({ onDone }: { onDone: () => void }) {
           }}
           {...V}
         >
-          {/* 名称：截图里是绿框（源码 .field.guide-focus） */}
-          <div className="field guide-focus" {...V}>
+          {/* 名称 */}
+          <div className="field" {...V}>
             <label {...V}>
               名称
               <small {...V}>
