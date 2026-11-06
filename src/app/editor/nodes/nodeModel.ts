@@ -19,6 +19,14 @@ export type NodeKind =
     | "junction"
     | "llm"
     | "mosaic"
+    /**
+     * 设置面板卡（本项目新增，2026-11-06 用户裁定）。
+     * 用途：带「设置区 / 按钮区 / 内容区」的业务卡 —— 设置表、轮廓、排版、DXF。
+     * 外形参照 LLM 卡；渲染走 bodyRegistry 的 **nodeType 级覆盖**（不按 kind 注册正文），
+     * 因为同一种 panel 卡在不同业务节点里内容完全不同。
+     * 端口：无通用端口（由各 nodeType 的注册表定义声明，见 ports.ts 的 ioOf 回退）。
+     */
+    | "panel"
     | "prompt"
     | "sticky"
     | "table";

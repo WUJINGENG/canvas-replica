@@ -29,6 +29,7 @@
  *           —— 新卡这些值都是空，因此：channel-add 不写 title、group 输出标题不写后缀、ready=false
  */
 import type { NodeKind, NodePort } from "./nodes/nodeModel";
+import { canvasNodeRegistry } from "./canvasNodeRegistry";
 
 type KindLike = { kind: string; nodeType?: string };
 
@@ -54,7 +55,19 @@ const IO_DEF: Record<string, { inputs: string[]; outputs: string[] }> = {
 
 function ioOf(t: KindLike & { nodeType?: string }): { inputs: string[]; outputs: string[] } {
     const type = t.nodeType ?? "";
-    return IO_DEF[type] ?? { inputs: [], outputs: [] };
+    const registered = IO_DEF[type];
+    if (registered) return registered;
+    // 内置类型且没登记在 IO_DEF → 维持原样（没有通用端口；端口由下面各 kind 分支决定）。
+    // 这一条是「行为不变」的闸门：18 个内置类型的端口结果与改动前**逐字一致**。
+    if (!type || type.startsWith("builtin.")) return { inputs: [], outputs: [] };
+    // 自定义类型（业务节点，如 infinite-canvas.dxf）：端口声明**就在它的注册表定义里**。
+    // 为什么这样接：上面的注释一直写的是「definition.inputs」（源码 II/Lp 本来就读定义），
+    // 而实现却读了一张另写的 IO_DEF 表 —— 那是「同一件事两处声明」。
+    // 业务节点不再往 IO_DEF 里加条目，直接以注册表定义为唯一真相。
+    const definition = canvasNodeRegistry.get(type);
+    return definition
+        ? { inputs: definition.inputs.map((i) => i.id), outputs: definition.outputs.map((o) => o.id) }
+        : { inputs: [], outputs: [] };
 }
 
 const isGenerator = (t: KindLike) => t.kind === "generator";

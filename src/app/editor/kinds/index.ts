@@ -22,6 +22,13 @@ const BASIC_KINDS = [
     "image-compare",
     "mosaic",
     "color-restore",
+    /**
+     * 设置面板卡（本项目新增，2026-11-06）。
+     * 与其它 kind 一样按 kind 注册能力；正文不在这里注册 ——
+     * panel 卡的正文按 **nodeType** 注册（同一种卡在不同业务节点内容完全不同），
+     * 由 business/register.ts 的 registerBusinessNodes 统一登记。
+     */
+    "panel",
 ] as const;
 
 export function registerAllKinds(): void {
