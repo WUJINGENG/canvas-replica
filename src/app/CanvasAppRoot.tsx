@@ -63,6 +63,8 @@ export function CanvasAppRoot() {
                         setView("editor");
                     }}
                     onCreateCanvas={() => setView("editor")}
+                    appearance={appearance}
+                    onAppearanceToggle={() => setMode(appearance === "dark" ? "light" : "dark")}
                 />
             ) : (
                 <EditorShell

@@ -25,9 +25,22 @@ export type GalleryMainProps = {
     projects: GalleryProject[];
     onCreateCanvas: () => void;
     onOpenProject: (id: string) => void;
+    /** 当前外观（唯一来源仍是 CanvasAppRoot，这里只透传） */
+    appearance: "light" | "dark";
+    /** 外观两态切换（浅色 ↔ 深色） */
+    onAppearanceToggle: () => void;
 };
 
-export function GalleryMain({ title, eyebrow, subtitle, projects, onCreateCanvas, onOpenProject }: GalleryMainProps) {
+export function GalleryMain({
+    title,
+    eyebrow,
+    subtitle,
+    projects,
+    onCreateCanvas,
+    onOpenProject,
+    appearance,
+    onAppearanceToggle,
+}: GalleryMainProps) {
     return (
         <div className="gallery-main" {...V}>
             <header className="gallery-head" {...V}>
@@ -46,9 +59,16 @@ export function GalleryMain({ title, eyebrow, subtitle, projects, onCreateCanvas
                 </div>
 
                 <div className="gallery-head-actions" {...V}>
-                    <button type="button" className="ghost" title="查看这个账号的云端画布" {...V}>
-                        <span dangerouslySetInnerHTML={{ __html: GALLERY_ICONS.CLOUD_CANVASES }} {...V} />
-                        云端画布
+                    {/* 外观切换：占据原「云端画布」的位置；样式走现有 .ghost，不新造 */}
+                    <button
+                        type="button"
+                        className="ghost"
+                        onClick={onAppearanceToggle}
+                        title={`切换到${appearance === "light" ? "深色" : "浅色"}`}
+                        {...V}
+                    >
+                        <span dangerouslySetInnerHTML={{ __html: appearance === "light" ? GALLERY_ICONS.SUN : GALLERY_ICONS.MOON }} {...V} />
+                        {appearance === "light" ? "浅色" : "深色"}
                     </button>
                     <button type="button" className="ghost" title="导入完整画布包" {...V}>
                         <span dangerouslySetInnerHTML={{ __html: GALLERY_ICONS.IMPORT_CANVAS }} {...V} />

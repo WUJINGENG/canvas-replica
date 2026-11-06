@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 画布列表页 —— `section.gallery`（应用的第一屏）。
  *
  * 【证据】
@@ -23,6 +23,10 @@ export type GalleryViewProps = {
     projects: GalleryProject[];
     onOpenProject: (id: string) => void;
     onCreateCanvas: () => void;
+    /** 当前外观（唯一来源仍是 CanvasAppRoot） */
+    appearance: "light" | "dark";
+    /** 外观两态切换 */
+    onAppearanceToggle: () => void;
 };
 
 /** 演示数据：与活体当前列表一致（基准画布 0 张、未命名画布 9 张） */
@@ -47,7 +51,16 @@ export const DEMO_PROJECTS: GalleryProject[] = [
     },
 ];
 
-export function GalleryView({ version, active, onNav, projects, onOpenProject, onCreateCanvas }: GalleryViewProps) {
+export function GalleryView({
+    version,
+    active,
+    onNav,
+    projects,
+    onOpenProject,
+    onCreateCanvas,
+    appearance,
+    onAppearanceToggle,
+}: GalleryViewProps) {
     return (
         <section className="gallery" {...V}>
             <GallerySidebar
@@ -79,6 +92,8 @@ export function GalleryView({ version, active, onNav, projects, onOpenProject, o
                     projects={projects}
                     onCreateCanvas={onCreateCanvas}
                     onOpenProject={onOpenProject}
+                    appearance={appearance}
+                    onAppearanceToggle={onAppearanceToggle}
                 />
             )}
         </section>
