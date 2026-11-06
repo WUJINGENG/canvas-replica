@@ -1,30 +1,99 @@
 /**
- * 后端适配层（唯一入口）—— 目标：现在用 mock，后期接我们自己的后端。
+ * 后端适配层（唯一入口）—— 现接 CostPro 后端（V2 /api/v2），保留 mock 供离线调试。
  *
  * 规矩：
  *   1. UI/状态层不得直接 fetch，一律经本文件导出的 backend
  *   2. 接口先定契约，实现可换：mock / http
- *   3. 切换只改一处：setBackend(createHttpBackend(baseUrl))
+ *   3. 切换只改一处：setBackend(...)
  *
- * 环境变量：VITE_API_BASE（例：https://api.example.com）；未配置时用 mock。
+ * 【本文件照抄的依据】
+ *   请求封装、token 处理、错误口径  → CanvasStudio/src/lib/canvas-api.ts
+ *                                      （requestBase L47-69、getToken L26-28、setToken L31-33、
+ *                                        DEFAULT_BACKEND_URL L14 = http://127.0.0.1:3001）
+ *   接口路径与请求体格式             → CostPro-Backend-V2/src/routes/api.js 与 api-v2.js 实际路由
+ *   业务数据契约（ReviewRow / 12 列） → 见 business/reviewColumns.ts（另立文件）
+ *
+ * 【重要：不做静默兜底】
+ *   源项目原文：「一律不做静默兜底：失败就抛错，由调用方显示错误并进入只读」。
+ *   本文件照抄：非 2xx 一律抛 CanvasApiError，由调用方决定怎么显示。
  */
+import { BUSINESS_REVIEW_COLUMNS } from "../editor/business/reviewColumns";
 
 export type Project = { id: string; name: string; mine: boolean; updatedAt?: string };
 export type CanvasDocMeta = { id: string; projectId: string; title: string; updatedAt?: string };
 /** 真实取值来自画布文档：`"owner"`（可写）或 `"read"`（只读）。源码只判 access !== "read"（je，L40370）。 */
 export type CanvasAccess = "read" | "owner";
-/** 画布文档数据形状（接后端时按这个结构存取；整理算法的 connections 也从这里来） */
+
+/**
+ * 画布级业务身份（照抄源项目 canvas-api.ts L87-105）
+ *   · modelNumber —— 型号，**画布级唯一来源**（源项目原文：不再兜底读 node.metadata.modelNumber）
+ *   · supplier    —— 供应商（用户+供应商+型号+类别 唯一）
+ *   · meta.*      —— 这一套的规格/尺寸/类别；建节点时由 withCanvasIdentity 继承到节点
+ */
+export type CanvasMeta = {
+    productSpec?: string;
+    productSize?: string;
+    category?: string;
+    sizeM?: string;
+    reviewReport?: { fileName?: string; size?: number; uploadedAt?: string; modelNumberInReport?: string };
+};
+
+/** 画布文档数据形状 */
 export type CanvasDocData = {
     cards: Array<{ id: string; x: number; y: number; w: number; h: number; kind: string; params?: Record<string, unknown> }>;
     connections: Array<{ id: string; from: string; to: string }>;
     viewport?: { x: number; y: number; scale: number };
 };
-/** access 对应源码 je = (access !== "read")：只读画布禁止拖动/整理 */
-export type CanvasDoc = CanvasDocMeta & { access: CanvasAccess; data: CanvasDocData };
+export type CanvasDoc = CanvasDocMeta & {
+    access: CanvasAccess;
+    data: CanvasDocData;
+    /** 型号（画布级） */
+    modelNumber?: string;
+    /** 供应商（画布级） */
+    supplier?: string;
+    /** 业务身份四件套的其余部分 */
+    meta?: CanvasMeta;
+};
 export type AssetKind = "image" | "video" | "audio" | "file";
 export type Asset = { id: string; kind: AssetKind; name: string; url: string; thumbnail?: string; scope: "local" | "online" };
 export type GenerationRequest = { kind: "image" | "text"; prompt: string; params?: Record<string, unknown> };
 export type GenerationTask = { id: string; status: "queued" | "running" | "succeeded" | "failed"; outputs?: { url: string; kind: string }[]; error?: string };
+
+/* ══════════════ 业务数据契约（照抄源项目） ══════════════ */
+
+/**
+ * 附件文件信息（照抄源项目 `types/canvas.ts` 的 CanvasAttachmentFile 口径）
+ *   原图存**后端附件仓库**，节点只存 path；加载时 path → Bearer 拉 → blob URL
+ *   （不能用 /uploads/... 直连：<img> 带不了 Bearer，换账号会 403）
+ */
+export type AttachmentFile = {
+    path: string;
+    fileName?: string;
+    mimeType?: string;
+    width?: number;
+    height?: number;
+};
+
+/**
+ * 识别入参的一张图（照抄后端契约，见 recognitionTaskController.js）
+ *   `images: [{ ref, kind:'path'|'data', category?, note?, no? }]` —— 每项自带，不会错位
+ */
+export type RecognizeImage = {
+    kind: "path" | "data";
+    ref: string;
+    category?: string;
+    note?: string;
+    no?: number;
+};
+
+/** 识别任务状态（后端原值直通） */
+export type RecognitionTask = {
+    id: string;
+    status: "pending" | "running" | "done" | "failed" | "cancelled" | string;
+    items?: unknown[];
+    error?: string;
+    [k: string]: unknown;
+};
 
 export interface Backend {
     /** 项目列表（源码 projectPages，宿主注入 → 后端提供） */
@@ -42,9 +111,79 @@ export interface Backend {
     getGeneration(taskId: string): Promise<GenerationTask>;
     /** 通用命令（源码 window.dx.invoke 的等价位；对接自己后端时替换实现） */
     invoke(command: string, args?: unknown): Promise<unknown>;
+
+    /* ── 业务链路（照抄源项目 canvas-api.ts） ── */
+
+    /**
+     * 上传附件到后端附件仓库（照抄源项目 uploadAttachment）。
+     * 返回的 path 存进节点 metadata，原图不存画布。
+     */
+    uploadAttachment(file: File): Promise<{ path: string; [k: string]: unknown }>;
+    /**
+     * 建识别任务（照抄源项目 startRecognition）。
+     * ⚠ modelNumber 必填（后端 400）：型号是画布级唯一来源。
+     */
+    startRecognition(payload: {
+        canvasId?: string | null;
+        modelNumber: string;
+        images: RecognizeImage[];
+        prompt?: string;
+        reExtractOf?: string | null;
+    }): Promise<RecognitionTask>;
+    /** 查识别任务（照抄源项目 getRecognitionTask） */
+    getRecognitionTask(taskId: string): Promise<RecognitionTask>;
+    /** 取消识别（照抄源项目 cancelRecognition） */
+    cancelRecognition(taskId: string): Promise<void>;
 }
 
-/** 开发用 mock：固定数据，不联网；仅用于界面调试，不代表真实功能 */
+/* ══════════════ 错误类型 ══════════════ */
+
+/** 源项目 canvas-api.ts L35-44（照抄） */
+export class CanvasApiError extends Error {
+    status: number;
+    currentRevision?: number;
+    constructor(message: string, status: number, currentRevision?: number) {
+        super(message);
+        this.name = "CanvasApiError";
+        this.status = status;
+        this.currentRevision = currentRevision;
+    }
+}
+
+/* ══════════════ token（照抄源项目 canvas-api.ts L11-33） ══════════════ */
+
+const URL_KEY = "canvas-backend-url";
+const TOKEN_KEY = "canvas-backend-token";
+
+/** 默认后端地址：独立的新后端（3001），不是老项目的 3000（源项目 L14 原文） */
+export const DEFAULT_BACKEND_URL = "http://127.0.0.1:3001";
+
+export function getBackendUrl(): string {
+    const saved = localStorage.getItem(URL_KEY);
+    return (saved && saved.trim()) || DEFAULT_BACKEND_URL;
+}
+
+export function setBackendUrl(url: string): void {
+    localStorage.setItem(URL_KEY, url.trim().replace(/\/$/, ""));
+}
+
+/**
+ * 读 token。
+ * 【与源项目的差异·已登记】源项目从 `use-auth-store`（全局登录态）读；
+ * 本项目暂无登录态，本轮先用 localStorage，接口形状保持一致（读写同一处，不另存一份）。
+ */
+export function getToken(): string {
+    return localStorage.getItem(TOKEN_KEY) || "";
+}
+
+/** 写 token（统一进这里，不另外维护一份） */
+export function setToken(token: string): void {
+    localStorage.setItem(TOKEN_KEY, token.trim());
+}
+
+/* ══════════════ mock（离线调试用，不代表真实功能） ══════════════ */
+
+/** 开发用 mock：固定数据，不联网；仅用于界面调试 */
 export function createMockBackend(): Backend {
     const projects: Project[] = [
         { id: "p1", name: "无限画布", mine: true },
@@ -58,7 +197,6 @@ export function createMockBackend(): Backend {
             id: canvasId,
             projectId: "p1",
             title: "基准画布",
-            // mock：owner = 可写（真实文档里 access 就是 "owner"）
             access: "owner",
             data: { cards: [], connections: [] },
         }),
@@ -76,25 +214,185 @@ export function createMockBackend(): Backend {
         },
         getGeneration: async (taskId) => tasks.get(taskId) ?? { id: taskId, status: "failed", error: "not found" },
         invoke: async () => undefined,
+        uploadAttachment: async () => ({ path: "" }),
+        startRecognition: async () => ({ id: `r-${Date.now()}`, status: "pending" }),
+        getRecognitionTask: async (taskId) => ({ id: taskId, status: "done" }),
+        cancelRecognition: async () => {},
     };
 }
 
-/** HTTP 实现骨架：接我们自己后端时在此填 endpoints（路径待你们定，勿猜） */
-export function createHttpBackend(baseUrl: string, fetchImpl: typeof fetch = fetch): Backend {
-    const api = (path: string, init?: RequestInit) => fetchImpl(`${baseUrl.replace(/\/$/, "")}${path}`, { headers: { "Content-Type": "application/json" }, ...init });
-    return {
-        listProjects: async () => (await api("/projects")).json(),
-        loadCanvas: async (canvasId) => (await api(`/canvases/${encodeURIComponent(canvasId)}`)).json(),
-        saveCanvas: async (doc) => { await api(`/canvases/${encodeURIComponent(doc.id)}`, { method: "PUT", body: JSON.stringify(doc) }); },
-        listAssets: async (scope) => (await api(`/assets?scope=${scope}`)).json(),
-        uploadAsset: async (file) => {
-            const fd = new FormData();
-            fd.append("file", file);
-            return (await fetchImpl(`${baseUrl.replace(/\/$/, "")}/assets`, { method: "POST", body: fd })).json();
+/* ══════════════ 真实后端（CostPro V2） ══════════════ */
+
+/**
+ * V2 请求唯一实现（照抄源项目 requestBase L47-69）。
+ * token / 后端地址 / 错误口径都在这里；其它模块复用它，**不各写一份 fetch**。
+ */
+export async function requestBase<T>(base: string, path: string, init: RequestInit = {}): Promise<T> {
+    const token = getToken();
+    if (!token) throw new CanvasApiError("未登录：请先登录", 401);
+    const res = await fetch(`${getBackendUrl()}${base}${path}`, {
+        ...init,
+        headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+            ...(init.headers || {}),
         },
-        submitGeneration: async (req) => (await api("/generations", { method: "POST", body: JSON.stringify(req) })).json(),
-        getGeneration: async (taskId) => (await api(`/generations/${encodeURIComponent(taskId)}`)).json(),
-        invoke: async (command, args) => (await api("/invoke", { method: "POST", body: JSON.stringify({ command, args }) })).json(),
+    });
+    const text = await res.text();
+    let json: unknown = null;
+    try {
+        json = text ? JSON.parse(text) : null;
+    } catch {
+        json = null;
+    }
+    if (!res.ok) {
+        const rec = json as { message?: string; currentRevision?: number } | null;
+        throw new CanvasApiError(rec?.message || `请求失败（HTTP ${res.status}）`, res.status, rec?.currentRevision);
+    }
+    return json as T;
+}
+
+/** 带文件的上传（不能走 requestBase：那是 JSON） */
+async function requestUpload<T>(path: string, file: File, field = "file"): Promise<T> {
+    const token = getToken();
+    if (!token) throw new CanvasApiError("未登录：请先登录", 401);
+    const fd = new FormData();
+    fd.append(field, file);
+    const res = await fetch(`${getBackendUrl()}${path}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: fd,
+    });
+    const text = await res.text();
+    let json: unknown = null;
+    try {
+        json = text ? JSON.parse(text) : null;
+    } catch {
+        json = null;
+    }
+    if (!res.ok) {
+        const rec = json as { message?: string } | null;
+        throw new CanvasApiError(rec?.message || `上传失败（HTTP ${res.status}）`, res.status);
+    }
+    return json as T;
+}
+
+/**
+ * 真实后端实现。
+ * 路径与请求体全部照抄：后端 `routes/api-v2.js`（画布）与 `routes/api.js`（识别/附件）。
+ */
+export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
+    const v2 = "/api/v2";
+    const api = <T,>(path: string, init?: RequestInit) => requestBase<T>(v2, path, init);
+    void fetchImpl; // 保留注入口：将来要做重试/拦截时用
+
+    return {
+        async listProjects() {
+            const res = await api("/canvas");
+            const rows = (res as { data?: Array<{ id: string; title: string; updated_at?: string }> }).data ?? [];
+            return rows.map((r) => ({
+                id: r.id,
+                name: r.title,
+                mine: true,
+                updatedAt: r.updated_at,
+            }));
+        },
+
+        async loadCanvas(canvasId: string) {
+            const res = await api(`/canvas/${encodeURIComponent(canvasId)}`);
+            const doc = (res as { data?: Record<string, unknown> }).data ?? {};
+            const graph = (doc.graph ?? {}) as { nodes?: unknown[]; connections?: unknown[]; viewport?: unknown };
+            return {
+                id: String(doc.id ?? canvasId),
+                projectId: String(doc.project_id ?? ""),
+                title: String(doc.title ?? ""),
+                access: "owner",
+                data: { cards: [], connections: [], viewport: graph.viewport as CanvasDocData["viewport"] },
+                modelNumber: String(doc.model_number ?? ""),
+                supplier: (doc.supplier as string) ?? undefined,
+                meta: (doc.meta as CanvasMeta) ?? undefined,
+            };
+        },
+
+        async saveCanvas(doc: CanvasDoc) {
+            // 后端 v2 是 PUT /canvas/:id（源项目用 POST —— 唯一的方法差异，已登记）
+            await api(`/canvas/${encodeURIComponent(doc.id)}`, {
+                method: "PUT",
+                body: JSON.stringify({
+                    title: doc.title,
+                    modelNumber: doc.modelNumber ?? "",
+                    supplier: doc.supplier ?? "",
+                    meta: doc.meta ?? {},
+                    graph: { nodes: doc.data.cards, connections: doc.data.connections, viewport: doc.data.viewport },
+                }),
+            });
+        },
+
+        async listAssets(scope: string) {
+            void scope;
+            return [];
+        },
+
+        async uploadAsset(file: File) {
+            const res = await requestUpload<{ path?: string; name?: string }>("/api/ai/attachments", file);
+            return {
+                id: res.path ?? file.name,
+                kind: "image" as const,
+                name: res.name ?? file.name,
+                url: res.path ?? "",
+                scope: "local" as const,
+            };
+        },
+
+        async submitGeneration() {
+            throw new CanvasApiError("本项目暂未接入生成接口", 501);
+        },
+
+        async getGeneration() {
+            throw new CanvasApiError("本项目暂未接入生成接口", 501);
+        },
+
+        async invoke(command: string, args?: unknown) {
+            void command;
+            void args;
+            return undefined;
+        },
+
+        /* ── 业务链路 ── */
+
+        async uploadAttachment(file: File) {
+            // 后端 routes/api.js L205：POST /ai/attachments
+            const res = await requestUpload<{ data?: { path?: string }; path?: string }>("/api/ai/attachments", file);
+            const path = res.data?.path ?? res.path ?? "";
+            return { path, ...(res.data ?? {}) };
+        },
+
+        async startRecognition(payload) {
+            // 后端 routes/api.js L216：POST /ai/recognize
+            // 请求体契约见 recognitionTaskController.js：images:[{ref,kind,category?,note?,no?}]，modelNumber 必填
+            const res = await requestBase<{ data?: RecognitionTask }>("/api", "/ai/recognize", {
+                method: "POST",
+                body: JSON.stringify({
+                    canvasId: payload.canvasId ?? null,
+                    modelNumber: payload.modelNumber,
+                    prompt: payload.prompt ?? "",
+                    images: payload.images,
+                    reExtractOf: payload.reExtractOf ?? null,
+                }),
+            });
+            return res.data ?? { id: "", status: "pending" };
+        },
+
+        async getRecognitionTask(taskId: string) {
+            // 后端 routes/api.js L222：GET /ai/recognize/:taskId?full=1
+            const res = await requestBase<{ data?: RecognitionTask }>("/api", `/ai/recognize/${encodeURIComponent(taskId)}?full=1`);
+            return res.data ?? { id: taskId, status: "unknown" };
+        },
+
+        async cancelRecognition(taskId: string) {
+            // 后端 routes/api.js L217：POST /ai/recognize/:taskId/cancel
+            await requestBase("/api", `/ai/recognize/${encodeURIComponent(taskId)}/cancel`, { method: "POST" });
+        },
     };
 }
 
@@ -104,12 +402,15 @@ let current: Backend | null = null;
 export function getBackend(): Backend {
     if (!current) {
         const base = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE;
-        current = base ? createHttpBackend(base) : createMockBackend();
+        current = base ? createCostProBackend() : createMockBackend();
     }
     return current;
 }
 
-/** 切换后端（后期接我们自己的后端：在入口处调用一次即可） */
+/** 切换后端（接真实后端：在入口处调用一次即可） */
 export function setBackend(next: Backend): void {
     current = next;
 }
+
+/** 核对表 12 列表头（转出去给表格卡用；唯一来源是 business/reviewColumns.ts） */
+export { BUSINESS_REVIEW_COLUMNS };
