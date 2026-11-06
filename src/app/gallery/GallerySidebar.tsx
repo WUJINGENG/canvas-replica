@@ -73,7 +73,7 @@ export function GallerySidebar({ version, counts, active, onNav, groups }: Galle
                 {(
                     [
                         ["all", GALLERY_ICONS.ALL_CANVASES, "全部画布", counts.all],
-                        ["local", GALLERY_ICONS.LOCAL_ASSETS, "本地资产库", counts.local],
+                        ["local", GALLERY_ICONS.LOCAL_ASSETS, "本地配置表", counts.local],
                         ["recent", GALLERY_ICONS.RECENT, "最近使用", undefined],
                     ] as const
                 ).map(([key, icon, label, count]) =>
