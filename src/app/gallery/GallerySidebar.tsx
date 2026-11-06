@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 左侧栏 —— `section.gallery > aside.gallery-sidebar`。
  *
  * 【证据】活体快照 baseline/daemon-gallery.json：
@@ -131,11 +131,6 @@ export function GallerySidebar({ version, counts, active, onNav, groups }: Galle
                 </div>
                 {item("shared", GALLERY_ICONS.SHARED_WITH_ME, "与我共享", counts.shared)}
 
-                <div className="gallery-nav-label" {...V}>
-                    管理
-                </div>
-                {item("trash", GALLERY_ICONS.TRASH, "回收站", counts.trash)}
-
                 {/* 设置：与「画布」「协作」「管理」同级的灰标题 */}
                 <div className="gallery-nav-label" {...V}>
                     设置
@@ -152,6 +147,12 @@ export function GallerySidebar({ version, counts, active, onNav, groups }: Galle
                         <b {...V}>新建 API</b>
                     </span>
                 </button>
+
+                {/* 管理：放在最下面（用户要求） */}
+                <div className="gallery-nav-label" {...V}>
+                    管理
+                </div>
+                {item("trash", GALLERY_ICONS.TRASH, "回收站", counts.trash)}
             </nav>
         </aside>
     );
