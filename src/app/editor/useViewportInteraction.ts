@@ -15,6 +15,7 @@ import { intersectCards, marqueeFrom, mergeSelection, toWorldRect, type CardBox,
 import { dragDelta, dragMoved, dragOrigin, type DragOrigin } from "./dragMath";
 import { applySnap, buildSnapPlan, type SnapPlan } from "./snap";
 import { POINTER_OWNERS, WHEEL_OWNERS } from "./interaction/eventBoundary";
+import { applyPortMagnets, resetPortMagnets } from "./interaction/portMagnet";
 import { isPlacementTool } from "./placement";
 import { makeResizeStart, resizeTo, type Corner, type ResizeNodeGeom, type ResizeStart } from "./resize";
 import type { ToolId } from "./CanvasTools";
@@ -131,6 +132,8 @@ export function useViewportInteraction(
         let pan: PanState | null = null;
         let marquee: MarqueeState | null = null;
         let drag: { ids: string[]; origin: DragOrigin; plan: SnapPlan | null; duplicateOnDrag: boolean; duplicated: boolean } | null = null;
+        /** 端口磁吸的 rAF 句柄（源码 xr L61664） */
+        let magnetFrame = 0;
         let resize: { start: ResizeStart } | null = null;
         /** 多选整体缩放：起点世界坐标 + 角 */
         let multi: { corner: Corner; startWorldX: number; startWorldY: number } | null = null;
@@ -340,6 +343,19 @@ export function useViewportInteraction(
         };
 
         const onPointerMove = (e: PointerEvent) => {
+            /*
+             * 源码 F7 L61682 → B7 L61691：**只要鼠标在画布上移动**就刷新端口磁吸，
+             * 不需要按下、也不需要拖线。这是"靠近端口 → 端口滑过来并变蓝"的效果来源。
+             * 用 rAF 合并（源码同样用 requestAnimationFrame）。
+             */
+            if (!magnetFrame && !pan && !marquee && !drag && !resize && !multi) {
+                const px = e.clientX;
+                const py = e.clientY;
+                magnetFrame = window.requestAnimationFrame(() => {
+                    magnetFrame = 0;
+                    applyPortMagnets(el, vpRef.current.scale, px, py);
+                });
+            }
             // 放置模式：只要没在拖拽/框选/平移，就把舞台局部坐标报给上层（画放置预览）
             if (!pan && !marquee && !drag && isPlacementTool(toolRef.current as never)) {
                 const rect = el.getBoundingClientRect();
@@ -491,6 +507,8 @@ export function useViewportInteraction(
         el.addEventListener("pointercancel", endGesture);
         // 指针离开画布：源码 OE()（L65003）清 Ui/aa → 预览消失
         const onLeave = () => optRef.current.onPlacementLeave();
+        // 鼠标离开画布 → 磁吸复位（源码 Bb L61666）
+        el.addEventListener("pointerleave", () => resetPortMagnets(el));
         el.addEventListener("pointerleave", onLeave);
         return () => {
             el.removeEventListener("wheel", onWheel);
