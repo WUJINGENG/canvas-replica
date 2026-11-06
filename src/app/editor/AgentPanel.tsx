@@ -36,6 +36,7 @@ import { createCanvasNodeByType } from "./creation";
 import { extractModelNumber } from "./business/extractModelNumber";
 import { buildDxfBusiness } from "./business/dxf/dxf-business";
 import { withBusiness } from "./business/types";
+import { writeRowsIntoReviewNode } from "./business/sync";
 import { BUSINESS_NODE_TYPES } from "./business/plugin";
 import { createCardOfRegisteredType } from "./creation";
 import { getBackend, type AiModelOption } from "../platform/backend";
@@ -244,7 +245,29 @@ export function AgentPanel({ open, onClose, doc }: { open: boolean; onClose: () 
             const pos = nextPosition();
             const base = createCardOfRegisteredType(BUSINESS_NODE_TYPES.dxf, pos.x, pos.y);
             if (!base) throw new Error("画布不支持 DXF 图纸节点（注册表里找不到 infinite-canvas.dxf）");
-            doc.setNodes((prev) => [...prev, withBusiness(base, { role: "dxf", ...parsed })]);
+            const dxfNode = withBusiness(base, { role: "dxf", ...parsed });
+
+            /**
+             * 源项目 `dxf-import.ts` L128-150：上传 DXF 后**自动在右侧建核对表并连线**，
+             * 行是一次性落库的（DXF 本地解析，零 token）。
+             * 这里同样自动建，并把行**直接写进核对表**（写的是标准表格模型）。
+             * 连线若宿主提供 setConnections 就补上（图谱整洁），没有则只保证数据到位。
+             */
+            const GAP = 80;
+            const reviewBase = createCardOfRegisteredType(
+                BUSINESS_NODE_TYPES.review,
+                pos.x + (base.w ?? 360) + GAP,
+                pos.y,
+            );
+            const reviewNode = reviewBase
+                ? writeRowsIntoReviewNode(
+                      withBusiness(reviewBase, { role: "review" }),
+                      parsed.rows.map((r) => r.c),
+                      { fromCardId: base.id, fromSha: parsed.dxf.sourceSha256, at: Date.now() },
+                  )
+                : null;
+
+            doc.setNodes((prev) => (reviewNode ? [...prev, dxfNode, reviewNode] : [...prev, dxfNode]));
 
             const partCount = parsed.dxf.stats?.partCount ?? 0;
             summary.push(

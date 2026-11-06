@@ -35,7 +35,7 @@ export type ReviewSync = {
  * 同时写 `protocolParams.table` 与 `node.data`（与 `tableOps.writeShape` 一致，
  * 保证「服务端同步 / 读回 / 手改」三条路看到的是同一份数据）。
  */
-function writeRowsIntoReview(node: NodeModel, rows: string[][], sync: ReviewSync): NodeModel {
+export function writeRowsIntoReviewNode(node: NodeModel, rows: string[][], sync: ReviewSync): NodeModel {
     const params = (node.params ?? {}) as Record<string, unknown>;
     const pp = (params.protocolParams ?? {}) as Record<string, unknown>;
     const table = (pp.table ?? {}) as Record<string, unknown>;
@@ -84,7 +84,7 @@ export function syncDxfRowsIntoReviews(nodes: NodeModel[], connections: Connecti
 
         patches.set(
             to.id,
-            writeRowsIntoReview(to, sourceRows.map((r) => r.c), { fromCardId: from.id, fromSha: sourceSha, at: Date.now() }),
+            writeRowsIntoReviewNode(to, sourceRows.map((r) => r.c), { fromCardId: from.id, fromSha: sourceSha, at: Date.now() }),
         );
     }
 
