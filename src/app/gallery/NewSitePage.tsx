@@ -32,242 +32,284 @@
  */
 import { useState } from "react";
 import { V } from "@/shared/scopes";
-import { SITE_PROTOCOLS, saveSite, type ModelCap, type SiteModel } from "./settingsStore";
+import {
+  SITE_PROTOCOLS,
+  saveSite,
+  type ModelCap,
+  type SiteModel,
+} from "./settingsStore";
 
 /** 源码 tc("api.llm") / api.image / api.video / api.audio / api.other */
 const CAP_OPTIONS: { value: ModelCap; label: string }[] = [
-    { value: "llm", label: "LLM" },
-    { value: "image", label: "图像" },
-    { value: "video", label: "视频" },
-    { value: "audio", label: "音频" },
-    { value: "other", label: "其他" },
+  { value: "llm", label: "LLM" },
+  { value: "image", label: "图像" },
+  { value: "video", label: "视频" },
+  { value: "audio", label: "音频" },
+  { value: "other", label: "其他" },
 ];
 
 export function NewSitePage({ onDone }: { onDone: () => void }) {
-    const [name, setName] = useState("");
-    const [baseUrl, setBaseUrl] = useState("");
-    const [apiKey, setApiKey] = useState("");
-    const [protocol, setProtocol] = useState("openai");
-    const [enabled, setEnabled] = useState(true);
-    const [models, setModels] = useState<SiteModel[]>([]);
-    const [draftModel, setDraftModel] = useState("");
-    const [draftCap, setDraftCap] = useState<ModelCap>("llm");
-    const [testInput, setTestInput] = useState("");
-    const [notice, setNotice] = useState("");
+  const [name, setName] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [protocol, setProtocol] = useState("openai");
+  const [enabled, setEnabled] = useState(true);
+  const [models, setModels] = useState<SiteModel[]>([]);
+  const [draftModel, setDraftModel] = useState("");
+  const [draftCap, setDraftCap] = useState<ModelCap>("llm");
+  const [testInput, setTestInput] = useState("");
+  const [notice, setNotice] = useState("");
 
-    const summary = SITE_PROTOCOLS.find((p) => p.id === protocol)?.summary;
+  const summary = SITE_PROTOCOLS.find((p) => p.id === protocol)?.summary;
 
-    const addModel = () => {
-        const model = draftModel.trim();
-        if (!model) return;
-        if (models.some((m) => m.model === model)) {
-            setNotice(`模型「${model}」已存在`);
-            return;
-        }
-        setModels((prev) => [...prev, { model, caps: [draftCap] }]);
-        setDraftModel("");
-        setNotice("");
-    };
+  const addModel = () => {
+    const model = draftModel.trim();
+    if (!model) return;
+    if (models.some((m) => m.model === model)) {
+      setNotice(`模型「${model}」已存在`);
+      return;
+    }
+    setModels((prev) => [...prev, { model, caps: [draftCap] }]);
+    setDraftModel("");
+    setNotice("");
+  };
 
-    const submit = () => {
-        if (!name.trim()) {
-            setNotice("请填写名称");
-            return;
-        }
-        saveSite({ name, base_url: baseUrl, api_key: apiKey, protocol, enabled, models });
-        onDone();
-    };
+  const submit = () => {
+    if (!name.trim()) {
+      setNotice("请填写名称");
+      return;
+    }
+    saveSite({
+      name,
+      base_url: baseUrl,
+      api_key: apiKey,
+      protocol,
+      enabled,
+      models,
+    });
+    onDone();
+  };
 
-    return (
-        <div className="gallery-main" {...V}>
-            {/* 标题行：完全复用现有页面的 .gallery-head 结构 */}
-            <header className="gallery-head" {...V}>
-                <div {...V}>
-                    <div className="gallery-title-row" {...V}>
-                        <div {...V}>
-                            <span className="gallery-eyebrow" {...V}>
-                                API
-                            </span>
-                            <h1 {...V}>新建站点</h1>
-                        </div>
-                    </div>
-                    <p className="gallery-sub" {...V}>
-                        配置 Agent 可使用的模型服务与连接方式。
-                    </p>
-                </div>
-            </header>
-
-            <form
-                className="api-site-form"
-                onSubmit={(e) => {
-                    e.preventDefault();
-                    submit();
-                }}
-                {...V}
-            >
-                {/* 名称：截图里是绿框（源码 .field.guide-focus） */}
-                <div className="field guide-focus" {...V}>
-                    <label {...V}>
-                        名称
-                        <small {...V}>
-                            <input
-                                type="checkbox"
-                                checked={enabled}
-                                onChange={(e) => setEnabled(e.target.checked)}
-                                {...V}
-                            />
-                            启用
-                        </small>
-                    </label>
-                    <input
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder="例如：OpenAI 官方 / 我的中转站"
-                        spellCheck={false}
-                        {...V}
-                    />
-                </div>
-
-                {/* Base URL + 连接协议 */}
-                <div className="field-row" {...V}>
-                    <div className="field grow" {...V}>
-                        <label {...V}>Base URL</label>
-                        <input
-                            value={baseUrl}
-                            onChange={(e) => setBaseUrl(e.target.value)}
-                            placeholder="https://api.openai.com"
-                            spellCheck={false}
-                            {...V}
-                        />
-                    </div>
-                    <div className="field" {...V}>
-                        <label {...V}>连接协议</label>
-                        <select value={protocol} onChange={(e) => setProtocol(e.target.value)} {...V}>
-                            {SITE_PROTOCOLS.map((p) => (
-                                <option key={p.id} value={p.id} {...V}>
-                                    {p.label}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
-                </div>
-                {summary ? (
-                    <p className="field-hint" {...V}>
-                        {summary}
-                    </p>
-                ) : null}
-
-                {/* API Key */}
-                <div className="field" {...V}>
-                    <label {...V}>API Key</label>
-                    <input
-                        className="secret-input"
-                        type="text"
-                        value={apiKey}
-                        onChange={(e) => setApiKey(e.target.value)}
-                        placeholder="sk-..."
-                        autoComplete="one-time-code"
-                        name="provider-api-token"
-                        spellCheck={false}
-                        {...V}
-                    />
-                </div>
-
-                <div className="field-actions" {...V}>
-                    <button type="button" className="ghost sm" onClick={() => setNotice("验证协议：本轮只做界面，尚未接线")} {...V}>
-                        验证协议
-                    </button>
-                    <button type="button" className="ghost sm" onClick={() => setNotice("拉取模型：本轮只做界面，尚未接线")} {...V}>
-                        拉取模型
-                    </button>
-                </div>
-
-                {/* 模型 */}
-                <div className="field-label" {...V}>
-                    模型
-                    <span {...V}>{`（${models.length} 个）`}</span>
-                </div>
-                {models.length ? (
-                    <div className="model-list" {...V}>
-                        {models.map((m) => (
-                            <div className="model-row" key={m.model} {...V}>
-                                <div {...V}>
-                                    <strong {...V}>{m.name || m.model}</strong>
-                                    <small {...V}>{m.model}</small>
-                                </div>
-                                <em {...V}>{m.caps.join(" / ")}</em>
-                                <button
-                                    type="button"
-                                    className="ghost sm"
-                                    onClick={() => setModels((prev) => prev.filter((x) => x.model !== m.model))}
-                                    {...V}
-                                >
-                                    移除
-                                </button>
-                            </div>
-                        ))}
-                    </div>
-                ) : (
-                    <p className="field-hint" {...V}>
-                        还没有模型。手动添加，或点击“拉取模型”。
-                    </p>
-                )}
-
-                <div className="model-add" {...V}>
-                    <input
-                        value={draftModel}
-                        onChange={(e) => setDraftModel(e.target.value)}
-                        onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                                e.preventDefault();
-                                addModel();
-                            }
-                        }}
-                        placeholder="手动添加模型名，回车确认"
-                        {...V}
-                    />
-                    <select value={draftCap} onChange={(e) => setDraftCap(e.target.value as ModelCap)} {...V}>
-                        {CAP_OPTIONS.map((c) => (
-                            <option key={c.value} value={c.value} {...V}>
-                                {c.label}
-                            </option>
-                        ))}
-                    </select>
-                    <button type="button" className="ghost sm" onClick={addModel} disabled={!draftModel.trim()} {...V}>
-                        添加
-                    </button>
-                </div>
-
-                {/* 快速测试 */}
-                <div className="field-label" {...V}>
-                    快速测试
-                </div>
-                <div className="field" {...V}>
-                    <textarea
-                        rows={5}
-                        value={testInput}
-                        onChange={(e) => setTestInput(e.target.value)}
-                        placeholder="输入测试内容…"
-                        aria-label="测试内容"
-                        {...V}
-                    />
-                </div>
-
-                {notice ? (
-                    <p className="field-hint" {...V}>
-                        {notice}
-                    </p>
-                ) : null}
-
-                <div className="field-actions" {...V}>
-                    <button type="submit" className="ghost" {...V}>
-                        保存
-                    </button>
-                    <button type="button" className="ghost" onClick={onDone} {...V}>
-                        取消
-                    </button>
-                </div>
-            </form>
+  return (
+    <div className="gallery-main" {...V}>
+      {/* 标题行：完全复用现有页面的 .gallery-head 结构 */}
+      <header className="gallery-head" {...V}>
+        <div {...V}>
+          <div className="gallery-title-row" {...V}>
+            <div {...V}>
+              <span className="gallery-eyebrow" {...V}>
+                API
+              </span>
+              <h1 {...V}>新建站点</h1>
+            </div>
+          </div>
+          <p className="gallery-sub" {...V}>
+            配置 Agent 可使用的模型服务与连接方式。
+          </p>
         </div>
-    );
+      </header>
+
+      <div className="api-site-page" {...V}>
+        <form
+          className="api-site-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+          {...V}
+        >
+          {/* 名称：截图里是绿框（源码 .field.guide-focus） */}
+          <div className="field guide-focus" {...V}>
+            <label {...V}>
+              名称
+              <small {...V}>
+                <input
+                  type="checkbox"
+                  checked={enabled}
+                  onChange={(e) => setEnabled(e.target.checked)}
+                  {...V}
+                />
+                启用
+              </small>
+            </label>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="例如：OpenAI 官方 / 我的中转站"
+              spellCheck={false}
+              {...V}
+            />
+          </div>
+
+          {/* Base URL + 连接协议 */}
+          <div className="field-row" {...V}>
+            <div className="field grow" {...V}>
+              <label {...V}>Base URL</label>
+              <input
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder="https://api.openai.com"
+                spellCheck={false}
+                {...V}
+              />
+            </div>
+            <div className="field" {...V}>
+              <label {...V}>连接协议</label>
+              <select
+                value={protocol}
+                onChange={(e) => setProtocol(e.target.value)}
+                {...V}
+              >
+                {SITE_PROTOCOLS.map((p) => (
+                  <option key={p.id} value={p.id} {...V}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          {summary ? (
+            <p className="field-hint" {...V}>
+              {summary}
+            </p>
+          ) : null}
+
+          {/* API Key */}
+          <div className="field" {...V}>
+            <label {...V}>API Key</label>
+            <input
+              className="secret-input"
+              type="text"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder="sk-..."
+              autoComplete="one-time-code"
+              name="provider-api-token"
+              spellCheck={false}
+              {...V}
+            />
+          </div>
+
+          <div className="field-actions" {...V}>
+            <button
+              type="button"
+              className="ghost sm"
+              onClick={() => setNotice("验证协议：本轮只做界面，尚未接线")}
+              {...V}
+            >
+              验证协议
+            </button>
+            <button
+              type="button"
+              className="ghost sm"
+              onClick={() => setNotice("拉取模型：本轮只做界面，尚未接线")}
+              {...V}
+            >
+              拉取模型
+            </button>
+          </div>
+
+          {/* 模型 */}
+          <div className="field-label" {...V}>
+            模型
+            <span {...V}>{`（${models.length} 个）`}</span>
+          </div>
+          {models.length ? (
+            <div className="model-list" {...V}>
+              {models.map((m) => (
+                <div className="model-row" key={m.model} {...V}>
+                  <div {...V}>
+                    <strong {...V}>{m.name || m.model}</strong>
+                    <small {...V}>{m.model}</small>
+                  </div>
+                  <em {...V}>{m.caps.join(" / ")}</em>
+                  <button
+                    type="button"
+                    className="ghost sm"
+                    onClick={() =>
+                      setModels((prev) =>
+                        prev.filter((x) => x.model !== m.model),
+                      )
+                    }
+                    {...V}
+                  >
+                    移除
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="field-hint" {...V}>
+              还没有模型。手动添加，或点击“拉取模型”。
+            </p>
+          )}
+
+          <div className="model-add" {...V}>
+            <input
+              value={draftModel}
+              onChange={(e) => setDraftModel(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addModel();
+                }
+              }}
+              placeholder="手动添加模型名，回车确认"
+              {...V}
+            />
+            <select
+              value={draftCap}
+              onChange={(e) => setDraftCap(e.target.value as ModelCap)}
+              {...V}
+            >
+              {CAP_OPTIONS.map((c) => (
+                <option key={c.value} value={c.value} {...V}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="ghost sm"
+              onClick={addModel}
+              disabled={!draftModel.trim()}
+              {...V}
+            >
+              添加
+            </button>
+          </div>
+
+          {/* 快速测试 */}
+          <div className="field-label" {...V}>
+            快速测试
+          </div>
+          <div className="field" {...V}>
+            <textarea
+              rows={5}
+              value={testInput}
+              onChange={(e) => setTestInput(e.target.value)}
+              placeholder="输入测试内容…"
+              aria-label="测试内容"
+              {...V}
+            />
+          </div>
+
+          {notice ? (
+            <p className="field-hint" {...V}>
+              {notice}
+            </p>
+          ) : null}
+
+          <div className="field-actions" {...V}>
+            <button type="submit" className="ghost" {...V}>
+              保存
+            </button>
+            <button type="button" className="ghost" onClick={onDone} {...V}>
+              取消
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
 }
