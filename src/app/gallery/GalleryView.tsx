@@ -13,6 +13,7 @@ import { GallerySidebar, type NavKey } from "./GallerySidebar";
 import { GalleryMain } from "./GalleryMain";
 import { NewSitePage } from "./NewSitePage";
 import { AssetLibraryPage } from "./AssetLibraryPage";
+import { LoginPage } from "./LoginPage";
 import type { GalleryProject } from "./types";
 
 export type GalleryViewProps = {
@@ -64,7 +65,9 @@ export function GalleryView({ version, active, onNav, projects, onOpenProject, o
                     { id: "g-assets", name: "资产库", count: 0, showActions: true },
                 ]}
             />
-            {active === "local" ? (
+            {active === "shared" ? (
+                <LoginPage />
+            ) : active === "local" ? (
                 <AssetLibraryPage />
             ) : active === "newApi" ? (
                 <NewSitePage onDone={() => onNav("all")} />

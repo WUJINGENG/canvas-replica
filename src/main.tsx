@@ -18,6 +18,8 @@ import "@/styles/shell.css";
 import "@/styles/new-site.css";
 // 资产库页面样式
 import "@/styles/asset-library.css";
+// 登录页样式
+import "@/styles/login.css";
 
 import { CanvasAppRoot } from "@/app/CanvasAppRoot";
 

@@ -1,0 +1,183 @@
+/**
+ * 登录页样式 —— 与「新建站点」页同一个做法：
+ *   页面外壳沿用项目现有 .gallery-main / .gallery-head（不覆盖），
+ *   本文件只负责内容区 .login-page + 登录面板。
+ *
+ * 【排版数值】照标的 CNaLm0ew.css（scoped data-v-c2bb512b）：
+ *   .cloud-login-panel                padding:22px; display:grid;
+ *                                     grid-template-columns:minmax(240px,.8fr) minmax(320px,1.2fr);
+ *                                     align-items:center; gap:26px; border-radius:14px
+ *   .cloud-login-copy                 display:flex; align-items:center; gap:13px
+ *   .cloud-login-logo                 52×52; padding:12px; border-radius:15px
+ *   .cloud-login-copy>span:last-child display:grid; gap:3px
+ *   .cloud-login-copy small           8.5px; font-weight:850; letter-spacing:.12em
+ *   .cloud-login-copy h4              18px; margin:0
+ *   .cloud-login-copy p               10px; line-height:1.5; margin:0
+ *   .cloud-login-panel form           display:grid; grid-template-columns:minmax(0,1fr);
+ *                                     align-content:center; gap:10px
+ *   .cloud-login-panel form label     display:grid; gap:5px; font-size:9px
+ *   .cloud-login-panel form input     width:100%; height:38px; padding:0 11px;
+ *                                     border-radius:8px; font-size:10.5px
+ *   .cloud-login-actions              display:grid; grid-template-columns:minmax(0,1fr) auto;
+ *                                     gap:8px; margin-top:2px
+ *   .cloud-login-actions button       height:37px; padding:0 14px; border-radius:8px
+ *   button.secondary                  min-width:92px
+ *   窄屏 (max-width:560px)            单列
+ *
+ * 【颜色纪律】
+ *   标的那一套是紫色 --account-* 令牌（--account-action:#555fbb 等），按要求不用。
+ *   本文件全部走 theme.css 令牌，规则内不出现任何 #rrggbb / rgb() 字面量。
+ */
+
+/* 内容区：左右内边距与 .gallery-head 一致（30px），铺满到右边缘 */
+.login-page {
+    display: flex;
+    flex-direction: column;
+    padding: 0 30px 30px;
+    font-family: var(--font);
+}
+
+/* 登录面板：左右两栏（左文案 / 右表单） */
+.cloud-login-panel {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 22px;
+    display: grid;
+    grid-template-columns: minmax(240px, 0.8fr) minmax(320px, 1.2fr);
+    align-items: center;
+    gap: 26px;
+    border: 1px solid var(--line-soft);
+    border-radius: 14px;
+    background: var(--canvas-param-popover);
+    color: var(--ink);
+}
+
+/* 左栏：徽标 + 文案 */
+.cloud-login-copy {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    min-width: 0;
+}
+.cloud-login-logo {
+    width: 52px;
+    height: 52px;
+    padding: 12px;
+    box-sizing: border-box;
+    display: grid;
+    place-items: center;
+    flex: none;
+    border-radius: 15px;
+    background: var(--ink);
+}
+.cloud-login-logo img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+.cloud-login-copy > span:last-child {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+}
+.cloud-login-copy small {
+    color: var(--accent);
+    font-size: 8.5px;
+    font-weight: 850;
+    letter-spacing: 0.12em;
+}
+.cloud-login-copy h4 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    line-height: 1.35;
+}
+.cloud-login-copy p {
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: 10px;
+    line-height: 1.5;
+}
+
+/* 右栏：表单 */
+.cloud-login-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    gap: 10px;
+    min-width: 0;
+}
+.cloud-login-form label {
+    display: grid;
+    gap: 5px;
+    color: var(--ink-soft);
+    font-size: 9px;
+}
+.cloud-login-form input {
+    box-sizing: border-box;
+    width: 100%;
+    height: 38px;
+    padding: 0 11px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--glass-hi);
+    color: var(--ink);
+    font: inherit;
+    font-size: 10.5px;
+    outline: none;
+}
+.cloud-login-form input::placeholder {
+    color: var(--ink-faint);
+}
+.cloud-login-form input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 13%, transparent);
+}
+
+/* 按钮行 */
+.cloud-login-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    margin-top: 2px;
+}
+.cloud-login-panel form button {
+    height: 37px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font: inherit;
+    font-size: 10px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.14s ease;
+}
+.cloud-login-panel form button:hover {
+    background: var(--accent-hover, var(--accent));
+}
+.cloud-login-panel form button.secondary {
+    min-width: 92px;
+    border: 1px solid var(--line);
+    background: var(--control);
+    color: var(--ink);
+    font-weight: 600;
+}
+.cloud-login-panel form button.secondary:hover {
+    background: var(--control-hover);
+}
+
+/* 窄屏单列 */
+@media (max-width: 560px) {
+    .cloud-login-panel {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 18px;
+    }
+    .cloud-login-actions {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .cloud-login-panel form button.secondary {
+        width: 100%;
+    }
+}

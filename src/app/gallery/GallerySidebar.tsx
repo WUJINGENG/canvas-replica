@@ -148,11 +148,11 @@ export function GallerySidebar({ version, counts, active, onNav, groups }: Galle
                 </div>
                 {item("trash", GALLERY_ICONS.TRASH, "回收站", counts.trash)}
 
-                {/* 协作：放在最下面（用户要求）；该项文案为「登录」 */}
+                {/* 登录：放在最下面；分组标题与按钮都叫「登录」，图标沿用原来的「三人」 */}
                 <div className="gallery-nav-label" {...V}>
-                    协作
+                    登录
                 </div>
-                {item("shared", GALLERY_ICONS.SIGN_IN, "登录", counts.shared)}
+                {item("shared", GALLERY_ICONS.SHARED_WITH_ME, "登录", counts.shared)}
             </nav>
         </aside>
     );
