@@ -24,7 +24,15 @@ type Props = {
 
 export function EditorTopActions({ agentOpen, onAgentToggle }: Props) {
     return (
-        <div className="top-actions" onPointerDown={stop} onDoubleClick={stop} onContextMenu={stop} {...V}>
+        <div
+            // 源码 L67530–L67535：容器类 = ["top-actions", { "agent-shifted": Yo.value && !!C.value }]
+            // → Agent 面板打开时顶栏整体左移让位（CSS：.agent-shifted{right:432px}）
+            className={["top-actions", agentOpen ? "agent-shifted" : ""].filter(Boolean).join(" ")}
+            onPointerDown={stop}
+            onDoubleClick={stop}
+            onContextMenu={stop}
+            {...V}
+        >
             <button type="button" className="cloud-sync-action" title="检测并同步云画布" {...V}>
                 <span dangerouslySetInnerHTML={{ __html: APP_ICONS.CLOUD_SYNC }} {...V} />
                 <b {...V}>云同步</b>

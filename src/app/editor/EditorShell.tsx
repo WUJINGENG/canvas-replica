@@ -15,6 +15,7 @@ import { V } from "@/shared/scopes";
 import { EditorTopBar } from "./EditorTopBar";
 import { EditorTopActions } from "./EditorTopActions";
 import { EditorStage } from "./EditorStage";
+import { AgentPanel } from "./AgentPanel";
 import { registerAllKinds } from "./kinds";
 
 // 注册全部节点类型（执行一次；Map 赋值幂等）
@@ -35,6 +36,12 @@ export function EditorShell({ title, readOnly, agentOpen, onAgentToggle }: Edito
             <EditorTopBar title={title} readOnly={readOnly} />
             <EditorTopActions agentOpen={agentOpen} onAgentToggle={onAgentToggle} />
             <EditorStage />
+            {/*
+              Agent 面板（外壳）—— 源码 L76025 的挂载条件 `Yo.value && C.value && !bi.value`；
+              复刻版无"画布文档存在"判据（C.value 常真），只按 agentOpen 渲染。
+              `.editor` 是 flex row（CSS：flex-direction:row）→ 面板作为 stage 的兄弟节点占 420px。
+            */}
+            <AgentPanel open={agentOpen} onClose={onAgentToggle} />
         </div>
     );
 }
