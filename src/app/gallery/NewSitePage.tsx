@@ -26,12 +26,23 @@
  *   api.quickTest=快速测试 · api.testPlaceholder=输入测试内容…
  *   api.enable=启用 · api.save=保存 · api.cancel=取消
  *
+ * 【接线状态（本轮）】
+ *   拉取模型 → POST /api/ai/models（后端返回 kind=vision|text，前端映射为 caps）
+ *   验证协议 → 同样调 /api/ai/models 探活（通即协议可用）
+ *   保存     → POST /api/ai/config（vision_model / text_model / api_key / api_base_url）
+ *              name 与 protocol 后端没有对应字段，只存本地（settingsStore）
+ *
+ * 【字段映射】后端只有两个模型槽位，本页多模型靠 caps 归类：
+ *   caps 含 image → 作为 vision_model（识别用）
+ *   caps 含 llm   → 作为 text_model（对话用）
+ *
  * 【输入框状态】所有输入框统一用本项目的 focus 样式（--accent 边框 + 13% 光晕），
  *   **不使用**标的的绿色引导态 `.field.guide-focus`（那是协议引导流程的当前焦点，
  *   源码触发条件为 `Xo.value && !Wo.value`，与输入校验无关）。
  */
 import { useState } from "react";
 import { V } from "@/shared/scopes";
+import { getBackend } from "@/app/platform/backend";
 import {
   SITE_PROTOCOLS,
   saveSite,
@@ -48,6 +59,9 @@ const CAP_OPTIONS: { value: ModelCap; label: string }[] = [
   { value: "other", label: "其他" },
 ];
 
+/** caps 原值 → 中文标签（模型行展示用；后端 kind=vision 映射为 image、kind=text 映射为 llm） */
+const capLabelOf = (cap: ModelCap): string => CAP_OPTIONS.find((c) => c.value === cap)?.label ?? cap;
+
 export function NewSitePage({ onDone }: { onDone: () => void }) {
   const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
@@ -59,8 +73,51 @@ export function NewSitePage({ onDone }: { onDone: () => void }) {
   const [draftCap, setDraftCap] = useState<ModelCap>("llm");
   const [testInput, setTestInput] = useState("");
   const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState<"" | "pull" | "verify" | "save">("");
 
   const summary = SITE_PROTOCOLS.find((p) => p.id === protocol)?.summary;
+
+  /** 后端 kind → 本页 caps（vision 对应「图像」，text 对应「LLM」） */
+  const capsOfKind = (kind: "vision" | "text"): ModelCap[] => (kind === "vision" ? ["image"] : ["llm"]);
+
+  /** 拉取模型：POST /api/ai/models */
+  const pullModels = async () => {
+    setBusy("pull");
+    setNotice("");
+    try {
+      const list = await getBackend().listAiModels();
+      if (!list.length) {
+        setNotice("上游没有返回模型。检查 Base URL 与 API Key 是否正确。");
+        return;
+      }
+      const next: SiteModel[] = list.map((m) => ({
+        model: m.id,
+        name: m.name,
+        caps: capsOfKind(m.kind),
+      }));
+      setModels(next);
+      const v = next.filter((m) => m.caps.includes("image")).length;
+      setNotice(`拉取到 ${next.length} 个模型（视觉 ${v} 个 / 文本 ${next.length - v} 个）。`);
+    } catch (reason) {
+      setNotice(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  /** 验证协议：同样调 /api/ai/models 探活 */
+  const verifyProtocol = async () => {
+    setBusy("verify");
+    setNotice("");
+    try {
+      const list = await getBackend().listAiModels();
+      setNotice(`协议可用：成功读取到 ${list.length} 个模型。`);
+    } catch (reason) {
+      setNotice(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy("");
+    }
+  };
 
   const addModel = () => {
     const model = draftModel.trim();
@@ -74,20 +131,47 @@ export function NewSitePage({ onDone }: { onDone: () => void }) {
     setNotice("");
   };
 
-  const submit = () => {
+  const submit = async () => {
+    if (busy) return;
     if (!name.trim()) {
       setNotice("请填写名称");
       return;
     }
-    saveSite({
-      name,
-      base_url: baseUrl,
-      api_key: apiKey,
-      protocol,
-      enabled,
-      models,
-    });
-    onDone();
+    // Base URL 必填：留空会把后端已存的地址覆盖成空串，接口直接不可用
+    if (!baseUrl.trim()) {
+      setNotice("请填写 Base URL（例如 https://api.deepseek.com/v1）。留空会覆盖后端已存的地址。");
+      return;
+    }
+    // 后端只有两个模型槽位：识别必须有一个视觉模型
+    const vision = models.find((m) => m.caps.includes("image"));
+    if (!vision) {
+      setNotice("识别需要至少一个视觉模型（分类选「图像」）。可点「拉取模型」自动识别。");
+      return;
+    }
+    // 文本模型优先选真正的对话模型：后端把 asr/tts/embed/rerank 也归为 text，
+    // 但那些不是对话模型，不能拿来当 text_model（否则对话链路会挂）
+    const TEXT_EXCLUDE = /asr|tts|embed|rerank|voiceclone|speech/i;
+    const textCandidates = models.filter((m) => m.caps.includes("llm") && !TEXT_EXCLUDE.test(m.model));
+    // 没有任何「非语音」文本模型时，回退到视觉模型（视觉模型通常也能对话），
+    // 不要回退到 asr/tts 这类语音专用模型 —— 那样对话链路会挂
+    const text = textCandidates[0] ?? vision;
+    setBusy("save");
+    setNotice("");
+    try {
+      await getBackend().saveAiConfig({
+        vision_model: vision.model,
+        text_model: text.model,
+        api_key: apiKey.trim() || undefined,
+        api_base_url: baseUrl.trim(),
+      });
+      // name / protocol 后端没有对应字段，只存本地
+      saveSite({ name, base_url: baseUrl, api_key: apiKey, protocol, enabled, models });
+      onDone();
+    } catch (reason) {
+      setNotice(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy("");
+    }
   };
 
   return (
@@ -194,18 +278,20 @@ export function NewSitePage({ onDone }: { onDone: () => void }) {
             <button
               type="button"
               className="ghost sm"
-              onClick={() => setNotice("验证协议：本轮只做界面，尚未接线")}
+              disabled={busy !== ""}
+              onClick={() => void verifyProtocol()}
               {...V}
             >
-              验证协议
+              {busy === "verify" ? "验证中…" : "验证协议"}
             </button>
             <button
               type="button"
               className="ghost sm"
-              onClick={() => setNotice("拉取模型：本轮只做界面，尚未接线")}
+              disabled={busy !== ""}
+              onClick={() => void pullModels()}
               {...V}
             >
-              拉取模型
+              {busy === "pull" ? "拉取中…" : "拉取模型"}
             </button>
           </div>
 
@@ -222,7 +308,7 @@ export function NewSitePage({ onDone }: { onDone: () => void }) {
                     <strong {...V}>{m.name || m.model}</strong>
                     <small {...V}>{m.model}</small>
                   </div>
-                  <em {...V}>{m.caps.join(" / ")}</em>
+                  <em {...V}>{m.caps.map(capLabelOf).join(" / ")}</em>
                   <button
                     type="button"
                     className="ghost sm"
@@ -301,8 +387,8 @@ export function NewSitePage({ onDone }: { onDone: () => void }) {
           ) : null}
 
           <div className="field-actions" {...V}>
-            <button type="submit" className="ghost" {...V}>
-              保存
+            <button type="submit" className="ghost" disabled={busy !== ""} {...V}>
+              {busy === "save" ? "保存中…" : "保存"}
             </button>
             <button type="button" className="ghost" onClick={onDone} {...V}>
               取消

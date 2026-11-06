@@ -58,6 +58,44 @@ export type Asset = { id: string; kind: AssetKind; name: string; url: string; th
 export type GenerationRequest = { kind: "image" | "text"; prompt: string; params?: Record<string, unknown> };
 export type GenerationTask = { id: string; status: "queued" | "running" | "succeeded" | "failed"; outputs?: { url: string; kind: string }[]; error?: string };
 
+/* ══════════════ AI 配置（照抄源项目 canvas-api.ts L177-206 与后端 aiController.js） ══════════════ */
+
+/**
+ * 用户 AI 配置（后端 user_ai_configs 表口径）
+ *   注意：**没有** name / protocol / models 数组 —— 后端只有 vision_model + text_model 两个槽位。
+ *   name / protocol 是本项目页面自己的展示字段，只存本地。
+ */
+export type AiModelConfig = {
+    vision_model: string;
+    text_model: string;
+    api_base_url: string;
+    temperature: number;
+    max_tokens: number;
+    /** 是否已保存过 API Key（后端不回传密文，只回这个布尔） */
+    has_api_key: boolean;
+};
+
+/** 后端 /api/ai/models 返回的模型项（kind 由 modelKind.js 判定） */
+export type AiModelOption = {
+    id: string;
+    name: string;
+    /** 后端只认这两种 */
+    kind: "vision" | "text";
+    contextWindow?: number;
+    maxTokens?: number;
+};
+
+/** 保存 AI 配置的入参（照后端 saveAIConfig 收的字段） */
+export type AiConfigInput = {
+    vision_model: string;
+    text_model: string;
+    /** 可选：留空则沿用已存密文 */
+    api_key?: string;
+    api_base_url: string;
+    temperature?: number;
+    max_tokens?: number;
+};
+
 /* ══════════════ 业务数据契约（照抄源项目） ══════════════ */
 
 /**
@@ -122,6 +160,15 @@ export interface Backend {
     isLoggedIn(): boolean;
     /** 退出登录（清 token） */
     logout(): void;
+    /* ── AI 配置（照抄源项目 canvas-api.ts L177-206） ── */
+
+    /** 读当前用户的 AI 配置（GET /api/ai/config） */
+    getAiConfig(): Promise<AiModelConfig>;
+    /** 存 AI 配置（POST /api/ai/config）；api_key 留空沿用已存密文 */
+    saveAiConfig(input: AiConfigInput): Promise<void>;
+    /** 列出上游可用模型（POST /api/ai/models），kind = vision | text */
+    listAiModels(): Promise<AiModelOption[]>;
+
     /** 按附件相对路径取回原始字节（照抄源项目 canvas-api.ts L339-353） */
     fetchAttachmentBytes(path: string): Promise<Uint8Array>;
 
@@ -261,6 +308,16 @@ export function createMockBackend(): Backend {
         isLoggedIn: () => Boolean(getToken()),
         logout: () => setToken(""),
         fetchAttachmentBytes: async () => new Uint8Array(),
+        getAiConfig: async () => ({
+            vision_model: "",
+            text_model: "",
+            api_base_url: "",
+            temperature: 0.3,
+            max_tokens: 8000,
+            has_api_key: false,
+        }),
+        saveAiConfig: async () => {},
+        listAiModels: async () => [],
         uploadAttachment: async () => ({ path: "" }),
         startRecognition: async () => ({ id: `r-${Date.now()}`, status: "pending" }),
         getRecognitionTask: async (taskId) => ({ id: taskId, status: "done" }),
@@ -458,6 +515,45 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
             // 后端 routes/api.js L222：GET /ai/recognize/:taskId?full=1
             const res = await requestBase<{ data?: RecognitionTask }>("/api", `/ai/recognize/${encodeURIComponent(taskId)}?full=1`);
             return res.data ?? { id: taskId, status: "unknown" };
+        },
+
+        async getAiConfig() {
+            // 后端 routes/api.js L95：GET /ai/config
+            const res = await requestBase<{ data?: AiModelConfig }>("/api", "/ai/config");
+            return (
+                res.data ?? {
+                    vision_model: "",
+                    text_model: "",
+                    api_base_url: "",
+                    temperature: 0.3,
+                    max_tokens: 8000,
+                    has_api_key: false,
+                }
+            );
+        },
+
+        async saveAiConfig(input: AiConfigInput) {
+            // 后端 routes/api.js L96：POST /ai/config
+            await requestBase("/api", "/ai/config", {
+                method: "POST",
+                body: JSON.stringify({
+                    vision_model: input.vision_model,
+                    text_model: input.text_model,
+                    api_key: input.api_key ?? "",
+                    api_base_url: input.api_base_url,
+                    temperature: input.temperature ?? 0.3,
+                    max_tokens: input.max_tokens ?? 8000,
+                }),
+            });
+        },
+
+        async listAiModels() {
+            // 后端 routes/api.js L109：POST /ai/models（不传 key 就用库里已存的）
+            const res = await requestBase<{ data?: { models?: AiModelOption[] } }>("/api", "/ai/models", {
+                method: "POST",
+                body: JSON.stringify({}),
+            });
+            return res.data?.models ?? [];
         },
 
         async fetchAttachmentBytes(path: string) {
