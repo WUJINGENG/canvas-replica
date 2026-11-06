@@ -1,17 +1,19 @@
 import { useEffect, useState } from "react";
 
 import { fetchAttachmentBytes } from "../../../platform/backend";
-import type { CanvasNodeData } from "./dxfTypes";
-
 import { parseDxfToParts, type DxfPart } from "./parts.js";
 
 /**
- * use-dxf-parts.ts —— DXF 节点 → 裁片几何（打开节点时按 path 拉原文重解析）
+ * use-dxf-parts.ts —— DXF 附件 → 裁片几何（打开节点时按 path 拉原文重解析）
  *
  * 为什么不把几何存进画布文档：一个 3MB 的 DXF 解析出近 5 万个点，存进 graph 会让每次保存
  * 多传几百 KB（实测压缩后仍 60~300KB/文件）。所以文档里只有 `path` + 行数据，
  * 几何**打开时按需重算**（实测 158~432ms，同 path 只算一次，之后走缓存）。
  * 这与老项目 dxf-parts/vectorArchive.js 的口径完全一致（"轮廓不落库，只存引用"）。
+ *
+ * 【本项目适配】入参从「节点」改成「路径 + 文件名」——
+ *   节点形状是画布层的事，本模块只关心「给定一份附件，解析出裁片」。
+ *   路径由调用方从 `params.business.attachment.path` 取（见 business/types.ts）。
  */
 export type DxfPartsState = {
     status: "idle" | "loading" | "ready" | "error";
@@ -47,9 +49,15 @@ export function clearDxfPartsCache() {
     pending.clear();
 }
 
-export function useDxfParts(node: CanvasNodeData): DxfPartsState {
-    const path = node.metadata?.dxf?.path || "";
-    const fileName = node.metadata?.dxf?.fileName || "";
+/**
+ * 预热缓存：上传时已经解析过一次（要拿 rows/统计），把结果直接放进缓存，
+ * 避免卡片挂载后又解析一遍（大图纸实测 158~432ms，白等一次没意义）。
+ */
+export function primeDxfPartsCache(path: string, parts: DxfPart[]): void {
+    if (path) cache.set(path, parts);
+}
+
+export function useDxfParts(path: string, fileName: string): DxfPartsState {
     const cached = path ? cache.get(path) : undefined;
     const [state, setState] = useState<DxfPartsState>(() =>
         cached ? { status: "ready", parts: cached } : { status: path ? "loading" : "idle", parts: [] },

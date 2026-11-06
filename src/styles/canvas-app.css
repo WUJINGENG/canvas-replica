@@ -271,3 +271,94 @@
     opacity: 0.5;
     cursor: default;
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   DXF 矢量画布 biz-dxf-*（本项目新增，2026-11-06）
+   绘制口径照抄参考实现 dxf-vector-canvas.tsx；颜色改用本项目令牌
+   （--ink 轮廓 / --ink-faint 内孔 / --accent 高亮）。
+   ══════════════════════════════════════════════════════════════════════════ */
+.biz-dxf-vector[data-v-11564ed9] {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+}
+.biz-dxf-vector-canvas[data-v-11564ed9] {
+    position: relative;
+    min-height: 0;
+    flex: 1;
+    overflow: hidden;
+    background: var(--canvas-param-fill);
+}
+
+/* 缩放工具条（按钮不是手势，不抢原生画布） */
+.biz-dxf-zoom[data-v-11564ed9] {
+    position: absolute;
+    left: 50%;
+    bottom: 8px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--glass);
+    color: var(--ink);
+    font-size: 11px;
+    box-shadow: 0 3px 10px #0f172a1a;
+}
+.biz-dxf-zoom button[data-v-11564ed9] {
+    display: grid;
+    width: 20px;
+    height: 20px;
+    place-items: center;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    transition: opacity 0.15s ease;
+}
+.biz-dxf-zoom button[data-v-11564ed9]:hover {
+    opacity: 0.65;
+}
+.biz-dxf-zoom span[data-v-11564ed9] {
+    min-width: 40px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-faint);
+}
+.biz-dxf-zoom i[data-v-11564ed9] {
+    width: 1px;
+    height: 12px;
+    margin: 0 2px;
+    background: var(--line);
+}
+
+/* 空态 / 错误态 */
+.biz-dxf-empty[data-v-11564ed9] {
+    display: flex;
+    height: 100%;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    text-align: center;
+    color: var(--ink-faint);
+    font-size: 11px;
+    line-height: 1.6;
+}
+.biz-dxf-empty-error[data-v-11564ed9] {
+    color: var(--danger);
+}
+
+/* 解析提示（碎渣 / 游离文字） */
+.biz-dxf-warnings[data-v-11564ed9] {
+    padding: 4px 11px;
+    border-top: 1px solid var(--line-soft);
+    color: var(--danger);
+    font-size: 10px;
+    line-height: 1.5;
+}

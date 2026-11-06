@@ -90,6 +90,24 @@ export type BusinessDxf = {
     partIds: number[];
     /** 与 rows 一一对应的裁片**几何身份**（顺序变了也不变，下游靠它认片） */
     pieceKeys: string[];
+    /** 解析统计（卡上标题栏显示「N 个裁片 · N 个带镂空」） */
+    stats?: {
+        /** 裁片数 */
+        partCount: number;
+        /** 有片名的裁片数 */
+        namedCount: number;
+        /** 带镂空（有内孔）的裁片数 */
+        holeCount: number;
+    };
+    /** 解析提示（碎渣 / 游离文字等），照源项目在卡底部以「；」拼接显示 */
+    warnings?: string[];
+    /**
+     * 「算空余」结果 —— **按裁片几何身份（pieceKey）存**，不按序号。
+     * 为什么不按序号：解析器升级/图纸重导出后序号会变，而几何身份不变
+     * （见 piece-id.js 头注释：这正是「复解析后一堆莫名其妙更新」的根源）。
+     * 只存用户**点过**「算空余」的片；没算的片没有键。
+     */
+    waste?: Record<string, { wMm: number; hMm: number; xMm: number; yMm: number; areaCm2: number }>;
 };
 
 /** 业务数据（`params.business` 的形状） */

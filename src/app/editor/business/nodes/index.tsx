@@ -24,11 +24,13 @@
  */
 import type { BusinessNodeSpec } from "../register";
 import { IMAGE_BUSINESS_NODES } from "./imageNodes";
+import { PANEL_BUSINESS_NODES } from "./panelNodes";
 
 /**
  * 业务节点声明表（**汇总处**）。
- * 拆成多个文件按业务阶段分组：图片类 / 表格类 / 面板类…，这里拼成一张总表。
+ * 拆成多个文件按业务阶段分组：图片类 / 面板类 / 表格类…，这里拼成一张总表。
  */
 export const BUSINESS_NODE_SPECS: readonly BusinessNodeSpec[] = [
     ...IMAGE_BUSINESS_NODES,
+    ...PANEL_BUSINESS_NODES,
 ];
