@@ -295,9 +295,8 @@
 /* 缩放工具条（按钮不是手势，不抢原生画布） */
 .biz-dxf-zoom[data-v-11564ed9] {
     position: absolute;
-    left: 50%;
+    right: 8px;
     bottom: 8px;
-    transform: translateX(-50%);
     display: flex;
     align-items: center;
     gap: 4px;

@@ -1,8 +1,14 @@
 /**
  * 面板类业务节点 —— DXF 图纸（先落地这一张，验证面板卡整条路）。
  *
- * 【尺寸】复用本项目 Agent 卡尺寸 360×310（用户口径 2026-11-06：按我们项目卡片尺寸来，复用）。
- *   卡片可拉大（kind=panel 的 resizeAllowed=true）。
+ * 【尺寸 360×375】用户 2026-11-06 口径：**按 Agent 卡的大小**。
+ *   依据是实测（不是猜）：本项目 Agent 卡（kind=llm）在画布上的实际世界尺寸是
+ *   `styleW=360px / styleH=375px`（宽 360 是 CREATE_SPEC.llm.w，高 375 是内容实测撑出来的高）。
+ *   所以这里取 360×375，让面板卡与 Agent 卡看起来同量级。
+ *
+ *   ⚠ 走过的弯路（如实登记）：一开始给 360×310（抄 CREATE_SPEC 的 w/h），
+ *     又把「一律复用本项目同卡种尺寸」误用成 800×600（抄源项目 DXF 尺寸）。
+ *     都不对 —— 结论按用户口径：**照 Agent 卡的实测尺寸**。
  *
  * 【端口】无输入、有一个输出 —— 图纸是这一段的源头，往下接核对表 / 轮廓
  *   （源项目 BUSINESS_FLOW：Dxf → [Review, Contour]）。
@@ -19,7 +25,8 @@ export const PANEL_BUSINESS_NODES: BusinessNodeSpec[] = [
             stateVersion: 1,
             title: "DXF 图纸",
             category: "data",
-            defaultSize: { width: 360, height: 310 },
+            // 对齐 Agent 卡实测尺寸（360×375），用户口径 2026-11-06
+            defaultSize: { width: 360, height: 375 },
             inputs: [],
             outputs: [{ id: "dxf", title: "图纸数据", type: "artifact" }],
         },

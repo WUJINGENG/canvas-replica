@@ -15,9 +15,13 @@
  * 【正文】不单独写 —— 走 bodyRegistry 的 kind 回退（kind="image" → ImageNode），
  *   与现有图片卡完全一致；等要显示附件/业务角标时再按 nodeType 覆盖。
  *
- * 【图标】复用本项目 quickMenuIcons 现成的（不新造图形）：
- *   · 产品主图 → IMAGE_COMPARE（双框，表示"主图/参考图"）
- *   · 模板图片 → UPLOAD（上传箭头，表示"用户上传的图纸"）
+ * 【图标】复用本项目 quickMenuIcons 现成的（都是标的活体抽出来的，不新造图形）：
+ *   · 产品主图 → IMAGE_COMPARE —— **它的图形其实是「图片」**（相框 + 山 + 太阳），
+ *                                只是名字来自创建菜单的「图像对比」条目
+ *   · 模板图片 → UPLOAD —— 文件 + 上箭头，对应「用户上传的图纸」
+ *
+ *   ⚠ 避坑（实测渲染确认过）：**不要用 `LLM_ICONS.OUTPUT_IMAGE`** ——
+ *     名字像图片，实际画的是**表格**（网格线）。按名字选图标会选错，必须渲染出来看。
  */
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
 import type { BusinessNodeSpec } from "../register";

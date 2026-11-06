@@ -23,6 +23,7 @@
 import { useMemo, useRef, useState } from "react";
 
 import { V } from "@/shared/scopes";
+import { LLM_EXTRA_ICONS } from "../../nodes/llmExtraIcons";
 import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { BizPanelShell } from "../panel/BizPanelShell";
@@ -34,9 +35,9 @@ import { primeDxfPartsCache, useDxfParts } from "../dxf/use-dxf-parts";
 import { computeWasteForParts } from "../dxf/waste-rect.js";
 import { DxfVectorCanvas } from "../dxf/DxfVectorCanvas";
 
-/** 图标（Phosphor File）—— 卡片标题栏与创建菜单共用 */
-export const DXF_ICON =
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" fill=\"currentColor\"><path d=\"M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Z\"/></svg>";
+/** 图标：直接引用**标的自己的**文件图标（源码 Ka，L69191「文件/其它缩略图标」），
+ *  不自己手抄字符串 —— 图标是标的资产，抄一遍就成了第二份真相（改的时候会漏）。 */
+export const DXF_ICON = LLM_EXTRA_ICONS.FILE_KIND;
 
 /** mm → cm 显示（保留 1 位，与尺寸串「41*46.5」同口径） */
 const cm = (mm: number) => String(Math.round((mm / 10) * 10) / 10);
