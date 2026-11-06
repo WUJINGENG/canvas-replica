@@ -19,10 +19,8 @@ import {
     isTableScrollable,
     isMediaCell,
     tableConfigOf,
-    protocolParamsOf,
     tableWidth,
     textOutputOf,
-    type TableConfig,
 } from "./tableModel";
 import { rowHeight } from "./measure";
 import { TableCell } from "./TableCell";
@@ -33,59 +31,36 @@ export function TableGrid({
     node,
     variant = "card",
     rootClassName,
-    cfgOverride,
-    onSubmitIntent,
     structureLocked = false,
 }: {
     node: NodeModel;
     variant?: "card" | "fullscreen";
     rootClassName?: string;
     /**
-     * 外部配置覆盖（业务表用）。**不传 = 读节点**，行为与本改动前逐字一致。
-     * 为什么加：核对表的行/列是业务数据（params.business.rows），不存 protocolParams.table；
-     * 但渲染与交互要复用这张表的实现 —— 所以让调用方把配置喂进来，
-     * 而不是让表自己去猜「数据到底在哪个命名空间」。
-     */
-    cfgOverride?: TableConfig;
-    /** 外部提交（业务表用）。**不传 = 走既有 dispatchIntent**，行为不变。 */
-    onSubmitIntent?: (intent: Parameters<typeof dispatchIntent>[1]) => void;
-    /**
-     * 锁结构：隐藏「改列名 / 删列 / 增删行」这些入口（**列宽拖拽保留**）。
-     * 核对表的 12 列是业务固定的，不该让人加删列。
+     * 锁结构：隐藏「改列名 / 删列 / 增删行」，并排除「输入通道列」。
+     * 默认 false → 多维表格行为与本改动前**逐字一致**（已用预览/编辑/全屏三态对拍验证）。
+     * 谁传 true：核对表（12 列是业务固定列，行来自解析，不该让人增删）。
+     * 注意：本参数**不碰数据来源** —— 数据仍一律走 tableConfigOf（一份真相）。
      */
     structureLocked?: boolean;
 }) {
     const doc = useBodyDoc();
     const editable = doc.editable(node.id);
-    /** 表格写操作统一走 Intent（为后端同步留口）；业务表可由调用方接管提交 */
-    const runIntent =
-        onSubmitIntent ??
-        ((intent: Parameters<typeof dispatchIntent>[1]) => {
-            void dispatchIntent({ getNode: (id) => (id === node.id ? node : undefined), updateNode: doc.updateNode }, intent);
-        });
-    const cfg = cfgOverride ?? tableConfigOf(node);
-    /**
-     * 测量用的节点：列宽/行高/表宽这些函数读的是**节点自己的** protocolParams.table，
-     * 业务表的数据不在那里 —— 所以派生一个只用于测量的节点，把 cfgOverride 塞进它的
-     * protocolParams.table，让 columnWidth/tableWidth/contentSize/rowHeight 拿到业务配置。
-     * ⚠ 只用于测量：写入（runIntent）、id、editable 仍用**真节点**。
-     */
-    const measureNode: NodeModel = cfgOverride
-        ? {
-              ...node,
-              params: { ...((node.params ?? {}) as Record<string, unknown>), protocolParams: { ...protocolParamsOf(node), table: cfgOverride } },
-          }
-        : node;
+    /** 表格写操作统一走 Intent（为后端同步留口） */
+    const runIntent = (intent: Parameters<typeof dispatchIntent>[1]) => {
+        void dispatchIntent({ getNode: (id) => (id === node.id ? node : undefined), updateNode: doc.updateNode }, intent);
+    };
+    const cfg = tableConfigOf(node);
     // 锁结构时不渲染「输入通道列」：核对表的上游是一个整体（一条 rows 端口），
     // 不是多维表格那种「每个通道一列」；tkCard 给所有卡默认塞了一个 tableInputChannels，
     // 不排除就会多出一列「输入 1」。
     const inputs = structureLocked ? [] : inputChannelsOf(node);
-    const totalRowHeight = cfg.rows.reduce((acc, row, i) => acc + rowHeight(measureNode, row, i), 0);
-    const size = contentSize(measureNode, totalRowHeight, cfg.rows.length > 0);
-    const scrollable = isTableScrollable(measureNode, size.height);
+    const totalRowHeight = cfg.rows.reduce((acc, row, i) => acc + rowHeight(node, row, i), 0);
+    const size = contentSize(node, totalRowHeight, cfg.rows.length > 0);
+    const scrollable = isTableScrollable(node, size.height);
 
-    const inputWidths = inputs.map((_ch, i) => columnWidth(measureNode, i, true, true));
-    const outputWidths = cfg.columns.map((_c, i) => columnWidth(measureNode, i, false, true));
+    const inputWidths = inputs.map((_ch, i) => columnWidth(node, i, true, true));
+    const outputWidths = cfg.columns.map((_c, i) => columnWidth(node, i, false, true));
     const ACTIONS_WIDTH = 44;
 
     return (
@@ -93,7 +68,7 @@ export function TableGrid({
             className={["table-node-grid", scrollable ? "scrollable" : "", rootClassName ?? ""].filter(Boolean).join(" ")}
             {...V}
         >
-            <table style={{ width: `${tableWidth(measureNode)}px` }} {...V}>
+            <table style={{ width: `${tableWidth(node)}px` }} {...V}>
                 <colgroup {...V}>
                     {/* 输入列：卡内用 .table-input-column（112px），全屏只给内联宽度（源码无类） */}
                     {inputWidths.map((w, i) => (
@@ -108,7 +83,7 @@ export function TableGrid({
                     {outputWidths.map((w, i) => (
                         <col key={`cout-${i}`} style={{ width: `${w}px` }} {...V} />
                     ))}
-                    {/* 行尾列：.table-actions-column 44（锁结构时不渲染，免得留一列空白） */}
+                    {/* 行尾列：.table-actions-column 44 */}
                     {structureLocked ? null : <col key="cact" className="table-actions-column" style={{ width: `${ACTIONS_WIDTH}px` }} {...V} />}
                 </colgroup>
 
@@ -128,7 +103,7 @@ export function TableGrid({
                                             beginResizeDrag({
                                                 gridEl: grid,
                                                 startClient: e.clientX,
-                                                startValue: columnWidth(measureNode, idx, true, true),
+                                                startValue: columnWidth(node, idx, true, true),
                                                 clamp: (v) => Math.max(64, Math.min(1600, v)),
                                                 onMove: (w) => runIntent({ type: "table.setColumnWidth", id: node.id, index: idx, width: w, isInput: true }),
                                                 onEnd: () => {},
@@ -145,7 +120,6 @@ export function TableGrid({
                         ))}
                         {cfg.columns.map((c, i) => (
                             <th key={`h${i}`} {...V}>
-                                {/* 锁结构时列名是只读文本（核对表 12 列固定，不给改名） */}
                                 {structureLocked ? (
                                     <span className="table-head-label" {...V}>
                                         {c}
@@ -168,7 +142,6 @@ export function TableGrid({
                                 )}
                                 {editable ? (
                                     <>
-                                        {/* 删列按钮：锁结构时不给（列宽拖柄保留 —— 那只是观感，不动数据） */}
                                         {structureLocked ? null : (
                                             <button
                                                 type="button"
@@ -195,7 +168,7 @@ export function TableGrid({
                                                 beginResizeDrag({
                                                     gridEl: grid,
                                                     startClient: e.clientX,
-                                                    startValue: columnWidth(measureNode, i, false, true),
+                                                    startValue: columnWidth(node, i, false, true),
                                                     clamp: (v) => Math.max(64, Math.min(1600, v)),
                                                     onMove: (w) => runIntent({ type: "table.setColumnWidth", id: node.id, index: i, width: w }),
                                                     onEnd: () => {},
@@ -217,7 +190,7 @@ export function TableGrid({
 
                 <tbody {...V}>
                     {cfg.rows.map((row, ri) => (
-                        <tr key={`r${ri}`} style={{ height: `${rowHeight(measureNode, row, ri)}px` }} {...V}>
+                        <tr key={`r${ri}`} style={{ height: `${rowHeight(node, row, ri)}px` }} {...V}>
                             {/* 输入列单元格：媒体/文本输出态 + 端口；行高拖柄也在这里（源码） */}
                             {inputs.map((_ch, ci) => {
                                 const mediaCell = !!isMediaCell(node, ci, ri);
@@ -243,7 +216,7 @@ export function TableGrid({
                                                         gridEl: grid,
                                                         startClient: e.clientY,
                                                         axis: "y",
-                                                        startValue: rowHeight(measureNode, row, ri),
+                                                        startValue: rowHeight(node, row, ri),
                                                         clamp: (v) => Math.max(32, Math.min(1200, v)),
                                                         onMove: (h) => runIntent({ type: "table.setRowHeight", id: node.id, index: ri, height: h }),
                                                         onEnd: () => {},
@@ -278,23 +251,23 @@ export function TableGrid({
                                     />
                                 </td>
                             ))}
-                            {/* 行尾列：删除行（源码 L70128）；锁结构时不渲染 */}
+                            {/* 行尾列：删除行（源码 L70128） */}
                             {structureLocked ? null : (
-                                <td className="table-row-actions" {...V}>
-                                    {editable ? (
-                                        <button
-                                            type="button"
-                                            title="删除行"
-                                            aria-label="删除行"
-                                            onPointerDown={(e) => e.stopPropagation()}
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                runIntent({ type: "table.removeRow", id: node.id, row: ri });
-                                            }}
-                                            {...V}
-                                        />
-                                    ) : null}
-                                </td>
+                            <td className="table-row-actions" {...V}>
+                                {editable ? (
+                                    <button
+                                        type="button"
+                                        title="删除行"
+                                        aria-label="删除行"
+                                        onPointerDown={(e) => e.stopPropagation()}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            runIntent({ type: "table.removeRow", id: node.id, row: ri });
+                                        }}
+                                        {...V}
+                                    />
+                                ) : null}
+                            </td>
                             )}
                         </tr>
                     ))}
@@ -303,35 +276,35 @@ export function TableGrid({
 
             {/* 添加行：源码 L70224（锁结构时不渲染：核对表的行来自解析，不是手点出来的） */}
             {structureLocked ? null : (
-                <button
-                    type="button"
-                    className="table-add-row"
-                    title="添加行"
-                    aria-label="添加行"
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        runIntent({ type: "table.addRow", id: node.id });
-                    }}
-                    {...V}
-                >
-                    +
-                </button>
+            <button
+                type="button"
+                className="table-add-row"
+                title="添加行"
+                aria-label="添加行"
+                onClick={(e) => {
+                    e.stopPropagation();
+                    runIntent({ type: "table.addRow", id: node.id });
+                }}
+                {...V}
+            >
+                +
+            </button>
             )}
             {/* 添加列：源码 L70213（锁结构时不渲染） */}
             {structureLocked ? null : (
-                <button
-                    type="button"
-                    className="table-add-column-floating"
-                    title="添加列"
-                    aria-label="添加列"
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        runIntent({ type: "table.addColumn", id: node.id });
-                    }}
-                    {...V}
-                >
-                    +
-                </button>
+            <button
+                type="button"
+                className="table-add-column-floating"
+                title="添加列"
+                aria-label="添加列"
+                onClick={(e) => {
+                    e.stopPropagation();
+                    runIntent({ type: "table.addColumn", id: node.id });
+                }}
+                {...V}
+            >
+                +
+            </button>
             )}
         </div>
     );

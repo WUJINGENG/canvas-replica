@@ -22,6 +22,7 @@ import { TableGrid } from "../nodes/table/TableGrid";
 import { autoRowHeightLimits, tableConfigOf } from "../nodes/table/tableModel";
 import { dispatchIntent } from "../interaction/intents";
 import { useBodyDoc } from "../nodes/BodyContext";
+import { isReviewTable } from "../business/reviewTable";
 
 export function TableFullscreenPanel({ node, onClose }: { node: NodeModel; onClose: () => void }) {
     const doc = useBodyDoc();
@@ -32,6 +33,8 @@ export function TableFullscreenPanel({ node, onClose }: { node: NodeModel; onClo
         void dispatchIntent({ getNode: (id) => (id === node.id ? node : undefined), updateNode: doc.updateNode }, intent);
     };
     const limits = autoRowHeightLimits(node);
+    /** 核对表：12 列固定 → 全屏也不给增删列/行（与卡内一致的纪律） */
+    const isReview = isReviewTable(node);
 
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
@@ -57,7 +60,7 @@ export function TableFullscreenPanel({ node, onClose }: { node: NodeModel; onClo
                             <path d="M224,48H32a8,8,0,0,0-8,8V192a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A8,8,0,0,0,224,48ZM40,112H80v32H40Zm56,0H216v32H96ZM216,64V96H40V64ZM40,160H80v32H40Zm176,32H96V160H216v32Z" />
                         </svg>
                     </span>
-                    <b {...V}>多维表格</b>
+                    <b {...V}>{isReview ? "核对表" : "多维表格"}</b>
                     <small {...V}>{`${cfg.rows.length} 行 × ${cfg.columns.length} 列`}</small>
                     <details
                         className="table-height-settings"
@@ -101,19 +104,19 @@ export function TableFullscreenPanel({ node, onClose }: { node: NodeModel; onClo
                         </div>
                     </details>
                     <nav {...V}>
-                        {editable ? (
+                        {editable && !isReview ? (
                             <button type="button" onClick={() => runIntent({ type: "table.addColumn", id: node.id })} {...V}>
                                 + 添加列
                             </button>
                         ) : null}
-                        {editable ? (
+                        {editable && !isReview ? (
                             <button type="button" onClick={() => runIntent({ type: "table.addRow", id: node.id })} {...V}>
                                 + 添加行
                             </button>
                         ) : null}
                     </nav>
                 </div>
-                <TableGrid node={node} variant="fullscreen" rootClassName="table-fullscreen-scroll" />
+                <TableGrid node={node} variant="fullscreen" rootClassName="table-fullscreen-scroll" structureLocked={isReview} />
             </div>
         </div>
     );

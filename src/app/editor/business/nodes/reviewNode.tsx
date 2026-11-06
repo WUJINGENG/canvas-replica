@@ -1,95 +1,74 @@
 /**
- * ReviewNode —— 「核对表」卡正文（12 列业务表）。
+ * ReviewNode —— 「核对表」卡正文。
  *
- * 【为什么不是「多维表格」】两者共用 `kind: "table"` 的**渲染**，但语义不同（用户已确认）：
- *   多维表格：列可自定义、有输入通道聚合上游、无行身份
- *   核对表  ：**12 列固定**（类别/名称/子部件名称/尺寸/数量/包板/等份/备注/利用率/单价/拆分/工艺）、
- *             行带 `rid`、尺寸列要能写「空」段、行要能联动 DXF 裁片
- *   所以核对表的行是**业务数据**（`params.business.rows`），不存 `params.protocolParams.table`。
+ * 【定位】核对表 = **普通表格 + 12 列固定**（用户 2026-11-06 定：把逻辑改成普通表格）。
+ *   数据仍然存标准表格模型（`params.protocolParams.table`，`tableConfigOf` 会回退 `node.data`），
+ *   与多维表格**同一条链**。为什么必须这样：
+ *     表格数据在本项目有 8 处在读 —— 卡内网格 / 低缩放预览 / **全屏面板** /
+ *     EditorStage 端口几何 / **BodyContext.tableRowsOf（LLM 读上游行）** / measure 行高 /
+ *     tableOps 全部写入 / LlmNode 拼提示词，它们**一律读 tableConfigOf**。
+ *     行数据一旦离开标准模型，全屏就空、下游就读不到（那就是半成品）。
  *
- * 【方案 A（用户 2026-11-06 定）】复用 `TableGrid` 的渲染与交互，通过它新加的三个可选 props 接入：
- *   · `cfgOverride`     —— 把 business.rows 映射成表格配置喂进去
- *   · `onSubmitIntent`  —— 表格的写操作回写到 business.rows
- *   · `structureLocked` —— 锁住「改列名/增删列/增删行」（12 列固定、行来自解析）
- *   三个 props 不传时 TableGrid 行为与本改动前**逐字一致**（有多维表格卡回归对拍）。
+ * 【与多维表格的差异只有两条】
+ *   ① 12 列固定（`structureLocked`：不给改列名/增删列/增删行，也不显示输入通道列）
+ *   ② 标题与摘要是核对表口径；低缩放预览要显示满 12 列（`maxCols`）
  *
- * 【行身份】照源项目：`rid` 由解析时发（`ridOfTaskRow(fileKey, i)` = `r{i}-p{taskKey}x{i}`），
- *   本文件**只搬运、不重新发明**；`edited` 标记也原样保留（源项目口径：这格被人改过）。
+ * 【12 列从哪来】卡**挂载时种一次**（`seedReviewTable`，幂等）。
+ *   为什么不建卡时种：节点可能来自菜单 / 拉线菜单 / Agent 三个入口，建卡路径不唯一；
+ *   把「这张表该长什么样」放在表自己的正文里，任何入口建出来的核对表都一致。
  *
- * 【列宽】12 列要在 1000 宽卡内排开，所以按列给固定宽（源项目核对表也是 1000×560）。
+ * 【行身份 rid】暂不进数据（用户 2026-11-06：先不定）。
+ *   将来按下标派生即可（源项目 `ridOfTaskRow(fileKey, i)` 就是这么来的）。
  */
-import { useMemo } from "react";
+import { useEffect } from "react";
 
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { TableGrid } from "../../nodes/table/TableGrid";
-import type { TableConfig } from "../../nodes/table/tableModel";
-import type { Intent } from "../../interaction/intents";
-import { businessOf, withBusiness } from "../types";
+import { TableStaticPreview } from "../../nodes/table/TableStaticPreview";
+import { tableConfigOf } from "../../nodes/table/tableModel";
+import { TABLE_ICONS } from "../../nodes/tableIcons";
+import { hasReviewColumns, reviewSummaryOf, seedReviewTable } from "../reviewTable";
 import { REVIEW_HEADERS } from "../reviewRows";
-
-/**
- * 12 列的默认列宽（px）—— 与 REVIEW_HEADERS 顺序一一对应。
- * 依据：源项目核对表卡 1000×560，12 列 + 行尾 44 要排得下；
- *   文字长的列（子部件名称/尺寸/备注）给宽些，短的（数量/等份/拆分）给窄些。
- */
-const COLUMN_WIDTHS = [64, 96, 132, 116, 52, 64, 52, 128, 64, 64, 56, 96];
-
-/** 把 business.rows 映射成 TableGrid 需要的配置（**一次映射，不另存第二份**） */
-function configOfRows(rows: { c: string[] }[]): TableConfig {
-    return {
-        kind: "table",
-        version: 1,
-        columns: REVIEW_HEADERS.slice(),
-        rows: rows.map((row) => row.c.slice()),
-        columnWidths: COLUMN_WIDTHS.slice(),
-        rowHeights: [],
-        selectedRows: [],
-        mergedGroups: [],
-    };
-}
 
 export function ReviewNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
     const editable = doc.editable(node.id);
-    const biz = businessOf(node);
-    const rows = biz?.rows ?? [];
-    const cfg = useMemo(() => configOfRows(rows), [rows]);
+    const cfg = tableConfigOf(node);
+    const summary = reviewSummaryOf(cfg.rows.length, REVIEW_HEADERS.length);
 
-    /** 表格写操作 → 回写 business.rows（核对表的**唯一写入点**） */
-    const onSubmit = (intent: Intent) => {
-        if (!editable) return;
-        // 结构已锁：只认「改单元格」，其它意图不落账
-        if (intent.type !== "table.setCell") return;
-        const { row, col, value } = intent;
+    /**
+     * 挂载/数据变化时把节点种成核对表（12 列 + 业务列宽）。幂等：
+     * `seedReviewTable` 发现已经是 12 列就原样返回，不会触发再次写入（因此不会自激）。
+     */
+    useEffect(() => {
+        if (hasReviewColumns(cfg.columns)) return;
         doc.updateNode(node.id, (cur) => {
-            const data = businessOf(cur);
-            if (!data?.rows) return cur;
-            const next = data.rows.map((r, i) =>
-                i === row
-                    ? {
-                          ...r,
-                          c: r.c.map((cell, j) => (j === col ? value : cell)),
-                          // 源项目口径：edited = 这格被人改过（后续用料表要保护这些列）
-                          edited: true,
-                      }
-                    : r,
-            );
-            return withBusiness(cur, { rows: next });
+            const seeded = seedReviewTable(cur);
+            // 竟然没变化就别写（防止 updater 里的无谓更新）
+            return seeded === cur ? cur : seeded;
         });
-    };
+    }, [cfg.columns, doc, node.id]);
 
-    // ── 空态 ──────────────────────────────────────────────
-    if (!rows.length) {
-        return (
-            <div className="biz-review-empty" {...V}>
-                还没有核对数据 · 从上游 DXF 图纸或图片接进来
-            </div>
-        );
-    }
+    return (
+        <div className={["table-node", editable ? "" : "table-passive"].filter(Boolean).join(" ")} {...V}>
+            {/* 标题栏：结构照标的表格卡（图标 + 标题 + 行列摘要） */}
+            <header className="table-node-meta" title="拖动表格" {...V}>
+                <span dangerouslySetInnerHTML={{ __html: TABLE_ICONS.META }} {...V} />
+                <b {...V}>核对表</b>
+                <small {...V}>{summary}</small>
+            </header>
 
-    return <TableGrid node={node} cfgOverride={cfg} onSubmitIntent={onSubmit} structureLocked />;
+            {editable ? (
+                // 12 列固定：锁结构（不给改列名/增删列/增删行，也不显示输入通道列）
+                <TableGrid node={node} structureLocked />
+            ) : (
+                // 低缩放：只读预览；核对表 12 列要全显示，所以把预览列上限放到 12
+                <TableStaticPreview node={node} maxCols={REVIEW_HEADERS.length} />
+            )}
+        </div>
+    );
 }
 
 /**
