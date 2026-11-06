@@ -48,6 +48,7 @@
 import { useEffect, useState } from "react";
 import { V } from "@/shared/scopes";
 import { GALLERY_LOGO } from "./galleryIcons";
+import { LOGIN_ICONS } from "./loginIcons";
 import { getBackend, setToken } from "../platform/backend";
 
 export function LoginPage() {
@@ -56,6 +57,8 @@ export function LoginPage() {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [loggedIn, setLoggedIn] = useState(false);
+    // 密码明文可见（排查复制粘贴是否带入隐藏字符用）
+    const [showPwd, setShowPwd] = useState(false);
 
     // 首次进入时看有没有已存的 token
     useEffect(() => {
@@ -149,15 +152,32 @@ export function LoginPage() {
                             </label>
                             <label {...V}>
                                 密码
-                                <input
-                                    type="password"
-                                    autoComplete="current-password"
-                                    required
-                                    placeholder="输入登录密码"
-                                    value={password}
-                                    onChange={(e) => setPassword(e.target.value)}
-                                    {...V}
-                                />
+                                <span className="cloud-login-pwd" {...V}>
+                                    <input
+                                        type={showPwd ? "text" : "password"}
+                                        autoComplete="current-password"
+                                        required
+                                        placeholder="输入登录密码"
+                                        value={password}
+                                        onChange={(e) => setPassword(e.target.value)}
+                                        {...V}
+                                    />
+                                    <button
+                                            type="button"
+                                            className="cloud-login-eye"
+                                            aria-label={showPwd ? "隐藏密码" : "显示密码"}
+                                            title={showPwd ? "隐藏密码" : "显示密码"}
+                                            onClick={() => setShowPwd((v) => !v)}
+                                            {...V}
+                                    >
+                                            <span
+                                                dangerouslySetInnerHTML={{
+                                                    __html: showPwd ? LOGIN_ICONS.EYE_SLASH : LOGIN_ICONS.EYE,
+                                                }}
+                                                {...V}
+                                            />
+                                    </button>
+                                </span>
                             </label>
                             {error ? (
                                 <div className="cloud-login-error" role="alert" {...V}>

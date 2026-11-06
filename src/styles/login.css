@@ -225,3 +225,42 @@
     font-size: 10px;
     line-height: 1.5;
 }
+/* 密码框 + 小眼睛（显示/隐藏密码） */
+.cloud-login-pwd {
+    position: relative;
+    display: block;
+}
+.cloud-login-pwd > input {
+    padding-right: 32px;
+}
+.cloud-login-eye {
+    position: absolute;
+    top: 50%;
+    right: 4px;
+    transform: translateY(-50%);
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ink-faint);
+    cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease;
+}
+.cloud-login-eye:hover {
+    background: var(--control-hover);
+    color: var(--ink);
+}
+.cloud-login-eye > span {
+    display: block;
+    width: 15px;
+    height: 15px;
+}
+.cloud-login-eye > span > svg {
+    width: 100%;
+    height: 100%;
+    fill: currentColor;
+}
