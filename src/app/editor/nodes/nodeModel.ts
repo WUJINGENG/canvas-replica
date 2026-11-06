@@ -54,6 +54,20 @@ export type NodePort = {
 };
 
 export type NodeModel = {
+    /**
+     * 注册表定义快照（标的 `Ak` L30276–30299「补 plugin 快照」的等价物）。
+     *
+     * 为什么要有：端口有无/位置、连线合法性全部读 `card.pluginDefinition`
+     * （connectionGeometry 的 acceptsInput/producesOutput、portsForCard 的插件端口分支）。
+     * 不把定义带在卡上，业务卡就永远不出端口 —— 实测 DXF 卡一个端口都没有。
+     *
+     * 只给业务节点（`infinite-canvas.*`）带：标的的 18 个内置卡不能带，
+     * 否则会凭空长出插件端口（行为改变）。
+     */
+    pluginDefinition?: {
+        inputs?: { id: string; title?: string; type?: string }[];
+        outputs?: { id: string; title?: string; type?: string }[];
+    } | null;
     id: string;
     kind: NodeKind;
     /** 世界坐标 */

@@ -34,6 +34,7 @@ import {
     type GeoCtx,
 } from "./connectionGeometry";
 import type { PaintConnection } from "./useConnectionPainter";
+import { portCompatibility } from "./portCompatibility";
 
 /** 源码 yx 扫描到的端口项 */
 type ScannedPort = {
@@ -249,6 +250,28 @@ export function useConnectionDrag(args: {
         } else if (to.kind === "table" && !toPort) {
             const channels = geoCtx.channelsOf?.(to) ?? [];
             toPort = channels[0]?.id;
+        }
+
+        /**
+         * 端口类型校验（业务插件之间）—— 连线合法性的**唯一判据**是 `portCompatibility`。
+         *
+         * 作用范围：**只校验「双方都带注册表定义快照」的业务节点**。
+         * 为什么不回填校验所有连线：画布上已有连线（含 demo 数据）若被判非法会凭空消失 ——
+         * 那是把「修类型」变成「丢数据」。老连线保持原样，只拦新连线。
+         */
+        const fromDef = (from as { pluginDefinition?: { id?: string; outputs?: { id: string; title?: string; type?: string }[] } | null }).pluginDefinition;
+        const toDef = (to as { pluginDefinition?: { inputs?: { id: string; title?: string; type?: string }[] } | null }).pluginDefinition;
+        if (fromDef && toDef) {
+            const sourcePort = (fromDef.outputs ?? []).find((p) => p.id === wasDrag.fromPort);
+            const targetPort = (toDef.inputs ?? []).find((p) => p.id === toPort);
+            if (sourcePort && targetPort) {
+                const compat = portCompatibility(sourcePort as never, targetPort as never);
+                if (!compat.ok) {
+                    // 不合法：不建连线（判据与提示都来自同一个纯函数）
+                    console.warn("[连线] 端口类型不兼容：", compat.reason);
+                    return;
+                }
+            }
         }
 
         const id = (globalThis.crypto?.randomUUID?.() as string) || `conn_${Date.now()}`;

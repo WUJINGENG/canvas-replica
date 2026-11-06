@@ -558,5 +558,7 @@ export function createCardOfRegisteredType(
     const entry = canvasNodeRegistry.entry(type);
     if (!entry) return null;
     const node = cardFromDefinition(entry, worldX, worldY);
-    return patch ? { ...node, ...patch } : node;
+    // 注册表定义快照（标的本就「补 plugin 快照」）：端口有无/位置全靠它
+    const withMeta: NodeModel = { ...node, pluginDefinition: entry.definition };
+    return patch ? { ...withMeta, ...patch } : withMeta;
 }

@@ -129,6 +129,12 @@ export type BusinessData = {
     dxf?: BusinessDxf;
     /** 画布身份继承 */
     identity?: BusinessIdentity;
+    /**
+     * 「数据从哪张卡同步过来的」凭据（核对表用）。
+     * 只用来判断「这份上游数据是不是已经写过了」——同一份图纸不重复写，
+     * 否则会把用户手改的格子反复冲掉（见 business/sync.ts 的三条纪律）。
+     */
+    sync?: { fromCardId: string; fromSha: string; at: number };
 };
 
 /** `params.business` 的读取入口（唯一） */

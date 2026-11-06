@@ -24,6 +24,7 @@
  */
 import type { ComponentType } from "react";
 import { registerCanvasNode, type CanvasNodeDefinition } from "../canvasNodeRegistry";
+import { BUSINESS_NODE_OWNER } from "./plugin";
 import { registerKind } from "../nodes/kindRegistry";
 import { registerNodeBodyByType, type NodeBodyProps } from "../nodes/bodyRegistry";
 
@@ -78,7 +79,7 @@ export function registerBusinessNodes(specs: readonly BusinessNodeSpec[]): void 
         const handlesPorts = spec.handlesPorts ?? false;
 
         // ① 定义 → canvasNodeRegistry（owner = builtin）
-        registerCanvasNode(definition, { kind: "builtin" });
+        registerCanvasNode(definition, BUSINESS_NODE_OWNER);
 
         // ② kind 能力 → kindRegistry（同 kind 只注册一次，冲突即报错）
         const seen = registeredKinds.get(kind);

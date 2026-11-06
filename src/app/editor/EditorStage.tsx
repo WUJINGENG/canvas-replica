@@ -41,6 +41,7 @@ import { NodeCard } from "./nodes/NodeCard";
 import { BodyDocProvider } from "./nodes/BodyContext";
 import { TableFullscreenPanel } from "./view/TableFullscreenPanel";
 import { reparseDxfNode } from "./business/dxf/reparse";
+import { syncDxfRowsIntoReviews } from "./business/sync";
 import { MediaViewer, type ViewerItem } from "./view/MediaViewer";
 import { Connections } from "./nodes/Connections";
 import { DEMO_CONNECTIONS, type ConnectionModel } from "./nodes/demoConnections";
@@ -385,6 +386,19 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
         const hist = historyRef.current!;
         hist.schedule({ cards: nodes, connections });
     }, [nodes, connections]);
+
+    /**
+     * 「DXF → 核对表」数据同步（源项目 BUSINESS_FLOW：`Dxf → [Review, Contour]`）。
+     *
+     * 触发时机：节点/连线变化后跑一次。
+     * 只写一次：核对表上记 `business.sync.fromSha`，同一份图纸不重复写 ——
+     *   否则每次重渲染都会把用户手改的格子冲掉（这是最关键的一条）。
+     * 不会自激：`syncDxfRowsIntoReviews` 无改动时返回 null，此时不调用 setNodes。
+     */
+    useEffect(() => {
+        const next = syncDxfRowsIntoReviews(nodes, connections);
+        if (next) setNodes(next);
+    }, [nodes, connections, setNodes]);
 
     const undo = () => {
         const hist = historyRef.current!;

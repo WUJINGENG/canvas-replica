@@ -1,0 +1,44 @@
+/**
+ * 业务线 = **一个画布插件**（`infinite-canvas`）。
+ *
+ * 【为什么必须这样（架构依据，不是风格偏好）】
+ *   标的注册表 `canvasNodeRegistry.ts` 有命名空间硬校验：
+ *     内置节点必须使用 `builtin.*` 命名空间
+ *     插件节点必须使用 `<pluginId>.*` 命名空间
+ *   我们的业务节点类型是 `infinite-canvas.*`，**只能是插件**。
+ *   之前注册成 `{ kind: "builtin" }` 违反契约 → 端口渲染、端口标签、连线校验全都接不上，
+ *   只能一处一处打补丁（实测踩过：DXF 卡一个端口都没有）。
+ *
+ * 【owner 决定什么】
+ *   `pluginDefinition(card)` 有值 → portsForCard 走「插件端口分支」（带 title 标签）、
+ *   `acceptsInput` / `producesOutput` 按声明的 inputs/outputs 判定。
+ *
+ * 本文件是**插件身份与类型常量的唯一来源**：别处一律 import，不再手写字符串。
+ */
+import type { CanvasNodeOwner } from "../canvasNodeRegistry";
+
+/** 插件 id —— 同时也是业务节点类型的命名空间前缀 */
+export const BUSINESS_PLUGIN_ID = "infinite-canvas";
+
+/** 发布标识（标的每个插件都有；本地实现用固定串，避免版本漂移） */
+export const BUSINESS_PLUGIN_RELEASE_KEY = "local";
+
+/** 业务节点的注册归属 */
+export const BUSINESS_NODE_OWNER: CanvasNodeOwner = {
+    kind: "plugin",
+    pluginId: BUSINESS_PLUGIN_ID,
+    releaseKey: BUSINESS_PLUGIN_RELEASE_KEY,
+};
+
+/** 业务节点类型常量（唯一来源；节点定义与联动逻辑都用它，禁止手写拼接） */
+export const BUSINESS_NODE_TYPES = {
+    productImage: `${BUSINESS_PLUGIN_ID}.product-image`,
+    templateImage: `${BUSINESS_PLUGIN_ID}.template-image`,
+    dxf: `${BUSINESS_PLUGIN_ID}.dxf`,
+    review: `${BUSINESS_PLUGIN_ID}.review`,
+} as const;
+
+/** 判断一张卡是不是业务插件节点（按命名空间，不看 kind） */
+export function isBusinessNodeType(nodeType: string | undefined): boolean {
+    return typeof nodeType === "string" && nodeType.startsWith(`${BUSINESS_PLUGIN_ID}.`);
+}

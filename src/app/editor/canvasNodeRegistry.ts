@@ -221,14 +221,55 @@ export const CANVAS_NODE_DEFINITIONS: CanvasNodeDefinition[] = [
 ];
 
 /** 注册表（标的 `class aX` L30153–L30193 的等价物：register / get / list + owner） */
-export type CanvasNodeOwner = { kind: "builtin" } | { kind: "plugin"; pluginId: string };
+export type CanvasNodeOwner =
+    | { kind: "builtin" }
+    /** 插件归属：`pluginId` 同时是类型命名空间前缀；`releaseKey` 是发布标识（标的同形） */
+    | { kind: "plugin"; pluginId: string; releaseKey?: string };
 type RegisteredNode = { definition: CanvasNodeDefinition; owner: CanvasNodeOwner };
+
+/**
+ * 注册前置校验 —— 逐条照标的 `canvasNodeRegistry.ts`：
+ *   · 命名空间：内置必须 `builtin.*`；插件必须 `<pluginId>.*`
+ *   · version / stateVersion 正整数，title 非空，defaultSize 为有限数
+ *   · 端口 id 匹配 `/^[a-z][a-z0-9-]{0,63}$/` 且同一节点内不重复
+ *
+ * 【为什么要这道闸】没有它，一个类型可以注册成任何名字、任何归属，
+ * 于是端口渲染/连线校验全都对不上，只能事后打补丁（本项目实测踩过）。
+ */
+function assertRegisterable(definition: CanvasNodeDefinition, owner: CanvasNodeOwner): void {
+    const { type } = definition;
+    if (!/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/.test(type)) {
+        throw new Error(`画布节点类型不合法：${type}`);
+    }
+    if (owner.kind === "builtin" && !type.startsWith("builtin.")) {
+        throw new Error(`内置节点必须使用 builtin.* 命名空间：${type}`);
+    }
+    if (owner.kind === "plugin" && !type.startsWith(`${owner.pluginId}.`)) {
+        throw new Error(`插件节点必须使用 ${owner.pluginId}.* 命名空间：${type}`);
+    }
+    if (!Number.isSafeInteger(definition.version) || definition.version < 1) throw new Error(`${type} 的 version 必须是正整数`);
+    if (!Number.isSafeInteger(definition.stateVersion) || definition.stateVersion < 1) throw new Error(`${type} 的 stateVersion 必须是正整数`);
+    if (!definition.title?.trim()) throw new Error(`${type} 缺少标题`);
+    if (!Number.isFinite(definition.defaultSize?.width) || !Number.isFinite(definition.defaultSize?.height)) {
+        throw new Error(`${type} 的默认尺寸无效`);
+    }
+    for (const ports of [definition.inputs ?? [], definition.outputs ?? []]) {
+        const ids = new Set<string>();
+        for (const port of ports) {
+            if (!/^[a-z][a-z0-9-]{0,63}$/.test(port.id)) throw new Error(`${type} 存在无效端口：${port.id}`);
+            if (ids.has(port.id)) throw new Error(`${type} 端口 id 重复：${port.id}`);
+            ids.add(port.id);
+        }
+    }
+}
 
 class CanvasNodeRegistry {
     private readonly table = new Map<string, RegisteredNode>();
 
     register(definition: CanvasNodeDefinition, owner: CanvasNodeOwner): void {
         if (!definition?.type) throw new Error("节点定义缺少 type");
+        // 命名空间 + 定义校验（照标的 canvasNodeRegistry.ts 的 assertNodeType / assertDefinition）
+        assertRegisterable(definition, owner);
         const existing = this.table.get(definition.type);
         // 源码 owner 校验：内置定义不允许被插件覆盖，重复登记直接报错（不静默覆盖）
         if (existing && existing.owner.kind === "builtin" && owner.kind !== "builtin") {

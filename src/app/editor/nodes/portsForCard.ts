@@ -100,7 +100,9 @@ export function portsForCard(node: any, helpers?: any) {
     const isTargetCard = linkTarget?.cardId === node.id;
 
     // 1) 表格：通道口 + 新增口
-    if (node.kind === "table") {
+    //   业务表（核对表）例外：它有插件端口（12 列固定、单条 rows 入/出），不走「每通道一列」那套。
+    //   判据 = 卡上带了注册表定义快照（只有 infinite-canvas.* 业务节点带）。
+    if (node.kind === "table" && !pluginDefinition(node)) {
         chs.forEach((ch: { id: string }, i: number) => {
             const armed = i > 0 && armedChannelId === ch.id;
             out.push({
@@ -303,5 +305,15 @@ export function buildCardPorts(
         armedChannelId: state.armedChannelId ?? null,
         visualH: () => state.visualH,
         readyOfOutput: (n: any) => outputReady(n, { outputOf: (x: any) => cardOutput(x as never, helpers as never) }),
+        // 插件端口（分支 5）读的就是这两个注入项，**默认是 () => []**。
+        // 不传的话：卡上明明有 pluginDefinition，端口却一个都不渲染（实测踩过：DXF 卡 0 个端口）。
+        // 口径：一律读卡上的定义快照（标的 Ak 补 plugin 快照的等价物），不在别处再存一份。
+        inputsOf: (n: any) => pluginDefinition(n)?.inputs ?? [],
+        outputsOf: (n: any) =>
+            (pluginDefinition(n)?.outputs ?? []).map((port: any) => ({
+                ...port,
+                // ready 决定端口是否显示「可拖出」态；判定沿用既有 outputReady（不另写一套）
+                ready: !!outputReady(n, { outputOf: (x: any) => cardOutput(x as never, helpers as never) }),
+            })),
     } as never);
 }

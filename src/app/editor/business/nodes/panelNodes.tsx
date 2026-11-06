@@ -28,7 +28,9 @@ export const PANEL_BUSINESS_NODES: BusinessNodeSpec[] = [
             // 对齐 Agent 卡实测尺寸（360×375），用户口径 2026-11-06
             defaultSize: { width: 360, height: 375 },
             inputs: [],
-            outputs: [{ id: "dxf", title: "图纸数据", type: "artifact" }],
+            // 输出类型必须是 `table`：它产出的是 12 列行数据，下游核对表的入口也是 table。
+            // （原先写 artifact 是错的：兼容表里 artifact 只能做接收端，从源端发不出去 → 连不到核对表）
+            outputs: [{ id: "rows", title: "行数据", type: "table" }],
         },
         menu: { label: "DXF 图纸", icon: DXF_ICON },
         body: DxfNode,
