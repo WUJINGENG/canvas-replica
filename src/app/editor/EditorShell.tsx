@@ -16,6 +16,7 @@ import { EditorTopBar } from "./EditorTopBar";
 import { EditorTopActions } from "./EditorTopActions";
 import { EditorStage } from "./EditorStage";
 import { AgentPanel } from "./AgentPanel";
+import { useCanvasDoc } from "./state/useCanvasDoc";
 import { registerAllKinds } from "./kinds";
 
 // 注册全部节点类型（执行一次；Map 赋值幂等）
@@ -45,6 +46,11 @@ export function EditorShell({
     appearanceMode,
     onAppearanceToggle,
 }: EditorShellProps) {
+    /**
+     * 画布文档状态在这里持有 —— Agent 面板与 EditorStage 是兄弟节点，
+     * 提升到共同父级后两边共享同一份（Agent 才能往画布加节点）。
+     */
+    const doc = useCanvasDoc();
     return (
         <div className="editor" {...V}>
             <EditorTopBar title={title} readOnly={readOnly} onBack={onBack} />
@@ -54,13 +60,13 @@ export function EditorShell({
                 appearanceMode={appearanceMode}
                 onAppearanceToggle={onAppearanceToggle}
             />
-            <EditorStage />
+            <EditorStage doc={doc} />
             {/*
               Agent 面板（外壳）—— 源码 L76025 的挂载条件 `Yo.value && C.value && !bi.value`；
               复刻版无"画布文档存在"判据（C.value 常真），只按 agentOpen 渲染。
               `.editor` 是 flex row（CSS：flex-direction:row）→ 面板作为 stage 的兄弟节点占 420px。
             */}
-            <AgentPanel open={agentOpen} onClose={onAgentToggle} />
+            <AgentPanel open={agentOpen} onClose={onAgentToggle} doc={doc} />
         </div>
     );
 }

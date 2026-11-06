@@ -10,12 +10,26 @@
  * 转接点重排等；我们模型暂无连线/生成任务，所以这里只做数据层部分，
  * 删除后的 UI 收尾（清图片设置面板）留在视图层的 `deleteCards` 包装里。
  */
-import { useState } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import type { NodeModel } from "../nodes/nodeModel";
 import { DEMO_NODES } from "../nodes/demoNodes";
 
-export function useCanvasDoc() {
-    /** 卡片集合（源码 C.value.cards）：拖卡改 x/y、落卡追加都在这里 */
+/**
+ * useCanvasDoc 的返回值类型。
+ * 【为什么要导出】Agent 面板与 EditorStage 是兄弟节点，画布状态从这里提升到 EditorShell，
+ * 两边都要引这个类型（props 传递），所以必须导出而不是各自推导。
+ */
+export type CanvasDocState = {
+    nodes: NodeModel[];
+    setNodes: Dispatch<SetStateAction<NodeModel[]>>;
+    selection: string[];
+    setSelection: Dispatch<SetStateAction<string[]>>;
+    measured: Record<string, number>;
+    setMeasured: Dispatch<SetStateAction<Record<string, number>>>;
+    removeCards: (ids: string[]) => void;
+};
+
+export function useCanvasDoc(): CanvasDocState {    /** 卡片集合（源码 C.value.cards）：拖卡改 x/y、落卡追加都在这里 */
     const [nodes, setNodes] = useState<NodeModel[]>(() => DEMO_NODES.slice());
     /** 选中集合（源码 Ve） */
     const [selection, setSelection] = useState<string[]>([]);

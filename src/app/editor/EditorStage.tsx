@@ -23,7 +23,7 @@ import { useRef, useState, useEffect } from "react";
 import { CanvasTools } from "./CanvasTools";
 import { useOverlayState } from "./state/useOverlayState";
 import { useCanvasToolState } from "./state/useCanvasToolState";
-import { useCanvasDoc } from "./state/useCanvasDoc";
+import type { CanvasDocState } from "./state/useCanvasDoc";
 import { CanvasHistory } from "./state/canvasHistory";
 import { useStageEnvironment } from "./state/useStageEnvironment";
 import { isEditable } from "./state/editability";
@@ -75,7 +75,8 @@ export type StageCard = {
     h: number;
 };
 
-export function EditorStage() {
+/** 画布状态由 EditorShell 提升后传入（Agent 面板与它共用同一份） */
+export function EditorStage({ doc }: { doc: CanvasDocState }) {
     const stageRef = useRef<HTMLDivElement | null>(null);
     /**
      * 源码把拖卡入口挂在卡片 article 上（L68105 onPointerdown: (_) => Ai(_, l)），
@@ -112,7 +113,7 @@ export function EditorStage() {
         setPlacementPoint,
     } = useCanvasToolState();
     /** 画布文档（源码 C.value / Ve / Ro）：卡片、选中、llm 实测高，纯数据层 */
-    const { nodes, setNodes, selection, setSelection, measured, setMeasured, removeCards } = useCanvasDoc();
+    const { nodes, setNodes, selection, setSelection, measured, setMeasured, removeCards } = doc;
     /** 环境层：stage 尺寸 + 视口（唯一真相） */
     const { size, viewport, setViewport } = useStageEnvironment(stageRef);
     /** 拖动中的吸附参考线（世界坐标；null=不显示）。源码 xs（L74252） */

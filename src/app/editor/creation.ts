@@ -517,3 +517,42 @@ export function createCanvasNodeByType(type: string, worldX: number, worldY: num
     if (!entry || entry.owner.kind !== "plugin") return null;
     return cardFromDefinition(entry, worldX, worldY);
 }
+
+/**
+ * 按**已注册的节点类型**建卡 —— 内置与插件都支持。
+ *
+ * 【为什么要加这一条】
+ *   上面 `createCanvasNodeByType` 照标的是 Qg 的语义：**只收 plugin**，内置类型返回 null
+ *   （标的的内置类型在源码里各有各的创建函数，走主菜单，不经过 Qg）。
+ *   但本项目里**全部 18 个定义都登记在 canvasNodeRegistry**（owner 全是 builtin），
+ *   而 `cardFromDefinition` 本身对 builtin 完全可用（它只在 plugin 分支加插件快照）。
+ *   结果：想「我知道 type，给我建一张卡」的调用方**无路可走** ——
+ *     · createCardAt 只认 ToolId 白名单（12 个工具）
+ *     · createCanvasNodeByType 只认 plugin
+ *     · cardFromDefinition 能用但要自己查表，是底层实现不是对外入口
+ *   （Agent 面板曾因此拿到 null，报「画布不支持图片节点」。）
+ *
+ * 【与其它入口的边界（不重叠）】
+ *   · createCardAt / createCardByMenu —— 工具栏与菜单的**工具型**创建，走 buildCard（Bn），保持不动
+ *   · createCanvasNodeByType —— 照标的 Qg，**plugin only**，保持不动
+ *   · 本函数 —— 「按 type 建卡」的**唯一对外入口**；内部仍走唯一工厂链
+ *     cardFromDefinition → tkCard，**不新增第二套工厂**
+ *
+ * 【落点语义】沿用 tkCard（标的 Tk）：`x = worldX - w/2`、`y = worldY - 120`（不居中）。
+ *   需要精确落点时用 patch 覆盖 x/y（例如想按左上角定位）。
+ *
+ * @param type   节点类型（nodeType，如 "builtin.image-asset"）
+ * @param patch  建卡后要覆盖的字段（位置/尺寸/params/result 等）
+ * @returns      建好的节点；**类型未注册时返回 null**（不猜、不兜底，由调用方提示）
+ */
+export function createCardOfRegisteredType(
+    type: string,
+    worldX: number,
+    worldY: number,
+    patch?: Partial<NodeModel>,
+): NodeModel | null {
+    const entry = canvasNodeRegistry.entry(type);
+    if (!entry) return null;
+    const node = cardFromDefinition(entry, worldX, worldY);
+    return patch ? { ...node, ...patch } : node;
+}

@@ -1,40 +1,336 @@
 /**
- * 画布 Agent 面板 —— **只做外壳**（本轮范围：结构 + 样式 + 展开/收起，不接后端）。
+ * 画布 Agent 面板 —— 内置业务 Agent（只做图纸识别 / DXF 解析）。
  *
- * 【源码依据】反编译 app-deobfuscated.js（UTF-8 按 \n 切分）
- *   `ZV = Do({ __name: "CanvasAgentPanel" })`  **L11024–L12562**
- *   组件挂载          L76025：`Yo.value && C.value && !bi.value ? … <YV … onClose>`
- *   根元素            L11853 + L10728：`aside class="canvas-agent-panel" aria-label="画布 Agent"`
- *   header            L11858–L11898：`.agent-header` > `.agent-thread-switcher` >
- *                                  `button.agent-thread-current[.on]`（b 标题 + i 箭头）
- *                                  + `button.agent-thread-new`（span 加号）
- *   消息区空态        L11976–L11995：`.agent-messages` > `section.agent-welcome`
- *                                  （span 图标、h2、p、`.agent-suggestions` 三个按钮，文案原文照抄）
- *   输入区            L12424–L12517：`.agent-composer`（L10829）
- *                                  > D0 编辑器（class `agent-prompt-editor`，placeholder 原文）
- *                                  > footer：框选节点 / 添加文件 / 调用素材库 / Skill("/") / spacer / 发送
- *   顶栏让位          L67533：`.top-actions` 加 `agent-shifted`（CSS：right:432px）
- *   图标              L10118–L10128 → 已抽成 nodes/agentIcons.ts
+ * 【结构与样式来源】反编译 app-deobfuscated.js
+ *   `ZV = Do({ __name: "CanvasAgentPanel" })`  L11024–L12562
+ *   根元素   aside.canvas-agent-panel（L11853）
+ *   header   .agent-header > .agent-thread-switcher > button.agent-thread-current / .agent-thread-new
+ *   消息区   .agent-messages（L11976 起）；空态 .agent-welcome + .agent-suggestions
+ *   输入区   .agent-composer（L12424）> .agent-prompt-editor + footer
+ *   消息气泡 .agent-message / .agent-message.user / .agent-avatar（标的 CSS 已移植）
+ *   附件缩略 .agent-input-assets（标的 CSS 已移植）
+ *   面板 CSS 全部挂在 [data-v-925294b3] 上 → 本文件每个元素都带该属性
  *
- * 【为什么只做外壳】完整面板 1540 行里含对话流、SSE、素材选择、Skill 选择、确认卡，
- *   全部依赖标的 Agent 网关后端（复刻版无后端）。外壳部分只用到结构与样式，可独立成立。
+ * 【能力来源】CanvasStudio 的 builtin 引擎（lib/agent/builtin-agent.ts）：
+ *   内置 Agent 只做两件事 —— 上传图片 → 建「模板图片」节点 → 触发识别；DXF → 本地解析 → 建节点。
+ *   识别之后全走纯函数流程，不需要通用聊天能力。
  *
- * 【本轮未做 / 未定位】
- *   · `Vt()`（对话标题取值，L11881）：未定位 → 标题先用固定「新的对话」
- *   · 消息流 / 历史 / Skill 菜单 / 附件 / 发送：未做（需后端）
- *   · `.agent-mode-row` / `.agent-interaction-mode`（工作模式切换）：未做（内容未读）
- *   · 面板 CSS 全部挂在 `[data-v-925294b3]` 上 → 本文件每个元素都带该属性
+ * 【本轮改动（用户 2026-11-06 要求）】
+ *   · 工具条只留「上传图片 / 上传文件」两个按钮，其余（框选画布节点 / 素材库 / Skill）删除
+ *   · 发送键旁边加「模型选择」（识别用视觉模型，选中即写回后端配置）
+ *   · 消息流：用户消息 + Agent 回执（含错误），附件以缩略图呈现
+ *   · 会话历史不存（用户口径：先不存）
+ *
+ * 【节点创建】用户口径选 B：直接用本项目 creation 的 createCanvasNodeByType，
+ *   不引入源项目的 ops 通道。画布状态由 EditorShell 提升后以 doc prop 传入。
+ *
+ * 【型号】照源项目 extractModelNumber（逐字抄自 CostPro-AI/src/utils/aiTools.js）：
+ *   从用户输入里提取，识别时必填（后端强制）。
+ *
+ * 【未做】会话历史、附件拖拽、Skill、素材库
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PromptRichEditor } from "./nodes/prompt/PromptRichEditor";
-import { ASSETS, CHEVRON, CLOSE, FILE, PICK_NODES, PLUS, SEND, WELCOME } from "./nodes/agentIcons";
+import { AVATAR, CHEVRON, CLOSE, FILE, IMAGE, PLUS, SEND, WELCOME } from "./nodes/agentIcons";
+import { createCanvasNodeByType } from "./creation";
+import { extractModelNumber } from "./business/extractModelNumber";
+import { parseDxfBytes, sha256OfBytes } from "./business/dxf/parse-dxf";
+import { getBackend, type AiModelOption } from "../platform/backend";
+import type { CanvasDocState } from "./state/useCanvasDoc";
+import type { NodeModel } from "./nodes/nodeModel";
 
 /** 面板内所有元素都要带标的面板的 scopeId（CSS 规则全部形如 `.agent-xxx[data-v-925294b3]`） */
 const S = { "data-v-925294b3": "" } as const;
 
-export function AgentPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** 消息 */
+type Msg = {
+    id: string;
+    role: "user" | "assistant" | "error";
+    text: string;
+    files?: { name: string; url?: string }[];
+};
+
+/** 待发送附件 */
+type Attach = {
+    id: string;
+    file: File;
+    /** 预览用的 object URL（仅图片） */
+    url: string;
+    kind: "image" | "dxf" | "file";
+};
+
+const newId = () => crypto.randomUUID?.() || `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+/** 按文件名判类型 */
+function kindOf(file: File): Attach["kind"] {
+    const name = file.name.toLowerCase();
+    if (/\.dxf$/.test(name)) return "dxf";
+    if (file.type.startsWith("image/")) return "image";
+    return "file";
+}
+
+/** 读图片原始像素尺寸（照源项目 lib/image-utils.ts readImageMeta 的口径） */
+function readImageMeta(url: string): Promise<{ width: number; height: number }> {
+    return new Promise((resolve) => {
+        const img = new window.Image();
+        img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+        img.onerror = () => resolve({ width: 1024, height: 1024 });
+        img.src = url;
+    });
+}
+
+export function AgentPanel({ open, onClose, doc }: { open: boolean; onClose: () => void; doc: CanvasDocState }) {
     const [draft, setDraft] = useState("");
+    const [messages, setMessages] = useState<Msg[]>([]);
+    const [attachments, setAttachments] = useState<Attach[]>([]);
+    /** 识别用视觉模型（来自后端 /ai/models，kind=vision） */
+    const [visionModels, setVisionModels] = useState<AiModelOption[]>([]);
+    const [visionModel, setVisionModel] = useState("");
+    const [busy, setBusy] = useState(false);
+    /** 上次提取到的型号（后端识别必填，本次会话内记住） */
+    const [modelNumber, setModelNumber] = useState("");
+
+    const imageInputRef = useRef<HTMLInputElement | null>(null);
+    const fileInputRef = useRef<HTMLInputElement | null>(null);
+    const scrollRef = useRef<HTMLDivElement | null>(null);
+
+    /* 打开时拉一次模型列表（没配 API Key 会失败，静默忽略 —— 发送时会给出明确报错） */
+    useEffect(() => {
+        if (!open) return;
+        let alive = true;
+        (async () => {
+            try {
+                const cfg = await getBackend().getAiConfig();
+                const list = await getBackend().listAiModels();
+                if (!alive) return;
+                const vision = list.filter((m) => m.kind === "vision");
+                setVisionModels(vision);
+                setVisionModel(vision.find((m) => m.id === cfg.vision_model)?.id ?? vision[0]?.id ?? "");
+            } catch {
+                /* 未登录 / 未配置 Key：保持空列表 */
+            }
+        })();
+        return () => {
+            alive = false;
+        };
+    }, [open]);
+
+    /* 新消息滚到底 */
+    useEffect(() => {
+        const el = scrollRef.current;
+        if (el) el.scrollTop = el.scrollHeight;
+    }, [messages, busy]);
+
     if (!open) return null;
+
+    const addMsg = (m: Omit<Msg, "id">) => setMessages((prev) => [...prev, { ...m, id: newId() }]);
+
+    /* 选中的模型写回后端（识别时后端只读已保存的 vision_model，所以选中即保存） */
+    const chooseVisionModel = async (id: string) => {
+        setVisionModel(id);
+        try {
+            const cfg = await getBackend().getAiConfig();
+            await getBackend().saveAiConfig({
+                vision_model: id,
+                text_model: cfg.text_model || id,
+                api_base_url: cfg.api_base_url,
+                temperature: cfg.temperature,
+                max_tokens: cfg.max_tokens,
+            });
+        } catch (reason) {
+            addMsg({ role: "error", text: `保存模型选择失败：${reason instanceof Error ? reason.message : String(reason)}` });
+        }
+    };
+
+    /** 收附件 */
+    const addFiles = async (files: FileList | null, onlyImage: boolean) => {
+        if (!files?.length) return;
+        const next: Attach[] = [];
+        for (const file of Array.from(files)) {
+            const kind = kindOf(file);
+            if (onlyImage && kind !== "image") continue;
+            if (!onlyImage && kind === "image") continue;
+            const url = kind === "image" ? URL.createObjectURL(file) : "";
+            next.push({ id: newId(), file, url, kind });
+        }
+        if (next.length) setAttachments((prev) => [...prev, ...next]);
+    };
+
+    const removeAttach = (id: string) => {
+        setAttachments((prev) => {
+            const hit = prev.find((a) => a.id === id);
+            if (hit?.url) URL.revokeObjectURL(hit.url);
+            return prev.filter((a) => a.id !== id);
+        });
+    };
+
+    /** 画布落点：放在已有节点右侧，避免叠在一起 */
+    const nextPosition = () => {
+        const rightmost = doc.nodes.reduce((m, n) => Math.max(m, n.x + n.w), 0);
+        return { x: rightmost ? rightmost + 120 : 120, y: 120 };
+    };
+
+    /**
+     * 上传图片 → 建「模板图片」节点（照源项目 builtin-agent.ts）：
+     *   原图存后端附件仓库，节点只存 path；建完触发识别。
+     */
+    const handleImages = async (list: Attach[]) => {
+        const refs: { ref: string; kind: "path" }[] = [];
+        const created: NodeModel[] = [];
+        for (const a of list) {
+            const meta = a.url ? await readImageMeta(a.url) : { width: 1024, height: 1024 };
+            const up = await getBackend().uploadAttachment(a.file);
+            if (!up.path) throw new Error(`${a.file.name} 上传失败：后端没有返回附件路径`);
+            refs.push({ ref: up.path, kind: "path" });
+            const node = createCanvasNodeByType("builtin.image-asset", 0, 0);
+            if (!node) throw new Error("画布不支持图片节点（注册表里找不到 builtin.image-asset）");
+            const pos = nextPosition();
+            created.push({
+                ...node,
+                x: pos.x,
+                y: pos.y,
+                w: 340,
+                h: 240,
+                result: { kind: "image", url: a.url, w: meta.width, h: meta.height },
+                params: {
+                    ...(node.params ?? {}),
+                    // 业务角色：模板图片（阶段 4 的 businessRole 口径）
+                    businessRole: "template",
+                    businessAttachment: {
+                        path: up.path,
+                        fileName: a.file.name,
+                        mimeType: a.file.type || "image/png",
+                        width: meta.width,
+                        height: meta.height,
+                    },
+                },
+            });
+        }
+        if (created.length) doc.setNodes((prev) => [...prev, ...created]);
+        return refs;
+    };
+
+    /**
+     * DXF：本地解析（纯前端）→ 原图存后端 → 建节点。
+     * 照源项目 dxf-import.ts：fileKey = sha256 前 8 位，行 rid 由 parse-dxf 内部生成。
+     */
+    const handleDxf = async (list: Attach[]) => {
+        const summary: string[] = [];
+        for (const a of list) {
+            const bytes = new Uint8Array(await a.file.arrayBuffer());
+            const sha = await sha256OfBytes(bytes);
+            const fileKey = sha.slice(0, 8) || a.file.name.replace(/\W/g, "").slice(0, 8) || "dxf";
+            const outcome = parseDxfBytes(bytes, a.file.name, fileKey);
+            const up = await getBackend().uploadAttachment(a.file);
+            if (!up.path) throw new Error(`${a.file.name} 上传失败：后端没有返回附件路径`);
+
+            const node = createCanvasNodeByType("builtin.file-asset", 0, 0);
+            if (!node) throw new Error("画布不支持文件节点（注册表里找不到 builtin.file-asset）");
+            const pos = nextPosition();
+            doc.setNodes((prev) => [
+                ...prev,
+                {
+                    ...node,
+                    x: pos.x,
+                    y: pos.y,
+                    w: 800,
+                    h: 600,
+                    params: {
+                        ...(node.params ?? {}),
+                        businessRole: "dxf",
+                        businessDxf: {
+                            fileName: a.file.name,
+                            path: up.path,
+                            sourceSha256: sha,
+                            parserVersion: outcome.parserVersion,
+                            rows: outcome.rows,
+                            partIds: outcome.partIds,
+                            pieceKeys: outcome.pieceKeys,
+                        },
+                    },
+                },
+            ]);
+            summary.push(
+                `${a.file.name}：${outcome.partIds.length} 个裁片${outcome.warnings.length ? `（${outcome.warnings.join("；")}）` : ""}`,
+            );
+        }
+        return summary;
+    };
+
+    /** 轮询识别任务直到结束（照后端 GET /ai/recognize/:taskId） */
+    const pollRecognition = async (taskId: string): Promise<string> => {
+        for (let i = 0; i < 90; i += 1) {
+            await new Promise((r) => setTimeout(r, 2000));
+            const task = await getBackend().getRecognitionTask(taskId);
+            if (["done", "failed", "cancelled"].includes(task.status)) {
+                if (task.status !== "done") return `识别${task.status === "failed" ? "失败" : "已取消"}${task.error ? `：${task.error}` : ""}`;
+                const items = Array.isArray(task.items) ? (task.items as { rows?: unknown[] }[]) : [];
+                const rowCount = items.reduce((n, it) => n + (Array.isArray(it.rows) ? it.rows.length : 0), 0);
+                return `识别完成：${items.length} 张图纸，共 ${rowCount} 行。`;
+            }
+        }
+        return "识别任务仍在后台运行，稍后可在画布上查看结果。";
+    };
+
+    const send = async () => {
+        if (busy) return;
+        const text = draft.trim();
+        if (!text && !attachments.length) return;
+
+        addMsg({
+            role: "user",
+            text: text || `（${attachments.length} 个附件）`,
+            files: attachments.map((a) => ({ name: a.file.name, url: a.url || undefined })),
+        });
+        setDraft("");
+        const pending = attachments;
+        setAttachments([]);
+        setBusy(true);
+
+        try {
+            // 型号：后端识别必填，先从文本里提（照源项目 extractModelNumber）
+            const fromText = extractModelNumber(text);
+            const effectiveModel = fromText || modelNumber;
+            if (fromText) setModelNumber(fromText);
+
+            const images = pending.filter((a) => a.kind === "image");
+            const dxfs = pending.filter((a) => a.kind === "dxf");
+            const others = pending.filter((a) => a.kind === "file");
+
+            if (others.length) {
+                addMsg({ role: "error", text: `暂不支持这类文件：${others.map((o) => o.file.name).join("、")}` });
+            }
+
+            // DXF：本地解析建节点
+            if (dxfs.length) {
+                const lines = await handleDxf(dxfs);
+                addMsg({ role: "assistant", text: `已解析 ${dxfs.length} 个 DXF 并放入画布。\n${lines.join("\n")}` });
+            }
+
+            // 图片：上传建节点 + 触发识别
+            if (images.length) {
+                if (!effectiveModel) {
+                    addMsg({
+                        role: "error",
+                        text: "识别需要型号：请在消息里写上型号（例如「型号：KS1267」或直接写 KS1267），后端按型号归档识别结果。",
+                    });
+                } else {
+                    const refs = await handleImages(images);
+                    addMsg({ role: "assistant", text: `已放入 ${refs.length} 张图纸，正在识别…` });
+                    const task = await getBackend().startRecognition({ modelNumber: effectiveModel, images: refs });
+                    if (!task.id) throw new Error("后端没有返回识别任务 id");
+                    addMsg({ role: "assistant", text: await pollRecognition(task.id) });
+                }
+            }
+        } catch (reason) {
+            addMsg({ role: "error", text: reason instanceof Error ? reason.message : String(reason) });
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const canSend = !busy && (draft.trim().length > 0 || attachments.length > 0);
+
     return (
         <aside className="canvas-agent-panel" aria-label="画布 Agent" {...S}>
             <header className="agent-header" {...S} onPointerDown={(e) => e.stopPropagation()}>
@@ -43,57 +339,194 @@ export function AgentPanel({ open, onClose }: { open: boolean; onClose: () => vo
                         <b {...S}>新的对话</b>
                         <i dangerouslySetInnerHTML={{ __html: CHEVRON }} {...S} />
                     </button>
-                    <button type="button" className="agent-thread-new" title="新建对话" {...S}>
+                    <button
+                        type="button"
+                        className="agent-thread-new"
+                        title="新建对话"
+                        onClick={() => setMessages([])}
+                        {...S}
+                    >
                         <span dangerouslySetInnerHTML={{ __html: PLUS }} {...S} />
                     </button>
                 </div>
             </header>
 
-            <div className="agent-messages" {...S}>
-                <section className="agent-welcome" {...S}>
-                    <span dangerouslySetInnerHTML={{ __html: WELCOME }} {...S} />
-                    <h2 {...S}>直接告诉我想在画布上完成什么</h2>
-                    <p {...S}>可以拖入图片、视频或音频，使用 @ 引用素材库，使用 / 指定功能 Skill。</p>
-                    <div className="agent-suggestions" {...S}>
-                        <button type="button" onClick={() => setDraft("根据我上传的产品图片，生成 5 张卖点图")} {...S}>
-                            生成产品卖点图
-                        </button>
-                        <button type="button" onClick={() => setDraft("分析这些人物图片，生成三个人一起跳舞的视频")} {...S}>
-                            制作人物舞蹈视频
-                        </button>
-                        <button type="button" onClick={() => setDraft("整理当前画布，并把素材按工作流分组")} {...S}>
-                            整理当前画布
-                        </button>
-                    </div>
-                </section>
+            <div className="agent-messages" ref={scrollRef} {...S}>
+                {messages.length === 0 ? (
+                    <section className="agent-welcome" {...S}>
+                        <span dangerouslySetInnerHTML={{ __html: WELCOME }} {...S} />
+                        <h2 {...S}>直接告诉我想在画布上完成什么</h2>
+                        <p {...S}>上传图纸图片或 DXF，写上型号（如「型号：KS1267」），我会识别并生成核对表。</p>
+                        <div className="agent-suggestions" {...S}>
+                            <button type="button" onClick={() => setDraft("型号：KS1267 识别这批图纸")} {...S}>
+                                识别图纸生成核对表
+                            </button>
+                            <button type="button" onClick={() => setDraft("解析 DXF 图纸")} {...S}>
+                                解析 DXF 图纸
+                            </button>
+                        </div>
+                    </section>
+                ) : (
+                    messages.map((m) => (
+                        <article key={m.id} className={`agent-message ${m.role === "user" ? "user" : ""}`} {...S}>
+                            {m.role !== "user" ? (
+                                <span className="agent-avatar" {...S}>
+                                    <span dangerouslySetInnerHTML={{ __html: AVATAR }} {...S} />
+                                </span>
+                            ) : null}
+                            <div {...S}>
+                                {m.files?.length ? (
+                                    <div className="agent-files" {...S}>
+                                        {m.files.map((f, i) => (
+                                            <span key={i} {...S}>
+                                                <i dangerouslySetInnerHTML={{ __html: IMAGE }} {...S} />
+                                                {f.name}
+                                            </span>
+                                        ))}
+                                    </div>
+                                ) : null}
+                                <span
+                                    style={
+                                        m.role === "error"
+                                            ? { color: "var(--danger)", whiteSpace: "pre-wrap" }
+                                            : { whiteSpace: "pre-wrap" }
+                                    }
+                                    {...S}
+                                >
+                                    {m.text}
+                                </span>
+                            </div>
+                        </article>
+                    ))
+                )}
             </div>
 
             <div className="agent-composer" {...S}>
+                {/* 待发送附件缩略图 */}
+                {attachments.length ? (
+                    <div className="agent-input-assets" {...S}>
+                        {attachments.map((a) => (
+                            <article key={a.id} title={a.file.name} {...S}>
+                                {a.url ? (
+                                    <img src={a.url} alt="" {...S} />
+                                ) : (
+                                    <i {...S}>{a.kind === "dxf" ? "DXF" : "FILE"}</i>
+                                )}
+                                <button
+                                    type="button"
+                                    aria-label={`移除 ${a.file.name}`}
+                                    onClick={() => removeAttach(a.id)}
+                                    style={{
+                                        position: "absolute",
+                                        top: 0,
+                                        right: 0,
+                                        width: 15,
+                                        height: 15,
+                                        border: 0,
+                                        borderRadius: "0 8px 0 8px",
+                                        background: "var(--ink)",
+                                        color: "var(--solid)",
+                                        fontSize: 9,
+                                        lineHeight: 1,
+                                        cursor: "pointer",
+                                    }}
+                                    {...S}
+                                >
+                                    ×
+                                </button>
+                            </article>
+                        ))}
+                    </div>
+                ) : null}
+
                 <PromptRichEditor
                     scope="agent-composer"
                     className="agent-prompt-editor"
                     text={draft}
-                    placeholder="描述要执行的任务，输入 / 调用 Skill…"
+                    placeholder="描述要执行的任务，写上型号后发送…"
                     onChange={setDraft}
                 />
+
                 <footer {...S}>
-                    <button type="button" title="框选画布节点" {...S}>
-                        <span dangerouslySetInnerHTML={{ __html: PICK_NODES }} {...S} />
+                    {/* 上传图片 */}
+                    <button type="button" title="上传图片" onClick={() => imageInputRef.current?.click()} {...S}>
+                        <span dangerouslySetInnerHTML={{ __html: IMAGE }} {...S} />
                     </button>
-                    <button type="button" title="添加文件" {...S}>
+                    {/* 上传文件（DXF 等） */}
+                    <button type="button" title="上传文件（DXF）" onClick={() => fileInputRef.current?.click()} {...S}>
                         <span dangerouslySetInnerHTML={{ __html: FILE }} {...S} />
                     </button>
-                    <button type="button" title="调用素材库" {...S}>
-                        <span dangerouslySetInnerHTML={{ __html: ASSETS }} {...S} />
-                    </button>
-                    <button type="button" className="slash-token" title="调用 Skill" {...S}>
-                        <span {...S}>/</span>
-                    </button>
                     <i className="agent-toolbar-spacer" {...S} />
-                    <button type="button" className="agent-send" title="发送" disabled={!draft.trim()} {...S}>
+
+                    {/*
+                      模型选择：与旁边「上传图片 / 上传文件」**同款按钮**（footer 的直接子级 button，
+                      现有 .agent-composer footer>button 规则直接生效：无边框、透明底、hover 变底色），
+                      不另造外观。下拉用一层透明原生 select 覆盖按钮实现（点按钮即开原生列表）。
+                      按钮内**只显示模型名、不放图标**（用户口径 2026-11-06）。
+                    */}
+                    <button
+                        type="button"
+                        className="agent-model-button"
+                        title={visionModel ? `识别模型：${visionModel}` : "未配置识别模型"}
+                        disabled={busy || visionModels.length === 0}
+                        {...S}
+                    >
+                        <b {...S}>{visionModel || "未配置模型"}</b>
+                        <select
+                            className="agent-model-overlay"
+                            aria-label="识别模型"
+                            value={visionModel}
+                            disabled={busy || visionModels.length === 0}
+                            onChange={(e) => void chooseVisionModel(e.target.value)}
+                            {...S}
+                        >
+                            {visionModels.length === 0 ? (
+                                <option value="">未配置模型</option>
+                            ) : (
+                                visionModels.map((m) => (
+                                    <option key={m.id} value={m.id} {...S}>
+                                        {m.name || m.id}
+                                    </option>
+                                ))
+                            )}
+                        </select>
+                    </button>
+
+                    <button
+                        type="button"
+                        className="agent-send"
+                        title={busy ? "处理中" : "发送"}
+                        disabled={!canSend}
+                        onClick={() => void send()}
+                        {...S}
+                    >
                         <span dangerouslySetInnerHTML={{ __html: SEND }} {...S} />
                     </button>
                 </footer>
+
+                {/* 隐藏的文件选择器 */}
+                <input
+                    ref={imageInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    hidden
+                    onChange={(e) => {
+                        void addFiles(e.target.files, true);
+                        e.target.value = "";
+                    }}
+                />
+                <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".dxf"
+                    multiple
+                    hidden
+                    onChange={(e) => {
+                        void addFiles(e.target.files, false);
+                        e.target.value = "";
+                    }}
+                />
             </div>
 
             {/*

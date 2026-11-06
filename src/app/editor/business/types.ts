@@ -1,0 +1,139 @@
+/**
+ * 业务数据契约 —— 业务节点的数据**只放这一处**：`params.business`。
+ *
+ * 【为什么要有这个文件】
+ *   业务线的数据有几种：图纸附件（后端 path）、12 列行、DXF 指纹、画布身份。
+ *   不立规矩的话，它们会散落到 `params` 顶层、`params.protocolParams`、甚至 `result` 里，
+ *   谁读谁写各写一遍 —— 这正是前面踩过的「同一件事两处处理」的根源。
+ *   所以：**一个命名空间，一套读写函数，全局唯一入口。**
+ *
+ * 【与既有 params 的关系（互不侵占）】
+ *   params.prompt / mode / engine …    通用默认值（tkCard 工厂给的，保持不动）
+ *   params.protocolParams              各卡私有参数（表格的 columns/rows 在这里，保持不动）
+ *   params.business                    ← 本文件管的：业务数据唯一命名空间
+ *
+ * 【身份字段的来源（照源项目）】
+ *   源项目 `withCanvasIdentity`：建业务节点时从**画布级**身份继承到节点上。
+ *   画布级身份的唯一来源是 `CanvasDoc`（modelNumber / supplier / meta.*），
+ *   节点自带一份是为了「一个画布内多套规格时各存各的」。
+ */
+import type { NodeModel } from "../nodes/nodeModel";
+import type { ReviewRow } from "./reviewRows";
+
+/**
+ * 业务角色 —— 这张卡在业务线里是干什么的。
+ * 这是业务语义的**唯一标签**（不再靠 nodeType 反推用途）。
+ */
+export type BusinessRole =
+    /** 产品主图（评审报告解析出来的那张；一个画布只有一张，是流程源头） */
+    | "product"
+    /** 模板图片（用户上传的图纸） */
+    | "template"
+    /** DXF 图纸 */
+    | "dxf"
+    /** 核对表 */
+    | "review"
+    /** 用料表 */
+    | "sheet"
+    /** 排版 */
+    | "nesting"
+    /** 核算表 */
+    | "costing"
+    /** 核算前的设置表（方案选择） */
+    | "costing-setup"
+    /** BOM */
+    | "bom"
+    /** 轮廓 */
+    | "contour";
+
+/**
+ * 附件（原图存后端附件仓库，节点只存相对路径）。
+ * 字段口径照源项目 `types/canvas.ts` 的 CanvasAttachmentFile。
+ */
+export type BusinessAttachment = {
+    /** 后端附件仓库相对路径，形如 `attachments/<账号id>/<文件名>-<sha1前16位>.dxf` */
+    path: string;
+    fileName: string;
+    mimeType?: string;
+    /** 原始像素/图纸尺寸（图片节点用得上；DXF 可为空） */
+    width?: number;
+    height?: number;
+};
+
+/**
+ * 画布身份（照源项目 `withCanvasIdentity` 的四个字段 + 型号）。
+ * 型号 `modelNumber` 是**画布级**的（源项目原文：不再兜底读节点级型号）。
+ */
+export type BusinessIdentity = {
+    /** 供应商 */
+    supplier?: string;
+    /** 这一套的规格（如 左单+中单+右单） */
+    productSpec?: string;
+    /** 尺寸米数（如 "3.18米"） */
+    sizeM?: string;
+    /** 类别（休闲沙发 / 功能床…） */
+    category?: string;
+    /** 型号（画布级唯一来源，建节点时从画布继承一份） */
+    modelNumber?: string;
+};
+
+/**
+ * DXF 解析结果（几何**不进画布文档**，只存索引与指纹）。
+ * 照源项目 `dxf-import.ts` 的存储口径：原始几何留在内存/按 path 重解析。
+ */
+export type BusinessDxf = {
+    /** 源文件字节指纹（判断「是不是当初那份图纸」） */
+    sourceSha256: string;
+    /** 解析口径版本（口径变了要 +1，便于判断结果差异来源） */
+    parserVersion: string;
+    /** 与 rows 一一对应的轮廓序号（本轮解析的内部序号） */
+    partIds: number[];
+    /** 与 rows 一一对应的裁片**几何身份**（顺序变了也不变，下游靠它认片） */
+    pieceKeys: string[];
+};
+
+/** 业务数据（`params.business` 的形状） */
+export type BusinessData = {
+    role: BusinessRole;
+    /** 附件（图纸/图片/DXF 原件） */
+    attachment?: BusinessAttachment;
+    /** 12 列行（核对表 / 用料表 / 核算表共用同一套列定义，见 reviewRows.ts） */
+    rows?: ReviewRow[];
+    /** DXF 解析索引 */
+    dxf?: BusinessDxf;
+    /** 画布身份继承 */
+    identity?: BusinessIdentity;
+};
+
+/** `params.business` 的读取入口（唯一） */
+export function businessOf(node: NodeModel): BusinessData | null {
+    const params = node.params as Record<string, unknown> | undefined;
+    const biz = params?.business;
+    if (!biz || typeof biz !== "object" || Array.isArray(biz)) return null;
+    const data = biz as BusinessData;
+    // role 是必填语义字段：没有 role 的一律当作「不是业务数据」，不猜
+    return typeof data.role === "string" && data.role ? data : null;
+}
+
+/**
+ * `params.business` 的写入入口（唯一）。
+ * 传 patch 做浅合并（只覆盖传入的键）；其它业务字段原样保留。
+ */
+export function withBusiness(node: NodeModel, patch: Partial<BusinessData>): NodeModel {
+    const params = (node.params ?? {}) as Record<string, unknown>;
+    const prev = businessOf(node) ?? ({} as Partial<BusinessData>);
+    const next: BusinessData = { ...(prev as BusinessData), ...patch } as BusinessData;
+    return {
+        ...node,
+        params: {
+            ...params,
+            business: next,
+        },
+        updatedAt: Date.now(),
+    };
+}
+
+/** 该节点是不是业务节点（有没有 business.role） */
+export function isBusinessNode(node: NodeModel): boolean {
+    return businessOf(node) !== null;
+}
