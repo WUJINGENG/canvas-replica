@@ -361,3 +361,35 @@
     font-size: 10px;
     line-height: 1.5;
 }
+
+/* 锁结构表格的只读列名（本项目新增，2026-11-06）
+   ──────────────────────────────────────────────────────────────────────
+   多维表格的列名是 <input>（可改名）；核对表 12 列是业务固定的，
+   锁结构时改用本类的 <span>，字号/颜色/缩进与 th input 逐项对齐，
+   保证两张表的表头看起来一样。 */
+.table-node-grid th .table-head-label[data-v-11564ed9] {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    align-items: center;
+    padding: 0 13px;
+    overflow: hidden;
+    color: var(--ink-soft);
+    font: 650 9.5px/1 var(--font);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 核对表空态（本项目新增，2026-11-06） */
+.biz-review-empty[data-v-11564ed9] {
+    display: flex;
+    height: 100%;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    text-align: center;
+    color: var(--ink-faint);
+    font-size: 11px;
+    line-height: 1.6;
+}

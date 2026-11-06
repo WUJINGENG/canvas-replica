@@ -25,6 +25,7 @@
 import type { BusinessNodeSpec } from "../register";
 import { IMAGE_BUSINESS_NODES } from "./imageNodes";
 import { PANEL_BUSINESS_NODES } from "./panelNodes";
+import { TABLE_BUSINESS_NODES } from "./tableNodes";
 
 /**
  * 业务节点声明表（**汇总处**）。
@@ -33,4 +34,5 @@ import { PANEL_BUSINESS_NODES } from "./panelNodes";
 export const BUSINESS_NODE_SPECS: readonly BusinessNodeSpec[] = [
     ...IMAGE_BUSINESS_NODES,
     ...PANEL_BUSINESS_NODES,
+    ...TABLE_BUSINESS_NODES,
 ];
