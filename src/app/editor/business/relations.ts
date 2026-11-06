@@ -38,32 +38,60 @@ function connectionId(fromId: string, toId: string): string {
 }
 
 /**
- * 算出还需要补的自动连线。
+ * 算出还需要补的自动连线。两条规则都收在这一个函数里（唯一判据）：
+ *
+ * 【规则 1】产品主图 → 模板图片 / DXF
+ *   源项目 attachment-connections.ts：一上传就自动连，不分先后，方向恒为产品主图→输入节点。
+ * 【规则 2】DXF → 核对表
+ *   源项目 dxf-import.ts L150 `connect_nodes(Dxf, Review)`：上传 DXF 自动生成核对表时，
+ *   两张卡之间要有那条线。我们建核对表时在 business.sync 里记了 fromCardId
+ *   （"这份行数据是谁写的"），线就按这个凭据补 —— 数据关系和图形关系同源，不会漂移。
  *
  * @returns 有新增连线时返回**完整的 connections 数组**；无需改动返回 null
  *          （返回 null 是让调用方能据此跳过 setState，避免自激）
  */
 export function autoLinkConnections(nodes: NodeModel[], connections: ConnectionModel[]): ConnectionModel[] | null {
-    const productImage = findProductImageNode(nodes);
-    if (!productImage) return null;
-
+    const byId = new Map(nodes.map((n) => [n.id, n]));
     const existing = new Set(connections.map((c) => `${c.from}->${c.to}`));
     const added: ConnectionModel[] = [];
 
+    // ── 规则 1：产品主图 → 模板图片 / DXF ──
+    const productImage = findProductImageNode(nodes);
+    if (productImage) {
+        for (const node of nodes) {
+            if (node.id === productImage.id) continue;
+            if (!LINKABLE_TYPES.has(String(node.nodeType))) continue;
+            const key = `${productImage.id}->${node.id}`;
+            if (existing.has(key)) continue;
+            added.push({
+                id: connectionId(productImage.id, node.id),
+                from: productImage.id,
+                to: node.id,
+                kind: "ref",
+                // 端口 id 是必填字段：业务关系线用语义化占位（不是拖拽产生的真实端口）。
+                // 数据读取走 business()，不依赖这两个字段；它们只用于连线渲染与去重。
+                fromPort: "image",
+                toPort: "product",
+            });
+        }
+    }
+
+    // ── 规则 2：DXF → 核对表（凭 sync 记录的数据来源补线）──
     for (const node of nodes) {
-        if (node.id === productImage.id) continue;
-        if (!LINKABLE_TYPES.has(String(node.nodeType))) continue;
-        const key = `${productImage.id}->${node.id}`;
+        if (node.nodeType !== BUSINESS_NODE_TYPES.review) continue;
+        const sync = businessOf(node)?.sync;
+        if (!sync?.fromCardId) continue;
+        const source = byId.get(sync.fromCardId);
+        if (!source || source.nodeType !== BUSINESS_NODE_TYPES.dxf) continue;
+        const key = `${source.id}->${node.id}`;
         if (existing.has(key)) continue;
         added.push({
-            id: connectionId(productImage.id, node.id),
-            from: productImage.id,
+            id: connectionId(source.id, node.id),
+            from: source.id,
             to: node.id,
             kind: "ref",
-            // 端口 id 是必填字段：业务关系线用语义化占位（不是拖拽产生的真实端口）。
-            // 数据读取走 business()，不依赖这两个字段；它们只用于连线渲染与去重。
-            fromPort: "image",
-            toPort: "product",
+            fromPort: "rows",
+            toPort: "rows",
         });
     }
 

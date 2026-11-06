@@ -36,6 +36,7 @@ import { extractModelNumber } from "./business/extractModelNumber";
 import { buildDxfBusiness } from "./business/dxf/dxf-business";
 import { withBusiness } from "./business/types";
 import { writeRowsIntoReviewNode } from "./business/sync";
+import { autoLinkConnections } from "./business/relations";
 import { BUSINESS_NODE_TYPES } from "./business/plugin";
 import { createCardOfRegisteredType } from "./creation";
 import { getBackend, type AiModelOption } from "../platform/backend";
@@ -247,7 +248,9 @@ export function AgentPanel({ open, onClose, doc }: { open: boolean; onClose: () 
             });
 
             const pos = nextPosition();
-            const base = createCardOfRegisteredType(BUSINESS_NODE_TYPES.dxf, pos.x, pos.y);
+            // ⚠ createCardOfRegisteredType 的坐标是**中心点**（内部 x = worldX - w/2），
+            //   所以这里额外用 patch 覆盖 x/y，保证按「左上角」落位、两张卡不重叠。
+            const base = createCardOfRegisteredType(BUSINESS_NODE_TYPES.dxf, pos.x, pos.y, { x: pos.x, y: pos.y });
             if (!base) throw new Error("画布不支持 DXF 图纸节点（注册表里找不到 infinite-canvas.dxf）");
             const dxfNode = withBusiness(base, { role: "dxf", ...parsed });
 
@@ -258,11 +261,11 @@ export function AgentPanel({ open, onClose, doc }: { open: boolean; onClose: () 
              * 连线若宿主提供 setConnections 就补上（图谱整洁），没有则只保证数据到位。
              */
             const GAP = 80;
-            const reviewBase = createCardOfRegisteredType(
-                BUSINESS_NODE_TYPES.review,
-                pos.x + (base.w ?? 360) + GAP,
-                pos.y,
-            );
+            const reviewX = pos.x + (base.w ?? 360) + GAP;
+            const reviewBase = createCardOfRegisteredType(BUSINESS_NODE_TYPES.review, reviewX, pos.y, {
+                x: reviewX,
+                y: pos.y,
+            });
             const reviewNode = reviewBase
                 ? writeRowsIntoReviewNode(
                       withBusiness(reviewBase, { role: "review" }),
@@ -271,7 +274,15 @@ export function AgentPanel({ open, onClose, doc }: { open: boolean; onClose: () 
                   )
                 : null;
 
-            doc.setNodes((prev) => (reviewNode ? [...prev, dxfNode, reviewNode] : [...prev, dxfNode]));
+            const added = reviewNode ? [dxfNode, reviewNode] : [dxfNode];
+            doc.setNodes((prev) => [...prev, ...added]);
+            /**
+             * 一次性事件补线（源项目 dxf-import.ts L150 的 connect_nodes）。
+             *
+             * ⚠ 刻意**不在视图层每帧补**：连线是业务语义开关（连上=自动解析、删线=数据消失），
+             *   每帧补会让用户删不掉线。规则本身仍只在 business/relations.ts 定义一处。
+             */
+            doc.setConnections?.((prev) => autoLinkConnections([...doc.nodes, ...added], prev) ?? prev);
 
             const partCount = parsed.dxf.stats?.partCount ?? 0;
             summary.push(

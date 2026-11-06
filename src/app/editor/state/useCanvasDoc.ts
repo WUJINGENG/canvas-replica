@@ -13,6 +13,7 @@
 import { useState, type Dispatch, type SetStateAction } from "react";
 import type { NodeModel } from "../nodes/nodeModel";
 import { DEMO_NODES } from "../nodes/demoNodes";
+import { DEMO_CONNECTIONS, type ConnectionModel } from "../nodes/demoConnections";
 
 /**
  * useCanvasDoc 的返回值类型。
@@ -22,6 +23,18 @@ import { DEMO_NODES } from "../nodes/demoNodes";
 export type CanvasDocState = {
     nodes: NodeModel[];
     setNodes: Dispatch<SetStateAction<NodeModel[]>>;
+    /**
+     * 连线集合（源码 C.value.connections）。
+     *
+     * 【为什么放在文档层而不是视图层】连线是**文档数据**，不是 UI 状态：
+     *   ① 撤销/重做要连它一起快照（源码 takeSnapshot = cards + connections）
+     *   ② 业务语义挂在它上面 —— 连线 = 解析开关（连上才解析、删线数据消失）
+     *   ③ Agent 面板与 EditorStage 是兄弟，上传时要**一次性建「卡 + 卡 + 连线」三件套**，
+     *      连线不在文档层，面板就写不进去（实测踩过：自动连线只能做成视图层每帧补，
+     *      结果用户删不掉线）。
+     */
+    connections: ConnectionModel[];
+    setConnections: Dispatch<SetStateAction<ConnectionModel[]>>;
     selection: string[];
     setSelection: Dispatch<SetStateAction<string[]>>;
     measured: Record<string, number>;
@@ -31,6 +44,7 @@ export type CanvasDocState = {
 
 export function useCanvasDoc(): CanvasDocState {    /** 卡片集合（源码 C.value.cards）：拖卡改 x/y、落卡追加都在这里 */
     const [nodes, setNodes] = useState<NodeModel[]>(() => DEMO_NODES.slice());
+    const [connections, setConnections] = useState<ConnectionModel[]>(() => DEMO_CONNECTIONS.slice());
     /** 选中集合（源码 Ve） */
     const [selection, setSelection] = useState<string[]>([]);
     /** llm 实测高度（源码 Ro）：由卡片 ResizeObserver 上报 */
@@ -47,6 +61,8 @@ export function useCanvasDoc(): CanvasDocState {    /** 卡片集合（源码 C.
     return {
         nodes,
         setNodes,
+        connections,
+        setConnections,
         selection,
         setSelection,
         measured,

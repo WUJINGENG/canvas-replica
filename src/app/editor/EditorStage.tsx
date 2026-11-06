@@ -43,10 +43,9 @@ import { TableFullscreenPanel } from "./view/TableFullscreenPanel";
 import { reparseDxfNode } from "./business/dxf/reparse";
 import { syncDxfRowsIntoReviews } from "./business/sync";
 import { migrateLegacyBusiness } from "./business/migrate";
-import { autoLinkConnections } from "./business/relations";
 import { MediaViewer, type ViewerItem } from "./view/MediaViewer";
 import { Connections } from "./nodes/Connections";
-import { DEMO_CONNECTIONS, type ConnectionModel } from "./nodes/demoConnections";
+import { type ConnectionModel } from "./nodes/demoConnections";
 import { dispatchIntent } from "./interaction/intents";
 import { useViewportInteraction } from "./useViewportInteraction";
 import { AlignmentGuides } from "./view/AlignmentGuides";
@@ -120,13 +119,12 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
         setPlacementPoint,
     } = useCanvasToolState();
     /** 画布文档（源码 C.value / Ve / Ro）：卡片、选中、llm 实测高，纯数据层 */
-    const { nodes, setNodes, selection, setSelection, measured, setMeasured, removeCards } = doc;
+    const { nodes, setNodes, selection, setSelection, measured, setMeasured, removeCards, connections, setConnections } = doc;
     /** 环境层：stage 尺寸 + 视口（唯一真相） */
     const { size, viewport, setViewport } = useStageEnvironment(stageRef);
     /** 拖动中的吸附参考线（世界坐标；null=不显示）。源码 xs（L74252） */
     const [guide, setGuide] = useState<{ x: number | null; y: number | null } | null>(null);
-    /** 连线集合（源码 C.value.connections）：文档级数据，唯一写入走 dispatchIntent */
-    const [connections, setConnections] = useState<ConnectionModel[]>(DEMO_CONNECTIONS);
+    /** 连线集合来自文档层 doc（源码 C.value.connections）—— 不再在视图层自持一份 */
 
     /**
      * 撤销 / 重做栈 —— 源码 LA L50329 / EA L50344 / Fy L50263 / TA L50287（上限 10，拖尾 280ms）。
@@ -403,21 +401,17 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
     }, [nodes, connections, setNodes]);
 
     /**
-     * 业务关系层 + 旧契约迁移（两个都是一次性收敛，不会自激）。
+     * 旧契约迁移（只做一次收敛）。
      *
-     * ① migrateLegacyBusiness：把老画布里平铺在 params 上的业务字段
-     *    （businessRole/businessAttachment/businessDxf）搬进 params.business。
-     *    只改新代码不迁移 = 老数据永久读不到。
-     * ② autoLinkConnections：产品主图 → 模板图片/DXF 自动连线
-     *    （源项目 attachment-connections.ts 的唯一规则：谁后到连谁、方向恒为产品主图→输入节点）。
+     * ⚠ 这里**刻意不做自动连线**：连线是「创建那一刻的事件」（源项目 attachment-connections
+     * 与 dxf-import 都是建卡同批 connect 一次），不是「每帧维持的不变式」。
+     * 之前做成每帧补线 = 用户删不掉线（删了下一帧又被补回来）—— 已按事件语义改到创建入口
+     * （AgentPanel 上传 / 快速创建面板），规则本身仍在 business/relations.ts 单点定义。
      */
     useEffect(() => {
         const migrated = migrateLegacyBusiness(nodes);
-        const base = migrated ?? nodes;
-        const linked = autoLinkConnections(base, connections);
-        if (migrated) setNodes(base);
-        if (linked) setConnections(linked);
-    }, [nodes, connections, setNodes, setConnections]);
+        if (migrated) setNodes(migrated);
+    }, [nodes, setNodes]);
 
     const undo = () => {
         const hist = historyRef.current!;
