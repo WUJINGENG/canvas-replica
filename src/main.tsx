@@ -16,6 +16,8 @@ import "@/styles/canvas-app.css";
 import "@/styles/shell.css";
 // 新建站点表单样式（数值照标的 CSS，颜色用本项目令牌）
 import "@/styles/new-site.css";
+// 资产库页面样式
+import "@/styles/asset-library.css";
 
 import { CanvasAppRoot } from "@/app/CanvasAppRoot";
 
