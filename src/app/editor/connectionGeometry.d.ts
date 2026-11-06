@@ -44,7 +44,6 @@ export function isImageCompare(card: GeoCard): boolean;
 export function pluginDefinition(card: GeoCard): { inputs?: { id: string }[]; outputs?: { id: string }[] } | null;
 export function isGenerator(card: GeoCard): boolean;
 export function zi(card: GeoCard): unknown;
-export function toGeoCard(node: { id: string; kind?: string; nodeType?: string; appId?: string; x: number; y: number; w: number; h: number; inputs?: unknown[]; result?: unknown; pluginDefinition?: { inputs?: { id: string }[]; outputs?: { id: string }[] } | null } | null | undefined): GeoCard | null;
 export function acceptsInput(card: GeoCard): boolean;
 export function producesOutput(card: GeoCard): boolean;
 export function portOffset(

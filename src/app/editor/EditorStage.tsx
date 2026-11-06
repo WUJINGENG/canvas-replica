@@ -35,7 +35,8 @@ import { useConnectionDrag } from "./useConnectionDrag";
 import type { GeoCard } from "./connectionGeometry";
 import { deriveTableInputs } from "./deriveTableInputs";
 import { tableConfigOf, inputChannelsOf } from "./nodes/table/tableModel";
-import { isImageCompare, isMosaic, isColorRestore, isGenerator, Un, toGeoCard } from "./connectionGeometry";
+import { isImageCompare, isMosaic, isColorRestore, isGenerator, Un } from "./connectionGeometry";
+import { toGeoCard, toOrganizeCard, toSnapCard, toMinimapNode } from "./cardProjections";
 import { worldUiVars } from "./fixedUi";
 import { NodeCard } from "./nodes/NodeCard";
 import { BodyDocProvider } from "./nodes/BodyContext";
@@ -545,7 +546,8 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
 
     useViewportInteraction(stageRef, viewport, setViewport, tool, {
         // 吸附必须用**实时**节点坐标（原来用静态 DEMO_NODES，拖过之后吸附基准就错了）
-        cards: () => nodes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h, kind: n.kind as string | undefined, groupId: n.groupId })),
+        // 投影唯一实现见 cardProjections.toSnapCard
+        cards: () => nodes.map(toSnapCard),
         selection: () => selection,
         onMarquee: setMarquee,
         onSelection: setSelection,
@@ -1086,19 +1088,8 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
                 onOrganize={() => {
                     const nodeById = new Map(nodes.map((n) => [n.id, n]));
                     const result = organizeCanvas(selection.length ? selection : undefined, {
-                        cards: nodes.map((n) => ({
-                            id: n.id,
-                            x: n.x,
-                            y: n.y,
-                            w: n.w,
-                            h: n.h,
-                            kind: n.kind,
-                            // 标的 Qh 读真卡的 card.groupId（L41572/L41589）；
-                            // 以前这里硬编码 null —— 分组永远不参与布局，与标的行为不一致。
-                            groupId: n.groupId ?? null,
-                            // 归一化：源码算法假定 params 一定存在（be.params.protocolParams?.generatedFrom）
-                            params: (n.params ?? {}) as { protocolParams?: Record<string, unknown> },
-                        })),
+                        // 投影唯一实现见 cardProjections.toOrganizeCard（字段清单只许在那一处写）
+                        cards: nodes.map(toOrganizeCard),
                         // 标的 Qh 用 C.value.connections 建依赖边（L41586-41587、L41606 分层依据）。
                         // 以前传空数组 → 整理永远走「网格回退」，连线关系不参与布局，结果与标的不同。
                         connections,
@@ -1125,7 +1116,7 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
                 stageW={size.w}
                 stageH={size.h}
                 viewport={viewport}
-                nodes={positionedNodes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h }))}
+                nodes={positionedNodes.map(toMinimapNode)}
                 selectedIds={selection}
                 // 源码：整理按钮 disabled = !je（权限）；.on 与文案看 Ve.length（选中数）
                 canEdit={persistence.canEdit}

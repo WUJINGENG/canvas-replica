@@ -72,34 +72,6 @@ export function zi(card) {
     return card.result || card.inputs?.[0] || null;
 }
 
-/**
- * 卡片 → 连线几何投影的**唯一实现**（源码 Et.value 里的 card 形状）。
- *
- * 【为什么单点】这张投影以前在 EditorStage 里写了三遍（geoCtx / connDrag / Connections 层），
- *   三遍都漏了 pluginDefinition —— 于是业务卡（DXF/核对表）在连线层里
- *   producesOutput/acceptsInput 恒为 false，端口画出来了却**拖不动、磁不上、连不上**
- *   （用户实测「手动连线无法实现」的真因）。
- *   同一件事三处各写一遍，必然有一处漏改 —— 源项目 attachment-connections 的注释
- *   就是这个道理，照做。
- */
-export function toGeoCard(node) {
-    if (!node) return null;
-    return {
-        id: node.id,
-        kind: node.kind,
-        nodeType: node.nodeType,
-        appId: node.appId,
-        x: node.x,
-        y: node.y,
-        w: node.w,
-        h: node.h,
-        inputs: node.inputs,
-        result: node.result,
-        // 业务节点的端口有无/类型全靠这个定义快照，漏传 = 连线判据全瞎
-        pluginDefinition: node.pluginDefinition ?? null,
-    };
-}
-
 /** II(t)：是否有通用输入口 */
 export function acceptsInput(card) {
     return isGenerator(card) || card.kind === "junction" || card.kind === "llm" || card.kind === "table" || isMosaic(card) || !!(pluginDefinition(card)?.inputs?.length);
