@@ -243,11 +243,17 @@ export function useConnectionDrag(args: {
         if (!producesOutput(from) || !acceptsInput(to)) return;
 
         // 源码 Xi 第 8 步：目标是表格时，toPort 落到通道（非法/缺省 → 第一个通道）
+        //
+        // ⚠ 业务表（核对表/用料表）例外：它们走的是**插件端口**（如 `rows`），
+        //   不是「每个通道一列」那套。若仍按通道改写，`rows` 会被换成 `input-1`，
+        //   连线记录到错误端口 → 数据永远流不过去（实测：连上但表里 0 行）。
+        //   判据 = 卡上带注册表定义快照（只有 infinite-canvas.* 业务节点带）。
+        const isBusinessTable = !!(to as { pluginDefinition?: unknown }).pluginDefinition;
         let toPort = target.portId ?? undefined;
-        if (to.kind === "table" && toPort && !parseCellPort(toPort)) {
+        if (to.kind === "table" && !isBusinessTable && toPort && !parseCellPort(toPort)) {
             const channels = geoCtx.channelsOf?.(to) ?? [];
             if (channels.length && !channels.some((c) => c.id === toPort)) toPort = channels[0].id;
-        } else if (to.kind === "table" && !toPort) {
+        } else if (to.kind === "table" && !isBusinessTable && !toPort) {
             const channels = geoCtx.channelsOf?.(to) ?? [];
             toPort = channels[0]?.id;
         }
