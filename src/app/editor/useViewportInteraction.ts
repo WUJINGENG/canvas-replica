@@ -50,10 +50,21 @@ export type ViewportInteractionOptions = {
     onDragStart: (ids: string[]) => void;
     /** 拖卡中（世界位移，相对按下位置） */
     onDragMove: (ids: string[], dx: number, dy: number) => void;
+    /**
+     * 源码 L64839 `duplicateOnDrag: t.altKey` + L64938 `if (rt.moved && rt.duplicateOnDrag && !rt.duplicated)`：
+     * 按住 Alt 拖动 = 拖动过程中原地复制一份，只拖副本。第一次真正移动时调一次。
+     */
+    onDuplicateOnDrag?: () => void;
     /** 拖卡结束（第二阶段：提交；moved 表示是否真的拖动过） */
     onDragEnd: (ids: string[], moved: boolean) => void;
     /** 是否允许拖动卡片（源码 Ai: `if (!je.value) return`，非编辑态只选中不拖） */
     canDragCard?: () => boolean;
+    /**
+     * 源码 Ai 的挂载方式是「卡片 article 的 onPointerdown」（L68105），
+     * 而 Ai 自己 stopPropagation（L64748）→ stage 的 pointerdown 收不到卡片上的按下。
+     * 所以这里把同一个处理器交给视图层，由卡片按下时直接调用。
+     */
+    exposePointerDown?: (fn: (e: PointerEvent) => void) => void;
     /** 拖动中的吸附参考线（世界坐标；null=无）。源码 xs = {x,y}（L74252） */
     onGuides?: (guide: { x: number | null; y: number | null } | null) => void;
     /** 空格按住 = 临时抓手（源码 bl：ss 计算属性 bl?"hand":工具；预览条件含 !bl） */
@@ -119,7 +130,7 @@ export function useViewportInteraction(
 
         let pan: PanState | null = null;
         let marquee: MarqueeState | null = null;
-        let drag: { ids: string[]; origin: DragOrigin; plan: SnapPlan | null } | null = null;
+        let drag: { ids: string[]; origin: DragOrigin; plan: SnapPlan | null; duplicateOnDrag: boolean; duplicated: boolean } | null = null;
         let resize: { start: ResizeStart } | null = null;
         /** 多选整体缩放：起点世界坐标 + 角 */
         let multi: { corner: Corner; startWorldX: number; startWorldY: number } | null = null;
@@ -266,6 +277,39 @@ export function useViewportInteraction(
                     // 吸附计划：移动集合=被拖的卡，其余卡提供对齐线；阈值 7 屏幕像素（源码 L64828）
                     const all = optRef.current.cards();
                     const idSet = new Set(effective);
+                    /*
+                     * 源码 Ai L64783–L64795：拖拽集合 = 选中集合 + 被拖分组的所有子卡（递归）+ 子卡所属的分组。
+                     *   RE L64679：从分组出发，逐层把 groupChildren 加进 origin（子分组继续入栈）
+                     *   L64787：再把「选中卡所属的分组」也加进集合（拖子卡时整个分组一起动）
+                     * 补偿：复刻版没有 groupChildren 索引，用 cards() 里的 groupId 反查。
+                     */
+                    const byGroup = new Map<string, typeof all>();
+                    for (const c of all) {
+                        const gid = c.groupId;
+                        if (!gid) continue;
+                        const list = byGroup.get(gid) ?? [];
+                        list.push(c);
+                        byGroup.set(gid, list);
+                    }
+                    const expandGroups = (ids: Set<string>) => {
+                        const stack = [...ids].filter((id) => { const c = all.find((x) => x.id === id); return c?.kind === "group"; });
+                        const seen = new Set<string>();
+                        while (stack.length) {
+                            const gid = stack.pop()!;
+                            if (seen.has(gid)) continue;
+                            seen.add(gid);
+                            for (const child of byGroup.get(gid) ?? []) {
+                                ids.add(child.id);
+                                if (child.kind === "group") stack.push(child.id);
+                            }
+                        }
+                    };
+                    expandGroups(idSet);
+                    // 源码 L64787：选中卡所属的分组也纳入移动集合（拖子卡带动整组）
+                    for (const id of [...idSet]) {
+                        const owner = all.find((x) => x.id === id)?.groupId;
+                        if (owner) idSet.add(owner);
+                    }
                     const moving = all.filter((c) => idSet.has(c.id));
                     const others = all.filter((c) => !idSet.has(c.id));
                     const threshold = Math.max(
@@ -273,7 +317,7 @@ export function useViewportInteraction(
                         7 * origin.pointerWorldScaleY,
                     );
                     const plan = moving.length ? buildSnapPlan(moving, others, threshold) : null;
-                    drag = { ids: effective, origin, plan };
+                    drag = { ids: effective, origin, plan, duplicateOnDrag: e.altKey, duplicated: false };
                     optRef.current.onDragStart(effective);
                     return;
                 }
@@ -327,6 +371,11 @@ export function useViewportInteraction(
             if (drag) {
                 el.classList.add("card-dragging");
                 const { dx, dy } = dragDelta(drag.origin, e.clientX, e.clientY);
+                // 源码 L64938：第一次"真的动了"且按着 Alt → 原地复制一份（之后拖的是副本）
+                if (drag.duplicateOnDrag && !drag.duplicated && (Math.abs(dx) > 2 || Math.abs(dy) > 2)) {
+                    drag.duplicated = true;
+                    optRef.current.onDuplicateOnDrag?.();
+                }
                 const snapped = drag.plan ? applySnap(drag.plan, dx, dy) : { dx, dy };
                 optRef.current.onDragMove(drag.ids, snapped.dx, snapped.dy);
                 // 参考线：applySnap 已算好对齐线世界坐标（guideX/guideY），这里只上报，不重算
@@ -435,6 +484,7 @@ export function useViewportInteraction(
         window.addEventListener("keyup", onKeyUp);
 
         el.addEventListener("wheel", onWheel, { passive: false });
+        optRef.current.exposePointerDown?.(onPointerDown);
         el.addEventListener("pointerdown", onPointerDown);
         el.addEventListener("pointermove", onPointerMove);
         el.addEventListener("pointerup", endGesture);

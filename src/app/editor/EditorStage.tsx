@@ -77,6 +77,13 @@ export type StageCard = {
 
 export function EditorStage() {
     const stageRef = useRef<HTMLDivElement | null>(null);
+    /**
+     * 源码把拖卡入口挂在卡片 article 上（L68105 onPointerdown: (_) => Ai(_, l)），
+     * 而 Ai 第一句就 stopPropagation（L64748）→ 事件不会再到 stage。
+     * 复刻版让 useViewportInteraction 把它的 pointerdown 处理器写进这个 ref，
+     * 卡片按下时直接调同一个处理器（同一份逻辑，不复制成第二套）。
+     */
+    const stagePointerDownRef = useRef<((e: PointerEvent) => void) | null>(null);
     /** 浮层状态（源码 Qn/wo/ji/Xc + 小地图折叠）：结构上独立的一层，不放在本组件里 */
     const {
         createOpen,
@@ -500,7 +507,7 @@ export function EditorStage() {
 
     useViewportInteraction(stageRef, viewport, setViewport, tool, {
         // 吸附必须用**实时**节点坐标（原来用静态 DEMO_NODES，拖过之后吸附基准就错了）
-        cards: () => nodes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h })),
+        cards: () => nodes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h, kind: n.kind as string | undefined, groupId: n.groupId })),
         selection: () => selection,
         onMarquee: setMarquee,
         onSelection: setSelection,
@@ -509,6 +516,19 @@ export function EditorStage() {
             dragBase.current = Object.fromEntries(
                 ids.map((id) => [id, positions[id] ?? { x: 0, y: 0 }]),
             );
+        },
+        /**
+         * 源码 mb(t, 0, 0)（L64941）：Alt 拖动时在原地克隆一份，之后再拖的是副本。
+         * 简化等价：给选中卡换新 id 追加一份（位置不变），并把拖拽目标切到副本。
+         */
+        onDuplicateOnDrag: () => {
+            const picked = nodes.filter((n) => selection.includes(n.id));
+            if (!picked.length) return;
+            const idMap = new Map(picked.map((c) => [c.id, crypto.randomUUID?.() || `c_${Date.now()}_${Math.random().toString(36).slice(2)}`]));
+            const now = Date.now();
+            const clones = picked.map((c, i) => ({ ...c, id: idMap.get(c.id)!, createdAt: now + i, updatedAt: now + i }));
+            setNodes((prev) => [...prev, ...clones]);
+            setSelection(clones.map((c) => c.id));
         },
         onDragMove: (ids, dx, dy) => {
             const baseMap = dragBase.current;
@@ -570,6 +590,10 @@ export function EditorStage() {
         onDeleteSelection: () => {
             // 源码 L65635：Delete/Backspace 且有选中 → onDelete（走同一个 deleteCards）
             deleteCards(selection);
+        },
+        /** 把 stage 的 pointerdown 处理器回传给视图层，供卡片 article 复用（源码 Ai L68105） */
+        exposePointerDown: (fn: (e: PointerEvent) => void) => {
+            stagePointerDownRef.current = fn;
         },
         getNode: (id, manual) => {
             const n = nodes.find((x) => x.id === id);
@@ -789,6 +813,7 @@ export function EditorStage() {
                                     linkTargetPort={connDrag.linkTarget.cardId === n.id ? connDrag.linkTarget.portId : null}
                                     onExpand={n.kind === "table" ? () => openTableFullscreen(n.id) : undefined}
                                     onOpenCard={() => openCardByDoubleClick(n.id)}
+                                    onCardPointerDown={(e) => stagePointerDownRef.current?.(e.nativeEvent)}
                                     onCardContextMenu={(e) => {
                                         // 源码 _T（L53249）：未选中则先选中该卡；关其它面板；
                                         // 以鼠标位置（舞台局部 +8）打开同一个创建面板

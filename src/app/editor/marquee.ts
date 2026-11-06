@@ -21,7 +21,12 @@
 import type { Viewport } from "./viewportMath";
 
 export type MarqueeRect = { x: number; y: number; w: number; h: number };
-export type CardBox = { id: string; x: number; y: number; w: number; h: number };
+/**
+ * 交互层用的卡片几何盒。
+ * kind / groupId 是可选的：拖拽时源码要按它们展开分组（Ai L64783–L64795 / RE L64679），
+ * 复刻版没有 groupChildren 索引，只能在盒子上带出来。
+ */
+export type CardBox = { id: string; x: number; y: number; w: number; h: number; kind?: string; groupId?: string };
 
 /** 由起点与当前点算矩形（屏幕/局部坐标都适用，源码同款 min/abs） */
 export function marqueeFrom(start: { x: number; y: number }, current: { x: number; y: number }): MarqueeRect {

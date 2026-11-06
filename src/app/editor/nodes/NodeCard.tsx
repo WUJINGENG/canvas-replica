@@ -46,6 +46,7 @@ export function NodeCard({
     onDelete,
     onExpand,
     onOpenCard,
+    onCardPointerDown,
     onCardContextMenu,
     onPortPointerDown,
     editable = true,
@@ -75,7 +76,8 @@ export function NodeCard({
     /** 全屏/打开（表格卡用） */
     onExpand?: () => void;
     /** 卡片双击（源码 yf(l)：表格→打开全屏；媒体→查看器） */
-    onOpenCard?: () => void;
+    onOpenCard?: () => void;    /** 源码 Ai L64744 的入口（卡片按下 = 拖卡/选中）：由视图层注入，卡片自身不处理指针 */
+    onCardPointerDown?: (e: React.PointerEvent<HTMLElement>) => void;
     /** 右键卡片（源码 _T：选中该卡 + 在鼠标处打开创建面板） */
     onCardContextMenu?: (e: React.MouseEvent) => void;
     /**
@@ -226,8 +228,11 @@ export function NodeCard({
             // 源码 L68089–68099：捕获阶段入口 + 按下清待删态 + 双击 + 右键
             onPointerDownCapture={onPointerDownCapture}
             onPointerDown={(e) => {
-                e.stopPropagation();
-                // 源码 Da.value = null（清通道口待删态）：待 armed 状态接入后在此清除
+                // 源码 L68105：article 上 `onPointerdown: (_) => Ai(_, l)` —— 拖卡入口就在这里。
+                // Ai L64748 第一句是 stopPropagation，所以卡片按下不会冒泡到 stage；
+                // 复刻版把 Ai 的等价逻辑放在 useViewportInteraction（stage capture 之外的唯一 owner），
+                // 这里只把事件交给上层，不再由卡片自己吞掉。
+                onCardPointerDown?.(e);
             }}
             onDoubleClick={(e) => {
                 e.stopPropagation();
