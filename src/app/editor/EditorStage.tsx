@@ -488,6 +488,32 @@ export function EditorStage() {
             setPlacementPoint(null);
             closeMenu();
         },
+        /**
+         * 源码 yC L65207（全览 fit view）：
+         *   有卡 → 取所有卡包围盒，四周留 80px，scale = min(舞台宽/内容宽, 舞台高/内容高)，
+         *          视口居中到内容中心；无卡 → UE L65190 回到 { x:0, y:0, scale:1 }
+         */
+        onFitView: () => {
+            const el = stageRef.current;
+            if (!el) return;
+            if (!nodes.length) {
+                setViewport({ x: 0, y: 0, scale: 1 });
+                return;
+            }
+            const left = Math.min(...nodes.map((n) => n.x));
+            const top = Math.min(...nodes.map((n) => n.y));
+            const right = Math.max(...nodes.map((n) => n.x + n.w));
+            const bottom = Math.max(...nodes.map((n) => n.y + n.h));
+            const padding = 80; // 源码 L65229 `const c = 80`
+            const contentW = right - left + padding * 2;
+            const contentH = bottom - top + padding * 2;
+            const scale = Math.min(el.clientWidth / contentW, el.clientHeight / contentH);
+            setViewport({
+                scale,
+                x: el.clientWidth / 2 - (left + (right - left) / 2) * scale,
+                y: el.clientHeight / 2 - (top + (bottom - top) / 2) * scale,
+            });
+        },
         onUndo: undo,
         onRedo: redo,
         onCopy: copySelection,

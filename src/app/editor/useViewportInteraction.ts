@@ -70,6 +70,8 @@ export type ViewportInteractionOptions = {
     /** 源码 o4 L51375 / KA L51420：Ctrl/Cmd+G 分组；+Shift 解散分组 */
     onGroup: () => void;
     onUngroup: () => void;
+    /** 源码 CC L65643 + yC L65207：按 f 全览所有卡片；无卡时回视口原点（UE L65190） */
+    onFitView: () => void;
     onDeleteSelection: () => void;
     /** 放置模式：指针离开画布（清预览，源码 OE） */
     onPlacementLeave: () => void;
@@ -413,6 +415,12 @@ export function useViewportInteraction(
             if (mod && key === "v") {
                 e.preventDefault();
                 optRef.current.onPaste();
+                return;
+            }
+            // 源码 CC L65643：按 f / F 全览（不区分修饰键，且 preventDefault）
+            if (e.key === "f" || e.key === "F") {
+                e.preventDefault();
+                optRef.current.onFitView();
                 return;
             }
             if ((e.key === "Delete" || e.key === "Backspace") && optRef.current.selection().length) {
