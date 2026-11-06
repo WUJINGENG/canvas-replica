@@ -23,6 +23,7 @@ import { Pl } from "./resize";
 import { deriveNodeType, normalizeNode } from "./nodeRegistry";
 import { defaultPortsFor } from "./ports";
 import type { ToolId } from "./CanvasTools";
+import { canvasNodeRegistry, type CanvasNodeDefinition } from "./canvasNodeRegistry";
 
 /** Bn 的 params 默认值（L50525-50540） */
 const BN_PARAMS = {
@@ -353,4 +354,166 @@ export function createCardAt(tool: ToolId, worldX: number, worldY: number): Node
 /** 供外部查默认高度（工厂里 result 存在时用 Pl） */
 export function defaultHeightFor(w: number, resultW?: number, resultH?: number): number {
     return resultW && resultH ? Pl(w, resultW, resultH) : 340;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * 按「节点定义」建卡 —— 标的的三段原文，**新增节点类型的唯一创建路径**。
+ *
+ * 【为什么单开这三段】标的有两个建卡工厂，职责不同，不能合成一个：
+ *   · Bn（L50501）：菜单里的工具型创建（便签/文本/表格…），每个工具自带默认值 → 本文件 buildCard
+ *   · Tk（L30463）：通用工厂，按「节点定义 + 参数」建卡 → 本段 tkCard
+ *   · P3（L32725）：把一条节点定义变成卡（补 nodeType/nodeVersion/stateVersion/plugin 快照/title/默认尺寸）→ cardFromDefinition
+ *   · Qg（L52237）：按 type 找到定义再建卡（找不到就提示「插件节点未注册或当前不可用」）→ createCanvasNodeByType
+ * 所以「以后新增一种节点」的做法和标的一致：登记定义（canvasNodeRegistry）+ 调 Qg 等价函数。
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+/** 建卡可选参数（= 源码 Tk 的 r） */
+export type TkOptions = {
+    kind?: string;
+    appId?: string;
+    nodeType?: string;
+    nodeVersion?: number;
+    stateVersion?: number;
+    pluginState?: Record<string, unknown>;
+    nodeSnapshot?: unknown;
+    title?: string;
+    w?: number;
+    h?: number;
+    inputs?: unknown[];
+    params?: Record<string, unknown>;
+    result?: { w?: number; h?: number; [key: string]: unknown } | null;
+    textResult?: unknown;
+    textHistory?: unknown[];
+    workflow?: unknown;
+    hub?: unknown;
+};
+
+/**
+ * Tk(n, a, r = {}) L30463–30524（62 行，整块照抄）
+ *   w = r.w || 300；h = r.h || (result 有宽高 ? Pl(w, result.w, result.h) : 340)
+ *   x = n - w/2；y = a - 120（**不居中**，这是 Tk 与 Bn 的差别）
+ *   params 默认 9 键 + r.params；title = r.title || QY(mode).name
+ * ⚠ QY L29048 = JY[mode]，JY L29043 由模式描述表 dm 生成，该表未抽到「可读源码」目录 → **未定位**。
+ *   本实现：调用方必须给 title（P3 一定给）；没给时留空串，不编造中文名。
+ */
+export function tkCard(worldX: number, worldY: number, options: TkOptions = {}): NodeModel {
+    const now = Date.now();
+    const inputs = options.inputs || [];
+    const visual = (options.result || inputs[0] || null) as { w?: number; h?: number } | null;
+    const w = options.w || 300;
+    const h = options.h || (visual && visual.w && visual.h ? Pl(w, visual.w, visual.h) : 340);
+    const mode = (options.params as { mode?: string } | undefined)?.mode || (inputs.length ? "i2i" : "t2i");
+
+    const node = {
+        id: nextId(),
+        ...(options.nodeType ? { nodeType: options.nodeType } : {}),
+        ...(options.nodeVersion ? { nodeVersion: options.nodeVersion } : {}),
+        ...(options.stateVersion ? { stateVersion: options.stateVersion } : {}),
+        ...(options.pluginState ? { pluginState: options.pluginState } : {}),
+        ...(options.nodeSnapshot ? { nodeSnapshot: options.nodeSnapshot } : {}),
+        ...(options.kind ? { kind: options.kind } : {}),
+        appId: options.appId,
+        x: worldX - w / 2,
+        y: worldY - 120,
+        w,
+        h,
+        inputs,
+        params: {
+            prompt: "",
+            mode,
+            platform: "api",
+            engine: "",
+            model: "",
+            sizeMode: "system",
+            ratio: "1:1",
+            resolution: "1k",
+            quality: "auto",
+            ...(options.params || {}),
+        },
+        result: options.result ?? null,
+        history: [],
+        textResult: options.textResult ?? null,
+        textHistory: options.textHistory || [],
+        workflow: options.workflow ?? null,
+        hub: options.hub ?? null,
+        run: { status: "idle" },
+        createdAt: now,
+        updatedAt: now,
+        title: options.title ?? "",
+    } as unknown as NodeModel;
+    // 源码工厂不写 classes/ports/visualH（那是渲染层算的），复刻版 NodeCard 需要 → 这里补齐
+    node.classes = ["node", kindClassFor({ kind: options.kind, nodeType: options.nodeType, appId: options.appId } as CreateSpec)];
+    node.ports = defaultPortsFor({ kind: options.kind as NodeModel["kind"], nodeType: options.nodeType });
+    node.visualH = h;
+    // 源码 Tk 末尾 Ak(R)
+    return normalizeNode(node);
+}
+
+/** eP(n) L30300–30323：插件定义的「缺失节点快照」。内置定义调用会抛错（源码同样）。 */
+export function pluginSnapshot(definition: CanvasNodeDefinition, pluginId: string): Record<string, unknown> {
+    return {
+        pluginId,
+        nodeType: definition.type,
+        nodeVersion: definition.version,
+        stateVersion: definition.stateVersion,
+        title: definition.title,
+        category: definition.category,
+        defaultSize: { ...definition.defaultSize },
+        inputs: definition.inputs.map((item) => ({ ...item })),
+        outputs: definition.outputs.map((item) => ({ ...item })),
+    };
+}
+
+/**
+ * P3(n, a, r, pluginState = {}) L32725–32755（30 行，整块照抄）
+ *   image-compare 补 kind="image-compare"；color-restore 补 kind="image" + 三个色调参数；
+ *   其它类型不补 kind（真实文档里 asset 卡本来就没有 kind 字段）
+ *   内置定义 → 不带 pluginState/nodeSnapshot；插件定义 → 两者都带
+ */
+export function cardFromDefinition(
+    entry: { definition: CanvasNodeDefinition; owner: { kind: "builtin" } | { kind: "plugin"; pluginId: string } },
+    worldX: number,
+    worldY: number,
+    pluginState: Record<string, unknown> = {},
+): NodeModel {
+    const definition = entry.definition;
+    return tkCard(worldX, worldY, {
+        nodeType: definition.type,
+        ...(definition.type === "builtin.image-compare" ? { kind: "image-compare" } : {}),
+        ...(definition.type === "builtin.color-restore"
+            ? {
+                  kind: "image",
+                  params: {
+                      prompt: "",
+                      mode: "i2i",
+                      engine: "",
+                      model: "",
+                      protocolParams: { mediaFrameLocked: true, toneStrength: 80, toneMatchLightness: true },
+                  },
+              }
+            : {}),
+        nodeVersion: definition.version,
+        stateVersion: definition.stateVersion,
+        ...(entry.owner.kind === "plugin" ? { pluginState, nodeSnapshot: pluginSnapshot(definition, entry.owner.pluginId) } : {}),
+        title: definition.title,
+        w: definition.defaultSize.width,
+        h: definition.defaultSize.height,
+    });
+}
+
+/**
+ * Qg(t, e, o) L52237–52255 —— 按 type 建卡（**「以后新增节点」的创建入口**）
+ *
+ * ⚠ 重要边界（源码就是这么分的，别混）：
+ *   Qg 查的是 `mn.value?.nodes.find(g => g.type === t)` —— **插件节点清单**，不是内置登记表。
+ *   内置类型（便签/文本/表格/Agent…）在标的里另有各创建函数（n4/Ip/tc…），走主菜单，不经过 Qg。
+ *   所以本函数只接受 owner.kind === "plugin" 的定义；内置类型返回 null，请用 createCardAt(tool, x, y)。
+ *
+ * 找不到定义 → 源码 `h.notify("插件节点未注册或当前不可用")`；本函数返回 null，由调用方提示。
+ * o = 来源卡 id（有则调 Xi 绑定 —— Xi 未定位，本版忽略并登记）。
+ */
+export function createCanvasNodeByType(type: string, worldX: number, worldY: number): NodeModel | null {
+    const entry = canvasNodeRegistry.entry(type);
+    if (!entry || entry.owner.kind !== "plugin") return null;
+    return cardFromDefinition(entry, worldX, worldY);
 }

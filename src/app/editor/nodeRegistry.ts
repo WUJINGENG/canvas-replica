@@ -31,6 +31,7 @@
  *   兜底 → builtin.image-asset
  */
 import type { NodeModel } from "./nodes/nodeModel";
+import { canvasNodeRegistry } from "./canvasNodeRegistry";
 
 /** 与 QS 完全一致的推导（顺序敏感，不能调换） */
 export function deriveNodeType(n: Pick<NodeModel, "kind" | "nodeType" | "appId" | "hub" | "params"> & { result?: { kind?: string } | null; inputs?: { kind?: string }[] }): string {
@@ -63,30 +64,25 @@ export function deriveNodeType(n: Pick<NodeModel, "kind" | "nodeType" | "appId" 
 }
 
 /**
- * 内置类型的 version / stateVersion（来自 tX 注册表，全部为 1，行号见文件头）。
- * 只覆盖我们创建用到的类型；其它类型缺省同样按 1（源码 `r?.version || 1`）。
+ * 内置类型的 version / stateVersion —— **从登记表读，不再单独维护一份**
+ * （标的 `Ak` L30279–L30286 就是 `ud.get(nodeType)` 查注册表；表在 canvasNodeRegistry.ts）。
+ * 表里没有该类型时按源码 `r?.version || 1` 兜底为 1。
  */
-const BUILTIN_VERSIONS: Record<string, { version: number; stateVersion: number }> = {
-    "builtin.prompt": { version: 1, stateVersion: 1 },
-    "builtin.sticky": { version: 1, stateVersion: 1 },
-    "builtin.group": { version: 1, stateVersion: 1 },
-    "builtin.junction": { version: 1, stateVersion: 1 },
-    "builtin.llm": { version: 1, stateVersion: 1 },
-    "builtin.table": { version: 1, stateVersion: 1 },
-    "builtin.image-compare": { version: 1, stateVersion: 1 },
-    "builtin.image-generator": { version: 1, stateVersion: 1 },
-    "builtin.image-asset": { version: 1, stateVersion: 1 },
-    "builtin.mosaic": { version: 1, stateVersion: 1 },
-};
+function versionOf(nodeType: string): { version: number; stateVersion: number } {
+    const definition = canvasNodeRegistry.get(nodeType);
+    return { version: definition?.version ?? 1, stateVersion: definition?.stateVersion ?? 1 };
+}
 
 /** 等价 Ak：补 nodeType / nodeVersion / stateVersion（plugin 分支不适用，见文件头） */
 export function normalizeNode(n: NodeModel): NodeModel {
-    const nodeType = n.nodeType && n.nodeType.startsWith("builtin.") ? n.nodeType : deriveNodeType(n);
-    const desc = BUILTIN_VERSIONS[nodeType];
+    // 源码 Ak L30277：`if (!n.nodeType) n.nodeType = QS(n)` —— **只在缺失时推导**，已有 nodeType 一律保留
+    // （上一版写成「非 builtin.* 就重新推导」，会把插件/自定义类型覆盖掉，已修正）
+    const nodeType = n.nodeType && String(n.nodeType).trim() ? n.nodeType : deriveNodeType(n);
+    const desc = versionOf(nodeType);
     return {
         ...n,
         nodeType,
-        nodeVersion: n.nodeVersion ?? desc?.version ?? 1,
-        stateVersion: n.stateVersion ?? desc?.stateVersion ?? 1,
+        nodeVersion: n.nodeVersion ?? desc.version,
+        stateVersion: n.stateVersion ?? desc.stateVersion,
     };
 }
