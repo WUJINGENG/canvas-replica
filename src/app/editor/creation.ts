@@ -479,6 +479,10 @@ export function cardFromDefinition(
     const definition = entry.definition;
     return tkCard(worldX, worldY, {
         nodeType: definition.type,
+        // 定义声明的卡种（可选）：业务节点在这里声明「我用哪种卡」。
+        // 放在两个内置特判**之后** —— 显式声明优先；内置定义不声明 → 不传 kind，
+        // 与改动前逐字一致（内置类型的 kind 由工具型工厂 buildCard 带出，不走这条路）。
+        ...(definition.kind ? { kind: definition.kind } : {}),
         ...(definition.type === "builtin.image-compare" ? { kind: "image-compare" } : {}),
         ...(definition.type === "builtin.color-restore"
             ? {

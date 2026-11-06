@@ -18,9 +18,12 @@ import { EditorStage } from "./EditorStage";
 import { AgentPanel } from "./AgentPanel";
 import { useCanvasDoc } from "./state/useCanvasDoc";
 import { registerAllKinds } from "./kinds";
+import { bootstrapBusinessNodes } from "./business/bootstrap";
 
 // 注册全部节点类型（执行一次；Map 赋值幂等）
 registerAllKinds();
+// 注册业务节点（一份声明 → 定义 / kind 能力 / 正文三处；幂等）
+bootstrapBusinessNodes();
 
 export type EditorShellProps = {
     /** 画布标题（标的 `C.value?.title`；复刻演示用固定值） */

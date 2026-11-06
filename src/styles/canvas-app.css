@@ -38,3 +38,236 @@
 .canvas-agent-panel .agent-composer footer>button.agent-model-button[data-v-925294b3] {
     position: relative;
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   面板卡外壳 biz-panel-*（本项目新增，2026-11-06）
+   ──────────────────────────────────────────────────────────────────────────
+   用途：业务「设置面板卡」的统一外形 —— 设置表 / 轮廓 / 排版 / DXF 共用。
+   作者口径：用户 2026-11-06「就这种卡片，有按钮，有图片区」，形状参照 LLM 卡。
+   数值来源：**逐条照抄同文件的 llm-* 规则**（不改标的任何类），只把类名换成 biz-panel-*：
+     .biz-panel          ← .llm-node
+     .biz-panel-settings ← .llm-engine-row / .llm-agent-settings
+     .biz-panel-actions  ← .llm-inputs
+     .biz-panel-footer   ← .llm-output-row
+     .biz-panel-run      ← .llm-run-button
+     .biz-panel-seg      ← .llm-mode-switch
+     .biz-panel-btn      ← .llm-add-input
+   标题栏不在这里 —— 直接复用标的通用类 .node-ui-head（见 canvas-app.css 已有规则）。
+   ══════════════════════════════════════════════════════════════════════════ */
+.biz-panel[data-v-11564ed9] {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--canvas-unified-node-surface);
+    color: var(--ink);
+    box-shadow: var(--canvas-card-shadow);
+}
+.node.kind-panel.selected .biz-panel[data-v-11564ed9] {
+    border-color: #2698ff;
+    box-shadow: 0 0 0 2px color-mix(in srgb, #2698ff 24%, transparent), var(--canvas-card-shadow);
+}
+
+/* ── 设置区：多行控件（分段 / 下拉 / 输入 / 开关） ── */
+.biz-panel-settings[data-v-11564ed9] {
+    display: grid;
+    gap: 7px;
+    padding: 10px 11px 7px;
+}
+.biz-panel-settings label[data-v-11564ed9] {
+    min-width: 0;
+    display: grid;
+    gap: 4px;
+    color: var(--ink-faint);
+    font-size: 9px;
+}
+.biz-panel-settings select[data-v-11564ed9],
+.biz-panel-settings input[data-v-11564ed9] {
+    width: 100%;
+    min-width: 0;
+    height: 29px;
+    box-sizing: border-box;
+    padding: 0 7px;
+    border: 0;
+    border-radius: 8px;
+    outline: 0;
+    background: var(--canvas-param-fill);
+    color: var(--ink);
+    font: 500 11px/1 var(--font);
+}
+/* 两列并排（形如 .llm-agent-settings 的 1fr + 64px） */
+.biz-panel-settings .biz-panel-cols[data-v-11564ed9] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 64px;
+    gap: 8px;
+}
+/* 分段切换（形如 .llm-mode-switch） */
+.biz-panel-seg[data-v-11564ed9] {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--canvas-param-fill);
+}
+.biz-panel-seg button[data-v-11564ed9] {
+    height: 25px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--ink-faint);
+    cursor: pointer;
+}
+.biz-panel-seg button em[data-v-11564ed9] {
+    font: 500 9.5px/1 var(--font);
+    font-style: normal;
+}
+.biz-panel-seg button.on[data-v-11564ed9] {
+    background: var(--solid);
+    color: var(--ink);
+    box-shadow: 0 1px 4px #0f172a1a;
+}
+/* 开关（形如 .llm-skill-toggle） */
+.biz-panel-toggle[data-v-11564ed9] {
+    height: 31px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 9px;
+    background: var(--canvas-param-fill);
+    color: var(--ink-faint);
+    cursor: pointer;
+}
+.biz-panel-toggle > span[data-v-11564ed9] {
+    font: 650 9.5px/1 var(--font);
+}
+.biz-panel-toggle > i[data-v-11564ed9] {
+    position: relative;
+    width: 23px;
+    height: 13px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ink) 17%, transparent);
+    transition: background 0.16s ease;
+}
+.biz-panel-toggle > i > em[data-v-11564ed9] {
+    position: absolute;
+    left: 2px;
+    top: 2px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--solid);
+    box-shadow: 0 1px 3px #0003;
+    transition: transform 0.16s ease;
+}
+.biz-panel-toggle.on[data-v-11564ed9] {
+    color: var(--ink);
+}
+.biz-panel-toggle.on > i[data-v-11564ed9] {
+    background: var(--accent);
+}
+.biz-panel-toggle.on > i > em[data-v-11564ed9] {
+    transform: translate(10px);
+}
+
+/* ── 按钮区（形如 .llm-inputs） ── */
+.biz-panel-actions[data-v-11564ed9] {
+    min-height: 43px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 11px 7px;
+    overflow-x: auto;
+}
+.biz-panel-actions button[data-v-11564ed9] {
+    height: 30px;
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 5px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--canvas-param-fill);
+    color: var(--ink-soft);
+    cursor: pointer;
+    white-space: nowrap;
+}
+.biz-panel-actions button[data-v-11564ed9]:hover {
+    background: var(--canvas-param-hover);
+    color: var(--ink);
+}
+.biz-panel-actions button[data-v-11564ed9]:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+.biz-panel-actions button span[data-v-11564ed9] {
+    display: grid;
+    width: 13px;
+    height: 13px;
+}
+.biz-panel-actions button span[data-v-11564ed9] svg {
+    width: 100%;
+    height: 100%;
+    fill: currentColor;
+}
+.biz-panel-actions button em[data-v-11564ed9] {
+    font: 500 9.5px/1 var(--font);
+    font-style: normal;
+}
+
+/* ── 内容区（矢量画布 / 图片）：不拦手势，让原生画布的拖拽与滚轮穿透 ── */
+.biz-panel-media[data-v-11564ed9] {
+    position: relative;
+    min-height: 0;
+    flex: 1;
+    overflow: hidden;
+}
+
+/* ── 底部（形如 .llm-output-row） ── */
+.biz-panel-footer[data-v-11564ed9] {
+    height: 48px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 11px;
+}
+.biz-panel-footer > small[data-v-11564ed9] {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--ink-faint);
+    font-size: 8.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.biz-panel-footer button.biz-panel-run[data-v-11564ed9] {
+    height: 31px;
+    margin-left: auto;
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 5px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 9px;
+    background: var(--ink);
+    color: var(--solid);
+    font: 650 9.5px/1 var(--font);
+    cursor: pointer;
+    box-shadow: 0 3px 10px #0f172a24;
+}
+.biz-panel-footer button.biz-panel-run[data-v-11564ed9]:disabled {
+    opacity: 0.5;
+    cursor: default;
+}

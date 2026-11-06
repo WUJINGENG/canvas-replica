@@ -22,6 +22,7 @@
  *   画布渲染不读；本版只搬画布要用的字段（type/version/stateVersion/title/category/defaultSize/inputs/outputs/executor/capabilityVersion/semanticRoles/agent.aliases）。
  *   需要 Agent 能力时再按原文补齐，不在此处造形状。
  */
+import type { NodeKind } from "./nodes/nodeModel";
 
 /** 输入/输出槽（标的 `CanvasNodeDefinition` 的同名字段） */
 export type CanvasPortDef = {
@@ -37,6 +38,15 @@ export type CanvasPortDef = {
 export type CanvasNodeDefinition = {
     /** 规范类型 id，形如 `builtin.llm` —— 卡片的 nodeType 就是它 */
     type: string;
+    /**
+     * 这个类型用**哪种卡**（渲染家族）。
+     * 【为什么加】本项目里业务节点走「按定义建卡」（cardFromDefinition），
+     *   而那条路径原本**不设置 kind** —— 结果业务卡拿不到卡种（实测 classes 变成 kind-asset）。
+     *   标的内置类型不声明它，因为标的是走工具型工厂（buildCard 用 ToolId 带出 kind）。
+     *   本项目把「用哪种卡」上升为定义的一部分：**一处声明，建卡时直接采用**。
+     * 内置的 18 个定义一律不填 → 建卡行为与改动前逐字一致。
+     */
+    kind?: NodeKind;
     version: number;
     stateVersion: number;
     title: string;

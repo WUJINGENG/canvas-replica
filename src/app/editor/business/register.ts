@@ -7,13 +7,17 @@
  *     ② creation.ts            加 ToolId + CREATE_SPEC（否则 createCardAt 不认）
  *     ③ nodes/bodyRegistry.ts  注册正文组件（否则只渲染卡壳）
  *     ④ kinds/index.ts         注册 kind 能力（resize / handlesPorts）
- *   业务节点不进工具栏，所以 ② 不需要；剩下 ①②④ 三处由本文件**一处搞定**。
+ *   业务节点不进工具栏，所以 ② 不需要；剩下 ①③④ 三处由本文件**一处搞定**。
  *
  * 【边界（不新增第二套机制）】
  *   · 定义仍进 `canvasNodeRegistry`（调它既有的 registerCanvasNode）
  *   · 能力仍进 `kindRegistry`（调它既有的 registerKind）
  *   · 正文仍进 `bodyRegistry`（调它既有的 registerNodeBodyByType）
  *   本文件只是**把三处收成一个入口**，不新建任何注册表、不新建建卡工厂。
+ *
+ * 【卡种从哪来（一份真相）】
+ *   `definition.kind` —— 定义自己声明「我用哪种卡」。
+ *   本文件不再单独收一个 kind 字段（那样同一件事就有两处声明，迟早对不上）。
  *
  * 【owner 口径】业务节点注册为 `{ kind: "builtin" }` —— 它们是本应用内建，
  *   不是外来插件；登记为 plugin 会带上插件快照（pluginState/nodeSnapshot），语义不符。
@@ -22,17 +26,15 @@ import type { ComponentType } from "react";
 import { registerCanvasNode, type CanvasNodeDefinition } from "../canvasNodeRegistry";
 import { registerKind } from "../nodes/kindRegistry";
 import { registerNodeBodyByType, type NodeBodyProps } from "../nodes/bodyRegistry";
-import type { NodeKind } from "../nodes/nodeModel";
 
 /** 一个业务节点的完整声明（写一份 = 三处都注册好） */
 export type BusinessNodeSpec = {
-    /** 节点定义（type 就是 nodeType；尺寸/端口声明写这里） */
-    definition: CanvasNodeDefinition;
     /**
-     * 用哪种卡（渲染家族）—— 决定**卡片样式**与 kind 能力。
-     * 业务节点**复用既有 kind**（image / asset / table / panel），不新增卡种时填现有值。
+     * 节点定义。
+     * **必须填 `kind`** —— 它决定这张卡长什么样（图片卡 / 表格卡 / 面板卡）。
+     * 不填会在注册时报错，而不是让卡片悄悄退化成 kind-asset。
      */
-    kind: NodeKind;
+    definition: CanvasNodeDefinition & { kind: NonNullable<CanvasNodeDefinition["kind"]> };
     /** 是否允许缩放手柄（缺省 true，与 kindRegistry 的缺省一致） */
     resizeAllowed?: boolean;
     /** 正文是否自管端口（缺省 false） */
@@ -55,7 +57,11 @@ const registeredKinds = new Map<string, { resizeAllowed: boolean; handlesPorts: 
  */
 export function registerBusinessNodes(specs: readonly BusinessNodeSpec[]): void {
     for (const spec of specs) {
-        const { definition, kind } = spec;
+        const definition = spec.definition;
+        const kind = definition.kind; // 已在类型上要求必填
+        if (!kind) {
+            throw new Error(`[business] 定义 "${definition.type}" 没写 kind —— 卡片会拿不到卡种（会退化成 kind-asset）。`);
+        }
         const resizeAllowed = spec.resizeAllowed ?? true;
         const handlesPorts = spec.handlesPorts ?? false;
 
