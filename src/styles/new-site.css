@@ -1,0 +1,226 @@
+/**
+ * 新建站点表单样式 —— 只补表单控件，页面外壳沿用现有 .gallery-main / .gallery-head。
+ *
+ * 【数值来源】标的 Bj9zVhB9.css（ApiSettings 的 scoped 样式）：
+ *   .field                       display:flex; flex-direction:column; gap:6px; margin-bottom:14px
+ *   .field label                 font-size:13px; color:var(--ink-soft); font-weight:650
+ *   .field.guide-focus > input   border-color:#20c875; box-shadow:0 0 0 3px #20c87529
+ *   .ghost                       border:1px solid mix(--line 80%,transparent)
+ *                                background:mix(--glass-hi 70%,transparent)
+ *                                border-radius:9px; padding:7px 12px; font-size:12px
+ *   .ghost.sm                    padding:3px 9px; font-size:11px; border-radius:7px
+ *   .ghost:hover:not(:disabled)  border-color:var(--accent); color:var(--accent)
+ *                                background:mix(--accent 8%,--glass-hi)
+ *   .ghost:disabled              opacity:.45
+ *   .secret-input:not(:placeholder-shown)  text-security:disc
+ *
+ * 【颜色】全部用本项目 theme.css 的令牌（--ink/--ink-soft/--ink-faint/--line/--glass-hi/
+ *   --accent/--canvas-input-line/--canvas-param-popover/--font），不新增任何颜色变量。
+ *   唯一硬编码是 #20c875（绿色校验框），那是标的源码原值，本项目无对应令牌。
+ */
+
+.api-site-form {
+    display: flex;
+    flex-direction: column;
+    max-width: 700px;
+    padding: 0 30px 30px;
+}
+
+/* 源码 .field */
+.api-site-form .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 14px;
+}
+
+.api-site-form .field > label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    color: var(--ink-soft);
+    font-size: 13px;
+    font-weight: 650;
+}
+
+/* 「启用」勾选：贴在标签行右侧 */
+.api-site-form .field > label > small {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    color: var(--ink-soft);
+    font-size: 12px;
+    font-weight: 400;
+}
+.api-site-form .field > label > small input[type="checkbox"] {
+    width: 14px;
+    height: 14px;
+    accent-color: var(--accent);
+}
+
+/* 输入控件 */
+.api-site-form input[type="text"],
+.api-site-form input:not([type]),
+.api-site-form select,
+.api-site-form textarea {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 8px 10px;
+    border: 1px solid var(--canvas-input-line);
+    border-radius: 9px;
+    background: var(--canvas-param-popover);
+    color: var(--ink);
+    font: inherit;
+    font-size: 13px;
+    outline: 0;
+    transition:
+        border-color 0.16s ease,
+        background-color 0.16s ease,
+        box-shadow 0.16s ease,
+        color 0.16s ease;
+}
+.api-site-form input::placeholder,
+.api-site-form textarea::placeholder {
+    color: var(--ink-faint);
+}
+.api-site-form input:focus,
+.api-site-form select:focus,
+.api-site-form textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 13%, transparent);
+}
+
+/* 源码 .field.guide-focus：绿色高亮（#20c875 为标的原值） */
+.api-site-form .field.guide-focus > input {
+    border-color: #20c875;
+    box-shadow: 0 0 0 3px #20c87529;
+}
+
+/* 源码 .secret-input */
+.api-site-form .secret-input:not(:placeholder-shown) {
+    -webkit-text-security: disc;
+    text-security: disc;
+}
+
+/* Base URL + 连接协议 两列 */
+.api-site-form .field-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 200px;
+    gap: 12px;
+    align-items: start;
+}
+.api-site-form .field.grow {
+    min-width: 0;
+}
+
+/* 协议说明 / 空态提示 */
+.api-site-form .field-hint {
+    margin: -8px 0 14px;
+    color: var(--ink-faint);
+    font-size: 11.5px;
+    line-height: 1.5;
+}
+
+/* 区段标题（模型 / 快速测试） */
+.api-site-form .field-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+    color: var(--ink-soft);
+    font-size: 13px;
+    font-weight: 650;
+}
+.api-site-form .field-label > span {
+    color: var(--ink-faint);
+    font-weight: 400;
+}
+
+/* 按钮 —— 源码 .ghost / .ghost.sm */
+.api-site-form .ghost {
+    min-height: 32px;
+    padding: 7px 12px;
+    border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--glass-hi) 70%, transparent);
+    color: var(--ink);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    transition:
+        border-color 0.16s ease,
+        background-color 0.16s ease,
+        color 0.16s ease;
+}
+.api-site-form .ghost:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, var(--glass-hi));
+}
+.api-site-form .ghost:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+.api-site-form .ghost.sm {
+    min-height: 24px;
+    padding: 3px 9px;
+    border-radius: 7px;
+    font-size: 11px;
+}
+
+/* 按钮行 */
+.api-site-form .field-actions {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 14px;
+}
+
+/* 手动添加模型行 */
+.api-site-form .model-add {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 110px auto;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 18px;
+}
+
+/* 已有模型列表 */
+.api-site-form .model-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 14px;
+}
+.api-site-form .model-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 11px;
+    border: 1px solid var(--line-soft);
+    border-radius: 11px;
+    background: color-mix(in srgb, var(--glass-hi) 40%, transparent);
+}
+.api-site-form .model-row > div {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+.api-site-form .model-row strong {
+    font-size: 12.5px;
+}
+.api-site-form .model-row small {
+    color: var(--ink-faint);
+    font-size: 11px;
+}
+.api-site-form .model-row > em {
+    margin-left: auto;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--canvas-param-fill);
+    color: var(--ink-faint);
+    font-size: 10.5px;
+    font-style: normal;
+}

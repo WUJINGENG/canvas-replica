@@ -11,6 +11,7 @@
 import { V } from "@/shared/scopes";
 import { GallerySidebar, type NavKey } from "./GallerySidebar";
 import { GalleryMain } from "./GalleryMain";
+import { NewSitePage } from "./NewSitePage";
 import type { GalleryProject } from "./types";
 
 export type GalleryViewProps = {
@@ -62,14 +63,18 @@ export function GalleryView({ version, active, onNav, projects, onOpenProject, o
                     { id: "g-assets", name: "资产库", count: 0, showActions: true },
                 ]}
             />
-            <GalleryMain
-                eyebrow="WORKSPACE"
-                title="全部画布"
-                subtitle="把素材、提示词和生成结果组织在同一个项目空间里。"
-                projects={projects}
-                onCreateCanvas={onCreateCanvas}
-                onOpenProject={onOpenProject}
-            />
+            {active === "newApi" ? (
+                <NewSitePage onDone={() => onNav("all")} />
+            ) : (
+                <GalleryMain
+                    eyebrow="WORKSPACE"
+                    title="全部画布"
+                    subtitle="把素材、提示词和生成结果组织在同一个项目空间里。"
+                    projects={projects}
+                    onCreateCanvas={onCreateCanvas}
+                    onOpenProject={onOpenProject}
+                />
+            )}
         </section>
     );
 }

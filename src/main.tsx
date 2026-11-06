@@ -14,6 +14,8 @@ import { createRoot } from "react-dom/client";
 // 应用自己的样式（自带全部设计令牌）+ 应用外壳 HTML 内联样式
 import "@/styles/canvas-app.css";
 import "@/styles/shell.css";
+// 新建站点表单样式（数值照标的 CSS，颜色用本项目令牌）
+import "@/styles/new-site.css";
 
 import { CanvasAppRoot } from "@/app/CanvasAppRoot";
 

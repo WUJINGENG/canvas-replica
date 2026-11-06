@@ -21,8 +21,9 @@
  */
 import { V } from "@/shared/scopes";
 import { GALLERY_ICONS, GALLERY_LOGO } from "./galleryIcons";
+import { NEW_API_ICON } from "./newApiIcon";
 
-export type NavKey = "all" | "local" | "online" | "recent" | "shared" | "trash";
+export type NavKey = "all" | "local" | "online" | "recent" | "shared" | "trash" | "newApi";
 
 export type GallerySidebarProps = {
     version: string;
@@ -134,6 +135,23 @@ export function GallerySidebar({ version, counts, active, onNav, groups }: Galle
                     管理
                 </div>
                 {item("trash", GALLERY_ICONS.TRASH, "回收站", counts.trash)}
+
+                {/* 设置：与「画布」「协作」「管理」同级的灰标题 */}
+                <div className="gallery-nav-label" {...V}>
+                    设置
+                </div>
+                {/* 新建 API：与「回收站」同级的普通按钮，样式走同一套 .gallery-nav button */}
+                <button
+                    type="button"
+                    className={active === "newApi" ? "on" : ""}
+                    onClick={() => onNav("newApi")}
+                    {...V}
+                >
+                    <span className="nav-item-main" {...V}>
+                        <i dangerouslySetInnerHTML={{ __html: NEW_API_ICON }} {...V} />
+                        <b {...V}>新建 API</b>
+                    </span>
+                </button>
             </nav>
         </aside>
     );
