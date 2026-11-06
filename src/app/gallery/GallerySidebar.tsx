@@ -126,11 +126,6 @@ export function GallerySidebar({ version, counts, active, onNav, groups }: Galle
                     ))}
                 </div>
 
-                <div className="gallery-nav-label" {...V}>
-                    协作
-                </div>
-                {item("shared", GALLERY_ICONS.SHARED_WITH_ME, "与我共享", counts.shared)}
-
                 {/* 设置：与「画布」「协作」「管理」同级的灰标题 */}
                 <div className="gallery-nav-label" {...V}>
                     设置
@@ -148,11 +143,16 @@ export function GallerySidebar({ version, counts, active, onNav, groups }: Galle
                     </span>
                 </button>
 
-                {/* 管理：放在最下面（用户要求） */}
                 <div className="gallery-nav-label" {...V}>
                     管理
                 </div>
                 {item("trash", GALLERY_ICONS.TRASH, "回收站", counts.trash)}
+
+                {/* 协作：放在最下面（用户要求）；该项文案为「登录」 */}
+                <div className="gallery-nav-label" {...V}>
+                    协作
+                </div>
+                {item("shared", GALLERY_ICONS.SIGN_IN, "登录", counts.shared)}
             </nav>
         </aside>
     );
