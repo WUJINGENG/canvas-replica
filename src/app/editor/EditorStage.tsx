@@ -1093,12 +1093,15 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
                             w: n.w,
                             h: n.h,
                             kind: n.kind,
-                            groupId: null,
+                            // 标的 Qh 读真卡的 card.groupId（L41572/L41589）；
+                            // 以前这里硬编码 null —— 分组永远不参与布局，与标的行为不一致。
+                            groupId: n.groupId ?? null,
                             // 归一化：源码算法假定 params 一定存在（be.params.protocolParams?.generatedFrom）
                             params: (n.params ?? {}) as { protocolParams?: Record<string, unknown> },
                         })),
-                        // 连线模型尚未接入（C7），当前画布无连接数据；算法内部对空连接会走网格/分层回退
-                        connections: [],
+                        // 标的 Qh 用 C.value.connections 建依赖边（L41586-41587、L41606 分层依据）。
+                        // 以前传空数组 → 整理永远走「网格回退」，连线关系不参与布局，结果与标的不同。
+                        connections,
                         canEdit: true,
                         visualH: (c) => {
                             const n = nodeById.get(c.id);
