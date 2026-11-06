@@ -30,8 +30,8 @@ import { BizPanelShell } from "../panel/BizPanelShell";
 import { businessOf, withBusiness } from "../types";
 import { COL } from "../reviewRows";
 import { getBackend } from "../../../platform/backend";
-import { parseDxfBytes, sha256OfBytes } from "../dxf/parse-dxf";
-import { primeDxfPartsCache, useDxfParts } from "../dxf/use-dxf-parts";
+import { buildDxfBusiness } from "../dxf/dxf-business";
+import { useDxfParts } from "../dxf/use-dxf-parts";
 import { computeWasteForParts } from "../dxf/waste-rect.js";
 import { DxfVectorCanvas } from "../dxf/DxfVectorCanvas";
 
@@ -51,7 +51,8 @@ export function DxfNode({ node }: NodeBodyProps) {
     const path = attachment?.path ?? "";
     const fileName = attachment?.fileName ?? "";
 
-    const { status, parts, error } = useDxfParts(path, fileName);
+    // nonce = 重新解析戳：同一份图纸重新解析后 path 不变，靠它让 Hook 重读缓存
+    const { status, parts, error } = useDxfParts(path, fileName, dxf?.reparsedAt ?? 0);
 
     /** 被选中的裁片（本轮解析的内部序号 part.id；只用于画布高亮，不落文档） */
     const [activePartId, setActivePartId] = useState<number | null>(null);
@@ -86,39 +87,14 @@ export function DxfNode({ node }: NodeBodyProps) {
             const relPath = String(uploaded?.path ?? "");
             if (!relPath) throw new Error("上传后没拿到附件路径");
 
-            // ② 拉回字节 → 算指纹（fileKey = sha256 前 8 位，保证同一份图纸行号稳定）
+            // ② 拉回字节 → 解析（**与「重新解析」共用 dxf-business.ts 的同一份逻辑**）
             const bytes = new Uint8Array(await file.arrayBuffer());
-            const sha = await sha256OfBytes(bytes);
-            const fileKey = (sha || "nofile").slice(0, 8);
+            const parsed = await buildDxfBusiness({ bytes, fileName: file.name, mimeType: file.type, path: relPath });
 
-            // ③ 解析（照源项目：裁片 → 12 列行）
-            const outcome = parseDxfBytes(bytes, file.name, fileKey);
-            primeDxfPartsCache(relPath, outcome.parts);
-
-            // ④ 写契约（params.business 是业务数据唯一命名空间）
-            doc.updateNode(node.id, (cur) =>
-                withBusiness(cur, {
-                    role: "dxf",
-                    attachment: { path: relPath, fileName: file.name, mimeType: file.type || "application/dxf" },
-                    rows: outcome.rows,
-                    dxf: {
-                        sourceSha256: sha,
-                        parserVersion: outcome.parserVersion,
-                        partIds: outcome.partIds,
-                        pieceKeys: outcome.pieceKeys,
-                        stats: {
-                            partCount: outcome.parts.length,
-                            namedCount: outcome.stats.namedCount,
-                            holeCount: outcome.stats.holeCount,
-                        },
-                        warnings: outcome.warnings,
-                        // 新图纸：清掉旧的空余结果（几何身份会全变，留着没有意义）
-                        waste: {},
-                    },
-                }),
-            );
+            // ③ 写契约（params.business 是业务数据唯一命名空间）
+            doc.updateNode(node.id, (cur) => withBusiness(cur, { role: "dxf", ...parsed }));
             setActivePartId(null);
-            setNotice(`已解析 ${outcome.parts.length} 个裁片`);
+            setNotice(`已解析 ${parsed.dxf.stats?.partCount ?? 0} 个裁片`);
         } catch (e) {
             setNotice(`上传失败：${e instanceof Error ? e.message : String(e)}`);
         } finally {

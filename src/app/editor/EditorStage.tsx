@@ -40,6 +40,7 @@ import { worldUiVars } from "./fixedUi";
 import { NodeCard } from "./nodes/NodeCard";
 import { BodyDocProvider } from "./nodes/BodyContext";
 import { TableFullscreenPanel } from "./view/TableFullscreenPanel";
+import { reparseDxfNode } from "./business/dxf/reparse";
 import { MediaViewer, type ViewerItem } from "./view/MediaViewer";
 import { Connections } from "./nodes/Connections";
 import { DEMO_CONNECTIONS, type ConnectionModel } from "./nodes/demoConnections";
@@ -828,6 +829,12 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
                                     linkTargetCard={connDrag.linkTarget.cardId === n.id}
                                     linkTargetPort={connDrag.linkTarget.cardId === n.id ? connDrag.linkTarget.portId : null}
                                     onExpand={n.kind === "table" ? () => openTableFullscreen(n.id) : undefined}
+                                    onReParse={
+                                        // 业务线：DXF 卡顶部「重新解析」（用原文件重跑解析）
+                                        n.nodeType === "infinite-canvas.dxf"
+                                            ? () => void reparseDxfNode(n, setNodes)
+                                            : undefined
+                                    }
                                     onOpenCard={() => openCardByDoubleClick(n.id)}
                                     onCardPointerDown={(e) => stagePointerDownRef.current?.(e.nativeEvent)}
                                     onCardContextMenu={(e) => {

@@ -57,7 +57,13 @@ export function primeDxfPartsCache(path: string, parts: DxfPart[]): void {
     if (path) cache.set(path, parts);
 }
 
-export function useDxfParts(path: string, fileName: string): DxfPartsState {
+/**
+ * @param nonce 「重新解析戳」—— 值变了就让本 Hook 重新读一次缓存。
+ *   为什么要它：Hook 的 effect 只依赖 path/fileName，同一份图纸重新解析后
+ *   这两个值都没变，effect 不会重跑，界面就看不到新结果。
+ *   调用方（DXF 卡）从 `params.business.dxf.reparsedAt` 取。
+ */
+export function useDxfParts(path: string, fileName: string, nonce = 0): DxfPartsState {
     const cached = path ? cache.get(path) : undefined;
     const [state, setState] = useState<DxfPartsState>(() =>
         cached ? { status: "ready", parts: cached } : { status: path ? "loading" : "idle", parts: [] },
@@ -85,7 +91,7 @@ export function useDxfParts(path: string, fileName: string): DxfPartsState {
         return () => {
             alive = false;
         };
-    }, [path, fileName]);
+    }, [path, fileName, nonce]);
 
     return state;
 }

@@ -26,6 +26,12 @@
  */
 import type { NodeModel } from "./nodeModel";
 import { QUICK_MENU_ICONS } from "./quickMenuIcons";
+import { businessOf } from "../business/types";
+
+/** 这张卡有没有可复用的原文件（决定「重新解析」这类按钮出不出来） */
+function hasBusinessAttachment(node: NodeModel): boolean {
+    return !!businessOf(node)?.attachment?.path;
+}
 import { IMAGE_OPS } from "./imageOps";
 
 /**
@@ -46,6 +52,11 @@ export const QUICK_MENU_RULES: {
     label: string;
     title: string;
     icon?: keyof typeof QUICK_MENU_ICONS;
+    /**
+     * 直接给一段 svg —— 用在「标的没有对应图标槽位」的业务动作上。
+     * 优先复用标的已有的图形（如文件图标 LLM_EXTRA_ICONS.FILE_KIND），不新造线条。
+     */
+    svg?: string;
     op?: (typeof IMAGE_OPS)[number]["id"];
     /** 渲染时的额外类（如 danger） */
     cls?: string;
@@ -69,6 +80,21 @@ export const QUICK_MENU_RULES: {
         // 源码标题：pa(t)?"打开导演台" : So===id?"还原" : kind==="table"?"全屏编辑表格" : "全屏查看"
         labelOf: (c) => (c.node.kind === "table" ? "全屏" : "全屏"),
         titleOf: (c) => (c.node.kind === "table" ? "全屏编辑表格" : "全屏查看"),
+    },
+    // ── 业务线新增（用户 2026-11-06：图片卡「重取」、DXF 卡「重解」，放卡顶部，样式同全屏/删除）
+    //
+    // 【为什么没有图标】查过标的全套图标：它的图标组件只认 25 个名字
+    //   （arrow/back/check/close/copy/download/edit/folder/generate/github/grid/image/
+    //    more/next/plus/prompt/relation/search/share/show/sort/trash/upload/video/workflow），
+    //   **没有刷新/循环类**；标的自己的「刷新」按钮也是**纯文字**（app-deobfuscated.js L16505-16513）。
+    //   按「不新造图形」的规矩，这里同样做成纯文字按钮，与标的保持一致。
+    {
+        id: "reparse-dxf",
+        label: "重新解析",
+        title: "用原文件重新解析图纸（行数据与几何一起刷新）",
+        source: "本项目新增（源项目对应核对表的 onReExtract）",
+        // 只在「确实有原件可重解析」时出现 —— 没上传过的卡不给死按钮
+        when: (c) => c.node.nodeType === "infinite-canvas.dxf" && hasBusinessAttachment(c.node),
     },
     { id: "copy", label: "复制", title: "复制图片到系统剪切板", icon: "COPY", source: "L68227", when: (c) => c.mediaKind === "image" },
     { id: "layer-split", label: "一键分层", title: "一键分层", op: "layer-split", source: "L68241", when: (c) => c.mediaKind === "image" },
@@ -123,6 +149,7 @@ export function CardQuickMenu({
     hasImageMedia,
     onDelete,
     onExpand,
+    onReParse,
 }: {
     node: NodeModel;
     settingsOpen: boolean;
@@ -131,6 +158,8 @@ export function CardQuickMenu({
     onDelete?: () => void;
     /** 全屏/打开（表格卡） */
     onExpand?: () => void;
+    /** 「重新解析」（DXF 卡）：用原文件重跑解析，行数据与几何一起刷新 */
+    onReParse?: () => void;
 }) {
     const extra = node.kind === "prompt" || node.kind === "table" ? 28 : 0;
     const style = {
@@ -146,7 +175,7 @@ export function CardQuickMenu({
         if (rule.unsupported) return null;
         if (!rule.when(ctx)) return null;
         const op = rule.op ? IMAGE_OPS.find((o) => o.id === rule.op) : undefined;
-        const svg = op ? op.icon : rule.icon ? QUICK_MENU_ICONS[rule.icon] : "";
+        const svg = op ? op.icon : rule.svg ? rule.svg : rule.icon ? QUICK_MENU_ICONS[rule.icon] : "";
         return (
             <button
                 key={rule.id}
@@ -158,10 +187,11 @@ export function CardQuickMenu({
                     if (rule.id === "expand") onExpand?.();
                     if (rule.id === "settings") onToggleSettings();
                     if (rule.id === "delete") onDelete?.();
+                    if (rule.id === "reparse-dxf") onReParse?.();
                 }}
                 data-v-11564ed9=""
             >
-                <span dangerouslySetInnerHTML={{ __html: svg }} data-v-11564ed9="" />
+                {svg ? <span dangerouslySetInnerHTML={{ __html: svg }} data-v-11564ed9="" /> : null}
                 <b data-v-11564ed9="">{rule.labelOf ? rule.labelOf(ctx) : rule.label}</b>
             </button>
         );

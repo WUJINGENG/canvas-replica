@@ -108,6 +108,14 @@ export type BusinessDxf = {
      * 只存用户**点过**「算空余」的片；没算的片没有键。
      */
     waste?: Record<string, { wMm: number; hMm: number; xMm: number; yMm: number; areaCm2: number }>;
+    /**
+     * 「重新解析」戳 —— 每次重新解析写一个新的时间戳。
+     *
+     * 为什么需要它：几何是按 path 缓存的（`use-dxf-parts.ts`），同一份图纸重新解析后
+     * path 没变，卡片的 Hook 不会重新读缓存 → 界面看不到新结果。
+     * 这个戳只用来**让 Hook 重跑**，不是业务数据（不参与任何计算）。
+     */
+    reparsedAt?: number;
 };
 
 /** 业务数据（`params.business` 的形状） */
