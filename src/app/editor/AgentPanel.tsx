@@ -34,7 +34,10 @@ import { PromptRichEditor } from "./nodes/prompt/PromptRichEditor";
 import { AVATAR, CHEVRON, CLOSE, FILE, IMAGE, PLUS, SEND, WELCOME } from "./nodes/agentIcons";
 import { createCanvasNodeByType } from "./creation";
 import { extractModelNumber } from "./business/extractModelNumber";
-import { parseDxfBytes, sha256OfBytes } from "./business/dxf/parse-dxf";
+import { buildDxfBusiness } from "./business/dxf/dxf-business";
+import { withBusiness } from "./business/types";
+import { BUSINESS_NODE_TYPES } from "./business/plugin";
+import { createCardOfRegisteredType } from "./creation";
 import { getBackend, type AiModelOption } from "../platform/backend";
 import type { CanvasDocState } from "./state/useCanvasDoc";
 import type { NodeModel } from "./nodes/nodeModel";
@@ -211,47 +214,41 @@ export function AgentPanel({ open, onClose, doc }: { open: boolean; onClose: () 
     };
 
     /**
-     * DXF：本地解析（纯前端）→ 原图存后端 → 建节点。
-     * 照源项目 dxf-import.ts：fileKey = sha256 前 8 位，行 rid 由 parse-dxf 内部生成。
+     * DXF：本地解析（纯前端）→ 原图存后端 → 建**业务 DXF 节点**。
+     *
+     * 【为什么不再建 builtin.file-asset】两处错：
+     *   ① `createCanvasNodeByType` 只对**插件节点**有效，对内置类型恒返回 null
+     *      → 一上传就报「注册表里找不到 builtin.file-asset」（用户实测截图）
+     *   ② 即使建出来，`builtin.file-asset` 也不是业务图纸卡，写进去的
+     *      `params.businessRole/businessDxf` 是旧契约，与现在的 `params.business` 不通
+     *
+     * 现在与「DXF 卡自己上传」走**同一条路**：
+     *   `buildDxfBusiness`（解析口径唯一实现）+ `withBusiness`（业务命名空间唯一入口）
+     *   + `createCardOfRegisteredType`（业务节点唯一建卡入口）
      */
     const handleDxf = async (list: Attach[]) => {
         const summary: string[] = [];
         for (const a of list) {
             const bytes = new Uint8Array(await a.file.arrayBuffer());
-            const sha = await sha256OfBytes(bytes);
-            const fileKey = sha.slice(0, 8) || a.file.name.replace(/\W/g, "").slice(0, 8) || "dxf";
-            const outcome = parseDxfBytes(bytes, a.file.name, fileKey);
             const up = await getBackend().uploadAttachment(a.file);
             if (!up.path) throw new Error(`${a.file.name} 上传失败：后端没有返回附件路径`);
 
-            const node = createCanvasNodeByType("builtin.file-asset", 0, 0);
-            if (!node) throw new Error("画布不支持文件节点（注册表里找不到 builtin.file-asset）");
+            // 解析 + 预热几何缓存（与卡片上传共用同一份逻辑，不另写一套）
+            const parsed = await buildDxfBusiness({
+                bytes,
+                fileName: a.file.name,
+                mimeType: a.file.type || "application/dxf",
+                path: String(up.path),
+            });
+
             const pos = nextPosition();
-            doc.setNodes((prev) => [
-                ...prev,
-                {
-                    ...node,
-                    x: pos.x,
-                    y: pos.y,
-                    w: 800,
-                    h: 600,
-                    params: {
-                        ...(node.params ?? {}),
-                        businessRole: "dxf",
-                        businessDxf: {
-                            fileName: a.file.name,
-                            path: up.path,
-                            sourceSha256: sha,
-                            parserVersion: outcome.parserVersion,
-                            rows: outcome.rows,
-                            partIds: outcome.partIds,
-                            pieceKeys: outcome.pieceKeys,
-                        },
-                    },
-                },
-            ]);
+            const base = createCardOfRegisteredType(BUSINESS_NODE_TYPES.dxf, pos.x, pos.y);
+            if (!base) throw new Error("画布不支持 DXF 图纸节点（注册表里找不到 infinite-canvas.dxf）");
+            doc.setNodes((prev) => [...prev, withBusiness(base, { role: "dxf", ...parsed })]);
+
+            const partCount = parsed.dxf.stats?.partCount ?? 0;
             summary.push(
-                `${a.file.name}：${outcome.partIds.length} 个裁片${outcome.warnings.length ? `（${outcome.warnings.join("；")}）` : ""}`,
+                `${a.file.name}：${partCount} 个裁片${parsed.dxf.warnings?.length ? `（${parsed.dxf.warnings.join("；")}）` : ""}`,
             );
         }
         return summary;
