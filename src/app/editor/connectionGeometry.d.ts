@@ -79,3 +79,19 @@ export function fi(card: GeoCard): "video" | "image";
 export function Gt(card: GeoCard): "audio" | "video" | "image";
 /** Ir L60647：图片输出列表（group 分支未实现，返回空） */
 export function imageOutputs(card: GeoCard): { kind: "image"; [k: string]: unknown }[];
+
+/** br L60450：输入项是否仍由上游连接提供（group 分支未定位 → false） */
+export function br(card: GeoCard, item: { nodeId?: string }, helpers: { connections: () => { to: string; from: string }[]; nodeById: (id: string) => GeoCard | undefined }): boolean;
+
+/** Go L46521：缩略图地址（Iu/up 未注入时取 url 原值） */
+export function Go(item: { nodeId?: string; url?: string } | null | undefined, resolve?: (nodeId: string) => string): string;
+
+/** findResultGroup L50697 / iJ L32144：找到接管本生成节点结果的「生成结果」组卡 */
+export function findResultGroup(document: { cards: GeoCard[]; connections: { from: string; to: string }[] }, cardId: string): GeoCard | undefined;
+/** rL L57423：源码 `C.value ? findResultGroup(C.value, t.id) : undefined` */
+export function rL(card: GeoCard, document?: { cards: GeoCard[]; connections: { from: string; to: string }[] }): GeoCard | undefined;
+/** Un L56504：算比例用的媒体（document 可选，传入后才能判 rL 子条件） */
+export function Un(card: GeoCard, document?: { cards: GeoCard[]; connections: { from: string; to: string }[] }): { kind?: string; w?: number; h?: number; url?: string; nodeId?: string } | null;
+
+/** kr L60523：卡片可被下游引用的文本（k7 未定位 → prompt 退化取原文） */
+export function kr(card: GeoCard, helpers: { connections: () => { to: string; from: string }[]; nodeById: (id: string) => GeoCard | undefined; groupChildren?: (card: GeoCard) => GeoCard[]; tableRows?: (card: GeoCard) => string[][] }, seen?: Set<string>): string;

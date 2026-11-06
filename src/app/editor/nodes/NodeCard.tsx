@@ -20,7 +20,7 @@
  * 【端口位置因 kind 而异】
  *   声明了 handlesPorts 的正文（asset）自己把端口夹在 meta 与 node-visual 之间；其余容器渲染在正文前。
  */
-import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { useRef, type CSSProperties, type ReactNode } from "react";
 import { V } from "@/shared/scopes";
 import type { NodeModel } from "./nodeModel";
 import { getNodeBody, bodyHandlesPorts } from "./bodyRegistry";
@@ -40,7 +40,6 @@ export function NodeCard({
     selected = false,
     showResize = false,
     measuredH = null,
-    onMeasured,
     selectionCount = 0,
     settingsOpen = false,
     onToggleSettings,
@@ -66,7 +65,6 @@ export function NodeCard({
     /** llm 卡的实测高度（源码 Ro[id]）；其它 kind 不用 */
     measuredH?: number | null;
     /** 量到新高度后上报（由 EditorStage 统一持有，避免两份真相） */
-    onMeasured?: (id: string, h: number) => void;
     /** 当前选中数量（快捷菜单只在单选时出现，源码 L8 条件） */
     selectionCount?: number;
     /** 图片设置面板是否展开（源码 Xc === id） */
@@ -109,7 +107,7 @@ export function NodeCard({
      * 运行时状态类（源码 L68065 卡片 class 列表）：
      *   manual-size: kind==="llm" && params.protocolParams.llmManualSize（我们对应 manual.llm，由 a6 置位）
      */
-    const manualSize = node.kind === "llm" && node.manual?.llm === true;
+    const manualSize = node.kind === "llm" && ((node.params as { protocolParams?: Record<string, unknown> } | undefined)?.protocolParams?.llmManualSize === true); // 源码 L68074
     /**
      * 类名 = 快照基础类（去掉 media-*）+ **谓词计算**的媒体类（源码 L68079）：
      *   media-<kind>        = Po(l)?.kind（卡片媒体类型）
@@ -140,26 +138,10 @@ export function NodeCard({
 
     const articleRef = useRef<HTMLElement | null>(null);
 
-    /**
-     * llm 的高度是**测量值**（源码 L46461-46500：ResizeObserver 观察 `.llm-node`，
-     * 把 `Math.ceil(offsetHeight)` 写进 Ro）。宽度变化会引发内容重排 → 高度随之变化。
-     */
-    useEffect(() => {
-        if (node.kind !== "llm" || !onMeasured) return;
-        const article = articleRef.current;
-        const el = article?.querySelector(".llm-node") as HTMLElement | null;
-        if (!el) return;
-        const measure = () => {
-            // 用 scrollHeight 取内容自然高度（offsetHeight 会被卡片高度钳住）
-            const h = Math.ceil(el.scrollHeight || el.offsetHeight || 0);
-            if (h > 0) onMeasured(node.id, h);
-        };
-        measure();
-        const ro = new ResizeObserver(measure);
-        ro.observe(el);
-        ro.observe(article as Element);
-        return () => ro.disconnect();
-    }, [node.kind, node.id, node.w, onMeasured]);
+    // ⚠ 此处原来还有一份「用 ResizeObserver + scrollHeight 量 .llm-node」的测量 effect。
+    //   本轮已删除：源码 i_(L46444) 的等价实现放在 LlmNode 正文内部（同一元素的**唯一 owner**，
+    //   量的是 offsetHeight）。两处同时测同一个元素 → 两个不同口径的值反复 setState
+    //   → 实测出现 4 次 "Maximum update depth exceeded"。保留正文那份（与源码位置一致）。
 
     /** 视觉高度 = rn(t)：llm 测量高、image 媒体比例、junction 42、color-restore ≥360 */
     const visualH = visualHeightOf(node, measuredH);

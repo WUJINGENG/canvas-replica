@@ -61,6 +61,7 @@ import { organizeCanvas } from "./organize";
 import { useCanvasPersistence } from "./state/useCanvasPersistence";
 import { Toast } from "./view/Toast";
 import { StageHint } from "./StageHint";
+import { loadSkills, useSkillCatalog } from "./skills/skillCatalogStore";
 
 export type Viewport = { x: number; y: number; scale: number };
 
@@ -111,6 +112,22 @@ export function EditorStage() {
     const [connections, setConnections] = useState<ConnectionModel[]>(DEMO_CONNECTIONS);
     /** 选中的连线（源码 na.value） */
     const [selectedConnection, setSelectedConnection] = useState<string | null>(null);
+    /**
+     * 已折叠的 Agent 运行 id 列表 —— 源码 Wo（L40344 `const Wo = P([])`）与
+     * gi(agentRunId)（L40345：已存在则移除，否则加入）。属 UI 层状态，不进文档。
+     */
+    const [collapsedRunIds, setCollapsedRunIds] = useState<string[]>([]);
+    /**
+     * Skill 目录（源码 F.value / Mu() L47652）—— 视图层订阅一次，正文只读。
+     * useSkillCatalog() 让目录到达时本组件重渲染，从而把新目录传给正文。
+     */
+    const skillCatalog = useSkillCatalog();
+    useEffect(() => {
+        // 源码 jt(Yo, t => { if (t) { Mu(); Wd(); } }) L47679：画布就绪时加载一次
+        void loadSkills();
+    }, []);
+    const toggleRunCollapsed = (agentRunId: string) =>
+        setCollapsedRunIds((prev) => (prev.includes(agentRunId) ? prev.filter((x) => x !== agentRunId) : [...prev, agentRunId]));
 
     /** 持久化接缝：权限（源码 je）+ 600ms 防抖存档（源码 ke）*/
     const persistence = useCanvasPersistence("p1", null);
@@ -271,14 +288,29 @@ export function EditorStage() {
     const selectedItems: ResizeItem[] = deriveSelectedItems(nodes, selection, measured);
     /** 多选包围盒（>=2 张才有） */
     const multiBounds: Bounds | null = deriveMultiBounds(selectedItems);
-    /** 源码 a6：按 kind 置手动尺寸标志（单卡缩放与多选整体缩放共用） */
-    const applyManual = (n: NodeModel): NodeModel => {
-        const manual = { ...(n.manual ?? {}) };
-        if (n.kind === "llm") manual.llm = true;
-        else if (n.kind === "table") manual.table = true;
-        else if (n.kind === "generator") manual.generation = true;
-        else if (n.mediaSize) manual.media = true;
-        return { ...n, manual };
+    /**
+     * 源码 a6（L46847-46878）逐条等价：缩放开始时把「手动尺寸」写进 params.protocolParams。
+     *   · Nt(t) → generationManualSize:true（+ Un(t) 有值时 generationResultManualSize:true）
+     *   · !Nt(t) 且 zi(t) 是 image/video/audio → mediaManualSize + mediaUserSized
+     *   · kind==="llm" → llmManualSize ；kind==="table" → tableManualSize
+     * yl 集合在源码里只是 generationManualSize 的内存镜像（Mg 同清）→ 不另建状态。
+     */
+    const applyManual = (card: NodeModel): NodeModel => {
+        const prev = (card.params?.protocolParams ?? {}) as Record<string, unknown>;
+        const next = { ...prev };
+        const isGen = card.kind === "generator" || String(card.appId || "").startsWith("canvas.generate.");
+        const ziMedia = card.result ?? card.inputs?.[0];
+        if (isGen) {
+            next.generationManualSize = true;
+            if (card.result) next.generationResultManualSize = true;
+        }
+        if (!isGen && ["image", "video", "audio"].includes(String(ziMedia?.kind || ""))) {
+            next.mediaManualSize = true;
+            next.mediaUserSized = true;
+        }
+        if (card.kind === "llm") next.llmManualSize = true;
+        if (card.kind === "table") next.tableManualSize = true;
+        return { ...card, params: { ...(card.params || {}), protocolParams: next } };
     };
 
     /**
@@ -354,6 +386,10 @@ export function EditorStage() {
                       w: n.w,
                       h: n.h,
                       // 缩放起点用**视觉高度**（源码 h: rn(e)）
+                      // manual=true 时必须返回 t.h：源码 f_ 的顺序是 cs() → a6() → 记起点，
+                      //   但这里 a6 走 onResizeBegin→setNodes（异步），取几何那一刻 protocolParams
+                      //   还没写进 n → 用 manual 形参显式补偿。
+                      //   ⚠ 65 文档曾把它列作「冗余包装待删」，是错的（已更正）。
                       visualH: manual ? n.h : visualHeightOf(n, measured[n.id] ?? null),
                   }
                 : null;
@@ -515,6 +551,25 @@ export function EditorStage() {
                 onUpdateNode={(id, updater) => setNodes((prev) => prev.map((n) => (n.id === id ? updater(n) : n)))}
                 connections={() => connections}
                 runIntent={runIntentForDoc}
+                /** 源码 cs(id, additive) L64435：正文点上游文本卡按钮 → 选中它 */
+                selectCard={(cid, additive) =>
+                    setSelection((prev) =>
+                        additive ? (prev.includes(cid) ? prev.filter((x) => x !== cid) : [...prev, cid]) : [cid],
+                    )
+                }
+                /** 源码 i_ L46444 → Ro（L40343）：正文实测高写进测量表（同值早退，防自激重渲染） */
+                onLlmMeasure={(cid, h) => setMeasured((prev) => (prev[cid] === h ? prev : { ...prev, [cid]: h }))}
+                /** 源码 kr 的 table 分支用 Hn(t).rows → 注入 tableConfigOf 唯一口径 */
+                tableRowsOf={(c) => tableConfigOf(c as never).rows}
+                collapsedRuns={() => collapsedRunIds}
+                toggleRunDetails={toggleRunCollapsed}                /** Skill 目录三态 + 重载（源码 F.value / De.value / gt.value / Mu()） */
+                skills={() => skillCatalog.items}
+                skillsLoading={() => skillCatalog.loading}
+                skillsError={() => skillCatalog.error || null}
+                reloadSkills={() => skillCatalog.reload()}
+                copyText={(t) => {
+                    void navigator.clipboard?.writeText(t);
+                }}
             >
             {positionedNodes.map((n) => (
                                 <NodeCard
@@ -548,9 +603,6 @@ export function EditorStage() {
                                         setMenuArrange(true);
                                         setCreateOpen(true);
                                     }}
-                                    onMeasured={(id, h) =>
-                                        setMeasured((prev) => (prev[id] === h ? prev : { ...prev, [id]: h }))
-                                    }
                                 />
                             ))}
             </BodyDocProvider>

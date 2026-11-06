@@ -40,7 +40,7 @@ import { APP_ICONS } from "@/shared/icons";
 const MJ_GENERATE_ICON = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" fill=\"currentColor\"><path d=\"M229.5,113,166.06,89.94,143,26.5a16,16,0,0,0-30,0L89.94,89.94,26.5,113a16,16,0,0,0,0,30l63.44,23.07L113,229.5a16,16,0,0,0,30,0l23.07-63.44L229.5,143a16,16,0,0,0,0-30ZM157.08,152.3a8,8,0,0,0-4.78,4.78L128,223.9l-24.3-66.82a8,8,0,0,0-4.78-4.78L32.1,128l66.82-24.3a8,8,0,0,0,4.78-4.78L128,32.1l24.3,66.82a8,8,0,0,0,4.78,4.78L223.9,128Z\"/></svg>";
 import type { NodeModel } from "./nodeModel";
 import { useBodyDoc } from "./BodyContext";
-import { protocolParamString, isMidjourney } from "../connectionGeometry";
+import { protocolParamString, isMidjourney, Go } from "../connectionGeometry";
 
 /** 源码 gf(t) L51756：模式归一（非 edit/blend 一律 imagine） */
 function mjMode(node: NodeModel): "imagine" | "edit" | "blend" {
@@ -48,19 +48,6 @@ function mjMode(node: NodeModel): "imagine" | "edit" | "blend" {
     return e === "edit" || e === "blend" ? e : "imagine";
 }
 
-/**
- * 源码 Go(t) L46521：缩略图地址。
- *   if (!t?.nodeId) return "";
- *   const e = Iu.value[t.nodeId];         // 已解析的 blob 缓存表
- *   return e || (nodeId.startsWith("local-preview:") || /^(?:blob:|data:)/i.test(url) ? url || "" : up(nodeId));
- * Iu 缓存表与 up()（raw url 拼装）属后端 → 未注入时取 url 原值。
- */
-function thumbUrl(item: { nodeId?: string; url?: string } | undefined, resolve?: (nodeId: string) => string): string {
-    if (!item?.nodeId) return "";
-    const url = item.url || "";
-    if (item.nodeId.startsWith("local-preview:") || /^(?:blob:|data:)/i.test(url)) return url;
-    return resolve ? resolve(item.nodeId) : url;
-}
 
 /**
  * 源码 br(t, e) L60450：该输入项是否仍由上游连接提供（是 → 不给删除按钮）。
@@ -126,7 +113,7 @@ export function MidjourneyNode({ node }: { node: NodeModel }) {
                     <b {...V}>Midjourney</b>
                     <small {...V}>专用 V2 任务协议</small>
                 </div>
-                {node.result ? <img src={thumbUrl(node.result as { nodeId?: string; url?: string }, doc.resolveAssetUrl)} alt="最新结果" {...V} /> : null}
+                {node.result ? <img src={Go(node.result as { nodeId?: string; url?: string }, doc.resolveAssetUrl)} alt="最新结果" {...V} /> : null}
                 <i className={`state-${run.status}`} {...V}>
                     {stateText}
                 </i>
@@ -187,7 +174,7 @@ export function MidjourneyNode({ node }: { node: NodeModel }) {
                 </button>
                 {images.map((item, i) => (
                     <div key={item.nodeId} {...V}>
-                        <img src={thumbUrl(item, doc.resolveAssetUrl)} alt="" {...V} />
+                        <img src={Go(item, doc.resolveAssetUrl)} alt="" {...V} />
                         <b {...V}>{i + 1}</b>
                         {/* 源码 L71642：br 为真（仍由上游连接提供）→ 不显示删除按钮 */}
                         {inputBoundByConnection(node, item, doc) ? null : (

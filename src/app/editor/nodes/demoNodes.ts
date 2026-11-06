@@ -32,8 +32,11 @@ export const DEMO_NODES: NodeModel[] = [
         h: 310,
         visualH: 310,
         classes: ["node","media-thumbnail-only","kind-llm"],
-        flags: {"agentMode":false,"inputMode":"media"},
-        params: { prompt: "你是专业的视觉提示词反推专家。请仔细分析输入图片的主体、人物或物体特征、环境、构图、镜头、光线、色彩、材质、风格、氛围与关键细节，整理为可直接用于图像生成或图像编辑模型的高质量中文提示词。忠实描述可见内容，不虚构品牌、文字或不可见细节；只输出最终提示词，不要解释分析过程。" },
+        // 真实文档口径：执行/输出模式在 params.protocolParams（Yi L58508 / li L58662），
+        // 不是快照 flags（de5efbf7 = {llmMode:"llm", llmOutputMode:"text", llmSkillEnabled:false}）
+        params: { prompt: "你是专业的视觉提示词反推专家。请仔细分析输入图片的主体、人物或物体特征、环境、构图、镜头、光线、色彩、材质、风格、氛围与关键细节，整理为可直接用于图像生成或图像编辑模型的高质量中文提示词。忠实描述可见内容，不虚构品牌、文字或不可见细节；只输出最终提示词，不要解释分析过程。", protocolParams: { llmMode: "llm", llmOutputMode: "text", llmSkillEnabled: false } },
+        // 真实文档 de5efbf7 自带 inputs（同一上游资产的引用），缺它会导致 .llm-input-thumb 不渲染
+        inputs: [{ nodeId: "fd9d5b3f-5896-476f-96e0-db5548a48434", url: "/api/fs/raw/fd9d5b3f-5896-476f-96e0-db5548a48434", role: "input", name: "IMG_20260928_104343.jpg", kind: "image", w: 3072, h: 3072 }],
 
         data: {"title":"LLM","subtitle":"多模态分析"},
         ports: [{ className: "node-port port-in", title: "输入连接", innerClassName: "node-port-plus", hasCardId: true }, { className: "node-port port-out ready", title: "拖拽连接到其他节点", innerClassName: "node-port-plus", hasCardId: true }],
@@ -86,7 +89,10 @@ export const DEMO_NODES: NodeModel[] = [
         h: 310,
         visualH: 310,
         classes: ["node","media-thumbnail-only","kind-llm"],
-        flags: {"agentMode":true,"inputMode":"media"},
+        // 真实文档 67224cbb = {llmMode:"agent", llmOutputMode:"text"}
+        params: { prompt: "", protocolParams: { llmMode: "agent", llmOutputMode: "text" } },
+        // 真实文档 67224cbb 自带上游资产引用（缺它 .llm-input-thumb 不渲染，类名对照会缺一）
+        inputs: [{ nodeId: "bbf15a98-2a8e-4e2c-b672-e194ead618c3", url: "/api/fs/raw/bbf15a98-2a8e-4e2c-b672-e194ead618c3", role: "input", name: "所选图片-2x3-宫格.png", kind: "image", w: 9216, h: 6144 }],
         data: {"title":"Agent","subtitle":"自动执行","prompt":"","agentStatus":"最多并发 5 项 · 自动完成"},
         ports: [{ className: "node-port port-in", title: "输入连接", innerClassName: "node-port-plus", hasCardId: true }, { className: "node-port port-out ready", title: "拖拽连接到其他节点", innerClassName: "node-port-plus", hasCardId: true }],
     },
@@ -112,7 +118,10 @@ export const DEMO_NODES: NodeModel[] = [
         h: 310,
         visualH: 310,
         classes: ["node","kind-llm"],
-        flags: {"agentMode":true,"inputMode":"text"},
+        // 真实文档 b086ddbb = {llmMode:"agent", llmOutputMode:"text"}
+        params: { prompt: "", protocolParams: { llmMode: "agent", llmOutputMode: "text" } },
+        // 快照里该卡显示的是「文本输入按钮」（源码 VI(l)=Ef(l) 取**上游文本卡**），
+        // 不靠 flags.inputMode 判断 —— 需要真实连线才有按钮，见 DEMO_CONNECTIONS。
         data: {"title":"Agent","subtitle":"自动执行","prompt":"","textInputLabel":"哈哈啊\n哈哈啊","agentStatus":"最多并发 5 项 · 自动完成"},
         ports: [{ className: "node-port port-in", title: "输入连接", innerClassName: "node-port-plus", hasCardId: true }, { className: "node-port port-out", title: "拖拽连接到其他节点", innerClassName: "node-port-plus", hasCardId: true }],
     },

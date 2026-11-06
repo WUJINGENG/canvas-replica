@@ -62,6 +62,34 @@ export type Intent =
      * 清理逻辑登记为未定位，不猜。
      */
     | { type: "node.setPrompt"; id: string; prompt: string }
+    /**
+     * 整表替换卡片 inputs —— 源码 Hp L59884 的收尾动作：
+     *   t.inputs = t.inputs.filter(c => !u.has(c.nodeId))
+     *   u = 新正文里已不再引用（n3）、且不再由上游提供（br）的输入
+     * 必须做成意图：inputs 是卡片数据，只有 dispatchIntent 一个写入口（否则会造出第二个 owner）。
+     */
+    | { type: "node.setInputs"; id: string; inputs: { nodeId?: string; name?: string; kind?: string; url?: string; role?: string }[] }
+    /**
+     * 批量写 protocolParams + 可选清 textResult / 重置 run。
+     * 对应源码一批 llm 写入函数（每条都同时写多个键）：
+     *   HI L58518  执行模式切换 {llmMode, llmOutputMode:"text", llmSkillEnabled:false, llmExecutionMode:undefined}
+     *   OL L58607  Skill 开关   {llmSkillEnabled, llmMode, llmExecutionMode:undefined, llmSkillCategory, llmSkillId} + run={status:"idle"}
+     *   jL L58636  换分类       {llmSkillCategory, llmSkillId} + textResult=null + run={status:"idle"}
+     *   VL L58650  换 Skill     {llmSkillId} + textResult=null + run={status:"idle"}
+     *   HL L58538  并发数       {llmAgentConcurrency: clamp1..10}
+     *   UL L58691  聊天区高     {llmChatHeight: clamp140..520}（拖动过程中逐帧写，无 updatedAt —— 源码原文如此，松手才 ke()）
+     *   S1 L58711  输出模式     {llmOutputMode}
+     *   DL L58548  Agent图像模型 {llmAgentImageTarget}
+     */
+    | {
+          type: "node.setProtocolParams";
+          id: string;
+          params: Record<string, unknown>;
+          /** 源码 jL/VL：换 Skill 时清空运行结果 */
+          clearTextResult?: boolean;
+          /** 源码 OL/jL/VL/HI(未写run)：重置运行态 */
+          resetRun?: boolean;
+        }
     | { type: "connection.add"; connection: ConnectionRecord }
     | { type: "connection.remove"; id: string }
     | { type: "table.openFullscreen"; id: string }
@@ -79,6 +107,20 @@ export function applyIntent(node: NodeModel, intent: Intent): NodeModel | null {
         }
         case "node.setParam":
             return { ...node, params: { ...(node.params || {}), [intent.key]: intent.value }, updatedAt: Date.now() };
+        case "node.setProtocolParams": {
+            const pp = { ...((node.params?.protocolParams as Record<string, unknown>) || {}) };
+            for (const [k, v] of Object.entries(intent.params)) {
+              // 源码用 undefined 表示"删键"（llmExecutionMode: undefined），JSON 里没有 undefined → 直接删
+              if (v === undefined) delete pp[k];
+              else pp[k] = v;
+            }
+            const next = { ...node, params: { ...(node.params || {}), protocolParams: pp }, updatedAt: Date.now() };
+            if (intent.clearTextResult) (next as { textResult?: unknown }).textResult = undefined;
+            if (intent.resetRun) (next as { run?: unknown }).run = { status: "idle" };
+            return next;
+        }
+        case "node.setInputs":
+            return { ...node, inputs: intent.inputs as never, updatedAt: Date.now() };
         case "node.setPrompt":
             return { ...node, params: { ...(node.params || {}), prompt: intent.prompt }, updatedAt: Date.now() };
         case "node.resize":

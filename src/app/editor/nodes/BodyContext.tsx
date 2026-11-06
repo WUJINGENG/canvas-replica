@@ -12,6 +12,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { NodeModel } from "./nodeModel";
 import type { Intent } from "../interaction/intents";
+import type { SkillCatalogItem } from "../../../shared/skillCatalog";
 
 export type BodyDoc = {
     /**
@@ -33,6 +34,8 @@ export type BodyDoc = {
      * 由视图层绑定 dispatchIntent，正文不自持写逻辑（机制十三：单一口径）。
      */
     runIntent: (intent: Intent) => void;
+    /** 源码 cs(id, additive) L64435：卡片选中（.llm-text-input 点击 = 跳到上游文本卡） */
+    selectCard?: (cardId: string, additive?: boolean) => void;
     /**
      * 后端接缝（平台层注入；未注入 = 无后端）：
      *   · midjourneyEngines ← 源码 x.midjourneyEngines（宿主引擎列表，L71564）
@@ -52,7 +55,45 @@ export type BodyDoc = {
      * 涉及连线与通道解绑，属文档级写 → 由视图层绑定，正文不自己改。
      */
     unbindInput?: (cardId: string, nodeId: string) => void;
-};
+    /**
+     * llm 引擎列表（源码 x.llmEngines / NI() L58491 按 providerId 去重 / RI(l) L58500 按 engine 过滤）。
+     * 未注入 = 空数组 → 走源码自身的「未配置」分支（L69035 / L69052）。
+     */
+    llmEngines?: () => { providerId: string; providerName: string; model: string; modelName?: string }[];
+    /** Agent 图像模型候选（源码 ee(x).imageEngines，L69124） */
+    imageEngines?: () => { providerId: string; providerName: string; model: string }[];
+    /** 运行/发送（源码 qL L58790 分派到 rc L59116 / zL / GL —— 都是后端任务协议） */
+    runLlm?: (cardId: string) => void;
+    /**
+     * Skill **原始目录**（= 源码 F.value；L47664 加载时只按 enabled 过滤）。
+     * 注意：不在这里做 kind/builtin 过滤 —— 那是正文判据 _s() L58555 的职责（源码就是分层这样做的）。
+     */
+    skills?: () => SkillCatalogItem[];
+    /** Skill 加载态（源码 De.value 加载中 / gt.value 失败原因） */
+    skillsLoading?: () => boolean;
+    skillsError?: () => string | null;
+    /** 重新加载 Skill（源码 Mu()，L69400） */
+    reloadSkills?: () => Promise<void> | void;
+    /** 复制文本（源码 FL L58718：navigator.clipboard + execCommand 兜底 + notify） */
+    copyText?: (text: string) => void;
+    /** 输入项自然名（源码 L1(t) L60345：优先 item.name，再查资产/卡标题，最后按 kind 给「图片素材」等） */
+    inputNameOf?: (item: { nodeId?: string; name?: string; kind?: string }) => string;
+    /** 上游文本（源码 Ef/VI L60562 需要 kr(g) —— 未注入时正文按 prompt/data.prompt 取） */
+    /**
+     * 表格行（源码 kr 的 table 分支 L60523 用 Hn(t).rows）——
+     * 唯一口径由视图层注入（tableModel.tableConfigOf），正文不自己再读一份。
+     */
+    tableRowsOf?: (card: NodeModel) => string[][];
+    /** 折叠某次 Agent 运行（源码 gi(agentRunId) L40345 切 Wo.value 列表 + 按钮「运行详情」L69490） */
+    toggleRunDetails?: (agentRunId: string) => void;
+    /** 已折叠的运行 id 列表（源码 Wo.value L40344，类型 P([]) → string[]） */
+    collapsedRuns?: () => string[];
+    /**
+     * 源码 i_(cardId, el) L46444 的等价：llm 卡正文把自身 offsetHeight 报给测量表（Ro L40343）。
+     * 测量表由视图层持有（EditorStage 的 measured/setMeasured）→ 正文不自己存一份。
+     */
+    onLlmMeasure?: (cardId: string, h: number) => void;
+  };
 
 const Ctx = createContext<BodyDoc | null>(null);
 
@@ -69,6 +110,20 @@ export function BodyDocProvider({
     openAssetPicker,
     resolveAssetUrl,
     unbindInput,
+    selectCard,
+    llmEngines,
+    imageEngines,
+    runLlm,
+    skills,
+    skillsLoading,
+    skillsError,
+    reloadSkills,
+    copyText,
+    inputNameOf,
+    tableRowsOf,
+    toggleRunDetails,
+    collapsedRuns,
+    onLlmMeasure,
     children,
 }: {
     nodes: NodeModel[];
@@ -91,6 +146,24 @@ export function BodyDocProvider({
      * 涉及连线与通道解绑，属文档级写 → 由视图层绑定，正文不自己改。
      */
     unbindInput?: (cardId: string, nodeId: string) => void;
+    selectCard?: (cardId: string, additive?: boolean) => void;
+    llmEngines?: () => { providerId: string; providerName: string; model: string; modelName?: string }[];
+    imageEngines?: () => { providerId: string; providerName: string; model: string }[];
+    runLlm?: (cardId: string) => void;
+    skills?: () => SkillCatalogItem[];
+    skillsLoading?: () => boolean;
+    skillsError?: () => string | null;
+    reloadSkills?: () => Promise<void> | void;
+    copyText?: (text: string) => void;
+    inputNameOf?: (item: { nodeId?: string; name?: string; kind?: string }) => string;
+    /**
+     * 表格行（源码 kr 的 table 分支 L60523 用 Hn(t).rows）——
+     * 唯一口径由视图层注入（tableModel.tableConfigOf），正文不自己再读一份。
+     */
+    tableRowsOf?: (card: NodeModel) => string[][];
+    toggleRunDetails?: (agentRunId: string) => void;
+    collapsedRuns?: () => string[];
+    onLlmMeasure?: (cardId: string, h: number) => void;
     children: ReactNode;
 }) {
     const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -108,6 +181,20 @@ export function BodyDocProvider({
         openAssetPicker,
     resolveAssetUrl,
     unbindInput,
+    selectCard,
+    llmEngines,
+    imageEngines,
+    runLlm,
+    skills,
+    skillsLoading,
+    skillsError,
+    reloadSkills,
+    copyText,
+    inputNameOf,
+    tableRowsOf,
+    toggleRunDetails,
+    collapsedRuns,
+    onLlmMeasure,
     };
     return <Ctx.Provider value={doc}>{children}</Ctx.Provider>;
 }

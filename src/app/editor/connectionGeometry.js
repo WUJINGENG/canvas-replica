@@ -51,6 +51,19 @@ export function isGenerator(card) {
     return card.kind === "generator" || card.appId?.startsWith("canvas.generate.") === true;
 }
 
+/**
+ * to(t) L60502：卡片对**下游连接**暴露的输出项（与 zi 不同：llm/table/group/图像对比卡无输出媒体）。
+ *   if (kind==="llm"||kind==="table"||kind==="group"||Ii(t)) return null;
+ *   if (Ss(t) || Gi(t) || Nt(t)) return t.result;
+ *   return t.result || t.inputs[0] || null;
+ * ⚠ 此前 imageOutputs/br 引用了不存在的 to → 运行期 ReferenceError 整页白屏（实测 cards=0）。
+ */
+export function to(card) {
+    if (card.kind === "llm" || card.kind === "table" || card.kind === "group" || isImageCompare(card)) return null;
+    if (isMosaic(card) || isColorRestore(card) || isGenerator(card)) return card.result || null;
+    return card.result || card.inputs?.[0] || null;
+}
+
 /** zi(t) */
 export function zi(card) {
     if (isColorRestore(card)) {
@@ -248,4 +261,118 @@ export function imageOutputs(card) {
         card.nodeType === "builtin.image-generator" ||
         (isGenerator(card) && Gt(card) === "image");
     return list.flatMap((s) => (s.kind === "image" || (!s.kind && isImageish) ? [{ ...s, kind: "image" }] : []));
+}
+
+/**
+ * br(t, e) L60450：某输入项是否仍由上游连接提供（是 → 不显示删除按钮 / 锁定引用）。
+ * 原文分支：prompt / group / junction 各自递归，其余走 to(s)。
+ * ⚠ group 分支依赖 _a（wr/g8/RH 未读全）→ 返回 false 并登记未定位，不猜成员。
+ * helpers: { connections(): {to,from}[], nodeById(id) }
+ */
+export function br(card, item, helpers) {
+    const list = (helpers && helpers.connections ? helpers.connections() : []) || [];
+    return list.some((o) => {
+        if (o.to !== card.id) return false;
+        const s = helpers.nodeById(o.from);
+        if (!s) return false;
+        if (s.kind === "prompt" || s.kind === "junction") {
+            return (s.inputs || []).some((c) => c.nodeId === item.nodeId);
+        }
+        if (s.kind === "group") return false; // _a 未定位
+        const out = to(s);
+        return !!(out && out.nodeId === item.nodeId);
+    });
+}
+
+/**
+ * Go(t) L46521：输入项/结果的缩略图地址。
+ *   if (!t?.nodeId) return ''
+ *   const e = Iu.value[t.nodeId]            // blob 缓存表（未定位）
+ *   return e || (nodeId.startsWith('local-preview:') || /^(?:blob:|data:)/i.test(url) ? url || '' : up(nodeId))
+ * Iu 与 up() 属后端 → 未注入 resolver 时用 url 原值。
+ */
+export function Go(item, resolve) {
+    if (!item || !item.nodeId) return '';
+    const url = item.url || '';
+    if (item.nodeId.startsWith('local-preview:') || /^(?:blob:|data:)/i.test(url)) return url;
+    return resolve ? resolve(item.nodeId) : url;
+}
+
+/**
+ * findResultGroup(t, cardId) L50697 → iJ L32144：「这个生成节点的结果是否已被『生成结果』组卡接管」。
+ *   找一张 kind==="group"、generatedFrom === cardId、generationEntity 为空或 "result-group"、
+ *   且文档里存在 cardId → 该组 的连线的组卡；找到就返回它，找不到返回 undefined。
+ */
+export function findResultGroup(document, cardId) {
+    if (!document || !Array.isArray(document.cards) || !Array.isArray(document.connections)) return undefined;
+    return document.cards.find((card) => {
+        const pp = card.params?.protocolParams || {};
+        return (
+            card.kind === 'group' &&
+            pp.generatedFrom === cardId &&
+            (!pp.generationEntity || pp.generationEntity === 'result-group') &&
+            document.connections.some((conn) => conn.from === cardId && conn.to === card.id)
+        );
+    });
+}
+
+/** rL(t) L57423：源码 `return C.value ? findResultGroup(C.value, t.id) : undefined` */
+export function rL(card, document) {
+    return document ? findResultGroup(document, card.id) : undefined;
+}
+
+/**
+ * Un(t) L56504：卡片「用于算比例的媒体」。
+ *   if (pa(t) || kind==="junction" || (Nt(t) && protocolParams?.generationDisplayResult === false) || (Nt(t) && rL(t))) return null;
+ *   if (Nt(t)) return t.result;
+ *   return zi(t);
+ * document 可选：只在传入时才能判 rL（源码这里的 rL 读全局画布 C.value）。
+ */
+export function Un(card, document) {
+    if (card.nodeType === 'builtin.director-3d' || card.kind === 'junction') return null;
+    if (isGenerator(card) && card.params?.protocolParams?.generationDisplayResult === false) return null;
+    if (isGenerator(card) && rL(card, document)) return null;
+    if (isGenerator(card)) return card.result || null;
+    return zi(card);
+}
+
+/**
+ * kr(t, seen) L60523：卡片可被下游引用的**文本**。
+ *   junction          → 递归所有上游文本，去重后按换行连接
+ *   prompt / sticky   → E1(t) = k7(params.prompt, inputs)（k7 未定位 → 退化为 prompt 原文）
+ *   llm               → textResult?.text?.trim()
+ *   table             → Hn(t).rows 每行 filter(Boolean).join(" · ")，行间换行
+ *   其它              → textResult?.text?.trim()
+ * helpers: { connections(), nodeById(), groupChildren?(card), tableRows?(card) }
+ *   groupChildren/tableRows 由调用方注入各自唯一口径（表格 = tableModel.tableConfigOf）。
+ */
+export function kr(card, helpers, seen) {
+    const visited = seen || new Set();
+    if (visited.has(card.id)) return '';
+    const next = new Set(visited).add(card.id);
+    if (card.kind === 'junction') {
+        const out = [];
+        for (const conn of helpers.connections()) {
+            if (conn.to !== card.id) continue;
+            const from = helpers.nodeById(conn.from);
+            if (!from) continue;
+            const list = from.kind === 'group' ? (helpers.groupChildren ? helpers.groupChildren(from) : []) : [from];
+            for (const item of list) {
+                const text = kr(item, helpers, next);
+                if (text) out.push(text);
+            }
+        }
+        return [...new Set(out)].join('\n');
+    }
+    if (card.kind === 'prompt' || card.kind === 'sticky') {
+        return String(card.params?.prompt || '').trim();
+    }
+    if (card.kind === 'llm') {
+        return String(card.textResult?.text || '').trim();
+    }
+    if (card.kind === 'table') {
+        const rows = helpers.tableRows ? helpers.tableRows(card) : [];
+        return rows.map((r) => r.filter(Boolean).join(' · ')).filter(Boolean).join('\n');
+    }
+    return String(card.textResult?.text || '').trim();
 }

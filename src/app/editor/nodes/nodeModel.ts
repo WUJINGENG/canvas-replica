@@ -76,6 +76,15 @@ export type NodeModel = {
      * `llm-inline-send` 的 disabled 判据就是 `l.run.status === "running"`，L69316）
      */
     run?: { status: "idle" | "ready" | "running" | "error" | string };
+    /**
+     * llm 运行结果 —— **卡片顶层字段**（源码 jL L58636 `t.textResult = null`；
+     *   BL L58740 读 `t.textResult?.agentStatus`；正文 L69408 读 `l.textResult.agentRunId`）
+     * 之前放在 data 下 = 第二口径，现统一到顶层。
+     */
+    textResult?: {
+        agentRunId?: string;
+        agentStatus?: "running" | "failed" | "waiting_user" | "completed" | "cancelled" | string;
+    };
     /** 分组归属（源码 `card.groupId`，指向 group 卡 id） */
     groupId?: string;
     /** 结果（源码 `result`：Bn 里用 `result.w/h` 算高；to(t) 返回它） */
@@ -165,11 +174,9 @@ export type NodeData = {
 
     /** llm 技能（源码 lc(l)?.description / Yi(l)，L69405） */
     skill?: { description?: string; mode?: "agent" | "text" };
-    /** 会话消息（源码 $1(l) 遍历：createdAt/role/text，L69234） */
+    /**
+     * 会话消息（源码 $1(l) 遍历 L69229，字段 createdAt/role/text）。
+     * ⚠ $1 的定义未定位（不是普通 function，可能是 computed）→ 暂存卡片 data，登记待查。
+     */
     chatMessages?: { createdAt: number; role: "user" | "assistant"; text: string }[];
-    /** 会话区高度（源码 jI(l)，L69217） */
-    chatHeight?: number;
-
-    /** llm 运行结果（源码 l.textResult.agentRunId / agentStatus，L69411/69485/69497） */
-    textResult?: { agentRunId?: string; agentStatus?: "running" | "failed" | "waiting_user" | string };
 };

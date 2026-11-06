@@ -27,11 +27,12 @@ export function PromptNode({ node }: NodeBodyProps) {
             <div className="asset-card-meta prompt-card-meta" data-v-11564ed9="">
                 <span data-v-11564ed9="">文本</span>
             </div>
-            {/* 富文本编辑区：编辑态由全屏/编辑状态决定，我们暂未实现 So/hi，恒为 false */}
+            {/* 富文本编辑区：源码 L70342 readonly = So!==id && hi!==id（全屏/编辑态未实现 → 恒只读） */}
             <PromptRichEditor
                 scope={`prompt-card:${node.id}`}
                 placeholder="输入文本，输入 @ 添加资产…"
                 text={prompt}
+                readonly
             />
             {empty ? (
                 <small className="prompt-placeholder" data-v-11564ed9="">
