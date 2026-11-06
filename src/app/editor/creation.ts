@@ -518,7 +518,22 @@ export function cardFromDefinition(
  */
 export function createCanvasNodeByType(type: string, worldX: number, worldY: number): NodeModel | null {
     const entry = canvasNodeRegistry.entry(type);
-    if (!entry || entry.owner.kind !== "plugin") return null;
+    // 未注册 → 保持标的语义：返回 null，由调用方提示（这是「数据里出现了不存在的类型」）
+    if (!entry) return null;
+    /**
+     * 内置类型 → **抛错而不是返回 null**。
+     *
+     * 【为什么改这个】原来静默返回 null，调用方写 `if (!node) throw`
+     * 才在运行时发现，而**写代码的时候毫无提示** —— Agent 面板图片/DXF 两条路径
+     * 就是因此各踩一次（「画布不支持图片节点/文件节点」）。
+     * 内置类型要用 createCardOfRegisteredType；用错就当场炸，不再留坑。
+     */
+    if (entry.owner.kind !== "plugin") {
+        throw new Error(
+            `[建卡] "${type}" 是内置节点，不能用 createCanvasNodeByType（它等价标的 Qg，只收 plugin 节点）。` +
+                `请改用 createCardOfRegisteredType(type, x, y, patch)。`,
+        );
+    }
     return cardFromDefinition(entry, worldX, worldY);
 }
 

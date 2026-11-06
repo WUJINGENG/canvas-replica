@@ -1,0 +1,102 @@
+/**
+ * 业务关系层 —— 「产品主图 ⇄ 模板图片 / DXF」自动连线的**唯一规则文件**。
+ *
+ * 【逐条抄自源项目】`lib/canvas/attachment-connections.ts`
+ *   用户口径（源项目注释原文）：
+ *     · 一个画布**只会有一张**产品主图
+ *     · 产品主图和模板图片 / DXF **一上传就自动连上线**，不分先后（谁后到就连谁）
+ *     · 方向恒为 **产品主图 → 模板图片 / DXF**
+ *
+ * 【为什么必须单独一个文件】
+ *   这条规则有多个触发点（上传模板图、上传 DXF、创建产品主图），
+ *   各写一遍必然有一处漏改。源项目也是为此单独建文件，照做。
+ *
+ * 【为什么不走端口拖拽校验】
+ *   源项目用 `connect_nodes` 这个**数据操作**直接建连，不经过拖拽的端口判定。
+ *   所以 DXF 的 `inputs: []` 不影响这条线（端口是给用户手动连的，自动连线是业务关系）。
+ */
+import type { NodeModel } from "../nodes/nodeModel";
+import type { ConnectionModel } from "../nodes/demoConnections";
+import { BUSINESS_NODE_TYPES } from "./plugin";
+import { businessOf } from "./types";
+
+/** 需要与产品主图发生自动连线的节点类型（源项目 LINKABLE_TYPES） */
+const LINKABLE_TYPES = new Set<string>([BUSINESS_NODE_TYPES.templateImage, BUSINESS_NODE_TYPES.dxf]);
+
+/** 画布上唯一的产品主图节点；没有则 null（不造、不猜） */
+export function findProductImageNode(nodes: NodeModel[]): NodeModel | null {
+    return (Array.isArray(nodes) ? nodes : []).find((n) => n.nodeType === BUSINESS_NODE_TYPES.productImage) || null;
+}
+
+/** 画布上所有产品主图（用来发现「违规的第二张」） */
+export function findAllProductImages(nodes: NodeModel[]): NodeModel[] {
+    return (Array.isArray(nodes) ? nodes : []).filter((n) => n.nodeType === BUSINESS_NODE_TYPES.productImage);
+}
+
+function connectionId(fromId: string, toId: string): string {
+    return `auto-link:${fromId}->${toId}`;
+}
+
+/**
+ * 算出还需要补的自动连线。
+ *
+ * @returns 有新增连线时返回**完整的 connections 数组**；无需改动返回 null
+ *          （返回 null 是让调用方能据此跳过 setState，避免自激）
+ */
+export function autoLinkConnections(nodes: NodeModel[], connections: ConnectionModel[]): ConnectionModel[] | null {
+    const productImage = findProductImageNode(nodes);
+    if (!productImage) return null;
+
+    const existing = new Set(connections.map((c) => `${c.from}->${c.to}`));
+    const added: ConnectionModel[] = [];
+
+    for (const node of nodes) {
+        if (node.id === productImage.id) continue;
+        if (!LINKABLE_TYPES.has(String(node.nodeType))) continue;
+        const key = `${productImage.id}->${node.id}`;
+        if (existing.has(key)) continue;
+        added.push({
+            id: connectionId(productImage.id, node.id),
+            from: productImage.id,
+            to: node.id,
+            kind: "ref",
+            // 端口 id 是必填字段：业务关系线用语义化占位（不是拖拽产生的真实端口）。
+            // 数据读取走 business()，不依赖这两个字段；它们只用于连线渲染与去重。
+            fromPort: "image",
+            toPort: "product",
+        });
+    }
+
+    if (!added.length) return null;
+    return [...connections, ...added];
+}
+
+/**
+ * 判断某张卡是否是「需要唯一性约束」的业务节点，以及它是否违规。
+ * 用于**创建时拦截**：画布上已有产品主图时，不允许再建第二张。
+ *
+ * @returns 违规原因文案；合法返回 null
+ */
+export function checkBusinessUniqueness(nodes: NodeModel[], newNodeType: string): string | null {
+    if (newNodeType !== BUSINESS_NODE_TYPES.productImage) return null;
+    const existing = findAllProductImages(nodes);
+    if (!existing.length) return null;
+    return `画布上已经有一张产品主图了（一个画布只允许一张，源项目口径）。请复用它，不要新建。`;
+}
+
+/** 给 UI 用：这张卡是不是业务节点（按 plugin 命名空间） */
+export function isBusinessCard(node: NodeModel): boolean {
+    return !!node.nodeType && String(node.nodeType).startsWith("infinite-canvas.");
+}
+
+/** 便利：某个节点是否已有来自产品主图的上游连线 */
+export function hasProductImageUpstream(nodes: NodeModel[], connections: ConnectionModel[], nodeId: string): boolean {
+    const pi = findProductImageNode(nodes);
+    if (!pi) return false;
+    return connections.some((c) => c.from === pi.id && c.to === nodeId);
+}
+
+/** 便利：某张业务卡的业务角色（没有附件/业务数据时也可能有 role） */
+export function businessRoleOf(node: NodeModel): string | null {
+    return businessOf(node)?.role ?? null;
+}

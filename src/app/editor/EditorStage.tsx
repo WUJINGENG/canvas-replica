@@ -42,6 +42,8 @@ import { BodyDocProvider } from "./nodes/BodyContext";
 import { TableFullscreenPanel } from "./view/TableFullscreenPanel";
 import { reparseDxfNode } from "./business/dxf/reparse";
 import { syncDxfRowsIntoReviews } from "./business/sync";
+import { migrateLegacyBusiness } from "./business/migrate";
+import { autoLinkConnections } from "./business/relations";
 import { MediaViewer, type ViewerItem } from "./view/MediaViewer";
 import { Connections } from "./nodes/Connections";
 import { DEMO_CONNECTIONS, type ConnectionModel } from "./nodes/demoConnections";
@@ -399,6 +401,23 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
         const next = syncDxfRowsIntoReviews(nodes, connections);
         if (next) setNodes(next);
     }, [nodes, connections, setNodes]);
+
+    /**
+     * 业务关系层 + 旧契约迁移（两个都是一次性收敛，不会自激）。
+     *
+     * ① migrateLegacyBusiness：把老画布里平铺在 params 上的业务字段
+     *    （businessRole/businessAttachment/businessDxf）搬进 params.business。
+     *    只改新代码不迁移 = 老数据永久读不到。
+     * ② autoLinkConnections：产品主图 → 模板图片/DXF 自动连线
+     *    （源项目 attachment-connections.ts 的唯一规则：谁后到连谁、方向恒为产品主图→输入节点）。
+     */
+    useEffect(() => {
+        const migrated = migrateLegacyBusiness(nodes);
+        const base = migrated ?? nodes;
+        const linked = autoLinkConnections(base, connections);
+        if (migrated) setNodes(base);
+        if (linked) setConnections(linked);
+    }, [nodes, connections, setNodes, setConnections]);
 
     const undo = () => {
         const hist = historyRef.current!;

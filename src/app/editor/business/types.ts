@@ -153,16 +153,39 @@ export function businessOf(node: NodeModel): BusinessData | null {
  */
 export function withBusiness(node: NodeModel, patch: Partial<BusinessData>): NodeModel {
     const params = (node.params ?? {}) as Record<string, unknown>;
+    assertNoLegacyBusinessKeys(params, "withBusiness");
     const prev = businessOf(node) ?? ({} as Partial<BusinessData>);
     const next: BusinessData = { ...(prev as BusinessData), ...patch } as BusinessData;
+    const cleanParams: Record<string, unknown> = { ...params, business: next };
+    for (const k of LEGACY_BUSINESS_KEYS) delete cleanParams[k];
     return {
         ...node,
-        params: {
-            ...params,
-            business: next,
-        },
+        params: cleanParams,
         updatedAt: Date.now(),
     };
+}
+
+/**
+ * 旧业务契约的字段名 —— 业务数据曾经**平铺在 params 上**，
+ * 后来统一收口到 `params.business`。这些 key 现在**禁止再写**：
+ * 写了没有任何读取方会读到（DXF/核对表/下游全读不到），表现为「数据静默不通」。
+ */
+export const LEGACY_BUSINESS_KEYS = ["businessRole", "businessAttachment", "businessDxf", "businessReviewRows"] as const;
+
+/**
+ * 写业务数据前的守卫：禁止再往 params 上平铺旧字段。
+ * 误用当场炸，而不是等用户发现数据不通。
+ */
+export function assertNoLegacyBusinessKeys(params: Record<string, unknown> | undefined, where: string): void {
+    if (!params) return;
+    for (const k of LEGACY_BUSINESS_KEYS) {
+        if (k in params) {
+            throw new Error(
+                `[业务契约] ${where} 往 params 上写了旧字段 "${k}"。` +
+                    `业务数据必须写在 params.business 里（用 withBusiness），旧字段不会被任何读取方读到。`,
+            );
+        }
+    }
 }
 
 /** 该节点是不是业务节点（有没有 business.role） */

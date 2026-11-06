@@ -32,7 +32,6 @@
 import { useEffect, useRef, useState } from "react";
 import { PromptRichEditor } from "./nodes/prompt/PromptRichEditor";
 import { AVATAR, CHEVRON, CLOSE, FILE, IMAGE, PLUS, SEND, WELCOME } from "./nodes/agentIcons";
-import { createCanvasNodeByType } from "./creation";
 import { extractModelNumber } from "./business/extractModelNumber";
 import { buildDxfBusiness } from "./business/dxf/dxf-business";
 import { withBusiness } from "./business/types";
@@ -175,8 +174,15 @@ export function AgentPanel({ open, onClose, doc }: { open: boolean; onClose: () 
     };
 
     /**
-     * 上传图片 → 建「模板图片」节点（照源项目 builtin-agent.ts）：
-     *   原图存后端附件仓库，节点只存 path；建完触发识别。
+     * 上传图片 → 建「模板图片」业务节点（照源项目 `builtin-agent.ts`）：
+     *   原图存后端附件仓库，节点只存 path；建完由关系层自动连到产品主图。
+     *
+     * 【为什么改】原来建 `builtin.image-asset` 走 `createCanvasNodeByType` ——
+     *   那个函数等价标的 Qg，**只收 plugin 节点**，对内置类型返回 null，
+     *   于是每次上传都报「画布不支持图片节点（注册表里找不到 builtin.image-asset）」。
+     *   同时它写的 `params.businessRole/businessAttachment` 是**旧契约**，
+     *   没有任何读取方会读到（DXF 卡/核对表/下游全读不到）。
+     *   现在与 DXF 上传走同一套：createCardOfRegisteredType + withBusiness。
      */
     const handleImages = async (list: Attach[]) => {
         const refs: { ref: string; kind: "path" }[] = [];
@@ -186,29 +192,27 @@ export function AgentPanel({ open, onClose, doc }: { open: boolean; onClose: () 
             const up = await getBackend().uploadAttachment(a.file);
             if (!up.path) throw new Error(`${a.file.name} 上传失败：后端没有返回附件路径`);
             refs.push({ ref: up.path, kind: "path" });
-            const node = createCanvasNodeByType("builtin.image-asset", 0, 0);
-            if (!node) throw new Error("画布不支持图片节点（注册表里找不到 builtin.image-asset）");
+
             const pos = nextPosition();
-            created.push({
-                ...node,
-                x: pos.x,
-                y: pos.y,
+            const base = createCardOfRegisteredType(BUSINESS_NODE_TYPES.templateImage, pos.x, pos.y, {
                 w: 340,
                 h: 240,
                 result: { kind: "image", url: a.url, w: meta.width, h: meta.height },
-                params: {
-                    ...(node.params ?? {}),
-                    // 业务角色：模板图片（阶段 4 的 businessRole 口径）
-                    businessRole: "template",
-                    businessAttachment: {
-                        path: up.path,
+            });
+            if (!base) throw new Error("画布不支持模板图片节点（注册表里找不到 infinite-canvas.template-image）");
+
+            created.push(
+                withBusiness(base, {
+                    role: "template",
+                    attachment: {
+                        path: String(up.path),
                         fileName: a.file.name,
                         mimeType: a.file.type || "image/png",
                         width: meta.width,
                         height: meta.height,
                     },
-                },
-            });
+                }),
+            );
         }
         if (created.length) doc.setNodes((prev) => [...prev, ...created]);
         return refs;
