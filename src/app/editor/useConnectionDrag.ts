@@ -73,8 +73,16 @@ export function useConnectionDrag(args: {
     onSelectCard?: (id: string) => void;
     /** 源码 cs(e.id)：按下端口先选中源卡 */
     onSelectCardAtStart?: (id: string) => void;
+    /**
+     * 源码 `k4`（L53134）：拉线松手在**空白处** —— 打开快速创建面板，并记住连线来源。
+     *
+     * 标的的 k4 做四件事：记方向 ks、记来源 Dc={cardId,portId}、定位=鼠标+8、`Qn=true` 开面板。
+     * 本参数只把「来源 + 松手坐标」报给上层（定位与开面板归视图层 EditorStage）。
+     * 两个调用点（L61462 / L61507）分别对应反向拉（输入口）与正向拉（输出口）。
+     */
+    onEmptyDrop?: (info: { dir: "input" | "output"; cardId: string; portId?: string; clientX: number; clientY: number }) => void;
 }) {
-    const { stageEl, viewport, cardById, geoCtx, canEdit, addConnection, onSelectCard, onSelectCardAtStart } = args;
+    const { stageEl, viewport, cardById, geoCtx, canEdit, addConnection, onSelectCard, onSelectCardAtStart, onEmptyDrop } = args;
 
     const [drag, setDrag] = useState<DragState>(null);
     const [reverse, setReverse] = useState<ReverseState>(null);
@@ -200,7 +208,9 @@ export function useConnectionDrag(args: {
         setDrag(null);
         setReverse(null);
         setLinkTarget({ cardId: null, portId: null });
-        if (!wasDrag) return;
+        // 反向拉线（从输入口往回拖）也要走到下面的「空白落点」分支（源码 k4 两个调用点），
+        // 所以这里放行；它命中目标时仍会在下面 return（不建线，与改动前一致）。
+        if (!wasDrag && !st.reverse) return;
 
         // 源码 vx 三分支
         if (!moved) {
@@ -209,9 +219,19 @@ export function useConnectionDrag(args: {
         }
         const toId = target.cardId;
         if (!toId) {
-            // 3) 空白落点 → k4（快速创建面板，属面板层，未实现）
+            // 3) 空白落点 → 源码 k4（L53134）：打开快速创建面板，并记住连线来源。
+            //    方向：正向拉线（拖出输出口）= "output"；反向拉线（从输入口往回拖）= "input"。
+            onEmptyDrop?.({
+                dir: wasDrag ? "output" : "input",
+                cardId: wasDrag?.fromId ?? st.reverse?.toId ?? "",
+                portId: wasDrag?.fromPort ?? st.reverse?.toPort,
+                clientX: e.clientX,
+                clientY: e.clientY,
+            });
             return;
         }
+        // 反向拉线（从输入口往回拖）不在这里建线 —— 与改动前一致，只在空白落点开面板
+        if (!wasDrag) return;
         // 2) 命中目标 → A7 → Xi
         const from = cardById(wasDrag.fromId);
         const to = cardById(toId);

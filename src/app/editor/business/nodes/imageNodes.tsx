@@ -1,0 +1,56 @@
+/**
+ * 图片类业务节点 —— 产品主图 / 模板图片。
+ *
+ * 【为什么两种】
+ *   源项目 `BUSINESS_FLOW`（business-nodes.tsx L55-76）把它们分开：
+ *     ProductImage → [TemplateImage, Dxf]    产品主图是流程源头
+ *     TemplateImage → [Review, Contour]      模板图往下接核对表/轮廓
+ *   两者**共用图片卡**（kind="image"），靠 `nodeType` 区分 —— 它们端口不同：
+ *     · 产品主图：无输入、有输出（源头）
+ *     · 模板图片：有输入（来自产品主图）、有输出（去核对表/轮廓）
+ *
+ * 【尺寸】**复用本项目图片卡尺寸 300×220**（creation.ts 的 CREATE_SPEC.image）。
+ *   不采用源项目的 340×240 —— 用户口径 2026-11-06：UI 以我们项目为主，尺寸复用本项目。
+ *
+ * 【正文】不单独写 —— 走 bodyRegistry 的 kind 回退（kind="image" → ImageNode），
+ *   与现有图片卡完全一致；等要显示附件/业务角标时再按 nodeType 覆盖。
+ *
+ * 【图标】复用本项目 quickMenuIcons 现成的（不新造图形）：
+ *   · 产品主图 → IMAGE_COMPARE（双框，表示"主图/参考图"）
+ *   · 模板图片 → UPLOAD（上传箭头，表示"用户上传的图纸"）
+ */
+import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
+import type { BusinessNodeSpec } from "../register";
+
+export const IMAGE_BUSINESS_NODES: BusinessNodeSpec[] = [
+    {
+        definition: {
+            type: "infinite-canvas.product-image",
+            kind: "image",
+            version: 1,
+            stateVersion: 1,
+            title: "产品主图",
+            category: "image",
+            defaultSize: { width: 300, height: 220 },
+            // 源头：没有输入
+            inputs: [],
+            outputs: [{ id: "image", title: "产品主图", type: "media.image[]" }],
+        },
+        menu: { label: "产品主图", icon: QUICK_MENU_ICONS.IMAGE_COMPARE },
+    },
+    {
+        definition: {
+            type: "infinite-canvas.template-image",
+            kind: "image",
+            version: 1,
+            stateVersion: 1,
+            title: "模板图片",
+            category: "image",
+            defaultSize: { width: 300, height: 220 },
+            // 接收产品主图的连接（BUSINESS_FLOW: ProductImage → TemplateImage）
+            inputs: [{ id: "product", title: "产品主图", type: "media.image[]" }],
+            outputs: [{ id: "image", title: "图纸", type: "media.image[]" }],
+        },
+        menu: { label: "模板图片", icon: QUICK_MENU_ICONS.UPLOAD },
+    },
+];

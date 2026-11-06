@@ -35,6 +35,18 @@ export type BusinessNodeSpec = {
      * 不填会在注册时报错，而不是让卡片悄悄退化成 kind-asset。
      */
     definition: CanvasNodeDefinition & { kind: NonNullable<CanvasNodeDefinition["kind"]> };
+    /**
+     * 创建菜单里的展示信息（**不填则不进菜单**）。
+     * 为什么放在声明里而不是写死在 QuickCreatePanel：
+     *   菜单是「业务节点清单」的一个视图，清单只有一份（本文件的 SPECS），
+     *   菜单不该再抄一遍 —— 否则加一个节点要改两处。
+     */
+    menu?: {
+        /** 菜单条目文案（如「核对表」） */
+        label: string;
+        /** 菜单图标（Phosphor 口径的 svg 字符串） */
+        icon: string;
+    };
     /** 是否允许缩放手柄（缺省 true，与 kindRegistry 的缺省一致） */
     resizeAllowed?: boolean;
     /** 正文是否自管端口（缺省 false） */

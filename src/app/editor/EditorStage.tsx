@@ -50,7 +50,8 @@ import type { MarqueeRect } from "./marquee";
 import { MENU_TOOL, QuickCreatePanel } from "./QuickCreatePanel";
 import { defaultSize, kindOfTool, previewClassName, previewLabel, previewRect } from "./placement";
 import { PREVIEW_ICONS } from "./previewIcons";
-import { createCardAt, createCardByMenu, isMenuAction } from "./creation";
+import { createCardAt, createCardByMenu, createCardOfRegisteredType, isMenuAction } from "./creation";
+import { canvasNodeRegistry } from "./canvasNodeRegistry";
 import { imageOutputs } from "./connectionGeometry";
 import { showsResizeHandles } from "./resize";
 import { visualHeightOf } from "./nodes/visualHeight";
@@ -93,6 +94,8 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
         setMenuPos,
         menuArrange,
         setMenuArrange,
+        pendingLink,
+        setPendingLink,
         settingsCardId,
         setSettingsCardId,
         tableFullscreenId,
@@ -299,6 +302,18 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
         },
         onSelectCard: (cid) => setSelection([cid]),
         onSelectCardAtStart: (cid) => { if (!selection.includes(cid)) setSelection([cid]); },
+        /**
+         * 源码 k4（L53134）：拉线松手在空白 → 打开快速创建面板，并记住连线来源。
+         * 位置口径同源码：鼠标相对舞台 +8；下一帧由 panelRef 夹进舞台（边距 10）。
+         */
+        onEmptyDrop: ({ dir, cardId, portId, clientX, clientY }) => {
+            const rect = stageRef.current?.getBoundingClientRect();
+            if (!rect) return;
+            setPendingLink({ dir, cardId, portId });
+            setMenuPos({ x: clientX - rect.left + 8, y: clientY - rect.top + 8 });
+            setMenuArrange(false);
+            setCreateOpen(true);
+        },
     });
 
     /** 选中卡的几何（含视觉高），用于多选包围盒 */
@@ -933,25 +948,70 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
                         const ny = Math.max(10, Math.min(menuPos.y, maxY));
                         if (nx !== menuPos.x || ny !== menuPos.y) setMenuPos({ x: nx, y: ny });
                     }}
-                    onPick={(label) => {
+                    onPick={(pick) => {
+                        // 面板落点 → 世界坐标（源码 o1()：有落点用落点，否则回落视口中心 Qo()）
+                        const menuWorld = menuPos
+                            ? {
+                                  x: (menuPos.x - viewport.x) / viewport.scale,
+                                  y: (menuPos.y - viewport.y) / viewport.scale,
+                              }
+                            : {
+                                  x: (size.w / 2 - viewport.x) / viewport.scale,
+                                  y: (size.h / 2 - viewport.y) / viewport.scale,
+                              };
+
+                        // ══════════ 业务节点（本项目新增）：按 nodeType 建卡 ══════════
+                        // 走统一建卡入口 createCardOfRegisteredType（内置/插件都收，内部仍是 tkCard 一个工厂）
+                        if (pick.kind === "type") {
+                            // closeMenu 会清 pendingLink，先抓住来源
+                            const link = pendingLink;
+                            closeMenu();
+                            const created = createCardOfRegisteredType(pick.type, menuWorld.x, menuWorld.y);
+                            if (!created) return;
+                            setNodes((prev) => (prev.some((n) => n.id === created.id) ? prev : [...prev, created]));
+                            // 拉线来源 → 自动连线（源码 k4 记住的 ks 方向 + Dc 来源，在此兑现）
+                            if (link?.cardId) {
+                                // 端口 id 取「定义里声明的端口」—— 那是端口的唯一真相
+                                // （真实文档里每条连线都有显式 fromPort/toPort，故不留空串兜底猜测）
+                                const def = canvasNodeRegistry.get(pick.type);
+                                const inPort = def?.inputs[0]?.id ?? "";
+                                const outPort = def?.outputs[0]?.id ?? "";
+                                const conn: ConnectionModel =
+                                    link.dir === "output"
+                                        ? {
+                                              id: crypto.randomUUID?.() || `conn_${Date.now()}`,
+                                              from: link.cardId,
+                                              fromPort: link.portId ?? "",
+                                              to: created.id,
+                                              toPort: inPort,
+                                              kind: "flow",
+                                          }
+                                        : {
+                                              id: crypto.randomUUID?.() || `conn_${Date.now()}`,
+                                              from: created.id,
+                                              fromPort: outPort,
+                                              to: link.cardId,
+                                              toPort: link.portId ?? "",
+                                              kind: "flow",
+                                          };
+                                setConnections((cur) =>
+                                    cur.some((c) => c.from === conn.from && c.to === conn.to) ? cur : [...cur, conn],
+                                );
+                            }
+                            setSelection([created.id]);
+                            return;
+                        }
+
+                        // ══════════ 标的原有条目：按菜单文字走 ══════════
+                        const label = pick.label;
                         // 源码面板按钮两类 onClick：
                         //   · (l)=>Ki(tool) → 切放置工具（MENU_TOOL）
                         //   · h4 / Jg() / y4() → **不切工具，直接在鼠标处建卡**（MENU_ACTION）
                         // 之前把动作型记成 tool-select 空操作，导致修复色调/MJ/导演台点不出来。
                         if (isMenuAction(label)) {
                             closeMenu();
-                            // 源码 o1()：有面板落点用落点，否则回落视口中心 Qo()
-                            const world = menuPos
-                                ? {
-                                      x: (menuPos.x - viewport.x) / viewport.scale,
-                                      y: (menuPos.y - viewport.y) / viewport.scale,
-                                  }
-                                : {
-                                      x: (size.w / 2 - viewport.x) / viewport.scale,
-                                      y: (size.h / 2 - viewport.y) / viewport.scale,
-                                  };
-                            const worldX = world.x;
-                            const worldY = world.y;
+                            const worldX = menuWorld.x;
+                            const worldY = menuWorld.y;
                             const created = createCardByMenu(label, worldX, worldY);
                             if (!created) return;
                             // 源码 h4：

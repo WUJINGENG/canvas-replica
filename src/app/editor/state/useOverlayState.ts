@@ -24,6 +24,14 @@ export function useOverlayState() {
     const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
     /** 右键模式（源码 ji） */
     const [menuArrange, setMenuArrange] = useState(false);
+    /**
+     * 拉线到空白时记住的**连线来源**（源码 k4 里的 `ks` 方向 + `Dc` = {cardId, portId}）。
+     * 用途：面板里选中节点建卡后，自动把新卡接到这个来源上。
+     * 方向含义：
+     *   · "output" = 从某卡的输出口拖出来 → 新卡接在该卡**之后**（from=源, to=新卡）
+     *   · "input"  = 从某卡的输入口往回拖 → 新卡接在该卡**之前**（from=新卡, to=源）
+     */
+    const [pendingLink, setPendingLink] = useState<{ dir: "input" | "output"; cardId: string; portId?: string } | null>(null);
     /** 图片设置面板展开的卡片 id（源码 Xc） */
     const [settingsCardId, setSettingsCardId] = useState<string | null>(null);
     /** 全屏表格 id（源码 fn.value）；null = 关闭 */
@@ -41,6 +49,8 @@ export function useOverlayState() {
         setCreateOpen(false);
         setMenuPos(null);
         setMenuArrange(false);
+        // 连线来源也要清 —— 否则下次从工具栏打开面板，点节点会莫名其妙连到上一次的卡上
+        setPendingLink(null);
     };
 
     return {
@@ -50,6 +60,8 @@ export function useOverlayState() {
         setMenuPos,
         menuArrange,
         setMenuArrange,
+        pendingLink,
+        setPendingLink,
         settingsCardId,
         setSettingsCardId,
         tableFullscreenId,

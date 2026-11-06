@@ -11,10 +11,16 @@
  *   创作工具：3D 导演台
  *   添加资源（resource-section）：从历史资产选择
  *
+ * 【本项目新增】第 5 个分区「业务流程」—— 条目**动态来自业务节点清单**
+ *   （business/nodes/index.tsx 的 BUSINESS_NODE_SPECS，只有填了 `menu` 的才进菜单）。
+ *   为什么不写死在这里：菜单只是「业务节点清单」的一个视图，清单只有一份；
+ *   若在菜单里再抄一遍，加一个业务节点就要改两处（第二真相）。
+ *
  * 触发器状态（实测）：打开时 `button.create-trigger on expanded`。
  */
 import { V } from "@/shared/scopes";
 import { QUICK_MENU_ICONS } from "./quickMenuIcons";
+import { BUSINESS_NODE_SPECS } from "./business/nodes";
 
 /** 条目 → 工具，13 条全部来自活体真实点击实测（36-创建菜单到工具映射.txt） */
 export const MENU_TOOL: Record<string, string> = {
@@ -33,42 +39,53 @@ export const MENU_TOOL: Record<string, string> = {
     从历史资产选择: "select",
 };
 
-type Item = { key: keyof typeof QUICK_MENU_ICONS; label: string };
+/**
+ * 菜单被点中后交给上层的东西。
+ * 分两类——
+ *   · label：标的原有条目，上层按 MENU_TOOL / MENU_ACTION 处理（现有行为不变）
+ *   · type ：业务节点（按 nodeType 建卡，走 createCardOfRegisteredType）
+ */
+export type QuickPick = { kind: "label"; label: string } | { kind: "type"; type: string };
+
+type Item = { label: string; icon: string };
 type Section = { title: string; resource?: boolean; items: Item[] };
 
-/** 分区与条目（顺序、文案均来自活体 DOM） */
+/** 分区与条目（顺序、文案均来自活体 DOM；图标取 QUICK_MENU_ICONS 原值） */
 export const QUICK_MENU_SECTIONS: Section[] = [
     {
         title: "添加卡片",
         items: [
-            { key: "TEXT", label: "文本节点" },
-            { key: "UPLOAD", label: "上传文件" },
-            { key: "IMAGE_COMPARE", label: "图像对比" },
-            { key: "TONE", label: "修复色调节点" },
-            { key: "GROUP", label: "分组" },
-            { key: "JUNCTION", label: "转接点" },
-            { key: "STICKY", label: "便签" },
+            { label: "文本节点", icon: QUICK_MENU_ICONS.TEXT },
+            { label: "上传文件", icon: QUICK_MENU_ICONS.UPLOAD },
+            { label: "图像对比", icon: QUICK_MENU_ICONS.IMAGE_COMPARE },
+            { label: "修复色调节点", icon: QUICK_MENU_ICONS.TONE },
+            { label: "分组", icon: QUICK_MENU_ICONS.GROUP },
+            { label: "转接点", icon: QUICK_MENU_ICONS.JUNCTION },
+            { label: "便签", icon: QUICK_MENU_ICONS.STICKY },
         ],
     },
     {
         title: "生成节点",
         items: [
-            { key: "GENERATOR", label: "生成卡片" },
-            { key: "MIDJOURNEY", label: "Midjourney" },
-            { key: "AGENT", label: "Agent 节点" },
-            { key: "TABLE", label: "多维表格节点" },
+            { label: "生成卡片", icon: QUICK_MENU_ICONS.GENERATOR },
+            { label: "Midjourney", icon: QUICK_MENU_ICONS.MIDJOURNEY },
+            { label: "Agent 节点", icon: QUICK_MENU_ICONS.AGENT },
+            { label: "多维表格节点", icon: QUICK_MENU_ICONS.TABLE },
         ],
     },
     {
         title: "创作工具",
-        items: [{ key: "DIRECTOR3D", label: "3D 导演台" }],
+        items: [{ label: "3D 导演台", icon: QUICK_MENU_ICONS.DIRECTOR3D }],
     },
     {
         title: "添加资源",
         resource: true,
-        items: [{ key: "HISTORY_ASSET", label: "从历史资产选择" }],
+        items: [{ label: "从历史资产选择", icon: QUICK_MENU_ICONS.HISTORY_ASSET }],
     },
 ];
+
+/** 业务流程分区（动态；没有声明 menu 的业务节点时不渲染这一区） */
+const BUSINESS_ITEMS = BUSINESS_NODE_SPECS.filter((spec) => spec.menu);
 
 /**
  * 面板定位 —— 源码 `xh`（L40428 之后的 computed）：
@@ -86,7 +103,7 @@ export function QuickCreatePanel({
     maxHeight,
     panelRef,
 }: {
-    onPick?: (label: string) => void;
+    onPick?: (pick: QuickPick) => void;
     contextual?: boolean;
     arrange?: boolean;
     /** 右键且有选中 → resource-context-menu（源码 ji && xe().length） */
@@ -113,6 +130,27 @@ export function QuickCreatePanel({
             }}
             {...V}
         >
+            {/* 业务流程：条目来自业务节点清单（只有声明了 menu 的才出现）。
+                **放在最前面** —— 理由：这是本项目的主线工作流（标的没有这一区，位置由我们定）。
+                放最后会被面板高度挤到滚动区之外，用户要先滚动才看得见。 */}
+            {BUSINESS_ITEMS.length ? (
+                <div className="quick-menu-section business-section" {...V}>
+                    <b {...V}>业务流程</b>
+                    {BUSINESS_ITEMS.map((spec) => (
+                        <button
+                            key={spec.definition.type}
+                            type="button"
+                            title={spec.definition.title}
+                            onClick={() => onPick?.({ kind: "type", type: spec.definition.type })}
+                            {...V}
+                        >
+                            <span dangerouslySetInnerHTML={{ __html: spec.menu!.icon }} {...V} />
+                            <em {...V}>{spec.menu!.label}</em>
+                        </button>
+                    ))}
+                </div>
+            ) : null}
+
             {QUICK_MENU_SECTIONS.map((sec) => (
                 <div
                     key={sec.title}
@@ -121,8 +159,8 @@ export function QuickCreatePanel({
                 >
                     <b {...V}>{sec.title}</b>
                     {sec.items.map((item) => (
-                        <button key={item.label} type="button" onClick={() => onPick?.(item.label)} {...V}>
-                            <span dangerouslySetInnerHTML={{ __html: QUICK_MENU_ICONS[item.key] }} {...V} />
+                        <button key={item.label} type="button" onClick={() => onPick?.({ kind: "label", label: item.label })} {...V}>
+                            <span dangerouslySetInnerHTML={{ __html: item.icon }} {...V} />
                             <em {...V}>{item.label}</em>
                         </button>
                     ))}

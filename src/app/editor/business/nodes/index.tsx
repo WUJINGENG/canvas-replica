@@ -23,5 +23,12 @@
  * 目前为空：产品图 / 模板图 / DXF 等按用户节奏逐个加。
  */
 import type { BusinessNodeSpec } from "../register";
+import { IMAGE_BUSINESS_NODES } from "./imageNodes";
 
-export const BUSINESS_NODE_SPECS: readonly BusinessNodeSpec[] = [];
+/**
+ * 业务节点声明表（**汇总处**）。
+ * 拆成多个文件按业务阶段分组：图片类 / 表格类 / 面板类…，这里拼成一张总表。
+ */
+export const BUSINESS_NODE_SPECS: readonly BusinessNodeSpec[] = [
+    ...IMAGE_BUSINESS_NODES,
+];
