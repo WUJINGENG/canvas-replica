@@ -69,8 +69,8 @@ export function CanvasAppRoot() {
                     title={title}
                     agentOpen={agentOpen}
                     onAgentToggle={() => setAgentOpen((v) => !v)}
-                    appearanceMode={mode}
-                    onAppearanceCycle={() => setMode(mode === "system" ? "light" : mode === "light" ? "dark" : "system")}
+                    appearanceMode={appearance}
+                    onAppearanceToggle={() => setMode(appearance === "dark" ? "light" : "dark")}
                     /**
                      * 源码 `Ny()` L48560–L48590：关 Agent（Yo=false）、清选中与临时态、`Z.value = "gallery"`，
                      * 之后再拉一次项目列表。复刻版没有列表接口，所以只做「关面板 + 回首页」两步。

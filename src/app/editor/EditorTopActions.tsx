@@ -9,10 +9,11 @@
  *   button.agent-action[.on]      title="打开/收起 Agent"    span[q($v)] + b "Agent"
  *
  * 【本版改动（用户要求）】
- *   1. 删除「云同步」按钮及其逻辑（以后不需要）；APP_ICONS.CLOUD_SYNC 保留在图标表里不再引用。
+ *   1. 删除「云同步」按钮及其逻辑（以后不需要）。
  *   2. 原左下角浮动的「外观」调试按钮移到这里，占据原本云同步的位置（第一位）。
  *      样式直接复用 `.top-actions button`（68×34 / radius 10 / --canvas-composer-surface），
- *      不再用任何内联硬编码样式。
+ *      不使用任何内联硬编码样式。
+ *   3. 外观只有**两个状态**：浅色 / 深色（用户明确不要「跟随系统」）。
  *
  * 【实测数值】快照：.top-actions 376×34 @1301.5,12；按钮内 span 17×17；b 文字高 15
  */
@@ -22,31 +23,29 @@ import { V } from "@/shared/scopes";
 
 const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 
-/** 外观三态（与 CanvasAppRoot 的 mode 一致） */
-export type AppearanceMode = "system" | "light" | "dark";
+/** 外观两态（用户要求：不做「跟随系统」） */
+export type AppearanceMode = "light" | "dark";
 
 type Props = {
     agentOpen: boolean;
     onAgentToggle: () => void;
-    /** 外观当前态（状态唯一来源仍是 CanvasAppRoot，这里只读+回调） */
+    /** 当前外观（状态唯一来源仍是 CanvasAppRoot，这里只读 + 回调） */
     appearanceMode: AppearanceMode;
-    /** 点击循环：系统 → 浅色 → 深色 → 系统 */
-    onAppearanceCycle: () => void;
+    /** 点击在 浅色 ↔ 深色 之间切换 */
+    onAppearanceToggle: () => void;
 };
 
 const APPEARANCE_LABEL: Record<AppearanceMode, string> = {
-    system: "跟随系统",
     light: "浅色",
     dark: "深色",
 };
 
 const APPEARANCE_ICON: Record<AppearanceMode, string> = {
-    system: APPEARANCE_ICONS.SYSTEM,
     light: APPEARANCE_ICONS.LIGHT,
     dark: APPEARANCE_ICONS.DARK,
 };
 
-export function EditorTopActions({ agentOpen, onAgentToggle, appearanceMode, onAppearanceCycle }: Props) {
+export function EditorTopActions({ agentOpen, onAgentToggle, appearanceMode, onAppearanceToggle }: Props) {
     return (
         <div
             // 源码 L67530–L67535：容器类 = ["top-actions", { "agent-shifted": Yo.value && !!C.value }]
@@ -60,8 +59,8 @@ export function EditorTopActions({ agentOpen, onAgentToggle, appearanceMode, onA
             {/* 外观切换：占据原「云同步」的位置，样式走 .top-actions button */}
             <button
                 type="button"
-                title={`外观：${APPEARANCE_LABEL[appearanceMode]}（点击切换）`}
-                onClick={onAppearanceCycle}
+                title={`切换到${APPEARANCE_LABEL[appearanceMode === "light" ? "dark" : "light"]}`}
+                onClick={onAppearanceToggle}
                 {...V}
             >
                 <span dangerouslySetInnerHTML={{ __html: APPEARANCE_ICON[appearanceMode] }} {...V} />

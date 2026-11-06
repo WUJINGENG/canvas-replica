@@ -28,9 +28,9 @@ export type EditorShellProps = {
     readOnly?: boolean;
     agentOpen: boolean;
     /** 外观当前态（唯一来源仍是 CanvasAppRoot，这里只透传） */
-    appearanceMode: "system" | "light" | "dark";
-    /** 外观循环切换 */
-    onAppearanceCycle: () => void;
+    appearanceMode: "light" | "dark";
+    /** 外观两态切换（浅色 ↔ 深色） */
+    onAppearanceToggle: () => void;
     onAgentToggle: () => void;
     /** 返回首页（标的 `Ny` L48560–L48590：关 Agent、清临时态、`Z.value = "gallery"`） */
     onBack: () => void;
@@ -43,7 +43,7 @@ export function EditorShell({
     onAgentToggle,
     onBack,
     appearanceMode,
-    onAppearanceCycle,
+    onAppearanceToggle,
 }: EditorShellProps) {
     return (
         <div className="editor" {...V}>
@@ -52,7 +52,7 @@ export function EditorShell({
                 agentOpen={agentOpen}
                 onAgentToggle={onAgentToggle}
                 appearanceMode={appearanceMode}
-                onAppearanceCycle={onAppearanceCycle}
+                onAppearanceToggle={onAppearanceToggle}
             />
             <EditorStage />
             {/*
