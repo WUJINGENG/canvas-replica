@@ -71,13 +71,3 @@ export function ReviewNode({ node }: NodeBodyProps) {
     );
 }
 
-/**
- * 构造「外形空内孔」尺寸串（cm，与源项目 units.js 的 formatSizeCm 同口径）。
- * 供 DXF 算空余写回核对表尺寸列时调用 —— 串形如 `41*46.5空25*24`。
- */
-export function sizeWithWaste(mainSize: string, wasteWMm: number, wasteHMm: number): string {
-    const cm = (mm: number) => String(Math.round((mm / 10) * 10) / 10);
-    const base = String(mainSize || "").split("空")[0];
-    if (!wasteWMm || !wasteHMm) return base;
-    return `${base}空${cm(wasteWMm)}*${cm(wasteHMm)}`;
-}

@@ -42,7 +42,7 @@ import { NodeCard } from "./nodes/NodeCard";
 import { BodyDocProvider } from "./nodes/BodyContext";
 import { TableFullscreenPanel } from "./view/TableFullscreenPanel";
 import { reparseDxfNode } from "./business/dxf/reparse";
-import { syncDxfRowsIntoReviews } from "./business/sync";
+import { syncBusinessData } from "./business/sync";
 import { migrateLegacyBusiness } from "./business/migrate";
 import { MediaViewer, type ViewerItem } from "./view/MediaViewer";
 import { Connections } from "./nodes/Connections";
@@ -383,15 +383,17 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
     }, [nodes, connections]);
 
     /**
-     * 「DXF → 核对表」数据同步（源项目 BUSINESS_FLOW：`Dxf → [Review, Contour]`）。
+     * 「DXF → 核对表」业务数据同步（源项目 BUSINESS_FLOW：`Dxf → [Review, Contour]`）。
      *
+     * 走**单一入口** syncBusinessData：内部串行跑「行同步 + 空余同步」两步，
+     * 第二步一定基于第一步的结果 —— 避免两个 effect 各拿旧快照互相覆盖。
      * 触发时机：节点/连线变化后跑一次。
-     * 只写一次：核对表上记 `business.sync.fromSha`，同一份图纸不重复写 ——
+     * 只写一次：核对表上记 `business.sync.fromSha`，同一份图纸不重复写行 ——
      *   否则每次重渲染都会把用户手改的格子冲掉（这是最关键的一条）。
-     * 不会自激：`syncDxfRowsIntoReviews` 无改动时返回 null，此时不调用 setNodes。
+     * 不会自激：无改动返回 null，此时不调用 setNodes。
      */
     useEffect(() => {
-        const next = syncDxfRowsIntoReviews(nodes, connections);
+        const next = syncBusinessData(nodes, connections);
         if (next) setNodes(next);
     }, [nodes, connections, setNodes]);
 

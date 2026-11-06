@@ -18,7 +18,8 @@
  */
 import type { NodeModel } from "../nodes/nodeModel";
 import type { ConnectionModel } from "../nodes/demoConnections";
-import { REVIEW_HEADERS } from "./reviewRows";
+import { REVIEW_HEADERS, COL, sizeWithWaste } from "./reviewRows";
+import { tableConfigOf } from "../nodes/table/tableModel";
 import { REVIEW_COLUMN_WIDTHS, isReviewTable } from "./reviewTable";
 import { BUSINESS_NODE_TYPES } from "./plugin";
 import { businessOf, withBusiness } from "./types";
@@ -125,4 +126,101 @@ export function syncDxfRowsIntoReviews(nodes: NodeModel[], connections: Connecti
 
     if (!patches.size) return null;
     return nodes.map((n) => patches.get(n.id) ?? n);
+}
+
+/**
+ * 「算空余」结果 → 下游核对表对应行的「尺寸」列。
+ *
+ * 【源项目口径（parse-dxf.ts L63-65 原文）】
+ *   尺寸列 = 外形；「空」段（挖空/空余）由「算空余」按钮**针对那一行自己算**后补上，
+ *   最终形如 `41*46.5空25*24`（外形 + 空 + 空余宽高 cm）。
+ *
+ * 【我们的存储分工】
+ *   · 空余算出来按裁片几何身份存在 DXF 卡：`params.business.dxf.waste[pieceKey]`
+ *     （按 pieceKey 不按序号：解析器升级/重导出后序号会变，几何身份不变）
+ *   · `dxf.pieceKeys[i]` 与核对表第 i 行一一对齐（同源同序）
+ *
+ * 【本函数只做一件事，且刻意保守】
+ *   对每张「连着 DXF」的核对表，逐行按 pieceKey 取空余，
+ *   用 sizeWithWaste(现尺寸, w, h) 重算**尺寸列**那一个格子：
+ *     · 只改尺寸列，其它列（用户手改的名称/数量/工艺…）一律不碰
+ *     · 该裁片没算过空余 → 不动这一行
+ *     · 结果没变化 → 不写（幂等，避免每帧 setState 自激）
+ *   因为 sizeWithWaste 内部先 split("空")[0] 取外形再拼，重复跑不会产生
+ *   `…空…空…` 叠加，所以每次连线/空余变化都全量重算是安全的。
+ *
+ * @returns 有改动时返回新的 nodes；无改动返回 null
+ */
+export function syncWasteIntoReviews(
+    nodes: NodeModel[],
+    connections: ConnectionModel[],
+): NodeModel[] | null {
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const patches = new Map<string, NodeModel>();
+
+    for (const node of nodes) {
+        if (!isReviewTable(node)) continue;
+
+        // 上游：连到这张核对表、且算过空余的 DXF 卡（空余与 pieceKeys 都存在它身上）
+        const upstream = connections
+            .filter((c) => c.to === node.id)
+            .map((c) => byId.get(c.from))
+            .find((n): n is NodeModel => {
+                if (!n || n.nodeType !== BUSINESS_NODE_TYPES.dxf) return false;
+                const dxf = businessOf(n)?.dxf;
+                return !!dxf?.waste && !!dxf?.pieceKeys?.length;
+            });
+        if (!upstream) continue;
+
+        const dxf = businessOf(upstream)!.dxf!;
+        const wasteMap = dxf.waste!;
+        const pieceKeys = dxf.pieceKeys!;
+
+        const cfg = tableConfigOf(node);
+        const columns = cfg.columns;
+        const sizeIdx = COL.size;
+        if (sizeIdx == null) continue;
+
+        let changed = false;
+        const rows = cfg.rows.map((row, i) => {
+            const pieceKey = pieceKeys[i];
+            const waste = pieceKey ? wasteMap[pieceKey] : undefined;
+            if (!waste) return row;
+            const next = sizeWithWaste(row[sizeIdx] ?? "", waste.wMm, waste.hMm);
+            if (next === row[sizeIdx]) return row;
+            changed = true;
+            const copy = row.slice();
+            copy[sizeIdx] = next;
+            return copy;
+        });
+        if (!changed) continue;
+        patches.set(node.id, writeTable(node, columns, rows));
+    }
+
+    if (!patches.size) return null;
+    return nodes.map((n) => patches.get(n.id) ?? n);
+}
+
+/**
+ * 业务同步**唯一入口** —— 在同一个快照上串行跑两步：
+ *   ① syncDxfRowsIntoReviews：连线在 → 把上游 DXF 的行写进核对表（连线=解析开关）
+ *   ② syncWasteIntoReviews：基于 ① 之后的新快照，把空余补进尺寸列
+ *
+ * 【为什么要合并成一个入口，而不是两个 effect】
+ *   两个 effect 各自基于**当时的 nodes** 计算，A 写回后触发重渲染，
+ *   B 可能拿到旧快照算、把 A 的结果覆盖 —— 数据层互相打架。
+ *   合成一处串行跑，B 一定基于 A 的结果，天然不打架；调用方也只有一处。
+ *   （同一条规矩：一件事只允许一个 owner。）
+ *
+ * @returns 有改动返回新 nodes；无改动返回 null（调用方据此跳过 setNodes，避免自激）
+ */
+export function syncBusinessData(
+    nodes: NodeModel[],
+    connections: ConnectionModel[],
+): NodeModel[] | null {
+    const withRows = syncDxfRowsIntoReviews(nodes, connections);
+    const base = withRows ?? nodes;
+    const withWaste = syncWasteIntoReviews(base, connections);
+    if (withWaste) return withWaste;
+    return withRows;
 }

@@ -196,3 +196,18 @@ export function normalizeReviewRows(raw: unknown, fallbackKey: string): ReviewRo
         return { rid: `r${index}-p${seed}x${index}`, c };
     });
 }
+
+/**
+ * 构造「外形空内孔」尺寸串（cm，与源项目 units.js 的 formatSizeCm 同口径）。
+ * DXF「算空余」写回核对表尺寸列时调用 —— 串形如 `41*46.5空25*24`。
+ *
+ * 放这里（纯模块）而不是组件文件里：数据同步层 sync.ts 要用它，
+ * 数据层不该反向依赖组件（reviewNode.tsx）。
+ * 内部先 split("空")[0] 取外形再拼，重复调用不会产生「…空…空…」叠加 → 幂等。
+ */
+export function sizeWithWaste(mainSize: string, wasteWMm: number, wasteHMm: number): string {
+    const cm = (mm: number) => String(Math.round((mm / 10) * 10) / 10);
+    const base = String(mainSize || "").split("空")[0];
+    if (!wasteWMm || !wasteHMm) return base;
+    return `${base}空${cm(wasteWMm)}*${cm(wasteHMm)}`;
+}
