@@ -1,0 +1,145 @@
+/**
+ * 撤销 / 重做 —— 源码 `LA` / `EA` + 快照栈 `Fy`/`TA`/`cf`/`Uy`（L50238–L50358）。
+ *
+ * 【源码语义（逐条照抄，可核对 L50238–L50358）】
+ *   cf()  L50238  快照 = 深拷贝 { cards, connections, assetLibrarySources }（Vn = 深拷贝）
+ *   Fy()  L50263  立即落一张快照：与上一次 Td 做 JSON 比较，不同才 push 到「撤销栈 pu」，
+ *                 同时清空「重做栈 np」，再把 Td 更新为当前
+ *   TA()  L50287  拖尾调度：280ms 内的连续改动静默（合并成一次）
+ *   LA()  L50329  撤销：Fy() → 弹 pu 顶 → 当前快照压入 np（上限 10）→ Y6(目标快照)
+ *   EA()  L50344  重做：Fy() → 弹 np 顶 → 当前快照压入 pu（上限 10）→ Y6(目标快照)
+ *   Y6()  L50304  应用快照：cards/connections/assetLibrarySources 覆盖 + 选中集过滤 + 重渲染
+ *                 （还会把"快照里有、当前没有"的媒体从回收站恢复 —— 需要后端，本版跳过）
+ *   Uy()  L50254  清空两个栈（切画布/关画布时）
+ *   栈上限：**10 条**（`if (pu.length > 10) pu.shift()`）
+ *
+ * 【触发】CC L65626：`(meta||ctrl) && key==="z"` → shift ? EA() : LA()；先 preventDefault
+ *   前置：`Z.value === "editor"`（在编辑器）、`je.value`（可编辑）、输入框内不触发（L65612）
+ *
+ * 【本版边界】
+ *   · 只快照 cards（复刻版有 cards 与 connections 两份状态；connections 也一起存）
+ *   · 不恢复回收站里的媒体（Y6 前半段），因为没有后端
+ */
+
+export type HistorySnapshot = {
+    cards: unknown[];
+    connections: unknown[];
+};
+
+/** 源码 `Vn` = 深拷贝（structuredClone 等价；这里用它 + JSON 兜底） */
+function deepClone<T>(value: T): T {
+    try {
+        return structuredClone(value);
+    } catch {
+        return JSON.parse(JSON.stringify(value)) as T;
+    }
+}
+
+/** 源码 `K6(t)`：快照比较用的字符串 */
+function signature(snapshot: HistorySnapshot | null): string {
+    return snapshot ? JSON.stringify(snapshot) : "";
+}
+
+/** 源码栈上限（L50279 / L50338 / L50353 三处都是 10） */
+const LIMIT = 10;
+
+export class CanvasHistory {
+    /** 源码 `pu` L41105：撤销栈 */
+    private undoStack: HistorySnapshot[] = [];
+    /** 源码 `np` L41106：重做栈 */
+    private redoStack: HistorySnapshot[] = [];
+    /** 源码 `Td`：上一次快照 */
+    private last: HistorySnapshot | null = null;
+    /** 源码 `Js`：280ms 拖尾定时器 */
+    private timer: number | 0 = 0;
+    /** 源码 `sg`：应用快照期间禁止再记录 */
+    private applying = false;
+
+    /** 源码 cf() L50238 */
+    snapshot(state: HistorySnapshot): HistorySnapshot {
+        return deepClone({ cards: state.cards, connections: state.connections });
+    }
+
+    /** 源码 Fy() L50263：立即落快照 */
+    commit(state: HistorySnapshot): void {
+        if (this.timer) {
+            window.clearTimeout(this.timer);
+            this.timer = 0;
+        }
+        if (this.applying) return;
+        const next = this.snapshot(state);
+        if (!this.last) {
+            this.last = next;
+            return;
+        }
+        if (signature(next) !== signature(this.last)) {
+            this.undoStack.push(this.last);
+            if (this.undoStack.length > LIMIT) this.undoStack.shift();
+            this.redoStack.splice(0);
+            this.last = next;
+        }
+    }
+
+    /** 源码 TA() L50287：280ms 内连续改动静默 */
+    schedule(state: HistorySnapshot): void {
+        if (this.applying) return;
+        if (this.timer) window.clearTimeout(this.timer);
+        this.timer = window.setTimeout(() => this.commit(state), 280);
+    }
+
+    /** 源码 Uy() L50254：清空（切画布时调） */
+    reset(state: HistorySnapshot | null): void {
+        if (this.timer) {
+            window.clearTimeout(this.timer);
+            this.timer = 0;
+        }
+        this.undoStack.splice(0);
+        this.redoStack.splice(0);
+        this.last = state ? this.snapshot(state) : null;
+    }
+
+    /** 源码 LA() L50329：撤销。返回应用哪份快照；没有可撤销的返回 null */
+    undo(state: HistorySnapshot): HistorySnapshot | null {
+        if (this.timer) {
+            window.clearTimeout(this.timer);
+            this.timer = 0;
+        }
+        this.commit(state); // 源码 LA 第一句就是 Fy()
+        const target = this.undoStack.pop();
+        const current = this.snapshot(state);
+        if (!target) return null;
+        this.redoStack.push(current);
+        if (this.redoStack.length > LIMIT) this.redoStack.shift();
+        this.last = target;
+        return target;
+    }
+
+    /** 源码 EA() L50344：重做 */
+    redo(state: HistorySnapshot): HistorySnapshot | null {
+        if (this.timer) {
+            window.clearTimeout(this.timer);
+            this.timer = 0;
+        }
+        this.commit(state);
+        const target = this.redoStack.pop();
+        const current = this.snapshot(state);
+        if (!target) return null;
+        this.undoStack.push(current);
+        if (this.undoStack.length > LIMIT) this.undoStack.shift();
+        this.last = target;
+        return target;
+    }
+
+    /** 供 UI 判断可用性（源码模板里用 pu.length / np.length 禁用按钮） */
+    get sizes(): { undo: number; redo: number } {
+        return { undo: this.undoStack.length, redo: this.redoStack.length };
+    }
+
+    /** 应用快照期间用，避免自己触发自己（源码 sg 的作用） */
+    beginApply(): void {
+        this.applying = true;
+    }
+    endApply(): void {
+        this.applying = false;
+    }
+}

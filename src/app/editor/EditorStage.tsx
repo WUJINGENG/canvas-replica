@@ -24,6 +24,7 @@ import { CanvasTools } from "./CanvasTools";
 import { useOverlayState } from "./state/useOverlayState";
 import { useCanvasToolState } from "./state/useCanvasToolState";
 import { useCanvasDoc } from "./state/useCanvasDoc";
+import { CanvasHistory } from "./state/canvasHistory";
 import { useStageEnvironment } from "./state/useStageEnvironment";
 import { isEditable } from "./state/editability";
 import { deriveMultiBounds, derivePositions, deriveSelectedItems } from "./state/derive";
@@ -110,6 +111,13 @@ export function EditorStage() {
     const [guide, setGuide] = useState<{ x: number | null; y: number | null } | null>(null);
     /** 连线集合（源码 C.value.connections）：文档级数据，唯一写入走 dispatchIntent */
     const [connections, setConnections] = useState<ConnectionModel[]>(DEMO_CONNECTIONS);
+
+    /**
+     * 撤销 / 重做栈 —— 源码 LA L50329 / EA L50344 / Fy L50263 / TA L50287（上限 10，拖尾 280ms）。
+     * 每次 nodes / connections 变化后自动落一张快照（等价 ke() 里调 TA()）。
+     */
+    const historyRef = useRef<CanvasHistory | null>(null);
+    if (!historyRef.current) historyRef.current = new CanvasHistory();
     /** 选中的连线（源码 na.value） */
     const [selectedConnection, setSelectedConnection] = useState<string | null>(null);
     /**
@@ -333,6 +341,116 @@ export function EditorStage() {
     const positionedNodes = nodes;
 
     /* 滚轮缩放 / 中键或手型工具平移：**唯一入口**，组件内不再有第二处处理视口 */
+
+    /* ── 撤销 / 重做 / 复制粘贴 / 分组（源码 CC L65568 的键盘分支）──────────────── */
+    /** 当前快照（源码 cf L50238） */
+    const takeSnapshot = () => ({ cards: nodes, connections });
+    /** 应用快照（源码 Y6 L50304 的可前端部分：cards + connections + 选中集过滤） */
+    const applySnapshot = (snap: { cards: unknown[]; connections: unknown[] }) => {
+        const hist = historyRef.current!;
+        hist.beginApply();
+        setNodes(snap.cards as NodeModel[]);
+        setConnections(snap.connections as ConnectionModel[]);
+        setSelection((prev) => prev.filter((id) => (snap.cards as NodeModel[]).some((c) => c.id === id)));
+        // 下一帧解除，避免这次写入又被记进历史
+        window.setTimeout(() => hist.endApply(), 0);
+    };
+    /** 源码 ke() 里的 TA()：内容变了就 280ms 后落快照 */
+    useEffect(() => {
+        const hist = historyRef.current!;
+        hist.schedule({ cards: nodes, connections });
+    }, [nodes, connections]);
+
+    const undo = () => {
+        const hist = historyRef.current!;
+        const target = hist.undo(takeSnapshot());
+        if (target) applySnapshot(target);
+    };
+    const redo = () => {
+        const hist = historyRef.current!;
+        const target = hist.redo(takeSnapshot());
+        if (target) applySnapshot(target);
+    };
+
+    /**
+     * 复制选中卡（源码 G9 L56278 + sI L56285）：
+     * 把选中卡 + 其间的连线存到内存剪贴板，同时按源码把文本写进 clipboardData 的 text/plain。
+     */
+    const clipboardRef = useRef<{ cards: NodeModel[]; connections: ConnectionModel[]; text: string } | null>(null);
+    const copySelection = () => {
+        if (!selection.length) return;
+        const picked = nodes.filter((n) => selection.includes(n.id));
+        const inner = connections.filter((c) => selection.includes(c.from) && selection.includes(c.to));
+        const text = JSON.stringify({ kind: "canvas-cards", cards: picked, connections: inner });
+        clipboardRef.current = { cards: picked, connections: inner, text };
+        void navigator.clipboard?.writeText(text).catch(() => {});
+    };
+    /**
+     * 粘贴（源码 j3/IC/mb L56032 + xC L65535）：
+     * 以视口中心为基准偏移 24px 复制一份；id 与内部连线端点全部换成新 id。
+     */
+    const pasteClipboard = () => {
+        const clip = clipboardRef.current;
+        if (!clip || !clip.cards.length) return;
+        const offset = 24;
+        const idMap = new Map(clip.cards.map((c) => [c.id, crypto.randomUUID?.() || `c_${Date.now()}_${Math.random().toString(36).slice(2)}`]));
+        const now = Date.now();
+        const clones = clip.cards.map((c, i) => ({
+            ...c,
+            id: idMap.get(c.id)!,
+            x: c.x + offset,
+            y: c.y + offset,
+            createdAt: now + i,
+            updatedAt: now + i,
+        }));
+        const cloneConns = clip.connections
+            .filter((cn) => idMap.has(cn.from) && idMap.has(cn.to))
+            .map((cn) => ({
+                ...cn,
+                id: crypto.randomUUID?.() || `conn_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+                from: idMap.get(cn.from)!,
+                to: idMap.get(cn.to)!,
+            }));
+        setNodes((prev) => [...prev, ...clones]);
+        if (cloneConns.length) setConnections((prev) => [...prev, ...cloneConns]);
+        setSelection(clones.map((c) => c.id));
+    };
+
+    /**
+     * 源码 o4 L51375：Cmd/Ctrl+G 把选中卡包进一个新分组。
+     *   建卡走 Bn 工厂（= 本文件 createCardAt），再按 `zy` L50980 的边距规则定尺寸：
+     *     x = 子卡 min(x) - 18；y = 子卡 min(y) - 52 - 18；
+     *     w = max(280, 跨度 + 18*2)；h = max(180, 跨度 + 52 + 18*2)
+     *   ⚠ 不能手搓 group 卡：NodeCard 需要 classes/ports，手搓会崩（已实测过一次）。
+     */
+    const groupSelection = () => {
+        const picked = nodes.filter((n) => selection.includes(n.id) && n.kind !== "group");
+        if (!picked.length) return;
+        const left = Math.min(...picked.map((n) => n.x));
+        const top = Math.min(...picked.map((n) => n.y));
+        const right = Math.max(...picked.map((n) => n.x + n.w));
+        const bottom = Math.max(...picked.map((n) => n.y + n.h));
+        const w = Math.max(280, right - left + 18 * 2);
+        const h = Math.max(180, bottom - top + 52 + 18 * 2);
+        // createCardAt 会把卡居中到落点 → 反推落点让左上角落在 (left-18, top-70)
+        const created = createCardAt("group", left - 18 + w / 2, top - 70 + h / 2);
+        if (!created) return;
+        const group: NodeModel = { ...created, title: "新建分组", w, h, x: left - 18, y: top - 70 };
+        const childIds = new Set(picked.map((n) => n.id));
+        setNodes((prev) => [...prev.map((n) => (childIds.has(n.id) ? { ...n, groupId: group.id, updatedAt: Date.now() } : n)), group]);
+        setSelection([group.id]);
+    };
+    /** 源码 KA L51420：Cmd/Ctrl+Shift+G 解散选中分组（把子卡切出来，去掉与组相关的连线） */
+    const ungroupSelection = () => {
+        const groups = nodes.filter((n) => selection.includes(n.id) && n.kind === "group");
+        if (!groups.length) return;
+        const ids = new Set(groups.map((g) => g.id));
+        const freed = nodes.filter((n) => n.groupId && ids.has(n.groupId)).map((n) => n.id);
+        setNodes((prev) => prev.filter((n) => !ids.has(n.id)).map((n) => (ids.has(n.groupId ?? "") ? { ...n, groupId: undefined, updatedAt: Date.now() } : n)));
+        setConnections((prev) => prev.filter((c) => !ids.has(c.from) && !ids.has(c.to)));
+        setSelection(freed);
+    };
+
     useViewportInteraction(stageRef, viewport, setViewport, tool, {
         // 吸附必须用**实时**节点坐标（原来用静态 DEMO_NODES，拖过之后吸附基准就错了）
         cards: () => nodes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h })),
@@ -370,6 +488,12 @@ export function EditorStage() {
             setPlacementPoint(null);
             closeMenu();
         },
+        onUndo: undo,
+        onRedo: redo,
+        onCopy: copySelection,
+        onPaste: pasteClipboard,
+        onGroup: groupSelection,
+        onUngroup: ungroupSelection,
         onDeleteSelection: () => {
             // 源码 L65635：Delete/Backspace 且有选中 → onDelete（走同一个 deleteCards）
             deleteCards(selection);

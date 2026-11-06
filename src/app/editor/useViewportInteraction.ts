@@ -61,6 +61,15 @@ export type ViewportInteractionOptions = {
     /** Esc（源码：有放置态 → 清 Ui/aa；有面板 → 关面板） */
     onEscape: () => void;
     /** Delete/Backspace（源码：选中非空时 onDelete） */
+    /** 源码 CC L65626：Ctrl/Cmd+Z 撤销；Shift 变体为重做（LA / EA L50329/L50344） */
+    onUndo: () => void;
+    onRedo: () => void;
+    /** 源码 sI L56285 / xC L65535：复制 / 粘贴选中卡 */
+    onCopy: () => void;
+    onPaste: () => void;
+    /** 源码 o4 L51375 / KA L51420：Ctrl/Cmd+G 分组；+Shift 解散分组 */
+    onGroup: () => void;
+    onUngroup: () => void;
     onDeleteSelection: () => void;
     /** 放置模式：指针离开画布（清预览，源码 OE） */
     onPlacementLeave: () => void;
@@ -377,6 +386,33 @@ export function useViewportInteraction(
             }
             if (e.key === "Escape") {
                 optRef.current.onEscape();
+                return;
+            }
+            const mod = e.metaKey || e.ctrlKey;
+            const key = e.key.toLowerCase();
+            // 源码 CC L65616：Ctrl/Cmd+G 分组；Shift 变体解散分组
+            if (mod && key === "g") {
+                e.preventDefault();
+                if (e.shiftKey) optRef.current.onUngroup();
+                else optRef.current.onGroup();
+                return;
+            }
+            // 源码 CC L65626：Ctrl/Cmd+Z 撤销；Shift 变体重做
+            if (mod && key === "z") {
+                e.preventDefault();
+                if (e.shiftKey) optRef.current.onRedo();
+                else optRef.current.onUndo();
+                return;
+            }
+            // 源码 CC L65625 + sI/xC：Ctrl/Cmd+C 复制、Ctrl/Cmd+V 粘贴（有选中才拦）
+            if (mod && key === "c" && optRef.current.selection().length) {
+                e.preventDefault();
+                optRef.current.onCopy();
+                return;
+            }
+            if (mod && key === "v") {
+                e.preventDefault();
+                optRef.current.onPaste();
                 return;
             }
             if ((e.key === "Delete" || e.key === "Backspace") && optRef.current.selection().length) {
