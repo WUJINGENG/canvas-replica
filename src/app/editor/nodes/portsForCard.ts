@@ -192,7 +192,11 @@ export function portsForCard(node: any, helpers?: any) {
                 dir: "in",
                 cls: ["node-port", "port-in", "sdk-node-port"],
                 flags: { "link-target": isTargetCard && linkTarget?.portId === x.id },
-                style: { top: `${portOffset(node, x.id, "input", helpers.visualH ?? (() => node.h))}px` },
+                // 端口纵向位置 = **卡片垂直中心 + 该端口的偏移**
+                // portOffset 返回的是「相对中心的偏移」（单端口 = 0），
+                // 直接当 top 用会让端口跑到卡片顶边（实测：DXF 出端口在右上角、磁吸对不上、连不上）。
+                // CSS 默认 top 是 calc(var(--node-visual-h)/2)，这里必须用同一基准再加偏移。
+                style: { top: `calc(var(--node-visual-h, 340px) / 2 + ${portOffset(node, x.id, "input", helpers.visualH ?? (() => node.h))}px)` },
                 data: { "data-card-id": node.id, "data-input-port": x.id },
                 title: `输入 · ${x.title} (${x.type})`,
                 label: x.title,
@@ -205,7 +209,7 @@ export function portsForCard(node: any, helpers?: any) {
                 dir: "out",
                 cls: ["node-port", "port-out", "sdk-node-port"],
                 flags: { ready: !!x.ready },
-                style: { top: `${portOffset(node, x.id, "output", helpers.visualH ?? (() => node.h))}px` },
+                // 同上：中心 + 偏移（不能裸当 top 用）\n                style: { top: `calc(var(--node-visual-h, 340px) / 2 + ${portOffset(node, x.id, "output", helpers.visualH ?? (() => node.h))}px)` },
                 data: { "data-card-id": node.id },
                 title: `输出 · ${x.title} (${x.type})`,
                 label: x.title,
