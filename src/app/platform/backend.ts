@@ -112,6 +112,18 @@ export interface Backend {
     /** 通用命令（源码 window.dx.invoke 的等价位；对接自己后端时替换实现） */
     invoke(command: string, args?: unknown): Promise<unknown>;
 
+    /* ── 登录（照抄源项目 canvas-api.ts L109-121） ── */
+
+    /**
+     * 登录。照抄源项目：**只负责请求**；token 的落盘由调用方写进全局登录态。
+     * 返回 token 字符串。
+     */
+    login(username: string, password: string): Promise<string>;
+    /** 当前是否已登录（有 token） */
+    isLoggedIn(): boolean;
+    /** 退出登录（清 token） */
+    logout(): void;
+
     /* ── 业务链路（照抄源项目 canvas-api.ts） ── */
 
     /**
@@ -214,6 +226,12 @@ export function createMockBackend(): Backend {
         },
         getGeneration: async (taskId) => tasks.get(taskId) ?? { id: taskId, status: "failed", error: "not found" },
         invoke: async () => undefined,
+        login: async (username: string) => {
+            if (!username) throw new CanvasApiError("用户名和密码不能为空", 400);
+            return "mock-token";
+        },
+        isLoggedIn: () => Boolean(getToken()),
+        logout: () => setToken(""),
         uploadAttachment: async () => ({ path: "" }),
         startRecognition: async () => ({ id: `r-${Date.now()}`, status: "pending" }),
         getRecognitionTask: async (taskId) => ({ id: taskId, status: "done" }),
@@ -358,6 +376,30 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
             return undefined;
         },
 
+        /* ── 登录 ── */
+
+        async login(username: string, password: string) {
+            // 照抄源项目 canvas-api.ts L110-121：只负责请求，token 落盘由调用方做
+            const res = await fetch(`${getBackendUrl()}/api/auth/login`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ username, password }),
+            });
+            const json = (await res.json().catch(() => null)) as { data?: { token?: string }; message?: string } | null;
+            if (!res.ok || !json?.data?.token) {
+                throw new CanvasApiError(json?.message || `登录失败（HTTP ${res.status}）`, res.status);
+            }
+            return json.data.token as string;
+        },
+
+        isLoggedIn() {
+            return Boolean(getToken());
+        },
+
+        logout() {
+            setToken("");
+        },
+
         /* ── 业务链路 ── */
 
         async uploadAttachment(file: File) {
@@ -398,11 +440,14 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
 
 let current: Backend | null = null;
 
-/** 取当前后端（未设置时按环境变量决定 mock/http） */
+/**
+ * 取当前后端。
+ * 默认用**真实后端**（CostPro V2，:3001）—— 用户 2026-11-06 确认「后端就用这个」。
+ * 要离线调试可 `setBackend(createMockBackend())` 显式切回。
+ */
 export function getBackend(): Backend {
     if (!current) {
-        const base = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE;
-        current = base ? createCostProBackend() : createMockBackend();
+        current = createCostProBackend();
     }
     return current;
 }

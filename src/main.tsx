@@ -22,6 +22,11 @@ import "@/styles/asset-library.css";
 import "@/styles/login.css";
 
 import { CanvasAppRoot } from "@/app/CanvasAppRoot";
+import { createCostProBackend, setBackend } from "@/app/platform/backend";
+
+// 后端切换只改这一处（backend.ts 的注释就是这个意思）。
+// 默认真实后端 CostPro V2 :3001；离线调试时改成 createMockBackend()。
+setBackend(createCostProBackend());
 
 const el = document.getElementById("app");
 if (!el) throw new Error("#app 不存在");

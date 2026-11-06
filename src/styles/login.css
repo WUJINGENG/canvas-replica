@@ -181,3 +181,47 @@
         width: 100%;
     }
 }
+
+/* 已登录态 */
+.cloud-login-done {
+    display: grid;
+    align-content: center;
+    gap: 10px;
+    min-width: 0;
+}
+.cloud-login-done b {
+    font-size: 13px;
+    font-weight: 650;
+}
+.cloud-login-done p {
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: 10px;
+    line-height: 1.5;
+}
+.cloud-login-done button {
+    justify-self: start;
+    height: 32px;
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--control);
+    color: var(--ink);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+}
+.cloud-login-done button:hover {
+    background: var(--control-hover);
+}
+
+/* 登录错误提示 */
+.cloud-login-error {
+    padding: 7px 10px;
+    border: 1px solid color-mix(in srgb, var(--danger) 34%, transparent);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+    color: var(--danger);
+    font-size: 10px;
+    line-height: 1.5;
+}
