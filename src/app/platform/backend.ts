@@ -31,7 +31,7 @@ export interface Backend {
     listProjects(): Promise<Project[]>;
     /** 打开/加载画布（源码宿主上下文 → 后端提供） */
     loadCanvas(canvasId: string): Promise<CanvasDoc>;
-    /** 保存画布（云同步） */
+    /** 保存画布 */
     saveCanvas(doc: CanvasDoc): Promise<void>;
     /** 资产库（本地/在线素材） */
     listAssets(scope: "local" | "online"): Promise<Asset[]>;

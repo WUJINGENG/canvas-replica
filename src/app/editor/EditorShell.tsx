@@ -27,16 +27,33 @@ export type EditorShellProps = {
     /** 只读态（标的 `C.value?.access === "read"`） */
     readOnly?: boolean;
     agentOpen: boolean;
+    /** 外观当前态（唯一来源仍是 CanvasAppRoot，这里只透传） */
+    appearanceMode: "system" | "light" | "dark";
+    /** 外观循环切换 */
+    onAppearanceCycle: () => void;
     onAgentToggle: () => void;
     /** 返回首页（标的 `Ny` L48560–L48590：关 Agent、清临时态、`Z.value = "gallery"`） */
     onBack: () => void;
 };
 
-export function EditorShell({ title, readOnly, agentOpen, onAgentToggle, onBack }: EditorShellProps) {
+export function EditorShell({
+    title,
+    readOnly,
+    agentOpen,
+    onAgentToggle,
+    onBack,
+    appearanceMode,
+    onAppearanceCycle,
+}: EditorShellProps) {
     return (
         <div className="editor" {...V}>
             <EditorTopBar title={title} readOnly={readOnly} onBack={onBack} />
-            <EditorTopActions agentOpen={agentOpen} onAgentToggle={onAgentToggle} />
+            <EditorTopActions
+                agentOpen={agentOpen}
+                onAgentToggle={onAgentToggle}
+                appearanceMode={appearanceMode}
+                onAppearanceCycle={onAppearanceCycle}
+            />
             <EditorStage />
             {/*
               Agent 面板（外壳）—— 源码 L76025 的挂载条件 `Yo.value && C.value && !bi.value`；

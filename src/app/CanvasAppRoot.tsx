@@ -47,22 +47,6 @@ export function CanvasAppRoot() {
 
     return (
         <>
-        <button
-            type="button"
-            onClick={() => setMode(mode === "system" ? "light" : mode === "light" ? "dark" : "system")}
-            title="外观：跟随系统 → 浅色 → 深色（点击循环）"
-            style={{
-                position: "fixed", left: 12, bottom: 12, zIndex: 9999,
-                padding: "6px 12px", borderRadius: 999, cursor: "pointer",
-                fontSize: 12,
-                border: "1px solid var(--line)",
-                background: "var(--control)",
-                color: "var(--ink)",
-                backdropFilter: "blur(6px)",
-            }}
-        >
-            外观：{mode === "system" ? "跟随系统" : mode === "light" ? "浅色" : "深色"}
-        </button>
         <div
             className={["canvas-app", appearance === "dark" ? "is-dark" : ""].filter(Boolean).join(" ")}
             {...V}
@@ -85,6 +69,8 @@ export function CanvasAppRoot() {
                     title={title}
                     agentOpen={agentOpen}
                     onAgentToggle={() => setAgentOpen((v) => !v)}
+                    appearanceMode={mode}
+                    onAppearanceCycle={() => setMode(mode === "system" ? "light" : mode === "light" ? "dark" : "system")}
                     /**
                      * 源码 `Ny()` L48560–L48590：关 Agent（Yo=false）、清选中与临时态、`Z.value = "gallery"`，
                      * 之后再拉一次项目列表。复刻版没有列表接口，所以只做「关面板 + 回首页」两步。
