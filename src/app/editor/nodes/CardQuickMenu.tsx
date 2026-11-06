@@ -26,6 +26,7 @@
  */
 import type { NodeModel } from "./nodeModel";
 import { QUICK_MENU_ICONS } from "./quickMenuIcons";
+import { ASSET_ICONS } from "../../gallery/assetIcons";
 import { businessOf } from "../business/types";
 
 /** 这张卡有没有可复用的原文件（决定「重新解析」这类按钮出不出来） */
@@ -83,15 +84,17 @@ export const QUICK_MENU_RULES: {
     },
     // ── 业务线新增（用户 2026-11-06：图片卡「重取」、DXF 卡「重解」，放卡顶部，样式同全屏/删除）
     //
-    // 【为什么没有图标】查过标的全套图标：它的图标组件只认 25 个名字
+    // 【图标选型】查过标的全套图标：它的图标组件只认 25 个名字，**没有刷新/循环类**
     //   （arrow/back/check/close/copy/download/edit/folder/generate/github/grid/image/
-    //    more/next/plus/prompt/relation/search/share/show/sort/trash/upload/video/workflow），
-    //   **没有刷新/循环类**；标的自己的「刷新」按钮也是**纯文字**（app-deobfuscated.js L16505-16513）。
-    //   按「不新造图形」的规矩，这里同样做成纯文字按钮，与标的保持一致。
+    //    more/next/plus/prompt/relation/search/share/show/sort/trash/upload/video/workflow）。
+    //   所以取**语义最接近**的 WORKFLOW（节点流程图 = 「按流程再跑一遍」）：
+    //   线条风格、256 视框、描边粗细都与旁边的「删除」一致，放进同一排不违和。
+    //   （用户 2026-11-06：一定要有图标才平衡）
     {
         id: "reparse-dxf",
         label: "重新解析",
         title: "用原文件重新解析图纸（行数据与几何一起刷新）",
+        svg: ASSET_ICONS.WORKFLOW,
         source: "本项目新增（源项目对应核对表的 onReExtract）",
         // 只在「确实有原件可重解析」时出现 —— 没上传过的卡不给死按钮
         when: (c) => c.node.nodeType === "infinite-canvas.dxf" && hasBusinessAttachment(c.node),
