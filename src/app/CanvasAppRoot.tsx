@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 画布应用根 —— `.canvas-app`。
  *
  * 【证据】
@@ -85,6 +85,20 @@ export function CanvasAppRoot() {
                     title={title}
                     agentOpen={agentOpen}
                     onAgentToggle={() => setAgentOpen((v) => !v)}
+                    /**
+                     * 源码 `Ny()` L48560–L48590：关 Agent（Yo=false）、清选中与临时态、`Z.value = "gallery"`，
+                     * 之后再拉一次项目列表。复刻版没有列表接口，所以只做「关面板 + 回首页」两步。
+                     */
+                    onBack={() => {
+                        setAgentOpen(false);
+                        setView("gallery");
+                        // 复刻版自有的便利：去掉 ?view=editor 这个验收参数，刷新后仍停在首页
+                        if (new URLSearchParams(window.location.search).get("view") === "editor") {
+                            const url = new URL(window.location.href);
+                            url.searchParams.delete("view");
+                            window.history.replaceState(null, "", url.toString());
+                        }
+                    }}
                 />
             )}
         </div>

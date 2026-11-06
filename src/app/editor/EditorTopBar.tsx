@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 顶部返回条 —— `.topbar > .mac-toolbar > button.mac-back`。
  *
  * 【证据】反编译代码 L67496-67525：
@@ -22,11 +22,12 @@ import { V } from "@/shared/scopes";
 
 const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 
-export function EditorTopBar({ title, readOnly }: { title: string; readOnly?: boolean }) {
+export function EditorTopBar({ title, readOnly, onBack }: { title: string; readOnly?: boolean; onBack?: () => void }) {
     return (
         <div className="topbar" onPointerDown={stop} onDoubleClick={stop} onContextMenu={stop} {...V}>
             <div className="mac-toolbar" {...V}>
-                <button type="button" className="mac-back" title="返回项目" {...V}>
+                {/* 源码 L67512–L67522：button.mac-back title="返回项目" onClick: Ny（Ny L48560–L48590 → Z.value="gallery"） */}
+                <button type="button" className="mac-back" title="返回项目" onClick={onBack} {...V}>
                     <span
                         className="mac-back-icon"
                         // 等价替换：Vue 的 innerHTML → React 的 dangerouslySetInnerHTML

@@ -28,12 +28,14 @@ export type EditorShellProps = {
     readOnly?: boolean;
     agentOpen: boolean;
     onAgentToggle: () => void;
+    /** 返回首页（标的 `Ny` L48560–L48590：关 Agent、清临时态、`Z.value = "gallery"`） */
+    onBack: () => void;
 };
 
-export function EditorShell({ title, readOnly, agentOpen, onAgentToggle }: EditorShellProps) {
+export function EditorShell({ title, readOnly, agentOpen, onAgentToggle, onBack }: EditorShellProps) {
     return (
         <div className="editor" {...V}>
-            <EditorTopBar title={title} readOnly={readOnly} />
+            <EditorTopBar title={title} readOnly={readOnly} onBack={onBack} />
             <EditorTopActions agentOpen={agentOpen} onAgentToggle={onAgentToggle} />
             <EditorStage />
             {/*
