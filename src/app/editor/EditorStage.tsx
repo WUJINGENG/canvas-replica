@@ -35,11 +35,12 @@ import { useConnectionDrag } from "./useConnectionDrag";
 import type { GeoCard } from "./connectionGeometry";
 import { deriveTableInputs } from "./deriveTableInputs";
 import { tableConfigOf, inputChannelsOf } from "./nodes/table/tableModel";
-import { isImageCompare, isMosaic, isColorRestore, isGenerator } from "./connectionGeometry";
+import { isImageCompare, isMosaic, isColorRestore, isGenerator, Un } from "./connectionGeometry";
 import { worldUiVars } from "./fixedUi";
 import { NodeCard } from "./nodes/NodeCard";
 import { BodyDocProvider } from "./nodes/BodyContext";
 import { TableFullscreenPanel } from "./view/TableFullscreenPanel";
+import { MediaViewer, type ViewerItem } from "./view/MediaViewer";
 import { Connections } from "./nodes/Connections";
 import { DEMO_CONNECTIONS, type ConnectionModel } from "./nodes/demoConnections";
 import { dispatchIntent } from "./interaction/intents";
@@ -416,6 +417,52 @@ export function EditorStage() {
         setSelection(clones.map((c) => c.id));
     };
 
+
+    /* ── 素材查看器（源码 Ql L40843 / Nd L44044 / I8 L44020 / bf L53868 / s1 L53895）───── */
+    const [viewer, setViewer] = useState<{ items: ViewerItem[]; index: number } | null>(null);
+    /**
+     * 源码 I8 L44020：同一张卡 / 同一分组的媒体，按 y 再 x 排序、按 nodeId 去重。
+     * 源码 a1 L53853 打开时把 Hh 设为卡 id，I8 再按它取列表 → 这里等价合并成一次计算。
+     */
+    const viewerItemsFor = (cardId: string): ViewerItem[] => {
+        const target = nodes.find((n) => n.id === cardId);
+        if (!target) return [];
+        const scope =
+            target.kind === "group"
+                ? nodes.filter((n) => n.groupId === target.id)
+                : target.groupId
+                  ? nodes.filter((n) => n.groupId === target.groupId)
+                  : [target];
+        const sorted = [...scope].sort((a, b) => a.y - b.y || a.x - b.x);
+        const seen = new Set<string>();
+        const out: ViewerItem[] = [];
+        for (const card of sorted) {
+            const media = Un(card as never) as { nodeId?: string; url?: string; kind?: string } | null;
+            if (!media?.nodeId || seen.has(media.nodeId)) continue;
+            if (media.kind !== "image" && media.kind !== "video") continue;
+            seen.add(media.nodeId);
+            out.push({
+                nodeId: media.nodeId,
+                url: media.url || "",
+                kind: media.kind,
+                title: card.title || (media.kind === "video" ? "视频预览" : "图片预览"),
+            });
+        }
+        return out;
+    };
+    /** 源码 yf L53764：双击 → 表格走全屏，图片/视频走查看器 */
+    const openCardByDoubleClick = (cardId: string) => {
+        const card = nodes.find((n) => n.id === cardId);
+        if (!card) return;
+        if (card.kind === "table") {
+            openTableFullscreen(cardId);
+            return;
+        }
+        const items = viewerItemsFor(cardId);
+        if (!items.length) return;
+        setViewer({ items, index: 0 });
+    };
+
     /**
      * 源码 o4 L51375：Cmd/Ctrl+G 把选中卡包进一个新分组。
      *   建卡走 Bn 工厂（= 本文件 createCardAt），再按 `zy` L50980 的边距规则定尺寸：
@@ -741,7 +788,7 @@ export function EditorStage() {
                                     linkTargetCard={connDrag.linkTarget.cardId === n.id}
                                     linkTargetPort={connDrag.linkTarget.cardId === n.id ? connDrag.linkTarget.portId : null}
                                     onExpand={n.kind === "table" ? () => openTableFullscreen(n.id) : undefined}
-                                    onOpenCard={n.kind === "table" ? () => { if (tableFullscreenId !== n.id) openTableFullscreen(n.id); } : undefined}
+                                    onOpenCard={() => openCardByDoubleClick(n.id)}
                                     onCardContextMenu={(e) => {
                                         // 源码 _T（L53249）：未选中则先选中该卡；关其它面板；
                                         // 以鼠标位置（舞台局部 +8）打开同一个创建面板
@@ -919,7 +966,16 @@ export function EditorStage() {
                 />
             ) : null}
 
-            <Toast message={toast} />
+                            {/* 素材查看器：源码 .history-viewer L75666（双击图卡打开、←/→ 切换、点背景/Esc 关闭） */}
+                {viewer ? (
+                    <MediaViewer
+                        items={viewer.items}
+                        index={viewer.index}
+                        onClose={() => setViewer(null)}
+                        onIndexChange={(next) => setViewer((cur) => (cur ? { ...cur, index: next } : cur))}
+                    />
+                ) : null}
+                <Toast message={toast} />
 
             <StageMinimap
                 collapsed={minimapCollapsed}
