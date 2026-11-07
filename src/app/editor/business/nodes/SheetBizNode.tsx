@@ -1,0 +1,101 @@
+/**
+ * SheetBizNode —— 「用料表」卡正文。
+ *
+ * 定位（源项目 business-sheet-node.tsx + collect-rows.ts 亲读）：
+ *   · 用料表 = **组内/连线上多张核对表的汇总**（拼接，一行对一行，不合并）
+ *   · 每行带 `origin`（来自哪张核对表哪一行）→ 点行高亮模板图、改数据回写核对表
+ *   · 连体契约：派生行与核对表"改一起改、删一起删"；人工行/复制行互不影响
+ *   · **用料表不识别**（没有运行态）：状态行显示「N 张核对表 · M 行」
+ *
+ * 与核对表共用同一个编辑内核（TableEditorCore）—— 只是数据源不同（sheetRowSource），
+ * 所以选区/粘贴/撤销/填充/锁定/候选词/材料补全**手感天然一致**。
+ */
+import { useCallback } from "react";
+
+import { V } from "@/shared/scopes";
+import { useBodyDoc } from "../../nodes/BodyContext";
+import type { NodeBodyProps } from "../../nodes/bodyRegistry";
+import { TableEditorCore } from "../table/TableEditorCore";
+import { sheetRowSource } from "../table/sheetRowSource";
+import { sheetWriteBacks } from "../sheet";
+import { reviewRowSource } from "../table/reviewRowSource";
+
+import { TABLE_ICONS } from "../../nodes/tableIcons";
+
+
+export function SheetBizNode({ node }: NodeBodyProps) {
+    const doc = useBodyDoc();
+    const editable = doc.editable(node.id);
+    const rows = sheetRowSource.rowsOf(node);
+    /** 来源核对表数量（origin 去重；人工行不计） */
+    const sourceCount = new Set(rows.map((r) => r.origin?.reviewNodeId).filter(Boolean)).size;
+    const summary = `${sourceCount} 张核对表 · ${rows.length} 行`;
+
+    /**
+     * 回写（连体契约：改一起改）：用料表改完 → 把变了的格写回来源核对表。
+     * 规则全在 sheetWriteBacks（纯函数）：只回有 origin 的行、只回已存在的行、只回真的变了的格。
+     * 这样用户改用料表，核对表跟着变；点行再看模板图，两边的值是同一份。
+     */
+    const onAfterCommit = useCallback(
+        (previous: Parameters<typeof sheetWriteBacks>[0], next: Parameters<typeof sheetWriteBacks>[1]) => {
+            for (const write of sheetWriteBacks(previous, next)) {
+                doc.updateNode(write.reviewNodeId, (cur) => {
+                    const rowsOfReview = reviewRowSource.rowsOf(cur);
+                    const idx = rowsOfReview.findIndex((row) => row.rid === write.rid);
+                    if (idx < 0) return cur; // 来源行已不在（删了）→ 不回写，交给同步处理
+                    const rows = rowsOfReview.map((row) => {
+                        if (row.rid !== write.rid) return row;
+                        const c = [...row.c];
+                        while (c.length <= write.col) c.push("");
+                        c[write.col] = write.value;
+                        return { ...row, c };
+                    });
+                    return reviewRowSource.commitRows(cur, rows);
+                });
+            }
+        },
+        [doc],
+    );
+
+    /**
+     * 点行 → 按 origin 回溯到核对表那一行，让画布高亮模板图上对应的位置。
+     * 用户口径 2026-11-07：这个交互**必须保留**（用料对照复核全靠它）。
+     * 实现交给画布层（它才持有全部节点与高亮状态），正文只上报"哪张表哪一行"。
+     */
+    const onRowClick = useCallback(
+        (rowIndex: number) => {
+            const row = rows[rowIndex];
+            if (!row?.origin) return; // 人工行没有来源 → 不高亮（不猜）
+            doc.highlightSourceRow?.(row.origin.reviewNodeId, row.origin.rid);
+        },
+        [doc, rows],
+    );
+
+    return (
+        <div className={["table-node", editable ? "" : "table-passive"].filter(Boolean).join(" ")} {...V}>
+            <header className="table-node-meta" title="拖动表格" {...V}>
+                <span dangerouslySetInnerHTML={{ __html: TABLE_ICONS.META }} {...V} />
+                <b {...V}>用料表</b>
+                <small {...V}>{summary}</small>
+                <button
+                    type="button"
+                    className="review-fullscreen-btn"
+                    title="放大编辑（全屏）"
+                    aria-label="放大编辑"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        doc.openTableFullscreen(node.id);
+                    }}
+                    {...V}
+                >
+                    ⤢
+                </button>
+            </header>
+
+            <div className="review-body" style={{ position: "relative", minHeight: 0, flex: 1, display: "flex" }} {...V}>
+                <TableEditorCore node={node} source={sheetRowSource} variant="card" onRowClick={onRowClick} onAfterCommit={onAfterCommit} />
+            </div>
+        </div>
+    );
+}

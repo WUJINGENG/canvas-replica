@@ -26,7 +26,7 @@ import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 // 编辑内核：核对表专属（源项目 table-editor-view 全量移植）—— 不再套多维表格 TableGrid
-import { ReviewTableEditor } from "../table/ReviewTableEditor";
+import { TableEditorCore } from "../table/TableEditorCore";
 import { TableStaticPreview } from "../../nodes/table/TableStaticPreview";
 import { tableConfigOf } from "../../nodes/table/tableModel";
 import { TABLE_ICONS } from "../../nodes/tableIcons";
@@ -88,7 +88,7 @@ export function ReviewNode({ node }: NodeBodyProps) {
             <div className="review-body" style={{ position: "relative", minHeight: 0, flex: 1, display: "flex" }} {...V}>
                 {editable ? (
                     // 编辑态：核对表专属内核（选区/粘贴/撤销/候选词/材料补全/锁定/右键菜单）
-                    <ReviewTableEditor node={node} variant="card" />
+                    <TableEditorCore node={node} variant="card" />
                 ) : (
                     // 低缩放：只读预览；核对表 12 列要全显示，所以把预览列上限放到 12
                     <TableStaticPreview node={node} maxCols={REVIEW_HEADERS.length} />

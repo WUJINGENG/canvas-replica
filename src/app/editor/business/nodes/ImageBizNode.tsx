@@ -12,7 +12,7 @@
  * 【上传为什么走 upload.ts】取消/失败/重入的边界统一在那里；每张卡各写一个 input
  *   就会各漏一个。
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
@@ -23,6 +23,7 @@ import { businessOf, withBusiness } from "../types";
 import { isNodeBusy, runViewOf } from "../run";
 import { attachmentPreviewUrl, pickFiles, readImageMeta } from "../upload";
 import { getBackend } from "../../../platform/backend";
+import { tableConfigOf } from "../../nodes/table/tableModel";
 
 /** 图片卡的标题图标（与创建菜单同一套图形，不新造） */
 const IMAGE_ICON =
@@ -76,6 +77,22 @@ export function ImageBizNode({ node }: NodeBodyProps) {
         },
         [],
     );
+
+    /**
+     * 「点用料表行 → 模板图上亮出这一行的文字框」（用户口径 2026-11-07：必须保留）。
+     * 做法：当前图若连着被点的核对表 → 从该核对表那一行取 box（归一化 0~1）→ 叠一个框。
+     * 注意 box 是 [x1,y1,x2,y2] 归一化坐标（识别阶段从 text_bbox 得来）。
+     */
+    const highlightBox = useMemo(() => {
+        const h = doc.highlightedSource;
+        if (!h) return null;
+        const linked = doc.connections().some((c) => c.from === node.id && c.to === h.reviewNodeId);
+        if (!linked) return null;
+        const review = doc.nodeById(h.reviewNodeId);
+        if (!review) return null;
+        const card = tableConfigOf(review).rowCards.find((r) => r.rid === h.rid);
+        return card?.box ?? null;
+    }, [doc, node.id]);
 
     /** 上传/换图：走公共口；成功后写回节点（产品主图不触发识别，模板图触发） */
     const onPick = async () => {
@@ -143,7 +160,26 @@ export function ImageBizNode({ node }: NodeBodyProps) {
             media={
                 <div className="biz-image-media" onPointerDown={(e) => e.stopPropagation()} {...V}>
                     {src ? (
-                        <img src={src} alt={attachment?.fileName || node.title} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
+                        <div style={{ position: "relative", width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center" }} {...V}>
+                            <img src={src} alt={attachment?.fileName || node.title} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
+                            {highlightBox ? (
+                                <span
+                                    className="image-highlight-box"
+                                    style={{
+                                        position: "absolute",
+                                        left: `${highlightBox[0] * 100}%`,
+                                        top: `${highlightBox[1] * 100}%`,
+                                        width: `${Math.max(0, highlightBox[2] - highlightBox[0]) * 100}%`,
+                                        height: `${Math.max(0, highlightBox[3] - highlightBox[1]) * 100}%`,
+                                        border: "2px solid var(--status-warn)",
+                                        borderRadius: 2,
+                                        background: "color-mix(in srgb, var(--status-warn) 18%, transparent)",
+                                        pointerEvents: "none",
+                                    }}
+                                    {...V}
+                                />
+                            ) : null}
+                        </div>
                     ) : (
                         <span {...V}>
                             {error

@@ -13,6 +13,7 @@
 import type { BusinessNodeSpec } from "../register";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
 import { ReviewNode } from "./reviewNode";
+import { SheetBizNode } from "./SheetBizNode";
 
 export const TABLE_BUSINESS_NODES: BusinessNodeSpec[] = [
     {
@@ -29,5 +30,32 @@ export const TABLE_BUSINESS_NODES: BusinessNodeSpec[] = [
         },
         menu: { label: "核对表", icon: QUICK_MENU_ICONS.TABLE },
         body: ReviewNode,
+    },
+    {
+        /**
+         * 用料表 —— 多张核对表的汇总（拼接，一行对一行，不合并）。
+         *
+         * 【尺寸】与核对表同 1000×560：同样 12 列，同理被列宽撑出来。
+         * 【端口】**照标的 `builtin.table` 的双输出**（源项目 node-declarations 的 tableLike）：
+         *     inputs: rows（可多个）→ outputs: table + rows
+         *   这样下游（排版/核算）既能读"整张表"，也能按行取。
+         * 【上游】只有核对表会连进来（BUSINESS_FLOW: Review → [Contour, Sheet]）；组是批量连线快捷方式。
+         */
+        definition: {
+            type: "infinite-canvas.sheet",
+            kind: "table",
+            version: 1,
+            stateVersion: 1,
+            title: "用料表",
+            category: "data",
+            defaultSize: { width: 1000, height: 560 },
+            inputs: [{ id: "rows", title: "输入", type: "artifact", multiple: true }],
+            outputs: [
+                { id: "table", title: "表格", type: "table" },
+                { id: "rows", title: "行", type: "json", multiple: true },
+            ],
+        },
+        menu: { label: "用料表", icon: QUICK_MENU_ICONS.TABLE },
+        body: SheetBizNode,
     },
 ];

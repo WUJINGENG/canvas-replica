@@ -19,7 +19,7 @@
  * 【交互】滚轮缩放 + 中键/手型平移 + 框选已接入（useViewportInteraction，唯一入口）；
  *   拖卡 / 连线拖动 / 磁吸仍待做。
  */
-import { useRef, useState, useEffect } from "react";
+import { useCallback, useRef, useState, useEffect } from "react";
 import { CanvasTools } from "./CanvasTools";
 import { useOverlayState } from "./state/useOverlayState";
 import { useCanvasToolState } from "./state/useCanvasToolState";
@@ -70,6 +70,8 @@ import { StageHint } from "./StageHint";
 import { loadSkills, useSkillCatalog } from "./skills/skillCatalogStore";
 import { diffLines } from "./business/lineTrigger";
 import { clearReviewRows } from "./business/sync";
+import { sheetSourceFingerprint, syncSheetRows } from "./business/sheet";
+import { sheetRowSource } from "./business/table/sheetRowSource";
 import { runBatchRecognition, imageInputOfNode, resumeRunningRecognitions, type CanvasOps } from "./business/recognition";
 
 export type Viewport = { x: number; y: number; scale: number };
@@ -442,6 +444,53 @@ export function EditorStage({
         // 只在首次挂载跑（canvasId 变了会由 key 重挂载，天然重置）
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+    /**
+     * ══════════ 用料表「连体同步」（用户口径 2026-11-07）══════════
+     *
+     * 连不连体**看连线不看组**：连进来的核对表，其行按 origin 对齐进用料表；
+     * 断开就连它的行一起移除。拼接不合并（一行对一行）。
+     *
+     * 触发方式 = **来源指纹比对**（不是每帧全量重算）：
+     *   指纹 = 连进来的核对表 id + 每行的 rid/内容。没变就完全不动
+     *   —— 拖动/改标题/改宽高都不会触发同步，也不会误清空（源项目踩过"刷新后数据全没"）。
+     *
+     * 我们不需要源项目那个"就绪守卫"：EditorShell 用 key={canvasId} 重挂载、
+     * initialGraph 一次性传入（nodes 与 connections 同时就位），**不存在加载中间态**。
+     */
+    const sheetFingerprintRef = useRef(new Map<string, string>());
+    useEffect(() => {
+        const isReviewNode = (n: NodeModel) => String(n.nodeType || "").endsWith(".review");
+        const rowsOfReview = (n: NodeModel) => tableConfigOf(n).rowCards as never;
+        const sheets = nodes.filter((n) => String(n.nodeType || "").endsWith(".sheet"));
+        if (!sheets.length) return;
+
+        let next: NodeModel[] | null = null;
+        for (const sheet of sheets) {
+            const fp = sheetSourceFingerprint(nodes, connections, sheet.id, isReviewNode, rowsOfReview);
+            if (sheetFingerprintRef.current.get(sheet.id) === fp) continue;
+            sheetFingerprintRef.current.set(sheet.id, fp);
+
+            const current = sheetRowSource.rowsOf(sheet);
+            const synced = syncSheetRows(nodes, connections, sheet.id, current, isReviewNode, rowsOfReview);
+            // 同引用 = 无变化 → 不写（避免自激）
+            if (synced === current) continue;
+            next = (next ?? nodes).map((n) => (n.id === sheet.id ? sheetRowSource.commitRows(n, synced) : n));
+        }
+        if (next) setNodes(next);
+        // 只在节点/连线变化时跑
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [nodes, connections]);
+
+    /**
+     * ══════════ 用料表「点行 → 高亮来源」（用户口径 2026-11-07：必须保留）══════════
+     * 点用料表某行 → 按 origin 回溯到核对表那一行 → 让模板图上对应的文字框亮起来。
+     * 这里只维护"当前高亮的来源行"，真正的模板图高亮由 BodyContext 传给模板图片卡消费。
+     */
+    const [highlightedSource, setHighlightedSource] = useState<{ reviewNodeId: string; rid: string } | null>(null);
+    const handleHighlightSourceRow = useCallback((reviewNodeId: string, rid: string) => {
+        setHighlightedSource((prev) => (prev && prev.reviewNodeId === reviewNodeId && prev.rid === rid ? null : { reviewNodeId, rid }));
+    }, []);
+
     const prevLinesRef = useRef(connections);
     useEffect(() => {
         const prev = prevLinesRef.current;
@@ -915,6 +964,8 @@ export function EditorStage({
                 scale={viewport.scale}
                 editable={(id) => isEditable({ scale: viewport.scale, editingCardId: tableFullscreenId, passive: true }) && Boolean(id)}
                 openTableFullscreen={openTableFullscreen}
+                onHighlightSourceRow={handleHighlightSourceRow}
+                highlightedSource={highlightedSource}
                 onUpdateNode={(id, updater) => setNodes((prev) => prev.map((n) => (n.id === id ? updater(n) : n)))}
                 connections={() => connections}
                 runIntent={runIntentForDoc}
@@ -1253,6 +1304,8 @@ export function EditorStage({
                 connections={() => connections}
                 runIntent={runIntentForDoc}
                     openTableFullscreen={openTableFullscreen}
+                    onHighlightSourceRow={handleHighlightSourceRow}
+                    highlightedSource={highlightedSource}
                     onUpdateNode={(id, updater) => setNodes((prev) => prev.map((n) => (n.id === id ? updater(n) : n)))}
                 >
                     {(() => {

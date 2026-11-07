@@ -36,6 +36,8 @@ export const BUSINESS_NODE_TYPES = {
     templateImage: `${BUSINESS_PLUGIN_ID}.template-image`,
     dxf: `${BUSINESS_PLUGIN_ID}.dxf`,
     review: `${BUSINESS_PLUGIN_ID}.review`,
+    /** 用料表：多张核对表的汇总（拼接，一行对一行；行带 origin 回指来源） */
+    sheet: `${BUSINESS_PLUGIN_ID}.sheet`,
 } as const;
 
 /** 判断一张卡是不是业务插件节点（按命名空间，不看 kind） */

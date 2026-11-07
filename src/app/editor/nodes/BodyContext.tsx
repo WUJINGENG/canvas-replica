@@ -34,6 +34,14 @@ export type BodyDoc = {
     editable: (nodeId: string) => boolean;
     /** 打开全屏表格（唯一入口，面板状态由 overlay 层持有） */
     openTableFullscreen: (nodeId: string) => void;
+    /**
+     * 点用料表某行 → 让它对应的核对表那行 + 模板图上的文字框亮起来。
+     * 用户口径 2026-11-07：这个交互必须保留（用料对照复核全靠它）。
+     * 卡正文只上报"哪张核对表哪一行"，高亮状态与模板图回溯由画布层负责。
+     */
+    highlightSourceRow?: (reviewNodeId: string, sourceRid: string) => void;
+    /** 当前高亮的来源行（用料表点行后置上）；模板图片卡据此把对应文字框画出来 */
+    highlightedSource?: { reviewNodeId: string; rid: string } | null;
     /** 唯一写入口：正文改数据（行/单元格等）都走它，避免正文各自持有文档 */
     updateNode: (id: string, updater: (node: NodeModel) => NodeModel) => void;
     /**
@@ -110,6 +118,8 @@ export function BodyDocProvider({
     editable,
     onUpdateNode,
     openTableFullscreen,
+    onHighlightSourceRow,
+    highlightedSource,
     connections,
     runIntent,
     midjourneyEngines,
@@ -138,6 +148,8 @@ export function BodyDocProvider({
     editable: (nodeId: string) => boolean;
     onUpdateNode: (id: string, updater: (node: NodeModel) => NodeModel) => void;
     openTableFullscreen: (nodeId: string) => void;
+    onHighlightSourceRow?: (reviewNodeId: string, sourceRid: string) => void;
+    highlightedSource?: { reviewNodeId: string; rid: string } | null;
     connections: () => { from: string; to: string; toPort?: string; kind?: string }[];
     runIntent: (intent: Intent) => void;
     midjourneyEngines?: () => { providerId: string; providerName: string; model: string; modelName?: string }[];
@@ -181,6 +193,8 @@ export function BodyDocProvider({
         scale,
         editable,
         openTableFullscreen,
+        highlightSourceRow: onHighlightSourceRow,
+        highlightedSource,
         updateNode: onUpdateNode,
         connections,
         runIntent,

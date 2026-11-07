@@ -1,8 +1,13 @@
 /**
- * ReviewTableEditor —— 核对表的「Excel 级表格编辑内核」（画布融合版）。
+ * TableEditorCore —— 表格类业务卡共用「Excel 级表格编辑内核」（画布融合版）。
+ *
+ * 【2026-11-07 架构收口：内核与业务类型解耦】
+ *   内核只认 TableRowSource 契约（读行/写行/角色/候选词源），
+ *   核对表与用料表各提供一个实现（reviewRowSource / sheetRowSource）。
+ *   内核不再 import review-rows-store、不再写死 role:"review"、不再写死候选词只学核对表。
  *
  * 【架构】四层里这层是内核层（不认识画布细节，只认识「行 + 矩形选区 + 回调」）：
- *   数据层  protocolParams.table.rows + rowRids（标准模型；换算唯一在 review-rows-store）
+ *   数据层  标准表格模型（`params.protocolParams.table` 的 rowCards）；\n *   具体读/写由传入的 TableRowSource 决定（核对表 reviewRowSource / 用料表 sheetRowSource）
  *   内核层  本文件：一个矩形模型（anchor→selEnd）统一所有选法 ——
  *           单格 / 拖选 / Shift 扩选 / 点行号选整行 / 点表头选整列 / Ctrl+A 全表；
  *           复制 / 剪切 / 粘贴 / 删除 / 填充 / 撤销 / 重做都作用在这个矩形上，
@@ -41,9 +46,10 @@ import type { NodeModel } from "../../nodes/nodeModel";
 import { useBodyDoc } from "../../nodes/BodyContext";
 import { columnWidth, protocolParamsOf } from "../../nodes/table/tableModel";
 import { beginResizeDrag } from "../../interaction/tableResize";
-import { REVIEW_COLUMNS, REVIEW_HEADERS, type ReviewRow } from "../reviewRows";
+import type { ReviewRow } from "../reviewRows";
 import { businessOf, withBusiness } from "../types";
-import { commitReviewRows, newUserRid, reviewRowsOf } from "./review-rows-store";
+import { ridOfUserRow } from "../../nodes/table/tableModel";
+import { tableRowSourceOf, type TableRowSource } from "./tableRowSource";
 import { resolveSelectionRect, type CellPosition, type SelectionRect } from "./selection-rect";
 import { VERIFIED_ROW_COLOR, isRowVerified, toggleRowsVerified } from "./verified-rows";
 import { buildVocab, candidatesFor, enterCompletes, type Vocab } from "./vocab";
@@ -84,23 +90,48 @@ type ClipboardMark = { rect: SelectionRect; mode: "copy" | "cut" } | null;
 type FillRects = { from: SelectionRect; preview: SelectionRect };
 type FillState = FillRects | null;
 
-export function ReviewTableEditor({ node, variant = "card", rootClassName }: { node: NodeModel; variant?: "card" | "fullscreen"; rootClassName?: string }) {
+export function TableEditorCore({
+    node,
+    source,
+    variant = "card",
+    rootClassName,
+    onRowClick,
+    onAfterCommit,
+}: {
+    node: NodeModel;
+    /** 数据源（读行/写行/角色/候选词源）。不传则按节点类型自动选（tableRowSourceOf） */
+    source?: TableRowSource;
+    variant?: "card" | "fullscreen";
+    rootClassName?: string;
+    /** 点行回调（行号列点击）：用料表用它回溯高亮模板图；核对表不传 */
+    onRowClick?: (rowIndex: number) => void;
+    /**
+     * 提交后回调（拿到"改之前"和"改之后"的行）。
+     * 用料表用它把改动回写来源核对表；核对表不传。
+     * 内核不关心回写规则 —— 只负责在**数据真的写下去之后**通知一次。
+     */
+    onAfterCommit?: (previous: ReviewRow[], next: ReviewRow[]) => void;
+}) {
+    /** 不传就按 nodeType 选；两种表格卡走同一内核，只是数据源不同 */
+    const rowSource = source ?? tableRowSourceOf(node);
+    if (!rowSource) throw new Error(`表格内核：节点类型 "${node.nodeType}" 没有对应的数据源`);
     const doc = useBodyDoc();
     const editable = doc.editable(node.id);
     const readOnly = !editable;
 
-    /** 工作视图：带 rid 的行（换算唯一在 review-rows-store） */
-    const rows = useMemo(() => reviewRowsOf(node), [node]);
-    const columns = REVIEW_COLUMNS;
+    /** 工作视图：带 rid 的行（读法由 rowSource 决定，内核不关心存在哪） */
+    const rows = useMemo(() => rowSource.rowsOf(node), [rowSource, node]);
+    const columns = rowSource.columns;
     const touchedColumns = businessOf(node)?.touchedColumns ?? {};
     const verifiedRids = businessOf(node)?.verifiedRids ?? [];
 
     // ══════════ 写库：一切数据改动经这里（快照→落库，可撤可重做）══════════
     const commitRows = useCallback(
         (next: ReviewRow[]) => {
-            doc.updateNode(node.id, (cur) => commitReviewRows(cur, next));
+            doc.updateNode(node.id, (cur) => rowSource.commitRows(cur, next));
+            onAfterCommit?.(rows, next);
         },
-        [doc, node.id],
+        [doc, node.id, rowSource, onAfterCommit, rows],
     );
     /**
      * 表内撤销/重做栈（组件内存，不写文档 —— Excel 语义：编辑栈归表格）。
@@ -134,7 +165,7 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
     /** 业务状态行（touched/verified）写入：与行数据同表不同命名空间，单独走 withBusiness */
     const patchBusiness = useCallback(
         (patch: { touchedColumns?: Record<string, number[]>; verifiedRids?: string[] }) => {
-            doc.updateNode(node.id, (cur) => withBusiness(cur, { role: "review", ...patch }));
+            doc.updateNode(node.id, (cur) => withBusiness(cur, { role: rowSource.role, ...patch }));
         },
         [doc, node.id],
     );
@@ -228,7 +259,7 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
             for (let rowOffset = 0; rowOffset < fillRows; rowOffset += 1) {
                 const targetIndex = selRect.r1 + rowOffset;
                 while (nextRows.length <= targetIndex) {
-                    const rid = newUserRid(usedRids);
+                    const rid = ridOfUserRow(usedRids);
                     usedRids.add(rid);
                     nextRows.push({ rid, c: new Array<string>(columns.length).fill("") });
                 }
@@ -316,10 +347,10 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
     useEffect(() => {
         const groups = doc
             .allNodes()
-            .filter((n) => n.nodeType === "infinite-canvas.review")
-            .map((n) => reviewRowsOf(n).map((r) => r.c));
+            .filter((n) => rowSource.isVocabSource(n))
+            .map((n) => rowSource.rowsOf(n).map((r) => r.c));
         setVocab(buildVocab(groups));
-    }, [doc, node]);
+    }, [doc, node, rowSource]);
     const [suggestIndex, setSuggestIndex] = useState(-1);
 
     // ══════════ 材料字典（首次挂载取一次；模块缓存多处共用）══════════
@@ -347,12 +378,13 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
             historyRef.current = [...historyRef.current.slice(-49), rows];
             futureRef.current = [];
             doc.updateNode(node.id, (cur) => {
-                const withRows = commitReviewRows(cur, nextRows);
-                return withBusiness(withRows, { role: "review", touchedColumns: { ...touchedColumns, ...nextTouched } });
+                const withRows = rowSource.commitRows(cur, nextRows);
+                return withBusiness(withRows, { role: rowSource.role, touchedColumns: { ...touchedColumns, ...nextTouched } });
             });
+            onAfterCommit?.(rows, nextRows);
             setEditing(null);
         },
-        [columns.length, doc, editing, node.id, rows, touchedColumns],
+        [columns.length, doc, editing, node.id, rows, touchedColumns, rowSource, onAfterCommit],
     );
 
     const startEditAt = useCallback(
@@ -706,7 +738,7 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
             const c2 = Math.max(from.c2, preview.c2);
             for (let r = r1; r <= r2; r += 1) {
                 while (nextRows.length <= r) {
-                    const rid = newUserRid(usedRids);
+                    const rid = ridOfUserRow(usedRids);
                     usedRids.add(rid);
                     nextRows.push({ rid, c: new Array<string>(columns.length).fill("") });
                 }
@@ -864,7 +896,7 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
              *   内容 / 文字框(box) / 标记等全部继承，唯一不同的是新 rid。
              *   （只拿 c 会把 box 丢掉 → 复制出来的行点不到原图位置。）
              */
-            const copy: ReviewRow = { ...source, rid: newUserRid(used), c: [...source.c] };
+            const copy: ReviewRow = { ...source, rid: ridOfUserRow(used), c: [...source.c] };
             const nextRows = [...rows];
             nextRows.splice(rowIndex + 1, 0, copy);
             commitWithHistory(nextRows);
@@ -1087,6 +1119,12 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                                         data-row-head=""
                                         style={verified ? { color: VERIFIED_ROW_COLOR } : undefined}
                                         onMouseDown={(event) => handleRowHeadDown(event, row.rid)}
+                                        /**
+                                         * 行号点击回调：用料表用它"回溯高亮模板图上的文字框"（用料对照复核）。
+                                         * 核对表不传这个回调，行为完全不变。
+                                         * 用 click 而不是 mousedown：mousedown 已被"选行"占用，两者不冲突。
+                                         */
+                                        onClick={() => onRowClick?.(rowIndex)}
                                         {...V}
                                     >
                                         {rowIndex + 1}
@@ -1323,7 +1361,7 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                                       const used = new Set(next.map((r) => r.rid));
                                       for (let i = next.length - 1; i >= 0; i -= 1) {
                                           if (!targets.has(next[i].rid)) continue;
-                                          const rid = newUserRid(used);
+                                          const rid = ridOfUserRow(used);
                                           used.add(rid);
                                           next.splice(i + 1, 0, { rid, c: [...next[i].c] });
                                       }
@@ -1342,7 +1380,7 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                                       const used = new Set(next.map((r) => r.rid));
                                       for (let i = next.length - 1; i >= 0; i -= 1) {
                                           if (!targets.has(next[i].rid)) continue;
-                                          const rid = newUserRid(used);
+                                          const rid = ridOfUserRow(used);
                                           used.add(rid);
                                           next.splice(i, 0, { rid, c: new Array<string>(columns.length).fill("") });
                                       }
@@ -1410,5 +1448,8 @@ function selectionEdgeShadow(row: number, col: number, rect: SelectionRect, colo
     return parts.join(", ");
 }
 
-/** 表头文案（全屏工具栏等处复用） */
-export const REVIEW_TABLE_HEADERS = REVIEW_HEADERS;
+/**
+ * 说明：本内核对**任何具体业务类型零依赖**（不导出某张表的表头、不 import 任何行存储）。
+ * 需要"12 列表头"的地方请直接用 `business/reviewRows` 的 REVIEW_HEADERS，
+ * 或从 `tableRowSourceOf(node).headers` 取 —— 那两处才是唯一来源。
+ */
