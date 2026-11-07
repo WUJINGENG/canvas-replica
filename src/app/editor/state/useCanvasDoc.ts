@@ -14,6 +14,7 @@ import { useState, type Dispatch, type SetStateAction } from "react";
 import type { NodeModel } from "../nodes/nodeModel";
 import { DEMO_NODES } from "../nodes/demoNodes";
 import { DEMO_CONNECTIONS, type ConnectionModel } from "../nodes/demoConnections";
+import type { CanvasGraph } from "./canvasDocContract";
 
 /**
  * useCanvasDoc 的返回值类型。
@@ -42,9 +43,23 @@ export type CanvasDocState = {
     removeCards: (ids: string[]) => void;
 };
 
-export function useCanvasDoc(): CanvasDocState {    /** 卡片集合（源码 C.value.cards）：拖卡改 x/y、落卡追加都在这里 */
-    const [nodes, setNodes] = useState<NodeModel[]>(() => DEMO_NODES.slice());
-    const [connections, setConnections] = useState<ConnectionModel[]>(() => DEMO_CONNECTIONS.slice());
+export function useCanvasDoc(initial?: CanvasGraph | null): CanvasDocState {
+    /**
+     * 初始节点/连线来自**后端加载的文档**（`initial`），没有则退回 DEMO。
+     *
+     * 为什么用 useState 初始值而不是 useEffect 同步：
+     *   切换画布时由调用方给 `<EditorShell key={canvasId}>` —— key 变 → 组件重挂载
+     *   → 初始值天然是新的。用 effect 同步会多一帧"旧画布闪现"，且容易和撤销栈打架。
+     *
+     * `initial` 为 undefined = 没有画布上下文（调试 / 纯前端演示）→ 用 DEMO 垫着；
+     * `initial` 是空图（cards: []）= 真的新建画布 → 必须是空的（不能垫 DEMO）。
+     */
+    const [nodes, setNodes] = useState<NodeModel[]>(() =>
+        initial ? initial.cards.slice() : DEMO_NODES.slice(),
+    );
+    const [connections, setConnections] = useState<ConnectionModel[]>(() =>
+        initial ? initial.connections.slice() : DEMO_CONNECTIONS.slice(),
+    );
     /** 选中集合（源码 Ve） */
     const [selection, setSelection] = useState<string[]>([]);
     /** llm 实测高度（源码 Ro）：由卡片 ResizeObserver 上报 */

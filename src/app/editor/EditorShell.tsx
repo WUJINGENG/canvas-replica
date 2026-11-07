@@ -7,16 +7,24 @@
  *   反编译代码：`.topbar` L67496、`.top-actions` L67526、`.stage` L67832-67866
  *   （三者是同一组件 render 返回数组里的兄弟节点）
  *
- * 【未定位】`.editor` 这个 class 字符串在应用 JS 里没搜到（`class: "editor"` 0 处），
- *   推测它由某个「无自身 scoped 样式的子组件」根节点产生（因此只继承父 scope）。
- *   结构以活体 DOM 为准，此项记录在案，不猜。
+ * 【2026-11-07 职责变更：画布持久化的唯一 owner 挪到这里】
+ *   之前 `EditorStage` 自己 `useCanvasPersistence("p1", null)` —— id 写死、标题写死空、
+ *   没有 revision，导致"存了刷新就没"。现在：
+ *     · 画布身份（id/title/revision/access）由上层 CanvasAppRoot 加载后传进来；
+ *     · 文档状态（nodes/connections）与持久化都收敛在本组件；
+ *     · EditorStage 只消费 `canEdit` 与 `onSave`，不再自己建账号体系。
+ *   切换画布靠 `<EditorShell key={canvasId}>` 重挂载（state 天然重置，无"旧画布闪现"）。
  */
+import { useCallback, useEffect, useRef } from "react";
 import { V } from "@/shared/scopes";
+import type { CanvasAccess, CanvasMeta } from "../platform/backend";
+import type { CanvasGraph } from "./state/canvasDocContract";
 import { EditorTopBar } from "./EditorTopBar";
 import { EditorTopActions } from "./EditorTopActions";
 import { EditorStage } from "./EditorStage";
 import { AgentPanel } from "./AgentPanel";
 import { useCanvasDoc } from "./state/useCanvasDoc";
+import { useCanvasPersistence } from "./state/useCanvasPersistence";
 import { registerAllKinds } from "./kinds";
 import { bootstrapBusinessNodes } from "./business/bootstrap";
 
@@ -26,23 +34,39 @@ registerAllKinds();
 bootstrapBusinessNodes();
 
 export type EditorShellProps = {
-    /** 画布标题（标的 `C.value?.title`；复刻演示用固定值） */
+    /** 画布 id（真实后端 id；持久化与撤销都按它） */
+    canvasId: string;
+    /** 画布标题（标的 `C.value?.title`） */
     title: string;
-    /** 只读态（标的 `C.value?.access === "read"`） */
-    readOnly?: boolean;
-    agentOpen: boolean;
+    /** 乐观锁版本（加载时拿到；保存成功后由持久化层更新） */
+    revision: number;
+    /** 权限（read 只读） */
+    access: CanvasAccess;
+    /** 画布级身份（保存时一并写回后端） */
+    modelNumber?: string;
+    supplier?: string;
+    meta?: CanvasMeta;
+    /** 加载好的画布图（节点/连线/视口）—— undefined 表示无画布上下文（演示兜底） */
+    initialGraph?: CanvasGraph;
     /** 外观当前态（唯一来源仍是 CanvasAppRoot，这里只透传） */
     appearanceMode: "light" | "dark";
     /** 外观两态切换（浅色 ↔ 深色） */
     onAppearanceToggle: () => void;
+    agentOpen: boolean;
     onAgentToggle: () => void;
     /** 返回首页（标的 `Ny` L48560–L48590：关 Agent、清临时态、`Z.value = "gallery"`） */
     onBack: () => void;
 };
 
 export function EditorShell({
+    canvasId,
     title,
-    readOnly,
+    revision,
+    access,
+    modelNumber,
+    supplier,
+    meta,
+    initialGraph,
     agentOpen,
     onAgentToggle,
     onBack,
@@ -53,17 +77,55 @@ export function EditorShell({
      * 画布文档状态在这里持有 —— Agent 面板与 EditorStage 是兄弟节点，
      * 提升到共同父级后两边共享同一份（Agent 才能往画布加节点）。
      */
-    const doc = useCanvasDoc();
+    const doc = useCanvasDoc(initialGraph);
+
+    /** 当前图的快照（防抖保存时读它；用 ref 避免把频繁变化的数组塞进依赖） */
+    const graphRef = useRef<CanvasGraph>({ cards: doc.nodes, connections: doc.connections, viewport: initialGraph?.viewport });
+    graphicRefSync(graphRef, doc.nodes, doc.connections, initialGraph?.viewport);
+
+    const persistence = useCanvasPersistence({
+        canvasId,
+        title,
+        revision,
+        access,
+        doc: graphRef.current,
+        modelNumber,
+        supplier,
+        meta,
+    });
+
+    /** 编辑即排一次保存（源码 600ms 防抖；持久化层负责去重与乐观锁） */
+    const requestSave = useCallback(() => persistence.requestSave(graphRef.current), [persistence]);
+
+    /**
+     * 首次渲染跳过自动保存：刚加载进来的内容原样存回没有意义，
+     * 还会白白吃掉一个 revision。
+     */
+    const firstRender = useRef(true);
+    useEffect(() => {
+        if (firstRender.current) {
+            firstRender.current = false;
+            return;
+        }
+        if (access === "read") return;
+        requestSave();
+    }, [doc.nodes, doc.connections, access, requestSave]);
+
+    /** 返回首页前立刻落盘（不等防抖，避免最后 600ms 的改动丢失） */
+    const handleBack = useCallback(() => {
+        void persistence.flushSave().finally(onBack);
+    }, [persistence, onBack]);
+
     return (
         <div className="editor" {...V}>
-            <EditorTopBar title={title} readOnly={readOnly} onBack={onBack} />
+            <EditorTopBar title={title} readOnly={access === "read"} onBack={handleBack} />
             <EditorTopActions
                 agentOpen={agentOpen}
                 onAgentToggle={onAgentToggle}
                 appearanceMode={appearanceMode}
                 onAppearanceToggle={onAppearanceToggle}
             />
-            <EditorStage doc={doc} />
+            <EditorStage doc={doc} canEdit={persistence.canEdit} onSave={requestSave} />
             {/*
               Agent 面板（外壳）—— 源码 L76025 的挂载条件 `Yo.value && C.value && !bi.value`；
               复刻版无"画布文档存在"判据（C.value 常真），只按 agentOpen 渲染。
@@ -72,4 +134,17 @@ export function EditorShell({
             <AgentPanel open={agentOpen} onClose={onAgentToggle} doc={doc} />
         </div>
     );
+}
+
+/**
+ * 把最新 nodes/connections 同步进 graphRef（渲染期赋值，无副作用）。
+ * 单独抽出来只为让"图从哪来"这件事只有一处写法。
+ */
+function graphicRefSync(
+    ref: { current: CanvasGraph },
+    nodes: CanvasGraph["cards"],
+    connections: CanvasGraph["connections"],
+    viewport: CanvasGraph["viewport"],
+): void {
+    ref.current = { cards: nodes, connections, viewport };
 }

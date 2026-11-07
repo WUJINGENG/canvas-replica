@@ -8,17 +8,31 @@
  *   视图切换：setup() 里 `const Z = P("gallery")`（初始 gallery），
  *             点开画布后 `Z.value = "editor"`（L47806 / L47819）
  *
- * 【当前阶段】按目标顺序：`.gallery`（第一屏，已完成）+ `.editor`（静态结构已完成），
- *   两者挂在 `.canvas-app` 下用 view 状态切换（等价于标的 Z.value）。
+ * 【2026-11-07 职责变更：画布身份在这里闭环】
+ *   之前 `title` 写死「基准画布」、`projects` 写死 DEMO、`onCreateCanvas` 只是 `setView("editor")`
+ *   —— 新建/打开都不碰后端，等于画布是"假"的（存了刷新也没）。
+ *   现在：
+ *     · 列表 ← GET /canvas（失败不崩，给空列表 + 错误文案）
+ *     · 打开 ← GET /canvas/:id（loadCanvas 已修好 graph 解析与 revision）
+ *     · 新建 ← POST /canvas + 命名策略（canvasNaming，手动=未命名画布）
+ *     · 编辑器拿真实 canvasId/title/revision/access/初始图，`key={id}` 切画布重挂载
+ *   `?view=editor` 保留为**演示直达**（无 session 时用 DEMO 数据，不写后端）。
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { applyAppearance, readMode, resolveAppearance, watchSystemAppearance, writeMode, type ThemeMode } from "./platform/theme";
 import { V } from "@/shared/scopes";
-import { GalleryView, DEMO_PROJECTS } from "./gallery/GalleryView";
+import { GalleryView } from "./gallery/GalleryView";
+import type { GalleryProject } from "./gallery/types";
 import type { NavKey } from "./gallery/GallerySidebar";
+import { toGalleryProject } from "./gallery/projectAdapter";
 import { EditorShell } from "./editor/EditorShell";
+import { getBackend, type CanvasDoc } from "./platform/backend";
+import { nameForNewCanvas } from "./editor/state/canvasNaming";
 
 export type AppView = "gallery" | "editor";
+
+/** 演示直达（`?view=editor`）用的假画布 id —— 只在没有登录态/画布时垫场 */
+const DEMO_CANVAS_ID = "demo-canvas";
 
 export function CanvasAppRoot() {
     /** 标的 Z.value：初始 "gallery"（L39631 附近 `const Z = P("gallery")`） */
@@ -38,58 +52,142 @@ export function CanvasAppRoot() {
         return watchSystemAppearance(() => {
             if (mode === "system") applyAppearance(resolveAppearance(mode));
         });
-    }, [mode, appearance]);    /** 标的 C.value?.title */
-    const [title, setTitle] = useState("基准画布");
+    }, [mode, appearance]);
+
+    /** 画廊列表（来自后端；失败给空列表，不崩） */
+    const [projects, setProjects] = useState<GalleryProject[]>([]);
+    /** 当前打开的画布文档（null = 没在编辑任何画布，演示直达除外） */
+    const [session, setSession] = useState<CanvasDoc | null>(null);
+    /** 打开/新建进行中（禁用按钮，防连点建出两张） */
+    const [busy, setBusy] = useState(false);
+    /** 最近一次失败原因（画廊顶部提示） */
+    const [error, setError] = useState<string | null>(null);
     /** 标的 Yo.value：Agent 侧栏开合 */
     const [agentOpen, setAgentOpen] = useState(false);
     /** 标的 J.value：侧栏当前导航项 */
     const [nav, setNav] = useState<NavKey>("all");
 
+    /** 拉列表（唯一实现：打开返回、新建返回、回到首页都调它） */
+    const refreshProjects = useCallback(async () => {
+        try {
+            const list = await getBackend().listProjects();
+            setProjects(list.map(toGalleryProject));
+            setError(null);
+        } catch (e) {
+            setProjects([]);
+            setError(e instanceof Error ? e.message : String(e));
+        }
+    }, []);
+
+    useEffect(() => {
+        void refreshProjects();
+    }, [refreshProjects]);
+
+    /** 打开画布（标的：点项目卡 → 加载文档 → Z.value="editor"） */
+    const openProject = useCallback(async (id: string) => {
+        setBusy(true);
+        try {
+            const doc = await getBackend().loadCanvas(id);
+            setSession(doc);
+            setError(null);
+            setView("editor");
+        } catch (e) {
+            setError(e instanceof Error ? e.message : String(e));
+        } finally {
+            setBusy(false);
+        }
+    }, []);
+
+    /**
+     * 新建画布（手动入口，用户口径 A）：直接建「未命名画布」秒进，名字事后在顶栏改。
+     * 命名策略唯一实现 = canvasNaming.nameForNewCanvas（会话入口将来传 source:"session"）。
+     */
+    const createCanvas = useCallback(async () => {
+        if (busy) return;
+        setBusy(true);
+        try {
+            const title = nameForNewCanvas("manual", {}, projects.map((p) => p.title));
+            const doc = await getBackend().createCanvas({ title });
+            setSession(doc);
+            setError(null);
+            setView("editor");
+        } catch (e) {
+            setError(e instanceof Error ? e.message : String(e));
+        } finally {
+            setBusy(false);
+        }
+    }, [busy, projects]);
+
+    /** 返回画廊（标的 `Ny` L48560–L48590：关 Agent、清临时态、Z.value="gallery"），并刷新列表 */
+    const backToGallery = useCallback(() => {
+        setAgentOpen(false);
+        setView("gallery");
+        setSession(null);
+        void refreshProjects();
+        // 演示直达的 ?view=editor 参数去掉，刷新后仍停在首页
+        if (new URLSearchParams(window.location.search).get("view") === "editor") {
+            const url = new URL(window.location.href);
+            url.searchParams.delete("view");
+            window.history.replaceState(null, "", url.toString());
+        }
+    }, [refreshProjects]);
+
     return (
-        <>
-        <div
-            className={["canvas-app", appearance === "dark" ? "is-dark" : ""].filter(Boolean).join(" ")}
-            {...V}
-        >
+        <div className={["canvas-app", appearance === "dark" ? "is-dark" : ""].filter(Boolean).join(" ")} {...V}>
             {view === "gallery" ? (
                 <GalleryView
                     version="1.0.351"
                     active={nav}
                     onNav={setNav}
-                    projects={DEMO_PROJECTS}
-                    onOpenProject={(id) => {
-                        const p = DEMO_PROJECTS.find((x) => x.id === id);
-                        if (p) setTitle(p.title);
-                        setView("editor");
-                    }}
-                    onCreateCanvas={() => setView("editor")}
+                    projects={projects}
+                    onOpenProject={(id) => void openProject(id)}
+                    onCreateCanvas={() => void createCanvas()}
                     appearance={appearance}
                     onAppearanceToggle={() => setMode(appearance === "dark" ? "light" : "dark")}
                 />
-            ) : (
+            ) : session ? (
                 <EditorShell
-                    title={title}
+                    /** key = 画布 id：切画布强制重挂载，文档状态不会串（不靠 effect 同步） */
+                    key={session.id}
+                    canvasId={session.id}
+                    title={session.title}
+                    revision={session.revision ?? 0}
+                    access={session.access}
+                    modelNumber={session.modelNumber}
+                    supplier={session.supplier}
+                    meta={session.meta}
+                    initialGraph={session.data}
                     agentOpen={agentOpen}
                     onAgentToggle={() => setAgentOpen((v) => !v)}
                     appearanceMode={appearance}
                     onAppearanceToggle={() => setMode(appearance === "dark" ? "light" : "dark")}
-                    /**
-                     * 源码 `Ny()` L48560–L48590：关 Agent（Yo=false）、清选中与临时态、`Z.value = "gallery"`，
-                     * 之后再拉一次项目列表。复刻版没有列表接口，所以只做「关面板 + 回首页」两步。
-                     */
-                    onBack={() => {
-                        setAgentOpen(false);
-                        setView("gallery");
-                        // 复刻版自有的便利：去掉 ?view=editor 这个验收参数，刷新后仍停在首页
-                        if (new URLSearchParams(window.location.search).get("view") === "editor") {
-                            const url = new URL(window.location.href);
-                            url.searchParams.delete("view");
-                            window.history.replaceState(null, "", url.toString());
-                        }
-                    }}
+                    onBack={backToGallery}
+                />
+            ) : (
+                /**
+                 * 演示直达（?view=editor 且没有会话）：用 DEMO 数据垫场，不写后端。
+                 * 保留它是因为复刻项目的验收脚本大量依赖 `?view=editor` 直接进画布。
+                 */
+                <EditorShell
+                    key={DEMO_CANVAS_ID}
+                    canvasId={DEMO_CANVAS_ID}
+                    title="演示画布"
+                    revision={0}
+                    access="read"
+                    agentOpen={agentOpen}
+                    onAgentToggle={() => setAgentOpen((v) => !v)}
+                    appearanceMode={appearance}
+                    onAppearanceToggle={() => setMode(appearance === "dark" ? "light" : "dark")}
+                    onBack={backToGallery}
                 />
             )}
+            {/* 失败提示：不弹窗、不阻塞，画布区顶部一条（后端不可达时用户能知道原因） */}
+            {error && view === "gallery" ? (
+                <div className="gallery-error-bar" role="alert" {...V}>
+                    {error}
+                </div>
+            ) : null}
+            {busy ? <div className="gallery-busy-veil" aria-hidden {...V} /> : null}
         </div>
-        </>
     );
 }

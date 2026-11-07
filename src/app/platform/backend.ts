@@ -19,7 +19,19 @@
  */
 
 export type Project = { id: string; name: string; mine: boolean; updatedAt?: string };
-export type CanvasDocMeta = { id: string; projectId: string; title: string; updatedAt?: string };
+export type CanvasDocMeta = {
+    id: string;
+    projectId: string;
+    title: string;
+    updatedAt?: string;
+    /**
+     * 乐观锁版本号（后端 canvas_documents.revision）。
+     * ★ 保存必须回传它：后端 `saveCanvas` 缺 revision 直接 400，
+     *   与库里不一致 → 409（防两个标签页互相覆盖）。
+     *   2026-11-07 补：此前 loadCanvas 没取这个字段 → 保存一直失败。
+     */
+    revision?: number;
+};
 /** 真实取值来自画布文档：`"owner"`（可写）或 `"read"`（只读）。源码只判 access !== "read"（je，L40370）。 */
 export type CanvasAccess = "read" | "owner";
 
@@ -38,14 +50,19 @@ export type CanvasMeta = {
 };
 
 /** 画布文档数据形状 */
-export type CanvasDocData = {
-    cards: Array<{ id: string; x: number; y: number; w: number; h: number; kind: string; params?: Record<string, unknown> }>;
-    connections: Array<{ id: string; from: string; to: string }>;
-    viewport?: { x: number; y: number; scale: number };
-};
+/**
+ * 画布文档数据的**唯一契约** = `editor/state/canvasDocContract.ts` 的 CanvasGraph
+ * （节点 NodeModel / 连线 ConnectionModel 的严格组合，不含任何宽松形状）。
+ *
+ * platform 层只做传输，不再自己描述"节点长什么样" —— 那是第二 owner。
+ * `import type` 编译后擦除，platform 不会因此产生对 editor 的运行时依赖。
+ */
+export type { CanvasGraph } from "../editor/state/canvasDocContract";
+import { graphFromUnknown, graphToWire as toWireGraph, type CanvasGraph } from "../editor/state/canvasDocContract";
 export type CanvasDoc = CanvasDocMeta & {
     access: CanvasAccess;
-    data: CanvasDocData;
+    /** 画布图（严格契约：见 editor/state/canvasDocContract.ts） */
+    data: CanvasGraph;
     /** 型号（画布级） */
     modelNumber?: string;
     /** 供应商（画布级） */
@@ -135,10 +152,33 @@ export type RecognitionTask = {
 export interface Backend {
     /** 项目列表（源码 projectPages，宿主注入 → 后端提供） */
     listProjects(): Promise<Project[]>;
+    /**
+     * 新建画布（POST /canvas）。后端 body 支持 title/modelNumber/supplier。
+     * 返回的 CanvasDoc 带真实 id —— 调用方拿它当 canvasId 进编辑器。
+     */
+    createCanvas(input: { title?: string; modelNumber?: string; supplier?: string }): Promise<CanvasDoc>;
     /** 打开/加载画布（源码宿主上下文 → 后端提供） */
     loadCanvas(canvasId: string): Promise<CanvasDoc>;
-    /** 保存画布 */
-    saveCanvas(doc: CanvasDoc): Promise<void>;
+    /**
+     * 保存画布。后端用 revision 做乐观锁：缺了 400，与库里不一致 409。
+     * 返回**新的 revision** —— 调用方必须用它更新本地版本，否则下次保存必然 409。
+     */
+    saveCanvas(doc: CanvasDoc): Promise<{ revision: number }>;
+    /**
+     * 复制整张画布（POST /canvas/:id/clone）。
+     * 后端做深复制 + 身份重映射（节点 id / 行 rid / origin / 连线端点 / groupId），
+     * 数据一字不变。**前端不要自己深拷贝整张画布** —— 那是第二份实现。
+     */
+    cloneCanvas(canvasId: string): Promise<CanvasDoc>;
+    /** 删除画布（DELETE /canvas/:id） */
+    deleteCanvas(canvasId: string): Promise<void>;
+    /**
+     * 重命名画布。
+     * 实现方式：后端「保存」接口强制要求 graph + revision（不能只传 title），
+     * 所以这里 = 读一次 → 用原 graph/revision 存回只改标题。
+     * 别处要改名请调这里，不要自己拼 PUT。
+     */
+    renameCanvas(canvasId: string, title: string): Promise<void>;
     /** 资产库（本地/在线素材） */
     listAssets(scope: "local" | "online"): Promise<Asset[]>;
     /** 上传媒体（单元格接图、卡片素材） */
@@ -303,16 +343,71 @@ export function createMockBackend(): Backend {
     ];
     const assets: Asset[] = [];
     const tasks = new Map<string, GenerationTask>();
+    /** 离线 mock 的画布表（与真实后端同构：id → 文档） */
+    const mockCanvasDocs = new Map<string, CanvasDoc>();
     return {
         listProjects: async () => projects,
-        loadCanvas: async (canvasId) => ({
-            id: canvasId,
-            projectId: "p1",
-            title: "基准画布",
-            access: "owner",
-            data: { cards: [], connections: [] },
-        }),
-        saveCanvas: async () => {},
+        /** 离线 mock：内存里维护画布表，行为与真实后端同构（新建/复制/删除/改名都能走通） */
+        createCanvas: async (input) => {
+            const doc: CanvasDoc = {
+                id: `mock-${Date.now().toString(36)}`,
+                projectId: "",
+                title: input.title ?? "",
+                revision: 0,
+                access: "owner",
+                data: { cards: [], connections: [], viewport: { x: 0, y: 0, scale: 1 } },
+                modelNumber: input.modelNumber ?? "",
+                supplier: input.supplier || undefined,
+            };
+            mockCanvasDocs.set(doc.id, doc);
+            return doc;
+        },
+        loadCanvas: async (canvasId) => {
+            const found = mockCanvasDocs.get(canvasId);
+            if (found) return found;
+            const doc: CanvasDoc = {
+                id: canvasId,
+                projectId: "p1",
+                title: "基准画布",
+                revision: 0,
+                access: "owner",
+                data: { cards: [], connections: [], viewport: { x: 0, y: 0, scale: 1 } },
+            };
+            mockCanvasDocs.set(canvasId, doc);
+            return doc;
+        },
+        saveCanvas: async (doc) => {
+            const nextRev = (mockCanvasDocs.get(doc.id)?.revision ?? doc.revision ?? 0) + 1;
+            mockCanvasDocs.set(doc.id, { ...doc, revision: nextRev });
+            return { revision: nextRev };
+        },
+        cloneCanvas: async (canvasId) => {
+            const src = mockCanvasDocs.get(canvasId);
+            const copy: CanvasDoc = {
+                ...(src ?? {
+                    id: canvasId,
+                    projectId: "",
+                    title: "基准画布",
+                    revision: 0,
+                    access: "owner" as const,
+                    data: { cards: [], connections: [] },
+                }),
+                id: `mock-${Date.now().toString(36)}`,
+                title: `${src?.title ?? "基准画布"}（副本）`,
+                revision: 0,
+                supplier: undefined,
+            };
+            mockCanvasDocs.set(copy.id, copy);
+            return copy;
+        },
+        deleteCanvas: async (canvasId) => {
+            mockCanvasDocs.delete(canvasId);
+        },
+        renameCanvas: async (canvasId, title) => {
+            const cur = mockCanvasDocs.get(canvasId);
+            if (!cur) throw new CanvasApiError("画布不存在", 404);
+            mockCanvasDocs.set(canvasId, { ...cur, title, revision: (cur.revision ?? 0) + 1 });
+        },
         listAssets: async (scope) => assets.filter((a) => a.scope === scope),
         uploadAsset: async (file) => {
             const a: Asset = { id: `a-${Date.now()}`, kind: "image", name: file.name, url: URL.createObjectURL(file), scope: "local" };
@@ -428,34 +523,98 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
             }));
         },
 
+        async createCanvas(input) {
+            const res = await api<{ data?: Record<string, unknown> }>("/canvas", {
+                method: "POST",
+                body: JSON.stringify({
+                    title: input.title ?? "",
+                    modelNumber: input.modelNumber ?? "",
+                    supplier: input.supplier ?? "",
+                }),
+            });
+            const doc = res?.data ?? {};
+            // 后端新建时写入 DEFAULT_GRAPH（或空图）→ 统一走契约转换
+            return {
+                id: String(doc.id ?? ""),
+                projectId: "",
+                title: String(doc.title ?? ""),
+                revision: Number(doc.revision) || 0,
+                access: "owner" as const,
+                data: graphFromUnknown(doc.graph),
+                modelNumber: String(doc.model_number ?? ""),
+                supplier: (doc.supplier as string) || undefined,
+                meta: (doc.meta as CanvasMeta) ?? undefined,
+            };
+        },
+
         async loadCanvas(canvasId: string) {
-            const res = await api(`/canvas/${encodeURIComponent(canvasId)}`);
-            const doc = (res as { data?: Record<string, unknown> }).data ?? {};
-            const graph = (doc.graph ?? {}) as { nodes?: unknown[]; connections?: unknown[]; viewport?: unknown };
+            const res = await api<{ data?: Record<string, unknown> }>(`/canvas/${encodeURIComponent(canvasId)}`);
+            const doc = res?.data ?? {};
+            /**
+             * ★ 两处曾经导致"存了读不回来 / 保存被拒"的 bug，都在这一行里修掉：
+             *   ① 旧实现把 graph.nodes 丢掉（cards 硬编码空数组）→ 刷新永远空画布；
+             *   ② 旧实现没取 revision → saveCanvas 缺乐观锁必被后端 400。
+             * 图的搬运统一走 shared 的唯一转换点（cards ↔ nodes）。
+             */
             return {
                 id: String(doc.id ?? canvasId),
                 projectId: String(doc.project_id ?? ""),
                 title: String(doc.title ?? ""),
-                access: "owner",
-                data: { cards: [], connections: [], viewport: graph.viewport as CanvasDocData["viewport"] },
+                revision: Number(doc.revision) || 0,
+                access: "owner" as const,
+                data: graphFromUnknown(doc.graph),
                 modelNumber: String(doc.model_number ?? ""),
-                supplier: (doc.supplier as string) ?? undefined,
+                supplier: (doc.supplier as string) || undefined,
                 meta: (doc.meta as CanvasMeta) ?? undefined,
             };
         },
 
         async saveCanvas(doc: CanvasDoc) {
             // 后端 v2 是 PUT /canvas/:id（源项目用 POST —— 唯一的方法差异，已登记）
-            await api(`/canvas/${encodeURIComponent(doc.id)}`, {
+            const res = await api<{ data?: { revision?: unknown } }>(`/canvas/${encodeURIComponent(doc.id)}`, {
                 method: "PUT",
                 body: JSON.stringify({
+                    // ★ 乐观锁：后端缺这个字段直接 400，与库里不一致 409
+                    revision: doc.revision ?? 0,
                     title: doc.title,
                     modelNumber: doc.modelNumber ?? "",
                     supplier: doc.supplier ?? "",
                     meta: doc.meta ?? {},
-                    graph: { nodes: doc.data.cards, connections: doc.data.connections, viewport: doc.data.viewport },
+                    graph: toWireGraph(doc.data),
                 }),
             });
+            // 回传新 revision：调用方据此更新本地版本，否则下一次保存必然 409
+            return { revision: Number(res?.data?.revision) || (doc.revision ?? 0) + 1 };
+        },
+
+        async cloneCanvas(canvasId: string) {
+            /**
+             * 后端 clone 只 RETURNING 摘要（不含 graph），所以这里补一次 load
+             * 才能给调用方完整文档；否则调用方拿到的是一张"没有内容的画布"。
+             */
+            await api(`/canvas/${encodeURIComponent(canvasId)}/clone`, { method: "POST" });
+            const list = await api<{ data?: Array<{ id?: string }> }>("/canvas");
+            const rows = Array.isArray(list?.data) ? list.data : [];
+            // 列表按 updated_at DESC，刚克隆的必在首位
+            const newId = String(rows[0]?.id ?? "");
+            if (!newId) throw new CanvasApiError("复制成功但拿不到新画布 id", 500);
+            const self = this as unknown as Backend;
+            return self.loadCanvas(newId);
+        },
+
+        async deleteCanvas(canvasId: string) {
+            await api(`/canvas/${encodeURIComponent(canvasId)}`, { method: "DELETE" });
+        },
+
+        async renameCanvas(canvasId: string, title: string) {
+            /**
+             * 后端「保存」强制要求 graph + revision（不能只传 title），
+             * 所以改名 = 读一次 → 用原图/原版本只改标题存回。
+             * 这样乐观锁仍在（期间别人改过会 409，不会静默覆盖）。
+             */
+            const self = this as unknown as Backend;
+            const doc = await self.loadCanvas(canvasId);
+            await self.saveCanvas({ ...doc, title });
         },
 
         async listAssets(scope: string) {

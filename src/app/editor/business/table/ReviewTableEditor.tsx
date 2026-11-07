@@ -404,6 +404,34 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
         [columns.length, commitCell, editing, focusTable, rows],
     );
 
+    /**
+     * 键盘填充（Excel Ctrl+D 向下 / Ctrl+R 向右）：
+     * 选区内以**首行/首列为源**铺满其余（跳过锁定行）；单行/单列选区无对象 = 不响应。
+     */
+    const fillSelectionByCopy = useCallback(
+        (axis: "down" | "right") => {
+            if (!selRect) return;
+            const { r1, r2, c1, c2 } = selRect;
+            if (axis === "down" && r2 <= r1) return;
+            if (axis === "right" && c2 <= c1) return;
+            const nextRows = rows.map((row) => ({ ...row, c: [...row.c] }));
+            let touched = false;
+            for (let r = r1; r <= r2; r += 1) {
+                const row = nextRows[r];
+                if (!row || (axis === "down" && isRowVerified(verifiedRids, row.rid))) continue;
+                for (let c = c1; c <= c2; c += 1) {
+                    const src = axis === "down" ? nextRows[r1]?.c[c] : nextRows[r]?.c[c1];
+                    if (src === undefined) continue;
+                    if (axis === "down" ? r === r1 : c === c1) continue;
+                    row.c[c] = src;
+                    touched = true;
+                }
+            }
+            if (touched) commitWithHistory(nextRows);
+        },
+        [commitWithHistory, rows, selRect, verifiedRids],
+    );
+
     // ══════════ 键盘唯一实现（表格容器与输入法代理共用）══════════
     const handleTableKey = useCallback(
         (input: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; target: EventTarget | null }): boolean => {
@@ -435,6 +463,12 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
             // 全选（Excel：Ctrl+A 第一次选数据区）
             if (mod && key === "a") {
                 if (rows.length) setRect(0, 0, rows.length - 1, columns.length - 1);
+                return true;
+            }
+            // 键盘填充（Excel Ctrl+D 向下 / Ctrl+R 向右）：不依赖鼠标点中 6px 小方块，
+            // 手柄按不动时的等价出口
+            if (mod && (key === "d" || key === "r")) {
+                fillSelectionByCopy(key === "d" ? "down" : "right");
                 return true;
             }
             // Home / Ctrl+Home
@@ -487,7 +521,7 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
             }
             return false;
         },
-        [anchor, clearSelection, clearSelectionContent, columns.length, copySelection, moveSelection, readOnly, redoRows, rows, startEditAt, undoRows, setRect],
+        [anchor, clearSelection, clearSelectionContent, columns.length, copySelection, fillSelectionByCopy, moveSelection, readOnly, redoRows, rows, setRect, startEditAt, undoRows],
     );
 
     // ══════════ 输入法代理（body 挂隐藏 input，只接管 td 上的点击 —— 源项目整块保留）══════════
@@ -713,6 +747,7 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                 /**
                  * 拖到表格下方留白：Excel 允许拖出表尾扩新行 —— 用最后一行的
                  * 底边 + 行高外推行号（列取鼠标所在列；出界列不扩）。
+                 * 上限 200 行：防手抖拖出几千行的灾难。
                  */
                 const lastCell = wrap.querySelector(`td[data-cell="${rows.length - 1}:0"]`);
                 if (!lastCell) return null;
@@ -724,7 +759,7 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                 if (col < 0) return null;
                 // 用**真实行高**换算（列宽/行高可能被拖过，不能用常量 22 猜）
                 const step = Math.max(1, Math.floor((y - lr.bottom) / lr.height) + 1);
-                return { row: rows.length - 1 + step, col };
+                return { row: Math.min(rows.length - 1 + step, rows.length - 1 + 200), col };
             };
             const onMove = (e: MouseEvent) => {
                 const hit = hitCell(e.clientX, e.clientY);
@@ -732,10 +767,20 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                 const cur = fillRef.current;
                 if (!cur) return;
                 const from = cur.from;
-                // 只允许沿选区主导方向延伸（Excel 语义：拖出矩形=扩展行或列，不同时拐弯）
-                const vertical = from.r2 - from.r1 >= from.c2 - from.c1;
+                /**
+                 * 轴向 = **你往哪拖**（Excel 规则；旧实现按选区长宽比判，
+                 * 1 行×2 列往下拖走横轴分支 = 什么都不填 → 用户报"没生效"）。
+                 * 行外扩量 vs 列外扩量，谁大走谁；斜拖行优先（Excel 同）。
+                 */
+                const growDown = Math.max(0, hit.row - from.r2);
+                const growUp = Math.max(0, from.r1 - hit.row);
+                const growRight = Math.max(0, hit.col - from.c2);
+                const growLeft = Math.max(0, from.c1 - hit.col);
+                const growV = Math.max(growDown, growUp);
+                const growH = Math.max(growRight, growLeft);
                 let preview: SelectionRect;
-                if (vertical) preview = { r1: Math.min(from.r1, hit.row), c1: from.c1, r2: Math.max(from.r2, hit.row), c2: from.c2 };
+                if (growV === 0 && growH === 0) preview = from;
+                else if (growV >= growH) preview = { r1: Math.min(from.r1, hit.row), c1: from.c1, r2: Math.max(from.r2, hit.row), c2: from.c2 };
                 else preview = { r1: from.r1, c1: Math.min(from.c1, hit.col), r2: from.r2, c2: Math.max(from.c2, hit.col) };
                 setFill({ from, preview });
             };
@@ -887,11 +932,21 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
         const cr = cell.getBoundingClientRect();
         const wr = tableWrapRef.current.getBoundingClientRect();
         // 滚动偏移：cell 在滚动容器内，用 offsetLeft 系更稳 —— 这里直接用矩形差 + scrollLeft
-        // 对准选区外框角点：外框是 inset 2px（角点在 cr.right-2），柄宽 7px 居中再退 3.5
-        const x = cr.right - wr.left + tableWrapRef.current.scrollLeft - 6;
-        const y = cr.bottom - wr.top + tableWrapRef.current.scrollTop - 6;
+        // 柄盒 14px（视觉 6px 居中 + 透明命中圈 4px）：让**视觉方块中心**压在
+        // 选区外框角点（inset 2px → 角在 cr.right-2），盒左上 = 角 -2 + … = right-9
+        const x = cr.right - wr.left + tableWrapRef.current.scrollLeft - 9;
+        const y = cr.bottom - wr.top + tableWrapRef.current.scrollTop - 9;
         return { x, y };
     }, [fill, selRect, rows.length]);
+
+    /** 拖动中的填充计数徽标（Excel 的「填充 N 个单元格」反馈 —— 用户此前以为没生效就因缺它） */
+    const fillBadgeText = useMemo(() => {
+        if (!fill) return null;
+        const a = (fill.preview.r2 - fill.preview.r1 + 1) * (fill.preview.c2 - fill.preview.c1 + 1);
+        const b = (fill.from.r2 - fill.from.r1 + 1) * (fill.from.c2 - fill.from.c1 + 1);
+        const n = a - b;
+        return n > 0 ? `填充 ${n} 格` : null;
+    }, [fill]);
 
     // ══════════ 渲染 ══════════
     return (
@@ -1230,6 +1285,12 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                     onMouseDown={startFillDrag}
                     {...V}
                 />
+            ) : null}
+            {/* 拖动填充时的计数徽标（Excel「填充 N 个单元格」同款反馈位） */}
+            {fill && fillBadgeText ? (
+                <div className="review-fill-badge" style={{ left: handlePos!.x, top: handlePos!.y + 16 }} {...V}>
+                    {fillBadgeText}
+                </div>
             ) : null}
 
             {/* 末尾留白：不是行（按下冒泡=拖卡；Excel 的"下方永远有格子"手感） */}

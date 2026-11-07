@@ -65,7 +65,6 @@ import type { NodeModel } from "./nodes/nodeModel";
 import { DEMO_NODES } from "./nodes/demoNodes";
 import { StageMinimap } from "./StageMinimap";
 import { organizeCanvas } from "./organize";
-import { useCanvasPersistence } from "./state/useCanvasPersistence";
 import { Toast } from "./view/Toast";
 import { StageHint } from "./StageHint";
 import { loadSkills, useSkillCatalog } from "./skills/skillCatalogStore";
@@ -81,7 +80,17 @@ export type StageCard = {
 };
 
 /** 画布状态由 EditorShell 提升后传入（Agent 面板与它共用同一份） */
-export function EditorStage({ doc }: { doc: CanvasDocState }) {
+export function EditorStage({
+    doc,
+    canEdit,
+    onSave,
+}: {
+    doc: CanvasDocState;
+    /** 是否可写（唯一来源：EditorShell 的持久化层，判据 access !== "read"） */
+    canEdit: boolean;
+    /** 排一次保存（防抖 600ms，由 EditorShell 的持久化层落盘） */
+    onSave: () => void;
+}) {
     const stageRef = useRef<HTMLDivElement | null>(null);
     /**
      * 源码把拖卡入口挂在卡片 article 上（L68105 onPointerdown: (_) => Ai(_, l)），
@@ -152,8 +161,7 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
     const toggleRunCollapsed = (agentRunId: string) =>
         setCollapsedRunIds((prev) => (prev.includes(agentRunId) ? prev.filter((x) => x !== agentRunId) : [...prev, agentRunId]));
 
-    /** 持久化接缝：权限（源码 je）+ 600ms 防抖存档（源码 ke）*/
-    const persistence = useCanvasPersistence("p1", null);
+    /** 持久化由 EditorShell 统一持有（本组件只消费 canEdit / onSave，不另建账号体系） */
     /** 轻提示（替代宿主 h.notify） */
     const [toast, setToast] = useState<string | null>(null);
     useEffect(() => {
@@ -285,7 +293,7 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
         viewport: () => viewport,
         cardById: (cid) => toGeoCard(nodes.find((x) => x.id === cid)),
         geoCtx: geoCtxForDrag,
-        canEdit: () => persistence.canEdit,
+        canEdit: () => canEdit,
         addConnection: (c) => {
             void dispatchIntent(
                 {
@@ -805,7 +813,7 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
                         const n = nodes.find((x) => x.id === c.id);
                         return n ? visualHeightOf(n, measured[n.id] ?? null) : c.h;
                     }}
-                    editable={persistence.canEdit}
+                    editable={canEdit}
                     items={connections}
                     selectedId={selectedConnection}
                     draft={connDrag.drag ? { from: connDrag.drag.fromId, fromPort: connDrag.drag.fromPort, x: connDrag.drag.x, y: connDrag.drag.y } : null}
@@ -1143,7 +1151,7 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
                     // 源码 h.notify(message)：宿主能力不可复制，走本地位移提示（同一文案）
                     setToast(result.message);
                     // 源码 ke()：整理后存档（本层只管排队，后端实现由 platform/backend 决定）
-                    persistence.requestSave();
+                    onSave();
                 }}
                 stageW={size.w}
                 stageH={size.h}
@@ -1151,7 +1159,7 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
                 nodes={positionedNodes.map(toMinimapNode)}
                 selectedIds={selection}
                 // 源码：整理按钮 disabled = !je（权限）；.on 与文案看 Ve.length（选中数）
-                canEdit={persistence.canEdit}
+                canEdit={canEdit}
                 selectionCount={selection.length}
                 onPanTo={(worldX, worldY) => {
                     // 源码 d6：viewport.x = stageW/2 - worldX*scale
