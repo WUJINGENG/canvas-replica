@@ -18,8 +18,8 @@
  */
 import type { NodeModel } from "../nodes/nodeModel";
 import type { ConnectionModel } from "../nodes/demoConnections";
-import { REVIEW_HEADERS, COL, sizeWithWaste } from "./reviewRows";
-import { tableConfigOf, newTaskRow } from "../nodes/table/tableModel";
+import { REVIEW_HEADERS, COL, sizeWithWaste, type ReviewRow } from "./reviewRows";
+import { tableConfigOf, newTaskRow, type TableRowCard } from "../nodes/table/tableModel";
 import { setRowCards, setTableShape } from "../nodes/table/tableOps";
 import { isReviewTable } from "./reviewTable";
 import { BUSINESS_NODE_TYPES } from "./plugin";
@@ -31,12 +31,7 @@ export type ReviewSync = {
     fromCardId: string;
     /** 来源图纸指纹（DXF 的 sourceSha256 / 图片的附件路径） */
     fromSha: string;
-    /**
-     * 所属画布 id —— **行身份的作用域**（用户口径 2026-11-07）：
-     * 同一张 DXF/图片放进画布 A 和画布 B，属于**两套身份**，互不相干。
-     * 缺省（旧调用）时退化为只按来源发号（老行为），新调用必须带上。
-     */
-    canvasId?: string;
+
     /** 写盘时间（仅记录，不参与判断） */
     at: number;
 };
@@ -58,16 +53,36 @@ export function writeRowsIntoReviewNode(node: NodeModel, rows: string[][], sync:
     // 行一律按 12 列归一化（多截少补），避免上游列数与业务列数不一致时错位
     const normalized = rows.map((row) => columns.map((_c, i) => String(row[i] ?? "")));
     /**
-     * 出生地发号：种子 = **画布 + 来源**。
-     *   · 同一画布 + 同一来源 → 永远同一批号（重复同步/重识别不换身份）；
-     *   · 不同画布 + 同一来源 → 天然不同号（这是"身份绑定画布"的落点）；
-     *   · 复制画布时后端还会再重映射一次（两层保险，见 services/canvas-clone.js）。
+     * 出生地发号：种子 = **图纸指纹**（不含画布 id）。
+     *
+     * 为什么确定性号在这里是安全的：DXF 是**前端纯函数解析**，同一份文件 + 同一解析器版本
+     * → 输出逐字一致 → 重复解析得到同一批号，不会"换主人"。
+     * （对比：图片识别是模型产内容，每次结果可能不同 → 那条链路必须用后端一次性 uuid。）
+     *
+     * 为什么不需要画布 id：两份画布提取同一份图纸得到同一批号，但它们各自活在自己画布的
+     * graph 里（物理隔离），复制画布时后端还会把所有 rid 重映射（第二层）→ 不会串。
      */
-    const seed = `${sync.canvasId ?? ""}|${sync.fromSha}`;
-    const cards = normalized.map((cells, rowIndex) => newTaskRow(columns, seed, rowIndex, cells));
+    const cards = normalized.map((cells, rowIndex) => newTaskRow(columns, sync.fromSha, rowIndex, cells));
     return withBusiness(setTableShape(node, columns, cards), { role: "review", sync });
 }
 
+/**
+ * 把**识别产出的行**写进核对表（保留行身份与文字框）。
+ *
+ * 与 writeRowsIntoReviewNode 的区别：
+ *   · 那个是 DXF 路径（纯文本行，前端自己发确定性号，没有文字框）；
+ *   · 这个是图片识别路径（行 = { rid(后端uuid), c, box? }，一个字段都不能丢）。
+ * 两者都走同一个写出口 setTableShape，所以"存储形状"仍然只有一处定义。
+ */
+export function writeRecognitionRowsIntoReviewNode(node: NodeModel, rows: readonly ReviewRow[], sync: ReviewSync): NodeModel {
+    const columns = REVIEW_HEADERS.slice();
+    const cards: TableRowCard[] = rows.map((row) => ({
+        rid: row.rid,                                   // 后端发的 uuid，原样用
+        c: columns.map((_c, i) => String(row.c[i] ?? "")),
+        ...(row.box ? { box: row.box } : {}),           // 文字框一并落盘
+    }));
+    return withBusiness(setTableShape(node, columns, cards), { role: "review", sync });
+}
 /**
  * 连线断了：把当初同步来的行清空（保留 12 列表头），并抹掉同步凭据。
  * 抹掉凭据是为了「重连时能再写一次」，也避免后续误清用户手敲的数据。
@@ -88,7 +103,7 @@ function clearSyncedRows(node: NodeModel): NodeModel {
  *
  * @returns 有改动时返回新的 nodes 数组；无改动返回 null（调用方据此跳过 setState，避免自激）
  */
-export function syncDxfRowsIntoReviews(nodes: NodeModel[], connections: ConnectionModel[], canvasId?: string): NodeModel[] | null {
+export function syncDxfRowsIntoReviews(nodes: NodeModel[], connections: ConnectionModel[]): NodeModel[] | null {
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const patches = new Map<string, NodeModel>();
 
@@ -117,7 +132,6 @@ export function syncDxfRowsIntoReviews(nodes: NodeModel[], connections: Connecti
                     fromCardId: upstream.id,
                     fromSha: sourceSha,
                     at: Date.now(),
-                    canvasId,
                 }),
             );
             continue;
@@ -226,10 +240,8 @@ export function syncWasteIntoReviews(
 export function syncBusinessData(
     nodes: NodeModel[],
     connections: ConnectionModel[],
-    /** 当前画布 id（行身份作用域；见 ReviewSync.canvasId） */
-    canvasId?: string,
 ): NodeModel[] | null {
-    const withRows = syncDxfRowsIntoReviews(nodes, connections, canvasId);
+    const withRows = syncDxfRowsIntoReviews(nodes, connections);
     const base = withRows ?? nodes;
     const withWaste = syncWasteIntoReviews(base, connections);
     if (withWaste) return withWaste;

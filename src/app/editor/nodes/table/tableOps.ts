@@ -71,7 +71,8 @@ export function setTableShape(node: NodeModel, columns: string[], cards: readonl
     return writeCards(
         node,
         columns,
-        cards.map((card) => ({ rid: card.rid, c: card.c.slice() })),
+        // 整条复制（含 box 等特征）：只换定位、不丢行身上的任何东西
+        cards.map((card) => ({ ...card, c: card.c.slice() })),
     );
 }
 
@@ -84,7 +85,7 @@ export function setRowCards(node: NodeModel, cards: readonly TableRowCard[]): No
     return writeCards(
         node,
         cfg.columns,
-        cards.map((card) => ({ rid: card.rid, c: card.c.slice() })),
+        cards.map((card) => ({ ...card, c: card.c.slice() })),
     );
 }
 

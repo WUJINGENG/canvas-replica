@@ -35,7 +35,8 @@ import { AVATAR, CHEVRON, CLOSE, FILE, IMAGE, PLUS, SEND, WELCOME } from "./node
 import { extractModelNumber } from "./business/extractModelNumber";
 import { buildDxfBusiness } from "./business/dxf/dxf-business";
 import { withBusiness } from "./business/types";
-import { writeRowsIntoReviewNode } from "./business/sync";
+import { writeRowsIntoReviewNode, writeRecognitionRowsIntoReviewNode } from "./business/sync";
+import { rowsFromRecognition } from "./business/reviewRows";
 import { autoLinkConnections } from "./business/relations";
 import { BUSINESS_NODE_TYPES } from "./business/plugin";
 import { createCardOfRegisteredType } from "./creation";
@@ -185,8 +186,9 @@ export function AgentPanel({ open, onClose, doc, canvasId }: { open: boolean; on
      *   没有任何读取方会读到（DXF 卡/核对表/下游全读不到）。
      *   现在与 DXF 上传走同一套：createCardOfRegisteredType + withBusiness。
      */
-    const handleImages = async (list: Attach[]) => {
+    const handleImages = async (list: Attach[]): Promise<{ refs: { ref: string; kind: "path" }[]; nodeIds: string[] }> => {
         const refs: { ref: string; kind: "path" }[] = [];
+        const nodeIds: string[] = [];
         const created: NodeModel[] = [];
         for (const a of list) {
             const meta = a.url ? await readImageMeta(a.url) : { width: 1024, height: 1024 };
@@ -202,8 +204,7 @@ export function AgentPanel({ open, onClose, doc, canvasId }: { open: boolean; on
             });
             if (!base) throw new Error("画布不支持模板图片节点（注册表里找不到 infinite-canvas.template-image）");
 
-            created.push(
-                withBusiness(base, {
+            const nodeWithBiz = withBusiness(base, {
                     role: "template",
                     attachment: {
                         path: String(up.path),
@@ -212,11 +213,12 @@ export function AgentPanel({ open, onClose, doc, canvasId }: { open: boolean; on
                         width: meta.width,
                         height: meta.height,
                     },
-                }),
-            );
+                });
+            created.push(nodeWithBiz);
+            nodeIds.push(nodeWithBiz.id);
         }
         if (created.length) doc.setNodes((prev) => [...prev, ...created]);
-        return refs;
+        return { refs, nodeIds };
     };
 
     /**
@@ -270,7 +272,7 @@ export function AgentPanel({ open, onClose, doc, canvasId }: { open: boolean; on
                 ? writeRowsIntoReviewNode(
                       withBusiness(reviewBase, { role: "review" }),
                       parsed.rows.map((r) => r.c),
-                      { fromCardId: base.id, fromSha: parsed.dxf.sourceSha256, at: Date.now(), canvasId },
+                      { fromCardId: base.id, fromSha: parsed.dxf.sourceSha256, at: Date.now() },
                   )
                 : null;
 
@@ -292,16 +294,62 @@ export function AgentPanel({ open, onClose, doc, canvasId }: { open: boolean; on
         return summary;
     };
 
-    /** 轮询识别任务直到结束（照后端 GET /ai/recognize/:taskId） */
-    const pollRecognition = async (taskId: string): Promise<string> => {
+    /**
+     * 找或建「核对表」（图片识别的落点）。
+     *
+     * 口径（对应源项目 project.tsx）：一个画布一条业务线，已有核对表就复用；
+     * 没有就在这批图片右侧建一张，并把图片连到核对表上（连线=业务语义开关）。
+     * 返回核对表节点 id（可能刚建、还没进 doc.nodes，靠 id 写表时再替换）。
+     */
+    const ensureReviewNode = (imageNodeIds: string[]): string | null => {
+        const existing = doc.nodes.find((n) => n.nodeType === BUSINESS_NODE_TYPES.review);
+        if (existing) return existing.id;
+        const anchor = doc.nodes.find((n) => imageNodeIds.includes(n.id)) ?? doc.nodes[doc.nodes.length - 1];
+        if (!anchor) return null;
+        const GAP = 80;
+        const x = anchor.x + (anchor.w ?? 340) + GAP;
+        const y = anchor.y;
+        const base = createCardOfRegisteredType(BUSINESS_NODE_TYPES.review, x, y, { x, y });
+        if (!base) return null;
+        const reviewNode = withBusiness(base, { role: "review" });
+        doc.setNodes((prev) => [...prev, reviewNode]);
+        // 连线：按业务关系唯一实现补（图片 → 核对表）
+        doc.setConnections?.((prev) => autoLinkConnections([...doc.nodes, reviewNode], prev) ?? prev);
+        return reviewNode.id;
+    };
+
+    /**
+     * 轮询识别任务：**边出边看 + 终态写表**。
+     *
+     * 行身份 = 后端下发的 `rowUids`（一次性 uuid），文字框 = 模型给的 text_bbox；
+     * 两者都由 rowsFromRecognition 解析出来后，经 writeRecognitionRowsIntoReviewNode
+     * 一次写进核对表的 rowCards（`rid + c + box` 整条落盘，不许丢字段）。
+     */
+    const pollRecognition = async (taskId: string, reviewNodeId: string | null): Promise<string> => {
+        /** 写表（同步凭据只用于判重，不参与发号） */
+        const writeRows = (items: unknown[]) => {
+            if (!reviewNodeId || !items.length) return 0;
+            const rows = rowsFromRecognition(items, taskId);
+            if (!rows.length) return 0;
+            const sync = { fromCardId: reviewNodeId, fromSha: `recognize:${taskId}`, at: Date.now() };
+            doc.setNodes((prev) =>
+                prev.map((n) => (n.id === reviewNodeId ? writeRecognitionRowsIntoReviewNode(n, rows, sync) : n)),
+            );
+            return rows.length;
+        };
+
         for (let i = 0; i < 90; i += 1) {
             await new Promise((r) => setTimeout(r, 2000));
             const task = await getBackend().getRecognitionTask(taskId);
+            const items = Array.isArray(task.items) ? task.items : [];
+            // 边出边看：每完成一张就把当前结果写一次（用户能看见行在长出来）
+            if (items.length) writeRows(items);
             if (["done", "failed", "cancelled"].includes(task.status)) {
-                if (task.status !== "done") return `识别${task.status === "failed" ? "失败" : "已取消"}${task.error ? `：${task.error}` : ""}`;
-                const items = Array.isArray(task.items) ? (task.items as { rows?: unknown[] }[]) : [];
-                const rowCount = items.reduce((n, it) => n + (Array.isArray(it.rows) ? it.rows.length : 0), 0);
-                return `识别完成：${items.length} 张图纸，共 ${rowCount} 行。`;
+                if (task.status !== "done") {
+                    return `识别${task.status === "failed" ? "失败" : "已取消"}${task.error ? `：${task.error}` : ""}`;
+                }
+                const written = writeRows(items);
+                return `识别完成：${items.length} 张图纸，共 ${written} 行。`;
             }
         }
         return "识别任务仍在后台运行，稍后可在画布上查看结果。";
@@ -350,11 +398,14 @@ export function AgentPanel({ open, onClose, doc, canvasId }: { open: boolean; on
                         text: "识别需要型号：请在消息里写上型号（例如「型号：KS1267」或直接写 KS1267），后端按型号归档识别结果。",
                     });
                 } else {
-                    const refs = await handleImages(images);
+                    const { refs, nodeIds } = await handleImages(images);
+                    // 落点：找/建核对表（一个画布一条业务线；图片连到核对表上）
+                    const reviewNodeId = ensureReviewNode(nodeIds);
                     addMsg({ role: "assistant", text: `已放入 ${refs.length} 张图纸，正在识别…` });
-                    const task = await getBackend().startRecognition({ modelNumber: effectiveModel, images: refs });
+                    // canvasId = 任务归属（后端 recognition_tasks.canvas_id）—— 与"行身份绑定画布"无关，行号仍由后端 uuid 发放
+                    const task = await getBackend().startRecognition({ modelNumber: effectiveModel, images: refs, canvasId });
                     if (!task.id) throw new Error("后端没有返回识别任务 id");
-                    addMsg({ role: "assistant", text: await pollRecognition(task.id) });
+                    addMsg({ role: "assistant", text: await pollRecognition(task.id, reviewNodeId) });
                 }
             }
         } catch (reason) {

@@ -859,7 +859,12 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
             const source = rows[rowIndex];
             if (!source) return;
             const used = new Set(rows.map((r) => r.rid));
-            const copy: ReviewRow = { rid: newUserRid(used), c: [...source.c] };
+            /**
+             * 复制行 = **整条沿用源行的特征，只换身份**：
+             *   内容 / 文字框(box) / 标记等全部继承，唯一不同的是新 rid。
+             *   （只拿 c 会把 box 丢掉 → 复制出来的行点不到原图位置。）
+             */
+            const copy: ReviewRow = { ...source, rid: newUserRid(used), c: [...source.c] };
             const nextRows = [...rows];
             nextRows.splice(rowIndex + 1, 0, copy);
             commitWithHistory(nextRows);

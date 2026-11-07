@@ -14,14 +14,15 @@
 //       AI 行：`r{ri}-p{taskKey}x{ri}`；用户复制行：`r-1-{随机5位}`
 //   · 解析失败不抛错，返回空数组（卡片显示"待识别"），避免把节点打崩
 
-export type ReviewRowBox = [number, number, number, number];
+/** 文字框类型（唯一 owner 在 tableModel 的 RowBox） */
+export type ReviewRowBox = import("../nodes/table/tableModel").RowBox;
 
 export type ReviewRow = {
     /** 永久行 id（发一次永不换；重提取换新） */
     rid: string;
     /** 12 列单元格 */
     c: string[];
-    /** 归一化定位框 [左,上,右,下]（0~1）；模型没给就没有这个字段 */
+    /** 归一化定位框 [左,上,右,下]（0~1）；模型没给就没有这个字段。**它是行的一部分**：复制行要沿用、读写要一路带着 */
     box?: ReviewRowBox;
     /** 人工改过 */
     edited?: boolean;
@@ -83,26 +84,18 @@ function pickMaterials(parsed: unknown): MaterialLike[] {
     return [];
 }
 
-/** 任务 id → rid 的唯一域种子（取前 8 位可读字符） */
-export function taskKeyOf(taskId: string): string {
-    const clean = String(taskId || "").replace(/[^0-9a-zA-Z]/g, "");
-    return clean.slice(0, 8) || "notask";
-}
-
-/** AI 行号：同一任务同一行永远同一个号 */
-export function ridOfTaskRow(taskId: string, rowIndex: number): string {
-    return `r${rowIndex}-p${taskKeyOf(taskId)}x${rowIndex}`;
-}
-
-/** 用户造的行号（复制行 / 插入行）：随机尾段，互不相同 */
-export function ridOfUserRow(existing?: Iterable<string>): string {
-    const seen = new Set(existing || []);
-    let id = "";
-    do {
-        id = `r-1-${Math.random().toString(36).slice(2, 7)}`;
-    } while (seen.has(id));
-    return id;
-}
+/**
+ * rid 生成规则**唯一 owner 在 nodes/table/tableModel.ts**（这里只是转发，
+ * 避免"同一套发号规则两个文件各写一份"——那是第二 owner 的开头）。
+ *
+ * 一次性发放、不推导、不补号：
+ *   · ridOfTaskRow —— 只给 DXF 用（内容确定性，允许确定性号）
+ *   · ridOfUserRow —— 用户造行（一次性随机）
+ *   · 图片识别的行号**由后端 uuid 发放**，不在这里生成
+ */
+export { taskKeyOf, ridOfTaskRow, ridOfUserRow } from "../nodes/table/tableModel";
+/* 本文件内部也要用这两个（re-export 不会把名字带进本文件作用域） */
+import { taskKeyOf, ridOfTaskRow } from "../nodes/table/tableModel";
 
 /** 模型给的 text_bbox → 归一化框（不合法就丢弃，不猜） */
 export function boxFromRaw(raw: unknown): ReviewRowBox | undefined {

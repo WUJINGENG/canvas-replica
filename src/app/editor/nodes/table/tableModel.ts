@@ -28,11 +28,22 @@ export const TABLE_MAX_CELL_CHARS = 20000;   // V0
  *   定位一行用 `nodeId + rid` 组合（节点 id 在复制画布时会被后端重映射），
  *   所以 rid 可以短（`r0-pABCx0` / `r-1-k3f9a`），不必上 UUID。
  */
+/**
+ * 文字框：模型给的 text_bbox 归一化后 [左,上,右,下]（0~1，相对整张图）。
+ * 只有"图片识别"产出的行才有；DXF 行 / 人工行没有这个字段。
+ */
+export type RowBox = [number, number, number, number];
+
 export type TableRowCard = {
-    /** 行身份（表内唯一；生成规则见 newRow / ridOfTaskRow / ridOfUserRow） */
+    /** 行身份（表内唯一；一次性发放，规则见 ridOfTaskRow / ridOfUserRow） */
     rid: string;
     /** 行内容（列数与 columns 对齐） */
     c: string[];
+    /**
+     * 文字框（可选）—— **行的一部分，不是额外信息**：
+     * 复制行要一并沿用，写盘/读盘要一路带着，否则"点行高亮原图"就定位不到。
+     */
+    box?: RowBox;
 };
 
 export type TableConfig = {
@@ -110,8 +121,14 @@ export function newUserRow(columns: readonly string[], existing: Iterable<string
 }
 
 /**
- * 任务造的行（DXF 解析 / AI 识别写入）：**确定性号** —— 同一任务同一行永远同一个号。
- * 所以同一份图纸重复同步，行身份不变，下游引用不会断。
+ * DXF 解析造的行：**确定性号**（种子 = 图纸指纹，行号参与）。
+ *
+ * 为什么这里允许确定性（全项目唯一允许的地方）：
+ *   DXF 是**前端纯函数解析** —— 同一份文件 + 同一解析器版本 → 输出逐字一致，
+ *   所以"重复解析得到同一批号"不会让号换主人（不存在漂移）。
+ *
+ * ⚠ 图片识别**不许**走这里：模型产内容是**不确定的**（排法/行数每次可能不同），
+ *   必须用后端下发的一次性 uuid（`items[].rowUids`）。判据见 docs/数据归属规范.md。
  */
 export function newTaskRow(columns: readonly string[], taskId: string, rowIndex: number, cells: readonly string[] = []): TableRowCard {
     return {
@@ -125,34 +142,33 @@ export function protocolParamsOf(node: NodeModel): Record<string, unknown> {
 }
 
 /**
- * 派生"迁移号"：给**没有身份的老结构**（rows + 可选 rowRids）补一个稳定号。
- *
- * 只用确定性前缀 `m-{下标}`：同一份老数据每次读都得到同一个号（重复读不会换人）。
- * 它只是"读时的兜底"，一旦发生一次写入，号就落成卡片固定下来，此后跟着行走。
+ * 文字框归一化（**唯一校验实现**）：必须正好 4 个 0~1 的有限数字，否则丢弃。
+ * 不合法就"没有这个字段"，绝不猜一个框出来。
  */
-function migratedRid(index: number): string {
-    return `m-${index}`;
+export function normalizeBox(raw: unknown): RowBox | undefined {
+    if (!Array.isArray(raw) || raw.length !== 4) return undefined;
+    const nums = raw.map((v) => Number(v));
+    if (!nums.every((n) => Number.isFinite(n) && n >= 0 && n <= 1)) return undefined;
+    return [nums[0], nums[1], nums[2], nums[3]];
 }
-
 /**
  * 等价 nP(l)：取表格配置并做与源码一致的最小归一化（列/行/格上限、列名兜底）。
  *
- * 【2026-11-07 换血要点】
- *   · 行一律解析成 **rowCards**（内容 + 身份一体的真相），`rows` 只是它的投影；
- *   · **纯函数**：不修改节点里的对象（旧实现会 mutate protocolParams.table）；
- *   · 兼容两种存储：新结构读 rowCards；老结构（rows + rowRids）派生确定性迁移号；
- *   · 读取方拿到的 rows 形状与以前完全一致 → 8 个读取方零改动。
+ * 【2026-11-07 卡片化 + 零兜底口径（用户裁定）】
+ *   铁律：**号只有一种来源 —— 一次性发放的 UUID/随机号；不许推导、不许补号。**
+ *     · 行一律读 `rowCards`（内容 + 身份一体的唯一真相），`rows` 只是它的投影；
+ *     · **无号的行 = 非法数据 → 直接丢弃**（不派生 m-{i}、不猜）；
+ *     · **重复号 = 非法数据 → 只保留第一条，后来的丢弃**（唯一性优先于"尽量不丢数据"）；
+ *     · 只有老式 `rows`、没有 `rowCards` 的节点 → **空表**（老数据不管，不迁移、不派生）；
+ *     · 纯函数：不修改节点里的对象。
+ *   为什么这么硬：任何"推导出来的号"都依赖输入（行号/任务/来源），输入一变号就换主人，
+ *   而且是静默的 —— 这就是之前漂移的根。宁可少一行可见的数据，也不要一行指错人的数据。
  */
 export function tableConfigOf(node: NodeModel): TableConfig {
     const raw = protocolParamsOf(node).table as Record<string, unknown> | undefined;
-    // 源码 nP 读 protocolParams.table；我们的快照把表格数据存在 data.columns/rows，
-    // 这里做**数据适配**（仅搬运，不改语义）：优先 protocolParams.table，其次 data。
-    //
-    // ★ 2026-11-07 卡片化注意：数据源判定不能只认 rows —— 新结构里行存在 rowCards，
-    //   **根本没有 rows 字段**。所以判据是「有列，且（有卡片 或 有老式 rows）」。
-    const fromData = node.data as unknown as { columns?: string[]; rows?: string[][]; rowCards?: unknown[] } | undefined;
+    const fromData = node.data as unknown as { columns?: string[]; rowCards?: unknown[] } | undefined;
     const usable = (cand: Record<string, unknown> | undefined): boolean =>
-        !!cand && Array.isArray(cand.columns) && (Array.isArray(cand.rowCards) || Array.isArray(cand.rows));
+        !!cand && Array.isArray(cand.columns) && Array.isArray(cand.rowCards);
     const src: Record<string, unknown> = usable(raw)
         ? raw!
         : usable(fromData as unknown as Record<string, unknown>)
@@ -165,44 +181,17 @@ export function tableConfigOf(node: NodeModel): TableConfig {
     const normalizeCells = (cells: unknown[]): string[] =>
         columns.map((_x, i) => String((cells as unknown[])[i] ?? "").slice(0, TABLE_MAX_CELL_CHARS));
 
-    /** ① 新结构：rowCards 是唯一真相 */
-    const rawCards = Array.isArray(src.rowCards) ? (src.rowCards as unknown[]) : null;
-
+    const rawCards = Array.isArray(src.rowCards) ? (src.rowCards as unknown[]) : [];
     const rowCards: TableRowCard[] = [];
-    if (rawCards) {
-        for (const card of rawCards.slice(0, TABLE_MAX_ROWS)) {
-            const o = card && typeof card === "object" ? (card as { rid?: unknown; c?: unknown }) : {};
-            const cells = Array.isArray(o.c) ? o.c : [];
-            const rid = String(o.rid ?? "").trim() || migratedRid(rowCards.length);
-            rowCards.push({ rid, c: normalizeCells(cells) });
-        }
-    } else {
-        /**
-         * ② 兜底：只有 rows 没有 rowCards 的旧节点（**不做迁移**，只为"打不开不崩"）。
-         *   按下标派生确定性迁移号 m-{i}；一旦发生任何写入，号就落成卡片固定下来。
-         *   注意：旧结构的平行数组 rowRids 不再读取 —— 它正是要淘汰的东西，
-         *   继续读它等于把双轨又请回来。
-         */
-        const rawRows = (src.rows as unknown[]).filter(Array.isArray).slice(0, TABLE_MAX_ROWS);
-        rawRows.forEach((row, i) => {
-            rowCards.push({ rid: migratedRid(i), c: normalizeCells(row as unknown[]) });
-        });
-    }
-
-    /**
-     * rid 表内去重（防御）：历史数据里可能出现重复号（老结构长度错位导致），
-     * 出现就顺延补一个确定性号 —— 宁可换个号，也不能让两行共用一个身份。
-     */
     const used = new Set<string>();
-    for (let i = 0; i < rowCards.length; i += 1) {
-        let rid = rowCards[i].rid;
-        if (used.has(rid)) {
-            let n = i;
-            while (used.has(migratedRid(n))) n += 1;
-            rid = migratedRid(n);
-            rowCards[i] = { ...rowCards[i], rid };
-        }
+    for (const card of rawCards.slice(0, TABLE_MAX_ROWS)) {
+        const o = card && typeof card === "object" ? (card as { rid?: unknown; c?: unknown }) : {};
+        const rid = String(o.rid ?? "").trim();
+        if (!rid) continue;                 // 无号行：非法，丢弃（不补号）
+        if (used.has(rid)) continue;        // 重复号：非法，丢弃后来的（唯一性优先）
         used.add(rid);
+        const box = normalizeBox((card as { box?: unknown }).box);
+        rowCards.push({ rid, c: normalizeCells(Array.isArray(o.c) ? o.c : []), ...(box ? { box } : {}) });
     }
 
     return {

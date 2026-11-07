@@ -29,7 +29,8 @@ import type { ReviewRow } from "../reviewRows";
  * 纯读：不写节点、不产生副作用。卡片就是真相，直接搬。
  */
 export function reviewRowsOf(node: NodeModel): ReviewRow[] {
-    return tableConfigOf(node).rowCards.map((card) => ({ rid: card.rid, c: card.c.slice() }));
+    // 卡片整条搬（rid + 内容 + box 等特征）；box 是行的一部分，不是附加信息
+    return tableConfigOf(node).rowCards.map((card) => ({ ...card, c: card.c.slice() }));
 }
 
 /**
@@ -39,7 +40,8 @@ export function reviewRowsOf(node: NodeModel): ReviewRow[] {
 export function commitReviewRows(node: NodeModel, rows: readonly ReviewRow[]): NodeModel {
     return setRowCards(
         node,
-        rows.map((row) => ({ rid: row.rid, c: row.c.slice() })),
+        // 整条搬：内容之外的 box 等特征原样写回，不许在提交时被裁掉
+        rows.map((row) => ({ ...row, c: row.c.slice() })),
     );
 }
 
