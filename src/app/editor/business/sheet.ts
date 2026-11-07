@@ -61,11 +61,22 @@ export function sheetRowIdOf(reviewNodeId: string, sourceRid: string): string {
     return `${SHEET_ROW_PREFIX}${hash16(reviewNodeId)}-${hash16(sourceRid)}`;
 }
 
-/** 这一行是不是"派生行"（= 连体行）。复制行/人工行都返回 false */
+/**
+ * 这一行是不是"派生行"（= 连体行）。复制行 / 人工行都返回 false。
+ *
+ * ★ 判据是 **"origin + s- 前缀"**，不是"rid 等于派生值"。为什么（2026-11-07 定）：
+ *   复制画布时后端会把行 rid 重映射成 `${rid}-${suffix}`（追加后缀，不是替换）——
+ *   于是复制出来的派生行 rid 变成了 `s-xxx-yyy-a1b2c3`，**与派生值不再相等**。
+ *   如果沿用"等式"判据，它会被当成"用户复制的独立行"保留下来，
+ *   而同步又会按新来源派生一份新的 → **同一行出现两份**。
+ *   改用前缀判据后：它仍是"派生行" → 同步时按 rid 找来源找不到 → 整行移除，
+ *   随后由同步按新来源重建。**不需要后端实现哈希算法，也不需要前端自愈补丁。**
+ *
+ * 前缀 `s-` 是派生行的约定（人工行是 `r-1-`，用户复制的行也是 `r-1-`），两者一眼可分。
+ */
 export function isDerivedSheetRow(row: SheetRow): boolean {
-    const origin = row.origin;
-    if (!origin) return false;
-    return sheetRowIdOf(origin.reviewNodeId, origin.rid) === row.rid;
+    if (!row.origin) return false;
+    return String(row.rid).startsWith(SHEET_ROW_PREFIX);
 }
 
 /** 连线里指到这张用料表的核对表（按画布顺序，保证每次次序一致） */

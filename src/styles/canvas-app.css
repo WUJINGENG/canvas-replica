@@ -821,3 +821,31 @@
     font-size: 12px;
 }
 .run-retry em[data-v-11564ed9] { font-style: normal; }
+/* ── 用料表卡头动作按钮（导入 / 排序）──
+ * 与「放大」同排、同高度，避免卡头变高（卡头高度被表格列宽计算依赖）。 */
+.sheet-action-btn[data-v-11564ed9] {
+    height: 18px;
+    padding: 0 6px;
+    margin-left: 4px;
+    border-radius: 5px;
+    border: 1px solid var(--canvas-node-stroke, #d6d6d6);
+    background: var(--canvas-param-fill, #f5f5f5);
+    color: inherit;
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+    flex: none;
+}
+.sheet-action-btn[data-v-11564ed9]:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+.sheet-notice[data-v-11564ed9] {
+    margin-left: 6px;
+    font-size: 10px;
+    opacity: 0.75;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 40%;
+}

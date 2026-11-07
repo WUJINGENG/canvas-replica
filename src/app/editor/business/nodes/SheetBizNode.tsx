@@ -10,7 +10,7 @@
  * 与核对表共用同一个编辑内核（TableEditorCore）—— 只是数据源不同（sheetRowSource），
  * 所以选区/粘贴/撤销/填充/锁定/候选词/材料补全**手感天然一致**。
  */
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
@@ -18,6 +18,10 @@ import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { TableEditorCore } from "../table/TableEditorCore";
 import { sheetRowSource } from "../table/sheetRowSource";
 import { sheetWriteBacks } from "../sheet";
+import { importRowsFromFile } from "../sheet/importRows";
+import { sortSheetRows, type CategorySystemMap } from "../sheet/sortRows";
+import { pickFiles } from "../upload";
+import { getBackend } from "../../../platform/backend";
 import { reviewRowSource } from "../table/reviewRowSource";
 
 import { TABLE_ICONS } from "../../nodes/tableIcons";
@@ -30,6 +34,61 @@ export function SheetBizNode({ node }: NodeBodyProps) {
     /** 来源核对表数量（origin 去重；人工行不计） */
     const sourceCount = new Set(rows.map((r) => r.origin?.reviewNodeId).filter(Boolean)).size;
     const summary = `${sourceCount} 张核对表 · ${rows.length} 行`;
+
+    /** 动作进行中提示（导入/排序共用；空串 = 空闲） */
+    const [notice, setNotice] = useState("");
+    const [busy, setBusy] = useState<"" | "import" | "sort">("");
+
+    /**
+     * 导入表格 → 人工行（**与"评审报告直连用料表"同一个入口**）。
+     * 走公共口 pickFiles + 后端 parseSheetFile + 前端 parseTableText。
+     * 产出行无 origin → 不受连体同步影响、也不会被核对表覆盖。
+     */
+    const onImport = useCallback(async () => {
+        if (!editable || busy) return;
+        const [file] = await pickFiles(".xlsx,.xls,.csv,.txt,.tsv");
+        if (!file) return;
+        setBusy("import");
+        setNotice("");
+        try {
+            const imported = await importRowsFromFile(file, rows.map((r) => r.rid));
+            if (!imported.length) {
+                setNotice("这个文件里没有可导入的行");
+                return;
+            }
+            // 追加到末尾（导入行不插队，不打乱既有顺序）
+            doc.updateNode(node.id, (cur) => sheetRowSource.commitRows(cur, [...sheetRowSource.rowsOf(cur), ...imported]));
+            setNotice(`已导入 ${imported.length} 行（${file.name}）`);
+        } catch (reason) {
+            setNotice(`导入失败：${reason instanceof Error ? reason.message : String(reason)}`);
+        } finally {
+            setBusy("");
+        }
+    }, [busy, doc, editable, node.id, rows]);
+
+    /**
+     * 智能排序：只换顺序，不改内容（行身份仍是 rid，连体同步/锁定/回写都不受影响）。
+     * 类别→系统来自后端 category_systems（用户可维护），拉不到就按"查不到系统"处理（段 3 排最后）。
+     */
+    const onSort = useCallback(async () => {
+        if (!editable || busy) return;
+        setBusy("sort");
+        setNotice("");
+        try {
+            let categorySystem: CategorySystemMap = new Map();
+            try {
+                const list = await getBackend().listCategorySystems();
+                categorySystem = new Map(list.map((item) => [String(item.category || "").trim(), String(item.system || "").trim()]));
+            } catch {
+                // 配置表取不到 → 段 3 全排最后（不阻断排序，不猜）
+            }
+            const sorted = sortSheetRows(sheetRowSource.rowsOf(node), categorySystem);
+            doc.updateNode(node.id, (cur) => sheetRowSource.commitRows(cur, sorted));
+            setNotice("已按材料类别排序");
+        } finally {
+            setBusy("");
+        }
+    }, [busy, doc, editable, node.id]);
 
     /**
      * 回写（连体契约：改一起改）：用料表改完 → 把变了的格写回来源核对表。
@@ -77,6 +136,35 @@ export function SheetBizNode({ node }: NodeBodyProps) {
                 <span dangerouslySetInnerHTML={{ __html: TABLE_ICONS.META }} {...V} />
                 <b {...V}>用料表</b>
                 <small {...V}>{summary}</small>
+                {notice ? <small className="sheet-notice" {...V}>{notice}</small> : null}
+                <button
+                    type="button"
+                    className="sheet-action-btn"
+                    title="导入表格（xlsx / csv / txt）：导入的行视为人工行，不跟随核对表同步"
+                    disabled={busy !== "" || !editable}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        void onImport();
+                    }}
+                    {...V}
+                >
+                    {busy === "import" ? "导入中…" : "导入"}
+                </button>
+                <button
+                    type="button"
+                    className="sheet-action-btn"
+                    title="智能排序：按材料类别 / 子部件聚团 / 系统归属重排（只换顺序，不改内容）"
+                    disabled={busy !== "" || !editable || rows.length === 0}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        void onSort();
+                    }}
+                    {...V}
+                >
+                    {busy === "sort" ? "排序中…" : "排序"}
+                </button>
                 <button
                     type="button"
                     className="review-fullscreen-btn"

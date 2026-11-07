@@ -145,6 +145,9 @@ export type RecognizeImage = {
  * canvas = 更新后的画布行（**revision 已 +1**，调用方必须把它同步进本地版本，否则下次自动保存 409）；
  * image = 报告里"主图"内嵌图（dataUrl），可能没有。
  */
+/** 类别 → 所属系统（后端 category_systems；matchMode exact=类别名全等，includes=包含即可） */
+export type CategorySystem = { category: string; system: string; matchMode?: "exact" | "includes" };
+
 export type ReviewReportResult = {
     canvas: {
         id: string;
@@ -254,6 +257,14 @@ export interface Backend {
      * message 是原话"这份评审报告不属于本画布…"），调用方直接展示即可。
      */
     uploadReviewReport(canvasId: string, file: File): Promise<ReviewReportResult>;
+    /**
+     * 上传一个表格文件 → 制表符文本（后端 routes/api-v2.js L68：POST /sheet/parse-file）。
+     * 支持 xlsx / xls / csv / txt / tsv。前端只负责"文本 → 12 列行"的列语义，
+     * 文件解析放后端（复用已有 xlsx 依赖，不新增依赖）。
+     */
+    parseSheetFile(file: File): Promise<string>;
+    /** 类别 → 所属系统（后端 category_systems 表，用户可维护；智能排序段 3 用） */
+    listCategorySystems(): Promise<CategorySystem[]>;
     /**
      * 建识别任务（照抄源项目 startRecognition）。
      * modelNumber **可选**（2026-11-07 定稿）：任务归属由 canvasId 决定，型号只是文档标签。
@@ -478,6 +489,8 @@ export function createMockBackend(): Backend {
         uploadReviewReport: async () => {
             throw new Error("演示模式没有评审报告解析");
         },
+        parseSheetFile: async () => "",
+        listCategorySystems: async () => [],
         startRecognition: async () => ({ id: `r-${Date.now()}`, status: "pending" }),
         getRecognitionTask: async (taskId) => ({ id: taskId, status: "done" }),
         cancelRecognition: async () => {},
@@ -728,6 +741,19 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
             );
             if (!res?.data?.canvas) throw new Error("评审报告接口没有返回画布数据");
             return res.data;
+        },
+
+        async parseSheetFile(file: File) {
+            // 后端 routes/api-v2.js L68：POST /sheet/parse-file（multipart 字段名 file）
+            const res = await requestUpload<{ success?: boolean; data?: { text?: string } }>(`${v2}/sheet/parse-file`, file);
+            if (!res?.success) throw new Error("表格解析失败（后端未返回 success）");
+            return String(res.data?.text ?? "");
+        },
+
+        async listCategorySystems() {
+            // 后端 routes/api-v2.js L71：GET /category-systems
+            const res = await api<{ data?: CategorySystem[] }>("/category-systems");
+            return Array.isArray(res?.data) ? res.data : [];
         },
 
         async startRecognition(payload) {
