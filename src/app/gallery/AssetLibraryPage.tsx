@@ -33,6 +33,7 @@
 import { useState } from "react";
 import { V } from "@/shared/scopes";
 import { ASSET_ICONS } from "./assetIcons";
+import { MaterialConfigTable } from "./MaterialConfigTable";
 
 /** 分类标签（源码 L16000-16029 的 An 数组原文） */
 const TABS: { key: string; label: string; icon: string; count: number }[] = [
@@ -43,6 +44,9 @@ const TABS: { key: string; label: string; icon: string; count: number }[] = [
     { key: "workflow", label: "工作流", icon: ASSET_ICONS.WORKFLOW, count: 0 },
     { key: "related", label: "关联图片", icon: ASSET_ICONS.RELATED, count: 0 },
     { key: "audio", label: "音频", icon: ASSET_ICONS.AUDIO, count: 0 },
+    // 材料配置表（用户 2026-11-07：「后端都有表的，不用重复建表，前端表就这个页面改造」）
+    // 图标用 GRID（网格=表格；标的图标词汇里没有专门的表类图标）
+    { key: "materials", label: "材料配置表", icon: ASSET_ICONS.GRID, count: -1 },
 ];
 
 /** 演示资产（正文取自用户截图原文） */
@@ -152,7 +156,8 @@ export function AssetLibraryPage() {
                         >
                             <span className="library-icon" dangerouslySetInnerHTML={{ __html: t.icon }} {...V} />
                             <span {...V}>{t.label}</span>
-                            <small {...V}>{t.count}</small>
+                            {/* count 为 -1 = 数量要现取（材料表由后端决定），标签上不猜数 */}
+                            {t.count >= 0 ? <small {...V}>{t.count}</small> : null}
                         </button>
                     ))}
                 </nav>
@@ -199,7 +204,10 @@ export function AssetLibraryPage() {
                     </div>
                 </div>
 
-                {/* 卡片区 */}
+                {/* 卡片区 / 材料配置表（切到该标签时整块换成表格，用户口径：不另建表，就这页改造） */}
+                {tab === "materials" ? (
+                    <MaterialConfigTable />
+                ) : (
                 <div className={density ? "asset-items compact" : "asset-items"} {...V}>
                     {visible.map((item) => (
                         <article className="asset-item prompt-item" key={item.id} {...V}>
@@ -232,6 +240,7 @@ export function AssetLibraryPage() {
                         </article>
                     ))}
                 </div>
+                )}
             </main>
         </div>
     );

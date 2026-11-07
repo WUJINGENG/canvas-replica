@@ -21,6 +21,13 @@ export type BodyDoc = {
     connections: () => { from: string; to: string; toPort?: string; kind?: string }[];
     nodeById: (id: string) => NodeModel | undefined;
     childrenOf: (groupId: string) => NodeModel[];
+    /**
+     * 只读：全画布节点。
+     * 用途：核对表编辑内核的「候选词」要从**所有核对表**的行学词频
+     * （源项目 use-vocab-store 的口径：学习源只认画布上各核对表节点的 reviewRows，
+     *   别处再存一份就重复计数）。仍属只读注入，不破坏「正文不各自持有文档」。
+     */
+    allNodes: () => NodeModel[];
     /** 当前视图缩放（源码 x1 依赖项之一；判据本身见 state/editability） */
     scale: number;
     /** 该卡当前是否可编辑（唯一来源 state/editability.isEditable） */
@@ -170,6 +177,7 @@ export function BodyDocProvider({
     const doc: BodyDoc = {
         nodeById: (id) => byId.get(id),
         childrenOf: (groupId) => nodes.filter((n) => n.groupId === groupId),
+        allNodes: () => nodes,
         scale,
         editable,
         openTableFullscreen,

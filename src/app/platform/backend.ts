@@ -194,7 +194,32 @@ export interface Backend {
     getRecognitionTask(taskId: string): Promise<RecognitionTask>;
     /** 取消识别（照抄源项目 cancelRecognition） */
     cancelRecognition(taskId: string): Promise<void>;
+    /**
+     * 材料清单字典（核对表「材料补全」的数据源）。
+     * 后端现成：routes/api-v2.js L52 `GET /materials`（materialsController.listMaterials）。
+     * 不建新表 —— 用户口径 2026-11-07：「后端都有表的，不用重复建表」。
+     */
+    listMaterials(): Promise<MaterialRule[]>;
 }
+
+/**
+ * 一条材料规则 —— 与后端 materialsController 返回同形、
+ * 与核对表 12 列口径一致（类别/名称是查表键；子部件/备注/利用率/单价是补全目标）。
+ * 类型定义与 business/table/material-rules.ts 保持一致（那边是纯函数层的形状）。
+ */
+export type MaterialRule = {
+    id: string;
+    category: string;
+    name: string;
+    subPart: string;
+    remarks: string;
+    utilization: string;
+    unitPrice: string;
+    /** 后端形状里 keywords/source 可能缺省（materialsController 返回不保证）—— 与 material-rules.ts 的严格形不冲突处取宽松 */
+    keywords?: string[];
+    source?: string;
+    updatedAt?: string;
+};
 
 /* ══════════════ 错误类型 ══════════════ */
 
@@ -322,6 +347,7 @@ export function createMockBackend(): Backend {
         startRecognition: async () => ({ id: `r-${Date.now()}`, status: "pending" }),
         getRecognitionTask: async (taskId) => ({ id: taskId, status: "done" }),
         cancelRecognition: async () => {},
+        listMaterials: async () => [],
     };
 }
 
@@ -563,6 +589,13 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
         async cancelRecognition(taskId: string) {
             // 后端 routes/api.js L217：POST /ai/recognize/:taskId/cancel
             await requestBase("/api", `/ai/recognize/${encodeURIComponent(taskId)}/cancel`, { method: "POST" });
+        },
+
+        async listMaterials() {
+            // 后端 routes/api-v2.js L52：GET /materials（materialsController.listMaterials）
+            // 返回信封 { success, data } —— 与源项目 materials-api.ts listMaterials 同口径
+            const res = await api<{ data?: MaterialRule[] }>("/materials");
+            return Array.isArray(res?.data) ? res.data : [];
         },
     };
 }

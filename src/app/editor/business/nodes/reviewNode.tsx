@@ -25,7 +25,8 @@ import { useEffect } from "react";
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
-import { TableGrid } from "../../nodes/table/TableGrid";
+// 编辑内核：核对表专属（源项目 table-editor-view 全量移植）—— 不再套多维表格 TableGrid
+import { ReviewTableEditor } from "../table/ReviewTableEditor";
 import { TableStaticPreview } from "../../nodes/table/TableStaticPreview";
 import { tableConfigOf } from "../../nodes/table/tableModel";
 import { TABLE_ICONS } from "../../nodes/tableIcons";
@@ -61,8 +62,8 @@ export function ReviewNode({ node }: NodeBodyProps) {
             </header>
 
             {editable ? (
-                // 12 列固定：锁结构（不给改列名/增删列/增删行，也不显示输入通道列）
-                <TableGrid node={node} structureLocked />
+                // 编辑态：核对表专属内核（选区/粘贴/撤销/候选词/材料补全/锁定/右键菜单）
+                <ReviewTableEditor node={node} variant="card" />
             ) : (
                 // 低缩放：只读预览；核对表 12 列要全显示，所以把预览列上限放到 12
                 <TableStaticPreview node={node} maxCols={REVIEW_HEADERS.length} />

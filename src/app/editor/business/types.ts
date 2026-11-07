@@ -135,6 +135,14 @@ export type BusinessData = {
      * 否则会把用户手改的格子反复冲掉（见 business/sync.ts 的三条纪律）。
      */
     sync?: { fromCardId: string; fromSha: string; at: number };
+    /**
+     * 核对表：用户手改过的列（rid → 列下标）。
+     * 材料补全时保护这些列（源项目 touchedColumns 同语义；存储位置按我们的
+     * 业务命名空间口径放 business，源项目放 metadata）。
+     */
+    touchedColumns?: Record<string, number[]>;
+    /** 核对表：已标记（=锁定）的行 rid 列表（右键菜单「标记」写入；锁定行不可编辑） */
+    verifiedRids?: string[];
 };
 
 /** `params.business` 的读取入口（唯一） */

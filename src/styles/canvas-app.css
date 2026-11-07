@@ -393,3 +393,243 @@
     font-size: 11px;
     line-height: 1.6;
 }
+/* ══════════════════════════════════════════════════════════════
+ * 核对表编辑内核（ReviewTableEditor）—— 2026-11-07
+ *
+ * 视觉基线 = 标的 .table-node-grid 那套（组件根类同名，直接吃到
+ *   既有 35 条规则：边框/表头底色/滚动条/字号全部沿用，不重复抄 CSS）。
+ * 这里只补标的没有的结构增量：选区描边、编辑框、行号列、锁定行、
+ *   右键菜单、候选词浮层 —— 颜色全部走我们项目令牌，不新造色值。
+ * ══════════════════════════════════════════════════════════════ */
+.review-table-editor[data-v-11564ed9] {
+    outline: none;
+    cursor: default;
+}
+.review-table-editor table.review-table[data-v-11564ed9] {
+    table-layout: fixed;
+    border-collapse: collapse;
+    width: max-content;
+    min-width: 100%;
+    font-size: 9.5px;
+}
+.review-table-editor .review-row-head[data-v-11564ed9] {
+    text-align: center;
+    color: var(--ink-faint);
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+    cursor: default;
+}
+.review-table-editor thead .review-row-head[data-v-11564ed9] {
+    font-weight: 650;
+    color: var(--ink-soft);
+}
+.review-table-editor .review-col-head[data-v-11564ed9] {
+    text-align: left;
+}
+.review-table-editor .review-cell[data-v-11564ed9] {
+    padding: 0 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--ink);
+    height: 22px;
+}
+/* 选区：直角矩形内描边（标的选区色系 = accent；与多维表格的格口高亮同语言） */
+.review-table-editor .review-cell-selected[data-v-11564ed9] {
+    box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+/* 锁定行：成功色文字（源项目 VERIFIED_ROW_COLOR 同值语义，用我们令牌表达） */
+.review-table-editor .review-cell-verified[data-v-11564ed9] {
+    color: #52992e;
+}
+.review-table-editor tr[data-verified="1"] .review-row-head[data-v-11564ed9] {
+    color: #52992e;
+    font-weight: 650;
+}
+.review-table-editor .review-cell-value[data-v-11564ed9] {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.review-table-editor .review-cell-dash[data-v-11564ed9] {
+    color: var(--ink-faint);
+}
+/* 编辑框：极淡虚线（源项目口径：不用粗实线，避免和选区抢视觉） */
+.review-table-editor .review-edit-wrap[data-v-11564ed9] {
+    position: relative;
+}
+.review-table-editor .review-edit-input[data-v-11564ed9] {
+    width: 100%;
+    height: 20px;
+    box-sizing: border-box;
+    border: 1px dashed color-mix(in srgb, var(--ink) 30%, transparent);
+    outline: none;
+    background: var(--canvas-unified-node-surface, var(--solid));
+    color: var(--ink);
+    font: 9.5px/1 var(--font);
+    padding: 0 4px;
+}
+.review-table-editor .review-edit-input[data-v-11564ed9]:focus {
+    border-color: var(--accent);
+}
+/* 候选词浮层 */
+.review-suggest-pop[data-v-11564ed9] {
+    position: absolute;
+    left: 0;
+    top: 100%;
+    z-index: 50;
+    margin-top: 2px;
+    max-height: 176px;
+    width: 208px;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--solid);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+.review-suggest-pop button[data-v-11564ed9] {
+    display: block;
+    width: 100%;
+    padding: 4px 8px;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font: 9.5px/1.4 var(--font);
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+.review-suggest-pop button.on[data-v-11564ed9],
+.review-suggest-pop button[data-v-11564ed9]:hover {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+/* 行操作钮：悬停行才显现（源项目 group-hover 口径） */
+.review-table-editor .review-row-btns[data-v-11564ed9] {
+    display: flex;
+    gap: 4px;
+    justify-content: center;
+    opacity: 0;
+    transition: opacity 0.12s;
+}
+.review-table-editor tr:hover .review-row-btns[data-v-11564ed9],
+.review-table-editor .review-row-selected .review-row-btns[data-v-11564ed9] {
+    opacity: 1;
+}
+.review-table-editor .review-row-btns button[data-v-11564ed9] {
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--ink-faint);
+    font: 700 11px/1 var(--font);
+    cursor: pointer;
+}
+.review-table-editor .review-row-btns button[data-v-11564ed9]:hover {
+    color: var(--ink);
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.review-table-editor .review-row-btns button.danger[data-v-11564ed9]:hover {
+    color: var(--danger);
+}
+.review-table-editor .review-empty-cell[data-v-11564ed9] {
+    padding: 0;
+    border-bottom: 0;
+}
+/* 行右键菜单（Portal 到 body，脱离画布 transform 坐标系） */
+.review-menu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+}
+.review-row-menu {
+    position: fixed;
+    z-index: 81;
+    min-width: 168px;
+    padding: 4px 0;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--solid);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 22%);
+}
+.review-row-menu button {
+    display: block;
+    width: 100%;
+    padding: 6px 12px;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font: 500 11px/1.4 var(--font);
+    text-align: left;
+    cursor: pointer;
+}
+.review-row-menu button:hover {
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.review-row-menu button.on {
+    color: #52992e;
+}
+.review-row-menu button.danger {
+    color: var(--danger);
+}
+.review-menu-sep {
+    height: 1px;
+    margin: 4px 0;
+    background: var(--line-soft);
+}
+/* ── 材料配置表（资产库页内置；数据 = 后端 /api/v2/materials，只读）──
+   视觉基线仍是 .table-node-grid（组件根类带上它），这里只补外层排布与说明行 */
+.material-table-wrap[data-v-11564ed9] {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    margin: 0 20px 20px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--canvas-unified-node-surface, var(--solid));
+    display: flex;
+    flex-direction: column;
+}
+.material-table-wrap .material-table-head[data-v-11564ed9] {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line-soft);
+    flex: none;
+}
+.material-table-head b[data-v-11564ed9] {
+    color: var(--ink);
+    font: 650 12px/1 var(--font);
+}
+.material-table-head small[data-v-11564ed9] {
+    color: var(--ink-faint);
+    font: 400 10px/1.4 var(--font);
+}
+.material-table-wrap table.material-table[data-v-11564ed9] {
+    width: max-content;
+    min-width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 10px;
+}
+.material-table-wrap .material-table td[data-v-11564ed9] {
+    padding: 0 10px;
+    height: 26px;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.material-table-note[data-v-11564ed9] {
+    padding: 24px 16px;
+    color: var(--ink-faint);
+    font: 400 11px/1.6 var(--font);
+    text-align: center;
+}

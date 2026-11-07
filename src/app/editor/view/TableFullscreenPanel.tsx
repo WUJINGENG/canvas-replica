@@ -19,6 +19,7 @@ import { useEffect } from "react";
 import { V } from "@/shared/scopes";
 import type { NodeModel } from "../nodes/nodeModel";
 import { TableGrid } from "../nodes/table/TableGrid";
+import { ReviewTableEditor } from "../business/table/ReviewTableEditor";
 import { autoRowHeightLimits, tableConfigOf } from "../nodes/table/tableModel";
 import { dispatchIntent } from "../interaction/intents";
 import { useBodyDoc } from "../nodes/BodyContext";
@@ -116,7 +117,12 @@ export function TableFullscreenPanel({ node, onClose }: { node: NodeModel; onClo
                         ) : null}
                     </nav>
                 </div>
-                <TableGrid node={node} variant="fullscreen" rootClassName="table-fullscreen-scroll" structureLocked={isReview} />
+                {isReview ? (
+                    // 核对表：专属编辑内核（源项目 table-editor-view 全量移植）
+                    <ReviewTableEditor node={node} variant="fullscreen" rootClassName="table-fullscreen-scroll" />
+                ) : (
+                    <TableGrid node={node} variant="fullscreen" rootClassName="table-fullscreen-scroll" />
+                )}
             </div>
         </div>
     );
