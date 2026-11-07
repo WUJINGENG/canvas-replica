@@ -17,6 +17,8 @@
  */
 import type { NodeModel } from "../nodes/nodeModel";
 import { COL, REVIEW_COLUMNS, REVIEW_HEADERS } from "./reviewRows";
+import { tableConfigOf } from "../nodes/table/tableModel";
+import { setTableShape, writeTable } from "../nodes/table/tableOps";
 
 /** 核对表的 nodeType（节点身份，与声明表 panelNodes/tableNodes 里的一致） */
 export const REVIEW_NODE_TYPE = "infinite-canvas.review";
@@ -56,38 +58,24 @@ function hasReviewWidths(widths: readonly unknown[] | undefined): boolean {
  *   把「这张表该长什么样」放在表的正文里，任何入口建出来的核对表都一致。
  */
 export function seedReviewTable(node: NodeModel): NodeModel {
-    const params = (node.params ?? {}) as Record<string, unknown>;
-    const pp = (params.protocolParams ?? {}) as Record<string, unknown>;
-    const table = (pp.table ?? {}) as Record<string, unknown>;
-    const columns = Array.isArray(table.columns) ? (table.columns as string[]) : [];
-    const needColumns = !hasReviewColumns(columns);
-    const needWidths = !hasReviewWidths(table.columnWidths as unknown[]);
+    /**
+     * 2026-11-07 卡片化：行列一律经 tableConfigOf 读、经 tableOps 写。
+     * 只按新列数补/截每行的 cells，**行身份 rid 原样保留**（种表不是造新行）。
+     */
+    const cfg = tableConfigOf(node);
+    const needColumns = !hasReviewColumns(cfg.columns);
+    const needWidths = !hasReviewWidths(cfg.columnWidths as unknown[]);
     if (!needColumns && !needWidths) return node;
 
-    const nextColumns = needColumns ? REVIEW_HEADERS.slice() : columns;
-    // 行的格子数跟随列数：多出来的截掉、缺的补空（tableConfigOf 之后也会按列数归一化）
-    const rawRows = Array.isArray(table.rows) ? (table.rows as unknown[]) : [];
-    const nextRows = rawRows
-        .filter(Array.isArray)
-        .map((row) => nextColumns.map((_c, i) => String((row as unknown[])[i] ?? "")));
+    const nextColumns = needColumns ? REVIEW_HEADERS.slice() : cfg.columns;
+    const nextCards = cfg.rowCards.map((card) => ({
+        rid: card.rid,
+        c: nextColumns.map((_c, i) => String(card.c[i] ?? "")),
+    }));
 
-    return {
-        ...node,
-        params: {
-            ...params,
-            protocolParams: {
-                ...pp,
-                table: {
-                    ...table,
-                    kind: "table",
-                    version: 1,
-                    columns: nextColumns,
-                    rows: nextRows,
-                    columnWidths: needWidths ? REVIEW_COLUMN_WIDTHS.slice() : table.columnWidths,
-                },
-            },
-        },
-    };
+    return writeTable(setTableShape(node, nextColumns, nextCards), {
+        columnWidths: needWidths ? REVIEW_COLUMN_WIDTHS.slice() : cfg.columnWidths,
+    });
 }
 
 /** 核对表的行列摘要（「5 行 × 12 列」，与多维表格同一句式） */

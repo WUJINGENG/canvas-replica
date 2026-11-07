@@ -153,11 +153,13 @@ export const CREATE_SPEC: Partial<Record<ToolId, CreateSpec>> = {
                     kind: "table",
                     version: 1,
                     columns: ["输入 1", "字段 2", "字段 3"],
-                    rows: [
-                        ["", "", ""],
-                        ["", "", ""],
-                        ["", "", ""],
-                    ],
+                    /**
+                     * ★ 2026-11-07 卡片化：默认模板**不再预置行**。
+                     * 为什么：行必须"出生地发号"（每行一个唯一 rid），而这里是**模块级常量**
+                     * ——只能算一次，所有新建表格会共用同一批 rid → 跨表撞号。
+                     * 所以新建的多维表格是空表，加行时由 tableOps.addRow 正常发号。
+                     */
+                    rowCards: [],
                     selectedRows: [],
                     mergedGroups: [],
                 },

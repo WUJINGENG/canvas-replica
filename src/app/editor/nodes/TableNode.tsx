@@ -24,13 +24,19 @@ import { TableGrid } from "./table/TableGrid";
 import { TableStaticPreview } from "./table/TableStaticPreview";
 import { useBodyDoc } from "./BodyContext";
 import type { NodeModel } from "./nodeModel";
+import { tableConfigOf } from "./table/tableModel";
 
 export function TableNode({ node }: { node: NodeModel }) {
     const doc = useBodyDoc();
     /** 可编辑判定统一走状态层（源码 x1），本组件不再自己算阈值 */
     const editable = doc.editable(node.id);
-    const cols = node.data?.columns ?? [];
-    const body = node.data?.rows ?? [];
+    /**
+     * 行列一律走 tableConfigOf（2026-11-07 卡片化）：它是表格数据的**唯一读取入口**。
+     * 以前这里直接读 node.data.columns/rows —— 那是"第二份真相"的副本，已下线。
+     */
+    const cfg = tableConfigOf(node);
+    const cols = cfg.columns;
+    const body = cfg.rows;
     /** 「N × M · K 个输入」里的 N/M 由实际行列算，不写死 */
     const summary = `${body.length} × ${cols.length} · 1 个输入`;
 

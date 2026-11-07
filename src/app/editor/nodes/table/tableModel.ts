@@ -17,11 +17,35 @@ export const TABLE_MAX_COLUMNS = 200;        // ek
 export const TABLE_MAX_ROWS = 5000;          // tk
 export const TABLE_MAX_CELL_CHARS = 20000;   // V0
 
+/**
+ * 行卡片 —— **一行的完整身份**（2026-11-07 换血：原先是 rows + rowRids 两个平行数组）。
+ *
+ * 为什么换：平行数组靠"第几行"对齐，任何一处漏写/插行/删行就静默错位
+ * （实证：tableOps.writeShape 删行时 rows 少一行、rowRids 还是老长度 → 立即错位）。
+ * 卡片把"内容 + 身份"焊在一个对象上 —— 行怎么挪都不会散，**结构上不可能错位**。
+ *
+ * 作用域：**表内唯一**即可，不需要全局唯一。
+ *   定位一行用 `nodeId + rid` 组合（节点 id 在复制画布时会被后端重映射），
+ *   所以 rid 可以短（`r0-pABCx0` / `r-1-k3f9a`），不必上 UUID。
+ */
+export type TableRowCard = {
+    /** 行身份（表内唯一；生成规则见 newRow / ridOfTaskRow / ridOfUserRow） */
+    rid: string;
+    /** 行内容（列数与 columns 对齐） */
+    c: string[];
+};
+
 export type TableConfig = {
     kind?: string;
     version?: number;
     columns: string[];
+    /**
+     * 视图投影：纯内容二维。**所有渲染/量尺/LLM 读取方用这个**（形状与以前完全一致，
+     * 所以他们一行都不用改）。它是 rowCards 的投影，与 rowCards 严格同长同序。
+     */
     rows: string[][];
+    /** 存储真相：与 rows 严格一一对应（同长、同序）。写入层只认它 */
+    rowCards: TableRowCard[];
     columnWidths?: (number | string)[];
     inputColumnWidths?: (number | string)[];
     rowHeights?: (number | string)[];
@@ -29,31 +53,155 @@ export type TableConfig = {
     mergedGroups?: unknown[];
 };
 
+/* ══════════ 行身份（rid）生成规则 —— 全项目唯一实现 ══════════
+ * reviewRows.ts 从这里 re-export（保持既有 import 不变），别处不许自己拼 rid。
+ */
+
+/** 任务 id → rid 的唯一域种子（取前 8 位可读字符） */
+export function taskKeyOf(taskId: string): string {
+    const clean = String(taskId || "").replace(/[^0-9a-zA-Z]/g, "");
+    return clean.slice(0, 8) || "notask";
+}
+
+/**
+ * AI/DXF 行号：**确定性** —— 同一任务同一行永远同一个号。
+ * 所以同一份图纸重复同步，行的身份不变（下游引用不会断）。
+ */
+export function ridOfTaskRow(taskId: string, rowIndex: number): string {
+    return `r${rowIndex}-p${taskKeyOf(taskId)}x${rowIndex}`;
+}
+
+/** 用户造的行号（插入 / 复制 / 粘贴补行）：随机尾段，且避开已用集合 */
+export function ridOfUserRow(existing?: Iterable<string>): string {
+    const seen = new Set(existing || []);
+    let id = "";
+    do {
+        id = `r-1-${Math.random().toString(36).slice(2, 7)}`;
+    } while (seen.has(id));
+    return id;
+}
+
+/* ══════════ 行卡片工厂 —— 所有"行诞生"的唯一入口 ══════════
+ * 纪律：行一诞生就在**出生地**发号（插入 / 粘贴 / 复制 / 同步 / AI 写入都调这里）。
+ * 别处不许自己拼 { rid, c } —— 拼漏一次就是身份错位。
+ */
+
+/** 用户造的新行（插入行 / 复制行 / 粘贴补行）：随机号，避开已用集合 */
+export function newUserRow(columns: readonly string[], existing: Iterable<string> = [], cells: readonly string[] = []): TableRowCard {
+    return {
+        rid: ridOfUserRow(existing),
+        c: columns.map((_c, i) => String(cells[i] ?? "")),
+    };
+}
+
+/**
+ * 任务造的行（DXF 解析 / AI 识别写入）：**确定性号** —— 同一任务同一行永远同一个号。
+ * 所以同一份图纸重复同步，行身份不变，下游引用不会断。
+ */
+export function newTaskRow(columns: readonly string[], taskId: string, rowIndex: number, cells: readonly string[] = []): TableRowCard {
+    return {
+        rid: ridOfTaskRow(taskId, rowIndex),
+        c: columns.map((_c, i) => String(cells[i] ?? "")),
+    };
+}
+
 export function protocolParamsOf(node: NodeModel): Record<string, unknown> {
     return ((node.params as Record<string, unknown> | undefined)?.protocolParams ?? {}) as Record<string, unknown>;
 }
 
-/** 等价 nP(l)：取表格配置并做与源码一致的最小归一化（列/行/格上限、列名兜底） */
+/**
+ * 派生"迁移号"：给**没有身份的老结构**（rows + 可选 rowRids）补一个稳定号。
+ *
+ * 只用确定性前缀 `m-{下标}`：同一份老数据每次读都得到同一个号（重复读不会换人）。
+ * 它只是"读时的兜底"，一旦发生一次写入，号就落成卡片固定下来，此后跟着行走。
+ */
+function migratedRid(index: number): string {
+    return `m-${index}`;
+}
+
+/**
+ * 等价 nP(l)：取表格配置并做与源码一致的最小归一化（列/行/格上限、列名兜底）。
+ *
+ * 【2026-11-07 换血要点】
+ *   · 行一律解析成 **rowCards**（内容 + 身份一体的真相），`rows` 只是它的投影；
+ *   · **纯函数**：不修改节点里的对象（旧实现会 mutate protocolParams.table）；
+ *   · 兼容两种存储：新结构读 rowCards；老结构（rows + rowRids）派生确定性迁移号；
+ *   · 读取方拿到的 rows 形状与以前完全一致 → 8 个读取方零改动。
+ */
 export function tableConfigOf(node: NodeModel): TableConfig {
-    const raw = protocolParamsOf(node).table as TableConfig | undefined;
+    const raw = protocolParamsOf(node).table as Record<string, unknown> | undefined;
     // 源码 nP 读 protocolParams.table；我们的快照把表格数据存在 data.columns/rows，
     // 这里做**数据适配**（仅搬运，不改语义）：优先 protocolParams.table，其次 data。
-    const fromData = node.data as unknown as { columns?: string[]; rows?: string[][] } | undefined;
-    const fallback: TableConfig | undefined =
-        fromData && Array.isArray(fromData.columns) && Array.isArray(fromData.rows)
-            ? { columns: fromData.columns, rows: fromData.rows }
-            : undefined;
-    const cfg: TableConfig = raw && Array.isArray(raw.columns) && Array.isArray(raw.rows) ? raw : fallback ?? { columns: [], rows: [] };
-    cfg.kind = "table";
-    cfg.version = 1;
-    cfg.columns = cfg.columns.slice(0, TABLE_MAX_COLUMNS).map((c) => String(c ?? "").trim() || "未命名列");
-    cfg.rows = cfg.rows
-        .filter(Array.isArray)
-        .slice(0, TABLE_MAX_ROWS)
-        .map((row) => cfg.columns.map((_, i) => String(row[i] ?? "").slice(0, TABLE_MAX_CELL_CHARS)));
-    if (!Array.isArray(cfg.selectedRows)) cfg.selectedRows = [];
-    if (!Array.isArray(cfg.mergedGroups)) cfg.mergedGroups = [];
-    return cfg;
+    //
+    // ★ 2026-11-07 卡片化注意：数据源判定不能只认 rows —— 新结构里行存在 rowCards，
+    //   **根本没有 rows 字段**。所以判据是「有列，且（有卡片 或 有老式 rows）」。
+    const fromData = node.data as unknown as { columns?: string[]; rows?: string[][]; rowCards?: unknown[] } | undefined;
+    const usable = (cand: Record<string, unknown> | undefined): boolean =>
+        !!cand && Array.isArray(cand.columns) && (Array.isArray(cand.rowCards) || Array.isArray(cand.rows));
+    const src: Record<string, unknown> = usable(raw)
+        ? raw!
+        : usable(fromData as unknown as Record<string, unknown>)
+          ? (fromData as unknown as Record<string, unknown>)
+          : { columns: [], rowCards: [] };
+
+    const columns = (src.columns as unknown[])
+        .slice(0, TABLE_MAX_COLUMNS)
+        .map((c) => String(c ?? "").trim() || "未命名列");
+    const normalizeCells = (cells: unknown[]): string[] =>
+        columns.map((_x, i) => String((cells as unknown[])[i] ?? "").slice(0, TABLE_MAX_CELL_CHARS));
+
+    /** ① 新结构：rowCards 是唯一真相 */
+    const rawCards = Array.isArray(src.rowCards) ? (src.rowCards as unknown[]) : null;
+
+    const rowCards: TableRowCard[] = [];
+    if (rawCards) {
+        for (const card of rawCards.slice(0, TABLE_MAX_ROWS)) {
+            const o = card && typeof card === "object" ? (card as { rid?: unknown; c?: unknown }) : {};
+            const cells = Array.isArray(o.c) ? o.c : [];
+            const rid = String(o.rid ?? "").trim() || migratedRid(rowCards.length);
+            rowCards.push({ rid, c: normalizeCells(cells) });
+        }
+    } else {
+        /**
+         * ② 兜底：只有 rows 没有 rowCards 的旧节点（**不做迁移**，只为"打不开不崩"）。
+         *   按下标派生确定性迁移号 m-{i}；一旦发生任何写入，号就落成卡片固定下来。
+         *   注意：旧结构的平行数组 rowRids 不再读取 —— 它正是要淘汰的东西，
+         *   继续读它等于把双轨又请回来。
+         */
+        const rawRows = (src.rows as unknown[]).filter(Array.isArray).slice(0, TABLE_MAX_ROWS);
+        rawRows.forEach((row, i) => {
+            rowCards.push({ rid: migratedRid(i), c: normalizeCells(row as unknown[]) });
+        });
+    }
+
+    /**
+     * rid 表内去重（防御）：历史数据里可能出现重复号（老结构长度错位导致），
+     * 出现就顺延补一个确定性号 —— 宁可换个号，也不能让两行共用一个身份。
+     */
+    const used = new Set<string>();
+    for (let i = 0; i < rowCards.length; i += 1) {
+        let rid = rowCards[i].rid;
+        if (used.has(rid)) {
+            let n = i;
+            while (used.has(migratedRid(n))) n += 1;
+            rid = migratedRid(n);
+            rowCards[i] = { ...rowCards[i], rid };
+        }
+        used.add(rid);
+    }
+
+    return {
+        kind: "table",
+        version: 1,
+        columns,
+        rows: rowCards.map((card) => card.c),
+        rowCards,
+        columnWidths: src.columnWidths as (number | string)[] | undefined,
+        inputColumnWidths: src.inputColumnWidths as (number | string)[] | undefined,
+        rowHeights: src.rowHeights as (number | string)[] | undefined,
+        selectedRows: Array.isArray(src.selectedRows) ? (src.selectedRows as number[]) : [],
+        mergedGroups: Array.isArray(src.mergedGroups) ? (src.mergedGroups as unknown[]) : [],
+    };
 }
 
 /** 等价 Kn(l)：输入通道（tableInputChannels） */

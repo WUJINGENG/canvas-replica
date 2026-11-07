@@ -8,81 +8,132 @@
  *          否则 protocolParams.table 丢 columns/rows → 读取回退到 data → 宽度/行高"写了没效果"。
  */
 import type { NodeModel } from "../nodeModel";
-import { tableConfigOf } from "./tableModel";
+import { tableConfigOf, newUserRow, type TableRowCard } from "./tableModel";
 
 type TableCfg = ReturnType<typeof tableConfigOf>;
 type WidthList = (number | string | null)[];
 
-/** 统一写入：保留当前生效的 columns/rows 与已有数组，再合并补丁 */
-export function writeTable(node: NodeModel, patch: Record<string, unknown>): NodeModel {
-    const cfg = tableConfigOf(node);
+/**
+ * 表格写入的**唯一出口**（2026-11-07 卡片化）。
+ *
+ * 纪律（改这里之前先读）：
+ *   · **真相只有 rowCards**（内容 + 身份一体）；`rows` 不落盘，只在读取时由 tableConfigOf 投影；
+ *   · `node.data` 里的 columns/rows 副本**下线**（以前是三处写同一份 = 双轨的源头）；
+ *   · 任何想改行/列形状的代码都必须调这里（或下面那几个操作），不许自己拼 table 对象。
+ *
+ * 为什么不再写 rows：只要它落盘，任何一处单独改 rows 就会和 rowCards 分叉 ——
+ * 而分叉是静默的（不报错、只是某行身份对不上）。
+ */
+function writeCards(node: NodeModel, columns: string[], cards: TableRowCard[], patch: Record<string, unknown> = {}): NodeModel {
     const pp = ((node.params as Record<string, unknown> | undefined)?.protocolParams ?? {}) as Record<string, unknown>;
     const table = (pp.table ?? {}) as Record<string, unknown>;
+    /**
+     * ★ 显式剔除老字段 `rows` / `rowRids`：它们是要淘汰的"第二份真相"。
+     *   如果只靠 `...table` 展开，历史字段会一直跟着走 —— 存储里会永远躺着两份行数据，
+     *   将来谁读错一份就分叉。所以每次写入都把它们丢掉。
+     */
+    const { rows: _legacyRows, rowRids: _legacyRids, ...tableRest } = table;
+    void _legacyRows;
+    void _legacyRids;
+    // data 里的 rows/columns 副本下线：留着就是第二份真相，迟早分叉
+    const data = { ...((node.data as object | undefined) ?? {}) } as Record<string, unknown>;
+    delete data.rows;
+    delete data.columns;
     return {
         ...node,
         params: {
             ...(node.params ?? {}),
             protocolParams: {
                 ...pp,
-                table: { ...table, kind: "table", version: 1, columns: cfg.columns, rows: cfg.rows, ...patch },
+                table: { ...tableRest, kind: "table", version: 1, columns, rowCards: cards, ...patch },
             },
         },
+        data: data as NodeModel["data"],
     };
 }
 
-/** 形状变化（行/列增删、改字）时同时写 protocolParams.table 与 data */
-function writeShape(node: NodeModel, columns: string[], rows: string[][], patch: Record<string, unknown> = {}): NodeModel {
-    const pp = ((node.params as Record<string, unknown> | undefined)?.protocolParams ?? {}) as Record<string, unknown>;
-    const table = (pp.table ?? {}) as Record<string, unknown>;
-    return {
-        ...node,
-        params: {
-            ...(node.params ?? {}),
-            protocolParams: { ...pp, table: { ...table, kind: "table", version: 1, columns, rows, ...patch } },
-        },
-        data: { ...(node.data as object | undefined), columns, rows } as NodeModel["data"],
-    };
+/** 统一写入（只改宽度/行高/其它非行字段）：行卡片原样保留 */
+export function writeTable(node: NodeModel, patch: Record<string, unknown>): NodeModel {
+    const cfg = tableConfigOf(node);
+    return writeCards(node, cfg.columns, cfg.rowCards, patch);
+}
+
+/** 已用 rid 集合（发新号前查重，保证表内唯一） */
+function ridSetOf(cards: readonly TableRowCard[]): Set<string> {
+    return new Set(cards.map((card) => card.rid));
+}
+
+/**
+ * 整表替换（列 + 卡片一起换）：同步写入 / AI 识别落表用。
+ * 卡片必须由**出生地**发好号（newTaskRow 确定性号 / newUserRow 随机号）再传进来。
+ */
+export function setTableShape(node: NodeModel, columns: string[], cards: readonly TableRowCard[]): NodeModel {
+    return writeCards(
+        node,
+        columns,
+        cards.map((card) => ({ rid: card.rid, c: card.c.slice() })),
+    );
+}
+
+/**
+ * 整批替换行卡片（编辑内核提交时用）：列不变、只换行。
+ * 这是编辑内核「一次提交整表」的唯一入口 —— 内核里改完的卡片从这里落盘。
+ */
+export function setRowCards(node: NodeModel, cards: readonly TableRowCard[]): NodeModel {
+    const cfg = tableConfigOf(node);
+    return writeCards(
+        node,
+        cfg.columns,
+        cards.map((card) => ({ rid: card.rid, c: card.c.slice() })),
+    );
 }
 
 /** 删除行（GI） */
 export function removeRow(node: NodeModel, rowIndex: number): NodeModel {
     const cfg = tableConfigOf(node);
-    return writeShape(node, cfg.columns, cfg.rows.filter((_r, i) => i !== rowIndex));
+    return writeCards(node, cfg.columns, cfg.rowCards.filter((_c, i) => i !== rowIndex));
 }
 
-/** 添加行（qI / L70224） */
+/** 添加行（qI / L70224）：**出生地发号**（唯一发号入口 newUserRow） */
 export function addRow(node: NodeModel): NodeModel {
     const cfg = tableConfigOf(node);
-    return writeShape(node, cfg.columns, [...cfg.rows, cfg.columns.map(() => "")]);
+    return writeCards(node, cfg.columns, [...cfg.rowCards, newUserRow(cfg.columns, ridSetOf(cfg.rowCards))]);
 }
 
-/** 改列名（th>input onUpdate） */
+/** 改列名（th>input onUpdate）：行卡片不受影响 */
 export function setColumnName(node: NodeModel, colIndex: number, name: string): NodeModel {
     const cfg = tableConfigOf(node);
-    return writeShape(node, cfg.columns.map((c, i) => (i === colIndex ? name : c)), cfg.rows);
+    return writeCards(node, cfg.columns.map((c, i) => (i === colIndex ? name : c)), cfg.rowCards);
 }
 
-/** 删除列（KI） */
+/** 删除列（KI）：卡片里的 cells 跟着删，身份不变 */
 export function removeColumn(node: NodeModel, colIndex: number): NodeModel {
     const cfg = tableConfigOf(node);
-    return writeShape(
+    return writeCards(
         node,
         cfg.columns.filter((_c, i) => i !== colIndex),
-        cfg.rows.map((r) => r.filter((_c, i) => i !== colIndex)),
+        cfg.rowCards.map((card) => ({ ...card, c: card.c.filter((_c, i) => i !== colIndex) })),
     );
 }
 
-/** 添加列（WI）：新列名「字段 N」 */
+/** 添加列（WI）：新列名「字段 N」；卡片补一格，身份不变 */
 export function addColumn(node: NodeModel): NodeModel {
     const cfg = tableConfigOf(node);
-    return writeShape(node, [...cfg.columns, `字段 ${cfg.columns.length + 1}`], cfg.rows.map((r) => [...r, ""]));
+    return writeCards(
+        node,
+        [...cfg.columns, `字段 ${cfg.columns.length + 1}`],
+        cfg.rowCards.map((card) => ({ ...card, c: [...card.c, ""] })),
+    );
 }
 
-/** 写单元格（textarea onUpdate） */
+/** 写单元格（textarea onUpdate）：只改指定卡片的内容，身份不变 */
 export function setCell(node: NodeModel, rowIndex: number, colIndex: number, value: string): NodeModel {
     const cfg = tableConfigOf(node);
-    const rows = cfg.rows.map((r, i) => (i === rowIndex ? r.map((c, j) => (j === colIndex ? value : c)) : r));
-    return writeShape(node, cfg.columns, rows);
+    return writeCards(
+        node,
+        cfg.columns,
+        cfg.rowCards.map((card, i) => (i === rowIndex ? { ...card, c: card.c.map((v, j) => (j === colIndex ? value : v)) } : card)),
+    );
 }
 
 /** 清空某格（table-cell-remove） */

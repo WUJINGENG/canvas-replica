@@ -19,8 +19,9 @@
 import type { NodeModel } from "../nodes/nodeModel";
 import type { ConnectionModel } from "../nodes/demoConnections";
 import { REVIEW_HEADERS, COL, sizeWithWaste } from "./reviewRows";
-import { tableConfigOf } from "../nodes/table/tableModel";
-import { REVIEW_COLUMN_WIDTHS, isReviewTable } from "./reviewTable";
+import { tableConfigOf, newTaskRow } from "../nodes/table/tableModel";
+import { setRowCards, setTableShape } from "../nodes/table/tableOps";
+import { isReviewTable } from "./reviewTable";
 import { BUSINESS_NODE_TYPES } from "./plugin";
 import { businessOf, withBusiness } from "./types";
 
@@ -34,34 +35,25 @@ export type ReviewSync = {
     at: number;
 };
 
-/** 把表格数据写进标准模型（protocolParams.table + node.data 两处同步，与 tableOps 一致） */
-function writeTable(node: NodeModel, columns: string[], rows: string[][]): NodeModel {
-    const params = (node.params ?? {}) as Record<string, unknown>;
-    const pp = (params.protocolParams ?? {}) as Record<string, unknown>;
-    const table = (pp.table ?? {}) as Record<string, unknown>;
-    const next: NodeModel = {
-        ...node,
-        params: {
-            ...params,
-            protocolParams: {
-                ...pp,
-                table: { ...table, kind: "table", version: 1, columns, rows, columnWidths: REVIEW_COLUMN_WIDTHS.slice() },
-            },
-        },
-        data: { ...(node.data as object | undefined), columns, rows } as NodeModel["data"],
-    };
-    return next;
-}
 
 /**
  * 把 rows 写进核对表的标准表格模型，并记下同步凭据。
  * （Agent 上传路径也用它：建卡同批把行落好，等价源项目 dxf-import 的 metadata.reviewRows）
+ *
+ * 【2026-11-07 卡片化：**出生地发号**】
+ *   以前这里只写 rows（纯文本），行压根没有身份 → 读的时候只能按"第几行"派生座位号，
+ *   一旦插行/删行就认错人。
+ *   现在：每行在**写入这一刻**就用 `newTaskRow` 发号（号里带图纸指纹 fromSha，
+ *   所以同一份图纸重复同步得到的号**完全相同**，下游引用不会断），
+ *   再交给 tableOps.setTableShape 落成卡片（存储唯一真相）。
  */
 export function writeRowsIntoReviewNode(node: NodeModel, rows: string[][], sync: ReviewSync): NodeModel {
     const columns = REVIEW_HEADERS.slice();
     // 行一律按 12 列归一化（多截少补），避免上游列数与业务列数不一致时错位
     const normalized = rows.map((row) => columns.map((_c, i) => String(row[i] ?? "")));
-    return withBusiness(writeTable(node, columns, normalized), { role: "review", sync });
+    // 出生地发号：种子用图纸指纹（同一份图纸 → 同一批号）
+    const cards = normalized.map((cells, rowIndex) => newTaskRow(columns, sync.fromSha, rowIndex, cells));
+    return withBusiness(setTableShape(node, columns, cards), { role: "review", sync });
 }
 
 /**
@@ -72,7 +64,7 @@ function clearSyncedRows(node: NodeModel): NodeModel {
     const columns = REVIEW_HEADERS.slice();
     const biz = { ...(businessOf(node) ?? {}) } as Record<string, unknown>;
     delete biz.sync;
-    const cleared = writeTable(node, columns, []);
+    const cleared = setTableShape(node, columns, []);
     return {
         ...cleared,
         params: { ...((cleared.params ?? {}) as Record<string, unknown>), business: biz },
@@ -177,24 +169,28 @@ export function syncWasteIntoReviews(
         const pieceKeys = dxf.pieceKeys!;
 
         const cfg = tableConfigOf(node);
-        const columns = cfg.columns;
         const sizeIdx = COL.size;
         if (sizeIdx == null) continue;
 
         let changed = false;
-        const rows = cfg.rows.map((row, i) => {
+        /**
+         * ★ 只改内容、**保留每行原有 rid**：补空余不是造新行，身份必须不变。
+         *   （这里若发新号，等于每补一次空余就把全表行身份换一遍 → 锁定标记/下游引用全断。
+         *    卡片化之后这件事由结构保证：改的是 card.c，card.rid 原样带着走。）
+         */
+        const cards = cfg.rowCards.map((card, i) => {
             const pieceKey = pieceKeys[i];
             const waste = pieceKey ? wasteMap[pieceKey] : undefined;
-            if (!waste) return row;
-            const next = sizeWithWaste(row[sizeIdx] ?? "", waste.wMm, waste.hMm);
-            if (next === row[sizeIdx]) return row;
+            if (!waste) return card;
+            const next = sizeWithWaste(card.c[sizeIdx] ?? "", waste.wMm, waste.hMm);
+            if (next === card.c[sizeIdx]) return card;
             changed = true;
-            const copy = row.slice();
-            copy[sizeIdx] = next;
-            return copy;
+            const c = card.c.slice();
+            c[sizeIdx] = next;
+            return { ...card, c };
         });
         if (!changed) continue;
-        patches.set(node.id, writeTable(node, columns, rows));
+        patches.set(node.id, setRowCards(node, cards));
     }
 
     if (!patches.size) return null;
