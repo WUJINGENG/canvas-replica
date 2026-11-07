@@ -140,6 +140,34 @@ export type RecognizeImage = {
     no?: number;
 };
 
+/**
+ * 评审报告解析结果（后端 uploadReviewReport 的 data 原样，字段与 canvasController.js L357-366 对齐）。
+ * canvas = 更新后的画布行（**revision 已 +1**，调用方必须把它同步进本地版本，否则下次自动保存 409）；
+ * image = 报告里"主图"内嵌图（dataUrl），可能没有。
+ */
+export type ReviewReportResult = {
+    canvas: {
+        id: string;
+        title: string;
+        model_number: string;
+        supplier: string;
+        meta: Record<string, unknown>;
+        revision: number;
+        updated_at?: string;
+    };
+    parsed: {
+        modelNumber: string;
+        productSpec: string;
+        productSize: string;
+        supplier: string;
+        category: string;
+        sizeM: string;
+    };
+    image: { dataUrl: string; bytes: number } | null;
+    modelConflict: boolean;
+    lockedModel: string;
+};
+
 /** 识别任务状态（后端原值直通） */
 export type RecognitionTask = {
     id: string;
@@ -220,8 +248,15 @@ export interface Backend {
      */
     uploadAttachment(file: File): Promise<{ path: string; [k: string]: unknown }>;
     /**
+     * 上传评审报告（.xlsx）→ 后端解析 型号/供应商/规格/尺寸/类别/米数/产品主图，写画布级。
+     * 后端 routes/api-v2.js L49：POST /canvas/:id/review-report（multipart，字段名 file）。
+     * 身份三项（供应商+型号+类别）一经锁定不可覆盖 → 冲突时后端抛 409（CanvasApiError，
+     * message 是原话"这份评审报告不属于本画布…"），调用方直接展示即可。
+     */
+    uploadReviewReport(canvasId: string, file: File): Promise<ReviewReportResult>;
+    /**
      * 建识别任务（照抄源项目 startRecognition）。
-     * ⚠ modelNumber 必填（后端 400）：型号是画布级唯一来源。
+     * modelNumber **可选**（2026-11-07 定稿）：任务归属由 canvasId 决定，型号只是文档标签。
      */
     startRecognition(payload: {
         canvasId?: string | null;
@@ -440,6 +475,9 @@ export function createMockBackend(): Backend {
         saveAiConfig: async () => {},
         listAiModels: async () => [],
         uploadAttachment: async () => ({ path: "" }),
+        uploadReviewReport: async () => {
+            throw new Error("演示模式没有评审报告解析");
+        },
         startRecognition: async () => ({ id: `r-${Date.now()}`, status: "pending" }),
         getRecognitionTask: async (taskId) => ({ id: taskId, status: "done" }),
         cancelRecognition: async () => {},
@@ -679,6 +717,17 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
             const res = await requestUpload<{ data?: { path?: string }; path?: string }>("/api/ai/attachments", file);
             const path = res.data?.path ?? res.path ?? "";
             return { path, ...(res.data ?? {}) };
+        },
+
+        async uploadReviewReport(canvasId: string, file: File) {
+            // 后端 routes/api-v2.js L49：POST /canvas/:id/review-report（multipart 字段名 file）
+            // 409（身份冲突）由 requestUpload 抛 CanvasApiError(后端原话, 409)，调用方直接展示
+            const res = await requestUpload<{ success?: boolean; data?: ReviewReportResult }>(
+                `${v2}/canvas/${encodeURIComponent(canvasId)}/review-report`,
+                file,
+            );
+            if (!res?.data?.canvas) throw new Error("评审报告接口没有返回画布数据");
+            return res.data;
         },
 
         async startRecognition(payload) {

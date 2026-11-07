@@ -32,12 +32,20 @@ import { tableConfigOf } from "../../nodes/table/tableModel";
 import { TABLE_ICONS } from "../../nodes/tableIcons";
 import { hasReviewColumns, reviewSummaryOf, seedReviewTable } from "../reviewTable";
 import { REVIEW_HEADERS } from "../reviewRows";
+import { runViewOf } from "../run";
+import { RunBadge, RunOverlay } from "../panel/RunChrome";
 
 export function ReviewNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
     const editable = doc.editable(node.id);
     const cfg = tableConfigOf(node);
     const summary = reviewSummaryOf(cfg.rows.length, REVIEW_HEADERS.length);
+    /**
+     * 运行态（标的原生 run.status）：运行中/失败但**还没有行**时铺蒙层，
+     * 有行了就不挡内容，只在卡头出徽标 —— 用户能看见"在干什么、干了多久"。
+     */
+    const run = runViewOf(node);
+    const hasRows = cfg.rows.length > 0;
 
     /**
      * 挂载/数据变化时把节点种成核对表（12 列 + 业务列宽）。幂等：
@@ -60,6 +68,7 @@ export function ReviewNode({ node }: NodeBodyProps) {
                 <span dangerouslySetInnerHTML={{ __html: TABLE_ICONS.META }} {...V} />
                 <b {...V}>核对表</b>
                 <small {...V}>{summary}</small>
+                <RunBadge view={run} />
                 <button
                     type="button"
                     className="review-fullscreen-btn"
@@ -76,13 +85,20 @@ export function ReviewNode({ node }: NodeBodyProps) {
                 </button>
             </header>
 
-            {editable ? (
-                // 编辑态：核对表专属内核（选区/粘贴/撤销/候选词/材料补全/锁定/右键菜单）
-                <ReviewTableEditor node={node} variant="card" />
-            ) : (
-                // 低缩放：只读预览；核对表 12 列要全显示，所以把预览列上限放到 12
-                <TableStaticPreview node={node} maxCols={REVIEW_HEADERS.length} />
-            )}
+            <div className="review-body" style={{ position: "relative", minHeight: 0, flex: 1, display: "flex" }} {...V}>
+                {editable ? (
+                    // 编辑态：核对表专属内核（选区/粘贴/撤销/候选词/材料补全/锁定/右键菜单）
+                    <ReviewTableEditor node={node} variant="card" />
+                ) : (
+                    // 低缩放：只读预览；核对表 12 列要全显示，所以把预览列上限放到 12
+                    <TableStaticPreview node={node} maxCols={REVIEW_HEADERS.length} />
+                )}
+                {/*
+                  蒙层只在"运行中/失败且还没有行"时出现：
+                  有行了就不能盖 —— 源项目口径「识别中也能边出边核对」。
+                */}
+                {!hasRows ? <RunOverlay view={run} /> : null}
+            </div>
         </div>
     );
 }

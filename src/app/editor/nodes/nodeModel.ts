@@ -94,10 +94,28 @@ export type NodeModel = {
     /** 状态版本号（源码 stateVersion；内置类型全部为 1） */
     stateVersion?: number;
     /**
-     * 运行态（源码 Bn 工厂默认 `run: { status: "idle" }`，L50555 附近；
-     * `llm-inline-send` 的 disabled 判据就是 `l.run.status === "running"`，L69316）
+     * 运行态 —— **标的原生字段**（源码 Bn 工厂默认 `run:{status:"idle"}` L50555；
+     * `run.status` 是全部可运行节点的单一真相：反编译源 L45414 running 集合、
+     * L71444 `run.startedAt` 蒙层计时、L71558 `state-${run.status}` 徽标、
+     * L68891 按钮三态「运行/重试/取消运行」、L69316 输入禁用判据，全部读它）。
+     *
+     * ★ 2026-11-07 定稿：识别任务状态**也写这里**（不另造 business.job —— 同一件事
+     *   两个字段就是第二真相）。status **直通后端原值**（不换算，换算只在 run.ts 一处）；
+     *   taskId/done/total 是识别任务的补充。
      */
-    run?: { status: "idle" | "ready" | "running" | "error" | string };
+    run?: {
+        /** 后端原值直通：idle/ready/running/error（标的原生）+ pending/done/failed/cancelled（识别任务） */
+        status: string;
+        /** 识别任务 id（刷新后据此续轮询；复制画布时清空——它属于原画布的任务） */
+        taskId?: string;
+        /** 进度：已完成张数 / 总张数（只用于显示，判据看 status） */
+        done?: number;
+        total?: number;
+        /** 失败原因（后端原话；error 态卡片直接显示它） */
+        error?: string;
+        /** 开始时刻（毫秒）—— 蒙层计时器读它（标的 data-generation-started-at 同款） */
+        startedAt?: number;
+    };
     /**
      * llm 运行结果 —— **卡片顶层字段**（源码 jL L58636 `t.textResult = null`；
      *   BL L58740 读 `t.textResult?.agentStatus`；正文 L69408 读 `l.textResult.agentRunId`）

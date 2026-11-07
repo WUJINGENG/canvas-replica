@@ -43,6 +43,11 @@ export type CanvasPersistence = {
     requestSave: (next?: CanvasGraph) => void;
     /** 立即保存（离开画布前用；返回是否成功） */
     flushSave: () => Promise<boolean>;
+    /**
+     * 外部行为让后端 revision +1 了（例如上传评审报告：后端自己 UPDATE ... revision = revision + 1）
+     * → 必须把本地版本对齐，否则**下一次自动保存必然 409**。源项目 project.tsx 也点过这个坑。
+     */
+    syncRevision: (revision: number) => void;
 };
 
 export function useCanvasPersistence(input: CanvasPersistenceInput): CanvasPersistence {
@@ -145,5 +150,10 @@ export function useCanvasPersistence(input: CanvasPersistenceInput): CanvasPersi
         };
     }, []);
 
-    return { saving, canEdit: access !== "read", lastError, requestSave, flushSave };
+    /** 对齐外部造成的 revision 变化（见 CanvasPersistence.syncRevision） */
+    const syncRevision = useCallback((next: number) => {
+        if (Number.isFinite(next) && next >= 0) revisionRef.current = next;
+    }, []);
+
+    return { saving, canEdit: access !== "read", lastError, requestSave, flushSave, syncRevision };
 }

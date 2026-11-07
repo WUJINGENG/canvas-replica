@@ -15,7 +15,7 @@
  *     · EditorStage 只消费 `canEdit` 与 `onSave`，不再自己建账号体系。
  *   切换画布靠 `<EditorShell key={canvasId}>` 重挂载（state 天然重置，无"旧画布闪现"）。
  */
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { V } from "@/shared/scopes";
 import type { CanvasAccess, CanvasMeta } from "../platform/backend";
 import type { CanvasGraph } from "./state/canvasDocContract";
@@ -25,6 +25,7 @@ import { EditorStage } from "./EditorStage";
 import { AgentPanel } from "./AgentPanel";
 import { useCanvasDoc } from "./state/useCanvasDoc";
 import { useCanvasPersistence } from "./state/useCanvasPersistence";
+import type { ReportCanvasUpdate } from "./business/reviewReport";
 import { registerAllKinds } from "./kinds";
 import { bootstrapBusinessNodes } from "./business/bootstrap";
 
@@ -83,19 +84,41 @@ export function EditorShell({
     const graphRef = useRef<CanvasGraph>({ cards: doc.nodes, connections: doc.connections, viewport: initialGraph?.viewport });
     graphicRefSync(graphRef, doc.nodes, doc.connections, initialGraph?.viewport);
 
+    /**
+     * 画布级身份的可变视图（2026-11-07）：props 是只读的，而**上传评审报告**会让后端
+     * 把型号/供应商/meta/revision 一起改掉 → 本地必须能跟着变，否则：
+     *   · 顶栏标题还显示旧型号；② 持久化层拿着旧 revision，下一次自动保存必 409。
+     * 只在报告上传时变，其它路径仍以 props 为准（EditorShell 按 canvasId 重挂载，不会串画布）。
+     */
+    const [identity, setIdentity] = useState({ title, modelNumber, supplier, meta });
+
     const persistence = useCanvasPersistence({
         canvasId,
-        title,
+        title: identity.title,
         revision,
         access,
         doc: graphRef.current,
-        modelNumber,
-        supplier,
-        meta,
+        modelNumber: identity.modelNumber,
+        supplier: identity.supplier,
+        meta: identity.meta,
     });
 
     /** 编辑即排一次保存（源码 600ms 防抖；持久化层负责去重与乐观锁） */
     const requestSave = useCallback(() => persistence.requestSave(graphRef.current), [persistence]);
+
+    /** 评审报告上传成功：对齐后端 revision + 更新画布级身份（标题跟型号走，源口径） */
+    const handleReportCanvasUpdated = useCallback(
+        (u: ReportCanvasUpdate) => {
+            persistence.syncRevision(u.revision);
+            setIdentity((prev) => ({
+                title: u.titleFromModel || prev.title,
+                modelNumber: u.modelNumber || prev.modelNumber,
+                supplier: u.supplier || prev.supplier,
+                meta: u.meta as CanvasMeta,
+            }));
+        },
+        [persistence],
+    );
 
     /**
      * 首次渲染跳过自动保存：刚加载进来的内容原样存回没有意义，
@@ -118,20 +141,26 @@ export function EditorShell({
 
     return (
         <div className="editor" {...V}>
-            <EditorTopBar title={title} readOnly={access === "read"} onBack={handleBack} />
+            <EditorTopBar title={identity.title} readOnly={access === "read"} onBack={handleBack} />
             <EditorTopActions
                 agentOpen={agentOpen}
                 onAgentToggle={onAgentToggle}
                 appearanceMode={appearanceMode}
                 onAppearanceToggle={onAppearanceToggle}
             />
-            <EditorStage doc={doc} canEdit={persistence.canEdit} onSave={requestSave} />
+            <EditorStage doc={doc} canvasId={canvasId} modelNumber={modelNumber} canEdit={persistence.canEdit} onSave={requestSave} />
             {/*
               Agent 面板（外壳）—— 源码 L76025 的挂载条件 `Yo.value && C.value && !bi.value`；
               复刻版无"画布文档存在"判据（C.value 常真），只按 agentOpen 渲染。
               `.editor` 是 flex row（CSS：flex-direction:row）→ 面板作为 stage 的兄弟节点占 420px。
             */}
-            <AgentPanel open={agentOpen} onClose={onAgentToggle} doc={doc} canvasId={canvasId} />
+            <AgentPanel
+                    open={agentOpen}
+                    onClose={onAgentToggle}
+                    doc={doc}
+                    canvasId={canvasId}
+                    onReportCanvasUpdated={handleReportCanvasUpdated}
+                />
         </div>
     );
 }

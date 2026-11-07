@@ -18,6 +18,7 @@
  *   节点自带一份是为了「一个画布内多套规格时各存各的」。
  */
 import type { NodeModel } from "../nodes/nodeModel";
+import type { ReviewSync } from "./sync";
 import type { ReviewRow } from "./reviewRows";
 
 /**
@@ -134,7 +135,7 @@ export type BusinessData = {
      * 只用来判断「这份上游数据是不是已经写过了」——同一份图纸不重复写，
      * 否则会把用户手改的格子反复冲掉（见 business/sync.ts 的三条纪律）。
      */
-    sync?: { fromCardId: string; fromSha: string; at: number };
+    sync?: ReviewSync;
     /**
      * 核对表：用户手改过的列（rid → 列下标）。
      * 材料补全时保护这些列（源项目 touchedColumns 同语义；存储位置按我们的

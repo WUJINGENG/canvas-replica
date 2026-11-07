@@ -29,8 +29,14 @@ import { businessOf, withBusiness } from "./types";
 export type ReviewSync = {
     /** 数据来源卡片 id */
     fromCardId: string;
-    /** 来源图纸指纹（DXF 的 sourceSha256 / 图片的附件路径） */
+    /** 来源标识（DXF 的 sourceSha256 / 图片的附件路径） */
     fromSha: string;
+    /**
+     * 来源类型。★ 必须有它：DXF 是**持续同步源**（连线=开关，断线即清空），
+     * 图片识别是**一次性事件**（断线不清空表）。没这个字段时两者共用一个凭据，
+     * 图片表会被 DXF 的"断线清空"误伤成 0 行（端到端实测踩过）。
+     */
+    kind?: "dxf" | "image";
 
     /** 写盘时间（仅记录，不参与判断） */
     at: number;
@@ -99,6 +105,14 @@ function clearSyncedRows(node: NodeModel): NodeModel {
 }
 
 /**
+ * 清空某张核对表的行（**连线被删**时用：连线=提取开关，删线即清空）。
+ * 与 DXF 的 clearSyncedRows 同一套动作：抹凭据 + 清行，保留 12 列表头。
+ */
+export function clearReviewRows(node: NodeModel): NodeModel {
+    return clearSyncedRows(node);
+}
+
+/**
  * 扫一遍节点与连线，按「连线 = 解析开关」同步所有核对表。
  *
  * @returns 有改动时返回新的 nodes 数组；无改动返回 null（调用方据此跳过 setState，避免自激）
@@ -132,13 +146,19 @@ export function syncDxfRowsIntoReviews(nodes: NodeModel[], connections: Connecti
                     fromCardId: upstream.id,
                     fromSha: sourceSha,
                     at: Date.now(),
+                    kind: "dxf",
                 }),
             );
             continue;
         }
 
-        // 没有可用上游连线：只有「当初是同步来的」才清（用户手敲的表不动）
-        if (sync?.fromCardId) {
+        /**
+         * 没有可用上游连线：
+         *   · 只有「当初是 DXF 同步来的」才清 —— 连线是 DXF 的持续同步开关（用户口径 2026-11-07）；
+         *   · **图片识别的表不清**：识别是一次性事件，删掉线不该让已识别出来的行消失；
+         *   · 用户手敲的表（无凭据）一律不动。
+         */
+        if (sync?.fromCardId && sync.kind === "dxf") {
             patches.set(node.id, clearSyncedRows(node));
         }
     }

@@ -25,6 +25,7 @@
  */
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
 import type { BusinessNodeSpec } from "../register";
+import { ImageBizNode } from "./ImageBizNode";
 
 export const IMAGE_BUSINESS_NODES: BusinessNodeSpec[] = [
     {
@@ -41,6 +42,7 @@ export const IMAGE_BUSINESS_NODES: BusinessNodeSpec[] = [
             // 一张图 → 单值 media.image（不是数组；它不产多张）
             outputs: [{ id: "image", title: "产品主图", type: "media.image" }],
         },
+        body: ImageBizNode,
         menu: { label: "产品主图", icon: QUICK_MENU_ICONS.IMAGE_COMPARE },
     },
     {
@@ -56,6 +58,7 @@ export const IMAGE_BUSINESS_NODES: BusinessNodeSpec[] = [
             inputs: [{ id: "product", title: "产品主图", type: "media.image" }],
             outputs: [{ id: "image", title: "图纸", type: "media.image" }],
         },
+        body: ImageBizNode,
         menu: { label: "模板图片", icon: QUICK_MENU_ICONS.UPLOAD },
     },
 ];

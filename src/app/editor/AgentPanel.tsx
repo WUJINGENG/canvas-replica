@@ -37,6 +37,7 @@ import { buildDxfBusiness } from "./business/dxf/dxf-business";
 import { withBusiness } from "./business/types";
 import { writeRowsIntoReviewNode } from "./business/sync";
 import { runBatchRecognition, type CanvasOps, type RecognitionImageInput } from "./business/recognition";
+import { applyReviewReport, type ReportCanvasUpdate } from "./business/reviewReport";
 import { detectFromFileName } from "./business/dxf/name-category.js";
 import { autoLinkConnections } from "./business/relations";
 import { BUSINESS_NODE_TYPES } from "./business/plugin";
@@ -62,7 +63,7 @@ type Attach = {
     file: File;
     /** 预览用的 object URL（仅图片） */
     url: string;
-    kind: "image" | "dxf" | "file";
+    kind: "image" | "dxf" | "report" | "file";
 };
 
 const newId = () => crypto.randomUUID?.() || `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -85,7 +86,7 @@ function readImageMeta(url: string): Promise<{ width: number; height: number }> 
     });
 }
 
-export function AgentPanel({ open, onClose, doc, canvasId }: { open: boolean; onClose: () => void; canvasId: string; doc: CanvasDocState }) {
+export function AgentPanel({ open, onClose, doc, canvasId, onReportCanvasUpdated }: { open: boolean; onClose: () => void; canvasId: string; onReportCanvasUpdated: (u: ReportCanvasUpdate) => void; doc: CanvasDocState }) {
     const [draft, setDraft] = useState("");
     const [messages, setMessages] = useState<Msg[]>([]);
     const [attachments, setAttachments] = useState<Attach[]>([]);
@@ -216,7 +217,7 @@ export function AgentPanel({ open, onClose, doc, canvasId }: { open: boolean; on
                 });
             created.push(nodeWithBiz);
             inputs.push({
-                nodeId: nodeWithBiz.id,
+                node: nodeWithBiz,
                 ref: String(up.path),
                 category: detectFromFileName(a.file.name).category,
             });
@@ -316,13 +317,17 @@ export function AgentPanel({ open, onClose, doc, canvasId }: { open: boolean; on
         setBusy(true);
 
         try {
-            // 型号：后端识别必填，先从文本里提（照源项目 extractModelNumber）
+            /**
+             * 型号（2026-11-07 用户裁定）：**不再必填** —— 识别任务的归属由 canvasId 决定，
+             * 型号只是随任务存一下的文档标签。用户消息里写了就带上（extractModelNumber），没写照常识别。
+             */
             const fromText = extractModelNumber(text);
             const effectiveModel = fromText || modelNumber;
             if (fromText) setModelNumber(fromText);
 
             const images = pending.filter((a) => a.kind === "image");
             const dxfs = pending.filter((a) => a.kind === "dxf");
+            const reports = pending.filter((a) => a.kind === "report");
             const others = pending.filter((a) => a.kind === "file");
 
             if (others.length) {
@@ -335,30 +340,42 @@ export function AgentPanel({ open, onClose, doc, canvasId }: { open: boolean; on
                 addMsg({ role: "assistant", text: `已解析 ${dxfs.length} 个 DXF 并放入画布。\n${lines.join("\n")}` });
             }
 
+            // 评审报告（.xlsx）：解析 → 写画布级身份 + 建/更新产品主图节点（**不建报告卡**）
+            if (reports.length) {
+                for (const rpt of reports) {
+                    const applied = await applyReviewReport({
+                        file: rpt.file,
+                        canvasId,
+                        ops: {
+                            getNodes: () => doc.nodes,
+                            getConnections: () => doc.connections ?? [],
+                            patchNodes: (fn) => doc.setNodes(fn),
+                            patchConnections: (fn) => doc.setConnections?.(fn),
+                        },
+                        position: nextPosition(),
+                        onCanvasUpdated: (u) => onReportCanvasUpdated(u),
+                    });
+                    addMsg({ role: applied.ok ? "assistant" : "error", text: applied.message });
+                }
+            }
+
             // 图片：上传建节点 + 触发识别
             if (images.length) {
-                if (!effectiveModel) {
-                    addMsg({
-                        role: "error",
-                        text: "识别需要型号：请在消息里写上型号（例如「型号：KS1267」或直接写 KS1267），后端按型号归档识别结果。",
-                    });
-                } else {
-                    const inputs = await handleImages(images);
-                    addMsg({ role: "assistant", text: `已放入 ${inputs.length} 张图纸，正在识别…` });
-                    /**
-                     * 识别整条链路交给 business/recognition（一处收口）：
-                     *   每张图各自建核对表 → 一个任务提交 → 按 itemId 分发回各自的表。
-                     * canvasId = 任务归属；型号只作文档标签（可空，不参与行身份）。
-                     */
-                    const ops: CanvasOps = {
-                        getNodes: () => doc.nodes,
-                        getConnections: () => doc.connections ?? [],
-                        patchNodes: (fn) => doc.setNodes(fn),
-                        patchConnections: (fn) => doc.setConnections?.(fn),
-                    };
-                    const summary = await runBatchRecognition({ images: inputs, ops, canvasId, modelNumber: effectiveModel });
-                    addMsg({ role: "assistant", text: summary.message });
-                }
+                const inputs = await handleImages(images);
+                addMsg({ role: "assistant", text: `已放入 ${inputs.length} 张图纸，正在识别…` });
+                /**
+                 * 识别整条链路交给 business/recognition（一处收口）：
+                 *   每张图各自建核对表 → 一个任务提交 → 按 itemId 分发回各自的表。
+                 * canvasId = 任务归属；型号只作文档标签（可空，不参与行身份）。
+                 */
+                const ops: CanvasOps = {
+                    getNodes: () => doc.nodes,
+                    getConnections: () => doc.connections ?? [],
+                    patchNodes: (fn) => doc.setNodes(fn),
+                    patchConnections: (fn) => doc.setConnections?.(fn),
+                };
+                const summary = await runBatchRecognition({ images: inputs, ops, canvasId, modelNumber: effectiveModel });
+                addMsg({ role: "assistant", text: summary.message });
             }
         } catch (reason) {
             addMsg({ role: "error", text: reason instanceof Error ? reason.message : String(reason) });

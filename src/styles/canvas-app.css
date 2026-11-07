@@ -755,3 +755,69 @@
     background: color-mix(in srgb, var(--canvas-bg) 40%, transparent);
     cursor: progress;
 }
+/* ══════════════════════════════════════════════════════════════════
+ * 节点运行态（RunChrome）—— 标的同款过程反馈（用户 2026-11-07 点名）
+ *   · 运行中：卡内蒙层 + 转圈 + 已运行秒数（标的 data-generation-started-at 同款）
+ *   · 失败：红字原因 + 重试按钮
+ *   · 有内容时只在卡头出小徽标（不挡编辑：识别中也要能边出边核对）
+ * ══════════════════════════════════════════════════════════════════ */
+.run-badge[data-v-11564ed9] {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+    font-size: 11px;
+    line-height: 1;
+    white-space: nowrap;
+    opacity: 0.9;
+}
+.run-badge-dot[data-v-11564ed9] {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex: none;
+}
+.run-overlay[data-v-11564ed9] {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    background: color-mix(in srgb, var(--canvas-node-bg, #fff) 72%, transparent);
+    backdrop-filter: blur(1px);
+    pointer-events: none;
+}
+.run-overlay p[data-v-11564ed9] {
+    font-size: 12px;
+    line-height: 1.4;
+    margin: 0;
+    padding: 0 12px;
+    text-align: center;
+}
+.run-overlay-failed[data-v-11564ed9] {
+    pointer-events: auto;
+}
+.run-spinner[data-v-11564ed9] {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    animation: run-spin 0.9s linear infinite;
+}
+@keyframes run-spin {
+    to { transform: rotate(360deg); }
+}
+.run-retry[data-v-11564ed9] {
+    pointer-events: auto;
+    height: 28px;
+    padding: 0 14px;
+    border-radius: 8px;
+    border: 1px solid var(--canvas-node-stroke, #ccc);
+    background: var(--canvas-param-fill, #f5f5f5);
+    cursor: pointer;
+    font-size: 12px;
+}
+.run-retry em[data-v-11564ed9] { font-style: normal; }

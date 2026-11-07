@@ -68,6 +68,9 @@ import { organizeCanvas } from "./organize";
 import { Toast } from "./view/Toast";
 import { StageHint } from "./StageHint";
 import { loadSkills, useSkillCatalog } from "./skills/skillCatalogStore";
+import { diffLines } from "./business/lineTrigger";
+import { clearReviewRows } from "./business/sync";
+import { runBatchRecognition, imageInputOfNode, resumeRunningRecognitions, type CanvasOps } from "./business/recognition";
 
 export type Viewport = { x: number; y: number; scale: number };
 
@@ -82,10 +85,16 @@ export type StageCard = {
 /** 画布状态由 EditorShell 提升后传入（Agent 面板与它共用同一份） */
 export function EditorStage({
     doc,
+    canvasId,
+    modelNumber,
     canEdit,
     onSave,
 }: {
     doc: CanvasDocState;
+    /** 画布 id —— 识别任务的归属（连线触发识别时提交给后端） */
+    canvasId: string;
+    /** 画布级型号（识别任务的文档标签，可空） */
+    modelNumber?: string;
     /** 是否可写（唯一来源：EditorShell 的持久化层，判据 access !== "read"） */
     canEdit: boolean;
     /** 排一次保存（防抖 600ms，由 EditorShell 的持久化层落盘） */
@@ -404,6 +413,74 @@ export function EditorStage({
         const next = syncBusinessData(nodes, connections);
         if (next) setNodes(next);
     }, [nodes, connections, setNodes]);
+
+    /**
+     * **连线 = 提取开关**（用户裁定 2026-11-07，图片与 DXF 完全一致）。
+     *
+     *   连上 图片 → 核对表 → 触发识别（覆盖写：删线重连 = 重新提取，没有"重提取"按钮）
+     *   删掉线            → 清空该核对表的行
+     *   DXF 的行由上面的 syncBusinessData 负责（它是持续同步源，断线时自己清）
+     *
+     * 只处理"这一次的变化"（对比前后连线找差异），不做每帧不变式
+     * —— 否则用户删不掉线（源项目点过名的坑）。
+     */
+    /**
+     * 进画布时**恢复轮询**：上次还没跑完的识别接着跑（否则界面永远停在"提取中"）。
+     * 只跑一次；任务归属/存活性由 resumeRunningRecognitions 内部校验（不属于本画布或已清理 → 标失败）。
+     */
+    const resumedRef = useRef(false);
+    useEffect(() => {
+        if (resumedRef.current) return;
+        resumedRef.current = true;
+        const ops: CanvasOps = {
+            getNodes: () => nodes,
+            getConnections: () => connections,
+            patchNodes: (fn) => setNodes((p) => fn(p)),
+            patchConnections: (fn) => setConnections((p) => fn(p)),
+        };
+        void resumeRunningRecognitions(ops, canvasId);
+        // 只在首次挂载跑（canvasId 变了会由 key 重挂载，天然重置）
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+    const prevLinesRef = useRef(connections);
+    useEffect(() => {
+        const prev = prevLinesRef.current;
+        prevLinesRef.current = connections;
+        const { added, removed } = diffLines(prev, connections, nodes);
+        if (!added.length && !removed.length) return;
+
+        const ops: CanvasOps = {
+            getNodes: () => nodes,
+            getConnections: () => connections,
+            patchNodes: (fn) => setNodes((p) => fn(p)),
+            patchConnections: (fn) => setConnections((p) => fn(p)),
+        };
+
+        // 删线 → 清空（图片与 DXF 同一语义：连线没了，提取结果就没了）
+        for (const ev of removed) {
+            setNodes((p) => p.map((n) => (n.id === ev.reviewNodeId ? clearReviewRows(n) : n)));
+        }
+
+        // 连上图片 → 触发识别（该表已在跑就不重复起）
+        for (const ev of added) {
+            if (ev.kind !== "image-to-review") continue;
+            const imageNode = nodes.find((n) => n.id === ev.imageNodeId);
+            const reviewNode = nodes.find((n) => n.id === ev.reviewNodeId);
+            if (!imageNode || !reviewNode) continue;
+            const status = String(reviewNode.run?.status || "");
+            if (status === "pending" || status === "running") continue;
+            const input = imageInputOfNode(imageNode);
+            if (!input) continue;
+            void runBatchRecognition({
+                images: [input],
+                ops,
+                canvasId,
+                modelNumber,
+            });
+        }
+        // 只在连线变化时跑；canvasId/modelNumber 随画布固定（EditorShell 用 key=canvasId 重挂载）
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [connections]);
 
     /**
      * 旧契约迁移（只做一次收敛）。

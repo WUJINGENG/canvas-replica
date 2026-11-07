@@ -25,6 +25,8 @@ import { placeRightOf, rectsOf, reviewTitleFor } from "./placement";
 import { rowsFromRecognition, type ReviewRow } from "./reviewRows";
 import { writeRecognitionRowsIntoReviewNode } from "./sync";
 import { getBackend } from "../../platform/backend";
+import { detectFromFileName } from "./dxf/name-category.js";
+import { setRun } from "./run";
 
 /** 画布读写接口（把 React 状态隔离在外面，本模块只算逻辑） */
 export type CanvasOps = {
@@ -36,8 +38,13 @@ export type CanvasOps = {
 
 /** 一张待识别的图（由上传环节产出） */
 export type RecognitionImageInput = {
-    /** 图片节点 id */
-    nodeId: string;
+    /**
+     * 图片节点**对象本身**。
+     * ★ 为什么传对象而不是 id：节点是刚 setNodes 进去的，React 状态在本批次内还没刷新 ——
+     *   按 id 去 getNodes() 找必然找不到（实测报错"没有可识别的图片"）。
+     *   调用方手里就有这个对象，直接给，**不绕状态**。
+     */
+    node: NodeModel;
     /** 后端附件相对路径，如 `attachments/xxx.png`（同时是 itemId 的匹配键） */
     ref: string;
     /** 材料类别（7 类闭集之一；认不出传空串，后端就不注入专属规则） */
@@ -65,10 +72,25 @@ type ReviewJob = {
     error?: string;
 };
 
-/** 更新某张核对表节点的 job 状态（status 单一真相，不另造字段） */
+/**
+ * 更新某张核对表的运行态。
+ * ★ 2026-11-07 定稿：写**标的原生字段 node.run**（不写 business.job）——
+ *   同一件事两个字段就是第二真相；卡片渲染统一读 run（business/run.ts）。
+ */
 function patchJob(ops: CanvasOps, reviewId: string, job: ReviewJob): void {
     ops.patchNodes((prev) =>
-        prev.map((n) => (n.id === reviewId ? withBusiness(n, { role: "review", job } as never) : n)),
+        prev.map((n) =>
+            n.id === reviewId
+                ? setRun(n, {
+                      status: job.status,
+                      ...(job.id ? { taskId: job.id } : {}),
+                      done: job.done,
+                      total: job.total,
+                      ...(job.error ? { error: job.error } : {}),
+                      ...(job.status === "running" ? { startedAt: n.run?.startedAt || Date.now() } : {}),
+                  })
+                : n,
+        ),
     );
 }
 
@@ -79,8 +101,13 @@ function patchJob(ops: CanvasOps, reviewId: string, job: ReviewJob): void {
  *   · 已经有一条 `图片 → 核对表` 的连线 → **复用**（绝不建第二张）；
  *   · 没有 → 按统一落点规则（右侧 +96，冲突下移）建一张，并立刻连线。
  */
-export function ensureReviewNodeFor(imageNode: NodeModel, ops: CanvasOps): NodeModel | null {
-    const nodes = ops.getNodes();
+export function ensureReviewNodeFor(imageNode: NodeModel, ops: CanvasOps, occupancy?: NodeModel[]): NodeModel | null {
+    /**
+     * occupancy = 同批连续建表时的"已排布节点"（源项目同名设计）：
+     * 新建的节点还没进 React 状态，getNodes() 读不到 —— 不把它算进占位，
+     * 第二张表就会和第一张**原地叠在一起**。所以本批新建的节点要实时 push 进来。
+     */
+    const nodes = occupancy ?? ops.getNodes();
     const linked = ops.getConnections().find((c) => c.from === imageNode.id);
     const existing = linked ? nodes.find((n) => n.id === linked.to && n.nodeType === BUSINESS_NODE_TYPES.review) : null;
     if (existing) return existing;
@@ -103,6 +130,7 @@ export function ensureReviewNodeFor(imageNode: NodeModel, ops: CanvasOps): NodeM
         if (prev.some((c) => c.from === imageNode.id && c.to === reviewNode.id)) return prev;
         return [...prev, businessLink(imageNode.id, reviewNode.id)];
     });
+    occupancy?.push(reviewNode);
     return reviewNode;
 }
 
@@ -171,6 +199,18 @@ export function dispatchRecognitionItems(args: {
     }
     return { settled, written };
 }
+/**
+ * 从一个图片节点取"识别输入"（连线触发、手动触发共用这一处）。
+ * 取不到（没上传/没有附件路径）返回 null —— 调用方据此跳过，不猜。
+ */
+export function imageInputOfNode(node: NodeModel): RecognitionImageInput | null {
+    const biz = businessOf(node) as { attachment?: { path?: string; fileName?: string } } | undefined;
+    const ref = String(biz?.attachment?.path || "");
+    if (!ref) return null;
+    // 类别：文件名推（7 类闭集），认不出传空 —— 后端据此决定注入哪一类专属规则
+    const category = detectFromFileName(String(biz?.attachment?.fileName || node.title || "")).category;
+    return { node, ref, category };
+}
 /** 轮询间隔与上限：单张最长 240s（后端 attempt timeout），整批可能更久 → 给到 10 分钟 */
 const POLL_INTERVAL_MS = 2000;
 const POLL_MAX_TIMES = 300;
@@ -193,11 +233,11 @@ export async function runBatchRecognition(args: {
     if (!images.length) return { ok: 0, failed: 0, rows: 0, message: "没有可识别的图片" };
 
     // ── 1) 每张图各自确保有核对表；建立"附件路径 → 核对表"映射 ──
+    //   occupancy 种子 = 已有节点 + 本批新建的图片节点（它们都还没进 React 状态）
+    const occupancy: NodeModel[] = [...ops.getNodes(), ...images.map((img) => img.node)];
     const pairs: { reviewId: string; source: { ref: string; kind: "path"; category?: string; note?: string } }[] = [];
     for (const img of images) {
-        const imageNode = ops.getNodes().find((n) => n.id === img.nodeId);
-        if (!imageNode) continue;
-        const review = ensureReviewNodeFor(imageNode, ops);
+        const review = ensureReviewNodeFor(img.node, ops, occupancy);
         if (!review) continue;
         pairs.push({
             reviewId: review.id,
@@ -235,12 +275,36 @@ export async function runBatchRecognition(args: {
         return { ok: 0, failed: pairs.length, rows: 0, message: detail };
     }
 
-    // ── 3) 按项身份分发 + 定稿 ──
+    // ── 3) 轮询 + 按项分发（与"刷新恢复"共用同一实现） ──
+    return pollRecognitionUntilDone({
+        taskId,
+        pairs: pairs.map((p) => ({ reviewId: p.reviewId, path: String(p.source.ref).replace(/^\/uploads\//, "") })),
+        ops,
+    });
+}
+
+/** 轮询所需的最小对：某张表 ← 某个附件路径（恢复时靠连线重建） */
+type PollPair = { reviewId: string; path: string };
+
+/**
+ * 轮询一个已在跑的任务，把结果**按项身份分发**回各自的核对表，直到终态。
+ *
+ * 为什么单独抽出来：**新提交**和**刷新恢复**必须走同一套（否则恢复路径会变成第二套实现，
+ * 两边的"没匹配到就标失败""整批结束仍未定稿"规则慢慢就不一致了）。
+ */
+async function pollRecognitionUntilDone(args: {
+    taskId: string;
+    pairs: PollPair[];
+    ops: CanvasOps;
+}): Promise<RecognitionSummary> {
+    const { taskId, pairs, ops } = args;
+    const reviewByPath = new Map<string, string>();
+    for (const p of pairs) reviewByPath.set(p.path, p.reviewId);
+
     const settled = new Map<string, "ok" | "failed">();
     const written: Record<string, number> = {};
     let rowTotal = 0;
 
-    /** 把一批结果项按身份分发（纯函数，见 dispatchRecognitionItems） */
     const applyItems = (items: unknown[]) => {
         const res = dispatchRecognitionItems({ items, taskId, reviewByPath, ops, total: pairs.length });
         for (const [rid, state] of res.settled) settled.set(rid, state);
@@ -248,7 +312,7 @@ export async function runBatchRecognition(args: {
         rowTotal = Object.values(written).reduce((a, b) => a + b, 0);
     };
 
-    /** 整批进度：还没定稿的表保持运行中；整批结束后仍未定稿 → 明确失败 */
+    /** 整批进度：还没定稿的表保持运行中；整批结束后仍未定稿 → 明确失败（不能一直转圈） */
     const applyProgress = (status: string, done: number, total: number, failed: number, batchOver: boolean) => {
         for (const p of pairs) {
             const state = settled.get(p.reviewId);
@@ -267,7 +331,6 @@ export async function runBatchRecognition(args: {
                 patchJob(ops, p.reviewId, { id: taskId, status: status === "pending" ? "pending" : "running", done, total, failed });
                 continue;
             }
-            // 整批结束但本表没拿到结果 → 不是"还在跑"，是"没匹配到"，必须说清楚
             settled.set(p.reviewId, "failed");
             patchJob(ops, p.reviewId, { id: taskId, status: "failed", done, total, failed, error: "没匹配到结果（项身份不一致）" });
         }
@@ -279,31 +342,86 @@ export async function runBatchRecognition(args: {
         try {
             task = await getBackend().getRecognitionTask(taskId);
         } catch {
-            continue; // 一次查询失败不终止（后端还在跑）
+            continue; // 单次查询失败不终止（后端还在跑）
         }
         const items = Array.isArray(task.items) ? task.items : [];
         if (items.length) applyItems(items);
         const status = String(task.status || "running");
         const over = ["done", "failed", "cancelled"].includes(status);
         applyProgress(status, Number(task.done ?? 0), Number(task.total ?? pairs.length), Number(task.failed ?? 0), over);
-        if (over) {
-            if (status !== "done") {
-                const detail = task.error ? `：${task.error}` : "";
-                return { ok: settled.size, failed: pairs.length - settled.size, rows: rowTotal, message: `识别${status === "failed" ? "失败" : "已取消"}${detail}` };
-            }
+        if (!over) continue;
+        if (status !== "done") {
+            const detail = task.error ? `：${task.error}` : "";
             return {
                 ok: pairs.filter((p) => settled.get(p.reviewId) === "ok").length,
-                failed: pairs.filter((p) => settled.get(p.reviewId) !== "ok").length,
+                failed: pairs.length - pairs.filter((p) => settled.get(p.reviewId) === "ok").length,
                 rows: rowTotal,
-                message: `识别完成：${pairs.length} 张图纸，共 ${rowTotal} 行。`,
+                message: `识别${status === "failed" ? "失败" : "已取消"}${detail}`,
             };
         }
+        return {
+            ok: pairs.filter((p) => settled.get(p.reviewId) === "ok").length,
+            failed: pairs.filter((p) => settled.get(p.reviewId) !== "ok").length,
+            rows: rowTotal,
+            message: `识别完成：${pairs.length} 张图纸，共 ${rowTotal} 行。`,
+        };
     }
     return { ok: settled.size, failed: pairs.length - settled.size, rows: rowTotal, message: "识别任务仍在后台运行，稍后可在画布上查看结果。" };
 }
 
-/** 读某张核对表当前的 job 状态（面板展示用；没有就返回 null） */
-export function reviewJobOf(node: NodeModel): ReviewJob | null {
-    const job = (businessOf(node) as { job?: ReviewJob } | undefined)?.job;
-    return job && typeof job === "object" ? job : null;
+/**
+ * **刷新/切页回来后恢复轮询**（否则界面永远停在"提取中"）。
+ *
+ * 两条边界（源项目 L3032-3063 亲读，照抄）：
+ *   · 任务必须**属于本画布**（比对后端 recognition_tasks.canvas_id）——
+ *     复制画布带过来的旧 taskId 会让两个画布抢同一个任务，数据串台；
+ *   · 任务查不到（已清理/换账号）→ 标失败，交给用户删线重连，**不猜、不空转**。
+ */
+export async function resumeRunningRecognitions(ops: CanvasOps, canvasId: string): Promise<void> {
+    const running = ops
+        .getNodes()
+        .filter((n) => {
+            const status = String(n.run?.status || "");
+            return Boolean(n.run?.taskId) && (status === "pending" || status === "running");
+        });
+    if (!running.length) return;
+
+    // 按 taskId 分组（一个任务可能对应多张表：会话一次批量识别）
+    const byTask = new Map<string, NodeModel[]>();
+    for (const node of running) {
+        const taskId = String(node.run?.taskId || "");
+        byTask.set(taskId, [...(byTask.get(taskId) ?? []), node]);
+    }
+
+    for (const [taskId, reviewNodes] of byTask) {
+        try {
+            const task = (await getBackend().getRecognitionTask(taskId)) as { canvasId?: string; canvas_id?: string; status?: string };
+            const owner = String(task?.canvasId ?? task?.canvas_id ?? "");
+            if (owner && owner !== canvasId) {
+                // 属于别的画布（复制画布带来的旧 taskId）→ 不续，标失败让人重连
+                for (const n of reviewNodes) {
+                    patchJob(ops, n.id, { id: taskId, status: "failed", done: 0, total: reviewNodes.length, failed: 1, error: "这个识别任务属于别的画布" });
+                }
+                continue;
+            }
+            // 重建 pairs：每张表 ← 它连着的图片节点（附件路径）
+            const nodes = ops.getNodes();
+            const conns = ops.getConnections();
+            const pairs: PollPair[] = [];
+            for (const review of reviewNodes) {
+                const link = conns.find((c) => c.to === review.id);
+                const upstream = link ? nodes.find((n) => n.id === link.from) : null;
+                const input = upstream ? imageInputOfNode(upstream) : null;
+                if (input) pairs.push({ reviewId: review.id, path: input.ref.replace(/^\/uploads\//, "") });
+            }
+            if (!pairs.length) continue;
+            for (const p of pairs) patchJob(ops, p.reviewId, { id: taskId, status: "running", done: 0, total: pairs.length, failed: 0 });
+            void pollRecognitionUntilDone({ taskId, pairs, ops });
+        } catch {
+            // 任务取不到 → 不续（否则永远停在这一页的"提取中"）
+            for (const n of reviewNodes) {
+                patchJob(ops, n.id, { id: taskId, status: "failed", done: 0, total: reviewNodes.length, failed: 1, error: "识别任务已不存在，删线重连可重新提取" });
+            }
+        }
+    }
 }
