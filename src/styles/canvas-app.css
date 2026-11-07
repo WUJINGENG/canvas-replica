@@ -404,16 +404,27 @@
 .review-table-editor[data-v-11564ed9] {
     outline: none;
     cursor: default;
+    /* 自绘选区，不要浏览器的原生文字选中：
+       否则拖选格子时每格会被浏览器顺手选上一段文字，出现一条条蓝色高亮
+       （实测用户截图里的"杂色竖条"就是它）。标的源码同位置也是 select-none。 */
+    -webkit-user-select: none;
+    user-select: none;
+}
+/* 唯一允许原生文字选中的地方：正在编辑的那个输入框 */
+.review-table-editor .review-edit-input[data-v-11564ed9] {
+    -webkit-user-select: text;
+    user-select: text;
 }
 .review-table-editor table.review-table[data-v-11564ed9] {
     table-layout: fixed;
     border-collapse: collapse;
-    width: max-content;
-    min-width: 100%;
+    /* 铺满容器（列宽用百分比，合计 100%）—— 不设 min-width，避免窄面板里溢出被裁 */
+    width: 100%;
     font-size: 9.5px;
 }
 .review-table-editor .review-row-head[data-v-11564ed9] {
     text-align: center;
+    font-size: 9px;
     color: var(--ink-faint);
     font-variant-numeric: tabular-nums;
     user-select: none;
@@ -428,15 +439,26 @@
 }
 .review-table-editor .review-cell[data-v-11564ed9] {
     padding: 0 8px;
+    vertical-align: middle;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     color: var(--ink);
-    height: 22px;
+    /* 行高由 <tr> 的行高决定（默认 26px，可拖；见 ReviewTableEditor.RowHOf） */
+    height: auto;
 }
-/* 选区：直角矩形内描边（标的选区色系 = accent；与多维表格的格口高亮同语言） */
+/* 选区：标的选区语言 —— 卡片选中用 #2698ff 25% 环、格子聚焦用淡底（同族），
+   这里对齐成同一条血统：淡底 tint + 1px 环（比标的卡环更轻，避免抢行文字） */
+/* 选区色 = 标的选区蓝（卡片选中用同一支 #2698ff），集中成变量便于统一 */
+.review-table-editor[data-v-11564ed9] {
+    --review-selection: #2698ff;
+}
+/* 选中格：极淡底（Excel 的浅蓝）；**活动格不填底**，一眼能看出光标在哪一格 */
 .review-table-editor .review-cell-selected[data-v-11564ed9] {
-    box-shadow: inset 0 0 0 1.5px var(--accent);
+    background: color-mix(in srgb, var(--review-selection) 9%, transparent);
+}
+.review-table-editor .review-cell-anchor[data-v-11564ed9] {
+    background: transparent;
 }
 /* 锁定行：成功色文字（源项目 VERIFIED_ROW_COLOR 同值语义，用我们令牌表达） */
 .review-table-editor .review-cell-verified[data-v-11564ed9] {
@@ -455,23 +477,26 @@
 .review-table-editor .review-cell-dash[data-v-11564ed9] {
     color: var(--ink-faint);
 }
-/* 编辑框：极淡虚线（源项目口径：不用粗实线，避免和选区抢视觉） */
+/* 编辑框 = 标的多维表格格子的样子（既有规则 textarea:focus 语言：
+   背景 accent 7%、无描边、透明输入直接长在格里；不另造 Excel 虚线框） */
 .review-table-editor .review-edit-wrap[data-v-11564ed9] {
     position: relative;
 }
+.review-table-editor .review-cell-editing[data-v-11564ed9] {
+    background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
 .review-table-editor .review-edit-input[data-v-11564ed9] {
     width: 100%;
-    height: 20px;
+    /* 占满行高（行高默认 26px，可拖）：输入时文字与静态行一样垂直居中 */
+    height: 100%;
+    min-height: 22px;
     box-sizing: border-box;
-    border: 1px dashed color-mix(in srgb, var(--ink) 30%, transparent);
+    border: 0;
     outline: none;
-    background: var(--canvas-unified-node-surface, var(--solid));
+    background: transparent;
     color: var(--ink);
     font: 9.5px/1 var(--font);
-    padding: 0 4px;
-}
-.review-table-editor .review-edit-input[data-v-11564ed9]:focus {
-    border-color: var(--accent);
+    padding: 0 8px;
 }
 /* 候选词浮层 */
 .review-suggest-pop[data-v-11564ed9] {
@@ -632,4 +657,59 @@
     color: var(--ink-faint);
     font: 400 11px/1.6 var(--font);
     text-align: center;
+}
+/* ── Excel 件（2026-11-07 重构追加）── */
+/* 填充柄：选区右下角实心小方块（Excel 招牌件） */
+/* 填充柄：Excel 那个贴在外框右下角的小方块（白底蓝边、十字光标） */
+.review-fill-handle[data-v-11564ed9] {
+    position: absolute;
+    width: 7px;
+    height: 7px;
+    z-index: 6;
+    background: var(--review-selection, #2698ff);
+    border: 1.5px solid var(--canvas-empty-surface);
+    border-radius: 1px;
+    cursor: crosshair;
+}
+/* 剪贴板残留（Excel "行进剪贴板"的虚线态；颜色=标的选区蓝同族） */
+/* 剪贴板来源区：虚线由内联外沿 shadow 画（见 selectionEdgeShadow 的 dashed 变体）——
+   这里只留极淡标识，避免"每格一个虚线框"的碎感 */
+.review-cell-mark[data-v-11564ed9] {
+    background: color-mix(in srgb, var(--review-selection) 5%, transparent);
+}
+/* 填充预览：目标格淡底（与选区区分，松手才提交） */
+.review-cell-fill[data-v-11564ed9] {
+    background: color-mix(in srgb, #2698ff 8%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, #2698ff 45%, transparent);
+}
+/* 整列选中时表头点亮（Excel 点列标=列头有反馈） */
+.review-col-head-on[data-v-11564ed9] {
+    background: color-mix(in srgb, #2698ff 12%, var(--canvas-empty-surface));
+}
+/* 核对表卡头「放大」按钮（全屏显式入口）—— 与卡头其它元素同一视觉语言 */
+.table-node-meta .review-fullscreen-btn[data-v-11564ed9] {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--ink-faint);
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity .12s, background .12s, color .12s;
+}
+.table-node:hover .review-fullscreen-btn[data-v-11564ed9],
+.table-node-meta:hover .review-fullscreen-btn[data-v-11564ed9] {
+    opacity: 1;
+}
+.table-node-meta .review-fullscreen-btn[data-v-11564ed9]:hover {
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
+    color: var(--ink);
 }

@@ -23,8 +23,12 @@ export const REVIEW_NODE_TYPE = "infinite-canvas.review";
 
 /** 12 列的默认列宽（px）—— 与 REVIEW_HEADERS 顺序一一对应。
  *  依据：核对表卡 1000×560，12 列 + 行尾 44 要排得下；
- *  文字长的列（子部件名称/尺寸/备注）给宽些，短的（数量/等份/拆分）给窄些。 */
-export const REVIEW_COLUMN_WIDTHS = [64, 96, 132, 116, 52, 64, 52, 128, 64, 64, 56, 96];
+ *  文字长的列（子部件名称/尺寸/备注）给宽些，短的（数量/等份/拆分）给窄些。
+ *
+ *  ⚠ 全部必须 ≥ 64：`tableModel.storedWidth` 把 < 64 当成"用户没设过"，
+ *  于是 `columnWidth(...,fixed=true)` 回落到 240 兜底 → 表宽暴涨到 1628px、
+ *  右侧列被容器裁掉点不到（2026-11-07 实测：正是"右边格子点不进去"的真因）。 */
+export const REVIEW_COLUMN_WIDTHS = [64, 96, 132, 116, 64, 64, 64, 128, 64, 64, 64, 96];
 
 /** 该节点是不是核对表（按 nodeType 判定 —— 节点身份的唯一来源） */
 export function isReviewTable(node: Pick<NodeModel, "nodeType"> | null | undefined): boolean {

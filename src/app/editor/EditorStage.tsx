@@ -26,7 +26,7 @@ import { useCanvasToolState } from "./state/useCanvasToolState";
 import type { CanvasDocState } from "./state/useCanvasDoc";
 import { CanvasHistory } from "./state/canvasHistory";
 import { useStageEnvironment } from "./state/useStageEnvironment";
-import { isEditable } from "./state/editability";
+import { isEditable, EDITABLE_SCALE_THRESHOLD } from "./state/editability";
 import { deriveMultiBounds, derivePositions, deriveSelectedItems } from "./state/derive";
 import { V, cssVars } from "@/shared/scopes";
 import { canvasBox, canvasMargin } from "./canvasSize";
@@ -499,16 +499,46 @@ export function EditorStage({ doc }: { doc: CanvasDocState }) {
         return out;
     };
     /** 源码 yf L53764：双击 → 表格走全屏，图片/视频走查看器 */
+    /**
+     * 双击卡片的分派（2026-11-07 改）：
+     *   · 核对表：**不再弹全屏**（用户口径：双击要留给"格内编辑"）。
+     *     当前若还没放大到可编辑（< EDITABLE_SCALE_THRESHOLD）→ 把画布**聚焦放大**
+     *     到这张卡，卡片当场变成可编辑；已可编辑 → 什么都不做，双击交给格子。
+     *     全屏另有显式入口（核对表卡头的「放大」按钮）。
+     *   · 其他表格（多维表格）：保持原行为 —— 双击进全屏（它没有格内编辑内核）。
+     *   · 图片/视频：预览器。
+     */
     const openCardByDoubleClick = (cardId: string) => {
         const card = nodes.find((n) => n.id === cardId);
         if (!card) return;
         if (card.kind === "table") {
+            if (card.nodeType === "infinite-canvas.review") {
+                zoomToCard(cardId);
+                return;
+            }
             openTableFullscreen(cardId);
             return;
         }
         const items = viewerItemsFor(cardId);
         if (!items.length) return;
         setViewer({ items, index: 0 });
+    };
+
+    /**
+     * 聚焦放大到一张卡（核对表卡内编辑的入口）：
+     * 以卡为中心、缩放到**略高于可编辑阈值**（0.85，留出视觉余量），
+     * 这样双击后当场就能在卡片里点格子改数据，不需要绕道全屏。
+     */
+    const zoomToCard = (cardId: string) => {
+        const el = stageRef.current;
+        const card = nodes.find((n) => n.id === cardId);
+        if (!el || !card) return;
+        const scale = Math.max(0.85, EDITABLE_SCALE_THRESHOLD + 0.13);
+        setViewport({
+            scale,
+            x: el.clientWidth / 2 - (card.x + card.w / 2) * scale,
+            y: el.clientHeight / 2 - (card.y + card.h / 2) * scale,
+        });
     };
 
     /**

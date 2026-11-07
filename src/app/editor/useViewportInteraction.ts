@@ -446,6 +446,14 @@ export function useViewportInteraction(
             !!(t as Element | null)?.closest?.('input, textarea, select, [contenteditable="true"], [role="textbox"]');
         const onKeyDown = (e: KeyboardEvent) => {
             if (isTypingTarget(e.target)) return;
+            /**
+             * 表格编辑内核容器带 data-canvas-shortcuts-ignore —— 源项目
+             * table-editor-view.tsx L161 的原文机制：「原生那套已经不接管这块区域，
+             * 表格快捷键由表格自己做」。不认这个属性 = 表格里按 F 触发全览、
+             * Delete 删掉整张卡、Esc 关掉全屏、Ctrl+Z 画布与表内双撤销
+             * （2026-11-07 用户实测冲突点，逐条对上）。
+             */
+            if ((e.target as Element | null)?.closest?.("[data-canvas-shortcuts-ignore]")) return;
             if (e.code === "Space") {
                 e.preventDefault();
                 optRef.current.onSpaceHeld(true);

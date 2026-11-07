@@ -1,34 +1,37 @@
 /**
- * ReviewTableEditor —— 核对表的「12 列表格编辑能力唯一实现」。
+ * ReviewTableEditor —— 核对表的「Excel 级表格编辑内核」（画布融合版）。
  *
- * 【定位】核对表不再套多维表格的 TableGrid（套层架构不行 —— 用户 2026-11-07 定：
- *   「直接换普通表格，然后用多维表格样式，实现核对表源项目编辑能力」）。
- *   本组件 = 源项目 `shared/table-editor-view.tsx`（1154 行）的编辑能力全量移植：
- *     格子编辑（双击/Enter/打字即编）· 键盘导航（方向键/Tab/Enter/Shift+Tab）·
- *     拖选矩形选区 · Ctrl+C/Ctrl+V（Excel 平铺粘贴）· Delete 清空 · 表格内撤销 ·
- *     候选词（从全画布核对表学词频）· 材料补全（改类别/名称按字典补，保护手改列）·
- *     行多选（点行号/Shift 连选/Ctrl 切换）· 右键菜单（复制/插入/标记锁定/删除）·
- *     标记=锁定（锁定行不可编辑、字体变成功色）· 末尾 15 行留白 · 输入法代理。
+ * 【架构】四层里这层是内核层（不认识画布细节，只认识「行 + 矩形选区 + 回调」）：
+ *   数据层  protocolParams.table.rows + rowRids（标准模型；换算唯一在 review-rows-store）
+ *   内核层  本文件：一个矩形模型（anchor→selEnd）统一所有选法 ——
+ *           单格 / 拖选 / Shift 扩选 / 点行号选整行 / 点表头选整列 / Ctrl+A 全表；
+ *           复制 / 剪切 / 粘贴 / 删除 / 填充 / 撤销 / 重做都作用在这个矩形上，
+ *           不另立第二套选区类型（Excel 的选区本来就是矩形）。
+ *   适配层  eventBoundary 让位表（格子/表头/全屏模态已登记）+ 本文件末尾的 IME 代理
+ *   外壳层  卡片（variant=card）与全屏（variant=fullscreen）共用本组件
  *
- * 【样式】视觉基线 = 标的 .table-node-grid 那套（同一批 CSS 类直接复用：
- *   table-node-grid / scrollable / th / td / table-row-actions…），
- *   新结构只加 .review-table-* 前缀的增量类（选区/编辑框/行号/菜单/候选），
- *   颜色全部走我们项目的设计令牌（--ink/--accent/--line…），不新造色值。
+ * 【Excel 能力清单】（2026-11-07 用户拍板「全部做，可脱离源项目」）
+ *   L0 导航：方向键 / Tab / Shift+Tab / Enter（提交并下移）/ Home（Ctrl+Home 左上角）
+ *   L1 编辑：打字即编 / F2 / 双击点哪光标落哪 / Enter 提交 / Esc 取消本格编辑
+ *   L2 选区：单击格 / 拖选矩形 / Shift+点扩选 / 点行号选整行(Shift 连行、Ctrl 多选) /
+ *            点表头选整列(Shift 连列) / Ctrl+A 全表；选区虚线残留 = 剪贴板标记
+ *   L3 剪贴板：Ctrl+C 复制(TSV) / Ctrl+X 剪切(粘贴后清源区) / 表内粘贴平铺 / 跨程序 TSV 互通
+ *   L4 填充柄：选区右下角小方块，竖拖/横拖填充 —— 单格=复制；数值/日期=等差·逐日序列
+ *   L5 撤销栈：表内 Ctrl+Z 撤销 / Ctrl+Y 重做（与画布全局撤销互不污染：
+ *            容器带 data-canvas-shortcuts-ignore + Esc 两层拦截）
+ *   L6 结构：右键菜单（复制行/插入行/标记锁定/删除行）/ 表头拖列宽（双击复位）/
+ *            行号拖行高（双击复位）—— 写入走本项目现成 intent，不开第二通道
+ *   L7 智能：候选词（全画布核对表学词频）/ 材料补全（改类别/名称按字典补，护手改列）
+ *   L8 锁定：标记=锁定（禁编辑、成功色字）；填充/粘贴/删除遇到锁定行跳过
  *
- * 【数据】行 = reviewRowsOf(node)（标准模型 + 平行 rowRids，换算唯一在
- *   review-rows-store.ts）；一切写回走 commitReviewRows → 8 个读取方零漂移。
- *   touchedColumns / verifiedRids 存 params.business（业务命名空间唯一入口）。
+ * 【画布特殊融合三条纪律】（都有实测依据）
+ *   ① 手势归属：格子上的按下由让位表豁免舞台；卡片空白区放行 = 抓手拖卡；
+ *   ② Esc 两层：编辑中→退编辑；有选区→清选区（都 stopPropagation 关不掉全屏）；
+ *      两层都空→放行给全屏关闭；
+ *   ③ 滚轮：画布语义不动（卡片/全屏滚轮归画布缩放；全屏里内容靠表格自身滚动条）。
  *
- * 【手势归属】本项目铁律：一种手势一个 owner。
- *   · 表格容器 pointerdown/mousedown：td/th/input/button 上 stopPropagation
- *     （要用来划选区）；空白处放行 → 冒泡给卡片 = 拖节点（源项目同口径）。
- *   · 滚轮：容器不拦 → 画布缩放照旧（源项目 data-canvas-no-zoom 的语义我们
- *     暂不引入 —— 画布滚轮豁免表 eventBoundary 里没有表格项，行为保持一致）。
- *   · 键盘：容器 tabIndex + onKeyDown 自己处理；舞台全局 keydown 有
- *     isTypingTarget 与「选中卡才拦 Ctrl+C/V/Delete」的既有豁免，不冲突。
- *
- * 【不做的事】不读 node 之外的数据、不认识"核对/用料"之外的业务 ——
- *   它只认「行 + 回调」（源项目同边界，将来用料表直接复用本组件）。
+ * 【样式】视觉基线 = 标的 .table-node-grid 既有 35 条规则（根类同名吃到）；
+ *   增量只加 .review-table-* 类，颜色全走令牌。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -36,26 +39,50 @@ import { createPortal } from "react-dom";
 import { V } from "@/shared/scopes";
 import type { NodeModel } from "../../nodes/nodeModel";
 import { useBodyDoc } from "../../nodes/BodyContext";
-import { tableConfigOf } from "../../nodes/table/tableModel";
+import { columnWidth, protocolParamsOf } from "../../nodes/table/tableModel";
+import { beginResizeDrag } from "../../interaction/tableResize";
 import { REVIEW_COLUMNS, REVIEW_HEADERS, type ReviewRow } from "../reviewRows";
 import { businessOf, withBusiness } from "../types";
 import { commitReviewRows, newUserRid, reviewRowsOf } from "./review-rows-store";
-import { resolveSelectionRect, type CellPosition } from "./selection-rect";
+import { resolveSelectionRect, type CellPosition, type SelectionRect } from "./selection-rect";
 import { VERIFIED_ROW_COLOR, isRowVerified, toggleRowsVerified } from "./verified-rows";
 import { buildVocab, candidatesFor, enterCompletes, type Vocab } from "./vocab";
 import { fillAfterCellEdit } from "./material-rules";
 import { getMaterialRules, materialRulesSync } from "./material-store";
 
-/** 表格末尾固定留白的空行数（源项目口径：至少 15 行，可框选可粘贴） */
+/** 表格末尾固定留白的空行数（Excel 手感：下面永远有地方写；只影响显示，不入数据） */
 const TAIL_BLANK_ROWS = 15;
-/** 单行高度（px）：留白高度按行数×行高换算（源项目同值） */
+/** 单行高度（px）：留白高度按行数×行高换算 */
 const ROW_HEIGHT_PX = 22;
-/** 行号列宽（源项目 40；核对表下标短，40 足够） */
+/** 数据行默认行高（px）：Excel 手感 —— 紧凑一行，不随内容自动撑高 */
+const ROW_H_DEFAULT = 26;
+/** 行号列宽 */
 const ROW_HEAD_W = 40;
-/** 操作列宽（复制+删除两钮，源项目 44） */
+/** 操作列宽 */
 const ACTIONS_W = 44;
 
 type EditState = { rid: string; col: number; value: string; caret?: number } | null;
+
+/**
+ * IME 代理 = 全页单例（2026-11-07 架构修正）：
+ *   源项目每页一张表，代理随组件挂没问题；我们有 N 张核对表 + 全屏同时在场，
+ *   每实例各挂一个代理 → 互相抢焦点/补焦（实测：真实点击后 anchor 被别的实例
+ *   搅乱，键盘落到 0:0）。单例 + 「最后交互实例接管」解决：
+ *   activeImeCtx 由格子 mousedown 认领，代理监听器只读它。
+ */
+type ImeCtx = {
+    anchor: { row: number; col: number } | null;
+    editing: EditState;
+    startEditAt: ((row: number, col: number, value: string, caret?: number) => void) | null;
+    handleTableKey: ((input: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; target: EventTarget | null }) => boolean) | null;
+};
+let activeImeCtx: ImeCtx | null = null;
+const PROXY_ATTR = "data-ime-proxy";
+/** 剪贴板标记：矩形 + 模式（copy=虚线残留等粘贴；cut=粘贴后清源区） */
+type ClipboardMark = { rect: SelectionRect; mode: "copy" | "cut" } | null;
+/** 填充拖动状态：源矩形 + 预览到的目标矩形 */
+type FillRects = { from: SelectionRect; preview: SelectionRect };
+type FillState = FillRects | null;
 
 export function ReviewTableEditor({ node, variant = "card", rootClassName }: { node: NodeModel; variant?: "card" | "fullscreen"; rootClassName?: string }) {
     const doc = useBodyDoc();
@@ -68,7 +95,7 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
     const touchedColumns = businessOf(node)?.touchedColumns ?? {};
     const verifiedRids = businessOf(node)?.verifiedRids ?? [];
 
-    // ── 写库（一切数据改动经这里，先快照后可撤销 —— 源项目 commitRows 同构）──
+    // ══════════ 写库：一切数据改动经这里（快照→落库，可撤可重做）══════════
     const commitRows = useCallback(
         (next: ReviewRow[]) => {
             doc.updateNode(node.id, (cur) => commitReviewRows(cur, next));
@@ -76,15 +103,15 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
         [doc, node.id],
     );
     /**
-     * 表格内的撤销历史（只存本组件内存，不写文档 —— 源项目同口径）。
-     * 为什么自己管：原生 Ctrl+Z 是画布撤销；表格容器带 data-canvas-shortcuts-ignore，
-     * 原生那套不接管这块区域，所以表格编辑的撤销必须由表格自己做。
-     * 用 ref 不用 state：栈内容不渲染，避免无谓重绘。
+     * 表内撤销/重做栈（组件内存，不写文档 —— Excel 语义：编辑栈归表格）。
+     * 用 ref 不触发渲染；撤销压重做、任何新提交清空重做（与 Excel 一致）。
      */
     const historyRef = useRef<ReviewRow[][]>([]);
+    const futureRef = useRef<ReviewRow[][]>([]);
     const commitWithHistory = useCallback(
         (next: ReviewRow[]) => {
             historyRef.current = [...historyRef.current.slice(-49), rows];
+            futureRef.current = [];
             commitRows(next);
         },
         [commitRows, rows],
@@ -92,19 +119,34 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
     const undoRows = useCallback(() => {
         const stack = historyRef.current;
         if (!stack.length) return;
-        commitRows(stack[stack.length - 1]);
+        futureRef.current = [...futureRef.current, rows];
         historyRef.current = stack.slice(0, -1);
-    }, [commitRows]);
+        commitRows(stack[stack.length - 1]);
+    }, [commitRows, rows]);
+    const redoRows = useCallback(() => {
+        const stack = futureRef.current;
+        if (!stack.length) return;
+        historyRef.current = [...historyRef.current, rows];
+        futureRef.current = stack.slice(0, -1);
+        commitRows(stack[stack.length - 1]);
+    }, [commitRows, rows]);
 
-    // ── 选区：锚点+终点 → 矩形（源项目 anchor/selEnd 模型）──
+    /** 业务状态行（touched/verified）写入：与行数据同表不同命名空间，单独走 withBusiness */
+    const patchBusiness = useCallback(
+        (patch: { touchedColumns?: Record<string, number[]>; verifiedRids?: string[] }) => {
+            doc.updateNode(node.id, (cur) => withBusiness(cur, { role: "review", ...patch }));
+        },
+        [doc, node.id],
+    );
+
+    // ══════════ 选区：一个矩形模型统一所有选法（Excel 的选区就是矩形）══════════
     const [anchor, setAnchor] = useState<CellPosition | null>(null);
     const [selEnd, setSelEnd] = useState<CellPosition | null>(null);
     const selectingRef = useRef(false);
-    /** 按下坐标：位移 >5px 才算"真的拖选"（源项目 2026-11-03 修双击失效的口径） */
     const downPosRef = useRef<{ x: number; y: number } | null>(null);
-    /** 拖选松手 350ms 内不响应双击（防浏览器把拖选尾判成 dblclick） */
-    const suppressDblRef = useRef(0);
     const tableWrapRef = useRef<HTMLDivElement | null>(null);
+    /** 拖选松手 350ms 内不响应双击（防浏览器把拖选尾判成 dblclick —— 源项目实测坑，保留） */
+    const suppressDblRef = useRef(0);
 
     useEffect(() => {
         const stop = (event: MouseEvent) => {
@@ -118,12 +160,132 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
         return () => window.removeEventListener("mouseup", stop);
     }, []);
 
-    // ── 编辑态 ──
+    const selRect = useMemo(() => resolveSelectionRect(anchor, selEnd, null), [anchor, selEnd]);
+
+    /** 统一入口：设矩形选区（行列范围自动夹到数据区内） */
+    const setRect = useCallback(
+        (r1: number, c1: number, r2: number, c2: number) => {
+            const clamp = (v: number, max: number) => Math.max(0, Math.min(max, v));
+            setAnchor({ row: clamp(r1, rows.length - 1), col: clamp(c1, columns.length - 1) });
+            setSelEnd({ row: clamp(r2, rows.length - 1), col: clamp(c2, columns.length - 1) });
+        },
+        [columns.length, rows.length],
+    );
+    const clearSelection = useCallback(() => {
+        setAnchor(null);
+        setSelEnd(null);
+    }, []);
+
+    /** 矩形是否含某格（选区/剪贴板/填充预览共用） */
+    const inRect = (rect: SelectionRect | null, row: number, col: number) =>
+        !!rect && row >= rect.r1 && row <= rect.r2 && col >= rect.c1 && col <= rect.c2;
+
+    // ══════════ 剪贴板（浏览器 clipboard 只放文本；矩形模式存组件内存）══════════
+    const [clipboard, setClipboard] = useState<ClipboardMark>(null);
+    const clipboardRef = useRef<ClipboardMark>(null);
+    clipboardRef.current = clipboard;
+
+    const rectToTsv = useCallback(
+        (rect: SelectionRect) => {
+            const lines: string[] = [];
+            for (let r = rect.r1; r <= rect.r2; r += 1) {
+                const row = rows[r];
+                if (!row) continue;
+                const cells: string[] = [];
+                for (let c = rect.c1; c <= rect.c2; c += 1) cells.push(row.c[c] ?? "");
+                lines.push(cells.join("\t"));
+            }
+            return lines.join("\n");
+        },
+        [rows],
+    );
+    const copySelection = useCallback(
+        (mode: "copy" | "cut") => {
+            if (!selRect) return;
+            void navigator.clipboard?.writeText(rectToTsv(selRect)).catch(() => undefined);
+            setClipboard({ rect: selRect, mode });
+        },
+        [rectToTsv, selRect],
+    );
+
+    /** 粘贴（Excel 口径：TSV 按选区左上铺；内容小循环铺满、内容大按内容铺；不足补行=出生地发号） */
+    const applyPastedText = useCallback(
+        (text: string) => {
+            if (!selRect) return;
+            const lines = String(text).replace(/\r\n/g, "\n").split("\n");
+            while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+            if (!lines.length) return;
+            const grid = lines.map((line) => line.split("\t"));
+            const pasteRows = grid.length;
+            const pasteCols = Math.max(...grid.map((cells) => cells.length), 1);
+            const selRowsN = selRect.r2 - selRect.r1 + 1;
+            const selColsN = selRect.c2 - selRect.c1 + 1;
+            const fillRows = Math.max(selRowsN, pasteRows);
+            const fillCols = Math.max(selColsN, pasteCols);
+            const nextRows = [...rows];
+            const usedRids = new Set(nextRows.map((r) => r.rid));
+            /** 剪切重放：源区先按锁定行排除（锁定=不可编辑是铁律） */
+            for (let rowOffset = 0; rowOffset < fillRows; rowOffset += 1) {
+                const targetIndex = selRect.r1 + rowOffset;
+                while (nextRows.length <= targetIndex) {
+                    const rid = newUserRid(usedRids);
+                    usedRids.add(rid);
+                    nextRows.push({ rid, c: new Array<string>(columns.length).fill("") });
+                }
+                const target = nextRows[targetIndex];
+                if (isRowVerified(verifiedRids, target.rid)) continue; // 锁定行跳过
+                const c = [...target.c];
+                while (c.length < columns.length) c.push("");
+                const sourceRow = grid[rowOffset % pasteRows];
+                for (let colOffset = 0; colOffset < fillCols; colOffset += 1) {
+                    const col = selRect.c1 + colOffset;
+                    if (col < 0 || col >= columns.length) continue;
+                    c[col] = sourceRow[colOffset % pasteCols] ?? "";
+                }
+                nextRows[targetIndex] = { ...target, c, edited: true };
+            }
+            /** 剪切模式：源矩形清空（跳过锁定行） */
+            const mark = clipboardRef.current;
+            if (mark?.mode === "cut") {
+                for (let r = mark.rect.r1; r <= mark.rect.r2; r += 1) {
+                    const row = nextRows[r];
+                    if (!row || isRowVerified(verifiedRids, row.rid)) continue;
+                    if (inRect(selRect, r, 0) && r >= selRect.r1 && r <= selRect.r2) continue; // 与目标重叠的行已被覆盖，不再清
+                    const c = [...row.c];
+                    for (let col = mark.rect.c1; col <= mark.rect.c2; col += 1) if (col < c.length) c[col] = "";
+                    nextRows[r] = { ...row, c };
+                }
+                setClipboard(null);
+            }
+            commitWithHistory(nextRows);
+        },
+        [columns.length, commitWithHistory, rows, selRect, verifiedRids],
+    );
+
+    /** 清空选区内容（Delete —— 跳过锁定行） */
+    const clearSelectionContent = useCallback(() => {
+        if (!selRect) return;
+        const nextRows = rows.map((row, rowIndex) => {
+            if (rowIndex < selRect.r1 || rowIndex > selRect.r2) return row;
+            if (isRowVerified(verifiedRids, row.rid)) return row;
+            const c = [...row.c];
+            while (c.length < columns.length) c.push("");
+            for (let col = selRect.c1; col <= selRect.c2; col += 1) c[col] = "";
+            return { ...row, c };
+        });
+        commitWithHistory(nextRows);
+    }, [columns.length, commitWithHistory, rows, selRect, verifiedRids]);
+
+    // ══════════ 行多选（右键菜单的批量目标：行级语义与矩形并存不冲突）══════════
+    const [selectedRows, setSelectedRows] = useState<Set<string>>(() => new Set());
+    const rowShiftRef = useRef<string | null>(null);
+
+    // ══════════ 编辑态 ══════════
     const [editing, setEditing] = useState<EditState>(null);
     const editInputRef = useRef<HTMLInputElement | null>(null);
     const editingRef = useRef<EditState>(null);
     editingRef.current = editing;
-    /** 光标定位只在切格时做一次（源项目：内联 ref 每帧重置会冲掉用户划选 —— 照抄守卫） */
+    /** 光标定位只在切格时做一次（value 进依赖会每帧重置光标 —— 源项目实测坑，保留） */
     useEffect(() => {
         const element = editInputRef.current;
         const current = editingRef.current;
@@ -131,11 +293,9 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
         const caret = current.caret;
         const offset = caret === undefined || caret < 0 ? element.value.length : Math.min(caret, element.value.length);
         element.setSelectionRange(offset, offset);
-        // 依赖故意只放 rid/col：value 每敲一个字都变，放进依赖就会每帧重置光标
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [editing?.rid, editing?.col]);
 
-    /** 双击屏幕坐标 → 文本字符下标（"点哪落哪"） */
     const caretOffsetFromPoint = useCallback((clientX: number, clientY: number) => {
         const doc2 = document as Document & {
             caretRangeFromPoint?: (x: number, y: number) => Range | null;
@@ -151,8 +311,7 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
         }
     }, []);
 
-    // ── 候选词：学习源 = 画布上所有核对表的行（源项目 use-vocab-store 口径）。
-    //    本表数据变化（node 引用变）也要重学 —— 一个 effect 一个口径，不另建缓存。
+    // ══════════ 候选词（学习源 = 全画布核对表行；一个 effect 一个口径）══════════
     const [vocab, setVocab] = useState<Vocab>(() => new Map());
     useEffect(() => {
         const groups = doc
@@ -163,12 +322,12 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
     }, [doc, node]);
     const [suggestIndex, setSuggestIndex] = useState(-1);
 
-    // ── 材料字典：首次挂载取一次（模块缓存，多处共用一次请求）──
+    // ══════════ 材料字典（首次挂载取一次；模块缓存多处共用）══════════
     useEffect(() => {
         if (materialRulesSync() === null) void getMaterialRules();
     }, []);
 
-    // ── 提交编辑（含材料补全 + 手改列保护 —— 源项目 commitCell 逐句照搬）──
+    /** 提交编辑（材料补全 + 手改列保护；行与手改记录一次写完 —— 防双 updater 互相覆盖） */
     const commitCell = useCallback(
         (overrideValue?: string) => {
             if (!editing) return;
@@ -184,11 +343,9 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                 nextTouched[row.rid] = touched;
                 return fillAfterCellEdit({ ...row, c }, editing.col, rules, touched) as ReviewRow;
             });
-            /**
-             * 行数据与手改列记录**必须一次写完**：
-             * 两次 updateNode 的 updater 都基于闭包里的旧快照，第二次会把第一次盖掉
-             * （本项目实测过的覆盖坑 —— 不重演）。
-             */
+            /** 编辑提交也进撤销栈（Excel：改一格撤得回一格 —— 与粘贴/填充同纪律） */
+            historyRef.current = [...historyRef.current.slice(-49), rows];
+            futureRef.current = [];
             doc.updateNode(node.id, (cur) => {
                 const withRows = commitReviewRows(cur, nextRows);
                 return withBusiness(withRows, { role: "review", touchedColumns: { ...touchedColumns, ...nextTouched } });
@@ -198,12 +355,11 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
         [columns.length, doc, editing, node.id, rows, touchedColumns],
     );
 
-    /** 选中格 → 进入编辑（Enter/打字/双击/输入法 四条路都走这里；只读/锁定行拦住） */
     const startEditAt = useCallback(
         (rowIndex: number, colIndex: number, initialValue: string, caret?: number) => {
             if (readOnly) return;
             const row = rows[rowIndex];
-            if (!row) return; // 末尾留白行不是数据行
+            if (!row) return; // 末尾留白不是数据行
             if (isRowVerified(verifiedRids, row.rid)) return; // 锁定行不许编辑
             setEditing({ rid: row.rid, col: colIndex, value: initialValue, caret });
         },
@@ -214,18 +370,22 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
         tableWrapRef.current?.focus();
     }, []);
 
-    const selRect = useMemo(() => resolveSelectionRect(anchor, selEnd, null), [anchor, selEnd]);
-
     const moveSelection = useCallback(
         (rowDelta: number, colDelta: number) => {
             const current = anchor ?? { row: 0, col: 0 };
             const row = Math.min(Math.max(0, rows.length - 1), Math.max(0, current.row + rowDelta));
             const col = Math.min(columns.length - 1, Math.max(0, current.col + colDelta));
-            setAnchor({ row, col });
-            setSelEnd({ row, col });
+            if (rowDelta === 0 && colDelta === 0) {
+                setRect(row, col, row, col);
+            } else if (rowDelta !== 0 && colDelta !== 0) {
+                setRect(current.row, col, row, col);
+            } else {
+                setAnchor({ row, col });
+                setSelEnd({ row, col });
+            }
             focusTable();
         },
-        [anchor, columns.length, focusTable, rows.length],
+        [anchor, columns.length, focusTable, rows.length, setRect],
     );
 
     const commitAndMove = useCallback(
@@ -244,97 +404,61 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
         [columns.length, commitCell, editing, focusTable, rows],
     );
 
-    // ── 复制选区（TSV）/ 粘贴（Excel 平铺）/ 清空选区 ──
-    const copySelection = useCallback(() => {
-        if (!selRect) return;
-        const lines: string[] = [];
-        for (let r = selRect.r1; r <= selRect.r2; r += 1) {
-            const row = rows[r];
-            if (!row) continue;
-            const cells: string[] = [];
-            for (let c = selRect.c1; c <= selRect.c2; c += 1) cells.push(row.c[c] ?? "");
-            lines.push(cells.join("\t"));
-        }
-        void navigator.clipboard?.writeText(lines.join("\n")).catch(() => undefined);
-    }, [rows, selRect]);
-
-    const applyPastedText = useCallback(
-        (text: string) => {
-            if (!selRect) return;
-            const lines = String(text).replace(/\r\n/g, "\n").split("\n");
-            while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
-            if (!lines.length) return;
-            const grid = lines.map((line) => line.split("\t"));
-            const pasteRows = grid.length;
-            const pasteCols = Math.max(...grid.map((cells) => cells.length), 1);
-            const selRows = selRect.r2 - selRect.r1 + 1;
-            const selCols = selRect.c2 - selRect.c1 + 1;
-            // 内容比选区小 → 循环铺满；比选区大 → 按内容铺（Excel 口径）
-            const fillRows = Math.max(selRows, pasteRows);
-            const fillCols = Math.max(selCols, pasteCols);
-            const nextRows = [...rows];
-            const usedRids = new Set(nextRows.map((r) => r.rid));
-            for (let rowOffset = 0; rowOffset < fillRows; rowOffset += 1) {
-                const targetIndex = selRect.r1 + rowOffset;
-                while (nextRows.length <= targetIndex) {
-                    // 不够就补用户造的空行：新行在出生地发号（源项目同口径）
-                    const rid = newUserRid(usedRids);
-                    usedRids.add(rid);
-                    nextRows.push({ rid, c: new Array<string>(columns.length).fill("") });
-                }
-                const target = nextRows[targetIndex];
-                const c = [...target.c];
-                while (c.length < columns.length) c.push("");
-                const sourceRow = grid[rowOffset % pasteRows];
-                for (let colOffset = 0; colOffset < fillCols; colOffset += 1) {
-                    const col = selRect.c1 + colOffset;
-                    if (col < 0 || col >= columns.length) continue;
-                    c[col] = sourceRow[colOffset % pasteCols] ?? "";
-                }
-                nextRows[targetIndex] = { ...target, c, edited: true };
-            }
-            commitWithHistory(nextRows);
-        },
-        [columns.length, commitWithHistory, rows, selRect],
-    );
-
-    const clearSelection = useCallback(() => {
-        if (!selRect) return;
-        const nextRows = rows.map((row, rowIndex) => {
-            if (rowIndex < selRect.r1 || rowIndex > selRect.r2) return row;
-            const c = [...row.c];
-            while (c.length < columns.length) c.push("");
-            for (let col = selRect.c1; col <= selRect.c2; col += 1) c[col] = "";
-            return { ...row, c };
-        });
-        commitWithHistory(nextRows);
-    }, [columns.length, commitWithHistory, rows, selRect]);
-
-    // ── 键盘唯一实现（表格容器与输入法代理共用 —— 源项目 handleTableKey 逐句）──
+    // ══════════ 键盘唯一实现（表格容器与输入法代理共用）══════════
     const handleTableKey = useCallback(
-        (input: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; target: EventTarget | null }): boolean => {
+        (input: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; target: EventTarget | null }): boolean => {
             if (readOnly) return false;
             const target = input.target as HTMLElement | null;
-            // 真编辑框里不抢键；输入法代理框（data-ime-proxy）除外（源项目实测坑）
             const editableEl = target?.closest?.("input,textarea,[contenteditable='true']");
             if (editableEl && !editableEl.hasAttribute("data-ime-proxy")) return false;
             const mod = input.ctrlKey || input.metaKey;
-            if (mod && input.key.toLowerCase() === "z") {
-                undoRows();
+            const key = input.key.toLowerCase();
+            // 撤销 / 重做（表内栈；Esc 见下两层）
+            if (mod && key === "z") {
+                if (input.shiftKey) redoRows();
+                else undoRows();
                 return true;
             }
-            if (mod && input.key.toLowerCase() === "c") {
-                copySelection();
+            if (mod && key === "y") {
+                redoRows();
+                return true;
+            }
+            // 复制 / 剪切
+            if (mod && key === "c") {
+                copySelection("copy");
+                return true;
+            }
+            if (mod && key === "x") {
+                copySelection("cut");
+                return true;
+            }
+            // 全选（Excel：Ctrl+A 第一次选数据区）
+            if (mod && key === "a") {
+                if (rows.length) setRect(0, 0, rows.length - 1, columns.length - 1);
+                return true;
+            }
+            // Home / Ctrl+Home
+            if (input.key === "Home") {
+                if (!anchor) return false;
+                if (mod) setAnchor({ row: 0, col: 0 }), setSelEnd({ row: 0, col: 0 });
+                else setRect(anchor.row, 0, anchor.row, 0);
                 return true;
             }
             if (input.key === "Delete" || input.key === "Backspace") {
-                clearSelection();
+                clearSelectionContent();
                 return true;
             }
             if (input.key === "Escape") {
-                setAnchor(null);
-                setSelEnd(null);
-                return false;
+                // Esc 两层：编辑中→退本格编辑；有选区→清选区；都拦（全屏关闭让位）
+                if (editingRef.current) {
+                    setEditing(null);
+                    return true;
+                }
+                if (anchor) {
+                    clearSelection();
+                    return true;
+                }
+                return false; // 两层都空 → 放行（全屏可关）
             }
             if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(input.key)) {
                 moveSelection(input.key === "ArrowUp" ? -1 : input.key === "ArrowDown" ? 1 : 0, input.key === "ArrowLeft" ? -1 : input.key === "ArrowRight" ? 1 : 0);
@@ -349,7 +473,12 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                 startEditAt(position.row, position.col, String(rows[position.row]?.c[position.col] ?? ""));
                 return true;
             }
-            // 选中后直接打字 = 进入编辑并替换原值（英文/数字走这里；中文走输入法代理）
+            if (input.key === "F2") {
+                const position = anchor ?? { row: 0, col: 0 };
+                startEditAt(position.row, position.col, String(rows[position.row]?.c[position.col] ?? ""));
+                return true;
+            }
+            // 打字即编（替换原值；中文走输入法代理）
             if (!mod && !input.altKey && input.key.length === 1) {
                 const position = anchor ?? { row: 0, col: 0 };
                 if (!rows[position.row]) return false;
@@ -358,30 +487,45 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
             }
             return false;
         },
-        [anchor, clearSelection, copySelection, moveSelection, readOnly, rows, startEditAt, undoRows],
+        [anchor, clearSelection, clearSelectionContent, columns.length, copySelection, moveSelection, readOnly, redoRows, rows, startEditAt, undoRows, setRect],
     );
 
-    // ── 输入法代理（源项目整块照搬：body 挂隐藏 input，只接管 td 上的点击）──
+    // ══════════ 输入法代理（body 挂隐藏 input，只接管 td 上的点击 —— 源项目整块保留）══════════
     const imePendingRef = useRef<CellPosition | null>(null);
-    const imeCtxRef = useRef<{
-        anchor: CellPosition | null;
-        editing: EditState;
-        startEditAt: ((row: number, col: number, value: string) => void) | null;
-        handleTableKey: ((input: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; target: EventTarget | null }) => boolean) | null;
-    }>({ anchor: null, editing: null, startEditAt: null, handleTableKey: null });
+    const imeCtxRef = useRef<ImeCtx>({ anchor: null, editing: null, startEditAt: null, handleTableKey: null });
     useEffect(() => {
-        imeCtxRef.current = { anchor, editing, startEditAt, handleTableKey };
+        /**
+         * 稳定对象只刷字段：activeImeCtx 认领的是这个**引用**（单例代理读它），
+         * 若每次 render 换对象，认领到的会是过期快照（stale rows 写错行）。
+         */
+        imeCtxRef.current.anchor = anchor;
+        imeCtxRef.current.editing = editing;
+        imeCtxRef.current.startEditAt = startEditAt;
+        imeCtxRef.current.handleTableKey = handleTableKey;
     });
+    /** 卸载时若活跃上下文是自己 → 释放（代理单例留给其他表） */
+    useEffect(
+        () => () => {
+            if (activeImeCtx === imeCtxRef.current) activeImeCtx = null;
+        },
+        [],
+    );
 
     useEffect(() => {
+        /**
+         * 单例代理：全页只有一个隐藏 input（2026-11-07 架构修正 —— 源项目每页
+         * 一张表没这个问题；我们 N 张表各挂一个代理互相抢焦点，实测键盘落错格）。
+         * 第一个挂载的表创建并持有监听器；监听器只读 activeImeCtx
+         * （最后与某表交互 = 该表接管键盘与上屏）。
+         */
+        if (document.querySelector(`input[${PROXY_ATTR}="review"]`)) return;
         const element = document.createElement("input");
         element.type = "text";
         element.autocomplete = "off";
-        element.setAttribute("data-ime-proxy", "table");
+        element.setAttribute(PROXY_ATTR, "review");
         element.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;margin:0;z-index:9999;";
-
         const onCompositionStart = () => {
-            imePendingRef.current = imeCtxRef.current.anchor ?? null;
+            imePendingRef.current = activeImeCtx?.anchor ?? null;
         };
         const onCompositionEnd = (event: Event) => {
             const text = String((event as CompositionEvent).data || "");
@@ -392,30 +536,32 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
             }
             const pending = imePendingRef.current;
             imePendingRef.current = null;
-            if (!text) return; // 空上屏（取消）→ 什么都不做
-            const target = pending ?? imeCtxRef.current.anchor;
+            if (!text) return;
+            const target = pending ?? activeImeCtx?.anchor;
             if (!target) return;
-            imeCtxRef.current.startEditAt?.(target.row, target.col, text);
+            activeImeCtx?.startEditAt?.(target.row, target.col, text);
         };
         const onKeyDown = (event: KeyboardEvent) => {
-            if (imeCtxRef.current.handleTableKey?.(event)) event.preventDefault();
+            if (activeImeCtx?.handleTableKey?.(event)) {
+                event.preventDefault();
+                // ★ 代理挂在 body（不在 ignore 容器内）：处理过的键必须截断，
+                //   否则 Esc 会冒到全屏面板的 document 监听把面板关掉（实测）。
+                event.stopPropagation();
+            }
         };
         element.addEventListener("compositionstart", onCompositionStart);
         element.addEventListener("compositionend", onCompositionEnd);
         element.addEventListener("keydown", onKeyDown);
         document.body.appendChild(element);
-
         const onDocClick = (event: MouseEvent) => {
             const target = event.target as HTMLElement | null;
             if (!target || typeof target.closest !== "function") return;
             if (target.closest("input,textarea,select,[contenteditable='true']")) return;
-            // 只接管单元格上的点击（卡片按钮点了不抢 —— 源项目收窄过的口径）
             const cell = target.closest("td");
             if (!cell) return;
-            const ctx = imeCtxRef.current;
-            if (ctx.editing || !ctx.anchor) return;
+            const ctx = activeImeCtx;
+            if (!ctx || ctx.editing || !ctx.anchor) return;
             if (document.activeElement === element) return;
-            // 代理挪到当前格下沿：否则输入法候选窗飘到屏幕左上角
             const rect = cell.getBoundingClientRect();
             element.style.left = `${Math.round(rect.left)}px`;
             element.style.top = `${Math.round(rect.bottom - 2)}px`;
@@ -426,24 +572,15 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
             }
         };
         document.addEventListener("click", onDocClick, false);
-
-        return () => {
-            element.removeEventListener("compositionstart", onCompositionStart);
-            element.removeEventListener("compositionend", onCompositionEnd);
-            element.removeEventListener("keydown", onKeyDown);
-            document.removeEventListener("click", onDocClick, false);
-            element.remove();
-        };
-        // 组件卸载即回收；同一页多个核对表各挂一个代理会重复接管焦点 ——
-        // 源项目是单页单表场景，画布上同时只编辑一张表，卡片+全屏各一个实例时
-        // 由「只在有 anchor 时接管」自然收敛，不影响正确性。
+        // 单例常驻：卸载只释放在认领逻辑处处理（见 imeCtxRef 卸载 effect）
     }, []);
 
-    // 焦点常驻补回（源项目：非编辑 + 有选中格 + 焦点彻底丢了才补，别的情况不抢）
     useEffect(() => {
+        // 焦点常驻补回：只给活跃实例补（多表互不抢），且焦点彻底丢了才补
+        if (activeImeCtx !== imeCtxRef.current) return;
         const ctx = imeCtxRef.current;
         if (ctx.editing || !ctx.anchor) return;
-        const proxy = document.querySelector('[data-ime-proxy="table"]') as HTMLInputElement | null;
+        const proxy = document.querySelector(`input[${PROXY_ATTR}="review"]`) as HTMLInputElement | null;
         if (!proxy || document.activeElement === proxy) return;
         const active = document.activeElement;
         if (active && active !== document.body) return;
@@ -454,15 +591,179 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
         }
     });
 
-    // ── 行多选 + 右键菜单（源项目 onRowHeadDown / openRowCtx 逐条）──
-    const [selectedRows, setSelectedRows] = useState<Set<string>>(() => new Set());
-    const rowShiftRef = useRef<string | null>(null);
+    // ══════════ 填充柄（L4）：选区右下角小方块；竖/横拖=复制或序列；锁定行跳过 ══════════
+    const [fill, setFill] = useState<FillState>(null);
+    const fillRef = useRef<FillState>(null);
+    fillRef.current = fill;
+
+    /** 数值 / 日期识别（序列用；认不出就退化成复制） */
+    const parseNum = (s: string): number | null => {
+        const t = s.trim();
+        if (!t) return null;
+        const n = Number(t);
+        return Number.isFinite(n) ? n : null;
+    };
+    const DATE_RE = /^(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?$/;
+    const parseDate = (s: string): number | null => {
+        const m = DATE_RE.exec(s.trim());
+        if (!m) return null;
+        const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+        return Number.isNaN(d.getTime()) ? null : d.getTime();
+    };
+    const fmtDate = (ms: number): string => {
+        const d = new Date(ms);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    };
+
+    /** 从源矩形算每个目标格的填充值（列=竖向；行=横向；取主导方向） */
+    const fillValueAt = useCallback(
+        (src: SelectionRect, row: number, col: number): string | null => {
+            const srcRowN = src.r2 - src.r1 + 1;
+            const srcColN = src.c2 - src.c1 + 1;
+            // 竖向为主 vs 横向为主：目标在源矩形外沿哪条边出去就走哪条填充轴
+            const vertical = !(row >= src.r1 && row <= src.r2) && (col >= src.c1 && col <= src.c2 || srcRowN >= srcColN);
+            if (!vertical) {
+                // 横向填充
+                const baseCol = col > src.c2 ? src.c2 : src.c1;
+                const step = col - baseCol;
+                if (srcColN === 1) {
+                    const base = rows[src.r1]?.c[baseCol] ?? "";
+                    const d0 = parseDate(base);
+                    if (d0 !== null) return fmtDate(d0 + 86400000 * step);
+                    return base;
+                }
+                const a = parseNum(rows[src.r1]?.c[src.c2 - 1] ?? "");
+                const b = parseNum(rows[src.r1]?.c[src.c2] ?? "");
+                if (a !== null && b !== null) return String(Math.round((b + (b - a) * step) * 1e6) / 1e6);
+                const da = parseDate(rows[src.r1]?.c[src.c2 - 1] ?? "");
+                const db = parseDate(rows[src.r1]?.c[src.c2] ?? "");
+                if (da !== null && db !== null) return fmtDate(db + (db - da) * step);
+                return rows[src.r1]?.c[src.c1 + (step % srcColN)] ?? "";
+            }
+            // 竖向填充
+            const baseRow = row > src.r2 ? src.r2 : src.r1;
+            const step = row - baseRow;
+            if (srcRowN === 1) {
+                const base = rows[baseRow]?.c[col] ?? "";
+                // Excel：单格日期下拉=逐日；单格数字/文本=复制
+                const d0 = parseDate(base);
+                if (d0 !== null) return fmtDate(d0 + 86400000 * step);
+                return base;
+            }
+            const a = parseNum(rows[src.r2 - 1]?.c[col] ?? "");
+            const b = parseNum(rows[src.r2]?.c[col] ?? "");
+            if (a !== null && b !== null) return String(Math.round((b + (b - a) * step) * 1e6) / 1e6);
+            const da = parseDate(rows[src.r2 - 1]?.c[col] ?? "");
+            const db = parseDate(rows[src.r2]?.c[col] ?? "");
+            if (da !== null && db !== null) return fmtDate(db + (db - da) * step);
+            return rows[src.r1 + (step % srcRowN)]?.c[col] ?? "";
+        },
+        [rows],
+    );
+
+    const applyFill = useCallback(
+        (state: FillRects) => {
+            const { from, preview } = state;
+            const nextRows = [...rows];
+            const usedRids = new Set(nextRows.map((r) => r.rid));
+            const r1 = Math.min(from.r1, preview.r1);
+            const r2 = Math.max(from.r2, preview.r2);
+            const c1 = Math.min(from.c1, preview.c1);
+            const c2 = Math.max(from.c2, preview.c2);
+            for (let r = r1; r <= r2; r += 1) {
+                while (nextRows.length <= r) {
+                    const rid = newUserRid(usedRids);
+                    usedRids.add(rid);
+                    nextRows.push({ rid, c: new Array<string>(columns.length).fill("") });
+                }
+                const row = nextRows[r];
+                if (isRowVerified(verifiedRids, row.rid)) continue; // 锁定行跳过（自定纪律）
+                const c = [...row.c];
+                while (c.length < columns.length) c.push("");
+                for (let col = c1; col <= c2; col += 1) {
+                    if (inRect(from, r, col)) continue;
+                    const v = fillValueAt(from, r, col);
+                    if (v !== null) c[col] = v;
+                }
+                nextRows[r] = { ...row, c };
+            }
+            commitWithHistory(nextRows);
+            setRect(preview.r1, preview.c1, preview.r2, preview.c2);
+        },
+        [columns.length, commitWithHistory, fillValueAt, rows, setRect, verifiedRids],
+    );
+
+    /** 填充柄拖动：window 级 mousemove 命中格 → 更新预览（夹在表格网格内） */
+    const startFillDrag = useCallback(
+        (event: React.MouseEvent) => {
+            if (readOnly || !selRect) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setFill({ from: selRect, preview: selRect });
+            /** 拖动期间让柄不吃指针：鼠标始终压在柄上，elementFromPoint 命中柄 = 找不到格子（实测） */
+            (event.currentTarget as HTMLElement).style.pointerEvents = "none";
+            const hitCell = (x: number, y: number): CellPosition | null => {
+                const wrap = tableWrapRef.current;
+                if (!wrap) return null;
+                const el = document.elementFromPoint(x, y)?.closest("td[data-cell]");
+                if (el && wrap.contains(el)) {
+                    const [r, c] = (el as HTMLElement).getAttribute("data-cell")!.split(":").map(Number);
+                    return { row: r, col: c };
+                }
+                /**
+                 * 拖到表格下方留白：Excel 允许拖出表尾扩新行 —— 用最后一行的
+                 * 底边 + 行高外推行号（列取鼠标所在列；出界列不扩）。
+                 */
+                const lastCell = wrap.querySelector(`td[data-cell="${rows.length - 1}:0"]`);
+                if (!lastCell) return null;
+                const lr = lastCell.getBoundingClientRect();
+                if (y <= lr.bottom) return null;
+                if (x < lr.left || x > wrap.getBoundingClientRect().right) return null;
+                const colEl = (document.elementFromPoint(x, lr.top + lr.height / 2) ?? null)?.closest?.("td[data-cell]");
+                const col = colEl ? Number((colEl as HTMLElement).getAttribute("data-cell")!.split(":")[1]) : -1;
+                if (col < 0) return null;
+                // 用**真实行高**换算（列宽/行高可能被拖过，不能用常量 22 猜）
+                const step = Math.max(1, Math.floor((y - lr.bottom) / lr.height) + 1);
+                return { row: rows.length - 1 + step, col };
+            };
+            const onMove = (e: MouseEvent) => {
+                const hit = hitCell(e.clientX, e.clientY);
+                if (!hit) return;
+                const cur = fillRef.current;
+                if (!cur) return;
+                const from = cur.from;
+                // 只允许沿选区主导方向延伸（Excel 语义：拖出矩形=扩展行或列，不同时拐弯）
+                const vertical = from.r2 - from.r1 >= from.c2 - from.c1;
+                let preview: SelectionRect;
+                if (vertical) preview = { r1: Math.min(from.r1, hit.row), c1: from.c1, r2: Math.max(from.r2, hit.row), c2: from.c2 };
+                else preview = { r1: from.r1, c1: Math.min(from.c1, hit.col), r2: from.r2, c2: Math.max(from.c2, hit.col) };
+                setFill({ from, preview });
+            };
+            const onUp = () => {
+                window.removeEventListener("mousemove", onMove);
+                window.removeEventListener("mouseup", onUp);
+                const h = document.querySelector(".review-fill-handle") as HTMLElement | null;
+                if (h) h.style.pointerEvents = "";
+                const cur = fillRef.current;
+                if (cur && (cur.preview.r2 !== cur.from.r2 || cur.preview.c2 !== cur.from.c2 || cur.preview.r1 !== cur.from.r1 || cur.preview.c1 !== cur.from.c1)) {
+                    applyFill(cur);
+                }
+                setFill(null);
+            };
+            window.addEventListener("mousemove", onMove);
+            window.addEventListener("mouseup", onUp);
+        },
+        [applyFill, readOnly, selRect],
+    );
+
+    // ══════════ 行号 / 表头：选整行 / 选整列 + 拖宽拖高 + 右键菜单 ══════════
     const [rowMenu, setRowMenu] = useState<{ x: number; y: number; rid: string } | null>(null);
 
     const handleRowHeadDown = useCallback(
         (event: React.MouseEvent<HTMLTableCellElement>, rid: string) => {
             if (event.button !== 0) return;
             event.stopPropagation();
+            activeImeCtx = imeCtxRef.current; // 点行号也算与本表交互 → 接管键盘
             const clickedIndex = rows.findIndex((row) => row.rid === rid);
             if (clickedIndex < 0) return;
             if (event.shiftKey && rowShiftRef.current) {
@@ -471,6 +772,7 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                     const start = Math.min(anchorIndex, clickedIndex);
                     const end = Math.max(anchorIndex, clickedIndex);
                     setSelectedRows(new Set(rows.slice(start, end + 1).map((row) => row.rid)));
+                    setRect(start, 0, end, columns.length - 1); // 矩形同步 = 复制/粘贴/删除可作用整行
                     return;
                 }
             }
@@ -485,8 +787,24 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
             }
             setSelectedRows(new Set([rid]));
             rowShiftRef.current = rid;
+            setRect(clickedIndex, 0, clickedIndex, columns.length - 1);
         },
-        [rows],
+        [columns.length, rows, setRect],
+    );
+
+    const handleColHeadClick = useCallback(
+        (event: React.MouseEvent<HTMLTableCellElement>, colIndex: number) => {
+            if (readOnly || !rows.length) return;
+            event.stopPropagation();
+            activeImeCtx = imeCtxRef.current; // 点列头也算与本表交互 → 接管键盘
+            if (event.shiftKey && selRect) {
+                // 连列扩选：行范围保持，列扩到点击处
+                setRect(selRect.r1, Math.min(selRect.c1, colIndex), selRect.r2, Math.max(selRect.c2, colIndex));
+                return;
+            }
+            setRect(0, colIndex, rows.length - 1, colIndex); // 点表头 = 选整列
+        },
+        [anchor, readOnly, rows.length, selEnd, setRect],
     );
 
     const targetRowIds = useCallback((fallbackRid: string) => (selectedRows.size > 0 ? [...selectedRows] : [fallbackRid]), [selectedRows]);
@@ -503,7 +821,6 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
         },
         [commitWithHistory, rows],
     );
-
     const deleteRow = useCallback(
         (rowIndex: number) => {
             const target = rows[rowIndex];
@@ -513,29 +830,26 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
         [commitWithHistory, rows],
     );
 
-    const setVerified = useCallback(
-        (rids: readonly string[], next: string[]) => {
-            doc.updateNode(node.id, (cur) => withBusiness(cur, { role: "review", verifiedRids: next }));
-            void rids;
-        },
-        [doc, node.id],
-    );
-
-    // ── 单元格统一外观与交互（源项目 cellProps 唯一出处）──
+    // ══════════ 单元格统一外观（唯一出处；数据行/留白共用）══════════
     const cellProps = (rowIndex: number, colIndex: number) => ({
-        className: "review-cell",
         "data-cell": `${rowIndex}:${colIndex}`,
         onMouseDown: (event: React.MouseEvent<HTMLTableCellElement>) => {
             if (event.button !== 0) return;
-            // 编辑框里的按下直接放行（划选文字 —— 源项目实测坑）
             if ((event.target as HTMLElement | null)?.closest("input")) return;
             event.stopPropagation();
+            /** 单例代理认领：最后交互的表接管键盘与上屏（多表/全屏同开不互抢） */
+            activeImeCtx = imeCtxRef.current;
             selectingRef.current = true;
             downPosRef.current = { x: event.clientX, y: event.clientY };
-            setAnchor({ row: rowIndex, col: colIndex });
-            setSelEnd({ row: rowIndex, col: colIndex });
-            const clicked = rows[rowIndex];
-            if (clicked) setEditing(null);
+            const cell = { row: rowIndex, col: colIndex };
+            if (event.shiftKey) {
+                // Shift+点 = 扩选（锚点不动）—— Excel 语义
+                setSelEnd(cell);
+            } else {
+                setAnchor(cell);
+                setSelEnd(cell);
+                setEditing(null);
+            }
             focusTable();
         },
         onMouseEnter: () => {
@@ -543,12 +857,42 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
         },
     });
 
-    const inSelection = (rowIndex: number, colIndex: number) =>
-        !!selRect && rowIndex >= selRect.r1 && rowIndex <= selRect.r2 && colIndex >= selRect.c1 && colIndex <= selRect.c2;
+    const widthOf = (i: number) => columnWidth(node, i, false, true);
+    /**
+     * 行高（Excel 手感的关键）：**默认紧凑 26px**，用户拖过就用存的值。
+     * 为什么不用 measure.rowHeight：那是"卡片自动撑高"的逻辑（下限 44 + 内边距 26
+     * ≈ 70px/行），对电子表格太胖 —— 一行占掉小半屏，看着就不像表格（用户实测反馈）。
+     */
+    const storedRowHeights = (protocolParamsOf(node).table as { rowHeights?: unknown[] } | undefined)?.rowHeights;
+    const rowHOf = (_row: string[], i: number) => {
+        const stored = Number(storedRowHeights?.[i]);
+        return Number.isFinite(stored) && stored >= 20 ? Math.min(1200, stored) : ROW_H_DEFAULT;
+    };
+    /**
+     * 列宽一律换算成百分比（全部 13 列一起算，合计恰好 100%）：
+     * 表格 `width:100%` + `table-layout:fixed` → 无论卡片还是全屏、无论面板多宽，
+     * 列永远不会溢出容器被裁掉（实测教训：px 累加 1628px > 面板 970px 时，
+     * 右侧列既看不见也点不到）。用户拖过的列宽存 px，这里按比例折算，手感不变。
+     */
+    const pxW = columns.map((_c, i) => widthOf(i));
+    const totalPx = ROW_HEAD_W + pxW.reduce((a, w) => a + w, 0) + ACTIONS_W;
+    const pct = (w: number) => `${((w / totalPx) * 100).toFixed(4)}%`;
 
-    const cfgWidths = tableConfigOf(node).columnWidths as (number | string | null)[] | undefined;
-    const widthOf = (i: number) => Number(cfgWidths?.[i] ?? 96) || 96;
+    /** 填充柄屏幕位置：选区（含预览）右下角（相对容器偏移） */
+    const handlePos = useMemo(() => {
+        const rect = fill?.preview ?? selRect;
+        if (!rect || !rows.length) return null;
+        const cell = tableWrapRef.current?.querySelector(`td[data-cell="${rect.r2}:${rect.c2}"]`);
+        if (!cell || !tableWrapRef.current) return null;
+        const cr = cell.getBoundingClientRect();
+        const wr = tableWrapRef.current.getBoundingClientRect();
+        // 滚动偏移：cell 在滚动容器内，用 offsetLeft 系更稳 —— 这里直接用矩形差 + scrollLeft
+        const x = cr.right - wr.left + tableWrapRef.current.scrollLeft - 3;
+        const y = cr.bottom - wr.top + tableWrapRef.current.scrollTop - 3;
+        return { x, y };
+    }, [fill, selRect, rows.length]);
 
+    // ══════════ 渲染 ══════════
     return (
         <div
             ref={tableWrapRef}
@@ -556,7 +900,10 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
             tabIndex={0}
             data-canvas-shortcuts-ignore=""
             onKeyDown={(event) => {
-                if (handleTableKey(event)) event.preventDefault();
+                if (handleTableKey(event)) {
+                    event.preventDefault();
+                    if (event.key === "Escape") event.stopPropagation(); // 两层 Esc 不外泄关全屏
+                }
             }}
             onPaste={(event) => {
                 if (readOnly) return;
@@ -565,10 +912,7 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                 event.preventDefault();
                 applyPastedText(text);
             }}
-            /**
-             * 手势归属（源项目口径）：只拦"有交互内容"的按下（td/th/input/button）；
-             * 表格空白处放行冒泡给卡片 = 抓手拖节点。
-             */
+            /** 手势归属：td/th/input/button 上拦（划选区/拖宽），空白冒泡=拖卡 */
             onPointerDown={(event) => {
                 const target = event.target as HTMLElement | null;
                 if (target?.closest("td,th,input,button")) event.stopPropagation();
@@ -579,28 +923,59 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                 if (event.target === event.currentTarget) {
                     setAnchor(null);
                     setSelEnd(null);
+                    setClipboard(null);
                 }
             }}
             {...V}
         >
-            <table className="review-table" style={{ width: `${ROW_HEAD_W + columns.reduce((a, _c, i) => a + widthOf(i), 0) + ACTIONS_W}px` }} {...V}>
+            <table className="review-table" style={{ width: "100%" }} {...V}>
                 <colgroup {...V}>
-                    <col style={{ width: ROW_HEAD_W }} {...V} />
+                    <col style={{ width: pct(ROW_HEAD_W) }} {...V} />
                     {columns.map((column, i) => (
-                        <col key={column.key} style={{ width: widthOf(i) }} {...V} />
+                        <col key={column.key} style={{ width: pct(pxW[i]) }} {...V} />
                     ))}
-                    <col style={{ width: ACTIONS_W }} {...V} />
+                    <col style={{ width: pct(ACTIONS_W) }} {...V} />
                 </colgroup>
                 <thead {...V}>
                     <tr {...V}>
                         <th className="review-row-head" {...V}>
                             #
                         </th>
-                        {columns.map((column) => (
-                            <th key={column.key} className="review-col-head" title={column.zh} {...V}>
+                        {columns.map((column, i) => (
+                            <th
+                                key={column.key}
+                                className={["review-col-head", inRect(selRect, -1, i) ? "" : "", selRect && selRect.c1 <= i && i <= selRect.c2 ? "review-col-head-on" : ""].filter(Boolean).join(" ")}
+                                title={column.zh}
+                                onClick={(event) => handleColHeadClick(event, i)}
+                                {...V}
+                            >
                                 <span className="table-head-label" {...V}>
                                     {column.zh}
                                 </span>
+                                {editable ? (
+                                    <span
+                                        className="table-column-resize"
+                                        title="拖动调整列宽，双击恢复自动"
+                                        onPointerDown={(e) => {
+                                            e.stopPropagation();
+                                            const grid = (e.currentTarget as HTMLElement).closest(".table-node-grid") as HTMLElement | null;
+                                            if (!grid) return;
+                                            beginResizeDrag({
+                                                gridEl: grid,
+                                                startClient: e.clientX,
+                                                startValue: widthOf(i),
+                                                clamp: (v) => Math.max(64, Math.min(1600, v)),
+                                                onMove: (w) => doc.runIntent({ type: "table.setColumnWidth", id: node.id, index: i, width: w, isInput: false }),
+                                                onEnd: () => {},
+                                            });
+                                        }}
+                                        onDoubleClick={(e) => {
+                                            e.stopPropagation();
+                                            doc.runIntent({ type: "table.resetSize", id: node.id, kind: "column", index: i });
+                                        }}
+                                        {...V}
+                                    />
+                                ) : null}
                             </th>
                         ))}
                         <th className="review-actions-head" aria-label="行操作" {...V} />
@@ -624,9 +999,11 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                                     data-rid={row.rid}
                                     data-verified={verified ? "1" : undefined}
                                     className={selectedRows.has(row.rid) ? "review-row-selected" : ""}
-                                    onClick={() => {
-                                        // 点行 = 焦点换行不换列（源项目：焦点只有一个出口）
-                                        if (anchor) setAnchor({ row: rowIndex, col: anchor.col });
+                                    style={{ height: `${rowHOf(row.c, rowIndex)}px` }}
+                                    onClick={(event) => {
+                                        // 点行=焦点换行不换列；但 Shift/Ctrl 点选是「扩选/多选」语义，不许动锚点
+                                        if (event.shiftKey || event.ctrlKey || event.metaKey) return;
+                                        if (anchor && !selectedRows.has(row.rid)) setAnchor({ row: rowIndex, col: anchor.col });
                                     }}
                                     onContextMenu={(event) => {
                                         if (readOnly) return;
@@ -636,7 +1013,6 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                                             setSelectedRows(new Set([row.rid]));
                                             rowShiftRef.current = row.rid;
                                         }
-                                        // 贴边夹取（源项目：菜单不会被屏幕边裁掉）
                                         const MENU_W = 200;
                                         const MENU_H = 160;
                                         const x = Math.min(event.clientX, Math.max(0, window.innerWidth - MENU_W - 8));
@@ -653,25 +1029,69 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                                         {...V}
                                     >
                                         {rowIndex + 1}
+                                        {editable ? (
+                                            <span
+                                                className="table-row-resize"
+                                                title="拖动调整行高，双击恢复自动"
+                                                onPointerDown={(e) => {
+                                                    e.stopPropagation();
+                                                    const grid = (e.currentTarget as HTMLElement).closest(".table-node-grid") as HTMLElement | null;
+                                                    if (!grid) return;
+                                                    beginResizeDrag({
+                                                        gridEl: grid,
+                                                        startClient: e.clientY,
+                                                        axis: "y",
+                                                        startValue: rowHOf(row.c, rowIndex),
+                                                        clamp: (v) => Math.max(32, Math.min(1200, v)),
+                                                        onMove: (h) => doc.runIntent({ type: "table.setRowHeight", id: node.id, index: rowIndex, height: h }),
+                                                        onEnd: () => {},
+                                                    });
+                                                }}
+                                                onDoubleClick={(e) => {
+                                                    e.stopPropagation();
+                                                    doc.runIntent({ type: "table.resetSize", id: node.id, kind: "row", index: rowIndex });
+                                                }}
+                                                {...V}
+                                            />
+                                        ) : null}
                                     </td>
                                     {columns.map((column, colIndex) => {
                                         const value = row.c[colIndex] ?? "";
                                         const isEditing = editing?.rid === row.rid && editing?.col === colIndex;
                                         const suggestions = isEditing ? candidatesFor(vocab, colIndex, editing.value) : [];
+                                        const selected = inRect(selRect, rowIndex, colIndex);
+                                        const marked = inRect(clipboard?.rect ?? null, rowIndex, colIndex);
+                                        const fillPrev = fill && fillRef.current ? !(inRect(fill.from, rowIndex, colIndex)) && inRect(fill.preview, rowIndex, colIndex) : false;
                                         return (
                                             <td
                                                 key={column.key}
                                                 {...cellProps(rowIndex, colIndex)}
-                                                className={["review-cell", inSelection(rowIndex, colIndex) ? "review-cell-selected" : "", verified ? "review-cell-verified" : ""]
+                                                className={[
+                                                    "review-cell",
+                                                    selected ? "review-cell-selected" : "",
+                                                    selected && anchor?.row === rowIndex && anchor?.col === colIndex ? "review-cell-anchor" : "",
+                                                    isEditing ? "review-cell-editing" : "",
+                                                    marked ? "review-cell-mark" : "",
+                                                    fillPrev ? "review-cell-fill" : "",
+                                                    verified ? "review-cell-verified" : "",
+                                                ]
                                                     .filter(Boolean)
                                                     .join(" ")}
+                                                /**
+                                                 * 选区描边只画**外沿**（Excel 手感：整块一个框，不是每格一个框）。
+                                                 * 用四边判定生成 box-shadow，随滚动天然跟随，不需要额外覆盖层。
+                                                 */
+                                                style={
+                                                    selected
+                                                        ? { boxShadow: selectionEdgeShadow(rowIndex, colIndex, selRect!) }
+                                                        : marked
+                                                          ? { boxShadow: selectionEdgeShadow(rowIndex, colIndex, clipboard!.rect, "color-mix(in srgb, var(--ink) 35%, transparent)") }
+                                                          : undefined
+                                                }
                                                 title={value}
                                                 onDoubleClick={(event) => {
                                                     if (readOnly) return;
                                                     if (Date.now() < suppressDblRef.current) return;
-                                                    // 锁定行不许编辑：走统一入口 startEditAt（它一处拦住
-                                                    // 只读/锁定/留白行 —— 源项目「三条编辑入口全走一处」的口径；
-                                                    // 实测曾漏拦双击，已收口）
                                                     startEditAt(rowIndex, colIndex, value, caretOffsetFromPoint(event.clientX, event.clientY));
                                                     setSuggestIndex(-1);
                                                 }}
@@ -722,7 +1142,11 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                                                                     commitAndMove(0, event.shiftKey ? -1 : 1);
                                                                     return;
                                                                 }
-                                                                if (event.key === "Escape") setEditing(null);
+                                                                if (event.key === "Escape") {
+                                                                    event.preventDefault();
+                                                                    event.stopPropagation();
+                                                                    setEditing(null);
+                                                                }
                                                             }}
                                                             {...V}
                                                         />
@@ -793,10 +1217,22 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                     )}
                 </tbody>
             </table>
-            {/* 末尾留白：不是行（源项目口径：没有 tr/td 语义，按下冒泡=拖节点） */}
+
+            {/* 填充柄：选区右下角小方块（Excel 招牌件） */}
+            {handlePos && !readOnly ? (
+                <div
+                    className="review-fill-handle"
+                    style={{ left: handlePos.x, top: handlePos.y }}
+                    title="拖动填充（复制 / 数字日期序列）"
+                    onMouseDown={startFillDrag}
+                    {...V}
+                />
+            ) : null}
+
+            {/* 末尾留白：不是行（按下冒泡=拖卡；Excel 的"下方永远有格子"手感） */}
             <div aria-hidden style={{ height: TAIL_BLANK_ROWS * ROW_HEIGHT_PX }} {...V} />
 
-            {/* 行右键菜单：Portal 挂 body（画布 transform 会让 fixed 包含块变形 —— 源项目实测坑） */}
+            {/* 行右键菜单：Portal 挂 body（画布 transform 会让 fixed 包含块变形） */}
             {rowMenu
                 ? createPortal(
                       <>
@@ -814,7 +1250,7 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                                   role="menuitem"
                                   onClick={() => {
                                       const targets = new Set(targetRowIds(rowMenu.rid));
-                                      let next = [...rows];
+                                      const next = [...rows];
                                       const used = new Set(next.map((r) => r.rid));
                                       for (let i = next.length - 1; i >= 0; i -= 1) {
                                           if (!targets.has(next[i].rid)) continue;
@@ -833,7 +1269,7 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                                   role="menuitem"
                                   onClick={() => {
                                       const targets = new Set(targetRowIds(rowMenu.rid));
-                                      let next = [...rows];
+                                      const next = [...rows];
                                       const used = new Set(next.map((r) => r.rid));
                                       for (let i = next.length - 1; i >= 0; i -= 1) {
                                           if (!targets.has(next[i].rid)) continue;
@@ -853,7 +1289,7 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                                   role="menuitem"
                                   className={isRowVerified(verifiedRids, rowMenu.rid) ? "on" : ""}
                                   onClick={() => {
-                                      setVerified(targetRowIds(rowMenu.rid), toggleRowsVerified(verifiedRids, targetRowIds(rowMenu.rid)));
+                                      patchBusiness({ verifiedRids: toggleRowsVerified(verifiedRids, targetRowIds(rowMenu.rid)) });
                                       setRowMenu(null);
                                   }}
                               >
@@ -892,5 +1328,18 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
     );
 }
 
-/** 表头文案（全屏工具栏等处复用，避免第二处手写 12 列名） */
+/**
+ * 选区外沿描边（Excel 口径）：只给矩形四条外边画线，内部格子不画。
+ * @param color 线色（选区=标的蓝；剪贴板来源区=弱化的 ink-soft）
+ */
+function selectionEdgeShadow(row: number, col: number, rect: SelectionRect, color = "var(--review-selection)"): string {
+    const parts: string[] = [];
+    if (row === rect.r1) parts.push(`inset 0 2px 0 0 ${color}`);
+    if (row === rect.r2) parts.push(`inset 0 -2px 0 0 ${color}`);
+    if (col === rect.c1) parts.push(`inset 2px 0 0 0 ${color}`);
+    if (col === rect.c2) parts.push(`inset -2px 0 0 0 ${color}`);
+    return parts.join(", ");
+}
+
+/** 表头文案（全屏工具栏等处复用） */
 export const REVIEW_TABLE_HEADERS = REVIEW_HEADERS;

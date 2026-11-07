@@ -54,11 +54,26 @@ export function ReviewNode({ node }: NodeBodyProps) {
 
     return (
         <div className={["table-node", editable ? "" : "table-passive"].filter(Boolean).join(" ")} {...V}>
-            {/* 标题栏：结构照标的表格卡（图标 + 标题 + 行列摘要） */}
+            {/* 标题栏：结构照标的表格卡（图标 + 标题 + 行列摘要）；右侧「放大」= 全屏显式入口
+                （2026-11-07：双击不再弹全屏 —— 双击留给格内编辑/聚焦放大，全屏改点这个按钮） */}
             <header className="table-node-meta" title="拖动表格" {...V}>
                 <span dangerouslySetInnerHTML={{ __html: TABLE_ICONS.META }} {...V} />
                 <b {...V}>核对表</b>
                 <small {...V}>{summary}</small>
+                <button
+                    type="button"
+                    className="review-fullscreen-btn"
+                    title="放大编辑（全屏）"
+                    aria-label="放大编辑"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        doc.openTableFullscreen(node.id);
+                    }}
+                    {...V}
+                >
+                    ⤢
+                </button>
             </header>
 
             {editable ? (

@@ -38,6 +38,18 @@ export const POINTER_OWNERS = [
     ".asset-mention-popover.llm-asset-popover",
     ".asset-mention-relation",
     ".table-height-settings",
+    /**
+     * 表格的格子/表头（2026-11-07 修「卡片内无法编辑、全屏被画布抢」）：
+     *   舞台对 [data-card-id] 内任何按下都 preventDefault（拖卡分支 L266）→
+     *   浏览器不再聚焦、React 层收不到手 → 卡片内点不进格子、拖不出选区。
+     *   标的源码里格子自带 stop（Vue 元素级监听），复刻漏登记这一族；登记即恢复。
+     *   覆盖：.table-node-grid td/th 同时吃到核对表内核与多维表格 textarea；
+     *   .table-fullscreen 是模态层（在 stage 子树内，L1145 亲验），画布手势全让位。
+     *   卡片空白（div/留白）不在 td/th → 抓手拖卡不受影响。
+     */
+    ".table-node-grid td",
+    ".table-node-grid th",
+    ".table-fullscreen",
     ".table-column-resize",
     ".table-delete-column",
     ".table-row-resize",
@@ -59,6 +71,8 @@ export const POINTER_OWNERS = [
 
 /** wheel 由元素自己拥有 */
 export const WHEEL_OWNERS = [
+    /** 全屏面板是模态层：滚表格滚内容，不缩放画布（同 POINTER_OWNERS 注） */
+    ".table-fullscreen",
     ".asset-mention-popover.llm-asset-popover",
     ".simple-node",
     ".generation-input-summary",
