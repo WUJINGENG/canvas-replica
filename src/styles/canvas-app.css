@@ -663,8 +663,8 @@
 /* 填充柄：Excel 那个贴在外框右下角的小方块（白底蓝边、十字光标） */
 .review-fill-handle[data-v-11564ed9] {
     position: absolute;
-    width: 7px;
-    height: 7px;
+    width: 6px;
+    height: 6px;
     z-index: 6;
     background: var(--review-selection, #2698ff);
     border: 1.5px solid var(--canvas-empty-surface);
@@ -677,10 +677,9 @@
 .review-cell-mark[data-v-11564ed9] {
     background: color-mix(in srgb, var(--review-selection) 5%, transparent);
 }
-/* 填充预览：目标格淡底（与选区区分，松手才提交） */
+/* 填充预览：Excel 拖柄时只有一圈外沿框在延伸（不涂底，内联 shadow 承担） */
 .review-cell-fill[data-v-11564ed9] {
-    background: color-mix(in srgb, #2698ff 8%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, #2698ff 45%, transparent);
+    background: transparent;
 }
 /* 整列选中时表头点亮（Excel 点列标=列头有反馈） */
 .review-col-head-on[data-v-11564ed9] {

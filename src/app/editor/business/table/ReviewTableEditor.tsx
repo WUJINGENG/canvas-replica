@@ -887,8 +887,9 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
         const cr = cell.getBoundingClientRect();
         const wr = tableWrapRef.current.getBoundingClientRect();
         // 滚动偏移：cell 在滚动容器内，用 offsetLeft 系更稳 —— 这里直接用矩形差 + scrollLeft
-        const x = cr.right - wr.left + tableWrapRef.current.scrollLeft - 3;
-        const y = cr.bottom - wr.top + tableWrapRef.current.scrollTop - 3;
+        // 对准选区外框角点：外框是 inset 2px（角点在 cr.right-2），柄宽 7px 居中再退 3.5
+        const x = cr.right - wr.left + tableWrapRef.current.scrollLeft - 6;
+        const y = cr.bottom - wr.top + tableWrapRef.current.scrollTop - 6;
         return { x, y };
     }, [fill, selRect, rows.length]);
 
@@ -1084,9 +1085,11 @@ export function ReviewTableEditor({ node, variant = "card", rootClassName }: { n
                                                 style={
                                                     selected
                                                         ? { boxShadow: selectionEdgeShadow(rowIndex, colIndex, selRect!) }
-                                                        : marked
-                                                          ? { boxShadow: selectionEdgeShadow(rowIndex, colIndex, clipboard!.rect, "color-mix(in srgb, var(--ink) 35%, transparent)") }
-                                                          : undefined
+                                                        : fillPrev
+                                                          ? { boxShadow: selectionEdgeShadow(rowIndex, colIndex, fill!.preview) }
+                                                          : marked
+                                                            ? { boxShadow: selectionEdgeShadow(rowIndex, colIndex, clipboard!.rect, "color-mix(in srgb, var(--ink) 35%, transparent)") }
+                                                            : undefined
                                                 }
                                                 title={value}
                                                 onDoubleClick={(event) => {
