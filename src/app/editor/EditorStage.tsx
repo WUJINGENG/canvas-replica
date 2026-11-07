@@ -42,7 +42,6 @@ import { NodeCard } from "./nodes/NodeCard";
 import { BodyDocProvider } from "./nodes/BodyContext";
 import { TableFullscreenPanel } from "./view/TableFullscreenPanel";
 import { reparseDxfNode } from "./business/dxf/reparse";
-import { syncBusinessData } from "./business/sync";
 import { migrateLegacyBusiness } from "./business/migrate";
 import { MediaViewer, type ViewerItem } from "./view/MediaViewer";
 import { Connections } from "./nodes/Connections";
@@ -68,12 +67,11 @@ import { organizeCanvas } from "./organize";
 import { Toast } from "./view/Toast";
 import { StageHint } from "./StageHint";
 import { loadSkills, useSkillCatalog } from "./skills/skillCatalogStore";
-import { diffLines } from "./business/lineTrigger";
+import { runLineEngine } from "./business/lineEngine";
 import { runningConnectionIds } from "./business/connectionRun";
-import { clearReviewRows } from "./business/sync";
 import { sheetSourceFingerprint, syncSheetRows } from "./business/sheet";
 import { sheetRowSource } from "./business/table/sheetRowSource";
-import { runBatchRecognition, imageInputOfNode, resumeRunningRecognitions, type CanvasOps } from "./business/recognition";
+import { resumeRunningRecognitions, type CanvasOps } from "./business/recognition";
 
 export type Viewport = { x: number; y: number; scale: number };
 
@@ -403,19 +401,15 @@ export function EditorStage({
     }, [nodes, connections]);
 
     /**
-     * 「DXF → 核对表」业务数据同步（源项目 BUSINESS_FLOW：`Dxf → [Review, Contour]`）。
+     * 「DXF → 核对表」的同步**已并入连线执行体**（business/lineEngine.ts）。
      *
-     * 走**单一入口** syncBusinessData：内部串行跑「行同步 + 空余同步」两步，
-     * 第二步一定基于第一步的结果 —— 避免两个 effect 各拿旧快照互相覆盖。
-     * 触发时机：节点/连线变化后跑一次。
-     * 只写一次：核对表上记 `business.sync.fromSha`，同一份图纸不重复写行 ——
-     *   否则每次重渲染都会把用户手改的格子冲掉（这是最关键的一条）。
-     * 不会自激：无改动返回 null，此时不调用 setNodes。
+     * 为什么删掉这里原来的独立 effect：
+     *   它写的是 `useEffect(..., [nodes, connections])` —— **每帧维持不变式**，不管线在不在。
+     *   后果（用户实测踩过）：删掉 DXF→核对表 的线，下一帧它又把行写回来 → "删了线数据还在"。
+     *   现在改成：只在**连线变化**时由 lineEngine 执行一次，且 DXF→核对表 是规则表里的一行。
+     * 语义校正（用户裁定 A）：**删线只清下游，不动上游**。
      */
-    useEffect(() => {
-        const next = syncBusinessData(nodes, connections);
-        if (next) setNodes(next);
-    }, [nodes, connections, setNodes]);
+
 
     /**
      * **连线 = 提取开关**（用户裁定 2026-11-07，图片与 DXF 完全一致）。
@@ -497,43 +491,34 @@ export function EditorStage({
      * 依赖 nodes —— 节点 run.status 变化时重算，其它变化复用。
      */
     const runningConnIds = useMemo(() => runningConnectionIds(connections, nodes), [connections, nodes]);
+    /**
+     * ══════════ **连线 = 数据传递**（唯一入口，2026-11-07 统一）══════════
+     *
+     * 语义（用户裁定）：**连上 → 上游把产物投递给下游；断开 → 该来源投递过去的数据消失。**
+     *   图片/DXF → 核对表 = 识别/解析；核对表 → 用料表 = 汇总；其它线 = 纯视觉（无动作）。
+     *
+     * 分工（"线的规则统一"的落地）：
+     *   · business/lineRules.ts  —— 规则表：什么线做什么（纯数据，唯一真相）
+     *   · business/lineEngine.ts —— 唯一执行体：diff 连线 → 按规则派发
+     *   · 本组件只负责"连线变了就调它一次"，**不判断任何具体节点类型**
+     *
+     * 为什么不再写三段 effect：以前图片 / DXF / 用料表各有一段、各判一次，
+     *   加一种线要改三处，漏一处就出 bug（实测漏过：删线重连会多建一张核对表）。
+     */
     const prevLinesRef = useRef(connections);
     useEffect(() => {
         const prev = prevLinesRef.current;
         prevLinesRef.current = connections;
-        const { added, removed } = diffLines(prev, connections, nodes);
-        if (!added.length && !removed.length) return;
-
+        if (prev === connections) return;
         const ops: CanvasOps = {
             getNodes: () => nodes,
             getConnections: () => connections,
             patchNodes: (fn) => setNodes((p) => fn(p)),
             patchConnections: (fn) => setConnections((p) => fn(p)),
         };
-
-        // 删线 → 清空（图片与 DXF 同一语义：连线没了，提取结果就没了）
-        for (const ev of removed) {
-            setNodes((p) => p.map((n) => (n.id === ev.reviewNodeId ? clearReviewRows(n) : n)));
-        }
-
-        // 连上图片 → 触发识别（该表已在跑就不重复起）
-        for (const ev of added) {
-            if (ev.kind !== "image-to-review") continue;
-            const imageNode = nodes.find((n) => n.id === ev.imageNodeId);
-            const reviewNode = nodes.find((n) => n.id === ev.reviewNodeId);
-            if (!imageNode || !reviewNode) continue;
-            const status = String(reviewNode.run?.status || "");
-            if (status === "pending" || status === "running") continue;
-            const input = imageInputOfNode(imageNode);
-            if (!input) continue;
-            void runBatchRecognition({
-                images: [input],
-                ops,
-                canvasId,
-                modelNumber,
-            });
-        }
-        // 只在连线变化时跑；canvasId/modelNumber 随画布固定（EditorShell 用 key=canvasId 重挂载）
+        // 严格按"线"派发：目标表由线决定，执行体不再自己猜表（这是"删线重连乱建表"的根治）
+        void runLineEngine({ ops, canvasId, modelNumber, prevConnections: prev, nextConnections: connections });
+        // 只在连线变化时跑；nodes 读当帧快照（canvasId 变了会由 key 重挂载）
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [connections]);
 

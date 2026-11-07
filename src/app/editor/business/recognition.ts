@@ -228,16 +228,32 @@ export async function runBatchRecognition(args: {
     modelNumber?: string;
     /** 逐图备注（用户补充要求，可选） */
     notes?: Record<string, string>;
+    /**
+     * **目标表**（由"线"决定，见 business/lineRules.ts）。
+     *   给了 → **严格按它写**：不建表、不猜表、不多建（用户把线连到哪张就写哪张）。
+     *   没给 → 才走"一图一表"的自动兜底（会话批量上传入口）。
+     *
+     * ★ 为什么必须能显式给（2026-11-07 修）：此前执行体内部用 ensureReviewNodeFor 猜
+     *   「图片的出线指向谁」，一旦用户删线重连（那一瞬没有出线）就判定"没表"→ 又建一张，
+     *   于是画布上冒出多余的核对表。线是唯一真相，执行体不该自己推断。
+     */
+    targets?: { imageNodeId: string; reviewNodeId: string }[];
 }): Promise<RecognitionSummary> {
-    const { images, ops, canvasId, modelNumber = "", notes = {} } = args;
+    const { images, ops, canvasId, modelNumber = "", notes = {}, targets } = args;
     if (!images.length) return { ok: 0, failed: 0, rows: 0, message: "没有可识别的图片" };
 
-    // ── 1) 每张图各自确保有核对表；建立"附件路径 → 核对表"映射 ──
-    //   occupancy 种子 = 已有节点 + 本批新建的图片节点（它们都还没进 React 状态）
+    // ── 1) 建立「附件路径 → 核对表」映射 ──
+    //   · 有 targets（线决定的）→ **严格按它**：不建表、不猜表、不加表；
+    //   · 无 targets（会话批量入口）→ 才走"一图一表"自动建表。
     const occupancy: NodeModel[] = [...ops.getNodes(), ...images.map((img) => img.node)];
+    const targetByImage = new Map((targets ?? []).map((t) => [t.imageNodeId, t.reviewNodeId]));
     const pairs: { reviewId: string; source: { ref: string; kind: "path"; category?: string; note?: string } }[] = [];
     for (const img of images) {
-        const review = ensureReviewNodeFor(img.node, ops, occupancy);
+        // 目标表：优先用线给的；没有才自动建（自动入口）
+        const targetId = targetByImage.get(img.node.id);
+        const review = targetId
+            ? ops.getNodes().find((n) => n.id === targetId) ?? null
+            : ensureReviewNodeFor(img.node, ops, occupancy);
         if (!review) continue;
         pairs.push({
             reviewId: review.id,

@@ -266,6 +266,11 @@ export interface Backend {
     /** 类别 → 所属系统（后端 category_systems 表，用户可维护；智能排序段 3 用） */
     listCategorySystems(): Promise<CategorySystem[]>;
     /**
+     * 只取消某一张图的识别（删掉它的连线时调用）。
+     * 排队中的直接跳过（省调用）；在途的跑完丢弃结果；同批其他图不受影响。
+     */
+    cancelRecognitionItem(taskId: string, itemId: string): Promise<void>;
+    /**
      * 建识别任务（照抄源项目 startRecognition）。
      * modelNumber **可选**（2026-11-07 定稿）：任务归属由 canvasId 决定，型号只是文档标签。
      */
@@ -491,6 +496,7 @@ export function createMockBackend(): Backend {
         },
         parseSheetFile: async () => "",
         listCategorySystems: async () => [],
+        cancelRecognitionItem: async () => {},
         startRecognition: async () => ({ id: `r-${Date.now()}`, status: "pending" }),
         getRecognitionTask: async (taskId) => ({ id: taskId, status: "done" }),
         cancelRecognition: async () => {},
@@ -754,6 +760,14 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
             // 后端 routes/api-v2.js L71：GET /category-systems
             const res = await api<{ data?: CategorySystem[] }>("/category-systems");
             return Array.isArray(res?.data) ? res.data : [];
+        },
+
+        async cancelRecognitionItem(taskId: string, itemId: string) {
+            // 后端 routes/api.js：POST /ai/recognize/:taskId/cancel-item
+            await requestBase("/api", `/ai/recognize/${encodeURIComponent(taskId)}/cancel-item`, {
+                method: "POST",
+                body: JSON.stringify({ itemId }),
+            });
         },
 
         async startRecognition(payload) {
