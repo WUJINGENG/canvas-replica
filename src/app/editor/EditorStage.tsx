@@ -19,7 +19,7 @@
  * 【交互】滚轮缩放 + 中键/手型平移 + 框选已接入（useViewportInteraction，唯一入口）；
  *   拖卡 / 连线拖动 / 磁吸仍待做。
  */
-import { useCallback, useRef, useState, useEffect } from "react";
+import { useCallback, useMemo, useRef, useState, useEffect } from "react";
 import { CanvasTools } from "./CanvasTools";
 import { useOverlayState } from "./state/useOverlayState";
 import { useCanvasToolState } from "./state/useCanvasToolState";
@@ -69,6 +69,7 @@ import { Toast } from "./view/Toast";
 import { StageHint } from "./StageHint";
 import { loadSkills, useSkillCatalog } from "./skills/skillCatalogStore";
 import { diffLines } from "./business/lineTrigger";
+import { runningConnectionIds } from "./business/connectionRun";
 import { clearReviewRows } from "./business/sync";
 import { sheetSourceFingerprint, syncSheetRows } from "./business/sheet";
 import { sheetRowSource } from "./business/table/sheetRowSource";
@@ -491,6 +492,11 @@ export function EditorStage({
         setHighlightedSource((prev) => (prev && prev.reviewNodeId === reviewNodeId && prev.rid === rid ? null : { reviewNodeId, rid }));
     }, []);
 
+    /**
+     * 运行中的连线集合：**在这里算一次**，连线层只做渲染（规则唯一实现见 business/connectionRun.ts）。
+     * 依赖 nodes —— 节点 run.status 变化时重算，其它变化复用。
+     */
+    const runningConnIds = useMemo(() => runningConnectionIds(connections, nodes), [connections, nodes]);
     const prevLinesRef = useRef(connections);
     useEffect(() => {
         const prev = prevLinesRef.current;
@@ -942,6 +948,11 @@ export function EditorStage({
                     editable={canEdit}
                     items={connections}
                     selectedId={selectedConnection}
+                    /**
+                     * 正在跑的连线（业务规则唯一实现在 business/connectionRun.ts）：
+                     * 任一端节点 run.status ∈ pending/running → 这条线画流动虚线（标的同款）。
+                     */
+                    runningIds={runningConnIds}
                     draft={connDrag.drag ? { from: connDrag.drag.fromId, fromPort: connDrag.drag.fromPort, x: connDrag.drag.x, y: connDrag.drag.y } : null}
                     reverseDraft={connDrag.reverse ? { to: connDrag.reverse.toId, toPort: connDrag.reverse.toPort, x: connDrag.reverse.x, y: connDrag.reverse.y } : null}
                     onSelect={(id) => setSelectedConnection(id)}

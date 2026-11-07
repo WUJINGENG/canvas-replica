@@ -85,20 +85,25 @@ export function ReviewNode({ node }: NodeBodyProps) {
                 </button>
             </header>
 
-            <div className="review-body" style={{ position: "relative", minHeight: 0, flex: 1, display: "flex" }} {...V}>
-                {editable ? (
-                    // 编辑态：核对表专属内核（选区/粘贴/撤销/候选词/材料补全/锁定/右键菜单）
-                    <TableEditorCore node={node} variant="card" />
-                ) : (
-                    // 低缩放：只读预览；核对表 12 列要全显示，所以把预览列上限放到 12
-                    <TableStaticPreview node={node} maxCols={REVIEW_HEADERS.length} />
-                )}
-                {/*
-                  蒙层只在"运行中/失败且还没有行"时出现：
-                  有行了就不能盖 —— 源项目口径「识别中也能边出边核对」。
-                */}
-                {!hasRows ? <RunOverlay view={run} /> : null}
-            </div>
+            {/*
+              内核与蒙层**都直接挂在 .table-node 下**，不再套包裹层：
+              · .table-node 本身就是 position:relative（宽高 100%），是现成的定位父级；
+              · 内核根元素 .table-node-grid 是 absolute + inset:0（既有布局语言）；
+              · 蒙层 .run-overlay 同样 absolute + inset:0。
+              两者同级，谁都不需要中间层 —— 多套一层只会让高度依赖外层撑开（曾因此卡片里看不到数据）。
+            */}
+            {editable ? (
+                // 编辑态：表格编辑内核（选区/粘贴/撤销/候选词/材料补全/锁定/右键菜单）
+                <TableEditorCore node={node} variant="card" />
+            ) : (
+                // 低缩放：只读预览；核对表 12 列要全显示，所以把预览列上限放到 12
+                <TableStaticPreview node={node} maxCols={REVIEW_HEADERS.length} />
+            )}
+            {/*
+              蒙层只在"运行中/失败且还没有行"时出现：
+              有行了就不能盖 —— 源项目口径「识别中也能边出边核对」。
+            */}
+            {!hasRows ? <RunOverlay view={run} /> : null}
         </div>
     );
 }

@@ -469,8 +469,25 @@ export function TableEditorCore({
         (input: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; target: EventTarget | null }): boolean => {
             if (readOnly) return false;
             const target = input.target as HTMLElement | null;
+            /**
+             * 什么时候把按键**让给浏览器原生**（Excel 口径，2026-11-07 修正）：
+             *   · 只有「**正在编辑某格**」且焦点在该编辑框里 → 让给浏览器
+             *     （此时 Ctrl+C 复制的是输入框里选中的文字，正是 Excel 行为）；
+             *   · 只是"选中了格子"（没有编辑光标）→ **表格快捷键照常生效**，
+             *     否则 Ctrl+C 永远复制不到选区（曾经的 bug：全屏单击进编辑后，
+             *     焦点留在 input，表格复制/粘贴/方向键全部失效）。
+             *
+             * ★ 判据用内核**自持状态 editingRef**，不再用 DOM 猜"焦点是不是 input"：
+             *   状态是自己有的唯一真相，DOM 上出现 input 的原因有很多（输入法代理、候选词层…），
+             *   拿它反推业务状态必然误判。
+             *   data-ime-proxy 是输入法代理的隐藏输入框，它不是"正在编辑"，必须排除。
+             */
             const editableEl = target?.closest?.("input,textarea,[contenteditable='true']");
-            if (editableEl && !editableEl.hasAttribute("data-ime-proxy")) return false;
+            const isImeProxy = editableEl?.hasAttribute("data-ime-proxy") ?? false;
+            if (editableEl && !isImeProxy) {
+                // 只有真的在编辑这一格才让路；否则继续走表格快捷键
+                if (editingRef.current) return false;
+            }
             const mod = input.ctrlKey || input.metaKey;
             const key = input.key.toLowerCase();
             // 撤销 / 重做（表内栈；Esc 见下两层）

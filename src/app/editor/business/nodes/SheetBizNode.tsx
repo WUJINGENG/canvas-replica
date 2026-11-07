@@ -181,9 +181,9 @@ export function SheetBizNode({ node }: NodeBodyProps) {
                 </button>
             </header>
 
-            <div className="review-body" style={{ position: "relative", minHeight: 0, flex: 1, display: "flex" }} {...V}>
-                <TableEditorCore node={node} source={sheetRowSource} variant="card" onRowClick={onRowClick} onAfterCommit={onAfterCommit} />
-            </div>
+            {/* 内核直接挂在 .table-node 下（它是 position:relative 的现成定位父级），
+                不再套中间层 —— 与核对表卡同一结构。 */}
+            <TableEditorCore node={node} source={sheetRowSource} variant="card" onRowClick={onRowClick} onAfterCommit={onAfterCommit} />
         </div>
     );
 }

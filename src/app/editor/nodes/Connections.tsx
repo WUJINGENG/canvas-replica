@@ -30,6 +30,7 @@ export function Connections({
     onDelete,
     draft = null,
     reverseDraft = null,
+    runningIds,
 }: {
     cards?: ConnCard[];
     items?: ConnectionModel[];
@@ -49,6 +50,11 @@ export function Connections({
     draft?: { from: string; fromPort?: string; x: number; y: number } | null;
     /** 反向拖线（源码 tr.value → path.conn.draft，eN()） */
     reverseDraft?: { to: string; toPort?: string; x: number; y: number } | null;
+    /**
+     * 正在运行的连线 id（**由上层算好传入**，本组件不判定业务状态 —— 规则唯一实现是
+     * business/connectionRun.ts）。命中 → 加 running 类，CSS 画流动虚线（标的同款）。
+     */
+    runningIds?: Set<string> | null;
 }) {
     const byId = new Map(cards.map((c) => [c.id, c]));
     const ctx = { visualH, channelsOf: channelsOf ?? (() => []), cellRectOf: () => null };
@@ -78,8 +84,12 @@ export function Connections({
                 if (!d) return null;
                 const mid = connectionMidpoint(c, (id: string) => byId.get(id) ?? null, ctx);
                 // 源码 L67906：class = ["connection-group", { selected, related, running, "cut-hover" }]
-                //   related(b_)/running(w_)/cut-hover(R7) 三个谓词未读 → 不实现（标未定位），只做 selected
-                const groupCls = ["connection-group", selectedId === c.id ? "selected" : ""].filter(Boolean).join(" ");
+                //   · selected：已实现；· running：本次补上（判定在 business/connectionRun.ts）；
+                //   · related / cut-hover：仍未实现（未定位，不猜）。
+                const isRunning = Boolean(runningIds?.has(c.id));
+                const groupCls = ["connection-group", selectedId === c.id ? "selected" : "", isRunning ? "running" : ""]
+                    .filter(Boolean)
+                    .join(" ");
                 // 源码 path.conn 的 class = ["conn", l.kind, {…}]（kind 即 ref/flow）
                 const connCls = ["conn", c.kind ?? "ref"].join(" ");
                 return (

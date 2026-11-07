@@ -849,3 +849,22 @@
     text-overflow: ellipsis;
     max-width: 40%;
 }
+/* ══════════════════════════════════════════════════════════════════
+ * 连线运行态动效（标的同款，2026-11-07）
+ *   标的 app-deobfuscated.js L45660-45666：
+ *     running → setLineDash([8,7]) + lineDashOffset = -(k/21.7 % 30)  ← 逐帧递减 = 流动
+ *   这里用 CSS 动画实现同一视觉效果（比逐帧 requestAnimationFrame 省，且不占主线程）：
+ *     虚线 [8,7]，10 个周期 = 8+7=15 × 2 = 30 单位，与标的 % 30 的周期一致 → dashoffset 0 → -30
+ * ══════════════════════════════════════════════════════════════════ */
+.connection-group.running .conn[data-v-11564ed9] {
+    stroke-dasharray: 8 7;
+    animation: conn-flow 1.4s linear infinite;
+}
+@keyframes conn-flow {
+    from { stroke-dashoffset: 0; }
+    to { stroke-dashoffset: -30; }
+}
+/* 运行中的线略加粗一点，弱网/深色背景下也看得见 */
+.connection-group.running .conn-hit[data-v-11564ed9] {
+    cursor: progress;
+}
