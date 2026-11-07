@@ -142,14 +142,20 @@ export function protocolParamsOf(node: NodeModel): Record<string, unknown> {
 }
 
 /**
- * 文字框归一化（**唯一校验实现**）：必须正好 4 个 0~1 的有限数字，否则丢弃。
- * 不合法就"没有这个字段"，绝不猜一个框出来。
+ * 文字框归一化（**全项目唯一校验实现**，口径与源项目 boxFromRaw 逐字一致）：
+ *   ① 必须正好 4 个有限数字；
+ *   ② **先 clamp 到 0~1**（模型偶尔给 1.02 这种越界值 —— 夹回来还是可用框，直接丢反而丢信息）；
+ *   ③ 再判"空框 / 反向框"：宽或高 ≤ 0.001 一律丢弃（**错框比没框更糟**，这是源项目原话）。
+ * 不合法 = "没有这个字段"，绝不猜一个框出来。
  */
 export function normalizeBox(raw: unknown): RowBox | undefined {
     if (!Array.isArray(raw) || raw.length !== 4) return undefined;
     const nums = raw.map((v) => Number(v));
-    if (!nums.every((n) => Number.isFinite(n) && n >= 0 && n <= 1)) return undefined;
-    return [nums[0], nums[1], nums[2], nums[3]];
+    if (nums.some((n) => !Number.isFinite(n))) return undefined;
+    const c = (n: number): number => Math.min(Math.max(n, 0), 1);
+    const box: RowBox = [c(nums[0]), c(nums[1]), c(nums[2]), c(nums[3])];
+    if (box[2] - box[0] <= 0.001 || box[3] - box[1] <= 0.001) return undefined;
+    return box;
 }
 /**
  * 等价 nP(l)：取表格配置并做与源码一致的最小归一化（列/行/格上限、列名兜底）。

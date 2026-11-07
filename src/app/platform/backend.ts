@@ -225,7 +225,8 @@ export interface Backend {
      */
     startRecognition(payload: {
         canvasId?: string | null;
-        modelNumber: string;
+        /** 型号：只作文档标签（可空）—— 识别任务归属由 canvasId 决定，不参与行身份 */
+        modelNumber?: string;
         images: RecognizeImage[];
         prompt?: string;
         reExtractOf?: string | null;

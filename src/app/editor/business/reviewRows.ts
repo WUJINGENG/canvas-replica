@@ -95,20 +95,16 @@ function pickMaterials(parsed: unknown): MaterialLike[] {
  */
 export { taskKeyOf, ridOfTaskRow, ridOfUserRow } from "../nodes/table/tableModel";
 /* 本文件内部也要用这两个（re-export 不会把名字带进本文件作用域） */
-import { taskKeyOf, ridOfTaskRow } from "../nodes/table/tableModel";
+import { taskKeyOf, ridOfTaskRow, normalizeBox } from "../nodes/table/tableModel";
 
-/** 模型给的 text_bbox → 归一化框（不合法就丢弃，不猜） */
+/**
+ * 模型给的 text_bbox → 归一化框。
+ * **校验规则唯一实现在 tableModel.normalizeBox**（clamp 到 0~1 + 丢弃空框/反向框），
+ * 这里只做转发 —— 两处各写一份校验，迟早一处松一处严。
+ */
 export function boxFromRaw(raw: unknown): ReviewRowBox | undefined {
-    if (!Array.isArray(raw) || raw.length !== 4) return undefined;
-    const nums = raw.map((v) => Number(v));
-    if (nums.some((v) => !Number.isFinite(v))) return undefined;
-    const [l, t, r, b] = nums;
-    const clamped = [Math.min(Math.max(l, 0), 1), Math.min(Math.max(t, 0), 1), Math.min(Math.max(r, 0), 1), Math.min(Math.max(b, 0), 1)] as ReviewRowBox;
-    // 空框 / 反向框一律丢弃（错框比没框更糟 —— 提示词原话）
-    if (clamped[2] - clamped[0] <= 0.001 || clamped[3] - clamped[1] <= 0.001) return undefined;
-    return clamped;
+    return normalizeBox(raw);
 }
-
 /** 从一段 rawText 解析出结构化行 */
 /**
  * 从一段 rawText 解析出结构化行。

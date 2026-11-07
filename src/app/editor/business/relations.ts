@@ -38,6 +38,22 @@ function connectionId(fromId: string, toId: string): string {
 }
 
 /**
+ * 业务关系线的**唯一构造器**（图片/DXF → 核对表）。
+ * 端口 id 是必填字段：业务线用语义化占位（真实数据读取走 business()，不依赖这两个字段，
+ * 它们只用于连线渲染与去重 —— 与规则 2 保持同一写法）。
+ */
+export function businessLink(fromId: string, toId: string): ConnectionModel {
+    return {
+        id: connectionId(fromId, toId),
+        from: fromId,
+        to: toId,
+        kind: "ref",
+        fromPort: "rows",
+        toPort: "rows",
+    };
+}
+
+/**
  * 算出还需要补的自动连线。两条规则都收在这一个函数里（唯一判据）：
  *
  * 【规则 1】产品主图 → 模板图片 / DXF
@@ -76,23 +92,19 @@ export function autoLinkConnections(nodes: NodeModel[], connections: ConnectionM
         }
     }
 
-    // ── 规则 2：DXF → 核对表（凭 sync 记录的数据来源补线）──
+    // ── 规则 2：来源输入节点 → 核对表（凭 sync.fromCardId 补线）──
+    //   来源可以是 **DXF**（本地解析直接产行）或 **图片**（模型识别后回填）——
+    //   两者都是"某张输入节点产出了这张表的行"，图形关系与数据来源同源，所以用同一个凭据补线。
     for (const node of nodes) {
         if (node.nodeType !== BUSINESS_NODE_TYPES.review) continue;
         const sync = businessOf(node)?.sync;
         if (!sync?.fromCardId) continue;
         const source = byId.get(sync.fromCardId);
-        if (!source || source.nodeType !== BUSINESS_NODE_TYPES.dxf) continue;
+        if (!source) continue;
+        if (source.nodeType !== BUSINESS_NODE_TYPES.dxf && source.nodeType !== BUSINESS_NODE_TYPES.templateImage) continue;
         const key = `${source.id}->${node.id}`;
         if (existing.has(key)) continue;
-        added.push({
-            id: connectionId(source.id, node.id),
-            from: source.id,
-            to: node.id,
-            kind: "ref",
-            fromPort: "rows",
-            toPort: "rows",
-        });
+        added.push(businessLink(source.id, node.id));
     }
 
     if (!added.length) return null;
