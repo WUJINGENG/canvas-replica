@@ -89,6 +89,12 @@ export type ViewportInteractionOptions = {
     onPlacementLeave: () => void;
     /** 放置模式：指针在舞台内移动（舞台局部坐标） */
     onPlacementMove: (p: { x: number; y: number }) => void;
+    /**
+     * 上层是否也处于"放置模式"（工具栏之外的入口，比如创建菜单选中了业务节点）。
+     * 放置闸口（isPlacementTool）只认工具栏那几个工具；菜单选中的业务节点不在其中，
+     * 需要一个口子让上层声明"我也在放置" —— 手势层不认识业务概念，只问这个回调。
+     */
+    placementActive?: () => boolean;
     /** 放置模式：点击落点（舞台局部坐标） */
     onPlacementClick: (p: { x: number; y: number }) => void;
     /** 取节点几何（缩放手势需要 kind / x / y / w / h） */
@@ -230,7 +236,8 @@ export function useViewportInteraction(
                 }
             }
             // 放置模式：左键点击 = 落点，交给上层创建卡片
-            if (e.button === 0 && isPlacementTool(toolRef.current as ToolId)) {
+            // 闸口 = 工具栏创建类工具 **或** 上层声明的放置模式（菜单选中业务节点时）
+            if (e.button === 0 && (isPlacementTool(toolRef.current as ToolId) || optRef.current.placementActive?.())) {
                 e.preventDefault();
                 const rect = el.getBoundingClientRect();
                 optRef.current.onPlacementClick({ x: e.clientX - rect.left, y: e.clientY - rect.top });
@@ -357,7 +364,7 @@ export function useViewportInteraction(
                 });
             }
             // 放置模式：只要没在拖拽/框选/平移，就把舞台局部坐标报给上层（画放置预览）
-            if (!pan && !marquee && !drag && isPlacementTool(toolRef.current as never)) {
+            if (!pan && !marquee && !drag && (isPlacementTool(toolRef.current as never) || optRef.current.placementActive?.())) {
                 const rect = el.getBoundingClientRect();
                 optRef.current.onPlacementMove({ x: e.clientX - rect.left, y: e.clientY - rect.top });
             }

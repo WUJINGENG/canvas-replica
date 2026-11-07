@@ -92,6 +92,27 @@ export function previewLabel(kind: string): string {
     return PREVIEW_LABEL[kind] ?? "生成卡片";
 }
 
+/**
+ * 预览的**文案与尺寸**到底取自谁（2026-11-08 修正）：
+ *
+ *   · 标的自带的创建工具（便签/文本/分组/多维表格…）→ 按 kind 查上面两张表（照抄源码 L74277/r8）；
+ *   · **本项目的业务节点**（核对表/用料表/产品主图…）→ 取**节点定义自身**的 `title` 与 `defaultSize`。
+ *
+ * 为什么必须分开：标的那两张表描述的是"标的的 kind"，它压根没有业务节点这个概念。
+ *   实测踩过的坑：点菜单里的「核对表」→ 它的 kind 是 table → 命中表里的"多维表格"，
+ *   于是预览写着"多维表格"、尺寸也是多维表格的 520×320（而核对表实际是 1000×560）。
+ *   节点自己声明了什么就显示什么 —— 定义是唯一真相，不拿 kind 去反推。
+ */
+export function previewMetaOf(
+    def: { title?: string; defaultSize?: { width: number; height: number } } | null | undefined,
+    kind: string,
+): { label: string; size: Size } {
+    if (def?.defaultSize && def.title) {
+        return { label: def.title, size: { w: def.defaultSize.width, h: def.defaultSize.height } };
+    }
+    return { label: previewLabel(kind), size: defaultSize(kind) };
+}
+
 /** 预览元素的 class（实测 `placement-preview preview-prompt`） */
 export function previewClassName(kind: string): string {
     return `placement-preview preview-${kind}`;

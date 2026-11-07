@@ -51,7 +51,7 @@ import { useViewportInteraction } from "./useViewportInteraction";
 import { AlignmentGuides } from "./view/AlignmentGuides";
 import type { MarqueeRect } from "./marquee";
 import { MENU_TOOL, QuickCreatePanel } from "./QuickCreatePanel";
-import { defaultSize, kindOfTool, previewClassName, previewLabel, previewRect } from "./placement";
+import { kindOfTool, previewClassName, previewMetaOf, previewRect } from "./placement";
 import { PREVIEW_ICONS } from "./previewIcons";
 import { createCardAt, createCardByMenu, createCardOfRegisteredType, isMenuAction } from "./creation";
 import { canvasNodeRegistry } from "./canvasNodeRegistry";
@@ -141,22 +141,16 @@ export function EditorStage({
     /** 画布文档（源码 C.value / Ve / Ro）：卡片、选中、llm 实测高，纯数据层 */
     const { nodes, setNodes, selection, setSelection, measured, setMeasured, removeCards, connections, setConnections } = doc;
 
-    /* ── 「粘鼠标」新建模式（用户口径 2026-11-08：两种新建交互都要）──
+    /* ── 「粘鼠标」新建模式（用户口径 2026-11-08 选 B：照标的，点菜单项即进入）──
      * pendingCreate：准备建什么 + 从哪条线拉过来的（null = 不在该模式）
-     * cursorPoint  ：鼠标在舞台里的局部坐标（画预览用）
-     * 这条路径与工具栏"创建类工具"的预览**共用同一套几何**（previewRect / defaultSize / PREVIEW_ICONS），
-     * 只是触发源不同（一个是工具栏，一个是菜单项按住 Shift 点）。 */
+     * cursorPoint  ：鼠标在舞台里的局部坐标（只用于画预览；落卡坐标由 onPlacementClick 直接给）
+     * 这条路径与工具栏"创建类工具"**共用同一套放置通道**（onPlacementMove 上报 + onPlacementClick 落卡
+     * + previewRect/defaultSize/PREVIEW_ICONS 预览），不新造第二套交互。 */
     const [pendingCreate, setPendingCreate] = useState<{ type: string; link: { cardId: string; dir: "input" | "output"; portId?: string } | null } | null>(null);
     const [cursorPoint, setCursorPoint] = useState<{ x: number; y: number } | null>(null);
-    /** 给上面 onPick 用的 ref 包装（避免在闭包里依赖 setState 顺序） */
+    /** 手势层的回调是稳定引用，闭包里读不到最新 state，用 ref 镜像当前"要建什么" */
     const pendingCreateRef = useRef<{ type: string; link: { cardId: string; dir: "input" | "output"; portId?: string } | null } | null>(null);
     pendingCreateRef.current = pendingCreate;
-    /** cursorPoint 的 ref 镜像（onSelect 是稳定回调，闭包里读不到最新 state） */
-    const cursorPointRef = useRef<{ x: number; y: number } | null>(null);
-    cursorPointRef.current = cursorPoint;
-    const setPlacementKind = useCallback((type: string) => {
-        setPendingCreate((prev) => (prev && prev.type === type ? prev : { type, link: pendingCreateRef.current?.link ?? null }));
-    }, []);
     /** 环境层：stage 尺寸 + 视口（唯一真相） */
     const { size, viewport, setViewport } = useStageEnvironment(stageRef);
     /** 拖动中的吸附参考线（世界坐标；null=不显示）。源码 xs（L74252） */
@@ -725,43 +719,7 @@ export function EditorStage({
         selection: () => selection,
         onMarquee: setMarquee,
         onSelection: setSelection,
-        onSelect: (ids) => {
-            /**
-             * 粘鼠标新建（菜单项 Shift 点击进入）：**在这一下点击落卡**，然后退出该模式。
-             * 为什么挂在 onSelect：点空白处 = 清空选中，事件里已经在做"用户点了画布"这件事；
-             * 位置用 cursorPoint（onPlacementMove 持续更新），就是用户点下去那一处的世界坐标。
-             */
-            const pending = pendingCreateRef.current;
-            if (pending) {
-                const point = cursorPointRef.current;
-                pendingCreateRef.current = null;
-                setPendingCreate(null);
-                setCursorPoint(null);
-                setPlacementPoint(null);
-                if (point) {
-                    const world = { x: (point.x - viewport.x) / viewport.scale, y: (point.y - viewport.y) / viewport.scale };
-                    const created = createCardOfRegisteredType(pending.type, world.x, world.y);
-                    if (created) {
-                        setNodes((prev) => (prev.some((n) => n.id === created.id) ? prev : [...prev, created]));
-                        // 拉线来源 → 建卡同批连线（与会话/上传入口同一规则：端口取定义里的声明）
-                        const link = pending.link;
-                        if (link?.cardId) {
-                            const def = canvasNodeRegistry.get(pending.type);
-                            const inPort = def?.inputs[0]?.id ?? "";
-                            const outPort = def?.outputs[0]?.id ?? "";
-                            const conn: ConnectionModel =
-                                link.dir === "output"
-                                    ? { id: crypto.randomUUID?.() || `conn_${Date.now()}`, from: link.cardId, fromPort: link.portId ?? "", to: created.id, toPort: inPort, kind: "flow" }
-                                    : { id: crypto.randomUUID?.() || `conn_${Date.now()}`, from: created.id, fromPort: outPort, to: link.cardId, toPort: link.portId ?? "", kind: "flow" };
-                            setConnections((cur) => (cur.some((c) => c.from === conn.from && c.to === conn.to) ? cur : [...cur, conn]));
-                        }
-                        setSelection([created.id]);
-                    }
-                }
-                return;
-            }
-            setSelection(ids);
-        },
+        onSelect: setSelection,
         onDragStart: (ids) => {
             dragBase.current = Object.fromEntries(
                 ids.map((id) => [id, positions[id] ?? { x: 0, y: 0 }]),
@@ -807,6 +765,11 @@ export function EditorStage({
             // 有创建菜单 → vr()（关闭面板）
             changeTool(lastNavToolRef.current);
             setPlacementPoint(null);
+            // 菜单选中业务节点进入的"粘鼠标"也属于放置态，Esc 一并退出
+            // （不清的话：预览一直跟手，下一次点画布会误落一张卡）
+            pendingCreateRef.current = null;
+            setPendingCreate(null);
+            setCursorPoint(null);
             closeMenu();
         },
         /**
@@ -913,6 +876,38 @@ export function EditorStage({
             // 舞台局部屏幕坐标 → 世界坐标（源码 ri()：先减平移再除缩放）
             const worldX = (p.x - viewport.x) / viewport.scale;
             const worldY = (p.y - viewport.y) / viewport.scale;
+
+            /**
+             * 「菜单选中业务节点 → 粘鼠标落卡」（用户口径 2026-11-08 选 B：照标的）。
+             * 标的怎么做：菜单/工具栏选中后预览跟手（L64908-64914），点画布才落卡。
+             * 走的是**同一条放置通道**（onPlacementClick），不是另起一套；
+             * 落卡同批把拉线来源连上（与工具栏创建、会话上传同一规则）。
+             */
+            const pending = pendingCreateRef.current;
+            if (pending) {
+                const created = createCardOfRegisteredType(pending.type, worldX, worldY);
+                pendingCreateRef.current = null;
+                setPendingCreate(null);
+                setCursorPoint(null);
+                setPlacementPoint(null);
+                if (!created) return;
+                setNodes((prev) => (prev.some((n) => n.id === created.id) ? prev : [...prev, created]));
+                const link = pending.link;
+                if (link?.cardId) {
+                    // 端口 id 取「定义里声明的端口」—— 那是端口的唯一真相（不留空串兜底猜测）
+                    const def = canvasNodeRegistry.get(pending.type);
+                    const inPort = def?.inputs[0]?.id ?? "";
+                    const outPort = def?.outputs[0]?.id ?? "";
+                    const conn: ConnectionModel =
+                        link.dir === "output"
+                            ? { id: crypto.randomUUID?.() || `conn_${Date.now()}`, from: link.cardId, fromPort: link.portId ?? "", to: created.id, toPort: inPort, kind: "flow" }
+                            : { id: crypto.randomUUID?.() || `conn_${Date.now()}`, from: created.id, fromPort: outPort, to: link.cardId, toPort: link.portId ?? "", kind: "flow" };
+                    setConnections((cur) => (cur.some((c) => c.from === conn.from && c.to === conn.to) ? cur : [...cur, conn]));
+                }
+                setSelection([created.id]);
+                return;
+            }
+
             const created = createCardAt(tool, worldX, worldY);
             if (!created) return;
             setNodes((prev) => [...prev, created]);
@@ -925,6 +920,11 @@ export function EditorStage({
             // 源码创建后 `Ve.value = [card.id]`：新卡自动选中
             setSelection([created.id]);
         },
+        /**
+         * 菜单选中业务节点时也处于"放置模式"（闸口在 useViewportInteraction，
+         * 它只认工具栏工具；这里声明"我也在放置"，让移动上报与点击落卡放行）。
+         */
+        placementActive: () => pendingCreateRef.current !== null,
         onDragEnd: () => {
             // 第二阶段：提交。位置已在 state 里，这里只清掉拖拽基准
             dragBase.current = null;
@@ -1135,16 +1135,18 @@ export function EditorStage({
             {/* 放置预览：结构与几何均照抄活体（控件类名实测 + 源码 OP 公式） */}
             {(() => {
                 /**
-                 * 两种来源共用同一套预览（不新造第二份）：
-                 *   · 工具栏选了创建类工具 → kind = kindOfTool(tool)，预览跟 placementPoint；
-                 *   · 菜单项 Shift 点击（粘鼠标新建）→ kind = 该业务节点的 kind，预览跟 cursorPoint。
+                 * 两种入口共用同一套预览（不新造第二份）：
+                 *   · 工具栏创建类工具 → kind = kindOfTool(tool)，跟 placementPoint；
+                 *   · 菜单选中业务节点（粘鼠标）→ 用**节点定义自身**的 title/defaultSize，跟 cursorPoint。
+                 * 业务节点为什么不套 kind 表：标的那张表只描述标的的 kind（核对表 kind=table
+                 * 会被念成"多维表格"）；定义是唯一真相，见 placement.previewMetaOf。
                  */
-                const pendingKind = pendingCreate ? (canvasNodeRegistry.get(pendingCreate.type)?.kind ?? null) : null;
-                const kind = pendingKind ?? kindOfTool(tool);
-                const point = pendingKind ? cursorPoint : placementPoint;
+                const pendingDef = pendingCreate ? canvasNodeRegistry.get(pendingCreate.type) : null;
+                const kind = pendingCreate ? (pendingDef?.kind ?? null) : kindOfTool(tool);
+                const point = pendingCreate ? cursorPoint : placementPoint;
                 if (!kind || !point || spaceHeld) return null;
-                const rect = previewRect(point, defaultSize(kind), viewport.scale);
-                const label = previewLabel(kind);
+                const { label, size } = previewMetaOf(pendingDef, kind);
+                const rect = previewRect(point, size, viewport.scale);
                 return (
                     <div
                         className={previewClassName(kind)}
@@ -1219,64 +1221,25 @@ export function EditorStage({
                         // 走统一建卡入口 createCardOfRegisteredType（内置/插件都收，内部仍是 tkCard 一个工厂）
                         if (pick.kind === "type") {
                             /**
-                             * **两种新建交互**（用户口径 2026-11-08「两种都要」）：
-                             *   ① 直接建卡 —— 点菜单项立刻在落点生成（默认，最快）
-                             *   ② 粘鼠标   —— 点菜单项后进入"放置预览"模式，预览跟着鼠标走，
-                             *                  用户点画布任意位置才真正生成（可以精确选位置）
-                             * 怎么触发 ②：菜单项按住 Shift 点击（不占额外按钮、不改变默认手感）。
-                             *   进入后走既有的 placement 机制（previewRect + placementPoint），
-                             *   与工具栏选"创建类工具"完全同一条路径，不新造第二套预览。
+                             * **点菜单项 = 进入"粘鼠标"放置模式**（用户口径 2026-11-08 选 B，照标的）。
+                             *
+                             * 标的怎么做（app-deobfuscated.js 亲读）：
+                             *   L64908-64914  pointermove 时：`if (oo.value && !bl.value) { as ? gx() : hx() }`
+                             *                 —— 只要"选了工具且没按空格"，鼠标一动就更新放置点（Ui/aa）
+                             *   L74274        预览条件：`oo.value && Ui.value && !bl.value`
+                             *   L61527        `Ui.value = ri(t,e)` 屏幕坐标 → 世界坐标
+                             * 也就是：**菜单/工具栏选中之后，预览自动跟着鼠标，点画布才落卡**。
+                             * 没有"点了就立刻建卡"这条路径 —— 之前我加的 Shift 分支是多余的，已移除。
                              */
-                            const shiftPick = pick.sticky === true;
                             const link = pendingLink;
-
-                            if (shiftPick) {
-                                closeMenu();
-                                // 记住"要建什么 + 从哪拉来的线"，等用户在画布上点下位置再建
-                                setPendingCreate({ type: pick.type, link });
-                                // 借用 placement 预览：设一个伪工具让 kindOfTool 能算出预览形状
-                                setPlacementKind(pick.type);
-                                return;
-                            }
-
-                            // closeMenu 会清 pendingLink，先抓住来源
                             closeMenu();
-                            const created = createCardOfRegisteredType(pick.type, menuWorld.x, menuWorld.y);
-                            if (!created) return;
-                            setNodes((prev) => (prev.some((n) => n.id === created.id) ? prev : [...prev, created]));
-                            // 拉线来源 → 自动连线（源码 k4 记住的 ks 方向 + Dc 来源，在此兑现）
-                            if (link?.cardId) {
-                                // 端口 id 取「定义里声明的端口」—— 那是端口的唯一真相
-                                // （真实文档里每条连线都有显式 fromPort/toPort，故不留空串兜底猜测）
-                                const def = canvasNodeRegistry.get(pick.type);
-                                const inPort = def?.inputs[0]?.id ?? "";
-                                const outPort = def?.outputs[0]?.id ?? "";
-                                const conn: ConnectionModel =
-                                    link.dir === "output"
-                                        ? {
-                                              id: crypto.randomUUID?.() || `conn_${Date.now()}`,
-                                              from: link.cardId,
-                                              fromPort: link.portId ?? "",
-                                              to: created.id,
-                                              toPort: inPort,
-                                              kind: "flow",
-                                          }
-                                        : {
-                                              id: crypto.randomUUID?.() || `conn_${Date.now()}`,
-                                              from: created.id,
-                                              fromPort: outPort,
-                                              to: link.cardId,
-                                              toPort: link.portId ?? "",
-                                              kind: "flow",
-                                          };
-                                setConnections((cur) =>
-                                    cur.some((c) => c.from === conn.from && c.to === conn.to) ? cur : [...cur, conn],
-                                );
-                            }
-                            setSelection([created.id]);
+                            // 记住"要建什么 + 从哪拉来的线"，等用户在画布上点下位置再建
+                            // （预览与落卡都走既有放置通道：placementActive 放行 → onPlacementMove 上报 → onPlacementClick 落卡）
+                            setPendingCreate({ type: pick.type, link });
                             return;
                         }
 
+                        /** 以下为标的原有条目（非本项目的业务节点）：按菜单文字走 */
                         // ══════════ 标的原有条目：按菜单文字走 ══════════
                         const label = pick.label;
                         // 源码面板按钮两类 onClick：

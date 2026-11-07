@@ -48,13 +48,10 @@ export const MENU_TOOL: Record<string, string> = {
  */
 /**
  * 菜单选择结果。
- *   sticky = 菜单项**按住 Shift 点击** → 走"粘鼠标"新建（预览跟手、点画布才落卡）；
- *            不按 Shift = 直接建卡（默认手感，不变）。
- * 用户口径 2026-11-08：两种新建交互都要。
+ * ★ 业务节点（kind="type"）点选后进入"粘鼠标"放置模式（照标的），
+ *   不再有"点了就立刻建卡"的分支 —— 所以这里不需要 sticky 之类的修饰位。
  */
-export type QuickPick =
-    | { kind: "label"; label: string }
-    | { kind: "type"; type: string; sticky?: boolean };
+export type QuickPick = { kind: "label"; label: string } | { kind: "type"; type: string };
 
 type Item = { label: string; icon: string };
 type Section = { title: string; resource?: boolean; items: Item[] };
@@ -167,7 +164,7 @@ export function QuickCreatePanel({
                             key={spec.definition.type}
                             type="button"
                             title={spec.definition.title}
-                            onClick={(e) => onPick?.({ kind: "type", type: spec.definition.type, sticky: e.shiftKey })}
+                            onClick={() => onPick?.({ kind: "type", type: spec.definition.type })}
                             {...V}
                         >
                             <span dangerouslySetInnerHTML={{ __html: spec.menu!.icon }} {...V} />
