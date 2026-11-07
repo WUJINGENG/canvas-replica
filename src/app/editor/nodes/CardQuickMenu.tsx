@@ -170,8 +170,18 @@ export function CardQuickMenu({
         transform: "translateX(-50%) scale(var(--canvas-menu-ui-scale, 1))",
     } as const;
 
-    // 判据：媒体类型（源码 Po(l)?.kind），空上传卡 mediaKind=null → 只有删除
-    const mediaKind = hasImageMedia ? "image" : null;
+    /**
+     * 判据：媒体类型（源码 Po(l)?.kind）。空上传卡 mediaKind=null → 只有删除。
+     *
+     * ★ 2026-11-08 用户裁定：**产品主图 / 模板图片只保留「删除」**。
+     *   它们虽然也是图片，但语义是"业务输入"（图纸/产品照），不是标的原生图片资产：
+     *   一键分层 / 画笔 / 裁剪扩图 / 360°全景 / 图片设置 这些编辑能力对它们没有意义
+     *   （图是从评审报告或用户上传来的原件，改了就与原件不符，识别/核对会失真）。
+     *   所以这里按 **节点类型** 判：业务图片卡不进 mediaKind="image" 分支 → 只留删除。
+     */
+    const isBusinessImage =
+        node.nodeType === "infinite-canvas.product-image" || node.nodeType === "infinite-canvas.template-image";
+    const mediaKind = hasImageMedia && !isBusinessImage ? "image" : null;
     const ctx: MenuCtx = { node, mediaKind, settingsOpen };
 
     const renderBtn = (rule: (typeof QUICK_MENU_RULES)[number]) => {

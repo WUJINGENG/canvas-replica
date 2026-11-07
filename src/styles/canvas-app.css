@@ -891,3 +891,64 @@
 .stage.viewport-interacting .connection-group .conn.conn-flowing[data-v-11564ed9] {
     animation-play-state: paused !important;
 }
+/* ══════════════════════════════════════════════════════════════════
+ * 业务资产卡（产品主图 / 模板图片）的正文区
+ *   头部条 .asset-card-meta 是标的自带的（绝对定位在卡上方 -28px，已有规则）
+ *   这里只补"头部条以下"的图片区 —— 标的资产卡正文也只有一个铺满的媒体区。
+ * ══════════════════════════════════════════════════════════════════ */
+.asset-card-body[data-v-11564ed9] {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: inherit;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--media-surface, transparent);
+}
+.asset-card-image-wrap[data-v-11564ed9] {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.asset-card-image-wrap img[data-v-11564ed9] {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    display: block;
+}
+/* 空态：与标的空资产卡的提示同款（居中、次要色、虚线无边框） */
+.asset-card-empty[data-v-11564ed9] {
+    padding: 0 14px;
+    text-align: center;
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--ink-faint, var(--ink-soft));
+    pointer-events: none;
+}
+/* 点行高亮框：描边 + 淡底（与用料表联动用） */
+.image-highlight-box[data-v-11564ed9] {
+    position: absolute;
+    border: 2px solid var(--status-warn, #f5a623);
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--status-warn, #f5a623) 18%, transparent);
+    pointer-events: none;
+    box-sizing: border-box;
+}
+.asset-card-notice[data-v-11564ed9] {
+    position: absolute;
+    left: 6px;
+    bottom: 4px;
+    right: 6px;
+    font-size: 10px;
+    line-height: 1.3;
+    color: var(--ink-faint, var(--ink-soft));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+}

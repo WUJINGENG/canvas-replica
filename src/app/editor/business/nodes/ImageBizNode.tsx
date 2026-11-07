@@ -1,23 +1,27 @@
 /**
- * ImageBizNode —— 「产品主图 / 模板图片」两张卡的**共用正文**（唯一实现）。
+ * ImageBizNode —— 「产品主图 / 模板图片」卡的**共用正文**（唯一实现）。
  *
- * 为什么共用一份（照源项目 AttachmentsImageCard 的结论）：两者存储与显示口径完全一样
- *   —— 原图在后端附件仓库、节点只存 path、都要 Bearer 取图。差别只有：
- *     · 产品主图（role=product）：**流程源头**，上传只换图（身份字段归评审报告管）；
- *     · 模板图片（role=template）：**识别输入**，上传/换图后 → 连下游核对表 → 识别。
+ * 【结构照抄标的】app-deobfuscated.js L68114-68145 的 `asset-card-meta` 分支：
+ *   article
+ *     div.asset-card-meta        ← 头部条（绝对定位在卡上方 -28px）
+ *         span.asset-meta-icon      文件类型图标
+ *         input[aria-label=文件名称] ← **可直接改文件名**（标的 onFocus/onInput/onBlur 三段）
+ *         small                     小字（尺寸/状态）
+ *     div.业务正文                ← 图片区（有图显示图，无图显示空态提示）
  *
- * 【取图为什么不能直连 /uploads】`<img>` 带不了 Bearer，换过账号会 403 显示空白
- *   （标的 attachment-preview 注释点名过）。所以走 attachmentPreviewUrl（取字节 → objectURL）。
+ * ★ 为什么不能套 BizPanelShell：那是**面板卡**骨架（标题栏+设置+按钮+内容+底部），
+ *   给设置表/轮廓/DXF 那种"有参数要填"的卡用的。图片卡是**资产卡**，头部只有
+ *   "图标 + 文件名 + 小字"，没有设置区/按钮区/底部 —— 套错骨架整个卡形就不对
+ *   （用户实测指出：产品主图卡片长成了面板卡的样子）。
  *
- * 【上传为什么走 upload.ts】取消/失败/重入的边界统一在那里；每张卡各写一个 input
- *   就会各漏一个。
+ * 【上传入口】点击图片区 / 头部 icon 旁的「上传」都可触发；空态提示写在图片区中央。
+ * 【取图】走 attachmentPreviewUrl（带 Bearer 取字节），不能直连 /uploads（<img> 带不了 token）。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
-import { BizPanelShell } from "../panel/BizPanelShell";
 import { BUSINESS_NODE_TYPES } from "../plugin";
 import { businessOf, withBusiness } from "../types";
 import { isNodeBusy, runViewOf } from "../run";
@@ -25,14 +29,16 @@ import { attachmentPreviewUrl, pickFiles, readImageMeta } from "../upload";
 import { getBackend } from "../../../platform/backend";
 import { tableConfigOf } from "../../nodes/table/tableModel";
 
-/** 图片卡的标题图标（与创建菜单同一套图形，不新造） */
-const IMAGE_ICON =
-    '<svg width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H216V154.69l-41.37-41.38a16,16,0,0,0-22.63,0L92,173.37,68,149.37a16,16,0,0,0-22.63,0L40,154.69ZM40,200V175.31l16-16,35.31,35.32a8,8,0,0,0,11.32,0L164,133l52,52v15Z"/></svg>';
+/** 资产卡头部图标（图片框 + 山，与项目既有资产图标同源） */
+const ASSET_ICON =
+    '<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H216V154.69l-41.37-41.38a16,16,0,0,0-22.63,0L92,173.37,68,149.37a16,16,0,0,0-22.63,0L40,154.69ZM40,200V175.31l16-16,35.31,35.32a8,8,0,0,0,11.32,0L164,133l52,52v15Z"/></svg>';
 
 export function ImageBizNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
     const editable = doc.editable(node.id);
-    const biz = businessOf(node) as { role?: string; attachment?: { path?: string; fileName?: string; mimeType?: string } } | undefined;
+    const biz = businessOf(node) as
+        | { role?: string; attachment?: { path?: string; fileName?: string; mimeType?: string; width?: number; height?: number } }
+        | undefined;
     const attachment = biz?.attachment;
     const isProduct = node.nodeType === BUSINESS_NODE_TYPES.productImage;
     const run = runViewOf(node);
@@ -42,9 +48,10 @@ export function ImageBizNode({ node }: NodeBodyProps) {
     const [error, setError] = useState("");
     const [uploading, setUploading] = useState(false);
     const [notice, setNotice] = useState("");
+    /** 文件名就地编辑（标的：input 聚焦才可改，失焦/回车落库） */
+    const [nameDraft, setNameDraft] = useState<string | null>(null);
     const objectUrlRef = useRef("");
 
-    /** 按 path 取图（带 Bearer）；换图/卸载时 revoke 掉旧 objectURL，防内存泄漏 */
     useEffect(() => {
         const path = String(attachment?.path || "");
         if (!path) {
@@ -80,8 +87,7 @@ export function ImageBizNode({ node }: NodeBodyProps) {
 
     /**
      * 「点用料表行 → 模板图上亮出这一行的文字框」（用户口径 2026-11-07：必须保留）。
-     * 做法：当前图若连着被点的核对表 → 从该核对表那一行取 box（归一化 0~1）→ 叠一个框。
-     * 注意 box 是 [x1,y1,x2,y2] 归一化坐标（识别阶段从 text_bbox 得来）。
+     * 当前图若连着被点的核对表 → 取那一行的 box（归一化 0~1）→ 叠一个框。
      */
     const highlightBox = useMemo(() => {
         const h = doc.highlightedSource;
@@ -94,9 +100,9 @@ export function ImageBizNode({ node }: NodeBodyProps) {
         return card?.box ?? null;
     }, [doc, node.id]);
 
-    /** 上传/换图：走公共口；成功后写回节点（产品主图不触发识别，模板图触发） */
+    /** 上传/换图：走公共口（upload.ts）；成功后写回节点 */
     const onPick = async () => {
-        if (!editable || uploading) return;
+        if (!editable || uploading || busy) return;
         const [file] = await pickFiles("image/*");
         if (!file) return;
         setUploading(true);
@@ -111,8 +117,9 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                     {
                         ...cur,
                         title: file.name,
-                        // 图片卡按图片尺寸调整卡片高度/宽度（保持比例，宽不变）
-                        ...(meta.width > 0 ? { h: Math.max(120, Math.round(((cur.w ?? 300) * meta.height) / meta.width) + 34) } : {}),
+                        ...(meta.width > 0
+                            ? { h: Math.max(120, Math.round(((cur.w ?? 300) * meta.height) / meta.width) + 34) }
+                            : {}),
                     },
                     {
                         role: isProduct ? "product" : "template",
@@ -135,63 +142,93 @@ export function ImageBizNode({ node }: NodeBodyProps) {
         }
     };
 
+    /** 文件名落库（标的 M9 的等价：失焦/回车时写 title） */
+    const commitName = () => {
+        const next = (nameDraft ?? "").trim();
+        setNameDraft(null);
+        if (!next || next === node.title) return;
+        doc.updateNode(node.id, (cur) => ({ ...cur, title: next }));
+    };
+
     const statusText = uploading
         ? "上传中…"
         : run.phase === "running"
           ? run.badge
           : run.phase === "failed"
-            ? `失败：${run.error || "未知原因"}`
+            ? "失败"
             : attachment?.path
               ? "就绪"
               : "未上传";
 
     return (
-        <BizPanelShell
-            icon={IMAGE_ICON}
-            title={node.title || (isProduct ? "产品主图" : "模板图片")}
-            status={statusText}
-            actions={
-                <button type="button" disabled={!editable || uploading || busy} onClick={() => void onPick()} {...V}>
-                    <em {...V}>
-                        {uploading ? "上传中…" : attachment?.path ? (isProduct ? "更换主图" : "重传图片") : "上传图片"}
-                    </em>
-                </button>
-            }
-            media={
-                <div className="biz-image-media" onPointerDown={(e) => e.stopPropagation()} {...V}>
-                    {src ? (
-                        <div style={{ position: "relative", width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center" }} {...V}>
-                            <img src={src} alt={attachment?.fileName || node.title} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
-                            {highlightBox ? (
-                                <span
-                                    className="image-highlight-box"
-                                    style={{
-                                        position: "absolute",
-                                        left: `${highlightBox[0] * 100}%`,
-                                        top: `${highlightBox[1] * 100}%`,
-                                        width: `${Math.max(0, highlightBox[2] - highlightBox[0]) * 100}%`,
-                                        height: `${Math.max(0, highlightBox[3] - highlightBox[1]) * 100}%`,
-                                        border: "2px solid var(--status-warn)",
-                                        borderRadius: 2,
-                                        background: "color-mix(in srgb, var(--status-warn) 18%, transparent)",
-                                        pointerEvents: "none",
-                                    }}
-                                    {...V}
-                                />
-                            ) : null}
-                        </div>
-                    ) : (
-                        <span {...V}>
-                            {error
-                                ? `取图失败：${error}`
-                                : isProduct
-                                  ? "还没有产品主图 —— 发送评审报告（xlsx），或点上方「上传图片」"
-                                  : "还没有图片 —— 点上方「上传图片」选择文件"}
-                        </span>
-                    )}
-                </div>
-            }
-            note={notice || (run.phase === "running" ? "识别中，完成后核对表会自动出行" : "")}
-        />
+        <>
+            {/* 头部条：标的 asset-card-meta（图标 + 可改文件名 + 小字） */}
+            <div className="asset-card-meta" onPointerDown={(e) => e.stopPropagation()} {...V}>
+                <span className="asset-meta-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICON }} {...V} />
+                <input
+                    aria-label="文件名称"
+                    title="点击修改文件名称"
+                    value={nameDraft ?? node.title ?? ""}
+                    readOnly={!editable}
+                    onFocus={() => setNameDraft(node.title ?? "")}
+                    onChange={(e) => setNameDraft(e.target.value)}
+                    onBlur={commitName}
+                    onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                            e.preventDefault();
+                            commitName();
+                            (e.target as HTMLInputElement).blur();
+                        }
+                        if (e.key === "Escape") {
+                            e.preventDefault();
+                            setNameDraft(null);
+                            (e.target as HTMLInputElement).blur();
+                        }
+                    }}
+                    {...V}
+                />
+                <small {...V}>{statusText}</small>
+            </div>
+
+            {/* 图片区：有图显示图（+ 高亮框），无图显示空态并可点击上传 */}
+            <div
+                className="asset-card-body"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => void onPick()}
+                title={attachment?.path ? "点击更换图片" : "点击上传图片"}
+                {...V}
+            >
+                {src ? (
+                    <span className="asset-card-image-wrap" {...V}>
+                        <img src={src} alt={attachment?.fileName || node.title} {...V} />
+                        {highlightBox ? (
+                            <span
+                                className="image-highlight-box"
+                                style={{
+                                    left: `${highlightBox[0] * 100}%`,
+                                    top: `${highlightBox[1] * 100}%`,
+                                    width: `${Math.max(0, highlightBox[2] - highlightBox[0]) * 100}%`,
+                                    height: `${Math.max(0, highlightBox[3] - highlightBox[1]) * 100}%`,
+                                }}
+                                {...V}
+                            />
+                        ) : null}
+                    </span>
+                ) : (
+                    <span className="asset-card-empty" {...V}>
+                        {error
+                            ? `取图失败：${error}`
+                            : isProduct
+                              ? "还没有产品主图 —— 发送评审报告（xlsx），或点这里上传"
+                              : "还没有图片 —— 点这里上传"}
+                    </span>
+                )}
+            </div>
+            {notice ? (
+                <small className="asset-card-notice" {...V}>
+                    {notice}
+                </small>
+            ) : null}
+        </>
     );
 }
