@@ -938,6 +938,7 @@ export function EditorStage({
                      * 任一端节点 run.status ∈ pending/running → 这条线画流动虚线（标的同款）。
                      */
                     runningIds={runningConnIds}
+                    selectedIds={new Set(selection)}
                     draft={connDrag.drag ? { from: connDrag.drag.fromId, fromPort: connDrag.drag.fromPort, x: connDrag.drag.x, y: connDrag.drag.y } : null}
                     reverseDraft={connDrag.reverse ? { to: connDrag.reverse.toId, toPort: connDrag.reverse.toPort, x: connDrag.reverse.x, y: connDrag.reverse.y } : null}
                     onSelect={(id) => setSelectedConnection(id)}

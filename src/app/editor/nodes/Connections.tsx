@@ -31,6 +31,7 @@ export function Connections({
     draft = null,
     reverseDraft = null,
     runningIds,
+    selectedIds,
 }: {
     cards?: ConnCard[];
     items?: ConnectionModel[];
@@ -55,6 +56,11 @@ export function Connections({
      * business/connectionRun.ts）。命中 → 加 running 类，CSS 画流动虚线（标的同款）。
      */
     runningIds?: Set<string> | null;
+    /**
+     * 当前选中的节点 id（判断"这条线是否 related"用）。
+     * 标的 L45675：related = 线被选中 || 它两端有节点被选中。
+     */
+    selectedIds?: Set<string> | null;
 }) {
     const byId = new Map(cards.map((c) => [c.id, c]));
     const ctx = { visualH, channelsOf: channelsOf ?? (() => []), cellRectOf: () => null };
@@ -83,15 +89,32 @@ export function Connections({
                 const d = connectionPath(from, to, c.toPort, c.fromPort, ctx);
                 if (!d) return null;
                 const mid = connectionMidpoint(c, (id: string) => byId.get(id) ?? null, ctx);
-                // 源码 L67906：class = ["connection-group", { selected, related, running, "cut-hover" }]
-                //   · selected：已实现；· running：本次补上（判定在 business/connectionRun.ts）；
-                //   · related / cut-hover：仍未实现（未定位，不猜）。
+                /**
+                 * 可见性判定 —— **逐条照抄标的**（app-deobfuscated.js L45672-45687）：
+                 *   related = 这条线被选中 || 它两端有节点被选中
+                 *   running = 它任一端节点在跑（L45676：上游或下游在 running 集合里）
+                 *   **只有 related || running 才画**（L45677）——标的就是这样：平时连线隐形。
+                 * 所以 CSS 里 `.connection-group > .conn{opacity:0 !important}` 不是缺陷，
+                 * 是标的"默认隐藏"的实现；要显示只能像标的 canvas 那样**自己决定画不画**。
+                 */
+                const related = selectedId === c.id || Boolean(selectedIds?.has(c.from)) || Boolean(selectedIds?.has(c.to));
                 const isRunning = Boolean(runningIds?.has(c.id));
+
+                /**
+                 * 线的类（三个语义分开，互不干扰）：
+                 *   conn          —— 基础（标的那条 !important 默认把它藏起来）
+                 *   conn-visible  —— related（选中/hover）时显示，对应标的 related 分支
+                 *   conn-flowing  —— **运行中**：流动虚线，对应标的 connectionRunning 分支
+                 * 为什么 running 不沿用 .connection-group.running 父类规则：
+                 *   标的那条 `.connection-group>.conn{animation:none!important}` 会把它整条挡掉
+                 *   （实测 animationName=none）。所以用独立类 + !important 对冲（见 canvas-app.css）。
+                 */
                 const groupCls = ["connection-group", selectedId === c.id ? "selected" : "", isRunning ? "running" : ""]
                     .filter(Boolean)
                     .join(" ");
-                // 源码 path.conn 的 class = ["conn", l.kind, {…}]（kind 即 ref/flow）
-                const connCls = ["conn", c.kind ?? "ref"].join(" ");
+                const connCls = ["conn", c.kind ?? "ref", related ? "conn-visible" : "", isRunning ? "conn-flowing" : ""]
+                    .filter(Boolean)
+                    .join(" ");
                 return (
                     <g key={c.id} className={groupCls} data-connection-id={c.id} {...V}>
                         <path className={connCls} d={d} {...V} />

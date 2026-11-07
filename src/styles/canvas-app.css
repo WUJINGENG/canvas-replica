@@ -849,22 +849,45 @@
     text-overflow: ellipsis;
     max-width: 40%;
 }
+/* ── 连线运行态动效 ──
+ * 标的本就有完整实现（反编译 CanvasApp.css）：
+ *   .connection-group.running .conn → stroke:accent + dasharray 8 7 + animation conn-dash-flow-*.65s
+ *   .stage.viewport-interacting .connection-group.running .conn → animation-play-state:paused（拖动时暂停）
+ * 我们的 css 里同样带着这条规则，**只是此前从不加 .running 类**（Connections.tsx 里写着"未实现"）。
+ * 现在类由 business/connectionRun.ts 判定、Connections.tsx 消费 —— 所以这里**不需要再加任何样式**，
+ * 加重复规则只会覆盖标的那条（实测过：animationName 变成 none，动不起来）。 */
+
 /* ══════════════════════════════════════════════════════════════════
- * 连线运行态动效（标的同款，2026-11-07）
- *   标的 app-deobfuscated.js L45660-45666：
- *     running → setLineDash([8,7]) + lineDashOffset = -(k/21.7 % 30)  ← 逐帧递减 = 流动
- *   这里用 CSS 动画实现同一视觉效果（比逐帧 requestAnimationFrame 省，且不占主线程）：
- *     虚线 [8,7]，10 个周期 = 8+7=15 × 2 = 30 单位，与标的 % 30 的周期一致 → dashoffset 0 → -30
+ * 连线可见性 + 运行态（**照抄标的语义**，2026-11-08）
+ *
+ * 标的 app-deobfuscated.js L45672-45687：
+ *   related  = 线被选中 || 两端有节点被选中
+ *   running  = 任一端节点 run.status ∈ {running, queued}   （L45509 / L45676）
+ *   **只有 related || running 才画这条线**（L45677）——平时连线是隐形的。
+ * 标的是 canvas 逐帧绘制，所以它不受 CSS 约束；我们用 SVG，必须自己把这两种状态
+ * 从标的那条"默认隐藏"规则里救出来。那条规则带 !important：
+ *   .connection-group > .conn { stroke:transparent!important; opacity:0!important; animation:none!important }
+ * 对冲方式：**同元素独立类 + !important**，只作用于这两种状态，不动标的规则本身。
  * ══════════════════════════════════════════════════════════════════ */
-.connection-group.running .conn[data-v-11564ed9] {
-    stroke-dasharray: 8 7;
-    animation: conn-flow 1.4s linear infinite;
+
+/* related（选中/hover）：显示为普通实线 —— 对应标的 `globalAlpha=1, lineWidth=1.2, setLineDash([])` */
+.connection-group .conn.conn-visible[data-v-11564ed9] {
+    stroke: var(--accent) !important;
+    stroke-width: 1.2 !important;
+    opacity: 1 !important;
+    animation: none !important;
 }
-@keyframes conn-flow {
-    from { stroke-dashoffset: 0; }
-    to { stroke-dashoffset: -30; }
+
+/* running（运行中）：虚线 [8,7] + 逐帧流动 —— 对应标的 `setLineDash([8,7]) + lineDashOffset=-(k/21.7%30)` */
+.connection-group .conn.conn-flowing[data-v-11564ed9] {
+    stroke: var(--accent) !important;
+    stroke-width: 2 !important;
+    opacity: 0.82 !important;
+    stroke-dasharray: 8 7 !important;
+    animation: conn-dash-flow-11564ed9 0.65s linear infinite !important;
 }
-/* 运行中的线略加粗一点，弱网/深色背景下也看得见 */
-.connection-group.running .conn-hit[data-v-11564ed9] {
-    cursor: progress;
+
+/* 视口正在交互（拖动/缩放）时暂停流动 —— 标的 L45611 的同一考虑：省帧、避免视觉抖动 */
+.stage.viewport-interacting .connection-group .conn.conn-flowing[data-v-11564ed9] {
+    animation-play-state: paused !important;
 }
