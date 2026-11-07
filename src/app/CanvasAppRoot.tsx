@@ -62,6 +62,8 @@ export function CanvasAppRoot() {
     const [busy, setBusy] = useState(false);
     /** 最近一次失败原因（画廊顶部提示） */
     const [error, setError] = useState<string | null>(null);
+    /** 正在执行动作（复制/删除/改名）的画布 id —— 用于禁用该卡按钮，防连点 */
+    const [busyProjectId, setBusyProjectId] = useState<string | null>(null);
     /** 标的 Yo.value：Agent 侧栏开合 */
     const [agentOpen, setAgentOpen] = useState(false);
     /** 标的 J.value：侧栏当前导航项 */
@@ -118,6 +120,67 @@ export function CanvasAppRoot() {
         }
     }, [busy, projects]);
 
+    /**
+     * 复制画布：**必须走后端 clone**（后端做深复制 + 身份重映射：
+     * 节点 id / 行 rid / origin / 连线端点 / groupId 全换新，数据一字不变）。
+     * 前端自己 load 再 save 一份会成为第二份实现 —— 不许。
+     */
+    const cloneProject = useCallback(
+        async (id: string) => {
+            if (busyProjectId) return;
+            setBusyProjectId(id);
+            try {
+                await getBackend().cloneCanvas(id);
+                await refreshProjects();
+                setError(null);
+            } catch (e) {
+                setError(e instanceof Error ? e.message : String(e));
+            } finally {
+                setBusyProjectId(null);
+            }
+        },
+        [busyProjectId, refreshProjects],
+    );
+
+    /** 重命名画布（后端保存强制要 graph+revision，故 backend.renameCanvas 内部读一次再存回） */
+    const renameProject = useCallback(
+        async (id: string, title: string) => {
+            if (busyProjectId) return;
+            setBusyProjectId(id);
+            try {
+                await getBackend().renameCanvas(id, title);
+                await refreshProjects();
+                setError(null);
+            } catch (e) {
+                setError(e instanceof Error ? e.message : String(e));
+            } finally {
+                setBusyProjectId(null);
+            }
+        },
+        [busyProjectId, refreshProjects],
+    );
+
+    /** 删除画布（二次确认在调用处，防误删） */
+    const deleteProject = useCallback(
+        async (id: string) => {
+            if (busyProjectId) return;
+            const target = projects.find((p) => p.id === id);
+            const name = target?.title ?? "这张画布";
+            if (!window.confirm(`删除画布「${name}」？\n删除后不可恢复。`)) return;
+            setBusyProjectId(id);
+            try {
+                await getBackend().deleteCanvas(id);
+                await refreshProjects();
+                setError(null);
+            } catch (e) {
+                setError(e instanceof Error ? e.message : String(e));
+            } finally {
+                setBusyProjectId(null);
+            }
+        },
+        [busyProjectId, projects, refreshProjects],
+    );
+
     /** 返回画廊（标的 `Ny` L48560–L48590：关 Agent、清临时态、Z.value="gallery"），并刷新列表 */
     const backToGallery = useCallback(() => {
         setAgentOpen(false);
@@ -142,6 +205,10 @@ export function CanvasAppRoot() {
                     projects={projects}
                     onOpenProject={(id) => void openProject(id)}
                     onCreateCanvas={() => void createCanvas()}
+                    onCloneProject={(id) => void cloneProject(id)}
+                    onRenameProject={(id, title) => void renameProject(id, title)}
+                    onDeleteProject={(id) => void deleteProject(id)}
+                    busyProjectId={busyProjectId}
                     appearance={appearance}
                     onAppearanceToggle={() => setMode(appearance === "dark" ? "light" : "dark")}
                 />

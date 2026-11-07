@@ -23,6 +23,14 @@ export type GalleryViewProps = {
     projects: GalleryProject[];
     onOpenProject: (id: string) => void;
     onCreateCanvas: () => void;
+    /** 复制画布 */
+    onCloneProject?: (id: string) => void;
+    /** 重命名画布 */
+    onRenameProject?: (id: string, title: string) => void;
+    /** 删除画布 */
+    onDeleteProject?: (id: string) => void;
+    /** 正在执行动作的画布 id */
+    busyProjectId?: string | null;
     /** 当前外观（唯一来源仍是 CanvasAppRoot） */
     appearance: "light" | "dark";
     /** 外观两态切换 */
@@ -58,6 +66,10 @@ export function GalleryView({
     projects,
     onOpenProject,
     onCreateCanvas,
+    onCloneProject,
+    onRenameProject,
+    onDeleteProject,
+    busyProjectId,
     appearance,
     onAppearanceToggle,
 }: GalleryViewProps) {
@@ -92,6 +104,10 @@ export function GalleryView({
                     projects={projects}
                     onCreateCanvas={onCreateCanvas}
                     onOpenProject={onOpenProject}
+                    onCloneProject={onCloneProject}
+                    onRenameProject={onRenameProject}
+                    onDeleteProject={onDeleteProject}
+                    busyProjectId={busyProjectId}
                     appearance={appearance}
                     onAppearanceToggle={onAppearanceToggle}
                 />

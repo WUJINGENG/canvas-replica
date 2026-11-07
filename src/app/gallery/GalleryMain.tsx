@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 主区 —— `section.gallery > div.gallery-main`。
  *
  * 【证据】活体快照 baseline/daemon-gallery.json：
@@ -25,6 +25,14 @@ export type GalleryMainProps = {
     projects: GalleryProject[];
     onCreateCanvas: () => void;
     onOpenProject: (id: string) => void;
+    /** 复制画布（后端深复制 + 身份重映射） */
+    onCloneProject?: (id: string) => void;
+    /** 重命名画布 */
+    onRenameProject?: (id: string, title: string) => void;
+    /** 删除画布 */
+    onDeleteProject?: (id: string) => void;
+    /** 正在执行动作的画布 id（禁用该卡按钮防连点） */
+    busyProjectId?: string | null;
     /** 当前外观（唯一来源仍是 CanvasAppRoot，这里只透传） */
     appearance: "light" | "dark";
     /** 外观两态切换（浅色 ↔ 深色） */
@@ -38,6 +46,10 @@ export function GalleryMain({
     projects,
     onCreateCanvas,
     onOpenProject,
+    onCloneProject,
+    onRenameProject,
+    onDeleteProject,
+    busyProjectId,
     appearance,
     onAppearanceToggle,
 }: GalleryMainProps) {
@@ -86,7 +98,15 @@ export function GalleryMain({
 
             <div className="grid" {...V}>
                 {projects.map((p) => (
-                    <ProjectCard key={p.id} project={p} onOpen={() => onOpenProject(p.id)} />
+                    <ProjectCard
+                        key={p.id}
+                        project={p}
+                        onOpen={() => onOpenProject(p.id)}
+                        onClone={onCloneProject ? () => onCloneProject(p.id) : undefined}
+                        onRename={onRenameProject ? (title) => onRenameProject(p.id, title) : undefined}
+                        onDelete={onDeleteProject ? () => onDeleteProject(p.id) : undefined}
+                        busy={busyProjectId === p.id}
+                    />
                 ))}
             </div>
         </div>
