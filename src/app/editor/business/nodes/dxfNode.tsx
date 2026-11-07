@@ -20,12 +20,13 @@
  *   文档里只有 附件 path + rows + partIds + pieceKeys + 统计 + 空余结果；
  *   几何在打开时按 path 重解析（use-dxf-parts 带缓存）。
  */
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { V } from "@/shared/scopes";
 import { LLM_EXTRA_ICONS } from "../../nodes/llmExtraIcons";
 import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
+import { pickFiles } from "../upload";
 import { BizPanelShell } from "../panel/BizPanelShell";
 import { businessOf, withBusiness } from "../types";
 import { COL } from "../reviewRows";
@@ -58,7 +59,6 @@ export function DxfNode({ node }: NodeBodyProps) {
     const [activePartId, setActivePartId] = useState<number | null>(null);
     const [busy, setBusy] = useState<"" | "upload" | "waste">("");
     const [notice, setNotice] = useState("");
-    const fileRef = useRef<HTMLInputElement | null>(null);
 
     const stats = dxf?.stats;
     const warnings = dxf?.warnings ?? [];
@@ -75,8 +75,11 @@ export function DxfNode({ node }: NodeBodyProps) {
     const activePart = activePartId == null ? null : parts.find((p) => p.id === activePartId) ?? null;
 
     // ── 上传 DXF ──────────────────────────────────────────────
-    const onPickFile = () => fileRef.current?.click();
-
+    /**
+     * 选文件走 business/upload.ts 的公共口（pickFiles）——
+     * 卡内不再自己写 <input type=file>：取消/失败/重入的边界只有一份实现
+     * （这也是「中间节点手动上传」的统一形态：图片卡、DXF 卡、将来的用料表卡都调它）。
+     */
     const onFile = async (file: File | undefined) => {
         if (!file || !editable) return;
         setBusy("upload");
@@ -100,6 +103,12 @@ export function DxfNode({ node }: NodeBodyProps) {
         } finally {
             setBusy("");
         }
+    };
+
+    /** 点按钮 → 系统选文件 → 走 onFile（与图片卡同一个公共口） */
+    const onPickFile = async () => {
+        const [file] = await pickFiles(".dxf,application/dxf,application/octet-stream");
+        await onFile(file);
     };
 
     // ── 算空余（只算选中的那一片）──────────────────────────────
@@ -169,25 +178,14 @@ export function DxfNode({ node }: NodeBodyProps) {
 
     return (
         <>
-            <input
-                ref={fileRef}
-                type="file"
-                accept=".dxf,application/dxf,application/octet-stream"
-                style={{ display: "none" }}
-                onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = ""; // 允许重复选同一个文件
-                    void onFile(file);
-                }}
-                {...V}
-            />
+
             <BizPanelShell
                 icon={DXF_ICON}
                 title={node.title || "DXF 图纸"}
                 status={statusText}
                 actions={
                     <>
-                        <button type="button" disabled={!editable || busy !== ""} onClick={onPickFile} {...V}>
+                        <button type="button" disabled={!editable || busy !== ""} onClick={() => void onPickFile()} {...V}>
                             <em {...V}>{busy === "upload" ? "解析中…" : path ? "重传 DXF" : "上传 DXF"}</em>
                         </button>
                         <button type="button" disabled={!editable || busy !== "" || activePartId == null} onClick={() => void onComputeWaste()} {...V}>

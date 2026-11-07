@@ -72,6 +72,20 @@ const newId = () => crypto.randomUUID?.() || `m_${Date.now()}_${Math.random().to
 function kindOf(file: File): Attach["kind"] {
     const name = file.name.toLowerCase();
     if (/\.dxf$/.test(name)) return "dxf";
+    /**
+     * 评审报告（.xlsx/.xls）：解析出型号/供应商/规格/尺寸/类别 + **产品主图**（不建报告卡）。
+     * 判定不只看扩展名 —— 有些系统导出无扩展名或改了名，只能靠 MIME 认：
+     *   .xlsx → application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+     *   .xls  → application/vnd.ms-excel
+     * 两样都不中才落到 "file"（提示不支持）。
+     */
+    if (
+        /\.xlsx?$/.test(name) ||
+        file.type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
+        file.type === "application/vnd.ms-excel"
+    ) {
+        return "report";
+    }
     if (file.type.startsWith("image/")) return "image";
     return "file";
 }
