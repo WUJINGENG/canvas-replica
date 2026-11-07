@@ -125,13 +125,13 @@ export function EditorShell({
                 appearanceMode={appearanceMode}
                 onAppearanceToggle={onAppearanceToggle}
             />
-            <EditorStage doc={doc} canEdit={persistence.canEdit} onSave={requestSave} />
+            <EditorStage doc={doc} canvasId={canvasId} canEdit={persistence.canEdit} onSave={requestSave} />
             {/*
               Agent 面板（外壳）—— 源码 L76025 的挂载条件 `Yo.value && C.value && !bi.value`；
               复刻版无"画布文档存在"判据（C.value 常真），只按 agentOpen 渲染。
               `.editor` 是 flex row（CSS：flex-direction:row）→ 面板作为 stage 的兄弟节点占 420px。
             */}
-            <AgentPanel open={agentOpen} onClose={onAgentToggle} doc={doc} />
+            <AgentPanel open={agentOpen} onClose={onAgentToggle} doc={doc} canvasId={canvasId} />
         </div>
     );
 }

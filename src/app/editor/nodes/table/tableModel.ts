@@ -57,10 +57,25 @@ export type TableConfig = {
  * reviewRows.ts 从这里 re-export（保持既有 import 不变），别处不许自己拼 rid。
  */
 
-/** 任务 id → rid 的唯一域种子（取前 8 位可读字符） */
+/**
+ * 种子 → 8 位域标识（djb2 哈希）。
+ *
+ * ★ 2026-11-07 改哈希（原先是"删掉非字母数字后取前 8 位"）：
+ *   新口径要求种子带上画布标识（`${canvasId}|${来源}`），而"取前 8 位"会让
+ *   **同一画布的 uuid 前缀吃掉全部 8 位** → 同画布不同图纸得到同一个域 → 行号撞车。
+ *   哈希让整串参与运算，任意两位不同都会散开。
+ *
+ * 确定性：同一输入永远同一输出（所以同一来源重复同步，行身份不变）。
+ */
 export function taskKeyOf(taskId: string): string {
-    const clean = String(taskId || "").replace(/[^0-9a-zA-Z]/g, "");
-    return clean.slice(0, 8) || "notask";
+    const s = String(taskId || "");
+    if (!s) return "notask";
+    let h = 5381;
+    for (let i = 0; i < s.length; i += 1) {
+        // djb2：h * 33 + c（>>> 0 保证 32 位无符号）
+        h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+    }
+    return h.toString(36).padStart(7, "0").slice(0, 8);
 }
 
 /**

@@ -82,10 +82,13 @@ export type StageCard = {
 /** 画布状态由 EditorShell 提升后传入（Agent 面板与它共用同一份） */
 export function EditorStage({
     doc,
+    canvasId,
     canEdit,
     onSave,
 }: {
     doc: CanvasDocState;
+    /** 当前画布 id（行身份作用域：同一份来源在不同画布属于不同身份） */
+    canvasId: string;
     /** 是否可写（唯一来源：EditorShell 的持久化层，判据 access !== "read"） */
     canEdit: boolean;
     /** 排一次保存（防抖 600ms，由 EditorShell 的持久化层落盘） */
@@ -401,7 +404,7 @@ export function EditorStage({
      * 不会自激：无改动返回 null，此时不调用 setNodes。
      */
     useEffect(() => {
-        const next = syncBusinessData(nodes, connections);
+        const next = syncBusinessData(nodes, connections, canvasId);
         if (next) setNodes(next);
     }, [nodes, connections, setNodes]);
 

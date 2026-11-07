@@ -83,7 +83,7 @@ function readImageMeta(url: string): Promise<{ width: number; height: number }> 
     });
 }
 
-export function AgentPanel({ open, onClose, doc }: { open: boolean; onClose: () => void; doc: CanvasDocState }) {
+export function AgentPanel({ open, onClose, doc, canvasId }: { open: boolean; onClose: () => void; canvasId: string; doc: CanvasDocState }) {
     const [draft, setDraft] = useState("");
     const [messages, setMessages] = useState<Msg[]>([]);
     const [attachments, setAttachments] = useState<Attach[]>([]);
@@ -270,7 +270,7 @@ export function AgentPanel({ open, onClose, doc }: { open: boolean; onClose: () 
                 ? writeRowsIntoReviewNode(
                       withBusiness(reviewBase, { role: "review" }),
                       parsed.rows.map((r) => r.c),
-                      { fromCardId: base.id, fromSha: parsed.dxf.sourceSha256, at: Date.now() },
+                      { fromCardId: base.id, fromSha: parsed.dxf.sourceSha256, at: Date.now(), canvasId },
                   )
                 : null;
 

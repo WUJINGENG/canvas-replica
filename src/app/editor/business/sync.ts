@@ -29,8 +29,14 @@ import { businessOf, withBusiness } from "./types";
 export type ReviewSync = {
     /** 数据来源卡片 id */
     fromCardId: string;
-    /** 来源图纸指纹（DXF 的 sourceSha256） */
+    /** 来源图纸指纹（DXF 的 sourceSha256 / 图片的附件路径） */
     fromSha: string;
+    /**
+     * 所属画布 id —— **行身份的作用域**（用户口径 2026-11-07）：
+     * 同一张 DXF/图片放进画布 A 和画布 B，属于**两套身份**，互不相干。
+     * 缺省（旧调用）时退化为只按来源发号（老行为），新调用必须带上。
+     */
+    canvasId?: string;
     /** 写盘时间（仅记录，不参与判断） */
     at: number;
 };
@@ -51,8 +57,14 @@ export function writeRowsIntoReviewNode(node: NodeModel, rows: string[][], sync:
     const columns = REVIEW_HEADERS.slice();
     // 行一律按 12 列归一化（多截少补），避免上游列数与业务列数不一致时错位
     const normalized = rows.map((row) => columns.map((_c, i) => String(row[i] ?? "")));
-    // 出生地发号：种子用图纸指纹（同一份图纸 → 同一批号）
-    const cards = normalized.map((cells, rowIndex) => newTaskRow(columns, sync.fromSha, rowIndex, cells));
+    /**
+     * 出生地发号：种子 = **画布 + 来源**。
+     *   · 同一画布 + 同一来源 → 永远同一批号（重复同步/重识别不换身份）；
+     *   · 不同画布 + 同一来源 → 天然不同号（这是"身份绑定画布"的落点）；
+     *   · 复制画布时后端还会再重映射一次（两层保险，见 services/canvas-clone.js）。
+     */
+    const seed = `${sync.canvasId ?? ""}|${sync.fromSha}`;
+    const cards = normalized.map((cells, rowIndex) => newTaskRow(columns, seed, rowIndex, cells));
     return withBusiness(setTableShape(node, columns, cards), { role: "review", sync });
 }
 
@@ -76,7 +88,7 @@ function clearSyncedRows(node: NodeModel): NodeModel {
  *
  * @returns 有改动时返回新的 nodes 数组；无改动返回 null（调用方据此跳过 setState，避免自激）
  */
-export function syncDxfRowsIntoReviews(nodes: NodeModel[], connections: ConnectionModel[]): NodeModel[] | null {
+export function syncDxfRowsIntoReviews(nodes: NodeModel[], connections: ConnectionModel[], canvasId?: string): NodeModel[] | null {
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const patches = new Map<string, NodeModel>();
 
@@ -105,6 +117,7 @@ export function syncDxfRowsIntoReviews(nodes: NodeModel[], connections: Connecti
                     fromCardId: upstream.id,
                     fromSha: sourceSha,
                     at: Date.now(),
+                    canvasId,
                 }),
             );
             continue;
@@ -213,8 +226,10 @@ export function syncWasteIntoReviews(
 export function syncBusinessData(
     nodes: NodeModel[],
     connections: ConnectionModel[],
+    /** 当前画布 id（行身份作用域；见 ReviewSync.canvasId） */
+    canvasId?: string,
 ): NodeModel[] | null {
-    const withRows = syncDxfRowsIntoReviews(nodes, connections);
+    const withRows = syncDxfRowsIntoReviews(nodes, connections, canvasId);
     const base = withRows ?? nodes;
     const withWaste = syncWasteIntoReviews(base, connections);
     if (withWaste) return withWaste;
