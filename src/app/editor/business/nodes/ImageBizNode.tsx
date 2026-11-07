@@ -33,6 +33,14 @@ import { tableConfigOf } from "../../nodes/table/tableModel";
 const ASSET_ICON =
     '<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H216V154.69l-41.37-41.38a16,16,0,0,0-22.63,0L92,173.37,68,149.37a16,16,0,0,0-22.63,0L40,154.69ZM40,200V175.31l16-16,35.31,35.32a8,8,0,0,0,11.32,0L164,133l52,52v15Z"/></svg>';
 
+/**
+ * 空态上传图标（用户截图口径 2026-11-08）：文件 + 向上箭头。
+ * 只在"还没上传图片"时显示在卡片正中，配浅蓝圆角底 —— 图标本身就是"点这里上传"的提示，
+ * 不再在卡里放大段说明文字（那样卡片像说明书，不像资产卡）。
+ */
+const UPLOAD_ICON =
+    '<svg viewBox="0 0 256 256" fill="currentColor"><path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Zm-42.34-61.66a8,8,0,0,1,0,11.32L136,187.31V144a8,8,0,0,0-16,0v43.31l-21.66-21.65a8,8,0,0,1,11.32-11.32L120,164.69l10.34-10.35A8,8,0,0,1,157.66,154.34Z"/></svg>';
+
 export function ImageBizNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
     const editable = doc.editable(node.id);
@@ -215,12 +223,10 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                         ) : null}
                     </span>
                 ) : (
+                    /* 空态：中间一个上传图标（浅蓝圆角底），图标本身就是"点这里上传"的提示 */
                     <span className="asset-card-empty" {...V}>
-                        {error
-                            ? `取图失败：${error}`
-                            : isProduct
-                              ? "还没有产品主图 —— 发送评审报告（xlsx），或点这里上传"
-                              : "还没有图片 —— 点这里上传"}
+                        <span className="asset-empty-icon" dangerouslySetInnerHTML={{ __html: UPLOAD_ICON }} {...V} />
+                        {error ? <small className="asset-empty-error" {...V}>{`取图失败：${error}`}</small> : null}
                     </span>
                 )}
             </div>

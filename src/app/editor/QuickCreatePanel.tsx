@@ -21,6 +21,7 @@
 import { V } from "@/shared/scopes";
 import { QUICK_MENU_ICONS } from "./quickMenuIcons";
 import { BUSINESS_NODE_SPECS } from "./business/nodes";
+import { allowedDownstreamOf } from "./business/businessFlow";
 
 /** 条目 → 工具，13 条全部来自活体真实点击实测（36-创建菜单到工具映射.txt） */
 export const MENU_TOOL: Record<string, string> = {
@@ -45,7 +46,15 @@ export const MENU_TOOL: Record<string, string> = {
  *   · label：标的原有条目，上层按 MENU_TOOL / MENU_ACTION 处理（现有行为不变）
  *   · type ：业务节点（按 nodeType 建卡，走 createCardOfRegisteredType）
  */
-export type QuickPick = { kind: "label"; label: string } | { kind: "type"; type: string };
+/**
+ * 菜单选择结果。
+ *   sticky = 菜单项**按住 Shift 点击** → 走"粘鼠标"新建（预览跟手、点画布才落卡）；
+ *            不按 Shift = 直接建卡（默认手感，不变）。
+ * 用户口径 2026-11-08：两种新建交互都要。
+ */
+export type QuickPick =
+    | { kind: "label"; label: string }
+    | { kind: "type"; type: string; sticky?: boolean };
 
 type Item = { label: string; icon: string };
 type Section = { title: string; resource?: boolean; items: Item[] };
@@ -102,6 +111,7 @@ export function QuickCreatePanel({
     pos = null,
     maxHeight,
     panelRef,
+    upstreamType = null,
 }: {
     onPick?: (pick: QuickPick) => void;
     contextual?: boolean;
@@ -111,7 +121,23 @@ export function QuickCreatePanel({
     pos?: { x: number; y: number } | null;
     maxHeight?: number;
     panelRef?: (el: HTMLElement | null) => void;
+    /**
+     * 上游节点类型（= 从哪张卡拉线出来的）。
+     *   给了 → 菜单只列**规则允许的下游**（business/businessFlow.ts 的 BUSINESS_FLOW）；
+     *   不给（从空白处新建）→ 不限制。
+     * 用户口径 2026-11-08：拉线到空白处弹菜单时不能把所有节点都摆出来。
+     */
+    upstreamType?: string | null;
 }) {
+    /**
+     * 按上游过滤：null = 从空白处新建（不过滤）；给了上游 → 只列规则允许的下游。
+     * 规则唯一实现在 business/businessFlow.ts（BUSINESS_FLOW 表），菜单不自己判断。
+     */
+    const allowed = allowedDownstreamOf(upstreamType);
+    const visibleBusinessItems = allowed
+        ? BUSINESS_ITEMS.filter((spec) => allowed.has(spec.definition.type))
+        : BUSINESS_ITEMS;
+
     const style = pos
         ? { left: `${pos.x}px`, top: `${pos.y}px`, bottom: "auto" as const, maxHeight: maxHeight ? `${maxHeight}px` : undefined }
         : undefined;
@@ -133,15 +159,15 @@ export function QuickCreatePanel({
             {/* 业务流程：条目来自业务节点清单（只有声明了 menu 的才出现）。
                 **放在最前面** —— 理由：这是本项目的主线工作流（标的没有这一区，位置由我们定）。
                 放最后会被面板高度挤到滚动区之外，用户要先滚动才看得见。 */}
-            {BUSINESS_ITEMS.length ? (
+            {visibleBusinessItems.length ? (
                 <div className="quick-menu-section business-section" {...V}>
                     <b {...V}>业务流程</b>
-                    {BUSINESS_ITEMS.map((spec) => (
+                    {visibleBusinessItems.map((spec) => (
                         <button
                             key={spec.definition.type}
                             type="button"
                             title={spec.definition.title}
-                            onClick={() => onPick?.({ kind: "type", type: spec.definition.type })}
+                            onClick={(e) => onPick?.({ kind: "type", type: spec.definition.type, sticky: e.shiftKey })}
                             {...V}
                         >
                             <span dangerouslySetInnerHTML={{ __html: spec.menu!.icon }} {...V} />
