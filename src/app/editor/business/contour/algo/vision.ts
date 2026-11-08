@@ -44,20 +44,27 @@ type ContourGroup = {
   holes: Point[][];
 };
 
+/**
+ * 从蒙版图像提取轮廓组。
+ *
+ * 【与源项目的有意偏离（2026-11-08，用户选 B：把真正起作用的旋钮接出来）】
+ *   源项目这里写着 `.thresholds([0.5])` 硬编码，而形参 `threshold` **全程未被引用**
+ *   （实测传 0 / 128 / 127.5 输出逐字节相同，5 种形状皆如此 —— 见 assert-contour-params.mjs）。
+ *   同时 contourPipeline 调用时传的是 `extractContourGroups(imgData, 0, 200)`，那个 0 也是空转。
+ *
+ *   本文件把 threshold **接上**，口径定为「alpha 前景判定值，0-255」：
+ *     内部换算 = (threshold - 0.5) / 255
+ *   为什么减 0.5：源项目硬编码的 0.5 正好落在整数 127 与 128 之间；
+ *     (128 - 0.5) / 255 = 127.5 / 255 = **0.5 精确相等** → 默认值下与源项目**逐位相同**，
+ *     不是"近似"。（若直接用 128/255 = 0.50196 就会差一档，等于悄悄改了算法。）
+ *   → 默认 128 与源项目等价（由 assert-contour-params.mjs 钉住基线证明）；
+ *     调高=更严（轮廓收缩），调低=更松（含淡边）。
+ */
 export function extractContourGroups(
   imageData: ImageData,
-  threshold: number = 15,
+  threshold: number = 128,
   minArea: number = 200
 ): ContourGroup[] {
-  /**
-   * ⚠ 照抄源项目原样：`threshold` 这个参数**在本函数里根本没被使用** ——
-   *   等值线阈值写死在下面的 `.thresholds([0.5])`（alpha 归一化后的 0~1 口径）。
-   *   源项目 contourPipeline.ts L207 的注释也明写「蒙版只读 alpha，
-   *   与 threshold / invertMask 无关」。
-   *   这条事实对"参数控制"界面有直接影响，见 contour/params.ts 的取舍说明。
-   *   这里不改算法（改了提取结果就与源项目不一致），只显式记录。
-   */
-  void threshold;
   const width = imageData.width;
   const height = imageData.height;
   const data = imageData.data;
@@ -65,9 +72,12 @@ export function extractContourGroups(
   // 蒙版模糊：统一走 lib/boxBlur（见该文件顶部说明：同序累加、逐位等价、2.2×）
   const smoothed = boxBlurChannel(data, width, height, { stride: 4, offset: 3, divisor: 255 });
 
+  // 等值线阈值：0-255 的 alpha 口径换算到 boxBlur 输出的 0~1 域（换算依据见函数头注释）
+  const isoLevel = (threshold - 0.5) / 255;
+
   const generatedContours = contours()
     .size([width, height])
-    .thresholds([0.5])
+    .thresholds([isoLevel])
     (smoothed);
 
   const groups: ContourGroup[] = [];
