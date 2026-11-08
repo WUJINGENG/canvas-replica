@@ -61,6 +61,13 @@ export type BizPanelShellProps = {
      * 由调用方给一个类名，样式在 CSS 里按类名收窄，**不改壳子默认值**（小卡不受影响）。
      */
     className?: string;
+    /**
+     * 底栏左侧的附加控件（轮廓卡用它放「自动/手动」切换）。
+     * 与 primary 分开：底栏是"左一键 + 中提示 + 右主键"，两个按钮不能挤在一个槽里。
+     */
+    footerLeading?: ReactNode;
+    /** 底栏右侧的自定义按钮组（给了就替代 primary，用于需要两键并排/自定义配色的卡） */
+    footerActions?: ReactNode;
     /** 底部主按钮 */
     primary?: {
         label: string;
@@ -80,6 +87,8 @@ export function BizPanelShell({
     media,
     note,
     primary,
+    footerLeading,
+    footerActions,
     className,
 }: BizPanelShellProps) {
     return (
@@ -117,9 +126,11 @@ export function BizPanelShell({
             */}
             {media ? <div className="biz-panel-media" {...V}>{media}</div> : null}
 
-            {note || primary ? (
+            {note || primary || footerLeading || footerActions ? (
                 <footer className="biz-panel-footer" onPointerDown={(e) => e.stopPropagation()} {...V}>
+                    {footerLeading}
                     {note ? <small {...V}>{note}</small> : null}
+                    {footerActions}
                     {primary ? (
                         <button
                             type="button"

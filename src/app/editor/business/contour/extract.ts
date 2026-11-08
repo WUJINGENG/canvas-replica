@@ -125,11 +125,29 @@ export async function extractContoursIntoNode(args: {
             skippedRows = binding.skippedRids.length;
         }
 
+        /**
+         * ★ 自动拉直并入提取（用户 2026-11-08：把「自动 / 手动」合成一个模式开关）。
+         *
+         * 口径照源项目：**配对回填之后**才拉直 —— 拉直会绕中心转轮廓，
+         * 先拉直再配对，图上原位的文字框就对不上了。
+         *   · alignMode === "auto"（默认）→ 这里直接拉直，用户不用再点
+         *   · alignMode === "manual"      → 不自动拉直，用户点预览里的某条边自己转正
+         * 所以"自动拉直"不再是一个独立按钮，而是提取流程的一环。
+         */
+        const alignMode = String((businessOf(node)?.contour as { alignMode?: string } | undefined)?.alignMode ?? "auto") === "manual" ? "manual" : "auto";
+        let alignSummary: { aligned: number; rotated: number; skipped: number } | null = null;
+        if (alignMode === "auto" && nextContours.length) {
+            const aligned = autoAlignAndSync(nextContours);
+            nextContours = aligned.contours;
+            alignSummary = { aligned: aligned.aligned, rotated: aligned.rotated, skipped: aligned.skipped };
+        }
+
         markBusiness(node.id, port, {
             status: "done",
             contours: nextContours,
             imageWidth,
             imageHeight,
+            alignSummary,
             bindSummary: summary,
             // 默认选中第一条：面板/画布一进来就有对象，不留"空选中"
             activeId: nextContours[0]?.id ?? null,
@@ -145,72 +163,6 @@ export async function extractContoursIntoNode(args: {
     } finally {
         if (objectUrl) URL.revokeObjectURL(objectUrl);
     }
-}
-
-/**
- * 重绑：**只重排"行 ↔ 轮廓"的配对关系，不重新提取几何**（用户主动动作）。
- *
- * 与"重新提取"的区别（两者别混）：
- *   · 重新提取 = 从底图重新算轮廓（几何会变，用户的拉直/复制成果可能被覆盖）
- *   · 重绑       = 几何一个字节不动，只把绑定关系按当前核对表重排一遍
- *
- * 口径照源项目 `handleContourRebind`（project.tsx L1973 起）：
- *   · 底图尺寸必须是真值：定位框是归一化坐标，imageW/H 为 0 会把框压成 1×1 小点 → 一行都配不上
- *   · 上游没有核对表 / 没有行 / 行都没有定位框 → 各自一句提示，**不白写一次**
- *   · 配对时传 preserveBound:false（用户主动要求重排），但**锁定件仍不动**（算法的 lockedIds）
- */
-export function rebindContoursIntoNode(args: {
-    node: NodeModel;
-    port: ContourNodePort;
-    rows: readonly ReviewRow[] | null | undefined;
-}): { kind: "done"; paired: number; unpaired: number; locked: number } | { kind: "no-contour" } | { kind: "no-size" } | { kind: "no-rows" } | { kind: "no-box" } {
-    const { node, port, rows } = args;
-    const contour = businessOf(node)?.contour;
-    const contours = (contour?.contours ?? []) as ContourData[];
-    if (!contours.length) return { kind: "no-contour" };
-
-    const imageWidth = Number(contour?.imageWidth ?? 0);
-    const imageHeight = Number(contour?.imageHeight ?? 0);
-    if (!(imageWidth > 0 && imageHeight > 0)) return { kind: "no-size" };
-    if (!Array.isArray(rows) || rows.length === 0) return { kind: "no-rows" };
-
-    const binding = bindRowsToContours({
-        rows,
-        contours,
-        imageWidth,
-        imageHeight,
-        // 用户主动重排 → 允许改已绑的（但仍保护 locked）
-        preserveBound: false,
-    });
-    const summary = bindSummaryOf(binding);
-    if (summary.withBox === 0) return { kind: "no-box" };
-
-    markBusiness(node.id, port, { contours: binding.contours, bindSummary: summary });
-    return { kind: "done", paired: summary.paired, unpaired: summary.unpaired, locked: summary.locked };
-}
-
-/**
- * 自动拉直：对全部轮廓跑一遍"吸附成矩形 / 只转正"，几何变了就写回。
- *
- * 调用时机（源项目强调）：**必须在配对回填之后** —— 拉直会绕中心转轮廓，
- * 先拉直再配对，图上原位的文字框就对不上了。所以卡片上这个按钮与"重绑/重新提取"互斥使用，
- * 不做自动串联（顺序交给用户）。
- */
-export function autoAlignContoursOfNode(args: {
-    node: NodeModel;
-    port: ContourNodePort;
-}): { kind: "done"; aligned: number; rotated: number; skipped: number } | { kind: "no-contour" } {
-    const { node, port } = args;
-    const contour = businessOf(node)?.contour;
-    const contours = (contour?.contours ?? []) as ContourData[];
-    if (!contours.length) return { kind: "no-contour" };
-
-    const result = autoAlignAndSync(contours);
-    markBusiness(node.id, port, {
-        contours: result.contours,
-        alignSummary: { aligned: result.aligned, rotated: result.rotated, skipped: result.skipped },
-    });
-    return { kind: "done", aligned: result.aligned, rotated: result.rotated, skipped: result.skipped };
 }
 
 /**

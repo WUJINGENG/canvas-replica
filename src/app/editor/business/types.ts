@@ -189,6 +189,13 @@ export type BusinessContour = {
      * 存业务而不是组件 state：切节点/删节点自动隔离，不用手动清空。
      */
     selection?: string[];
+    /**
+     * 拉直方式（用户 2026-11-08：把「自动 / 手动」合成一个模式开关）。
+     *   · "auto"（默认）→ **提取后自动拉直**（源项目口径：配对回填之后自动执行）
+     *   · "manual"      → 不自动拉直，用户点预览里的某条边自己转正
+     * 存业务数据而不是组件 state：换节点/刷新后模式要还在，否则用户每次都要重选。
+     */
+    alignMode?: "auto" | "manual";
     /** 行↔轮廓绑定摘要（**仅用于状态行提示**；真相永远是 contour.partRowId） */
     bindSummary?: {
         rows: number;

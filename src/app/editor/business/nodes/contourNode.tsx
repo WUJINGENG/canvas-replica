@@ -1,26 +1,27 @@
 /**
  * contourNode.tsx —— 轮廓卡片正文（**自动提取专用**；钢笔相关一律没有）
  *
- * ══ 布局（用户口径 2026-11-08）══
- *   header   ◈ 轮廓 · 自动提取 ······ 状态胶囊 ······ [⤢]
- *   media    ① 预览（固定高度，始终可见；点选 / 手拉模式下点边转正）
- *            ② 滚动区：操作按钮 → 参数块 → 轮廓块 → 部件块（折叠）
- *   footer   提示文字 ······ [重提]
+ * ══ 布局（用户口径 2026-11-08 第三版）══
+ *   header   ◈ 轮廓 ······ 状态胶囊
+ *   media    ① 预览（固定高度 170，不参与滚动；点选/点边转正）
+ *            ② 滚动区：三个**胶囊开关块**（参数 / 轮廓 / 部件），平时收起，滑开才出控件
+ *   footer   [自动|手动 切换] ······ 提示 ······ [重新提取]（蓝底=一键运行同款）
  *
- * ★ 三条用户口径（已确认，别再改回去）
- *   1. **不要浮层**（popover 交互差）→ 全部改成卡内分块 + 折叠
- *   2. **中间预览图**：预览固定在中间、**不参与滚动** —— 边看图边调参才可用
- *   3. **按钮只要简短文字、不要图标**（用户："你的图标与截图不统一，那就简短按钮文案，不要图标"）
+ * ★ 本条口径来源（都是用户原话，别再改回去）
+ *   · 不要浮层 → 卡内分块（第三版）
+ *   · 中间预览图，固定不滚
+ *   · 按钮短文案；**描边宽度字段去掉**（唯一用途"描边转轮廓"已划给钢笔）
+ *   · **重绑按钮去掉**："用户以后直接重取即可"
+ *   · 自动 / 手拉 **合成一个切换按钮**，和「重新提取」一起放底部
+ *   · 底部按钮用项目现成的运行键配色（深色 + 蓝底），图标复用 GENERATOR_ICONS
+ *   · 轮廓列表要**显示轮廓形状**（每行小缩略轮廓，替代原来的色点）
+ *   · 列表按钮用**图标**（本项目自绘 SVG，见 contourIcons.ts），复制也进列表
  *
- * ★ 为什么用 media 槽承载"预览 + 滚动区"：
- *   壳子槽位顺序是 settings → actions → media → footer，而本卡要"预览在上、分块在下"。
- *   把两块合成一个 media（内部 flex 列）就不用改壳子结构 —— 少动一层，少一处漂移。
+ * ★ 折叠块照标的「胶囊滑块」的真实数值（.generation-public-*，亲读 CSS）：
+ *   标题行高 30、grid 18px|1fr|28px、开关 27×16 圆角 999、滑块 12×12 开时 translate(11px)、
+ *   展开体 padding 7px 0 2px 25px（与标题文字左对齐）。
  *
- * ★ 折叠用原生 `<details>`：项目已有先例（表格卡的"高度设置"就是它），
- *   展开/收起由浏览器管，不用自造手风琴状态机。展开态我用受控 state（默认：参数/轮廓开、部件收）。
- *
- * ★ 卡片高度固定 960×620，下半区溢出**卡内滚动**（不改框架的高度判定；
- *   `visualHeight.ts` 里"高度随内容"只对 llm 卡生效，业务卡走固定高度那一支）。
+ * ★ 卡片高度固定（业务卡不吃 visualHeight 的"按内容撑高"分支），下半区溢出**卡内滚动**。
  */
 import { useMemo, useState } from "react";
 
@@ -29,13 +30,17 @@ import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { businessOf, withBusiness } from "../types";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
+import { GENERATOR_ICONS } from "../../nodes/generatorIcons";
 import { BizPanelShell } from "../panel/BizPanelShell";
+import { CONTOUR_ICONS } from "./contourIcons";
 import { ContourPreview } from "../contour/ContourPreview";
 import { CONTOUR_PARAM_SPECS, clampContourParam, contourParamsOf, type ContourParams } from "../contour/params";
-import { autoAlignContoursOfNode, extractContoursIntoNode, rebindContoursIntoNode } from "../contour/extract";
+import { extractContoursIntoNode } from "../contour/extract";
 import { alignContourAtPoint } from "../contour/align";
 import { contourSourceMismatch, resolveContourReviewRows } from "../contour/upstream-source";
 import { bindingStateOf } from "../contour/row-binding";
+import { contourPathD, contourThumbViewBox } from "../contour/render";
+import { contourRectText, contourSizeText, removeContour, resizeContourMm, type ContourPropPatch } from "../contour/patch";
 import { contourIsClosed, createCopiedContour } from "../contour/writeback";
 import { nearestOnContour } from "../contour/algo/edge";
 import type { ConnectionModel } from "../../nodes/demoConnections";
@@ -76,36 +81,43 @@ function bindText(contour: ContourData, rows: readonly unknown[]): { text: strin
     return { text: "已绑", tone: "ok" };
 }
 
-/** 折叠块（原生 details；标题行样式统一） */
-function Block({
-    title,
-    extra,
-    open,
-    onToggle,
-    children,
-}: {
+/**
+ * 胶囊开关块（结构照标的 `.generation-public-panel`）。
+ * 标题行整行可点（含图标/标题/摘要），右侧开关是唯一"看得见的状态"。
+ */
+function Block(props: {
+    icon: string;
     title: string;
     extra?: string;
     open: boolean;
     onToggle: () => void;
     children: React.ReactNode;
 }) {
+    const { icon, title, extra, open, onToggle, children } = props;
     return (
-        <details className="contour-block" open={open} onToggle={() => undefined} {...V}>
-            <summary
-                onClick={(e) => {
-                    // 用受控 state 管开合（原生 details 的 open 属性由我们给），所以拦掉默认行为
-                    e.preventDefault();
-                    onToggle();
-                }}
-                {...V}
-            >
-                <i className={`contour-caret${open ? " on" : ""}`} {...V} />
-                <b {...V}>{title}</b>
-                {extra ? <small {...V}>{extra}</small> : null}
-            </summary>
+        <section className={`contour-block${open ? " on" : ""}`} {...V}>
+            <div className="contour-block-head" onClick={onToggle} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") onToggle(); }} {...V}>
+                <span className="contour-block-icon" dangerouslySetInnerHTML={{ __html: icon }} {...V} />
+                <div className="contour-block-title" {...V}>
+                    <b {...V}>{title}</b>
+                    {extra ? <small {...V}>{extra}</small> : null}
+                </div>
+                <button
+                    type="button"
+                    role="switch"
+                    aria-checked={open}
+                    aria-label={`${title}面板`}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        onToggle();
+                    }}
+                    {...V}
+                >
+                    <em {...V} />
+                </button>
+            </div>
             {open ? <div className="contour-block-body" {...V}>{children}</div> : null}
-        </details>
+        </section>
     );
 }
 
@@ -119,13 +131,15 @@ export function ContourNode({ node }: NodeBodyProps) {
     const active = contours.find((c) => c.id === activeId) ?? null;
     const status = data?.status ?? "idle";
     const params = contourParamsOf(data);
+    /** 拉直方式：默认自动（提取后系统就拉直了） */
+    const alignMode: "auto" | "manual" = (data?.alignMode as "auto" | "manual") === "manual" ? "manual" : "auto";
 
-    /** 三个折叠块的开合（默认：参数开、轮廓开、部件收） */
-    const [openParams, setOpenParams] = useState(true);
-    const [openLayers, setOpenLayers] = useState(true);
+    /** 三个折叠块（用户口径：平时收起，滑开才编辑） */
+    const [openParams, setOpenParams] = useState(false);
+    const [openLayers, setOpenLayers] = useState(false);
     const [openParts, setOpenParts] = useState(false);
-    /** 手动拉直模式（点某条边 → 那条边转正）；与源项目一致：做完**不自动退出** */
-    const [alignMode, setAlignMode] = useState(false);
+    /** 比例锁（源项目是面板局部 state，不落库） */
+    const [aspectLocked, setAspectLocked] = useState(true);
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState("");
 
@@ -135,12 +149,6 @@ export function ContourNode({ node }: NodeBodyProps) {
         const info = resolveContourReviewRows(doc.allNodes(), asConnections(doc.connections()), node.id);
         return info?.rows ?? [];
     }, [doc, node.id, data?.sourceKey]);
-
-    /** 有没有入线（决定空态该说"没连线"还是"连线了但上游没图"） */
-    const hasInbound = useMemo(
-        () => doc.connections().some((c) => c.to === node.id),
-        [doc, node.id, data?.sourceKey],
-    );
 
     const mismatch = useMemo(
         () => contourSourceMismatch(node, doc.allNodes(), asConnections(doc.connections()), node.id),
@@ -153,20 +161,36 @@ export function ContourNode({ node }: NodeBodyProps) {
     );
 
     /* ── 写节点（都走 doc.updateNode 单入口）── */
-    const patchContour = (id: string, patch: Partial<ContourData>) => {
+    const writeContours = (next: ContourData[], extra?: { activeId?: string | null }) => {
         doc.updateNode(node.id, (cur) => {
             const prev = businessOf(cur)?.contour;
             if (!prev) return cur;
-            const next = (prev.contours as ContourData[]).map((c) => (c.id === id ? { ...c, ...patch } : c));
-            return withBusiness(cur, { contour: { ...prev, contours: next as never } });
+            return withBusiness(cur, {
+                contour: { ...prev, contours: next as never, ...(extra && "activeId" in extra ? { activeId: extra.activeId ?? null } : {}) },
+            });
         });
     };
-    const selectContour = (id: string) => {
+    const patchOne = (id: string, patch: ContourPropPatch) => writeContours(contours.map((c) => (c.id === id ? ({ ...c, ...patch } as ContourData) : c)));
+    const selectContour = (id: string) => writeContours(contours, { activeId: id });
+    const copyContour = (source: ContourData) => {
+        const copy = createCopiedContour(source, contours.length);
+        writeContours([...contours, copy], { activeId: copy.id });
+        setNotice("已复制这条轮廓（继承零件信息，位置偏移 12px）");
+    };
+    const deleteContour = (id: string) => {
+        const res = removeContour(contours, id, activeId);
+        writeContours(res.contours, { activeId: res.activeContourId });
+        setNotice("已删除该条轮廓");
+    };
+    const toggleAlignMode = () => {
+        if (!editable) return;
+        const next = alignMode === "auto" ? "manual" : "auto";
         doc.updateNode(node.id, (cur) => {
             const prev = businessOf(cur)?.contour;
             if (!prev) return cur;
-            return withBusiness(cur, { contour: { ...prev, activeId: id } });
+            return withBusiness(cur, { contour: { ...prev, alignMode: next } });
         });
+        setNotice(next === "auto" ? "自动拉直：重新提取时系统自动把轮廓摆正" : "手动拉直：点预览里轮廓上的某条边，那条边就转正");
     };
     const onParam = (key: keyof ContourParams, raw: number) => {
         const spec = CONTOUR_PARAM_SPECS.find((s) => s.key === key);
@@ -177,10 +201,18 @@ export function ContourNode({ node }: NodeBodyProps) {
             if (!prev) return cur;
             return withBusiness(cur, { contour: { ...prev, params: { ...contourParamsOf(prev), [key]: value } } });
         });
-        setNotice("参数已改 · 点「重提」生效");
+        setNotice("参数已改 · 点「重新提取」生效");
     };
 
-    /* ── 四个动作 ── */
+    /** 改 mm 尺寸（比例锁联动另一边；**几何不动**，源项目口径） */
+    const onSize = (key: "width" | "height", raw: string) => {
+        if (!editable || !active) return;
+        const value = Math.max(0, Number(raw) || 0);
+        const next = resizeContourMm(active, key === "width" ? { width: value } : { height: value }, aspectLocked);
+        patchOne(active.id, next);
+    };
+
+    /* ── 重新提取 ── */
     const onReExtract = async () => {
         if (!editable || busy) return;
         setBusy(true);
@@ -191,44 +223,13 @@ export function ContourNode({ node }: NodeBodyProps) {
             if (res.kind === "no-source") setNotice("还没有底图：请从模板图片或核对表连线过来");
             else if (res.kind === "failed") setNotice(`提取失败：${res.reason}`);
             else if (res.contours === 0) setNotice("这张图上没找到闭合轮廓（可调「最小碎片 / 前景判定」后重试）");
-            else setNotice(`已提取 ${res.contours} 条${res.paired ? ` · 新绑 ${res.paired} 行` : ""}`);
+            else setNotice(`已提取 ${res.contours} 条${res.paired ? ` · 绑定 ${res.paired} 行` : ""}`);
         } finally {
             setBusy(false);
         }
     };
 
-    const onAutoAlign = () => {
-        if (!editable || busy) return;
-        const cur = doc.nodeById(node.id) ?? node;
-        const res = autoAlignContoursOfNode({ node: cur, port });
-        if (res.kind === "no-contour") return setNotice("还没有轮廓，先提一次");
-        setNotice(`自动拉直：吸成矩形 ${res.aligned} 条 · 只转正 ${res.rotated} 条 · 跳过 ${res.skipped} 条`);
-    };
-
-    const onRebind = () => {
-        if (!editable || busy) return;
-        const cur = doc.nodeById(node.id) ?? node;
-        const res = rebindContoursIntoNode({ node: cur, port, rows });
-        if (res.kind === "no-contour") return setNotice("还没有轮廓，先提一次");
-        if (res.kind === "no-size") return setNotice("缺底图尺寸（老数据）：请先「重提」一次");
-        if (res.kind === "no-rows") return setNotice("上游核对表还没有行，没有可绑的东西");
-        if (res.kind === "no-box") return setNotice("核对表的行都没有文字定位框，无法配对（需手选）");
-        setNotice(`重绑完成：绑上 ${res.paired} 行 · 未绑 ${res.unpaired} 块 · 锁定跳过 ${res.locked} 块`);
-    };
-
-    const onCopy = () => {
-        if (!editable) return;
-        if (!active) return setNotice("先在列表或预览里点一条轮廓，再复制");
-        doc.updateNode(node.id, (cur) => {
-            const prev = businessOf(cur)?.contour;
-            if (!prev) return cur;
-            const copy = createCopiedContour(active, prev.contours.length);
-            return withBusiness(cur, { contour: { ...prev, contours: [...prev.contours, copy] as never, activeId: copy.id } });
-        });
-        setNotice("已复制（继承原零件信息，位置偏移 12px）");
-    };
-
-    /** 手动拉直：点在预览上的位置 → 找最近的边 → 转正那条边所属轮廓 */
+    /** 手动模式：点在预览上的位置 → 最近那条边所在的轮廓 → 转正那条边 */
     const onPickEdge = (point: { x: number; y: number }) => {
         if (!editable) return;
         const maxDist = PICK_RADIUS_SCREEN_PX / Math.max(doc.scale || 1, 0.01);
@@ -242,35 +243,29 @@ export function ContourNode({ node }: NodeBodyProps) {
         const res = alignContourAtPoint(best.contour, point, maxDist);
         if (!res.ok) return setNotice(res.reason === "too-far" ? "没点到轮廓边：靠近某条边再点一下" : "这条轮廓点太少，无法拉直");
         const next = res.contour;
-        doc.updateNode(node.id, (cur) => {
-            const prev = businessOf(cur)?.contour;
-            if (!prev) return cur;
-            const list = (prev.contours as ContourData[]).map((c) => (c.id === targetId ? next : c));
-            return withBusiness(cur, { contour: { ...prev, contours: list as never, activeId: targetId } });
-        });
-        setNotice(`已拉直该边（转正 ${Math.abs(res.rotationDeg).toFixed(1)}°）· 可继续点其它边`);
+        writeContours(contours.map((c) => (c.id === targetId ? next : c)), { activeId: targetId });
+        setNotice(`已把该边转正（${Math.abs(res.rotationDeg).toFixed(1)}°）· 可继续点其它边`);
     };
 
-    /* ── 状态胶囊（照源项目 status-line.ts 四档判法）── */
+    /* ── 状态胶囊（照源项目 status-line 四档判法）── */
     const statusInfo = (() => {
         if (status === "failed") return { text: "提取失败", tone: "error" as const };
         if (status === "extracting" || busy) return { text: "提取中", tone: "muted" as const };
         if (!data?.sourceKey) return { text: "未接底图", tone: "muted" as const };
         const bind = data?.bindSummary;
         if (!bind) return { text: contours.length ? `${contours.length} 条` : "待提取", tone: "muted" as const };
-        // ★ 判绿必须同时看 skipped：还有"无定位框被跳过"的行就说明没全绑上，不能显示绿色
         if (bind.withBox === 0) return { text: `${contours.length} 条 · 无定位框`, tone: "warn" as const };
         if (bind.unpaired === 0 && bind.skipped === 0) return { text: `已绑 ${bind.paired}/${bind.rows}`, tone: "ok" as const };
         return { text: `已绑 ${bind.paired}/${bind.rows} · 未绑 ${bind.unpaired}`, tone: "warn" as const };
     })();
 
     const note = notice
-        || (mismatch ? "底图已更换，请点「重提」更新轮廓" : "")
-        || (staleCount ? `${staleCount} 条轮廓的行已不存在，请「重绑」` : "")
-        || (alignMode ? "手拉模式：点轮廓上的某条边即转正（可连续点）" : "")
+        || (mismatch ? "底图已更换，请点「重新提取」更新轮廓" : "")
+        || (staleCount ? `${staleCount} 条轮廓的行已不存在，请「重新提取」` : "")
+        || (alignMode === "manual" ? "手动拉直：点轮廓上的某条边即转正" : "")
         || (active ? `已选中：${contourName(active, contours.indexOf(active))}` : "点预览或「轮廓」里的条目选中");
 
-    /** 参数控件（两列） */
+    /** 参数控件 */
     const paramCell = (key: keyof ContourParams) => {
         const spec = CONTOUR_PARAM_SPECS.find((s) => s.key === key)!;
         const isSelect = spec.control === "select" && spec.options;
@@ -304,14 +299,25 @@ export function ContourNode({ node }: NodeBodyProps) {
         );
     };
 
-    /** 部件属性字段（一行两个） */
-    const partCell = (title: string, value: number | string, onChange: (raw: string) => void, isNumber = false, step = 1) => (
+    /** 文本字段（只改标量，几何不动） */
+    const textCell = (title: string, value: string, onChange: (raw: string) => void) => (
         <label {...V}>
             <span {...V}>{title}</span>
+            <input type="text" value={value} disabled={!editable} onChange={(e) => onChange(e.target.value)} {...V} />
+        </label>
+    );
+    /** 数字字段 */
+    const numCell = (title: string, value: number, onChange: (raw: string) => void, step = 1, lockedSlot?: React.ReactNode) => (
+        <label {...V}>
+            <span {...V}>
+                {title}
+                {lockedSlot}
+            </span>
             <input
-                type={isNumber ? "number" : "text"}
+                type="number"
+                min={0}
+                step={step}
                 value={value}
-                step={isNumber ? step : undefined}
                 disabled={!editable}
                 onChange={(e) => onChange(e.target.value)}
                 {...V}
@@ -337,36 +343,29 @@ export function ContourNode({ node }: NodeBodyProps) {
                             imageHeight={data?.imageHeight ?? 0}
                             contours={contours}
                             activeId={activeId}
-                            onSelect={editable && !alignMode ? selectContour : undefined}
-                            onPickPoint={editable && alignMode ? onPickEdge : undefined}
+                            onSelect={editable ? selectContour : undefined}
+                            onPickPoint={editable && alignMode === "manual" ? onPickEdge : undefined}
                             emptyText={
-                                hasInbound
-                                    ? data?.status === "failed"
-                                        ? "提取失败，点「重提」重试"
-                                        : "已连线，但上游卡片里还没有图纸 · 请先给上游上传图片"
-                                    : "还没有底图 · 从模板图片或核对表连线过来"
+                                !data?.sourceKey
+                                    ? doc.connections().some((c) => c.to === node.id)
+                                        ? "已连线，但上游卡片里还没有图纸 · 请先给上游上传图片"
+                                        : "还没有底图 · 从模板图片或核对表连线过来"
+                                    : status === "failed"
+                                      ? "提取失败，点「重新提取」重试"
+                                      : undefined
                             }
                         />
                     </div>
 
-                    {/* ② 滚动区：操作 + 三个折叠块 */}
+                    {/* ② 滚动区：三个胶囊开关块 */}
                     <div className="contour-scroll" {...V}>
-                        <div className="contour-actions" {...V}>
-                            <button type="button" disabled={!editable || busy || !contours.length} onClick={onAutoAlign} {...V}>
-                                <em {...V}>自动</em>
-                            </button>
-                            <button type="button" className={alignMode ? "on" : ""} disabled={!editable || !contours.length} onClick={() => setAlignMode((v) => !v)} {...V}>
-                                <em {...V}>手拉</em>
-                            </button>
-                            <button type="button" disabled={!editable || busy || !contours.length} onClick={onRebind} {...V}>
-                                <em {...V}>重绑</em>
-                            </button>
-                            <button type="button" disabled={!editable || !active} onClick={onCopy} {...V}>
-                                <em {...V}>复制</em>
-                            </button>
-                        </div>
-
-                        <Block title="参数" open={openParams} onToggle={() => setOpenParams((v) => !v)}>
+                        <Block
+                            icon={CONTOUR_ICONS.PARAMS}
+                            title="参数"
+                            extra={data?.paramsKey ? "" : "默认值"}
+                            open={openParams}
+                            onToggle={() => setOpenParams((v) => !v)}
+                        >
                             <div className="contour-grid" {...V}>
                                 {paramCell("threshold")}
                                 {paramCell("minArea")}
@@ -375,40 +374,78 @@ export function ContourNode({ node }: NodeBodyProps) {
                             </div>
                         </Block>
 
-                        <Block title="轮廓" extra={String(contours.length)} open={openLayers} onToggle={() => setOpenLayers((v) => !v)}>
+                        <Block
+                            icon={CONTOUR_ICONS.LAYERS}
+                            title="轮廓"
+                            extra={`${contours.length} 条${data?.bindSummary ? ` · 已绑 ${data.bindSummary.paired}/${data.bindSummary.rows}` : ""}`}
+                            open={openLayers}
+                            onToggle={() => setOpenLayers((v) => !v)}
+                        >
                             {contours.length === 0 ? (
                                 <div className="contour-block-empty" {...V}>还没有轮廓</div>
                             ) : (
                                 <div className="contour-layers" {...V}>
                                     {contours.map((c, i) => {
                                         const bt = bindText(c, rows);
+                                        const vb = contourThumbViewBox(c);
+                                        const d = contourPathD(c);
                                         return (
                                             <div
                                                 key={c.id}
                                                 className={`contour-layer-row${c.id === activeId ? " on" : ""}`}
                                                 onClick={() => selectContour(c.id)}
+                                                title={`${contourName(c, i)} · ${contourSizeText(c)}`}
                                                 {...V}
                                             >
-                                                <i style={{ background: String(c.color ?? "#888") }} {...V} />
+                                                {/* 缩略轮廓（用户：列表要显示轮廓形状）。退化时退回色点 */}
+                                                <span className="contour-thumb" {...V}>
+                                                    {vb && d ? (
+                                                        <svg viewBox={vb} preserveAspectRatio="xMidYMid meet" aria-hidden="true" {...V}>
+                                                            <path d={d} fill={String(c.color ?? "#3b82f6")} fillRule="evenodd" {...V} />
+                                                        </svg>
+                                                    ) : (
+                                                        <i style={{ background: String(c.color ?? "#3b82f6") }} {...V} />
+                                                    )}
+                                                </span>
                                                 <b {...V}>{contourName(c, i)}</b>
                                                 {c.copyCount && c.copyCount > 1 ? <em {...V}>×{c.copyCount}</em> : null}
                                                 <span className={`tone-${bt.tone}`} {...V}>{bt.text}</span>
                                                 <button
                                                     type="button"
                                                     title={c.visible === false ? "显示" : "隐藏"}
-                                                    onClick={(e) => { e.stopPropagation(); patchContour(c.id, { visible: c.visible === false }); }}
+                                                    aria-label={c.visible === false ? "显示" : "隐藏"}
+                                                    className="contour-icon-btn"
+                                                    onClick={(e) => { e.stopPropagation(); patchOne(c.id, { visible: c.visible === false }); }}
+                                                    dangerouslySetInnerHTML={{ __html: c.visible === false ? CONTOUR_ICONS.EYE_OFF : CONTOUR_ICONS.EYE }}
                                                     {...V}
-                                                >
-                                                    {c.visible === false ? "隐" : "显"}
-                                                </button>
+                                                />
                                                 <button
                                                     type="button"
                                                     title={c.locked ? "解锁" : "锁定"}
-                                                    onClick={(e) => { e.stopPropagation(); patchContour(c.id, { locked: !c.locked }); }}
+                                                    aria-label={c.locked ? "解锁" : "锁定"}
+                                                    className="contour-icon-btn"
+                                                    onClick={(e) => { e.stopPropagation(); patchOne(c.id, { locked: !c.locked }); }}
+                                                    dangerouslySetInnerHTML={{ __html: c.locked ? CONTOUR_ICONS.LOCK : CONTOUR_ICONS.UNLOCK }}
                                                     {...V}
-                                                >
-                                                    {c.locked ? "解" : "锁"}
-                                                </button>
+                                                />
+                                                <button
+                                                    type="button"
+                                                    title="复制这条轮廓"
+                                                    aria-label="复制这条轮廓"
+                                                    className="contour-icon-btn"
+                                                    onClick={(e) => { e.stopPropagation(); copyContour(c); }}
+                                                    dangerouslySetInnerHTML={{ __html: CONTOUR_ICONS.COPY }}
+                                                    {...V}
+                                                />
+                                                <button
+                                                    type="button"
+                                                    title="删除这条轮廓"
+                                                    aria-label="删除这条轮廓"
+                                                    className="contour-icon-btn danger"
+                                                    onClick={(e) => { e.stopPropagation(); deleteContour(c.id); }}
+                                                    dangerouslySetInnerHTML={{ __html: CONTOUR_ICONS.TRASH }}
+                                                    {...V}
+                                                />
                                             </div>
                                         );
                                     })}
@@ -417,22 +454,52 @@ export function ContourNode({ node }: NodeBodyProps) {
                         </Block>
 
                         <Block
+                            icon={CONTOUR_ICONS.PART}
                             title="部件"
-                            extra={active ? contourName(active, contours.indexOf(active)) : ""}
+                            extra={active ? contourName(active, contours.indexOf(active)) : "未选中"}
                             open={openParts}
                             onToggle={() => setOpenParts((v) => !v)}
                         >
                             {!active ? (
-                                <div className="contour-block-empty" {...V}>先在上面点一条轮廓，再来改属性</div>
+                                <div className="contour-block-empty" {...V}>先在预览或「轮廓」里点一条，再来改属性</div>
                             ) : (
-                                <div className="contour-grid" {...V}>
-                                    {partCell("名称", String(active.label ?? ""), (raw) => patchContour(active.id, { label: raw } as never))}
-                                    {partCell("物料", String(active.partName ?? ""), (raw) => patchContour(active.id, { partName: raw } as never))}
-                                    {partCell("数量", Number(active.copyCount ?? 1), (raw) => patchContour(active.id, { copyCount: Math.max(1, Math.round(Number(raw) || 1)) } as never), true)}
-                                    {partCell("宽 mm", Number((active as { physicalWidth?: number }).physicalWidth ?? 0), (raw) => patchContour(active.id, { physicalWidth: Math.max(0, Number(raw) || 0) } as never), true, 0.1)}
-                                    {partCell("高 mm", Number((active as { physicalHeight?: number }).physicalHeight ?? 0), (raw) => patchContour(active.id, { physicalHeight: Math.max(0, Number(raw) || 0) } as never), true, 0.1)}
+                                <>
+                                    <div className="contour-grid" {...V}>
+                                        {textCell("名称", String(active.label ?? ""), (raw) => patchOne(active.id, { label: raw }))}
+                                        {textCell("物料", String(active.partName ?? ""), (raw) => patchOne(active.id, { partName: raw }))}
+                                        {numCell("数量", Number(active.copyCount ?? 1), (raw) => patchOne(active.id, { copyCount: Math.max(1, Math.round(Number(raw) || 1)) }))}
+                                        {numCell("宽 mm", Number(active.physicalWidth ?? 0), (raw) => onSize("width", raw), 0.1)}
+                                        {numCell(
+                                            "高 mm",
+                                            Number(active.physicalHeight ?? 0),
+                                            (raw) => onSize("height", raw),
+                                            0.1,
+                                            <button
+                                                type="button"
+                                                className={`contour-aspect-lock${aspectLocked ? " on" : ""}`}
+                                                title={aspectLocked ? "已锁定宽高比（改一边另一边跟着变）" : "未锁定（改哪边就只改哪边）"}
+                                                aria-label="锁定宽高比"
+                                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); setAspectLocked((v) => !v); }}
+                                                {...V}
+                                            >
+                                                {aspectLocked ? "锁定" : "自由"}
+                                            </button>,
+                                        )}
+                                    </div>
+
+                                    {/* 核对表投递的两项信息（源项目显示在尺寸旁，不能少） */}
+                                    <div className="contour-meta" {...V}>
+                                        <span {...V}>核对表尺寸</span>
+                                        <b {...V}>{String((active as { sizeText?: string }).sizeText ?? "").trim() || "—"}</b>
+                                        <span {...V}>外接矩形</span>
+                                        <b {...V}>{contourRectText(active)}</b>
+                                        {String((active as { sizeHint?: string }).sizeHint ?? "").trim() ? (
+                                            <em className="warn" {...V}>{String((active as { sizeHint?: string }).sizeHint)}</em>
+                                        ) : null}
+                                    </div>
+
                                     <div className="contour-colors" {...V}>
-                                        <span {...V}>描边</span>
+                                        <span {...V}>描边色</span>
                                         {PRESET_COLORS.map((color) => (
                                             <button
                                                 key={color}
@@ -440,13 +507,13 @@ export function ContourNode({ node }: NodeBodyProps) {
                                                 className={`contour-swatch${String(active.color ?? "") === color ? " on" : ""}`}
                                                 style={{ background: color }}
                                                 title={color}
-                                                onClick={() => patchContour(active.id, { color })}
+                                                onClick={() => patchOne(active.id, { color })}
                                                 {...V}
                                             />
                                         ))}
                                     </div>
                                     <div className="contour-colors" {...V}>
-                                        <span {...V}>填充</span>
+                                        <span {...V}>填充色</span>
                                         {PRESET_COLORS.map((color) => (
                                             <button
                                                 key={color}
@@ -454,20 +521,45 @@ export function ContourNode({ node }: NodeBodyProps) {
                                                 className={`contour-swatch${String(active.fillColor ?? "") === color ? " on" : ""}`}
                                                 style={{ background: color }}
                                                 title={color}
-                                                onClick={() => patchContour(active.id, { fillColor: color })}
+                                                onClick={() => patchOne(active.id, { fillColor: color })}
                                                 {...V}
                                             />
                                         ))}
-                                        <button type="button" className="contour-swatch none" title="不填充" onClick={() => patchContour(active.id, { fillColor: "transparent" })} {...V} />
+                                        <button type="button" className="contour-swatch none" title="不填充" onClick={() => patchOne(active.id, { fillColor: "transparent" })} {...V} />
                                     </div>
-                                </div>
+                                </>
                             )}
                         </Block>
                     </div>
                 </>
             }
+            footerLeading={
+                <button
+                    type="button"
+                    className="generation-card-run contour-mode-btn"
+                    disabled={!editable}
+                    title={alignMode === "auto" ? "当前：自动拉直（重新提取时系统自动摆正）· 点一下切到手动" : "当前：手动拉直（点轮廓上的某条边转正）· 点一下切到自动"}
+                    onClick={toggleAlignMode}
+                    {...V}
+                >
+                    <span dangerouslySetInnerHTML={{ __html: CONTOUR_ICONS.SWAP }} {...V} />
+                    <b {...V}>{alignMode === "auto" ? "自动" : "手动"}</b>
+                </button>
+            }
+            footerActions={
+                <button
+                    type="button"
+                    className="generation-card-run generation-card-graph-run contour-re-btn"
+                    disabled={!editable || busy}
+                    title="重新从底图提取轮廓（参数改完后点这里生效）"
+                    onClick={() => void onReExtract()}
+                    {...V}
+                >
+                    <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.GRAPH_RUN }} {...V} />
+                    <b {...V}>{busy ? "提取中…" : "重新提取"}</b>
+                </button>
+            }
             note={note}
-            primary={{ label: busy ? "提取中…" : "重提", onClick: () => void onReExtract(), disabled: !editable || busy }}
         />
     );
 }

@@ -67,10 +67,50 @@ export function contourFill(contour: Partial<ContourData> | null | undefined, se
 export function contourStrokeWidth(contour: Partial<ContourData> | null | undefined, selected: boolean): number {
     const hidden = (contour as { visible?: unknown })?.visible === false;
     if (hidden) return 0;
-    return selected ? 2.4 : 1.2;
+    /**
+     * 细线口径（用户 2026-11-08：「目前轮廓线太粗，要很细的那种」）。
+     * 原来是 1.2 / 2.4，在放大后的预览里像马克笔描边，看不出零件的边。
+     * 现在改成发丝级：常态 0.75px、选中 1.5px（屏幕像素，配合 non-scaling-stroke 不随缩放变粗）。
+     * 保留"选中比常态粗一倍"的对比 —— 否则选中态在细线下一眼看不出来。
+     */
+    return selected ? 1.5 : 0.75;
 }
 
 /** 该不该画（visible:false 的不画；但**仍参与选择列表**，源项目同口径） */
 export function contourVisible(contour: Partial<ContourData> | null | undefined): boolean {
     return (contour as { visible?: unknown })?.visible !== false;
+}
+/**
+ * 一条轮廓的**缩略图 viewBox**（把这条轮廓自己的包围盒贴合到给定方框里）。
+ *
+ * 用途：轮廓列表每行左侧画一个小轮廓形状（用户 2026-11-08：「轮廓列表需要显示轮廓」）。
+ * 用轮廓自身的包围盒而不是整张底图，否则小零件在整图坐标系里只剩一个点。
+ * 退化（点数 < 1 或宽高为 0）返回 null —— 调用方退回画色点，不猜。
+ */
+export function contourThumbViewBox(contour: Partial<ContourData> | null | undefined): string | null {
+    const points = (contour?.points ?? []) as { x?: number; y?: number }[];
+    if (!points.length) return null;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const point of points) {
+        const x = Number(point?.x);
+        const y = Number(point?.y);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+    }
+    const w = maxX - minX;
+    const h = maxY - minY;
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;
+    // 留 6% 内边距，形状别贴边（否则细长件的边会被裁掉）
+    const pad = Math.max(w, h) * 0.06;
+    return `${round2(minX - pad)} ${round2(minY - pad)} ${round2(w + pad * 2)} ${round2(h + pad * 2)}`;
+}
+
+function round2(value: number): number {
+    return Math.round(value * 100) / 100;
 }
