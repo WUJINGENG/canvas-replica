@@ -1473,12 +1473,10 @@
         var(--canvas-param-fill);
 }
 
-/* ── 底栏两键（配色/尺寸全部沿用项目运行键 .generation-card-run）── */
-.contour-card .contour-mode-btn {
-    flex: 0 0 auto;
-}
-
-.contour-card .contour-re-btn {
+/* 底栏两个按钮：并排靠右（照截图）；图标尺寸走项目运行键的 12px */
+.contour-card .contour-footer-actions {
     margin-left: auto;
-    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 7px;
 }

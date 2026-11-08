@@ -533,31 +533,34 @@ export function ContourNode({ node }: NodeBodyProps) {
                     </div>
                 </>
             }
-            footerLeading={
-                <button
-                    type="button"
-                    className="generation-card-run contour-mode-btn"
-                    disabled={!editable}
-                    title={alignMode === "auto" ? "当前：自动拉直（重新提取时系统自动摆正）· 点一下切到手动" : "当前：手动拉直（点轮廓上的某条边转正）· 点一下切到自动"}
-                    onClick={toggleAlignMode}
-                    {...V}
-                >
-                    <span dangerouslySetInnerHTML={{ __html: CONTOUR_ICONS.SWAP }} {...V} />
-                    <b {...V}>{alignMode === "auto" ? "自动" : "手动"}</b>
-                </button>
-            }
             footerActions={
-                <button
-                    type="button"
-                    className="generation-card-run generation-card-graph-run contour-re-btn"
-                    disabled={!editable || busy}
-                    title="重新从底图提取轮廓（参数改完后点这里生效）"
-                    onClick={() => void onReExtract()}
-                    {...V}
-                >
-                    <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.GRAPH_RUN }} {...V} />
-                    <b {...V}>{busy ? "提取中…" : "重新提取"}</b>
-                </button>
+                /* 两个按钮**挨在一起放右下**（用户 2026-11-08：照截图那样并排）
+                 * 图标都用项目自带的（抄的，不是自绘）：RUN = 四角星（截图「运行」那个）、
+                 * GRAPH_RUN = 魔杖（截图「一键运行」那个）；配色用现成类，不另调数值。 */
+                <span className="contour-footer-actions" {...V}>
+                    <button
+                        type="button"
+                        className="generation-card-run"
+                        disabled={!editable}
+                        title={alignMode === "auto" ? "当前：自动拉直（重新提取时系统自动摆正）· 点一下切到手动" : "当前：手动拉直（点轮廓上的某条边转正）· 点一下切到自动"}
+                        onClick={toggleAlignMode}
+                        {...V}
+                    >
+                        <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.RUN }} {...V} />
+                        <b {...V}>{alignMode === "auto" ? "自动" : "手动"}</b>
+                    </button>
+                    <button
+                        type="button"
+                        className="generation-card-run generation-card-graph-run"
+                        disabled={!editable || busy}
+                        title="重新从底图提取轮廓（参数改完后点这里生效）"
+                        onClick={() => void onReExtract()}
+                        {...V}
+                    >
+                        <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.GRAPH_RUN }} {...V} />
+                        <b {...V}>{busy ? "提取中…" : "重新提取"}</b>
+                    </button>
+                </span>
             }
             note={note}
         />
