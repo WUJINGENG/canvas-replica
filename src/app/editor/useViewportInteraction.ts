@@ -14,7 +14,7 @@ import { panTo, zoomAtPoint, type Viewport } from "./viewportMath";
 import { intersectCards, marqueeFrom, mergeSelection, toWorldRect, type CardBox, type MarqueeRect } from "./marquee";
 import { dragDelta, dragMoved, dragOrigin, type DragOrigin } from "./dragMath";
 import { applySnap, buildSnapPlan, type SnapPlan } from "./snap";
-import { POINTER_OWNERS, WHEEL_OWNERS } from "./interaction/eventBoundary";
+import { POINTER_OWNERS, WHEEL_OWNERS, isInteractivePointerTarget } from "./interaction/eventBoundary";
 import { applyPortMagnets, resetPortMagnets } from "./interaction/portMagnet";
 import { isPlacementTool } from "./placement";
 import { makeResizeStart, resizeTo, type Corner, type ResizeNodeGeom, type ResizeStart } from "./resize";
@@ -184,7 +184,17 @@ export function useViewportInteraction(
              * 否则会误启动框选/拖卡，并且 preventDefault 会抑制元素自己的 click。
              */
             const tgt = e.target as Element | null;
-            if (tgt && POINTER_OWNERS.some((sel: string) => tgt.closest?.(sel))) return;
+            /**
+             * 事件边界：命中"元素自己拥有指针"的名单 → 让位。
+             * ★ 两个来源合成一条路（顺序无关，命中即让位）：
+             *   ① 类名名单（POINTER_OWNERS，标的各元素自带 stop 的那些）
+             *   ② **控件标签豁免**（input/textarea/select/button/contenteditable，照标的 VT 的写法）
+             * 少了 ② 就会出现「卡片里的输入框点不进、打不了字」——
+             * 因为下面拖卡分支会无条件 preventDefault，浏览器就不聚焦了。
+             * 表格卡（2026-11-07）和轮廓卡（2026-11-08）都栽在这一点上，
+             * 所以这次按标的的口径改成**标签级**，以后任何新卡片都不用再登记。
+             */
+            if (tgt && (isInteractivePointerTarget(tgt) || POINTER_OWNERS.some((sel: string) => tgt.closest?.(sel)))) return;
             /**
              * 端口：源码由端口自己的 handler（mx/Hf）处理并 stopPropagation。
              * 这里只让位（不 preventDefault、不 stopPropagation），

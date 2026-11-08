@@ -69,6 +69,33 @@ export const POINTER_OWNERS = [
     ".generation-card-actions",
 ] as const;
 
+/**
+ * 可交互控件 —— **按标签豁免**，命中即让位（不 preventDefault、不拖卡、不框选）。
+ *
+ * 【为什么需要这一条（2026-11-08 实测）】
+ *   上面那张类名白名单是"每加一张卡就要登记一次"的口径，漏登记就出现
+ *   「卡里的输入框点不进、打不了字」。表格那次（2026-11-07）栽过一次，
+ *   轮廓卡的参数输入框又栽第二次 —— 说明**按类名豁免这条路本身不对**。
+ *
+ * 【标的的设计（亲读反编译原文）】
+ *   卡片捕获 VT：
+ *     `if (!t_target.closest(".image-node, …") || t_target.closest("button, input, textarea, .media-controls, .video-frame-menu")) return;`
+ *   拖卡入口 Ai：
+ *     `if (e.kind === "sticky" || e.kind === "prompt") t.preventDefault();`  ← **普通卡根本不 preventDefault**
+ *   也就是：标的把"控件"当成天生的 let-through 区域，任何卡片都自动受益。
+ *
+ * 【本项目的落地】把同样的标签级豁免放进"事件边界"这一个单点，
+ *   舞台 handler 先查它 → 命中即让位。这样以后**任何新卡片的控件都自动可点**，
+ *   不需要再往类名白名单里补一行。
+ */
+export const INTERACTIVE_POINTER_SELECTOR =
+    "button, input, textarea, select, [contenteditable='true'], .media-controls, .video-frame-menu";
+
+/** 这次按下的目标是不是"控件"（控件自己处理，舞台让位） */
+export function isInteractivePointerTarget(target: EventTarget | null): boolean {
+    return !!(target as Element | null)?.closest?.(INTERACTIVE_POINTER_SELECTOR);
+}
+
 /** wheel 由元素自己拥有 */
 export const WHEEL_OWNERS = [
     /** 全屏面板是模态层：滚表格滚内容，不缩放画布（同 POINTER_OWNERS 注） */
