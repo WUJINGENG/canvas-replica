@@ -1338,8 +1338,8 @@
 .contour-card .contour-layer-row {
     display: flex;
     align-items: center;
-    gap: 5px;
-    height: 28px;
+    gap: 7px;
+    height: 30px;
     padding: 0 4px;
     border-radius: 7px;
     cursor: pointer;
@@ -1407,8 +1407,8 @@
 /* 行内图标按钮（眼/锁/复制/删）—— 自绘 SVG，细线语言 */
 .contour-card .contour-icon-btn {
     flex: 0 0 auto;
-    width: 17px;
-    height: 17px;
+    width: 18px;
+    height: 18px;
     display: grid;
     place-items: center;
     padding: 0;
@@ -1420,8 +1420,8 @@
 }
 
 .contour-card .contour-icon-btn svg {
-    width: 13px;
-    height: 13px;
+    width: 16px;
+    height: 16px;
     display: block;
 }
 
@@ -1479,4 +1479,26 @@
     display: flex;
     align-items: center;
     gap: 7px;
+}
+
+/* 行内图标配色（照标的：常态 ink-faint，激活/悬停转 accent） */
+.contour-card .contour-layer-row:hover > .contour-icon-btn,
+.contour-card .contour-layer-row.on > .contour-icon-btn {
+    color: var(--ink-soft);
+}
+
+.contour-card .contour-layer-row > .contour-icon-btn:hover {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--accent);
+}
+
+.contour-card .contour-layer-row > .contour-icon-btn.danger:hover {
+    background: color-mix(in srgb, #f64e4b 14%, transparent);
+    color: #f64e4b;
+}
+
+/* 锁定态：同一枚锁图标，用底色表达已锁（库内没有开锁图形，见 contourIcons.ts 注释） */
+.contour-card .contour-icon-btn.on {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--accent);
 }

@@ -423,9 +423,9 @@ export function ContourNode({ node }: NodeBodyProps) {
                                                     type="button"
                                                     title={c.locked ? "解锁" : "锁定"}
                                                     aria-label={c.locked ? "解锁" : "锁定"}
-                                                    className="contour-icon-btn"
+                                                    className={`contour-icon-btn${c.locked ? " on" : ""}`}
                                                     onClick={(e) => { e.stopPropagation(); patchOne(c.id, { locked: !c.locked }); }}
-                                                    dangerouslySetInnerHTML={{ __html: c.locked ? CONTOUR_ICONS.LOCK : CONTOUR_ICONS.UNLOCK }}
+                                                    dangerouslySetInnerHTML={{ __html: CONTOUR_ICONS.LOCK }}
                                                     {...V}
                                                 />
                                                 <button
