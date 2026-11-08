@@ -169,7 +169,11 @@ export function ContourNode({ node }: NodeBodyProps) {
         [doc, node.id, data?.framesKey],
     );
     /** 行（用于部件绑定/配对）—— 由 rows 类来源解析 */
-    const rowCtx = useMemo(() => rowsContextOf(doc.allNodes(), sources), [doc, sources]);
+    /* 传连线：rowsContextOf 要用它穿透到上游图片（否则 imagePath 永远空 → 显示"没有底图"）*/
+    const rowCtx = useMemo(
+        () => rowsContextOf(doc.allNodes(), doc.connections(), sources),
+        [doc, sources],
+    );
     const rows = rowCtx?.rows ?? [];
     const reviewImagePath = rowCtx?.imagePath ?? "";
 

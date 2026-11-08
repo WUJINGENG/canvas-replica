@@ -29,6 +29,7 @@ export function sourcesOfNode(
 /** 把 rows 类来源解析成"行 + 行所属的底图路径"（轮廓绑定/配对用）*/
 export function rowsContextOf(
     nodes: readonly NodeModel[],
+    connections: readonly { from: string; to: string }[],
     sources: readonly FlowSource[],
 ): { reviewNodeId: string; rows: ReviewRow[]; imagePath: string } | null {
     const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -45,10 +46,13 @@ export function rowsContextOf(
                 ...(Array.isArray(payload.box) && payload.box.length === 4 ? { box: payload.box as ReviewRow["box"] } : {}),
             };
         });
-    const review = byId.get(rowSource.fromNodeId);
-    const imagePath = String(
-        (businessOf(review ?? ({} as never)) as { sync?: { fromSha?: string } } | undefined)?.sync?.fromSha ?? "",
-    );
+    void byId;
+    /**
+     * 底图走**统一来源**：穿透到上游那张图片（baseImagePathOf）。
+     * 不能读核对表自己的 business.sync.fromSha —— 识别改写真身后它不再被写，永远空，
+     * 于是轮廓卡会一直显示"还没有底图"（实测踩过）。
+     */
+    const imagePath = baseImagePathOf(nodes, connections, rowSource.fromNodeId);
     return { reviewNodeId: rowSource.fromNodeId, rows, imagePath };
 }
 

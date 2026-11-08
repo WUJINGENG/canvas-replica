@@ -74,6 +74,17 @@ export function useCanvasDoc(initial?: CanvasGraph | null): CanvasDocState {
         setSelection((prev) => prev.filter((id) => !idSet.has(id)));
     };
 
+    /* ⚠ 临时诊断出口（测完删）：让外部能看到"内存里到底有几条线" */
+    if (typeof window !== "undefined") {
+        (window as unknown as { __canvasState?: unknown }).__canvasState = {
+            nodes,
+            connections,
+            nodeCount: nodes.length,
+            connCount: connections.length,
+            conns: connections.map((c) => ({ from: c.from, to: c.to, fromPort: c.fromPort, toPort: c.toPort })),
+        };
+    }
+
     return {
         nodes,
         setNodes,
