@@ -267,17 +267,56 @@ export function useConnectionDrag(args: {
          */
         const fromDef = (from as { pluginDefinition?: { id?: string; outputs?: { id: string; title?: string; type?: string }[] } | null }).pluginDefinition;
         const toDef = (to as { pluginDefinition?: { inputs?: { id: string; title?: string; type?: string }[] } | null }).pluginDefinition;
+        /**
+         * 端口对的选择：**先按用户点的，再按兼容性自动换**。
+         *
+         * 为什么不再"不兼容就直接拒绝"：
+         *   一个节点可以产出多种数据（图片 = 图片本身 + 识别出的行），
+         *   用户拖线表达的是"谁的数据给谁"，具体走哪个端口是实现细节 ——
+         *   系统应当挑一个能流过去的端口，而不是让用户自己猜该从哪个小圆点开始拖。
+         */
+        let resolvedFromPort = wasDrag.fromPort;
         if (fromDef && toDef) {
-            const sourcePort = (fromDef.outputs ?? []).find((p) => p.id === wasDrag.fromPort);
-            const targetPort = (toDef.inputs ?? []).find((p) => p.id === toPort);
-            if (sourcePort && targetPort) {
-                const compat = portCompatibility(sourcePort as never, targetPort as never);
-                if (!compat.ok) {
-                    // 不合法：不建连线（判据与提示都来自同一个纯函数）
-                    console.warn("[连线] 端口类型不兼容：", compat.reason);
-                    return;
+            const outs = fromDef.outputs ?? [];
+            const ins = toDef.inputs ?? [];
+            const compatible = (o: { id: string; type?: string }, i: { id: string; type?: string }) =>
+                portCompatibility(o as never, i as never).ok;
+
+            let chosen: { fromPort: string; toPort: string } | null = null;
+            const wantFrom = wasDrag.fromPort ? outs.find((p) => p.id === wasDrag.fromPort) : undefined;
+            const wantTo = toPort ? ins.find((p) => p.id === toPort) : undefined;
+
+            /* ① 双方都指定且兼容 → 尊重用户 */
+            if (wantFrom && wantTo && compatible(wantFrom, wantTo)) {
+                chosen = { fromPort: wantFrom.id, toPort: wantTo.id };
+            }
+            /* ② 用户指定了源端口但不兼容 → 换一个能收的目标端口 */
+            if (!chosen && wantFrom) {
+                const pick = ins.find((i) => compatible(wantFrom, i));
+                if (pick) chosen = { fromPort: wantFrom.id, toPort: pick.id };
+            }
+            /* ③ 用户指定了目标端口但不兼容 → 换一个能发的源端口 */
+            if (!chosen && wantTo) {
+                const pick = outs.find((o) => compatible(o, wantTo));
+                if (pick) chosen = { fromPort: pick.id, toPort: wantTo.id };
+            }
+            /* ④ 都没指定（从卡片本体拖出来）→ 找第一对兼容的 */
+            if (!chosen) {
+                outer: for (const o of outs) {
+                    for (const i of ins) {
+                        if (compatible(o, i)) {
+                            chosen = { fromPort: o.id, toPort: i.id };
+                            break outer;
+                        }
+                    }
                 }
             }
+            if (!chosen) {
+                console.warn("[连线] 这两个节点之间没有能流通的端口（类型都不兼容）");
+                return;
+            }
+            resolvedFromPort = chosen.fromPort;
+            toPort = chosen.toPort;
         }
 
         const id = (globalThis.crypto?.randomUUID?.() as string) || `conn_${Date.now()}`;
@@ -286,7 +325,7 @@ export function useConnectionDrag(args: {
             from: wasDrag.fromId,
             to: toId,
             kind: "ref",
-            ...(wasDrag.fromPort ? { fromPort: wasDrag.fromPort } : {}),
+            ...(resolvedFromPort ? { fromPort: resolvedFromPort } : {}),
             ...(toPort ? { toPort } : {}),
         });
         // 源码 Xi 第 11 步：Ve.value = [目标]
