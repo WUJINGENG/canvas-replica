@@ -19,6 +19,7 @@
  */
 import type { NodeModel } from "../nodes/nodeModel";
 import type { ReviewSync } from "./sync";
+import type { ContourParams } from "./contour/params";
 import type { ReviewRow } from "./reviewRows";
 
 /**
@@ -144,6 +145,74 @@ export type BusinessData = {
     touchedColumns?: Record<string, number[]>;
     /** 核对表：已标记（=锁定）的行 rid 列表（右键菜单「标记」写入；锁定行不可编辑） */
     verifiedRids?: string[];
+    /** 轮廓节点（自动提取）：来源/几何/参数/状态，见 BusinessContour */
+    contour?: BusinessContour;
+};
+
+/**
+ * 轮廓节点的业务数据（**自动提取专用**；手绘归钢笔节点）。
+ *
+ * 【存储口径】源项目把这些字段平铺在 `node.metadata.contourXxx`，
+ *   我们一律收在 `params.business.contour` 一个对象里（本工程铁律：业务数据只有一个命名空间，
+ *   见本文件顶部）。名字沿用源项目的语义，位置按我们的惯例 —— 抄逻辑不抄错骨架。
+ */
+export type BusinessContour = {
+    /**
+     * 上游来源（底图）。**建卡/连线变化时写一次**，卡片渲染只读这里、绝不回头查连线。
+     * 这是防漂移的第一条硬规则：来源只有一个真相 = 这个字段。
+     */
+    source?: BusinessContourSource;
+    /**
+     * 来源指纹（= 附件路径）。用来分辨"上游到底换没换图"：
+     *   · 指纹相同 → 什么都不做（不重提、不清用户手改）
+     *   · 指纹不同 → 换图了 → 清轮廓 + 重新提取
+     *   · 没有来源 → 连线被删 → 清轮廓（线断数据消失）
+     */
+    sourceKey?: string;
+    /** 轮廓数组（几何为**底图像素坐标**；算法层 ContourData 全集） */
+    contours: unknown[];
+    /** 底图原始像素尺寸（渲染与 mm 换算必需，缺了坐标就无从归一） */
+    imageWidth: number;
+    imageHeight: number;
+    /** 提取状态（run.status 是任务态，这个是业务态，两者不互相推导） */
+    status: "idle" | "extracting" | "done" | "failed";
+    /** 失败原因（给用户看的原文，不吞掉） */
+    error?: string;
+    /** 提取参数（唯一 owner 见 contour/params.ts） */
+    params?: ContourParams;
+    /** 参数指纹：只有真的变了才提示重提取（提取会覆盖手工修改） */
+    paramsKey?: string;
+    /** 当前选中的轮廓 */
+    activeId?: string | null;
+    /**
+     * 多选集合（图层面板 Shift/Ctrl 加选）。
+     * 存业务而不是组件 state：切节点/删节点自动隔离，不用手动清空。
+     */
+    selection?: string[];
+    /** 行↔轮廓绑定摘要（**仅用于状态行提示**；真相永远是 contour.partRowId） */
+    bindSummary?: {
+        rows: number;
+        withBox: number;
+        paired: number;
+        locked: number;
+        skipped: number;
+        unpaired: number;
+    } | null;
+    /** 自动拉直统计（状态行悬停说清"哪些是机器转正的"，否则用户看到形状变了不知从何而来） */
+    alignSummary?: { aligned: number; rotated: number; skipped: number } | null;
+};
+
+/**
+ * 轮廓的底图来源。
+ * 我们只有后端附件这一种存储（没有源项目的 IndexedDB 本地口径），
+ * 所以不做 `kind: "local"` 分支 —— 留一个永远走不到的分支就是留一坨死代码。
+ */
+export type BusinessContourSource = {
+    /** 来源节点 id（排查用；卡片渲染不依赖它，只读 path） */
+    nodeId: string;
+    /** 后端附件相对路径 */
+    path: string;
+    mimeType: string;
 };
 
 /** `params.business` 的读取入口（唯一） */
