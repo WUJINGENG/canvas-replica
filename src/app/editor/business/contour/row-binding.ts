@@ -1,0 +1,295 @@
+/**
+ * row-binding.ts —— 核对表「行」↔ 轮廓「块」的绑定（**业务层唯一实现**）
+ *
+ * 【算法不在这里重写】配对（覆盖率 + 全局最小代价指派）与回填补丁全部是源项目原样移植：
+ *   · algo/autoFillRun.ts  rowsToParts / buildFillRows / applyItemsOf
+ *   · algo/aiRead.ts       pairPartsToContours / buildApplyPatch
+ *   · algo/contourPipeline computeFill / applyPatchItems
+ * 本文件**一行几何都不算**，只做四件事：
+ *   ① 把 ReviewRow 摊成算法要的三个平行数组（rows / boxes / rowIds 同长同下标）
+ *   ② 剔除"没有文字定位框的行"（不参与配对，等用户手选 —— 不猜）
+ *   ③ 决定**哪些轮廓不许被自动改**（见下方"不抢占"）
+ *   ④ 把结果翻译成调用方要的形状（配了谁 / 谁没配 / 谁被跳过 / 谁被保护）
+ *
+ * ════════════════════════════════════════════════════════════════
+ * 【本项目的关键新增：重跑绑定**不得抢占**已绑定的轮廓】
+ * ════════════════════════════════════════════════════════════════
+ * 起因（用户 2026-11-08 裁定）：复制轮廓**继承 partRowId** ——
+ *   于是"同一个核对表行可以同时属于两条轮廓"成为合法状态。
+ * 若重跑绑定时不排除已绑定的轮廓，配对算法会把它们按几何就近**重新指派到别的行**，
+ *   结果是：用户复制出来的一条，莫名其妙抢了邻居行的名称/尺寸；
+ *   原本绑好的那条也可能被改绑。这是数据错乱，比"没配上"严重得多。
+ *
+ * 实现方式（**用算法现成的参数，不改算法**）：
+ *   buildFillRows 接受 lockedIds —— 落在里面的轮廓 checked=false，
+ *   再被 applyItemsOf 的 `r.checked || r.swapped` 过滤掉 → **完全不写补丁**
+ *   → 它现有的 partRowId 与名称/尺寸原样保留。
+ *   所以这里传 lockedIds = 用户锁定的 ∪ 已经绑定过的。
+ *   配对过程照跑（p.contourId 仍有值），只是不写回 —— 这正是我们要的语义。
+ *
+ * 【为什么"已绑定的行"不做排除】
+ *   既然用户允许一行对应多条轮廓（继承绑定），那"某行已被占用"就不是约束条件；
+ *   排除反而会让新轮廓配不上本该配的行。允许共享，才与用户的裁定自洽。
+ */
+import type { ReviewRow } from "../reviewRows";
+import { REVIEW_COLUMN_COUNT } from "../reviewRows";
+import { applyPatchItems, type ContourData } from "./algo/contourPipeline";
+import { applyItemsOf, buildFillRows, rowsToParts } from "./algo/autoFillRun";
+import { normalizeBox } from "./algo/box";
+import type { PairHow } from "./algo/aiRead";
+
+/** 尺寸单位：核对表「尺寸」列是 AI 识别出的**厘米**原文（如 60*40）。
+ *  源项目全项目默认 cm，buildApplyPatch 内部 toMm 会 ×10。改这里等于改全项目口径，别乱动。 */
+const ROW_UNIT = "cm" as const;
+
+/** 一条成功的绑定 */
+export type ContourRowPair = {
+    contourId: string;
+    /** 核对表行身份（已写进 contour.partRowId） */
+    rid: string;
+    /** 怎么配上的：inside=框主要落在轮廓里 / partial=只压上一部分 / nearest=靠得近 */
+    how: PairHow;
+};
+
+export type RowBindingResult = {
+    /** 回填后的轮廓（没配上的原样返回；输入不被修改） */
+    contours: ContourData[];
+    /** 本次新写入的绑定 */
+    pairs: ContourRowPair[];
+    /**
+     * 已经绑着、本次被**保护**而没有被自动改写的轮廓（含用户锁定的）。
+     * 单独一档而不是混进 lockedSkipped：用户要能分清"我锁的"和"它本来就绑好了"。
+     */
+    preserved: ContourRowPair[];
+    /** 配上了但因轮廓锁定而没写进去的 */
+    lockedSkipped: ContourRowPair[];
+    /** 图上没配上任何行的轮廓 id */
+    unpairedContourIds: string[];
+    /** 因为没有文字定位框而整行跳过的 rid */
+    skippedRids: string[];
+    stats: {
+        /** 上游核对表总行数 */
+        rows: number;
+        /** 有定位框、实际参与配对的行数 */
+        withBox: number;
+        /** 本次新绑定成功的行数 */
+        paired: number;
+        /** 被保护（已绑定/锁定）而没动的数量 */
+        preserved: number;
+        /** 配上了但锁定没写的数量 */
+        locked: number;
+    };
+};
+
+/** 这一行有没有可用的文字定位框（**没有框 = 不参与配对**的唯一判定处）。
+ *  为什么不"按数量相等 + 阅读顺序"猜：猜错会把名称/尺寸写到别的零件上，
+ *  比留空让人手选难发现得多（源项目注释原文同口径）。 */
+function hasUsableBox(row: ReviewRow | null | undefined): boolean {
+    return normalizeBox(row?.box) !== null;
+}
+
+/** ReviewRow.c → 算法要的 12 列字符串行（缺列补空串；列数取 REVIEW_COLUMN_COUNT，不硬编码 12） */
+function cellsOf(row: ReviewRow): string[] {
+    const cells = Array.isArray(row.c) ? row.c : [];
+    const out = new Array<string>(REVIEW_COLUMN_COUNT);
+    for (let i = 0; i < REVIEW_COLUMN_COUNT; i += 1) {
+        const v = cells[i];
+        out[i] = v === undefined || v === null ? "" : String(v);
+    }
+    return out;
+}
+
+/** 读出轮廓绑的行身份（面板/导出共用）。认不回返回 null —— 不猜。 */
+export function boundRidOf(contour: { partRowId?: unknown } | null | undefined): string | null {
+    const rid = String(contour?.partRowId ?? "").trim();
+    return rid || null;
+}
+
+/**
+ * 核对表行 → 轮廓 配对并回填。
+ *
+ * 纯函数：不碰 DOM、不发请求、不读全局状态。
+ *
+ * @param rows        上游核对表的行（params.business.rows）
+ * @param contours    当前轮廓
+ * @param imageWidth  底图原始像素宽（轮廓点与定位框共同的坐标系）
+ * @param imageHeight 底图原始像素高
+ * @param preserveBound 默认 true：**已绑定的轮廓不被自动改写**（复制继承绑定的必然要求）
+ */
+export function bindRowsToContours(input: {
+    rows: readonly ReviewRow[] | null | undefined;
+    contours: readonly ContourData[];
+    imageWidth: number;
+    imageHeight: number;
+    preserveBound?: boolean;
+}): RowBindingResult {
+    const allRows = Array.isArray(input.rows) ? input.rows : [];
+    const contours = Array.isArray(input.contours) ? input.contours : [];
+    const preserveBound = input.preserveBound !== false;
+
+    // ① 三平行数组**同步过滤**：只留有框的行。
+    //    漏掉任意一条同步都会让框和行错位（比不配更糟）—— 这是最容易出的错。
+    const keptRows: string[][] = [];
+    const keptBoxes: unknown[] = [];
+    const keptRids: string[] = [];
+    const skippedRids: string[] = [];
+    for (const row of allRows) {
+        if (!row) continue;
+        if (!hasUsableBox(row)) {
+            if (row.rid) skippedRids.push(String(row.rid));
+            continue;
+        }
+        keptRows.push(cellsOf(row));
+        keptBoxes.push(row.box);
+        keptRids.push(String(row.rid || ""));
+    }
+
+    /** ② 不许被自动改的轮廓 = 用户锁定的 ∪ 已绑定的（后者是"不抢占"的实现点） */
+    const protectedIds = new Set<string>();
+    const boundByContour = new Map<string, string>();
+    for (const contour of contours) {
+        const rid = boundRidOf(contour as { partRowId?: unknown });
+        if (rid) boundByContour.set(contour.id, rid);
+        if ((contour as { locked?: boolean }).locked || (preserveBound && rid)) {
+            protectedIds.add(contour.id);
+        }
+    }
+
+    const emptyResult: RowBindingResult = {
+        contours: contours as ContourData[],
+        pairs: [],
+        preserved: [...boundByContour.entries()].map(([contourId, rid]) => ({ contourId, rid, how: "nearest" as PairHow })),
+        lockedSkipped: [],
+        unpairedContourIds: contours.map((c) => c.id),
+        skippedRids,
+        stats: {
+            rows: allRows.length,
+            withBox: keptRows.length,
+            paired: 0,
+            preserved: boundByContour.size,
+            locked: 0,
+        },
+    };
+    // 没有有框的行 / 没有轮廓 → 不做无意义计算，但把"跳过/已保护"如实带出去
+    if (!keptRows.length || !contours.length) return emptyResult;
+
+    // ③ 配对 + 回填
+    //   ★ 这里**不用 computeFill** 而直接组合它的两步（rowsToParts + buildFillRows）：
+    //     computeFill 是源项目的便捷包装，签名里没有 lockedIds，
+    //     走它就等于把"被保护轮廓"这个信息丢掉 —— 实测踩过：
+    //     protectedIds 算出来了却没传下去，"不抢占"变成一句空话，
+    //     而 tsc 不会报（变量有 .add() 引用就不算未使用），只有断言能抓出来。
+    //     算法文件一行没改，只是用它的底层参数。
+    const parts = rowsToParts({
+        rows: keptRows,
+        boxes: keptBoxes,
+        rowIds: keptRids,
+        unit: ROW_UNIT,
+    });
+    const fill = buildFillRows({
+        jobId: "",
+        parts,
+        contours: contours as never[],
+        imageW: input.imageWidth,
+        imageH: input.imageHeight,
+        // 被保护的轮廓 → checked=false → applyItemsOf 里被过滤 → 完全不写补丁
+        lockedIds: protectedIds,
+    });
+    const items = applyItemsOf(fill.rows, ROW_UNIT);
+    const patched = applyPatchItems([{ id: "", contours: contours as ContourData[] }], items)[0].contours;
+
+    // ④ 分档：本次写入 / 被保护 / 配上了但锁定没写
+    const patchByContour = new Map(items.map((it) => [it.contourId, it.patch]));
+    const pairs: ContourRowPair[] = [];
+    const preserved: ContourRowPair[] = [];
+    const lockedSkipped: ContourRowPair[] = [];
+    for (const row of fill.rows) {
+        if (!row.contourId) continue;
+        const rid = String(row.rowId || "").trim();
+        // 没 rid 的行不构成"身份绑定"（导出时无从反查），如实不报
+        if (!rid) continue;
+        const patch = patchByContour.get(row.contourId);
+        if (patch && String((patch as { partRowId?: unknown }).partRowId || "") === rid) {
+            pairs.push({ contourId: row.contourId, rid, how: row.how });
+            continue;
+        }
+        // 没写进去的：区分"本来就绑着（被保护）"与"用户锁定"
+        const existing = boundByContour.get(row.contourId);
+        if (existing) {
+            preserved.push({ contourId: row.contourId, rid: existing, how: row.how });
+        } else {
+            lockedSkipped.push({ contourId: row.contourId, rid, how: row.how });
+        }
+    }
+    // 没参与本次配对讨论的已绑定轮廓（比如它配的那行这次没框了）也要如实算进"被保护"
+    const touched = new Set([...pairs, ...preserved, ...lockedSkipped].map((x) => x.contourId));
+    for (const [contourId, rid] of boundByContour) {
+        if (!touched.has(contourId)) preserved.push({ contourId, rid, how: "nearest" as PairHow });
+    }
+
+    return {
+        contours: patched,
+        pairs,
+        preserved,
+        lockedSkipped,
+        unpairedContourIds: fill.unpaired.filter((id: string) => !boundByContour.has(id)),
+        skippedRids,
+        stats: {
+            rows: allRows.length,
+            withBox: keptRows.length,
+            paired: pairs.length,
+            preserved: preserved.length,
+            locked: lockedSkipped.length,
+        },
+    };
+}
+
+/** 绑定摘要的形状（存进 params.business.contour.bindSummary） */
+export type ContourBindSummary = {
+    rows: number;
+    withBox: number;
+    paired: number;
+    locked: number;
+    skipped: number;
+    unpaired: number;
+    /** 被保护的已绑定数量（源项目没这一档，是"继承绑定"带来的新增） */
+    preserved: number;
+};
+
+/**
+ * 绑定结果 → 摘要。
+ *
+ * 为什么单列成函数：这张摘要有**两个生产者**（提取后自动绑一次、用户手动"重跑绑定"），
+ * 两处各拼一份字段迟早会漂（少一个 locked，用户就看不懂"配上的那块为什么没写进去"）。
+ */
+export function bindSummaryOf(binding: RowBindingResult): ContourBindSummary {
+    return {
+        rows: binding.stats.rows,
+        withBox: binding.stats.withBox,
+        paired: binding.stats.paired,
+        locked: binding.stats.locked,
+        skipped: binding.skippedRids.length,
+        unpaired: binding.unpairedContourIds.length,
+        preserved: binding.stats.preserved,
+    };
+}
+
+/**
+ * 绑定的 rid 在核对表里还找不找得到。
+ * 三种结果显示成三种状态（**stale 不静默清空**，要让用户看见并自己决定）：
+ *   · unbound 还没绑过
+ *   · ok      绑着且行还在
+ *   · stale   绑着但行已经没了（被删 / 重新识别换了新 rid）
+ *
+ * 注意：按用户裁定"复制继承绑定"，同一个 rid 可以同时被多条轮廓绑着 —— 所以这里
+ * 不做"一行只能被一条轮廓绑"的校验，那是错误约束。
+ */
+export function bindingStateOf(
+    contour: { partRowId?: unknown } | null | undefined,
+    rows: readonly ReviewRow[] | null | undefined,
+): { state: "unbound" | "ok" | "stale"; row: ReviewRow | null } {
+    const rid = boundRidOf(contour);
+    if (!rid) return { state: "unbound", row: null };
+    const hit = (Array.isArray(rows) ? rows : []).find((r) => r?.rid === rid) ?? null;
+    return hit ? { state: "ok", row: hit } : { state: "stale", row: null };
+}
