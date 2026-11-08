@@ -10,6 +10,17 @@
 import type { NodeModel } from "../nodeModel";
 
 export const TABLE_MIN_OUTPUT_COL_WIDTH = 132; // bbe（L39601）
+
+/**
+ * 表格**默认列宽**（按列序；超出长度的列用 DEFAULT_TABLE_COL_WIDTH_FALLBACK）。
+ *
+ * ★ 为什么收在这里：核对表与用料表必须长得一样（用户口径 2026-11-09）。
+ *   以前核对表有自己一套（reviewTable.REVIEW_COLUMN_WIDTHS），用料表没有 →
+ *   兜底成 240px，于是"用料表全屏很宽、核对表很紧凑"。现在只有这一份。
+ */
+export const DEFAULT_TABLE_COLUMN_WIDTHS = [64, 96, 132, 116, 64, 64, 64, 128, 64, 64, 64, 96];
+/** 超出一览表长度的列（用户自加列）用这个宽度 */
+export const DEFAULT_TABLE_COL_WIDTH_FALLBACK = 96;
 export const TABLE_EXTRA_WIDTH = 44;         // t$（L39601）
 export const TABLE_HEAD_HEIGHT = 38;         // wbe（L39601）
 export const TABLE_EMPTY_ROWS_HEIGHT = 44;   // kbe（L39601）
@@ -287,7 +298,13 @@ export function columnWidth(node: NodeModel, index: number, isInput: boolean, fi
     const cfg = tableConfigOf(node);
     const stored = storedWidth(isInput ? cfg.inputColumnWidths : cfg.columnWidths, index);
     if (stored !== null) return stored;
-    if (fixed) return isInput ? 112 : 240;
+    /**
+     * 全屏/固定模式：没有存过列宽时用**统一默认列宽**（不再一律 240）。
+     * 240 会让用料表／未存列宽的核对表显得很宽，与"紧凑 12 列"的观感不一致。
+     */
+    if (fixed) {
+        return isInput ? 112 : (DEFAULT_TABLE_COLUMN_WIDTHS[index] ?? DEFAULT_TABLE_COL_WIDTH_FALLBACK);
+    }
     if (isInput) return 112;
     const inputTotal = inputChannelsOf(node).reduce((acc, _c, i) => acc + columnWidth(node, i, true), 0);
     const storedOutputTotal = (cfg.columnWidths ?? []).reduce((acc: number, v) => {

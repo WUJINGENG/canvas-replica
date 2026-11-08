@@ -19,6 +19,7 @@ import type { NodeModel } from "../nodes/nodeModel";
 import { COL, REVIEW_COLUMNS, REVIEW_HEADERS } from "./reviewRows";
 import { tableConfigOf } from "../nodes/table/tableModel";
 import { setTableShape, writeTable } from "../nodes/table/tableOps";
+import { DEFAULT_TABLE_COLUMN_WIDTHS } from "../nodes/table/tableModel";
 
 /** 核对表的 nodeType（节点身份，与声明表 panelNodes/tableNodes 里的一致） */
 export const REVIEW_NODE_TYPE = "infinite-canvas.review";
@@ -30,7 +31,11 @@ export const REVIEW_NODE_TYPE = "infinite-canvas.review";
  *  ⚠ 全部必须 ≥ 64：`tableModel.storedWidth` 把 < 64 当成"用户没设过"，
  *  于是 `columnWidth(...,fixed=true)` 回落到 240 兜底 → 表宽暴涨到 1628px、
  *  右侧列被容器裁掉点不到（2026-11-07 实测：正是"右边格子点不进去"的真因）。 */
-export const REVIEW_COLUMN_WIDTHS = [64, 96, 132, 116, 64, 64, 64, 128, 64, 64, 64, 96];
+/**
+ * 核对表默认列宽 —— **引用表格层的唯一一份**（tableModel.DEFAULT_TABLE_COLUMN_WIDTHS）。
+ * 以前这里自己写死一份，用料表另有一套兜底 → 两张表全长不一样（用户 2026-11-09 反馈）。
+ */
+export const REVIEW_COLUMN_WIDTHS = DEFAULT_TABLE_COLUMN_WIDTHS;
 
 /** 该节点是不是核对表（按 nodeType 判定 —— 节点身份的唯一来源） */
 export function isReviewTable(node: Pick<NodeModel, "nodeType"> | null | undefined): boolean {

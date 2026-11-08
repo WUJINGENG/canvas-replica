@@ -18,7 +18,6 @@
 import { useEffect } from "react";
 import { V } from "@/shared/scopes";
 import type { NodeModel } from "../nodes/nodeModel";
-import { TableGrid } from "../nodes/table/TableGrid";
 import { TableEditorCore } from "../business/table/TableEditorCore";
 import { autoRowHeightLimits, tableConfigOf } from "../nodes/table/tableModel";
 import { dispatchIntent } from "../interaction/intents";
@@ -117,12 +116,13 @@ export function TableFullscreenPanel({ node, onClose }: { node: NodeModel; onClo
                         ) : null}
                     </nav>
                 </div>
-                {isReview ? (
-                    // 核对表：专属编辑内核（源项目 table-editor-view 全量移植）
-                    <TableEditorCore node={node} variant="fullscreen" rootClassName="table-fullscreen-scroll" />
-                ) : (
-                    <TableGrid node={node} variant="fullscreen" rootClassName="table-fullscreen-scroll" />
-                )}
+                {/*
+                  全屏**一律用同一个内核**（TableEditorCore）。
+                  用户口径 2026-11-09：「用料表和核对表内容格式完全一样，只是标题不一样」。
+                  以前按节点类型分了两个组件（核对表 TableEditorCore / 用料表 TableGrid），
+                  于是列宽、行号列、输入列全都不同 —— 现在统一。
+                */}
+                <TableEditorCore node={node} variant="fullscreen" rootClassName="table-fullscreen-scroll" />
             </div>
         </div>
     );
