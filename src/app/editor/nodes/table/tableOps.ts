@@ -95,10 +95,20 @@ export function removeRow(node: NodeModel, rowIndex: number): NodeModel {
     return writeCards(node, cfg.columns, cfg.rowCards.filter((_c, i) => i !== rowIndex));
 }
 
-/** 添加行（qI / L70224）：**出生地发号**（唯一发号入口 newUserRow） */
+/**
+ * 添加行（qI / L70224）：**出生地发号**（唯一发号入口 newUserRow）。
+ *
+ * ★ 同时写来源 src = { nodeId: **本节点**, identity: "本节点id|行id" }：
+ *   用户手输的行不是"没有来源"，而是**以自己为源头的真身**（用户 2026-11-08 口径）。
+ *   所以任何重算都不会删它，下游也能把它当"本表的原始数据"继续传下去。
+ */
 export function addRow(node: NodeModel): NodeModel {
     const cfg = tableConfigOf(node);
-    return writeCards(node, cfg.columns, [...cfg.rowCards, newUserRow(cfg.columns, ridSetOf(cfg.rowCards))]);
+    const card = newUserRow(cfg.columns, ridSetOf(cfg.rowCards));
+    return writeCards(node, cfg.columns, [
+        ...cfg.rowCards,
+        { ...card, src: { nodeId: node.id, identity: `${node.id}|${card.rid}` } },
+    ]);
 }
 
 /** 改列名（th>input onUpdate）：行卡片不受影响 */

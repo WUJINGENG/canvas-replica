@@ -161,17 +161,28 @@ export async function runFlowEngine(ctx: FlowEngineContext): Promise<boolean> {
  *   （若有中间态，空来源会被当成"上游都没了"而清数据，所以这个前提必须成立。）
  */
 export function recomputeAll(ops: CanvasOps): boolean {
-    const nodes = ops.getNodes();
-    const connections = ops.getConnections();
-    const deriveCtx: DeriveContext = { nodes, connections };
-    const writes: NodeModel[] = [];
-    for (const node of nodes) {
-        const sources = collectInboundSources(nodes, connections, node.id, SOURCE_PRODUCERS);
-        const result = deriveNode(node, sources, deriveCtx);
-        if (!result || result.node === node) continue;
-        writes.push(result.node);
+    /**
+     * 迭代到收敛（最多 8 轮兜底，防意外死循环）。
+     *
+     * 每轮：拿**当前最新** nodes 重新取上游原始数据 → 各自 derive → 有变化就写回。
+     * 因为数据是链式的（图片的行走进核对表、核对表的行再走进用料表），
+     * 一轮只能推进一层；幂等 + 迭代保证最终一致，且不会自激（无变化即停）。
+     */
+    let anyChange = false;
+    for (let round = 0; round < 8; round += 1) {
+        const nodes = ops.getNodes();
+        const connections = ops.getConnections();
+        const deriveCtx: DeriveContext = { nodes, connections };
+        const writes: NodeModel[] = [];
+        for (const node of nodes) {
+            const sources = collectInboundSources(nodes, connections, node.id, SOURCE_PRODUCERS);
+            const result = deriveNode(node, sources, deriveCtx);
+            if (!result || result.node === node) continue;
+            writes.push(result.node);
+        }
+        if (!writes.length) break; // 收敛
+        anyChange = true;
+        ops.patchNodes((prev) => prev.map((n) => writes.find((w) => w.id === n.id) ?? n));
     }
-    if (!writes.length) return false;
-    ops.patchNodes((prev) => prev.map((n) => writes.find((w) => w.id === n.id) ?? n));
-    return true;
+    return anyChange;
 }

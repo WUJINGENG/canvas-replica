@@ -17,12 +17,12 @@ import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { TableEditorCore } from "../table/TableEditorCore";
 import { sheetRowSource } from "../table/sheetRowSource";
-import { sheetSourceOf, sheetWriteBacks } from "../sheet";
+import { sheetSourceOf } from "../sheet";
+import { commitTableRows } from "../flow/commit";
 import { importRowsFromFile } from "../sheet/importRows";
 import { sortSheetRows, type CategorySystemMap } from "../sheet/sortRows";
 import { pickFiles } from "../upload";
 import { getBackend } from "../../../platform/backend";
-import { reviewRowSource } from "../table/reviewRowSource";
 
 import { TABLE_ICONS } from "../../nodes/tableIcons";
 
@@ -95,26 +95,20 @@ export function SheetBizNode({ node }: NodeBodyProps) {
      * 规则全在 sheetWriteBacks（纯函数）：只回**有来源(src)**的行、只回已存在的行、只回真的变了的格。
      * 这样用户改用料表，核对表跟着变；点行再看模板图，两边的值是同一份。
      */
-    const onAfterCommit = useCallback(
-        (previous: Parameters<typeof sheetWriteBacks>[0], next: Parameters<typeof sheetWriteBacks>[1]) => {
-            for (const write of sheetWriteBacks(previous, next)) {
-                doc.updateNode(write.reviewNodeId, (cur) => {
-                    const rowsOfReview = reviewRowSource.rowsOf(cur);
-                    const idx = rowsOfReview.findIndex((row) => row.rid === write.rid);
-                    if (idx < 0) return cur; // 来源行已不在（删了）→ 不回写（重算会自行收敛）
-                    const rows = rowsOfReview.map((row) => {
-                        if (row.rid !== write.rid) return row;
-                        const c = [...row.c];
-                        while (c.length <= write.col) c.push("");
-                        c[write.col] = write.value;
-                        return { ...row, c };
-                    });
-                    return reviewRowSource.commitRows(cur, rows);
-                });
-            }
+    /**
+     * 提交（方案 C，用户 2026-11-08）：内核上报编辑后的整表行 →
+     * 纯函数 commitTableRows 一次算出整张画布（本表 + 上游真身）→ setNodes 一次。
+     *
+     * 以前这里是"算出要回写哪些格 → 逐个 doc.updateNode"，属于两步式命令写入；
+     * 现在写入只有一个入口（flow/commit.ts），行归属由 src 决定，将来排版表/核算表接上同样适用。
+     */
+    const onCommitRows = useCallback(
+        (next: Parameters<typeof commitTableRows>[2], patch?: Record<string, unknown>) => {
+            doc.patchNodes?.((prev) => commitTableRows(prev, node.id, next, patch));
         },
-        [doc],
+        [doc, node.id],
     );
+
 
     /**
      * 点行 → 按 origin 回溯到核对表那一行，让画布高亮模板图上对应的位置。
@@ -185,7 +179,7 @@ export function SheetBizNode({ node }: NodeBodyProps) {
 
             {/* 内核直接挂在 .table-node 下（它是 position:relative 的现成定位父级），
                 不再套中间层 —— 与核对表卡同一结构。 */}
-            <TableEditorCore node={node} source={sheetRowSource} variant="card" onRowClick={onRowClick} onAfterCommit={onAfterCommit} />
+            <TableEditorCore node={node} source={sheetRowSource} variant="card" onRowClick={onRowClick} onCommitRows={onCommitRows} />
         </div>
     );
 }

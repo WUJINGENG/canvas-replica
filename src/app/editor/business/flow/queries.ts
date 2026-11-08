@@ -14,7 +14,7 @@ import type { ReviewRow } from "../reviewRows";
 import { businessOf } from "../types";
 import { framesKeyOf } from "../contour/frames";
 import type { BusinessContourSource } from "../types";
-import { collectInboundSources, type FlowSource } from "./source";
+import { collectInboundSources, nodeTypeOf, type FlowSource } from "./source";
 import { SOURCE_PRODUCERS } from "./producers";
 
 /** 某节点当前的全部上游原始数据 */
@@ -108,4 +108,36 @@ export function contourMismatchOf(
         storedPath: storedKey.split("\u0000").join(" + "),
         currentPath: sources.map((s) => s.path).join(" + "),
     };
+}
+
+/**
+ * 哪些图片节点"该去识别"（纯数据判断，界面层直接用）。
+ *
+ * 判据（三条同时满足）：
+ *   ① 它能产出 image 形态（= 是"带附件的图片节点"，按注册表判断，不硬编码类型）
+ *   ② 它还没有任何 rows 形态（= 真身里没有识别结果）
+ *   ③ 它当前不在"识别中/等待中"（避免重复派发同一个任务）
+ *
+ * ★ 这就是"上传即识别"的声明式实现：不依赖上传代码路径 ——
+ *   上传、粘贴、复制画布……只要图片拿到附件且没结果，就会被这里选中。
+ */
+export function imagesNeedingRecognition(
+    nodes: readonly NodeModel[],
+): { nodeId: string; imagePath: string }[] {
+    const out: { nodeId: string; imagePath: string }[] = [];
+    for (const node of nodes) {
+        const produce = SOURCE_PRODUCERS.get(nodeTypeOf(node));
+        if (!produce) continue;
+        const sources = produce(node);
+        const image = sources.find((s) => s.sourceKind === "image");
+        if (!image) continue; // 没附件 → 还没东西可识别
+        if (sources.some((s) => s.sourceKind === "rows")) continue; // 已经有结果
+        const status = String(node.run?.status ?? "");
+        /* 正在跑 / 排队中 → 别再发（否则同一张图会被反复送去识别，既花钱又制造保存风暴）*/
+        if (status === "running" || status === "pending") continue;
+        /* 已经失败过 → 不再自动重试（等用户手动触发；否则每次 nodes 变化都会重发一次）*/
+        if (status === "failed" || status === "error") continue;
+        out.push({ nodeId: node.id, imagePath: image.identity });
+    }
+    return out;
 }

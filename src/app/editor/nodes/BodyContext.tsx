@@ -45,6 +45,14 @@ export type BodyDoc = {
     /** 唯一写入口：正文改数据（行/单元格等）都走它，避免正文各自持有文档 */
     updateNode: (id: string, updater: (node: NodeModel) => NodeModel) => void;
     /**
+     * 批量替换节点（**一次 setNodes**）。
+     *
+     * 为什么需要它：表格编辑提交时可能同时改"本节点 + 上游真身"（方案 C），
+     * 逐个 updateNode 会写多次、渲染多次，还可能留下中间不一致态。
+     * 一次 patchNodes 把整批结果落下去，是唯一正确的写入方式。
+     */
+    patchNodes?: (fn: (prev: NodeModel[]) => NodeModel[]) => void;
+    /**
      * 写意图的唯一入口（源码正文里的 Xg/QA/Hp 等写入函数都落到 protocolParams/params）。
      * 由视图层绑定 dispatchIntent，正文不自持写逻辑（机制十三：单一口径）。
      */
@@ -117,6 +125,7 @@ export function BodyDocProvider({
     scale,
     editable,
     onUpdateNode,
+    onPatchNodes,
     openTableFullscreen,
     onHighlightSourceRow,
     highlightedSource,
@@ -147,6 +156,7 @@ export function BodyDocProvider({
     scale: number;
     editable: (nodeId: string) => boolean;
     onUpdateNode: (id: string, updater: (node: NodeModel) => NodeModel) => void;
+    onPatchNodes?: (fn: (prev: NodeModel[]) => NodeModel[]) => void;
     openTableFullscreen: (nodeId: string) => void;
     onHighlightSourceRow?: (reviewNodeId: string, sourceRid: string) => void;
     highlightedSource?: { reviewNodeId: string; rid: string } | null;
@@ -196,6 +206,7 @@ export function BodyDocProvider({
         highlightSourceRow: onHighlightSourceRow,
         highlightedSource,
         updateNode: onUpdateNode,
+        patchNodes: onPatchNodes,
         connections,
         runIntent,
         midjourneyEngines,

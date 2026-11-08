@@ -2,29 +2,29 @@
  * flow/derivers/review.ts —— 核对表：把**任何形态**的原始数据统一成 12 列表格。
  *
  * ══════════ 它接什么（用户口径 A2/A3）══════════
- *   图片（image）→ 需要后端识别 → 声明任务，结果回来时按 identity 归属到本表
- *   图纸（dxf）  → 行本来就在图纸节点上 → **同步**铺成表格行
- *   表格行（rows）→ 同行合并场景（表接表），按行铺
+ *   rows（图片识别出来的行 / 别的表的行）→ 同步铺成表格行
+ *   dxf（图纸解析出的行）                → 同步铺成表格行
+ *   image（图片本体）                    → 本表**不需要**（识别由图片节点自己做，
+ *                                          结果以 rows 形态流下来）；这里只用于判断"上游还在"
  *
  *   「来源数据类型不一样，由接收方角色定义接受什么，最后用一样数据结构呈现」
- *   本文件就是这句话的实现：三种来源，同一个 12 列出口。
  *
- * ══════════ 它怎么"断线清数据"（不写清理代码）══════════
- *   行带 src（来源身份）。重算时只保留：
- *     · 没有 src 的行（人工行/导入行/复制行）—— 永远保留
- *     · src.identity 仍在当前来源里的行
- *   来源没了 → identity 不在集合里 → 那行自然不在结果里 = 消失。
- *   所以本文件**没有任何 clear/remove 调用**。
+ * ══════════ 两种行，同一个来源模型 ══════════
+ *   · 投影行：src = { nodeId: 上游节点, identity: "<上游节点id>|<上游行id>" }
+ *             来源在 → 在；来源断 → 自然消失（不写任何清理代码）
+ *   · 自有行：src = { nodeId: **本节点**, identity: "<本节点id>|<行id>" }
+ *             **它是真身**（用户手输/导入/复制），任何重算都不会删它
+ *
+ *   ★ 所以"人工行"不是没有来源的孤儿，而是"以自己为源头的行"。
  */
 import { REVIEW_HEADERS } from "../../reviewRows";
 import { ridOfTaskRow, tableConfigOf, type TableRowCard } from "../../../nodes/table/tableModel";
 import { setTableShape } from "../../../nodes/table/tableOps";
 import { registerDeriver, type Deriver } from "../derive";
 
-/** DXF 来源的 payload 形态（与 producers.ts 的定义一致）*/
-type DxfPayload = { sha256: string; rows: readonly string[][] };
+/** 来自各形态原始数据的行（统一成卡片）*/
+type RowSeed = { rid: string; c: string[]; fromNodeId: string; rowId: string };
 
-/** 行内容是否与目标一致（用于判断"这次重算有没有变化"）*/
 function sameRows(a: readonly TableRowCard[], b: readonly TableRowCard[]): boolean {
     if (a.length !== b.length) return false;
     for (let i = 0; i < a.length; i += 1) {
@@ -32,8 +32,7 @@ function sameRows(a: readonly TableRowCard[], b: readonly TableRowCard[]): boole
         const y = b[i];
         if (x.rid !== y.rid) return false;
         if (x.src?.nodeId !== y.src?.nodeId || x.src?.identity !== y.src?.identity) return false;
-        if (x.c.length !== y.c.length) return false;
-        for (let j = 0; j < x.c.length; j += 1) if (x.c[j] !== y.c[j]) return false;
+        if (x.c.join("\u0001") !== y.c.join("\u0001")) return false;
         if (!!x.box !== !!y.box) return false;
     }
     return true;
@@ -42,56 +41,81 @@ function sameRows(a: readonly TableRowCard[], b: readonly TableRowCard[]): boole
 const derive: Deriver = (node, sources, _ctx) => {
     const columns = REVIEW_HEADERS.slice();
     const existing = tableConfigOf(node).rowCards;
+    const selfId = node.id;
 
-    /* ① 当前所有"能同步解释"的来源身份（图片来源靠异步识别，但身份同样在集合里）*/
-    const activeIdentities = new Set(sources.map((s) => s.identity));
-
-    /* ② 保留：人工行（无 src）+ 来源仍存在的派生行 */
-    const kept = existing.filter((card) => (card.src ? activeIdentities.has(card.src.identity) : true));
-
-    /* ③ 同步铺 DXF / 表格行来源（图片来源算不出来，交给任务）*/
-    const next: TableRowCard[] = kept.slice();
+    /* ① 当前来源集合（用 "<节点id>|<行id>" 作为投影行身份）*/
+    const live = new Set<string>();
+    const seeds: RowSeed[] = [];
     for (const source of sources) {
-        if (source.sourceKind !== "dxf" && source.sourceKind !== "rows") continue;
-
-        const rows: readonly (readonly string[] | string[])[] =
-            source.sourceKind === "dxf"
-                ? ((source.payload as DxfPayload).rows ?? [])
-                : [((source.payload as { c?: string[] }).c ?? []) as string[]];
-
-        rows.forEach((cells, index) => {
-            /**
-             * 行号由「来源身份 + 行序」确定性派生：
-             *   同一份图纸/同一批行重复重算 → 行号完全一致 → 下游引用不断、也不会重复插入。
-             */
-            const rid =
-                source.sourceKind === "dxf"
-                    ? ridOfTaskRow(source.identity, index)
-                    : `r${index}-p${source.identity.replace(/[^a-zA-Z0-9]/g, "").slice(0, 8)}x${index}`;
-            const card: TableRowCard = {
-                rid,
-                c: columns.map((_c, i) => String(cells[i] ?? "")),
-                src: { nodeId: source.fromNodeId, identity: source.sourceKind === "dxf" ? source.identity : `${source.fromNodeId}|${source.identity}` },
-            };
-            const at = next.findIndex((x) => x.rid === rid);
-            if (at >= 0) next[at] = card;
-            else next.push(card);
-        });
+        if (source.sourceKind === "rows") {
+            live.add(`${source.fromNodeId}|${source.identity}`);
+            const payload = source.payload as { rid?: string; c?: string[]; box?: number[] };
+            seeds.push({
+                rid: String(payload.rid ?? source.identity),
+                c: (payload.c ?? []).map((x) => String(x ?? "")),
+                fromNodeId: source.fromNodeId,
+                rowId: String(payload.rid ?? source.identity),
+            });
+        } else if (source.sourceKind === "dxf") {
+            const payload = source.payload as { rows?: string[][] };
+            (payload.rows ?? []).forEach((cells, index) => {
+                const rowId = `dxf-${index}`;
+                live.add(`${source.fromNodeId}|${rowId}`);
+                seeds.push({
+                    rid: ridOfTaskRow(source.identity, index),
+                    c: Array.isArray(cells) ? cells.map((x) => String(x ?? "")) : [],
+                    fromNodeId: source.fromNodeId,
+                    rowId,
+                });
+            });
+        }
     }
 
-    /* ④ 图片来源：同步算不出 → 声明生产任务（引擎执行，引擎不认识节点类型）*/
-    const tasks = sources
-        .filter((s) => s.sourceKind === "image")
-        .map((s) => ({
-            kind: "recognize-image" as const,
-            fromNodeId: s.fromNodeId,
-            imagePath: s.identity,
-            targetNodeId: node.id,
-        }));
+    /* ② 保留：自有行（真身）+ 来源仍存在的投影行；**顺序沿用原有顺序** */
+    const next: TableRowCard[] = [];
+    const usedRids = new Set<string>();
+    for (const card of existing) {
+        const src = card.src;
+        /* 没有来源身份的行（旧数据）→ 视为**自有行**并补上来源（以本节点为真身）*/
+        if (!src) {
+            next.push({ ...card, src: { nodeId: selfId, identity: `${selfId}|${card.rid}` } });
+            usedRids.add(card.rid);
+            continue;
+        }
+        const isOwn = src.nodeId === selfId;
+        if (!isOwn && !live.has(src.identity)) continue; // 来源已断 → 投影消失
+        next.push(card);
+        usedRids.add(card.rid);
+    }
 
-    /* ⑤ 无变化就返回同一个引用（引擎据此跳过写入，避免自激）*/
-    if (sameRows(existing, next)) return { node, ...(tasks.length ? { tasks } : {}) };
-    return { node: setTableShape(node, columns, next), ...(tasks.length ? { tasks } : {}) };
+    /* ③ 铺来源行（已有同 rid 的原位更新内容与来源，没有的追加末尾）*/
+    for (const seed of seeds) {
+        const src = { nodeId: seed.fromNodeId, identity: `${seed.fromNodeId}|${seed.rowId}` };
+        const at = next.findIndex((x) => x.rid === seed.rid);
+        if (at >= 0) {
+            next[at] = {
+                ...next[at],
+                c: columns.map((_c, i) => String(seed.c[i] ?? "")),
+                src,
+            };
+        } else {
+            next.push({ rid: seed.rid, c: columns.map((_c, i) => String(seed.c[i] ?? "")), src });
+        }
+        usedRids.add(seed.rid);
+    }
+
+    /* ④ 无变化 → 返回同一引用（引擎据此跳过写入，避免自激）*/
+    if (sameRows(existing, next) && existing.length === next.length) return { node };
+
+    /**
+     * ⑤ 本 deriver **不发生产请求**（纯函数）。
+     *
+     *   为什么：识别是**图片节点自己的生产行为**（上传/换图时触发，结果写图片节点的 business.rows）。
+     *   核对表只做一件事：把上游已经产出的行搬成 12 列表格。
+     *   所以"识别什么时候跑"跟本表无关 —— 也就没有"要不要去重"这类问题。
+     *   （需要重新识别时，用户点卡片上的重新识别按钮，走图片节点自己的动作。）
+     */
+    return { node: setTableShape(node, columns, next) };
 };
 
 registerDeriver("review", derive);

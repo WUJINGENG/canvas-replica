@@ -19,23 +19,55 @@
 import type { NodeModel } from "../../nodes/nodeModel";
 import { businessOf } from "../types";
 import { tableConfigOf } from "../../nodes/table/tableModel";
-import type { SourceProducer } from "./source";
+import type { FlowSource, SourceProducer } from "./source";
 import { nodeTypeOf } from "./source";
 
-/** 图片（产品主图 / 模板图片）：一份原始数据 = 一个附件 */
+/**
+ * 图片（产品主图 / 模板图片）：产出**两种**原始数据。
+ *
+ *   ① image 形态 —— 图片本身（轮廓要它算几何）
+ *   ② rows  形态 —— 识别出来的行（核对表要它铺表格）
+ *
+ * ★ 为什么行存在图片节点上（用户 2026-11-08 架构）：
+ *   「原始数据有唯一身份，不管传到几个节点，只有一份」。
+ *   识别产出的行就是"这张图的原始数据"，所以真身在**图片节点**（business.rows，与 DXF 同款位置）。
+ *   核对表/用料表拿到的都是投影 —— 两张核对表连同一张图，只有一份真身，天然唯一。
+ */
 const imageProducer: SourceProducer = (node) => {
-    const biz = businessOf(node) as { attachment?: { path?: string; mimeType?: string } } | undefined;
+    const biz = businessOf(node) as
+        | { attachment?: { path?: string; mimeType?: string }; rows?: { rid?: string; c?: string[]; box?: number[] }[] }
+        | undefined;
+    const out: FlowSource[] = [];
+
     const path = String(biz?.attachment?.path ?? "").trim();
-    if (!path) return []; // 还没上传 → 没有原始数据（不造空壳）
-    return [
-        {
+    if (path) {
+        out.push({
             fromNodeId: node.id,
             fromPort: "",
             sourceKind: "image",
             identity: path,
             payload: { path, mimeType: String(biz?.attachment?.mimeType ?? "image/png") },
-        },
-    ];
+        });
+    }
+
+    /* 识别出来的行：每行一份原始数据，身份 = 行 rid（与后端 uuid 同源，稳定）*/
+    for (const row of biz?.rows ?? []) {
+        const rid = String(row?.rid ?? "").trim();
+        if (!rid) continue; // 没有行身份的非法行不收（不猜）
+        out.push({
+            fromNodeId: node.id,
+            fromPort: "",
+            sourceKind: "rows",
+            identity: rid,
+            payload: {
+                rid,
+                c: (row.c ?? []).map((x) => String(x ?? "")),
+                ...(Array.isArray(row.box) && row.box.length === 4 ? { box: row.box } : {}),
+            },
+        });
+    }
+
+    return out;
 };
 
 /** 图纸 DXF：一份原始数据 = 一份图纸（rows 是解析出来的行，随身份一起走）*/

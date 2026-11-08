@@ -23,7 +23,7 @@ import { createCardOfRegisteredType } from "../creation";
 import { businessLink } from "./relations";
 import { placeRightOf, rectsOf, reviewTitleFor } from "./placement";
 import { rowsFromRecognition, type ReviewRow } from "./reviewRows";
-import { writeRecognitionRowsIntoReviewNode } from "./sync";
+
 import { getBackend } from "../../platform/backend";
 import { detectFromFileName } from "./dxf/name-category.js";
 import { setRun } from "./run";
@@ -88,6 +88,26 @@ function patchJob(ops: CanvasOps, reviewId: string, job: ReviewJob): void {
                       total: job.total,
                       ...(job.error ? { error: job.error } : {}),
                       ...(job.status === "running" ? { startedAt: n.run?.startedAt || Date.now() } : {}),
+                  })
+                : n,
+        ),
+    );
+}
+
+/**
+ * 图片节点自己的运行态（没有核对表可显示时用它）。
+ * 与 patchJob 同一套字段（node.run），只是落在图片节点上。
+ */
+function patchJobOnImage(ops: CanvasOps, imageNodeId: string, job: ReviewJob): void {
+    ops.patchNodes((prev) =>
+        prev.map((n) =>
+            n.id === imageNodeId
+                ? setRun(n, {
+                      status: job.status,
+                      ...(job.id ? { taskId: job.id } : {}),
+                      done: job.done,
+                      total: job.total,
+                      ...(job.error ? { error: job.error } : {}),
                   })
                 : n,
         ),
@@ -195,25 +215,28 @@ export function dispatchRecognitionItems(args: {
          *   那份原始数据就不在下游可用的集合里了，**结果必须丢弃**，不能写回去。
          *   （后端任务可能已经在跑完 —— 我们只负责不再把它变成派生数据。）
          */
-        const stillLinked = !!imageNodeId && ops.getConnections().some((c) => c.from === imageNodeId && c.to === reviewId);
-        if (!stillLinked) {
-            settled.set(reviewId, "failed");
-            patchJob(ops, reviewId, { id: taskId, status: "failed", done: 1, total, failed: 1, error: "来源线已断开，识别结果已作废" });
+        /**
+         * 来源还在不在：
+         *   · 有目标表 → 必须还有「图片 → 该表」那条线（线断了这份结果就作废，用户口径 B）
+         *   · 没有目标表 → 识别归图片自己，只要图片节点还在就写（行写进图片的真身）
+         */
+        const imageAlive = !!imageNodeId && ops.getNodes().some((n) => n.id === imageNodeId);
+        const linkedOk = reviewId ? ops.getConnections().some((c) => c.from === imageNodeId && c.to === reviewId) : true;
+        if (!imageAlive || !linkedOk) {
+            if (reviewId) {
+                settled.set(reviewId, "failed");
+                patchJob(ops, reviewId, { id: taskId, status: "failed", done: 1, total, failed: 1, error: "来源线已断开，识别结果已作废" });
+            }
             continue;
         }
+        /**
+         * 写**图片节点**（真身）：这张图识别出来的行 = 它的原始数据。
+         * 核对表不存行，靠 derive 投影出表格（两张表连同一张图也只有一份真身）。
+         */
         ops.patchNodes((prev) =>
-            prev.map((n) =>
-                n.id === reviewId
-                    ? writeRecognitionRowsIntoReviewNode(n, rows, {
-                          // 来源 = 图片节点（不是核对表自己）
-                          fromCardId: imageNodeId,
-                          fromSha: path,
-                          kind: "image",
-                          at: Date.now(),
-                      })
-                    : n,
-            ),
+            prev.map((n) => (n.id === imageNodeId ? writeRecognitionRowsIntoImageNode(n, rows, { fromSha: path }) : n)),
         );
+        /* 核对表上继续显示"提取中/完成"（用户口径：交互留在核对表）*/
         settled.set(reviewId, "ok");
         written[reviewId] = rows.length;
         patchJob(ops, reviewId, { id: taskId, status: "done", done: 1, total, failed: 0 });
@@ -232,6 +255,35 @@ export function imageInputOfNode(node: NodeModel): RecognitionImageInput | null 
     const category = detectFromFileName(String(biz?.attachment?.fileName || node.title || "")).category;
     return { node, ref, category };
 }
+/**
+ * 把识别出来的行写成**图片节点自己的原始数据**（business.rows）。
+ *
+ * ★ 为什么写在图片而不是核对表（用户 2026-11-08 架构）：
+ *   「原始数据有唯一身份，不管传到几个节点，只有一份」——
+ *   识别产出的行就是"这张图的原始数据"，所以真身在图片节点。
+ *   核对表/用料表拿到的都是投影（derive 出来），所以两张表连同一张图也只有一份真身。
+ *
+ * 进度状态仍然写核对表（用户口径：识别的转圈/蚂蚁线留在核对表上）——
+ *   一个说"这份数据正在产出"（核对表 run），一个说"产出的是什么"（图片 business.rows），不冲突。
+ */
+export function writeRecognitionRowsIntoImageNode(
+    node: NodeModel,
+    rows: readonly ReviewRow[],
+    sync: { fromSha: string },
+): NodeModel {
+    const stored = rows.map((row) => ({
+        rid: row.rid,
+        c: row.c.map((x) => String(x ?? "")),
+        ...(row.box ? { box: row.box } : {}),
+    }));
+    return withBusiness(node, {
+        // 真身：这张图的识别结果（一份，唯一）
+        rows: stored as never,
+        // 记录识别自哪份附件（换图时据此判断是否要重识别）
+        sync: { fromCardId: node.id, fromSha: String(sync.fromSha ?? ""), kind: "image", at: Date.now() } as never,
+    });
+}
+
 /** 轮询间隔与上限：单张最长 240s（后端 attempt timeout），整批可能更久 → 给到 10 分钟 */
 const POLL_INTERVAL_MS = 2000;
 const POLL_MAX_TIMES = 300;
@@ -259,8 +311,14 @@ export async function runBatchRecognition(args: {
      *   于是画布上冒出多余的核对表。线是唯一真相，执行体不该自己推断。
      */
     targets?: { imageNodeId: string; reviewNodeId: string }[];
+    /**
+     * 没有 targets 时，要不要"一图一表"自动建核对表。
+     *   · 会话批量入口 → true（保留原有便利）
+     *   · 单张上传识别 → **false**（识别是图片自己的生产行为，不擅自建表）
+     */
+    autoCreateReview?: boolean;
 }): Promise<RecognitionSummary> {
-    const { images, ops, canvasId, modelNumber = "", notes = {}, targets } = args;
+    const { images, ops, canvasId, modelNumber = "", notes = {}, targets, autoCreateReview = true } = args;
     if (!images.length) return { ok: 0, failed: 0, rows: 0, message: "没有可识别的图片" };
 
     // ── 1) 建立「附件路径 → 核对表」映射 ──
@@ -272,10 +330,31 @@ export async function runBatchRecognition(args: {
     for (const img of images) {
         // 目标表：优先用线给的；没有才自动建（自动入口）
         const targetId = targetByImage.get(img.node.id);
+        /* 目标表：线给的优先；没有 targets 时只有"允许自动建表"才建（单张上传不建）*/
         const review = targetId
             ? ops.getNodes().find((n) => n.id === targetId) ?? null
-            : ensureReviewNodeFor(img.node, ops, occupancy);
-        if (!review) continue;
+            : autoCreateReview
+              ? ensureReviewNodeFor(img.node, ops, occupancy)
+              : null;
+        /**
+         * 没有目标表时（单张上传）：识别只针对"图片节点"跑，行写进图片节点的真身。
+         * 状态没地方显示（没有核对表）—— 就用图片自己的 run 状态，
+         * 等用户连表之后，核对表 derive 会把行投影出来。
+         */
+        if (!review) {
+            pairs.push({
+                reviewId: "",
+                imageNodeId: img.node.id,
+                source: {
+                    ref: img.ref,
+                    kind: "path",
+                    ...(img.category ? { category: img.category } : {}),
+                    ...(notes[img.ref] ? { note: notes[img.ref] } : {}),
+                },
+            });
+            patchJobOnImage(ops, img.node.id, { status: "pending", done: 0, total: 1, failed: 0 });
+            continue;
+        }
         pairs.push({
             reviewId: review.id,
             imageNodeId: img.node.id,

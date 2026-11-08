@@ -97,6 +97,7 @@ export function TableEditorCore({
     rootClassName,
     onRowClick,
     onAfterCommit,
+    onCommitRows,
 }: {
     node: NodeModel;
     /** 数据源（读行/写行/角色/候选词源）。不传则按节点类型自动选（tableRowSourceOf） */
@@ -111,6 +112,15 @@ export function TableEditorCore({
      * 内核不关心回写规则 —— 只负责在**数据真的写下去之后**通知一次。
      */
     onAfterCommit?: (previous: ReviewRow[], next: ReviewRow[]) => void;
+    /**
+     * 提交行（方案 C）：给了它，内核**不再自己写节点**，
+     * 而是把"编辑后的整表行"上报给卡片层 —— 由 flow/commit 一次性算出整张画布
+     * （本节点 + 上游真身），再 setNodes 一次。
+     *
+     * 为什么这样：编辑一行可能同时要改"本表"和"上游真身"，
+     * 分两次命令式写入会有中间不一致态，也无法纯函数断言。
+     */
+    onCommitRows?: (rows: ReviewRow[], patch?: Record<string, unknown>) => void;
 }) {
     /** 不传就按 nodeType 选；两种表格卡走同一内核，只是数据源不同 */
     const rowSource = source ?? tableRowSourceOf(node);
@@ -128,10 +138,15 @@ export function TableEditorCore({
     // ══════════ 写库：一切数据改动经这里（快照→落库，可撤可重做）══════════
     const commitRows = useCallback(
         (next: ReviewRow[]) => {
-            doc.updateNode(node.id, (cur) => rowSource.commitRows(cur, next));
+            if (onCommitRows) {
+                // 上报：卡片层用 flow/commit 一次算完（本表 + 上游真身）后 setNodes
+                onCommitRows(next);
+            } else {
+                doc.updateNode(node.id, (cur) => rowSource.commitRows(cur, next));
+            }
             onAfterCommit?.(rows, next);
         },
-        [doc, node.id, rowSource, onAfterCommit, rows],
+        [doc, node.id, rowSource, onAfterCommit, onCommitRows, rows],
     );
     /**
      * 表内撤销/重做栈（组件内存，不写文档 —— Excel 语义：编辑栈归表格）。
@@ -377,14 +392,20 @@ export function TableEditorCore({
             /** 编辑提交也进撤销栈（Excel：改一格撤得回一格 —— 与粘贴/填充同纪律） */
             historyRef.current = [...historyRef.current.slice(-49), rows];
             futureRef.current = [];
-            doc.updateNode(node.id, (cur) => {
-                const withRows = rowSource.commitRows(cur, nextRows);
-                return withBusiness(withRows, { role: rowSource.role, touchedColumns: { ...touchedColumns, ...nextTouched } });
-            });
+            const nextPatch = { touchedColumns: { ...touchedColumns, ...nextTouched } };
+            if (onCommitRows) {
+                // 上报（同 commitRows 的口径）：一次算出整张画布
+                onCommitRows(nextRows, nextPatch);
+            } else {
+                doc.updateNode(node.id, (cur) => {
+                    const withRows = rowSource.commitRows(cur, nextRows);
+                    return withBusiness(withRows, { role: rowSource.role, touchedColumns: nextPatch.touchedColumns });
+                });
+            }
             onAfterCommit?.(rows, nextRows);
             setEditing(null);
         },
-        [columns.length, doc, editing, node.id, rows, touchedColumns, rowSource, onAfterCommit],
+        [columns.length, doc, editing, node.id, rows, touchedColumns, rowSource, onAfterCommit, onCommitRows],
     );
 
     const startEditAt = useCallback(

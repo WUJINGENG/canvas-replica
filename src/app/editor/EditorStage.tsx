@@ -68,10 +68,11 @@ import { Toast } from "./view/Toast";
 import { StageHint } from "./StageHint";
 import { loadSkills, useSkillCatalog } from "./skills/skillCatalogStore";
 import { runFlowEngine, recomputeAll } from "./business/flow";
+import { imagesNeedingRecognition } from "./business/flow/queries";
 import { businessRoleOfType } from "./business/businessFlow";
 import { withBusiness } from "./business/types";
 import { runningConnectionIds } from "./business/connectionRun";
-import { resumeRunningRecognitions, type CanvasOps } from "./business/recognition";
+import { imageInputOfNode, resumeRunningRecognitions, runBatchRecognition, type CanvasOps } from "./business/recognition";
 
 export type Viewport = { x: number; y: number; scale: number };
 
@@ -311,6 +312,44 @@ export function EditorStage({
         recomputeAll(ops);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+
+    /**
+     * ══════════ 上传即识别（用户 2026-11-08 架构）══════════
+     *
+     * 识别是**图片节点自己的生产行为**：一张图拿到附件、还没有识别结果 → 就该去识别，
+     * 与"连没连线"无关（行先存在图片节点里，用户之后连表就会投影出来）。
+     *
+     * 判据全在 flow/queries.imagesNeedingRecognition（纯数据）：
+     *   有附件 + 没有 rows + 不在识别中 → 选中。
+     * 选中后**一次批量提交**（N 张合成一个任务，避开后端并发上限 3）。
+     * 发起后图片节点立刻变成 running → 下一轮不会再被选中（天然幂等，不需要额外记忆）。
+     */
+    useEffect(() => {
+        const need = imagesNeedingRecognition(nodes);
+        if (!need.length) return;
+        const images = need
+            .map((item) => {
+                const node = nodes.find((n) => n.id === item.nodeId);
+                return node ? imageInputOfNode(node) : null;
+            })
+            .filter((x): x is NonNullable<typeof x> => !!x);
+        if (!images.length) return;
+        const ops: CanvasOps = {
+            getNodes: () => nodes,
+            getConnections: () => connections,
+            patchNodes: (fn) => setNodes((p) => fn(p)),
+            patchConnections: (fn) => setConnections((p) => fn(p)),
+        };
+        void runBatchRecognition({
+            images,
+            ops,
+            canvasId,
+            ...(modelNumber ? { modelNumber } : {}),
+            // 识别归图片自己：不擅自建核对表（用户讨厌"乱建表"）
+            autoCreateReview: false,
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [nodes]);
 
     /**
      * 正文层写操作的唯一入口：绑定 dispatchIntent（意图层）。
@@ -1027,6 +1066,7 @@ export function EditorStage({
                 onHighlightSourceRow={handleHighlightSourceRow}
                 highlightedSource={highlightedSource}
                 onUpdateNode={(id, updater) => setNodes((prev) => prev.map((n) => (n.id === id ? updater(n) : n)))}
+                    onPatchNodes={(fn) => setNodes((prev) => fn(prev))}
                 connections={() => connections}
                 runIntent={runIntentForDoc}
                 /** 源码 cs(id, additive) L64435：正文点上游文本卡按钮 → 选中它 */
@@ -1364,6 +1404,7 @@ export function EditorStage({
                     onHighlightSourceRow={handleHighlightSourceRow}
                     highlightedSource={highlightedSource}
                     onUpdateNode={(id, updater) => setNodes((prev) => prev.map((n) => (n.id === id ? updater(n) : n)))}
+                    onPatchNodes={(fn) => setNodes((prev) => fn(prev))}
                 >
                     {(() => {
                         const fsNode = nodes.find((n) => n.id === tableFullscreenId);

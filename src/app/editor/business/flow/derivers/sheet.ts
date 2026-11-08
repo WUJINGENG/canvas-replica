@@ -68,7 +68,13 @@ const derive: Deriver = (node, sources, _ctx) => {
 
     /* ② 先按现有顺序保留：人工行 + 仍能对上来源的派生行（**顺序不改**）*/
     const next: TableRowCard[] = [];
+    const selfId = node.id;
     for (const card of existing) {
+        /* ① 自有行（src 指向自己）= 真身：人工/导入/复制行，**任何重算都不删** */
+        if (card.src && card.src.nodeId === selfId) {
+            next.push(card);
+            continue;
+        }
         if (!card.src) {
             /**
              * 没有来源的行分两种：
