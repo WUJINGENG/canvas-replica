@@ -1502,3 +1502,39 @@
     background: color-mix(in srgb, var(--accent) 16%, transparent);
     color: var(--accent);
 }
+
+/* 多帧预览（上游几张图就几块）：每块自己的 viewBox，纵向排列、卡内滚动 */
+.contour-preview-frames {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    max-height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    padding: 6px;
+}
+
+.contour-preview-frame {
+    position: relative;
+    flex: 0 0 auto;
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--line-soft);
+    border-radius: 8px;
+    background: var(--canvas-empty-surface);
+}
+
+.contour-preview-frame.single {
+    border: 0;
+    border-radius: 0;
+}
+
+/* 列表里的帧分组标题（多图时才有） */
+.contour-card .contour-frame-caption {
+    padding: 2px 0 3px 2px;
+    color: var(--ink-faint);
+    font: 600 8.5px/1 var(--font);
+    letter-spacing: 0.02em;
+}

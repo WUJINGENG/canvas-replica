@@ -22,8 +22,9 @@ import { sheetRowSource } from "./table/sheetRowSource";
 import { tableConfigOf } from "../nodes/table/tableModel";
 import { getBackend } from "../../platform/backend";
 // 轮廓（自动提取）：来源解析与提取执行体都在 contour/ 里，本文件只负责"按规则派发"
-import { resolveContourReviewRows, resolveContourSource } from "./contour/upstream-source";
-import { clearBindingsOfNode, clearContoursOfNode, contourNeedsRecovery, extractContoursIntoNode, withAdoptedSource } from "./contour/extract";
+import { resolveContourReviewRows, resolveContourSources } from "./contour/upstream-source";
+import { clearBindingsOfNode, clearContoursOfNode, contourNeedsRecovery, extractContoursIntoNode } from "./contour/extract";
+import { withSources } from "./contour/frames";
 import { contourParamsOf } from "./contour/params";
 import { businessOf } from "./types";
 
@@ -183,23 +184,33 @@ export async function runLineEngine(ctx: LineEngineContext): Promise<boolean> {
     for (const contourId of contourTargets) {
         const nodesNow = ops.getNodes();
         const connsNow = ops.getConnections();
-        const resolved = resolveContourSource(nodesNow, connsNow, contourId);
-        if (!resolved) continue; // 没底图可描（如 DXF 直连）→ 不猜、不跑，卡片会显示"未接底图"
+        /**
+         * 铁律一（线只传数据 / 全收）：**取全部上游位图**，不再有"只取第一张"和优先级规则。
+         * 两张图连进来就是两次提取，各成一帧。
+         */
+        const sources = resolveContourSources(nodesNow, connsNow, contourId);
         const current = nodesNow.find((n) => n.id === contourId);
         if (!current) continue;
-        // 指纹相同就不重提（用户可能刚手工改过几何，白跑一次等于覆盖他的成果）
-        // **例外**：来源认领了但几何从没提出过（旧 bug 留下的残局）→ 必须补提，
-        //   否则用户"删线重连"也会被指纹挡住，永远救不回来。
-        const adopted = withAdoptedSource(current, resolved);
+
+        /**
+         * 帧集合按来源重建（纯函数）：同路径的帧保留原几何/状态，新来源建空帧、消失的来源丢帧。
+         * 必须**先用返回值继续干活**，不能写完再 getNodes() 回读 ——
+         * 跨 React 异步 setState 读到的是旧值（2026-11-08 踩过：卡片永远"未接底图"）。
+         */
+        const adopted = withSources(current, sources);
+        // 指纹没变、也不欠补提 → 跳过（用户可能刚手工改过几何，白跑一次等于覆盖他的成果）
         if (!adopted.changed && !contourNeedsRecovery(current)) continue;
         const adoptedNode = adopted.node;
         if (adopted.changed) contourPort.updateNode(contourId, () => adoptedNode);
+
         const rowsInfo = resolveContourReviewRows(nodesNow, connsNow, contourId);
         await extractContoursIntoNode({
             node: adoptedNode,
             port: contourPort,
             params: contourParamsOf(businessOf(adoptedNode)?.contour),
             rows: rowsInfo?.rows ?? null,
+            // 行只属于一张图（sync.fromSha）→ 只有这一帧参与配对，其它帧只提轮廓
+            reviewImagePath: rowsInfo?.imagePath ?? "",
         });
     }
 

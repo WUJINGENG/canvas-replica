@@ -1,0 +1,201 @@
+/**
+ * frames.ts —— 轮廓「帧」的读写助手（**唯一 owner**）
+ *
+ * ══ 为什么有帧 ══
+ *   契约层铁律二：每份数据必须自带归属身份。轮廓点是"**某一张图**的像素坐标"，
+ *   而不同图尺寸不同（3072² / 800×600），所以尺寸与坐标必须挂在"那张图"这一层，
+ *   不能挂节点级。一帧 = 一张图 + 它的尺寸 + 它的轮廓 + 它的状态。
+ *
+ * ══ 契约层铁律一（线只传数据）在这里的落点 ══
+ *   上游来 N 张图 → 就有 N 帧，**全部收下**。
+ *   本文件只做三件事，不判断"该不该重提"（那是防漂移规则的事）：
+ *     ① 从业务数据里读帧（读不到就当没有，不造空帧）
+ *     ② 上游来源集合变了 → 纯函数算出"下一份帧列表"（同路径的帧保留轮廓）
+ *     ③ 按帧写回轮廓 / 状态
+ *
+ * ══ 为什么 withSources 是纯函数 ══
+ *   引擎要"先算、再写、再读回来用"。跨 React 异步 setState 读回自己刚写的东西
+ *   拿到的是旧值（2026-11-08 踩过：卡片永远"未接底图"）。所以这里返回
+ *   { node, changed }，调用方用返回的 node 继续干活，不回头读。
+ */
+import type { NodeModel } from "../../nodes/nodeModel";
+import { businessOf, withBusiness, type BusinessContour, type BusinessContourFrame, type BusinessContourSource } from "../types";
+import type { ContourData } from "./algo/contourPipeline";
+
+/** 帧来源指纹：路径按顺序拼接（顺序 = 上游解析顺序，稳定） */
+export function framesKeyOf(sources: readonly BusinessContourSource[]): string {
+    return sources.map((s) => s.path).join("\u0000");
+}
+
+/** 路径短哈希（确定性、无依赖）：用来把"图"纳入帧身份 */
+function shortHash(value: string): string {
+    let h = 5381;
+    for (let i = 0; i < value.length; i += 1) h = ((h << 5) + h + value.charCodeAt(i)) | 0;
+    return (h >>> 0).toString(36);
+}
+
+/**
+ * 帧 id = **上游节点 + 它给的那张图**。
+ *
+ * 为什么不只用 nodeId（2026-11-08 修正）：
+ *   只用 nodeId 时，"同一个上游节点换了图"这一帧 id 不变，
+ *   于是要额外写一条"换图就清空旧几何"的特例 —— 那是补丁。
+ *   把**图**纳入身份后：换图 → 身份变了 → 旧帧因为"来源已消失"被整帧丢弃
+ *   （与"删线整帧消失"走同一条规则），几何自动作废，**不需要任何特判**。
+ *
+ * 同一张图被两个上游节点引用 → 两个不同身份 → 两帧（两条线各给一份数据，符合"线只传数据"）。
+ */
+export function frameIdOf(source: BusinessContourSource): string {
+    return `f-${source.nodeId}-${shortHash(source.path)}`;
+}
+
+/** 读当前帧列表（没有就是空数组，不造空帧） */
+export function framesOf(data: BusinessContour | undefined | null): BusinessContourFrame[] {
+    const frames = data?.frames;
+    return Array.isArray(frames) ? frames : [];
+}
+
+/** 全部帧的轮廓摊平（列表展示 / 全选 / 渲染都要） */
+export function allContours(frames: readonly BusinessContourFrame[]): ContourData[] {
+    return frames.flatMap((f) => (f.contours ?? []) as ContourData[]);
+}
+
+/** 某条轮廓在哪一帧（找不到返回 null —— 不猜） */
+export function frameOfContour(frames: readonly BusinessContourFrame[], contourId: string | null | undefined): BusinessContourFrame | null {
+    if (!contourId) return null;
+    for (const frame of frames) {
+        if (((frame.contours ?? []) as ContourData[]).some((c) => c.id === contourId)) return frame;
+    }
+    return null;
+}
+
+/** 按 id 找帧 */
+export function frameById(frames: readonly BusinessContourFrame[], frameId: string | null | undefined): BusinessContourFrame | null {
+    if (!frameId) return null;
+    return frames.find((f) => f.id === frameId) ?? null;
+}
+
+/** 汇总所有帧的绑定/拉直统计（状态行用；真相永远是每条轮廓自己的字段） */
+export function summarizeFrames(frames: readonly BusinessContourFrame[]): {
+    contours: number;
+    rows: number;
+    withBox: number;
+    paired: number;
+    locked: number;
+    skipped: number;
+    unpaired: number;
+    hasBind: boolean;
+    failed: number;
+    pending: number;
+} {
+    let contours = 0;
+    let rows = 0;
+    let withBox = 0;
+    let paired = 0;
+    let locked = 0;
+    let skipped = 0;
+    let unpaired = 0;
+    let hasBind = false;
+    let failed = 0;
+    let pending = 0;
+    for (const frame of frames) {
+        contours += (frame.contours ?? []).length;
+        if (frame.status === "failed") failed += 1;
+        if (frame.status === "idle" || frame.status === "extracting") pending += 1;
+        const b = frame.bindSummary;
+        if (b) {
+            hasBind = true;
+            rows += b.rows;
+            withBox += b.withBox;
+            paired += b.paired;
+            locked += b.locked;
+            skipped += b.skipped;
+            unpaired += b.unpaired;
+        }
+    }
+    return { contours, rows, withBox, paired, locked, skipped, unpaired, hasBind, failed, pending };
+}
+
+/**
+ * 上游来源集合 → 下一份帧列表（**纯函数**）。
+ *
+ * 规则（对应防漂移的"换图才重提"）：
+ *   · 同一来源节点（frameId 相同）→ **保留原帧**（几何/状态/绑定全留着）
+ *   · 新出现的来源 → 新建空帧（status: idle，等提取）
+ *   · 消失的来源 → 整帧丢弃（线断了，数据跟着走）
+ *
+ * @returns { node, changed } changed=false 表示帧集合与指纹都没变（调用方可以跳过重提）
+ */
+export function withSources(
+    node: NodeModel,
+    sources: readonly BusinessContourSource[],
+): { node: NodeModel; changed: boolean } {
+    const data = businessOf(node)?.contour;
+    const prevFrames = framesOf(data);
+    const nextKey = framesKeyOf(sources);
+    const prevKey = String(data?.framesKey ?? "");
+
+    const byId = new Map(prevFrames.map((f) => [f.id, f]));
+    const nextFrames: BusinessContourFrame[] = sources.map((source) => {
+        /**
+         * 同一身份（同上游节点 + 同一张图）→ 原帧照旧：几何/状态/绑定全留，用户手改不被冲掉。
+         * 换图会得到不同身份 → 走下面"新建空帧"，旧帧因为不在 nextFrames 里被丢弃 ——
+         * 作废旧几何由身份规则自动完成，这里**没有任何特判**。
+         */
+        const kept = byId.get(frameIdOf(source));
+        if (kept) return kept;
+        return {
+            id: frameIdOf(source),
+            source,
+            imageWidth: 0,
+            imageHeight: 0,
+            contours: [],
+            status: "idle",
+            bindSummary: null,
+            alignSummary: null,
+        };
+    });
+
+    const sameShape =
+        nextKey === prevKey &&
+        nextFrames.length === prevFrames.length &&
+        nextFrames.every((f, i) => f === prevFrames[i]);
+
+    if (sameShape) return { node, changed: false };
+
+    return {
+        node: withBusiness(node, {
+            contour: {
+                ...(data ?? {}),
+                frames: nextFrames,
+                framesKey: nextKey,
+                // 选中的轮廓/帧若已消失，就地清掉（不留悬空 id）
+                activeFrameId: nextFrames.some((f) => f.id === data?.activeFrameId) ? data?.activeFrameId ?? null : (nextFrames[0]?.id ?? null),
+                activeId:
+                    nextFrames.some((f) => ((f.contours ?? []) as ContourData[]).some((c) => c.id === data?.activeId))
+                        ? data?.activeId ?? null
+                        : null,
+            } as BusinessContour,
+        }),
+        changed: true,
+    };
+}
+
+/** 写某一帧的轮廓（可选带状态/绑定摘要；不动其它帧） */
+export function withFrameContours(
+    node: NodeModel,
+    frameId: string,
+    contours: ContourData[],
+    patch?: Partial<Pick<BusinessContourFrame, "status" | "error" | "imageWidth" | "imageHeight" | "bindSummary" | "alignSummary">>,
+): NodeModel {
+    const data = businessOf(node)?.contour;
+    const frames = framesOf(data).map((f) => (f.id === frameId ? { ...f, ...patch, contours } : f));
+    return withBusiness(node, { contour: { ...(data ?? {}), frames } as BusinessContour });
+}
+
+/** 写某一帧的标量字段（状态/错误/尺寸等，不动轮廓） */
+export function withFramePatch(node: NodeModel, frameId: string, patch: Partial<BusinessContourFrame>): NodeModel {
+    const data = businessOf(node)?.contour;
+    const frames = framesOf(data).map((f) => (f.id === frameId ? { ...f, ...patch } : f));
+    return withBusiness(node, { contour: { ...(data ?? {}), frames } as BusinessContour });
+}

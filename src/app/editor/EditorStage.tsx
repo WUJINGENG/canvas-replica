@@ -42,7 +42,7 @@ import { NodeCard } from "./nodes/NodeCard";
 import { BodyDocProvider } from "./nodes/BodyContext";
 import { TableFullscreenPanel } from "./view/TableFullscreenPanel";
 import { reparseDxfNode } from "./business/dxf/reparse";
-import { migrateLegacyBusiness } from "./business/migrate";
+import { migrateAllBusiness } from "./business/migrate";
 import { MediaViewer, type ViewerItem } from "./view/MediaViewer";
 import { Connections } from "./nodes/Connections";
 import { type ConnectionModel } from "./nodes/demoConnections";
@@ -544,7 +544,8 @@ export function EditorStage({
      * （AgentPanel 上传 / 快速创建面板），规则本身仍在 business/relations.ts 单点定义。
      */
     useEffect(() => {
-        const migrated = migrateLegacyBusiness(nodes);
+        // 迁移唯一入口：旧业务字段收口 + 轮廓单图→多帧，都在 migrateAllBusiness 里按顺序跑
+        const migrated = migrateAllBusiness(nodes);
         if (migrated) setNodes(migrated);
     }, [nodes, setNodes]);
 

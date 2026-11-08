@@ -158,45 +158,66 @@ export type BusinessData = {
  */
 export type BusinessContour = {
     /**
-     * 上游来源（底图）。**建卡/连线变化时写一次**，卡片渲染只读这里、绝不回头查连线。
-     * 这是防漂移的第一条硬规则：来源只有一个真相 = 这个字段。
+     * 上游帧列表 —— **架构口径：线只传数据，节点把进来的数据全部收下**。
+     *
+     * 所以上线连了几张位图就有几帧（1 张 → 1 帧，5 张 → 5 帧），
+     * 不存在"只认第一张"，也不需要"谁优先"这类节点级补丁规则。
+     *
+     * 为什么按帧分组而不是把轮廓混在一个池里：
+     *   · 轮廓点、行定位框、mm 换算的坐标系**都是"这张图"自己的像素**
+     *     （3072² 的图和 800×600 的图混在一起算 = 数字全错）；
+     *   · 配对、拉直、状态也天然是按图的。
+     * 分组 = 让坐标系有唯一归属，不是为了多加一层结构。
      */
-    source?: BusinessContourSource;
+    frames?: BusinessContourFrame[];
     /**
-     * 来源指纹（= 附件路径）。用来分辨"上游到底换没换图"：
+     * 帧来源指纹（各帧附件路径按顺序拼接，用 \u0000 分隔）。
+     * 用来分辨"上游到底换没换图"：
      *   · 指纹相同 → 什么都不做（不重提、不清用户手改）
-     *   · 指纹不同 → 换图了 → 清轮廓 + 重新提取
-     *   · 没有来源 → 连线被删 → 清轮廓（线断数据消失）
+     *   · 指纹不同 → 换图/增减图了 → 该帧重建 + 重新提取
+     *   · 指纹为空 → 没有位图上连 → 清轮廓（线断数据消失）
      */
-    sourceKey?: string;
-    /** 轮廓数组（几何为**底图像素坐标**；算法层 ContourData 全集） */
-    contours: unknown[];
-    /** 底图原始像素尺寸（渲染与 mm 换算必需，缺了坐标就无从归一） */
-    imageWidth: number;
-    imageHeight: number;
-    /** 提取状态（run.status 是任务态，这个是业务态，两者不互相推导） */
-    status: "idle" | "extracting" | "done" | "failed";
-    /** 失败原因（给用户看的原文，不吞掉） */
-    error?: string;
-    /** 提取参数（唯一 owner 见 contour/params.ts） */
+    framesKey?: string;
+    /** 提取参数（唯一 owner 见 contour/params.ts）—— 全帧共用一套旋钮 */
     params?: ContourParams;
     /** 参数指纹：只有真的变了才提示重提取（提取会覆盖手工修改） */
     paramsKey?: string;
-    /** 当前选中的轮廓 */
-    activeId?: string | null;
-    /**
-     * 多选集合（图层面板 Shift/Ctrl 加选）。
-     * 存业务而不是组件 state：切节点/删节点自动隔离，不用手动清空。
-     */
-    selection?: string[];
     /**
      * 拉直方式（用户 2026-11-08：把「自动 / 手动」合成一个模式开关）。
      *   · "auto"（默认）→ **提取后自动拉直**（源项目口径：配对回填之后自动执行）
      *   · "manual"      → 不自动拉直，用户点预览里的某条边自己转正
-     * 存业务数据而不是组件 state：换节点/刷新后模式要还在，否则用户每次都要重选。
      */
     alignMode?: "auto" | "manual";
-    /** 行↔轮廓绑定摘要（**仅用于状态行提示**；真相永远是 contour.partRowId） */
+    /** 当前选中的**帧**（多图时决定预览/部件面板看哪一张） */
+    activeFrameId?: string | null;
+    /** 当前选中的轮廓（跨帧唯一 id） */
+    activeId?: string | null;
+    /** 多选集合（Shift/Ctrl 加选）；存业务而不是组件 state，切节点自动隔离 */
+    selection?: string[];
+};
+
+/**
+ * 一帧 = 一张底图 + 它自己的尺寸/轮廓/状态。
+ *
+ * 【为什么尺寸放在帧上而不是节点上】
+ *   轮廓点是"这张图的像素坐标"，换一张图坐标体系就变了。
+ *   尺寸跟着图走，坐标才有归属；放到节点上就等于假设"所有图一样大"，那是错的。
+ */
+export type BusinessContourFrame = {
+    /** 帧 id（稳定的本地标识：由来源节点 id 派生，重连同一张图不会变） */
+    id: string;
+    /** 这一帧的底图 */
+    source: BusinessContourSource;
+    /** 底图原始像素尺寸（渲染 / 行绑定 / mm 换算都靠它） */
+    imageWidth: number;
+    imageHeight: number;
+    /** 轮廓数组（几何为**本帧底图像素坐标**；算法层 ContourData 全集） */
+    contours: unknown[];
+    /** 本帧提取状态（run.status 是任务态，这个是业务态，两者不互相推导） */
+    status: "idle" | "extracting" | "done" | "failed";
+    /** 本帧失败原因（给用户看的原文，不吞掉） */
+    error?: string;
+    /** 本帧的行↔轮廓绑定摘要（仅状态提示；真相永远是 contour.partRowId） */
     bindSummary?: {
         rows: number;
         withBox: number;
@@ -205,7 +226,7 @@ export type BusinessContour = {
         skipped: number;
         unpaired: number;
     } | null;
-    /** 自动拉直统计（状态行悬停说清"哪些是机器转正的"，否则用户看到形状变了不知从何而来） */
+    /** 本帧的自动拉直统计 */
     alignSummary?: { aligned: number; rotated: number; skipped: number } | null;
 };
 

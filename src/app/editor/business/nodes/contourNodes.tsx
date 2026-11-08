@@ -44,8 +44,16 @@ export const CONTOUR_BUSINESS_NODES: BusinessNodeSpec[] = [
             title: "轮廓",
             category: "data",
             defaultSize: { width: 360, height: 520 },
+            /**
+             * 端口契约（2026-11-08 按「线只传数据」铁律修正）：
+             *   · image 改成 media.image[] + multiple:true —— 上游来几张图就收几张，
+             *     不是"只收一张"。原来写 media.image（标量）等于契约层面只允许一路，
+             *     这才是"两张图只出一张轮廓"的根因（不是 UI 没画）。
+             *   · rows 保持单值：核对表的行自带归属身份（sync.fromSha 指向它属于哪张图），
+             *     多表会带来"同一行属于哪张图"的歧义，等真有需求再按归属规则放开。
+             */
             inputs: [
-                { id: "image", title: "底图", type: "media.image" },
+                { id: "image", title: "底图", type: "media.image[]", multiple: true },
                 { id: "rows", title: "核对行", type: "json" },
             ],
             outputs: [{ id: "contours", title: "轮廓点集", type: "json", multiple: true }],

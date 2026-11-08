@@ -24,6 +24,7 @@
  */
 import type { NodeModel } from "../nodes/nodeModel";
 import { businessRoleOfType } from "./businessFlow";
+import { frameIdOf } from "./contour/frames";
 import { LEGACY_BUSINESS_KEYS, assertNoLegacyBusinessKeys, type BusinessData } from "./types";
 
 export { LEGACY_BUSINESS_KEYS, assertNoLegacyBusinessKeys };
@@ -93,3 +94,115 @@ export function migrateLegacyBusiness(nodes: NodeModel[]): NodeModel[] | null {
  * 【为什么要有】双轨之所以能存在，是因为「写错了也没人报错」。
  * 有了这道守卫，误用会在开发期当场炸，而不是等到用户发现数据不通。
  */
+
+
+/**
+ * 轮廓：单图模型 → **多帧模型**（2026-11-08 契约层铁律一/二的落地）。
+ *
+ * 老数据长这样（单数）：
+ *   contour = { source: {nodeId,path,mimeType}, sourceKey, contours: [...], imageWidth, imageHeight, status, ... }
+ * 新模型（复数，每张图一帧）：
+ *   contour = { frames: [{ id, source, imageWidth, imageHeight, contours, status, bindSummary, alignSummary }], framesKey, ... }
+ *
+ * 为什么必须迁移：不迁移的话老画布上的轮廓**全部读不到**（卡片空白、预览没图），
+ * 用户会以为数据丢了。迁移只做"结构搬家"，几何/名称/绑定一个字段都不改。
+ *
+ * 帧 id 口径与 frames.ts 一致（f-<来源节点 id>），保证与后续重连算出的 id 相同，
+ * 这样用户重连同一张图时帧被"认领"而不是重建（轮廓不丢）。
+ */
+export function migrateContourFrames(nodes: NodeModel[]): NodeModel[] | null {
+    let changed = false;
+
+    const next = nodes.map((node) => {
+        const params = (node.params ?? {}) as Record<string, unknown>;
+        const biz = params.business as Record<string, unknown> | undefined;
+        const contour = biz?.contour as Record<string, unknown> | undefined;
+        if (!contour || Array.isArray(contour.frames)) return node;
+
+        const legacySource = contour.source as { nodeId?: string; path?: string; mimeType?: string } | undefined;
+        const legacyPath = String(legacySource?.path ?? contour.sourceKey ?? "").trim();
+        const legacyContours = Array.isArray(contour.contours) ? (contour.contours as unknown[]) : [];
+
+        // 完全空的老数据（没有图也没有轮廓）→ 直接换成空帧列表，避免留两套字段
+        if (!legacyPath && !legacyContours.length) {
+            changed = true;
+            const cleaned: Record<string, unknown> = { ...contour, frames: [], framesKey: "" };
+            delete cleaned.source;
+            delete cleaned.sourceKey;
+            delete cleaned.contours;
+            delete cleaned.imageWidth;
+            delete cleaned.imageHeight;
+            delete cleaned.status;
+            delete cleaned.error;
+            delete cleaned.bindSummary;
+            delete cleaned.alignSummary;
+            return { ...node, params: { ...params, business: { ...biz, contour: cleaned } } };
+        }
+
+        // 帧 id 与 frames.ts 同口径（上游节点 + 图），否则引擎算出的身份对不上 → 老轮廓会被当"来源已消失"丢掉
+        const frameId = frameIdOf({
+            nodeId: String(legacySource?.nodeId ?? "") || "legacy",
+            path: legacyPath,
+            mimeType: String(legacySource?.mimeType || "image/png"),
+        });
+        const frame = {
+            id: frameId,
+            source: {
+                nodeId: String(legacySource?.nodeId ?? ""),
+                path: legacyPath,
+                mimeType: String(legacySource?.mimeType || "image/png"),
+            },
+            imageWidth: Number(contour.imageWidth ?? 0),
+            imageHeight: Number(contour.imageHeight ?? 0),
+            contours: legacyContours,
+            status: String(contour.status ?? "idle"),
+            ...(contour.error ? { error: String(contour.error) } : {}),
+            bindSummary: (contour.bindSummary ?? null) as never,
+            alignSummary: (contour.alignSummary ?? null) as never,
+        };
+        const migrated: Record<string, unknown> = {
+            ...contour,
+            frames: [frame],
+            framesKey: legacyPath,
+            activeFrameId: frameId,
+        };
+        // 清掉老字段：不留两套真相
+        delete migrated.source;
+        delete migrated.sourceKey;
+        delete migrated.contours;
+        delete migrated.imageWidth;
+        delete migrated.imageHeight;
+        delete migrated.status;
+        delete migrated.error;
+        delete migrated.bindSummary;
+        delete migrated.alignSummary;
+
+        changed = true;
+        return { ...node, params: { ...params, business: { ...biz, contour: migrated } } };
+    });
+
+    return changed ? next : null;
+}
+
+/**
+ * 加载期迁移**唯一入口**（EditorStage 只调这个）。
+ *
+ * 为什么收成一个函数：迁移只要有两个入口，早晚会出现"这个入口跑了那个没跑"，
+ * 于是同一种老数据在两条加载路径上表现不同（一边正常一边空白）。
+ * 这里按固定顺序串起来，每一步都是幂等的（已迁移的数据原样返回 null）。
+ */
+export function migrateAllBusiness(nodes: NodeModel[]): NodeModel[] | null {
+    let current = nodes;
+    let changed = false;
+    const first = migrateLegacyBusiness(current);
+    if (first) {
+        current = first;
+        changed = true;
+    }
+    const second = migrateContourFrames(current);
+    if (second) {
+        current = second;
+        changed = true;
+    }
+    return changed ? current : null;
+}
