@@ -1577,3 +1577,14 @@
     white-space: nowrap;
     text-overflow: ellipsis;
 }
+
+/* 图片卡头部：重新识别（轻量图标按钮，令牌对齐现有设计）
+   · 常态透明无边框，只显示弱色图标；hover 才出现浅底
+   · busy = 识别中（强调色）；failed = 上次失败（危险色），提示可重试 */
+.asset-meta-retry{width:18px;height:18px;flex:none;display:grid;place-items:center;padding:0;border:0;border-radius:var(--r-sm);background:transparent;color:var(--ink-faint);transition:color .12s ease,background .12s ease}
+.asset-meta-retry:hover:not(:disabled){color:var(--ink-soft);background:var(--canvas-param-hover)}
+.asset-meta-retry:active:not(:disabled){transform:scale(.92)}
+.asset-meta-retry:disabled{cursor:default;opacity:.45}
+.asset-meta-retry>svg{width:13px;height:13px;display:block;fill:currentColor}
+.asset-meta-retry.busy{color:var(--accent);opacity:.85}
+.asset-meta-retry.failed{color:var(--danger)}

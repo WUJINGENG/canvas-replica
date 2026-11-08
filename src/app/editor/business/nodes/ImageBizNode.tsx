@@ -29,6 +29,10 @@ import { getBackend } from "../../../platform/backend";
 import { tableConfigOf } from "../../nodes/table/tableModel";
 import { isNodeBusy } from "../run";
 
+/** 重新识别图标（循环箭头；与项目其它图标同源做法：字符串 SVG 内联） */
+const RETRY_ICON =
+    '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,128a96,96,0,1,1-28.12-67.88V32a8,8,0,0,1,16,0v48a8,8,0,0,1-8,8H156a8,8,0,0,1,0-16h27.42A80,80,0,1,0,208,128a8,8,0,0,1,16,0Z"/></svg>';
+
 /** 资产卡头部图标（图片框 + 山，与项目既有资产图标同源） */
 const ASSET_ICON =
     '<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H216V154.69l-41.37-41.38a16,16,0,0,0-22.63,0L92,173.37,68,149.37a16,16,0,0,0-22.63,0L40,154.69ZM40,200V175.31l16-16,35.31,35.32a8,8,0,0,0,11.32,0L164,133l52,52v15Z"/></svg>';
@@ -218,23 +222,32 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                     {statusText}
                 </small>
                 {/*
-                  重新识别（用户口径：前端只需要这一个手动按钮）：
+                  重新识别（用户口径：前端只需要这一个手动按钮，用轻量图标）：
                   自动发起只在"上传后第一次"发生；之后想重跑必须用户点这里。
+                  状态用颜色表达：busy=强调色（识别中）/ failed=危险色（上次失败，可重试）。
                 */}
                 {attachment?.path && doc.reRecognize ? (
                     <button
                         type="button"
-                        title={recog?.status === "failed" ? `识别失败：${recog.error || "未知原因"}｜点这里重试` : "重新识别这张图"}
+                        className={["asset-meta-retry", recognizing ? "busy" : "", recog?.status === "failed" ? "failed" : ""]
+                            .filter(Boolean)
+                            .join(" ")}
+                        title={
+                            recog?.status === "failed"
+                                ? `上次识别失败：${recog.error || "未知原因"}`
+                                : recognizing
+                                  ? `识别中 ${recog?.done ?? 0}/${recog?.total ?? 0}`
+                                  : "重新识别这张图"
+                        }
                         disabled={recognizing || !editable}
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                             e.stopPropagation();
                             doc.reRecognize?.(node.id);
                         }}
+                        dangerouslySetInnerHTML={{ __html: RETRY_ICON }}
                         {...V}
-                    >
-                        {recognizing ? "识别中…" : "重新识别"}
-                    </button>
+                    />
                 ) : null}
             </div>
 
