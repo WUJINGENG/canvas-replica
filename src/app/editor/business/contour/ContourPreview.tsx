@@ -17,7 +17,9 @@ import { useEffect, useRef, useState } from "react";
 import { attachmentPreviewUrl } from "../upload";
 import type { ContourData } from "./algo/contourPipeline";
 import {
+    BOUNDING_BOX_LINE,
     BOUNDING_BOX_STYLE,
+    CONTOUR_DEFAULT_STROKE,
     contourBaseWidth,
     contourBoundingBox,
     contourFill,
@@ -26,9 +28,6 @@ import {
     contourStrokeWidth,
     contourVisible,
 } from "./render";
-
-/** 无轮廓时的兜底描边色（取调色板首色，与 algo 的 CONTOUR_COLORS[0] 同值） */
-const FALLBACK_STROKE = "#3b82f6";
 
 /** 一帧要画的东西（卡片从 business.contour.frames 直接映射过来） */
 export type ContourPreviewFrame = {
@@ -200,12 +199,20 @@ function FrameView({
                                 d={contourPathD(contour)}
                                 fill={contourFill(contour, selected)}
                                 fillRule="evenodd"
-                                stroke={contourStroke(contour, FALLBACK_STROKE)}
                                 strokeWidth={contourStrokeWidth(contour, selected)}
                                 strokeLinejoin="round"
                                 vectorEffect="non-scaling-stroke"
-                                /** `all` 让整个填充区域可命中（未选中 fill="none" 时否则只有 1px 描边能点中） */
-                                style={{ pointerEvents: onSelect ? "all" : "none", cursor: onSelect ? "pointer" : "default" }}
+                                /**
+                                 * 描边走 style 而不是属性：**SVG 的 stroke 属性不支持 var()**，
+                                 * 而默认色是指令牌 CONTOUR_DEFAULT_STROKE（var(--accent)）。
+                                 * 用户 2026-11-08：「初始状态，颜色对齐我们令牌」
+                                 * `all` 让整个填充区域可命中（fill="none" 时否则只有 1px 描边能点中）
+                                 */
+                                style={{
+                                    stroke: contourStroke(contour) || CONTOUR_DEFAULT_STROKE,
+                                    pointerEvents: onSelect ? "all" : "none",
+                                    cursor: onSelect ? "pointer" : "default",
+                                }}
                                 onPointerDown={
                                     onSelect
                                         ? (e) => {
@@ -225,9 +232,19 @@ function FrameView({
                                 points={bbox.corners.map((p) => `${p.x},${p.y}`).join(" ")}
                                 fill="none"
                                 stroke={BOUNDING_BOX_STYLE.color}
-                                strokeWidth={Math.max(1, baseW * 0.8)}
-                                strokeDasharray={`${baseW * 3} ${baseW * 3}`}
+                                /**
+                                 * 线宽 = **轮廓线同一个函数**（用户：「一样粗细」）。
+                                 * 传给它的 selected=true → 与"选中那条轮廓"完全同宽。
+                                 * 配 vectorEffect：屏幕像素，缩放时不被放大成粗带。
+                                 */
+                                strokeWidth={contourStrokeWidth(activeContour, true)}
+                                vectorEffect="non-scaling-stroke"
                                 strokeLinejoin="round"
+                                /**
+                                 * 实线（用户裁定）。BOUNDING_BOX_LINE.dashed=false 作单一依据 ——
+                                 * 以后要改回虚线只改常量，不散落在这里。
+                                 */
+                                strokeDasharray={BOUNDING_BOX_LINE.dashed ? `${baseW * 3} ${baseW * 3}` : undefined}
                             />
                             <circle cx={bbox.cx} cy={bbox.cy} r={Math.max(1.5, baseW)} fill={BOUNDING_BOX_STYLE.color} />
                             <text

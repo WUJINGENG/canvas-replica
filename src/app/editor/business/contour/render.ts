@@ -39,10 +39,29 @@ export function contourPathD(contour: Partial<ContourData> | null | undefined): 
 }
 
 /** 一条轮廓的描边色（没有就用调色板首色，不返回空——空描边等于看不见） */
-export function contourStroke(contour: Partial<ContourData> | null | undefined, fallback: string): string {
+export function contourStroke(contour: Partial<ContourData> | null | undefined, fallback = ""): string {
     const color = String((contour as { color?: unknown })?.color ?? "");
     return color || fallback;
 }
+
+/**
+ * 轮廓默认线色 —— **令牌**（用户 2026-11-08：「颜色对齐我们令牌」）。
+ * 用 var() 而不是写死 hex：改令牌一处，所有默认轮廓跟着变。
+ * ⚠ 必须通过 style 设置（SVG 的 stroke 属性不支持 var()，只有 CSS 支持）。
+ */
+export const CONTOUR_DEFAULT_STROKE = "var(--accent)";
+
+/**
+ * 部件面板的描边/填充色板 —— 只给**令牌色**，不再给彩虹表。
+ * 用户口径：「不要搞花里胡哨的」。空串 = 默认（令牌 accent）。
+ */
+export const CONTOUR_COLOR_TOKENS: { token: string; label: string }[] = [
+    { token: "", label: "默认" },
+    { token: "var(--accent)", label: "强调" },
+    { token: "var(--ink)", label: "墨" },
+    { token: "var(--warn)", label: "警示" },
+    { token: "var(--danger)", label: "危险" },
+];
 
 /**
  * 填充色。
@@ -76,7 +95,12 @@ export function contourStrokeWidth(contour: Partial<ContourData> | null | undefi
      * 现在改成发丝级：常态 0.75px、选中 1.5px（屏幕像素，配合 non-scaling-stroke 不随缩放变粗）。
      * 保留"选中比常态粗一倍"的对比 —— 否则选中态在细线下一眼看不出来。
      */
-    return selected ? 1.5 : 0.75;
+    /**
+     * 用户 2026-11-08：「就普通的 SVG 那种细线即可」。
+     * 屏幕像素（配 non-scaling-stroke 不随缩放变粗）：常态 1px、选中 1.5px。
+     * 之前是 0.75 / 1.5 —— 0.75 在部分缩放下会被舍入成 1~2px 且不均匀，直接用 1 更稳。
+     */
+    return selected ? 1.5 : 1;
 }
 
 /** 该不该画（visible:false 的不画；但**仍参与选择列表**，源项目同口径） */
@@ -159,6 +183,20 @@ export function contourBoundingBox(
     const textY = cy > Number(imageHeight || 0) / 2 ? cy - 20 : cy + 20;
     return { corners, cx, cy, textY };
 }
+
+/**
+ * 外接矩形的**线型**：实线（用户 2026-11-08 裁定的**有意偏离**源项目）。
+ *
+ * 源项目画的是虚线（`setLineDash([baseW*3, baseW*3])`），用户看后要求「用实线，不用虚线」。
+ * 用户口径优先于源项目口径 —— 这里显式记成常量而不是散在组件里，
+ * 是为了让"这是裁定过的偏离"可被断言、可被后人看见（不然下一个人会以为是漏抄）。
+ */
+export const BOUNDING_BOX_LINE = {
+    /** 是否虚线 */
+    dashed: false,
+    /** 线宽口径：与轮廓线**同一个函数**，保证"一样粗细" */
+    sameWidthAsContour: true,
+} as const;
 
 /** 外接矩形的绘制参数（源项目 ImageProcessor L1461-1495 的原值） */
 export const BOUNDING_BOX_STYLE = {

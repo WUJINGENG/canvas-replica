@@ -28,6 +28,7 @@ import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
 import { GENERATOR_ICONS } from "../../nodes/generatorIcons";
 import { BizPanelShell } from "../panel/BizPanelShell";
 import { CONTOUR_ICONS } from "./contourIcons";
+import { CONTOUR_COLOR_TOKENS, CONTOUR_DEFAULT_STROKE } from "../contour/render";
 import { ContourPreview, type ContourPreviewFrame } from "../contour/ContourPreview";
 import { CONTOUR_PARAM_SPECS, clampContourParam, contourParamsOf, type ContourParams } from "../contour/params";
 import { extractContoursIntoNode } from "../contour/extract";
@@ -43,8 +44,10 @@ import type { ConnectionModel } from "../../nodes/demoConnections";
 import type { ContourData } from "../contour/algo/contourPipeline";
 import type { BusinessContourFrame } from "../types";
 
-/** 描边/填充的预设色板（8 色）。项目没有 antd ColorPicker，用色点替代 */
-const PRESET_COLORS = ["#3b82f6", "#22c55e", "#f59e0b", "#ef4444", "#a855f7", "#14b8a6", "#64748b", "#111827"];
+/**
+ * 描边/填充色板已改为**令牌色**（见 render.ts 的 CONTOUR_COLOR_TOKENS）。
+ * 用户 2026-11-08：「颜色对齐我们令牌，不要搞花里胡哨的」——原来是 8 色彩虹。
+ */
 
 /** 手动拉直的命中半径（**屏幕像素**，按当前缩放换算成图像像素后再用） */
 const PICK_RADIUS_SCREEN_PX = 12;
@@ -201,7 +204,7 @@ export function ContourNode({ node }: NodeBodyProps) {
         const frame = frameOfContour(frames, source.id);
         if (!frame) return;
         const list = (frame.contours ?? []) as ContourData[];
-        const copy = createCopiedContour(source, list.length);
+        const copy = createCopiedContour(source);
         writeFrameContours(frame.id, [...list, copy], { activeId: copy.id });
         setNotice("已复制这条轮廓（继承零件信息，位置偏移 12px）");
     };
@@ -409,15 +412,15 @@ export function ContourNode({ node }: NodeBodyProps) {
                                             <path
                                                 d={d}
                                                 fill="none"
-                                                stroke={String(c.color ?? "#3b82f6")}
                                                 strokeWidth={1}
                                                 strokeLinejoin="round"
                                                 vectorEffect="non-scaling-stroke"
+                                                style={{ stroke: String(c.color ?? "") || CONTOUR_DEFAULT_STROKE }}
                                                 {...V}
                                             />
                                         </svg>
                                     ) : (
-                                        <i style={{ background: String(c.color ?? "#3b82f6") }} {...V} />
+                                        <i style={{ background: String(c.color ?? "") || CONTOUR_DEFAULT_STROKE }} {...V} />
                                     )}
                                 </span>
                                 <b {...V}>{contourName(c, i)}</b>
@@ -603,28 +606,28 @@ export function ContourNode({ node }: NodeBodyProps) {
 
                                     <div className="contour-colors" {...V}>
                                         <span {...V}>描边色</span>
-                                        {PRESET_COLORS.map((color) => (
+                                        {CONTOUR_COLOR_TOKENS.map(({ token, label }) => (
                                             <button
-                                                key={color}
+                                                key={label}
                                                 type="button"
-                                                className={`contour-swatch${String(active.color ?? "") === color ? " on" : ""}`}
-                                                style={{ background: color }}
-                                                title={color}
-                                                onClick={() => patchOne(active.id, { color })}
+                                                className={`contour-swatch${String(active.color ?? "") === token ? " on" : ""}`}
+                                                style={{ background: token || "var(--canvas-param-fill)" }}
+                                                title={label}
+                                                onClick={() => patchOne(active.id, { color: token })}
                                                 {...V}
                                             />
                                         ))}
                                     </div>
                                     <div className="contour-colors" {...V}>
                                         <span {...V}>填充色</span>
-                                        {PRESET_COLORS.map((color) => (
+                                        {CONTOUR_COLOR_TOKENS.map(({ token, label }) => (
                                             <button
-                                                key={color}
+                                                key={label}
                                                 type="button"
-                                                className={`contour-swatch${String(active.fillColor ?? "") === color ? " on" : ""}`}
-                                                style={{ background: color }}
-                                                title={color}
-                                                onClick={() => patchOne(active.id, { fillColor: color })}
+                                                className={`contour-swatch${String(active.fillColor ?? "") === token ? " on" : ""}`}
+                                                style={{ background: token || "var(--canvas-param-fill)" }}
+                                                title={label}
+                                                onClick={() => patchOne(active.id, { fillColor: token })}
                                                 {...V}
                                             />
                                         ))}

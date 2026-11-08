@@ -362,7 +362,13 @@ export function buildContoursFromMask(job: JobState): ContourData[] {
       primarySelectedIdx: null,
       visible: true,
       locked: false,
-      color: CONTOUR_COLORS[idx % CONTOUR_COLORS.length],
+      /**
+       * 初始颜色 = 空串（= 渲染层用令牌默认色 var(--accent)）。
+       * 用户 2026-11-08：「初始状态，颜色对齐我们令牌，不要搞花里胡哨的」
+       * —— 原来按彩虹表逐条分配红/蓝/绿/橙，一张图纸提出来像调色盘。
+       * 空串而不是写死 hex：改令牌自动生效，数据里不复制令牌值。
+       */
+      color: "",
       physicalWidth: 100,
       physicalHeight: 80,
       copyCount: 1,

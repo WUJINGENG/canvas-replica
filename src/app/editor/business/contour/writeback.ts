@@ -22,7 +22,7 @@
  */
 import {
     buildPathContent,
-    CONTOUR_COLORS,
+
     type ContourData,
 } from "./algo/contourPipeline";
 import { convertToSimplePoints, toSmoothFlags, type BezierPoint } from "./algo/bezier-utils";
@@ -110,7 +110,6 @@ export function applyContourGeometry(
  */
 export function createCopiedContour(
     source: ContourData,
-    existingCount: number,
     offsetPx: number = COPY_OFFSET_PX,
 ): ContourData {
     const shift = (p: BezierPoint): BezierPoint => ({
@@ -132,6 +131,7 @@ export function createCopiedContour(
         pointsHistory: [],
         selectedAnchorIndices: [],
         primarySelectedIdx: null,
-        color: CONTOUR_COLORS[existingCount % CONTOUR_COLORS.length],
+        // 复制出来的轮廓同样用令牌默认色（不按序号分彩虹色，同 ① 的理由）
+        color: "",
     } as ContourData);
 }
