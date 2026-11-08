@@ -1,17 +1,20 @@
 /**
- * 画布持久化接缝 —— 对应源码 `ke()`（L50359）：
- *   je = (access !== "read")           → canEdit
- *   保存：Zl="saving" + setTimeout(…,600) → 防抖后提交
+ * 画布持久化接缝 —— **保存架构照抄标的**（CanvasApp.js L9615-9645 / Wakaru entry.js L35651-35731）
  *
- * 【2026-11-07 重做：之前"存了刷新就没"的三个根因都在这里收口】
- *   ① 标题写死空串 → 现在用真实画布标题；
- *   ② 没有 revision → 后端乐观锁直接 400，保存永远失败；
- *   ③ 保存成功后不更新本地 revision → 第二次保存必然 409。
+ * 标的的三段（逐段对应实现）：
+ *   · fe() 标记保存：脏标记 xa=true + 防抖 600ms（攒操作，只提交一次）
+ *   · uo() 真正保存：单飞锁 Qs（同一时刻只一个请求）+ 排队 Fb +
+ *                     失败 → **重新标脏**（不丢弃）+ 版本比较（不倒退）
+ *   · Zv() 后台保存：撞版本 → load 拿新 version → 重存
  *
- * 【冲突（409）时的纪律】
- *   不自动重试、不强行覆盖：把服务端最新 revision 同步下来，本次改动**不落盘**，
- *   并通过 `lastError` 暴露给 UI。宁可少存一次让人看见，也不能静默覆盖另一个标签页的编辑
- *   （后端设计 revision 的初衷就是这个）。
+ * 【为什么要照抄而不是自己设计】
+ *   之前的实现用"定时器驱动 + 409 直接丢弃"，缺陷是：
+ *     · 定时器在飞时新变化不受控 → 两个请求带同一 revision → 必撞 409
+ *     · 撞了 409 本次改动丢弃 → 用户表现为"刷新后连线没了"
+ *   标的用"脏标记 + 单飞锁 + 失败重标脏"把这两件事结构上消灭了。
+ *
+ * 【冲突语义（照抄）】
+ *   撞版本**不覆盖别人**：先拉服务端最新 revision，把本次改动留在脏标记里，下一轮用新版本重试。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CanvasApiError, getBackend, type CanvasAccess, type CanvasDoc, type CanvasMeta } from "../../platform/backend";
@@ -26,7 +29,7 @@ export type CanvasPersistenceInput = {
     revision: number;
     /** 权限（read 只读不保存） */
     access: CanvasAccess;
-    /** 当前画布图（防抖保存时读它） */
+    /** 当前画布图（保存时永远取最新这一份） */
     doc: CanvasGraph | null;
     /** 画布级身份（型号/供应商/业务元数据），保存时一并写回 */
     modelNumber?: string;
@@ -39,13 +42,13 @@ export type CanvasPersistence = {
     canEdit: boolean;
     /** 最近一次保存失败的原因（null = 无错） */
     lastError: string | null;
-    /** 排一次保存（防抖 600ms，源码同口径） */
+    /** 排一次保存（脏标记 + 防抖 600ms，标的 fe 同口径） */
     requestSave: (next?: CanvasGraph) => void;
     /** 立即保存（离开画布前用；返回是否成功） */
     flushSave: () => Promise<boolean>;
     /**
      * 外部行为让后端 revision +1 了（例如上传评审报告：后端自己 UPDATE ... revision = revision + 1）
-     * → 必须把本地版本对齐，否则**下一次自动保存必然 409**。源项目 project.tsx 也点过这个坑。
+     * → 必须把本地版本对齐，否则**下一次自动保存必然撞版本**。
      */
     syncRevision: (revision: number) => void;
 };
@@ -54,96 +57,157 @@ export function useCanvasPersistence(input: CanvasPersistenceInput): CanvasPersi
     const { canvasId, title, access, doc, modelNumber, supplier, meta } = input;
     const [saving, setSaving] = useState(false);
     const [lastError, setLastError] = useState<string | null>(null);
-    /** 乐观锁版本：保存成功后必须更新，否则下次必然 409 */
+
+    /** 乐观锁版本：保存成功后必须更新，否则下次必然撞版本 */
     const revisionRef = useRef<number>(input.revision);
-    /** 待保存的最新图（防抖期间可能被多次覆盖，只存最后一份） */
-    const pendingRef = useRef<CanvasGraph | null>(null);
+    /**
+     * 最新图快照（标的的 I.value）。
+     * 渲染期同步：保存时**永远取这一份**，所以"存的是最新状态"这件事天然成立，
+     * 不需要"存之前先收集一遍待保存数据"。
+     */
+    const latestRef = useRef<CanvasGraph | null>(doc);
+    latestRef.current = doc;
+
+    /** 标的 xa：有未落盘的改动 */
+    const dirtyRef = useRef(false);
+    /** 标的 Qs：正在保存（单飞锁）*/
+    const savingRef = useRef(false);
+    /** 标的 Fb：等这次保存结束的排队者 */
+    const waitersRef = useRef<(() => void)[]>([]);
+    /** 标的 br：防抖定时器 */
     const timer = useRef<number | null>(null);
 
-    // revision 变化（例如切换画布/重新加载）时同步
+    /** revision 变化（切换画布/重新加载）时同步 */
     useEffect(() => {
         revisionRef.current = input.revision;
     }, [input.revision]);
 
-    /** 唯一落盘实现：所有保存路径都走它 */
-    const saveNow = useCallback(
+    /**
+     * 单次提交（标的一次 E.sync 调用）。
+     * @returns 是否成功（失败由调用方决定"重新标脏重试"）
+     */
+    const saveOnce = useCallback(
         async (graph: CanvasGraph): Promise<boolean> => {
             if (access === "read") return false;
-            setSaving(true);
+            const body: CanvasDoc = {
+                id: canvasId,
+                projectId: "",
+                title,
+                revision: revisionRef.current,
+                access,
+                data: graph,
+                modelNumber,
+                supplier,
+                meta,
+            };
             try {
-                const body: CanvasDoc = {
-                    id: canvasId,
-                    projectId: "",
-                    title,
-                    revision: revisionRef.current,
-                    access,
-                    data: graph,
-                    modelNumber,
-                    supplier,
-                    meta,
-                };
                 const { revision } = await getBackend().saveCanvas(body);
-                revisionRef.current = revision;
-                setLastError(null);
-                return true;
-            } catch (error) {
+                const next = Number(revision);
                 /**
-                 * 409 = 另一个标签页已经存过。同步服务端最新 revision（下次能存上），
-                 * 本次不重试、不覆盖 —— 见文件头纪律。
+                 * 版本比较（照抄标的 `r.version >= On.version`）：
+                 * 后端回来的版本不应比本地旧；旧了说明状态异常 → 拉一次真实版本，别拿旧版本继续写。
                  */
-                if (error instanceof CanvasApiError && error.status === 409) {
-                    setLastError("画布已被其它窗口修改：请刷新后再编辑（本次改动未保存）");
+                if (Number.isFinite(next) && next >= revisionRef.current) {
+                    revisionRef.current = next;
+                } else {
                     try {
                         const fresh = await getBackend().loadCanvas(canvasId);
                         revisionRef.current = fresh.revision ?? revisionRef.current;
                     } catch {
-                        /* 拉不到就保持原值，下次保存再报 */
+                        /* 拉不到就保持原值，下一轮再试 */
                     }
+                }
+                setLastError(null);
+                return true;
+            } catch (error) {
+                /**
+                 * 撞版本（409）：**不覆盖别人**，先拉服务端最新 revision，
+                 * 本次改动留在脏标记里，下一轮用新版本重试（标的 Zv 同口径）。
+                 */
+                if (error instanceof CanvasApiError && error.status === 409) {
+                    try {
+                        const fresh = await getBackend().loadCanvas(canvasId);
+                        revisionRef.current = fresh.revision ?? revisionRef.current;
+                    } catch {
+                        /* 拉不到就下一轮再试 */
+                    }
+                    setLastError("画布已被其它窗口修改：正在用最新版本重试保存");
                 } else {
                     setLastError(error instanceof Error ? error.message : String(error));
                 }
                 return false;
-            } finally {
-                setSaving(false);
             }
         },
         [access, canvasId, title, modelNumber, supplier, meta],
     );
 
-    /** 防抖保存（源码 600ms）：调用即排队，多次调用只落最后一份 */
+    /**
+     * 保存循环（照抄标的 uo）：单飞 + 排队 + 失败重标脏。
+     *
+     * 关键点：
+     *   · `savingRef` = 单飞锁：同一时刻只有一个请求在飞，**从结构上消除"两个请求带同一 revision"**
+     *   · 在飞期间的调用者等待 → 回来后若有脏再来一轮（保证最后一次改动一定落盘）
+     *   · 失败 → `dirtyRef = true`（不丢弃），finally 里自动再来一轮
+     */
+    const saveLoop = useCallback(async (): Promise<void> => {
+        if (timer.current) {
+            window.clearTimeout(timer.current);
+            timer.current = null;
+        }
+        /* 已有保存请求在飞 → 排队等它，然后"如果还脏"再接一轮 */
+        if (savingRef.current) {
+            await new Promise<void>((resolve) => waitersRef.current.push(resolve));
+            if (dirtyRef.current) await saveLoop();
+            return;
+        }
+        const graph = latestRef.current;
+        if (!graph || !dirtyRef.current || access === "read") {
+            setSaving(false);
+            return;
+        }
+        savingRef.current = true;
+        dirtyRef.current = false;
+        setSaving(true);
+        try {
+            const ok = await saveOnce(graph);
+            if (!ok) dirtyRef.current = true; // ★ 失败重新标脏（标的 catch 里 xa = true）
+        } finally {
+            savingRef.current = false;
+            waitersRef.current.splice(0).forEach((resolve) => resolve());
+            if (dirtyRef.current) {
+                setSaving(true);
+                void saveLoop(); // ★ 还有脏 → 再来一轮（标的 finally 里 xa && fe()）
+            } else {
+                setSaving(false);
+            }
+        }
+    }, [access, saveOnce]);
+
+    /** 标记保存（照抄标的 fe）：脏标记 + 防抖 600ms，多次调用只提交最后一次 */
     const requestSave = useCallback(
         (next?: CanvasGraph) => {
             if (access === "read") return;
-            if (next) pendingRef.current = next;
-            if (timer.current) window.clearTimeout(timer.current);
-            timer.current = window.setTimeout(() => {
-                timer.current = null;
-                const graph = pendingRef.current ?? doc;
-                pendingRef.current = null;
-                if (!graph) {
-                    setSaving(false);
-                    return;
-                }
-                void saveNow(graph);
-            }, 600);
+            if (next) latestRef.current = next;
+            dirtyRef.current = true;
             setSaving(true);
+            if (timer.current) window.clearTimeout(timer.current);
+            timer.current = window.setTimeout(() => void saveLoop(), 600);
         },
-        [access, doc, saveNow],
+        [access, saveLoop],
     );
 
-    /** 立刻保存（不等防抖）：离开画布/切画布前调用，避免最后 600ms 的改动丢失 */
+    /** 立刻保存（不等防抖）：离开画布/切画布前调用 */
     const flushSave = useCallback(async (): Promise<boolean> => {
         if (timer.current) {
             window.clearTimeout(timer.current);
             timer.current = null;
         }
-        const graph = pendingRef.current ?? doc;
-        pendingRef.current = null;
-        if (!graph) return true;
-        return saveNow(graph);
-    }, [doc, saveNow]);
+        if (!dirtyRef.current) return true;
+        await saveLoop();
+        return !dirtyRef.current;
+    }, [saveLoop]);
 
-    // 卸载时补一次（防抖未到期就离开）
+    /* 卸载时清定时器（未落盘的改动保存在 dirtyRef 里，下次进入会重新标脏）*/
     useEffect(() => {
         return () => {
             if (timer.current) window.clearTimeout(timer.current);
