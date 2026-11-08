@@ -25,8 +25,14 @@ function frameNeedsExtract(frame: BusinessContourFrame): boolean {
 }
 
 const derive: Deriver = (node, sources, _ctx) => {
-    const contour = businessOf(node)?.contour;
-    if (!contour) return { node }; // 还没初始化轮廓数据 → 不猜
+    /**
+     * ★ 没有 contour 数据时**不能直接返回**（这是自锁）：
+     *   轮廓的 frames 只能由本派生生成，如果"没数据就不干活"，
+     *   那它永远等不到初始化 —— 卡片就永远显示"上游没有图片"（实测踩过）。
+     *   所以把"没初始化"当成空轮廓，让下面的来源逻辑自己长出来。
+     */
+    const contour = businessOf(node)?.contour ?? ({} as NonNullable<ReturnType<typeof businessOf>>["contour"]);
+    void contour;
 
     /**
      * ① 底图来源 → 帧集合（身份决定保留/新建/丢弃）
