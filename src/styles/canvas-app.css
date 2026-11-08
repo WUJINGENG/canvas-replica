@@ -985,3 +985,507 @@
     text-align: center;
     padding: 0 10px;
 }
+/* ══════════════════════════════════════════════════════════════
+ * 轮廓预览（卡片态与全屏态共用同一个组件 ContourPreview）
+ *
+ * 底：源项目轮廓编辑区的底是 --secondary（旧项目 km-bg-2 = --bg-page），
+ *     与 business-contour-node.tsx 里 EDITOR_BG 同口径 —— 不透明，露出卡片底色。
+ * SVG 用 viewBox 按底图原始像素缩放，所以这里只负责"铺满容器"。
+ * ══════════════════════════════════════════════════════════════ */
+.contour-preview {
+    display: flex;
+    height: 100%;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    background: var(--canvas-empty-surface);
+}
+
+.contour-preview-svg {
+    height: 100%;
+    width: 100%;
+    display: block;
+}
+
+.contour-preview-empty {
+    padding: 12px;
+    text-align: center;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--ink-faint);
+}
+
+/* ══════════════════════════════════════════════════════════════
+ * 轮廓卡片（2026-11-08 按用户口径重排：样式照 LLM/Agent 卡，
+ * 内容不平铺、能下拉就下拉；控件词汇复用 .biz-panel-* 与 .asset-mention-popover）
+ * ══════════════════════════════════════════════════════════════ */
+
+/* 标题栏右侧附加按钮（全屏入口）—— auto 推到最右 */
+.biz-panel-head-action {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.biz-panel-head-action button {
+    height: 22px;
+    min-width: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 5px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--canvas-param-fill);
+    color: var(--ink-soft);
+    font: 600 11px/1 var(--font);
+    cursor: pointer;
+}
+
+.biz-panel-head-action button:hover {
+    background: var(--canvas-param-hover);
+    color: var(--ink);
+}
+
+/* 按钮条里的"开关态"（提取参数 / 轮廓 / 部件 / 手动拉直 打开时点亮） */
+.biz-panel-actions button.on {
+    background: var(--solid);
+    color: var(--ink);
+    box-shadow: 0 1px 4px #0f172a1a;
+}
+
+/* 轮廓列表（下拉里）：一行一条，色点 + 名称 + 绑定态 + 眼睛 + 锁 */
+.contour-layers {
+    display: grid;
+    gap: 2px;
+}
+
+.contour-layer-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 6px;
+    border-radius: 8px;
+    cursor: pointer;
+    color: var(--ink-soft);
+}
+
+.contour-layer-row:hover {
+    background: var(--canvas-param-hover);
+}
+
+.contour-layer-row.on {
+    background: var(--canvas-param-fill);
+    color: var(--ink);
+}
+
+.contour-layer-row > i {
+    width: 8px;
+    height: 8px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px #0f172a22;
+}
+
+.contour-layer-row > b {
+    min-width: 0;
+    overflow: hidden;
+    font: 500 10.5px/1 var(--font);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.contour-layer-row > em {
+    flex: 0 0 auto;
+    color: var(--ink-faint);
+    font: 600 9px/1 var(--font);
+    font-style: normal;
+}
+
+.contour-layer-row > span {
+    margin-left: auto;
+    flex: 0 0 auto;
+    font: 500 9px/1 var(--font);
+}
+
+.contour-layer-row > span.tone-ok { color: var(--good); }
+.contour-layer-row > span.tone-warn { color: #d97706; }
+.contour-layer-row > span.tone-muted { color: var(--ink-faint); }
+
+.contour-layer-row > button {
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ink-faint);
+    font-size: 9px;
+    cursor: pointer;
+}
+
+.contour-layer-row > button:hover {
+    background: var(--canvas-param-fill);
+    color: var(--ink);
+}
+
+/* 颜色预设行（项目没有 antd ColorPicker，用色点 + 原生兜底由后续补） */
+.contour-colors {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.contour-colors > span {
+    width: 100%;
+    color: var(--ink-faint);
+    font-size: 9px;
+}
+
+.contour-swatch {
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    cursor: pointer;
+    box-shadow: inset 0 0 0 1px #0f172a22;
+}
+
+.contour-swatch.on {
+    box-shadow: 0 0 0 2px var(--solid), 0 0 0 3px var(--ink);
+}
+
+.contour-swatch.none {
+    background:
+        linear-gradient(45deg, transparent 45%, var(--danger) 45%, var(--danger) 55%, transparent 55%),
+        var(--canvas-param-fill);
+}
+
+/* 状态胶囊（数值照抄标的 `.mj-head>i`：padding 4px 7px / border-radius 999px / font-size 8px）
+ * 语义色只用项目已有令牌：ok → --good（#30d158）；warn → #d97706（项目里已有写死十六进制的先例，
+ * 见标的 .mj-head>i.state-error 的 #dc2626）；muted → --ink-faint */
+.biz-panel-status {
+    margin-left: auto;
+    padding: 4px 7px;
+    border-radius: 999px;
+    background: var(--canvas-param-fill);
+    color: var(--ink-faint);
+    font-size: 8px;
+    font-style: normal;
+    white-space: nowrap;
+}
+
+.biz-panel-status.tone-ok { color: var(--good); }
+.biz-panel-status.tone-warn { color: #d97706; }
+.biz-panel-status.tone-error { color: var(--danger); }
+
+/* 有胶囊时，标题栏右侧附加按钮不再顶到最右（胶囊已经用了 margin-left:auto） */
+.biz-panel-status ~ .biz-panel-head-action,
+.node-ui-head .biz-panel-head-action {
+    margin-left: 0;
+}
+
+/* ══════════════════════════════════════════════════════════════
+ * 轮廓卡布局（宽度 360 = Agent/LLM 卡的世界宽度，用户口径 2026-11-08）
+ *   · 中间预览固定、不滚动
+ *   · 下半区分块（参数 / 轮廓 / 部件），原生 <details> 折叠，超出卡内滚动
+ *   · 控件数值与 Agent 卡一致：29px 输入、30px 按钮、9.5px 字
+ * ══════════════════════════════════════════════════════════════ */
+
+/* 内容区改成纵向两段 */
+.contour-card > .biz-panel-media {
+    display: flex;
+    flex-direction: column;
+}
+
+/* ① 预览：高度由行内 style 给（PREVIEW_HEIGHT_PX），不随滚动 */
+.contour-card .contour-preview-box {
+    flex: 0 0 auto;
+    min-height: 0;
+    overflow: hidden;
+    border-bottom: 1px solid var(--line-soft, var(--line));
+}
+
+.contour-card .contour-preview-box > .contour-preview {
+    height: 100%;
+}
+
+/* ② 滚动区 */
+.contour-card .contour-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    padding: 7px 11px 3px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+/* 操作按钮（短文案、无图标） */
+.contour-card .contour-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.contour-card .contour-actions button {
+    height: 30px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--canvas-param-fill);
+    color: var(--ink-soft);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.contour-card .contour-actions button em {
+    font: 500 9.5px/1 var(--font);
+    font-style: normal;
+}
+
+.contour-card .contour-actions button:hover:not(:disabled) {
+    background: var(--canvas-param-hover);
+    color: var(--ink);
+}
+
+.contour-card .contour-actions button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.contour-card .contour-actions button.on {
+    background: var(--solid);
+    color: var(--ink);
+}
+
+/* 折叠块 */
+.contour-card .contour-block {
+    border-top: 1px solid var(--line-soft, var(--line));
+}
+
+.contour-card .contour-block > summary {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 1px;
+    cursor: pointer;
+    list-style: none;
+    color: var(--ink-soft);
+}
+
+.contour-card .contour-block > summary::-webkit-details-marker {
+    display: none;
+}
+
+.contour-card .contour-block > summary > b {
+    font: 650 10px/1 var(--font);
+}
+
+.contour-card .contour-block > summary > small {
+    margin-left: auto;
+    overflow: hidden;
+    color: var(--ink-faint);
+    font-size: 9px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 折叠三角（纯 CSS，不用图标资源） */
+.contour-card .contour-caret {
+    width: 0;
+    height: 0;
+    flex: 0 0 auto;
+    border-left: 4px solid currentColor;
+    border-top: 3px solid transparent;
+    border-bottom: 3px solid transparent;
+    transform: rotate(90deg);
+    transition: transform 0.14s ease;
+}
+
+.contour-card .contour-caret.on {
+    transform: rotate(180deg) translateX(-1px);
+}
+
+.contour-card .contour-block-body {
+    padding: 3px 1px 6px;
+}
+
+.contour-card .contour-block-empty {
+    padding: 8px 1px;
+    color: var(--ink-faint);
+    font-size: 9.5px;
+}
+
+/* 字段网格：两列 */
+.contour-card .contour-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 7px 9px;
+    align-items: end;
+}
+
+.contour-card .contour-grid > label {
+    min-width: 0;
+    display: grid;
+    gap: 4px;
+    color: var(--ink-faint);
+    font-size: 9px;
+}
+
+.contour-card .contour-grid > label > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.contour-card .contour-grid select,
+.contour-card .contour-grid input {
+    width: 100%;
+    min-width: 0;
+    height: 29px;
+    box-sizing: border-box;
+    padding: 0 7px;
+    border: 0;
+    border-radius: 8px;
+    outline: 0;
+    background: var(--canvas-param-fill);
+    color: var(--ink);
+    font: 500 11px/1 var(--font);
+}
+
+.contour-card .contour-grid select:disabled,
+.contour-card .contour-grid input:disabled {
+    opacity: 0.55;
+}
+
+.contour-card .contour-grid > .contour-colors {
+    grid-column: 1 / -1;
+}
+
+/* 轮廓列表行（紧凑） */
+.contour-card .contour-layers {
+    display: grid;
+    gap: 2px;
+}
+
+.contour-card .contour-layer-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 5px;
+    border-radius: 7px;
+    cursor: pointer;
+    color: var(--ink-soft);
+}
+
+.contour-card .contour-layer-row:hover {
+    background: var(--canvas-param-hover);
+}
+
+.contour-card .contour-layer-row.on {
+    background: var(--canvas-param-fill);
+    color: var(--ink);
+}
+
+.contour-card .contour-layer-row > i {
+    width: 8px;
+    height: 8px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px #0f172a22;
+}
+
+.contour-card .contour-layer-row > b {
+    min-width: 0;
+    overflow: hidden;
+    font: 500 10px/1 var(--font);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.contour-card .contour-layer-row > em {
+    flex: 0 0 auto;
+    color: var(--ink-faint);
+    font: 600 9px/1 var(--font);
+    font-style: normal;
+}
+
+.contour-card .contour-layer-row > span {
+    margin-left: auto;
+    flex: 0 0 auto;
+    font: 500 9px/1 var(--font);
+}
+
+.contour-card .contour-layer-row > span.tone-ok { color: var(--good); }
+.contour-card .contour-layer-row > span.tone-warn { color: #d97706; }
+.contour-card .contour-layer-row > span.tone-muted { color: var(--ink-faint); }
+
+.contour-card .contour-layer-row > button {
+    flex: 0 0 auto;
+    width: 17px;
+    height: 17px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ink-faint);
+    font-size: 8.5px;
+    cursor: pointer;
+}
+
+.contour-card .contour-layer-row > button:hover {
+    background: var(--canvas-param-fill);
+    color: var(--ink);
+}
+
+/* 颜色色板 */
+.contour-card .contour-colors {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.contour-card .contour-colors > span {
+    width: 100%;
+    color: var(--ink-faint);
+    font-size: 9px;
+}
+
+.contour-card .contour-swatch {
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    cursor: pointer;
+    box-shadow: inset 0 0 0 1px #0f172a22;
+}
+
+.contour-card .contour-swatch.on {
+    box-shadow: 0 0 0 1.5px var(--solid), 0 0 0 2.5px var(--ink);
+}
+
+.contour-card .contour-swatch.none {
+    background:
+        linear-gradient(45deg, transparent 45%, var(--danger) 45%, var(--danger) 55%, transparent 55%),
+        var(--canvas-param-fill);
+}

@@ -19,11 +19,25 @@ import type { ReviewRow } from "../reviewRows";
 import { setRun } from "../run";
 import { withBusiness, businessOf, type BusinessContourSource } from "../types";
 import { attachmentPreviewUrl } from "../upload";
-import type { CanvasOps } from "../recognition";
 import { buildContoursFromMask, buildHandoffJob, type ContourData } from "./algo/contourPipeline";
 import { contourSourceKey, contourSourceOfNode } from "./upstream-source";
 import { contourParamsFingerprint, defaultContourParams, type ContourParams } from "./params";
 import { bindRowsToContours, bindSummaryOf, type ContourBindSummary } from "./row-binding";
+import { autoAlignAndSync } from "./align";
+
+/**
+ * 本模块需要的**最小写端口**（不是整个 CanvasOps）。
+ *
+ * 为什么收窄（2026-11-08）：提取要能被两个地方调用 ——
+ *   · lineEngine（连线变化时的批量派发，手里是 CanvasOps）
+ *   · 卡片上的「重新提取」按钮（手里只有 BodyDoc.updateNode）
+ * 如果这里要求 CanvasOps，卡片就得自己编一个假的 patchNodes 适配器（第二条写路径）。
+ * 收窄成"按 id 更新一个节点"后，两边用同一套语义，写入口仍然只有一条。
+ */
+export type ContourNodePort = {
+    /** 唯一写入口：按 id 更新单个节点 */
+    updateNode: (id: string, updater: (node: NodeModel) => NodeModel) => void;
+};
 
 /** 提取结果（给调用方提示用；节点数据本身已经写进画布） */
 export type ContourExtractOutcome =
@@ -38,17 +52,17 @@ export type ContourExtractOutcome =
  * 对**一个轮廓节点**跑一遍提取。
  *
  * @param node   轮廓节点（其 business.contour.source 必须已由调用方写好）
- * @param ops    画布写入口
+ * @param port   写端口（引擎给 CanvasOps 适配器，卡片给 BodyDoc.updateNode）
  * @param params 提取参数；缺省用默认值（= 与源项目逐位等价）
  * @param rows   上游核对表的行（给了就在提取后自动绑一次；不给不绑）
  */
 export async function extractContoursIntoNode(args: {
     node: NodeModel;
-    ops: CanvasOps;
+    port: ContourNodePort;
     params?: ContourParams;
     rows?: readonly ReviewRow[] | null;
 }): Promise<ContourExtractOutcome> {
-    const { node, ops, rows } = args;
+    const { node, port, rows } = args;
     const params = args.params ?? defaultContourParams();
 
     // 规则 1：只读字段，不查连线
@@ -56,8 +70,8 @@ export async function extractContoursIntoNode(args: {
     if (!source) return { kind: "no-source" };
 
     // 运行态：置 running（连线的流动动效、卡片上的转圈都靠它，不自造第二套状态）
-    ops.patchNodes((prev) => prev.map((n) => (n.id === node.id ? setRun(n, { status: "running", done: 0, total: 1, startedAt: Date.now() }) : n)));
-    markBusiness(node.id, ops, { status: "extracting", params, paramsKey: contourParamsFingerprint(params), error: "" });
+    port.updateNode(node.id, (n) => setRun(n, { status: "running", done: 0, total: 1, startedAt: Date.now() }));
+    markBusiness(node.id, port, { status: "extracting", params, paramsKey: contourParamsFingerprint(params), error: "" });
 
     let objectUrl = "";
     try {
@@ -76,7 +90,7 @@ export async function extractContoursIntoNode(args: {
 
         if (contours.length === 0) {
             // 提到 0 条不是"失败"（图上可能确实没有前景块），但必须让用户知道为什么是空的
-            markBusiness(node.id, ops, {
+            markBusiness(node.id, port, {
                 status: "done",
                 contours: [],
                 imageWidth,
@@ -85,7 +99,7 @@ export async function extractContoursIntoNode(args: {
                 activeId: null,
                 selection: [],
             });
-            ops.patchNodes((prev) => prev.map((n) => (n.id === node.id ? setRun(n, { status: "ready", done: 1, total: 1 }) : n)));
+            port.updateNode(node.id, (n) => setRun(n, { status: "ready", done: 1, total: 1 }));
             return { kind: "done", contours: 0, paired: 0, preserved: 0, skippedRows: 0 };
         }
 
@@ -111,7 +125,7 @@ export async function extractContoursIntoNode(args: {
             skippedRows = binding.skippedRids.length;
         }
 
-        markBusiness(node.id, ops, {
+        markBusiness(node.id, port, {
             status: "done",
             contours: nextContours,
             imageWidth,
@@ -121,16 +135,82 @@ export async function extractContoursIntoNode(args: {
             activeId: nextContours[0]?.id ?? null,
             selection: [],
         });
-        ops.patchNodes((prev) => prev.map((n) => (n.id === node.id ? setRun(n, { status: "ready", done: 1, total: 1 }) : n)));
+        port.updateNode(node.id, (n) => setRun(n, { status: "ready", done: 1, total: 1 }));
         return { kind: "done", contours: nextContours.length, paired, preserved, skippedRows };
     } catch (reason) {
         const detail = reason instanceof Error ? reason.message : String(reason);
-        markBusiness(node.id, ops, { status: "failed", error: detail });
-        ops.patchNodes((prev) => prev.map((n) => (n.id === node.id ? setRun(n, { status: "error", done: 1, total: 1, error: detail }) : n)));
+        markBusiness(node.id, port, { status: "failed", error: detail });
+        port.updateNode(node.id, (n) => setRun(n, { status: "error", done: 1, total: 1, error: detail }));
         return { kind: "failed", reason: detail };
     } finally {
         if (objectUrl) URL.revokeObjectURL(objectUrl);
     }
+}
+
+/**
+ * 重绑：**只重排"行 ↔ 轮廓"的配对关系，不重新提取几何**（用户主动动作）。
+ *
+ * 与"重新提取"的区别（两者别混）：
+ *   · 重新提取 = 从底图重新算轮廓（几何会变，用户的拉直/复制成果可能被覆盖）
+ *   · 重绑       = 几何一个字节不动，只把绑定关系按当前核对表重排一遍
+ *
+ * 口径照源项目 `handleContourRebind`（project.tsx L1973 起）：
+ *   · 底图尺寸必须是真值：定位框是归一化坐标，imageW/H 为 0 会把框压成 1×1 小点 → 一行都配不上
+ *   · 上游没有核对表 / 没有行 / 行都没有定位框 → 各自一句提示，**不白写一次**
+ *   · 配对时传 preserveBound:false（用户主动要求重排），但**锁定件仍不动**（算法的 lockedIds）
+ */
+export function rebindContoursIntoNode(args: {
+    node: NodeModel;
+    port: ContourNodePort;
+    rows: readonly ReviewRow[] | null | undefined;
+}): { kind: "done"; paired: number; unpaired: number; locked: number } | { kind: "no-contour" } | { kind: "no-size" } | { kind: "no-rows" } | { kind: "no-box" } {
+    const { node, port, rows } = args;
+    const contour = businessOf(node)?.contour;
+    const contours = (contour?.contours ?? []) as ContourData[];
+    if (!contours.length) return { kind: "no-contour" };
+
+    const imageWidth = Number(contour?.imageWidth ?? 0);
+    const imageHeight = Number(contour?.imageHeight ?? 0);
+    if (!(imageWidth > 0 && imageHeight > 0)) return { kind: "no-size" };
+    if (!Array.isArray(rows) || rows.length === 0) return { kind: "no-rows" };
+
+    const binding = bindRowsToContours({
+        rows,
+        contours,
+        imageWidth,
+        imageHeight,
+        // 用户主动重排 → 允许改已绑的（但仍保护 locked）
+        preserveBound: false,
+    });
+    const summary = bindSummaryOf(binding);
+    if (summary.withBox === 0) return { kind: "no-box" };
+
+    markBusiness(node.id, port, { contours: binding.contours, bindSummary: summary });
+    return { kind: "done", paired: summary.paired, unpaired: summary.unpaired, locked: summary.locked };
+}
+
+/**
+ * 自动拉直：对全部轮廓跑一遍"吸附成矩形 / 只转正"，几何变了就写回。
+ *
+ * 调用时机（源项目强调）：**必须在配对回填之后** —— 拉直会绕中心转轮廓，
+ * 先拉直再配对，图上原位的文字框就对不上了。所以卡片上这个按钮与"重绑/重新提取"互斥使用，
+ * 不做自动串联（顺序交给用户）。
+ */
+export function autoAlignContoursOfNode(args: {
+    node: NodeModel;
+    port: ContourNodePort;
+}): { kind: "done"; aligned: number; rotated: number; skipped: number } | { kind: "no-contour" } {
+    const { node, port } = args;
+    const contour = businessOf(node)?.contour;
+    const contours = (contour?.contours ?? []) as ContourData[];
+    if (!contours.length) return { kind: "no-contour" };
+
+    const result = autoAlignAndSync(contours);
+    markBusiness(node.id, port, {
+        contours: result.contours,
+        alignSummary: { aligned: result.aligned, rotated: result.rotated, skipped: result.skipped },
+    });
+    return { kind: "done", aligned: result.aligned, rotated: result.rotated, skipped: result.skipped };
 }
 
 /**
@@ -144,35 +224,31 @@ export async function extractContoursIntoNode(args: {
  */
 export function adoptContourSource(
     nodeId: string,
-    ops: CanvasOps,
+    port: ContourNodePort,
     source: BusinessContourSource,
 ): boolean {
     let changed = false;
-    ops.patchNodes((prev) =>
-        prev.map((n) => {
-            if (n.id !== nodeId) return n;
-            const biz = businessOf(n);
-            const prevContour = biz?.contour;
-            const key = contourSourceKey(source);
-            if (prevContour?.sourceKey === key && prevContour?.source) return n; // 同一张图，不动
-            changed = true;
-            return withBusiness(n, {
-                contour: {
-                    contours: [],
-                    imageWidth: 0,
-                    imageHeight: 0,
-                    status: "idle",
-                    ...prevContour,
-                    source,
-                    sourceKey: key,
-                    // 换图 = 旧几何与旧绑定全部作废（几何与身份都属那一张图）
-                    ...(prevContour?.sourceKey && prevContour.sourceKey !== key
-                        ? { bindSummary: null, activeId: null, selection: [] }
-                        : {}),
-                },
-            });
-        }),
-    );
+    port.updateNode(nodeId, (n) => {
+        const prevContour = businessOf(n)?.contour;
+        const key = contourSourceKey(source);
+        if (prevContour?.sourceKey === key && prevContour?.source) return n; // 同一张图，不动
+        changed = true;
+        return withBusiness(n, {
+            contour: {
+                contours: [],
+                imageWidth: 0,
+                imageHeight: 0,
+                status: "idle",
+                ...prevContour,
+                source,
+                sourceKey: key,
+                // 换图 = 旧几何与旧绑定全部作废（几何与身份都属那一张图）
+                ...(prevContour?.sourceKey && prevContour.sourceKey !== key
+                    ? { bindSummary: null, activeId: null, selection: [] }
+                    : {}),
+            },
+        });
+    });
     return changed;
 }
 
@@ -182,21 +258,18 @@ export function adoptContourSource(
  * 为什么不能顺手把 contours 也清掉：那条线投递的是"行"，几何来自底图那条线。
  * 一起清就是"删表线误删几何"，违反"线断只消失该线投递的东西"。
  */
-export function clearBindingsOfNode(nodeId: string, ops: CanvasOps): void {
-    ops.patchNodes((prev) =>
-        prev.map((n) => {
-            if (n.id !== nodeId) return n;
-            const contour = businessOf(n)?.contour;
-            if (!contour?.contours.length) return n;
-            const cleared = (contour.contours as Array<Record<string, unknown>>).map((c) => ({
-                ...c,
-                partRowId: "",
-            }));
-            return withBusiness(n, {
-                contour: { ...contour, contours: cleared as never, bindSummary: null },
-            });
-        }),
-    );
+export function clearBindingsOfNode(nodeId: string, port: ContourNodePort): void {
+    port.updateNode(nodeId, (n) => {
+        const contour = businessOf(n)?.contour;
+        if (!contour?.contours.length) return n;
+        const cleared = (contour.contours as Array<Record<string, unknown>>).map((c) => ({
+            ...c,
+            partRowId: "",
+        }));
+        return withBusiness(n, {
+            contour: { ...contour, contours: cleared as never, bindSummary: null },
+        });
+    });
 }
 
 /**
@@ -205,31 +278,27 @@ export function clearBindingsOfNode(nodeId: string, ops: CanvasOps): void {
  * 只清"这条线带来的东西"：几何、绑定、选中、状态；
  * **保留 params** —— 参数是用户对这一张卡的设定，不该因为拔线就被抹掉。
  */
-export function clearContoursOfNode(nodeId: string, ops: CanvasOps): void {
-    ops.patchNodes((prev) =>
-        prev.map((n) => {
-            if (n.id !== nodeId) return n;
-            const biz = businessOf(n);
-            const prevContour = biz?.contour;
-            return withBusiness(n, {
-                contour: {
-                    contours: [],
-                    imageWidth: 0,
-                    imageHeight: 0,
-                    status: "idle",
-                    // 来源一并清掉：线没了就没有来源（下次连上由 upstream-source 重新写）
-                    source: undefined,
-                    sourceKey: "",
-                    activeId: null,
-                    selection: [],
-                    bindSummary: null,
-                    alignSummary: null,
-                    params: prevContour?.params,
-                    paramsKey: prevContour?.paramsKey,
-                },
-            });
-        }),
-    );
+export function clearContoursOfNode(nodeId: string, port: ContourNodePort): void {
+    port.updateNode(nodeId, (n) => {
+        const prevContour = businessOf(n)?.contour;
+        return withBusiness(n, {
+            contour: {
+                contours: [],
+                imageWidth: 0,
+                imageHeight: 0,
+                status: "idle",
+                // 来源一并清掉：线没了就没有来源（下次连上由 upstream-source 重新写）
+                source: undefined,
+                sourceKey: "",
+                activeId: null,
+                selection: [],
+                bindSummary: null,
+                alignSummary: null,
+                params: prevContour?.params,
+                paramsKey: prevContour?.paramsKey,
+            },
+        });
+    });
 }
 
 /**
@@ -238,13 +307,13 @@ export function clearContoursOfNode(nodeId: string, ops: CanvasOps): void {
  * 为什么单独抽出来：状态、几何、参数、绑定摘要都散着写就会有多处真相；
  * 所有轮廓数据变更都经过这里一次浅合并（withBusiness 本身就是唯一写入口）。
  */
-function markBusiness(nodeId: string, ops: CanvasOps, patch: Partial<NonNullable<ReturnType<typeof businessOf>>["contour"]> & Record<string, unknown>): void {
-    ops.patchNodes((prev) =>
-        prev.map((n) => {
-            if (n.id !== nodeId) return n;
-            const biz = businessOf(n);
-            const prevContour = biz?.contour ?? { contours: [], imageWidth: 0, imageHeight: 0, status: "idle" as const };
-            return withBusiness(n, { contour: { ...prevContour, ...patch } as never });
-        }),
-    );
+function markBusiness(
+    nodeId: string,
+    port: ContourNodePort,
+    patch: Partial<NonNullable<ReturnType<typeof businessOf>>["contour"]> & Record<string, unknown>,
+): void {
+    port.updateNode(nodeId, (n) => {
+        const prevContour = businessOf(n)?.contour ?? { contours: [], imageWidth: 0, imageHeight: 0, status: "idle" as const };
+        return withBusiness(n, { contour: { ...prevContour, ...patch } as never });
+    });
 }

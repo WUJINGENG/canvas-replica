@@ -31,6 +31,21 @@ export type BizPanelShellProps = {
     title: string;
     /** 标题栏右侧状态文字（如「8 个裁片」「已完成」） */
     status?: string;
+    /**
+     * 状态文字的语义色（**给了才渲染成胶囊**）。
+     *
+     * 为什么要这一档：标的的卡片状态是"胶囊 + 语义色"（`.mj-head>i`：圆角 999 / padding 4px 7px /
+     * 字号 8px，ok 绿、error 红）。不给 tone 时保持原来的纯文字小灰字 ——
+     * 这样已有卡片（DXF）外观一点不变，只有明确要胶囊的卡才换，不搞"顺手统一"。
+     */
+    statusTone?: "ok" | "warn" | "error" | "muted";
+    /**
+     * 标题栏右侧的附加按钮（如「⤢ 全屏」）。
+     *
+     * 为什么放标题栏而不是按钮区：核对表卡的「放大编辑」就在标题栏右侧（同一个语言），
+     * 全屏是"看这张卡"的入口、不是卡内的操作按钮，混进按钮区会与业务动作混淆。
+     */
+    headerAction?: ReactNode;
     /** 设置区（分段 / 下拉 / 开关 / 输入） */
     settings?: ReactNode;
     /** 按钮区（上传 / 操作按钮） */
@@ -39,6 +54,13 @@ export type BizPanelShellProps = {
     media?: ReactNode;
     /** 底部说明文字 */
     note?: string;
+    /**
+     * 追加在 .biz-panel 上的类名。
+     * 用途：不同卡的尺寸差异很大（轮廓卡 960×600，DXF/设置表卡更小），
+     * 壳子的控件尺寸是按 600px 量级卡的定的，大卡要用同一套"观感"就得按比例放大 ——
+     * 由调用方给一个类名，样式在 CSS 里按类名收窄，**不改壳子默认值**（小卡不受影响）。
+     */
+    className?: string;
     /** 底部主按钮 */
     primary?: {
         label: string;
@@ -51,19 +73,29 @@ export function BizPanelShell({
     icon,
     title,
     status,
+    statusTone,
+    headerAction,
     settings,
     actions,
     media,
     note,
     primary,
+    className,
 }: BizPanelShellProps) {
     return (
-        <div className="biz-panel" {...V}>
+        <div className={className ? `biz-panel ${className}` : "biz-panel"} {...V}>
             {/* 标题栏：复用标的通用类 node-ui-head（图标 / 粗体标题 / 右侧状态） */}
             <header className="node-ui-head" {...V}>
                 <span className="node-ui-icon" dangerouslySetInnerHTML={{ __html: icon }} {...V} />
                 <b {...V}>{title}</b>
-                {status ? <small {...V}>{status}</small> : null}
+                {status ? (
+                    statusTone ? (
+                        <i className={`biz-panel-status tone-${statusTone}`} {...V}>{status}</i>
+                    ) : (
+                        <small {...V}>{status}</small>
+                    )
+                ) : null}
+                {headerAction ? <div className="biz-panel-head-action" {...V}>{headerAction}</div> : null}
             </header>
 
             {settings ? (

@@ -5,10 +5,12 @@
  *   ✅ 是：连上底图 → 机器自动提出轮廓 + 与核对表行绑身份 + 参数控制 + 拉直 + 复制
  *   ❌ 不是：手绘、挖孔、画矩形、布尔运算 —— 那些归"钢笔（手绘）节点"，本轮不做
  *
- * ══ 尺寸 960×600 ══
- *   取源项目 `constant/canvas.ts` L30/L86 的实测值（NODE_DEFAULT_SIZE / NODE_SPECS 两处一致），
- *   不是"默认卡片大小"、也不是本项目的 360×375（那是面板类卡的对齐 Agent 卡口径）。
- *   轮廓卡要大：它是"看着图判断轮廓提得对不对"的工作面，太小看不出形态。
+ * ══ 尺寸 360×520 ══
+ *   **宽度 360 = 本项目 Agent/LLM 卡的世界宽度**（`creation.ts` L128 `llm: { w: 360 }`），
+ *   用户 2026-11-08 口径："宽度和这个一样"（指 Agent 卡）。
+ *   高度 520 是让"预览 + 参数 + 轮廓列表"刚好放下；再多就在卡内滚动。
+ *   ⚠ 源项目的轮廓卡是 960×600（`constant/canvas.ts` L30/L86）—— **我们与它不同**，
+ *     因为源项目那张卡里只有一块画布、没有任何控件；我们要放参数/列表/部件，按 360 宽排更紧凑。
  *
  * ══ 端口（逐条照抄源项目 `lib/canvas/node-declarations.ts` L145-152）══
  *   inputs:  image（底图 media.image）+ rows（核对行 json）
@@ -30,6 +32,7 @@
 import type { BusinessNodeSpec } from "../register";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
 import { BUSINESS_NODE_TYPES } from "../plugin";
+import { ContourNode } from "./contourNode";
 
 export const CONTOUR_BUSINESS_NODES: BusinessNodeSpec[] = [
     {
@@ -40,7 +43,7 @@ export const CONTOUR_BUSINESS_NODES: BusinessNodeSpec[] = [
             stateVersion: 1,
             title: "轮廓",
             category: "data",
-            defaultSize: { width: 960, height: 600 },
+            defaultSize: { width: 360, height: 520 },
             inputs: [
                 { id: "image", title: "底图", type: "media.image" },
                 { id: "rows", title: "核对行", type: "json" },
@@ -48,5 +51,6 @@ export const CONTOUR_BUSINESS_NODES: BusinessNodeSpec[] = [
             outputs: [{ id: "contours", title: "轮廓点集", type: "json", multiple: true }],
         },
         menu: { label: "轮廓", icon: QUICK_MENU_ICONS.IMAGE_COMPARE },
+        body: ContourNode,
     },
 ];

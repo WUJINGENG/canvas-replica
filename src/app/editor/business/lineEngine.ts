@@ -47,6 +47,15 @@ export type LineEngineContext = {
 export async function runLineEngine(ctx: LineEngineContext): Promise<boolean> {
     const { ops, canvasId, modelNumber, prevConnections, nextConnections } = ctx;
     const nodes = ops.getNodes();
+    /**
+     * 轮廓模块的写端口：把"按 id 改一个节点"这套语义接到本引擎的 patchNodes 上。
+     * 为什么需要它：extract.ts 只声明自己真正需要的写能力（updateNode），
+     *   这样卡片上的「重新提取」按钮也能直接用它，不必自己编一套 patchNodes（第二条写路径）。
+     */
+    const contourPort = {
+        updateNode: (id: string, updater: (node: NodeModel) => NodeModel) =>
+            ops.patchNodes((prev) => prev.map((n) => (n.id === id ? updater(n) : n))),
+    };
     const actions: LineAction[] = diffLineActions(prevConnections, nextConnections, nodes);
     if (!actions.length) return false;
 
@@ -102,8 +111,8 @@ export async function runLineEngine(ctx: LineEngineContext): Promise<boolean> {
     // ①½ 轮廓：断开的那两条线各自清**自己投递的东西**（先清再提，避免新结果被旧清除抹掉）
     //   · 底图线没了 → 清几何（含绑定，因为绑定依附在几何上）
     //   · 表线没了   → 只清绑定，几何保留（它来自底图那条线，与本条线无关）
-    for (const contourId of contourClearGeometry) clearContoursOfNode(contourId, ops);
-    for (const contourId of contourClearBindings) clearBindingsOfNode(contourId, ops);
+    for (const contourId of contourClearGeometry) clearContoursOfNode(contourId, contourPort);
+    for (const contourId of contourClearBindings) clearBindingsOfNode(contourId, contourPort);
 
     // ② 终止上游生产（删线 → 这张图不用提取了）
     for (const fromNodeId of cancelSources) {
@@ -170,14 +179,14 @@ export async function runLineEngine(ctx: LineEngineContext): Promise<boolean> {
         const resolved = resolveContourSource(nodesNow, connsNow, contourId);
         if (!resolved) continue; // 没底图可描（如 DXF 直连）→ 不猜、不跑，卡片会显示"从核对表/图纸连线"
         // 指纹相同就不重提（用户可能刚手工改过几何，白跑一次等于覆盖他的成果）
-        const changed = adoptContourSource(contourId, ops, resolved);
+        const changed = adoptContourSource(contourId, contourPort, resolved);
         if (!changed) continue;
         const node = ops.getNodes().find((n) => n.id === contourId);
         if (!node) continue;
         const rowsInfo = resolveContourReviewRows(nodesNow, connsNow, contourId);
         await extractContoursIntoNode({
             node,
-            ops,
+            port: contourPort,
             params: contourParamsOf(businessOf(node)?.contour),
             rows: rowsInfo?.rows ?? null,
         });
