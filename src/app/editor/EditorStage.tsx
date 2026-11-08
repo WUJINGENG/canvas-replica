@@ -309,7 +309,8 @@ export function EditorStage({
             patchNodes: (fn) => setNodes((p) => fn(p)),
             patchConnections: (fn) => setConnections((p) => fn(p)),
         };
-        recomputeAll(ops);
+        // 传 canvasId：重算时若产生"要提取几何"的生产请求，引擎要用它去跑
+        recomputeAll(ops, { canvasId, ...(modelNumber ? { modelNumber } : {}) });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 

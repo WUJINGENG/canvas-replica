@@ -166,3 +166,43 @@ export function upstreamImageIdOf(
     }
     return null;
 }
+
+/**
+ * 某节点对应的**底图路径**（识别/提取用的那张图）。
+ *
+ * 判定顺序：
+ *   ① 节点自己有附件 → 就是它（图片节点）
+ *   ② 节点是表格 → **穿透到它上游那张图片**（连线 to === 该节点，from 是带附件的节点）
+ *   ③ 兜底：表格 business.sync.fromSha（兼容历史数据）
+ *
+ * ★ 为什么需要：识别结果现在存图片节点（真身），核对表只存投影，
+ *   它自己的 business.sync.fromSha 不再由图片识别写入
+ *   （只剩 DXF 同步会写，值是图纸哈希）→ 读它会永远拿到空。
+ *
+ * @returns 去掉 /uploads/ 前缀的路径；找不到返回空串
+ */
+export function baseImagePathOf(
+    nodes: readonly NodeModel[],
+    connections: readonly { from: string; to: string }[],
+    nodeId: string,
+): string {
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const attachmentPathOf = (target: NodeModel | undefined): string => {
+        const biz = businessOf(target ?? ({} as never)) as { attachment?: { path?: string } } | undefined;
+        return String(biz?.attachment?.path ?? "").replace(/^\/uploads\//, "");
+    };
+    const node = byId.get(nodeId);
+    if (!node) return "";
+
+    const own = attachmentPathOf(node);
+    if (own) return own;
+
+    for (const conn of connections) {
+        if (conn.to !== nodeId) continue;
+        const path = attachmentPathOf(byId.get(conn.from));
+        if (path) return path;
+    }
+
+    const biz = businessOf(node) as { sync?: { fromSha?: string } } | undefined;
+    return String(biz?.sync?.fromSha ?? "").replace(/^\/uploads\//, "");
+}

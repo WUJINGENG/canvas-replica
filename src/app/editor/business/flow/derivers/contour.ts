@@ -14,6 +14,7 @@
 import { businessOf, withBusiness } from "../../types";
 import { framesOf, withSources } from "../../contour/frames";
 import type { BusinessContourFrame, BusinessContourSource } from "../../types";
+import { baseImagePathOf } from "../queries";
 import { registerDeriver, type Deriver } from "../derive";
 
 /** 帧是否需要补提（没有几何且没在跑/没失败）*/
@@ -43,7 +44,6 @@ const derive: Deriver = (node, sources, _ctx) => {
      *     business.sync.fromSha 上。所以穿透取它建帧（帧 nodeId 用**核对表 id**，
      *     这样同一张核对表重连时帧身份不变，已提取的轮廓不会丢）
      */
-    const byId = new Map(_ctx.nodes.map((n) => [n.id, n]));
     const imageSources: BusinessContourSource[] = [];
     const seenPath = new Set<string>();
     for (const s of sources) {
@@ -58,19 +58,21 @@ const derive: Deriver = (node, sources, _ctx) => {
             continue;
         }
         if (s.sourceKind !== "rows") continue;
-        const review = byId.get(s.fromNodeId);
-        const path = String(
-            (businessOf(review ?? ({} as never)) as { sync?: { fromSha?: string } } | undefined)?.sync?.fromSha ?? "",
-        );
+        /**
+         * 行来源（核对表 / 别的表）→ **穿透到上游那张图片**取底图。
+         *
+         * ★ 不能读核对表自己的 business.sync.fromSha：
+         *   识别改写真身后，图片识别不再写核对表的 fromSha
+         *   （只剩 DXF 同步会写，值是图纸哈希不是图片）→ 永远拿到空 → 帧建不出来。
+         * 这样"只连核对表一条线"也能同时拿到「行 + 底图」（用户的期望）。
+         */
+        const path = baseImagePathOf(_ctx.nodes, _ctx.connections, s.fromNodeId);
         if (!path || seenPath.has(path)) continue;
         seenPath.add(path);
         imageSources.push({
             nodeId: s.fromNodeId, // 核对表的 id（帧身份因此稳定）
             path,
-            mimeType: String(
-                (businessOf(review ?? ({} as never)) as { attachment?: { mimeType?: string } } | undefined)?.attachment
-                    ?.mimeType ?? "image/png",
-            ),
+            mimeType: "image/png", // 底图 MIME 由显示端按扩展名判断；这里不猜
         });
     }
     const adopted = withSources(node, imageSources);

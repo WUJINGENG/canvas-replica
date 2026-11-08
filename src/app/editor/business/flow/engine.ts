@@ -83,26 +83,8 @@ export async function runFlowEngine(ctx: FlowEngineContext): Promise<boolean> {
         );
     }
 
-    /* ③ 执行生产请求（同一份原始数据对同一目标只发一次）*/
-    if (tasks.length) {
-        const runCtx: TaskRunContext = {
-            ops: { ...ops, getNodes: () => ops.getNodes() },
-            canvasId,
-            ...(modelNumber ? { modelNumber } : {}),
-            updateNode: (nodeId, updater) =>
-                ops.patchNodes((prev) => prev.map((n) => (n.id === nodeId ? updater(n) : n))),
-        };
-        const seen = new Set<string>();
-        for (const task of tasks) {
-            const key = flowTaskKeyOf(task);
-            if (seen.has(key)) continue;
-            seen.add(key);
-            const runner = taskRunnerOf(task.kind);
-            if (!runner) continue;
-            // 不 await 全部：识别可能跑几分钟，串行等会卡住整个画布交互
-            void runner(task, runCtx);
-        }
-    }
+    /* ③ 执行生产请求（与 recomputeAll 共用同一实现，不再各写一遍）*/
+    runTasks(ops, canvasId, modelNumber, tasks);
 
     return writes.length > 0 || tasks.length > 0;
 }
@@ -150,6 +132,34 @@ export async function runFlowEngine(ctx: FlowEngineContext): Promise<boolean> {
 }
 
 /**
+ * 执行派生声明的生产请求（识别 / 轮廓提取）。
+ *
+ * ★ 为什么抽出来：这条逻辑必须**两条路径共用** ——
+ *   连线变化（runFlowEngine）和刷新重算（recomputeAll）。
+ *   以前只有前者执行 tasks，后者把 tasks 丢掉，
+ *   于是刷新后新建的轮廓帧永远停在 idle（提示"等待提取"，实测踩过）。
+ */
+function runTasks(ops: CanvasOps, canvasId: string, modelNumber: string | undefined, tasks: readonly FlowTask[]): void {
+    if (!tasks.length) return;
+    const runCtx: TaskRunContext = {
+        ops: { ...ops, getNodes: () => ops.getNodes() },
+        canvasId,
+        ...(modelNumber ? { modelNumber } : {}),
+        updateNode: (nodeId, updater) => ops.patchNodes((prev) => prev.map((n) => (n.id === nodeId ? updater(n) : n))),
+    };
+    const seen = new Set<string>();
+    for (const task of tasks) {
+        const key = flowTaskKeyOf(task);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const runner = taskRunnerOf(task.kind);
+        if (!runner) continue;
+        // 不 await：识别/提取可能跑几十秒，串行等会卡住画布
+        void runner(task, runCtx);
+    }
+}
+
+/**
  * 全量重算：画布**加载完成后**跑一次，让所有接收节点按当前来源收敛到正确状态。
  *
  * 为什么必须有：
@@ -160,7 +170,7 @@ export async function runFlowEngine(ctx: FlowEngineContext): Promise<boolean> {
  *   nodes 与 connections 同时就位 —— **不存在"连线还没到就重算"的中间态**。
  *   （若有中间态，空来源会被当成"上游都没了"而清数据，所以这个前提必须成立。）
  */
-export function recomputeAll(ops: CanvasOps): boolean {
+export function recomputeAll(ops: CanvasOps, ctx?: { canvasId?: string; modelNumber?: string }): boolean {
     /**
      * 迭代到收敛（最多 8 轮兜底，防意外死循环）。
      *
@@ -174,12 +184,16 @@ export function recomputeAll(ops: CanvasOps): boolean {
         const connections = ops.getConnections();
         const deriveCtx: DeriveContext = { nodes, connections };
         const writes: NodeModel[] = [];
+        const tasks: FlowTask[] = [];
         for (const node of nodes) {
             const sources = collectInboundSources(nodes, connections, node.id, SOURCE_PRODUCERS);
             const result = deriveNode(node, sources, deriveCtx);
+            if (result?.tasks?.length) tasks.push(...result.tasks);
             if (!result || result.node === node) continue;
             writes.push(result.node);
         }
+        /* 生产请求**先执行**：写回帧之后才跑提取，否则提取器看不到新帧 */
+        if (tasks.length && ctx?.canvasId) runTasks(ops, ctx.canvasId, ctx.modelNumber, tasks);
         if (!writes.length) break; // 收敛
         anyChange = true;
         ops.patchNodes((prev) => prev.map((n) => writes.find((w) => w.id === n.id) ?? n));
