@@ -86,7 +86,11 @@ export function contourFill(contour: Partial<ContourData> | null | undefined, _s
  * 直接画在缩放过的预览里会随缩放变粗变细，看不清。预览要的是"看得见边界"，
  * 所以固定屏幕宽度；真实宽度只影响导出几何，不影响这里。
  */
-export function contourStrokeWidth(contour: Partial<ContourData> | null | undefined, selected: boolean): number {
+export function contourStrokeWidth(
+    contour: Partial<ContourData> | null | undefined,
+    selected: boolean,
+    imageWidth = 0,
+): number {
     const hidden = (contour as { visible?: unknown })?.visible === false;
     if (hidden) return 0;
     /**
@@ -100,7 +104,9 @@ export function contourStrokeWidth(contour: Partial<ContourData> | null | undefi
      * 屏幕像素（配 non-scaling-stroke 不随缩放变粗）：常态 1px、选中 1.5px。
      * 之前是 0.75 / 1.5 —— 0.75 在部分缩放下会被舍入成 1~2px 且不均匀，直接用 1 更稳。
      */
-    return selected ? 1.5 : 1;
+    const baseW = contourBaseWidth(imageWidth);
+    const w = baseW * CONTOUR_LINE.widthFactor;
+    return selected ? w * 1.5 : w;
 }
 
 /** 该不该画（visible:false 的不画；但**仍参与选择列表**，源项目同口径） */
@@ -192,10 +198,25 @@ export function contourBoundingBox(
  * 是为了让"这是裁定过的偏离"可被断言、可被后人看见（不然下一个人会以为是漏抄）。
  */
 export const BOUNDING_BOX_LINE = {
-    /** 是否虚线 */
+    /** 虚线 —— **源项目原样**（用户 2026-11-08：「外框矩形之前那个不变」） */
+    dashed: true,
+    /** 线宽系数：baseW × 0.8（源项目 L472 原值，单位图像像素） */
+    widthFactor: 0.8,
+} as const;
+
+/**
+ * 轮廓线（**实线**）＝ 参照外接矩形那条线的粗细，**再细一点**（用户 2026-11-08）。
+ *
+ * 为什么也用图像单位：矩形是图像单位（源项目口径）。轮廓若用屏幕像素（non-scaling-stroke），
+ * 缩放时两者粗细会脱节，"看着像一个量级"就不成立；统一单位后比例恒定。
+ *
+ * 0.75 / 0.8 = 0.9375 → 比矩形细约 6%，对应「甚至可以比外框矩形的线再细点」。
+ */
+export const CONTOUR_LINE = {
+    /** 实线（轮廓就是零件的边） */
     dashed: false,
-    /** 线宽口径：与轮廓线**同一个函数**，保证"一样粗细" */
-    sameWidthAsContour: true,
+    /** 线宽系数：baseW × 0.75（比矩形 0.8 略细） */
+    widthFactor: 0.75,
 } as const;
 
 /** 外接矩形的绘制参数（源项目 ImageProcessor L1461-1495 的原值） */

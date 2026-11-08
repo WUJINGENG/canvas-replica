@@ -199,9 +199,13 @@ function FrameView({
                                 d={contourPathD(contour)}
                                 fill={contourFill(contour, selected)}
                                 fillRule="evenodd"
-                                strokeWidth={contourStrokeWidth(contour, selected)}
+                                /**
+                                 * 线宽 = 图像单位（与矩形同一基准：baseW×0.75，比矩形略细）。
+                                 * **不能再用 non-scaling-stroke** —— 那会把线宽当屏幕像素，
+                                 * 与外接矩形（图像单位）的粗细比例就脱节了。
+                                 */
+                                strokeWidth={contourStrokeWidth(contour, selected, W)}
                                 strokeLinejoin="round"
-                                vectorEffect="non-scaling-stroke"
                                 /**
                                  * 描边走 style 而不是属性：**SVG 的 stroke 属性不支持 var()**，
                                  * 而默认色是指令牌 CONTOUR_DEFAULT_STROKE（var(--accent)）。
@@ -237,8 +241,8 @@ function FrameView({
                                  * 传给它的 selected=true → 与"选中那条轮廓"完全同宽。
                                  * 配 vectorEffect：屏幕像素，缩放时不被放大成粗带。
                                  */
-                                strokeWidth={contourStrokeWidth(activeContour, true)}
-                                vectorEffect="non-scaling-stroke"
+                                /* 源项目原样（用户：「外框矩形之前那个不变」）：图像单位线宽 + 虚线 */
+                                strokeWidth={Math.max(1, baseW * BOUNDING_BOX_LINE.widthFactor)}
                                 strokeLinejoin="round"
                                 /**
                                  * 实线（用户裁定）。BOUNDING_BOX_LINE.dashed=false 作单一依据 ——
