@@ -104,7 +104,12 @@ export function EditorShell({
     });
 
     /** 编辑即排一次保存（源码 600ms 防抖；持久化层负责去重与乐观锁） */
-    const requestSave = useCallback(() => persistence.requestSave(graphRef.current), [persistence]);
+    /**
+     * 只依赖 persistence.requestSave 这个**稳定函数**（不是整个 persistence 对象）：
+     * 依赖整个对象时，saving 一变就会生成新函数 → 保存 effect 每轮都触发 → 无限保存。
+     */
+    const persistenceRequestSave = persistence.requestSave;
+    const requestSave = useCallback(() => persistenceRequestSave(graphRef.current), [persistenceRequestSave]);
 
     /** 评审报告上传成功：对齐后端 revision + 更新画布级身份（标题跟型号走，源口径） */
     const handleReportCanvasUpdated = useCallback(

@@ -60,6 +60,7 @@ export function useCanvasDoc(initial?: CanvasGraph | null): CanvasDocState {
     const [connections, setConnections] = useState<ConnectionModel[]>(() =>
         initial ? initial.connections.slice() : DEMO_CONNECTIONS.slice(),
     );
+
     /** 选中集合（源码 Ve） */
     const [selection, setSelection] = useState<string[]>([]);
     /** llm 实测高度（源码 Ro）：由卡片 ResizeObserver 上报 */

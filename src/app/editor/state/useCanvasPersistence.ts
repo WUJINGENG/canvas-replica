@@ -16,7 +16,7 @@
  * 【冲突语义（照抄）】
  *   撞版本**不覆盖别人**：先拉服务端最新 revision，把本次改动留在脏标记里，下一轮用新版本重试。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CanvasApiError, getBackend, type CanvasAccess, type CanvasDoc, type CanvasMeta } from "../../platform/backend";
 import type { CanvasGraph } from "./canvasDocContract";
 
@@ -219,5 +219,14 @@ export function useCanvasPersistence(input: CanvasPersistenceInput): CanvasPersi
         if (Number.isFinite(next) && next >= 0) revisionRef.current = next;
     }, []);
 
-    return { saving, canEdit: access !== "read", lastError, requestSave, flushSave, syncRevision };
+    /**
+     * ★ 返回**稳定引用**：调用方（EditorShell）会把它放进 useCallback/useEffect 的依赖，
+     *   每次 render 返回新对象会让那些依赖每轮都变 → 保存 effect 自我触发 → 无限保存
+     *   （实测表现：画布空闲时 revision 每秒 +1，内容完全相同）。
+     */
+    const canEdit = access !== "read";
+    return useMemo(
+        () => ({ saving, canEdit, lastError, requestSave, flushSave, syncRevision }),
+        [saving, canEdit, lastError, requestSave, flushSave, syncRevision],
+    );
 }
