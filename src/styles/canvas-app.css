@@ -1588,3 +1588,14 @@
 .asset-meta-retry>svg{width:13px;height:13px;display:block;fill:currentColor}
 .asset-meta-retry.busy{color:var(--accent);opacity:.85}
 .asset-meta-retry.failed{color:var(--danger)}
+
+/* 表格选中行：给整行一个淡底色（此前只有 .review-row-btns 的按钮样式，行本身看不出选中）
+   令牌：--accent 是项目强调色；8% 混进背景，足够可见又不抢眼 */
+.review-table-editor tr.review-row-selected,
+.review-table-editor tr.review-row-selected .review-cell,
+.review-table-editor tr.review-row-selected .review-row-head {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.review-table-editor tr.review-row-selected .review-row-head {
+  color: var(--accent);
+}

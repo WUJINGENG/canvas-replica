@@ -26,7 +26,6 @@ import { BUSINESS_NODE_TYPES } from "../plugin";
 import { businessOf, withBusiness } from "../types";
 import { attachmentPreviewUrl, pickFiles, readImageMeta } from "../upload";
 import { getBackend } from "../../../platform/backend";
-import { tableConfigOf } from "../../nodes/table/tableModel";
 import { isNodeBusy } from "../run";
 
 /** 重新识别图标（循环箭头；与项目其它图标同源做法：字符串 SVG 内联） */
@@ -100,16 +99,20 @@ export function ImageBizNode({ node }: NodeBodyProps) {
      * 「点用料表行 → 模板图上亮出这一行的文字框」（用户口径 2026-11-07：必须保留）。
      * 当前图若连着被点的核对表 → 取那一行的 box（归一化 0~1）→ 叠一个框。
      */
+    /**
+     * 点中某一行时，在图上亮出它的文字框。
+     *
+     * ★ 读**自己的行**（business.rows = 真身），不去读核对表的投影：
+     *   行身份（rid）就是数据唯一身份，自己持有就自己判断，不需要知道经过了几张表。
+     *   （以前读 tableConfigOf(核对表).rowCards → 跨节点耦合，且核对表行曾经丢了 box）
+     */
     const highlightBox = useMemo(() => {
-        const h = doc.highlightedSource;
-        if (!h) return null;
-        const linked = doc.connections().some((c) => c.from === node.id && c.to === h.reviewNodeId);
-        if (!linked) return null;
-        const review = doc.nodeById(h.reviewNodeId);
-        if (!review) return null;
-        const card = tableConfigOf(review).rowCards.find((r) => r.rid === h.rid);
-        return card?.box ?? null;
-    }, [doc, node.id]);
+        const rid = doc.highlightedRid;
+        if (!rid) return null;
+        const own = businessOf(node)?.rows ?? [];
+        const hit = own.find((r) => r.rid === rid);
+        return hit?.box ?? null;
+    }, [doc, node]);
 
     /** 上传/换图：走公共口（upload.ts）；成功后写回节点 */
     const onPick = async () => {

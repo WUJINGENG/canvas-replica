@@ -18,4 +18,4 @@ export { runFlowEngine, recomputeNode, recomputeAll, type CanvasOps, type FlowEn
 export { collectInboundSources, nodeTypeOf, sourcesKeyOf, sameSourceSet, type FlowSource } from "./source";
 export { SOURCE_PRODUCERS, isSourceNode } from "./producers";
 export { hasDeriver, type FlowTask, type DeriveResult } from "./derive";
-export { commitTableRows } from "./commit";
+export { commitTableRows, resolveTrueOwner, splitIdentity } from "./commit";

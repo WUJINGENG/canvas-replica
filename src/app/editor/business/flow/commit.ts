@@ -28,8 +28,8 @@ import { businessOf, withBusiness } from "../types";
 import { tableConfigOf } from "../../nodes/table/tableModel";
 import { tableRowSourceOf } from "../table/tableRowSource";
 
-/** 拆 `<节点id>|<行id>` 形式的来源身份 */
-function splitIdentity(identity: string): { nodeId: string; rowId: string } | null {
+/** 拆 `<节点id>|<行id>` 形式的来源身份（行归属规则的唯一实现之一）*/
+export function splitIdentity(identity: string): { nodeId: string; rowId: string } | null {
     const s = String(identity ?? "");
     const bar = s.indexOf("|");
     if (bar <= 0) return null;
@@ -46,7 +46,7 @@ function rowSourceOfNode(node: NodeModel) {
  * 溯源到**最顶层真身**：顺着 src 一直往上，直到某个节点自己拥有这一行。
  * @returns 真身位置 { nodeId, rowId }
  */
-function resolveTrueOwner(
+export function resolveTrueOwner(
     nodes: readonly NodeModel[],
     start: { nodeId: string; rowId: string },
 ): { nodeId: string; rowId: string } {

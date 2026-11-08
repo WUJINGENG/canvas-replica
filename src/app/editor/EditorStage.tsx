@@ -572,9 +572,15 @@ export function EditorStage({
      * 点用料表某行 → 按 origin 回溯到核对表那一行 → 让模板图上对应的文字框亮起来。
      * 这里只维护"当前高亮的来源行"，真正的模板图高亮由 BodyContext 传给模板图片卡消费。
      */
-    const [highlightedSource, setHighlightedSource] = useState<{ reviewNodeId: string; rid: string } | null>(null);
-    const handleHighlightSourceRow = useCallback((reviewNodeId: string, rid: string) => {
-        setHighlightedSource((prev) => (prev && prev.reviewNodeId === reviewNodeId && prev.rid === rid ? null : { reviewNodeId, rid }));
+    /**
+     * 当前高亮的**真身行 id**（一个字符串）。
+     * 不再记"属于哪个核对表"：行身份本身就是数据唯一身份，
+     * 谁持有这一行（图片 / 核对表 / 用料表）谁负责点亮 —— 不需要额外建立关系。
+     */
+    const [highlightedRid, setHighlightedRid] = useState<string | null>(null);
+    /** 点同一条 = 取消（再次点自己就灭）*/
+    const handleHighlightRid = useCallback((rid: string) => {
+        setHighlightedRid((prev) => (prev === rid ? null : rid));
     }, []);
 
     /**
@@ -1110,8 +1116,8 @@ export function EditorStage({
                 scale={viewport.scale}
                 editable={(id) => isEditable({ scale: viewport.scale, editingCardId: tableFullscreenId, passive: true }) && Boolean(id)}
                 openTableFullscreen={openTableFullscreen}
-                onHighlightSourceRow={handleHighlightSourceRow}
-                highlightedSource={highlightedSource}
+                onHighlightRid={handleHighlightRid}
+                highlightedRid={highlightedRid}
                 onUpdateNode={(id, updater) => setNodes((prev) => prev.map((n) => (n.id === id ? updater(n) : n)))}
                     onPatchNodes={(fn) => setNodes((prev) => fn(prev))}
                     recognizeState={recognizeUi}
@@ -1450,8 +1456,8 @@ export function EditorStage({
                 connections={() => connections}
                 runIntent={runIntentForDoc}
                     openTableFullscreen={openTableFullscreen}
-                    onHighlightSourceRow={handleHighlightSourceRow}
-                    highlightedSource={highlightedSource}
+                    onHighlightRid={handleHighlightRid}
+                    highlightedRid={highlightedRid}
                     onUpdateNode={(id, updater) => setNodes((prev) => prev.map((n) => (n.id === id ? updater(n) : n)))}
                     onPatchNodes={(fn) => setNodes((prev) => fn(prev))}
                     recognizeState={recognizeUi}

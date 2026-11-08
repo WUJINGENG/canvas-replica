@@ -23,7 +23,13 @@ import { setTableShape } from "../../../nodes/table/tableOps";
 import { registerDeriver, type Deriver } from "../derive";
 
 /** 来自各形态原始数据的行（统一成卡片）*/
-type RowSeed = { rid: string; c: string[]; fromNodeId: string; rowId: string };
+/**
+ * 来自各形态原始数据的行（统一成卡片）。
+ * ★ box 必须带：它是"这一行在图片上的位置"，点行高亮图片文字框全靠它；
+ *   以前投影时把它丢了 → 核对表行永远没有框 → 点了没反应（2026-11-09 修）。
+ */
+type RowBox4 = [number, number, number, number];
+type RowSeed = { rid: string; c: string[]; fromNodeId: string; rowId: string; box?: RowBox4 };
 
 function sameRows(a: readonly TableRowCard[], b: readonly TableRowCard[]): boolean {
     if (a.length !== b.length) return false;
@@ -55,6 +61,9 @@ const derive: Deriver = (node, sources, _ctx) => {
                 c: (payload.c ?? []).map((x) => String(x ?? "")),
                 fromNodeId: source.fromNodeId,
                 rowId: String(payload.rid ?? source.identity),
+                ...(Array.isArray(payload.box) && payload.box.length === 4
+                    ? { box: [payload.box[0], payload.box[1], payload.box[2], payload.box[3]] as RowBox4 }
+                    : {}),
             });
         } else if (source.sourceKind === "dxf") {
             const payload = source.payload as { rows?: string[][] };
@@ -97,9 +106,15 @@ const derive: Deriver = (node, sources, _ctx) => {
                 ...next[at],
                 c: columns.map((_c, i) => String(seed.c[i] ?? "")),
                 src,
+                ...(seed.box ? { box: seed.box } : {}),
             };
         } else {
-            next.push({ rid: seed.rid, c: columns.map((_c, i) => String(seed.c[i] ?? "")), src });
+            next.push({
+                rid: seed.rid,
+                c: columns.map((_c, i) => String(seed.c[i] ?? "")),
+                src,
+                ...(seed.box ? { box: seed.box } : {}),
+            });
         }
         usedRids.add(seed.rid);
     }

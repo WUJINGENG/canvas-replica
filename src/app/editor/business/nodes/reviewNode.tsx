@@ -27,7 +27,7 @@ import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 // 编辑内核：核对表专属（源项目 table-editor-view 全量移植）—— 不再套多维表格 TableGrid
 import { TableEditorCore } from "../table/TableEditorCore";
-import { commitTableRows } from "../flow/commit";
+import { commitTableRows, resolveTrueOwner } from "../flow/commit";
 import { upstreamImageIdOf } from "../flow/queries";
 import { TableStaticPreview } from "../../nodes/table/TableStaticPreview";
 import { tableConfigOf } from "../../nodes/table/tableModel";
@@ -126,6 +126,17 @@ export function ReviewNode({ node }: NodeBodyProps) {
                 onCommitRows={(rows, patch) =>
                     doc.patchNodes?.((prev) => commitTableRows(prev, node.id, rows, patch))
                 }
+                /**
+                 * 点行 → 让画布高亮"这行的来源"（图片卡据此在图上亮出文字框）。
+                 * 用料表早就有这条链路，核对表以前没接 → 点行看不出任何反应。
+                 */
+                onRowClick={(rowIndex) => {
+                    const card = tableConfigOf(node).rowCards[rowIndex];
+                    if (!card) return;
+                    /* 溯源到真身（可能上面还有别的表）：真身行 id 就是高亮身份 */
+                    const owner = resolveTrueOwner(doc.allNodes(), { nodeId: node.id, rowId: card.rid });
+                    doc.highlightRid?.(owner.rowId);
+                }}
             />
             ) : (
                 // 低缩放：只读预览；核对表 12 列要全显示，所以把预览列上限放到 12

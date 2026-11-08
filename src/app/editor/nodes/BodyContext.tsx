@@ -39,7 +39,8 @@ export type BodyDoc = {
      * 用户口径 2026-11-07：这个交互必须保留（用料对照复核全靠它）。
      * 卡正文只上报"哪张核对表哪一行"，高亮状态与模板图回溯由画布层负责。
      */
-    highlightSourceRow?: (reviewNodeId: string, sourceRid: string) => void;
+    /** 点行 → 记录"真身行 id"（数据唯一身份；谁持有这一行谁负责点亮）*/
+    highlightRid?: (rid: string) => void;
     /**
      * 识别进度（**界面内存态**，按节点 id 查）。
      * 卡片用它显示"提取中 / 失败原因"；刷新后自然为空（不存在僵尸状态）。
@@ -48,7 +49,8 @@ export type BodyDoc = {
     /** 让某张图重新识别（用户点"重新识别"按钮 → 走这里，唯一起点）*/
     reRecognize?: (imageNodeId: string) => void;
     /** 当前高亮的来源行（用料表点行后置上）；模板图片卡据此把对应文字框画出来 */
-    highlightedSource?: { reviewNodeId: string; rid: string } | null;
+    /** 当前被点中的真身行 id（一个字符串；不再需要"属于哪个节点"）*/
+    highlightedRid?: string | null;
     /** 唯一写入口：正文改数据（行/单元格等）都走它，避免正文各自持有文档 */
     updateNode: (id: string, updater: (node: NodeModel) => NodeModel) => void;
     /**
@@ -134,8 +136,8 @@ export function BodyDocProvider({
     onUpdateNode,
     onPatchNodes,
     openTableFullscreen,
-    onHighlightSourceRow,
-    highlightedSource,
+    onHighlightRid,
+    highlightedRid,
     recognizeState,
     onReRecognize,
     connections,
@@ -167,10 +169,10 @@ export function BodyDocProvider({
     onUpdateNode: (id: string, updater: (node: NodeModel) => NodeModel) => void;
     onPatchNodes?: (fn: (prev: NodeModel[]) => NodeModel[]) => void;
     openTableFullscreen: (nodeId: string) => void;
-    onHighlightSourceRow?: (reviewNodeId: string, sourceRid: string) => void;
+    onHighlightRid?: (rid: string) => void;
     recognizeState?: Record<string, { status: string; done: number; total: number; error?: string }>;
     onReRecognize?: (imageNodeId: string) => void;
-    highlightedSource?: { reviewNodeId: string; rid: string } | null;
+    highlightedRid?: string | null;
     connections: () => { from: string; to: string; toPort?: string; kind?: string }[];
     runIntent: (intent: Intent) => void;
     midjourneyEngines?: () => { providerId: string; providerName: string; model: string; modelName?: string }[];
@@ -214,8 +216,8 @@ export function BodyDocProvider({
         scale,
         editable,
         openTableFullscreen,
-        highlightSourceRow: onHighlightSourceRow,
-        highlightedSource,
+        highlightRid: onHighlightRid,
+        highlightedRid,
         recognizeState,
         reRecognize: onReRecognize,
         updateNode: onUpdateNode,

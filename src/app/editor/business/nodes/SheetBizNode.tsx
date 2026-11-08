@@ -17,8 +17,7 @@ import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { TableEditorCore } from "../table/TableEditorCore";
 import { sheetRowSource } from "../table/sheetRowSource";
-import { sheetSourceOf } from "../sheet";
-import { commitTableRows } from "../flow/commit";
+import { commitTableRows, resolveTrueOwner } from "../flow/commit";
 import { importRowsFromFile } from "../sheet/importRows";
 import { sortSheetRows, type CategorySystemMap } from "../sheet/sortRows";
 import { pickFiles } from "../upload";
@@ -119,9 +118,10 @@ export function SheetBizNode({ node }: NodeBodyProps) {
         (rowIndex: number) => {
             const row = rows[rowIndex];
             // 来源只从 sheetSourceOf 解（唯一实现）；人工行/格式不对 → 不高亮（不猜）
-            const source = row ? sheetSourceOf(row) : null;
-            if (!source) return;
-            doc.highlightSourceRow?.(source.reviewNodeId, source.rid);
+            if (!row) return;
+            /* 溯源到真身（用料表的行是派生 id，必须往上走到真身那一行）*/
+            const owner = resolveTrueOwner(doc.allNodes(), { nodeId: node.id, rowId: row.rid });
+            doc.highlightRid?.(owner.rowId);
         },
         [doc, rows],
     );
