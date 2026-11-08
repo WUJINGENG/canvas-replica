@@ -1135,6 +1135,11 @@ export function TableEditorCore({
                                         // 点行=焦点换行不换列；但 Shift/Ctrl 点选是「扩选/多选」语义，不许动锚点
                                         if (event.shiftKey || event.ctrlKey || event.metaKey) return;
                                         if (anchor && !selectedRows.has(row.rid)) setAnchor({ row: rowIndex, col: anchor.col });
+                                        /**
+                                         * 整行点击 → 上报"第几行"（表格据此高亮来源行 / 图片文字框）。
+                                         * ★ 挂在 <tr> 上，点行内容也生效；行号格不再单独处理（否则一次点击触发两次，toggle 互抵）。
+                                         */
+                                        onRowClick?.(rowIndex);
                                     }}
                                     onContextMenu={(event) => {
                                         if (readOnly) return;
@@ -1162,7 +1167,6 @@ export function TableEditorCore({
                                          * 核对表不传这个回调，行为完全不变。
                                          * 用 click 而不是 mousedown：mousedown 已被"选行"占用，两者不冲突。
                                          */
-                                        onClick={() => onRowClick?.(rowIndex)}
                                         {...V}
                                     >
                                         {rowIndex + 1}
