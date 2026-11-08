@@ -68,6 +68,8 @@ import { Toast } from "./view/Toast";
 import { StageHint } from "./StageHint";
 import { loadSkills, useSkillCatalog } from "./skills/skillCatalogStore";
 import { runLineEngine } from "./business/lineEngine";
+import { businessRoleOfType } from "./business/businessFlow";
+import { withBusiness } from "./business/types";
 import { runningConnectionIds } from "./business/connectionRun";
 import { sheetSourceFingerprint, syncSheetRows } from "./business/sheet";
 import { sheetRowSource } from "./business/table/sheetRowSource";
@@ -885,7 +887,18 @@ export function EditorStage({
              */
             const pending = pendingCreateRef.current;
             if (pending) {
-                const created = createCardOfRegisteredType(pending.type, worldX, worldY);
+                const raw = createCardOfRegisteredType(pending.type, worldX, worldY);
+                /**
+                 * ★ 业务节点的 role 在**建卡这一刻**写入（2026-11-08 修的根因）。
+                 *
+                 * `businessOf()` 把"没有 role"当成"不是业务数据"（有意的守卫），
+                 * 而轮廓卡没有"上传/解析"这类顺手写 role 的时机 → 从来没有 role →
+                 * 它存进去的来源/几何/状态**任何读取方都读不到**（卡片永远"未接底图"、
+                 * 提取器 0ms 返回 no-source）。所以 role 必须跟建卡同批写入。
+                 * 映射表的唯一实现见 business/businessFlow.ts（不在这里判断类型）。
+                 */
+                const role = businessRoleOfType(pending.type);
+                const created = raw && role ? withBusiness(raw, { role }) : raw;
                 pendingCreateRef.current = null;
                 setPendingCreate(null);
                 setCursorPoint(null);

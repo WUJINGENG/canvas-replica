@@ -214,6 +214,31 @@ export function autoAlignContoursOfNode(args: {
 }
 
 /**
+ * "已认领来源、但几何从没提出来过" —— 需要补一次提取。
+ *
+ * ★ 为什么必须单独判这一类（2026-11-08 实测的真残局）：
+ *   旧 bug 会在节点上留下这样一个状态：sourceKey 已写入、status 还是 idle、contours 为空。
+ *   而 `withAdoptedSource` 的规则是"指纹相同就不写也不重提" —— 于是用户**删线重连也没用**
+ *   （指纹没变 → 引擎跳过），只有点「重提」能救。这是把"从未提取"误当成"已提取、别覆盖"。
+ *
+ * 判据刻意收得很窄（三条同时成立才算）：
+ *   · 有来源（sourceKey 非空）
+ *   · 一条几何都没有
+ *   · 状态是 idle / 空（**不是** done / failed / extracting）
+ *   这样"提到 0 条但状态 done"（图上真没东西）不会被反复重跑。
+ */
+export function contourNeedsRecovery(node: NodeModel | null | undefined): boolean {
+    const contour = businessOf(node ?? (undefined as never))?.contour;
+    if (!contour) return false;
+    const key = String(contour.sourceKey ?? "");
+    if (!key) return false;
+    const list = (contour.contours ?? []) as unknown[];
+    if (list.length > 0) return false;
+    const status = String(contour.status ?? "");
+    return status === "" || status === "idle";
+}
+
+/**
  * 把"按连线解析出来的来源"写进节点字段 —— **纯函数版**（不写，只算）。
  *
  * ★ 为什么必须有这一版（2026-11-08 实测根因）：

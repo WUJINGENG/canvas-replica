@@ -27,6 +27,7 @@ export function ContourPreview({
     activeId,
     onSelect,
     onPickPoint,
+    emptyText,
     className,
 }: {
     /** 底图附件路径（beanstalk 口径：后端附件相对路径）；空 = 没有底图 */
@@ -48,6 +49,12 @@ export function ContourPreview({
      * 用 `getScreenCTM().inverse()` 做，浏览器给的矩阵就是绘制用的那个。
      */
     onPickPoint?: (point: { x: number; y: number }) => void;
+    /**
+     * 没有底图时显示什么。
+     * 由卡片给：因为"为什么没有底图"只有卡片知道（没连线 / 连了线但上游没图），
+     * 预览组件自己分不清这两种，硬编一句话就会像现在这样误导用户。
+     */
+    emptyText?: string;
     className?: string;
 }) {
     const [src, setSrc] = useState("");
@@ -91,7 +98,7 @@ export function ContourPreview({
             {!hasGeometry ? (
                 // 没有底图尺寸 = 还没提取过（或没连底图）→ 不画半张图，给一句说明
                 <div className="contour-preview-empty">
-                    {imagePath ? "等待提取…" : "还没有底图 · 从模板图片或核对表连线过来"}
+                    {emptyText ?? (imagePath ? "等待提取…" : "还没有底图 · 从模板图片或核对表连线过来")}
                 </div>
             ) : (
                 <svg

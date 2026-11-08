@@ -136,6 +136,12 @@ export function ContourNode({ node }: NodeBodyProps) {
         return info?.rows ?? [];
     }, [doc, node.id, data?.sourceKey]);
 
+    /** 有没有入线（决定空态该说"没连线"还是"连线了但上游没图"） */
+    const hasInbound = useMemo(
+        () => doc.connections().some((c) => c.to === node.id),
+        [doc, node.id, data?.sourceKey],
+    );
+
     const mismatch = useMemo(
         () => contourSourceMismatch(node, doc.allNodes(), asConnections(doc.connections()), node.id),
         [doc, node, data?.sourceKey, data?.status],
@@ -333,6 +339,13 @@ export function ContourNode({ node }: NodeBodyProps) {
                             activeId={activeId}
                             onSelect={editable && !alignMode ? selectContour : undefined}
                             onPickPoint={editable && alignMode ? onPickEdge : undefined}
+                            emptyText={
+                                hasInbound
+                                    ? data?.status === "failed"
+                                        ? "提取失败，点「重提」重试"
+                                        : "已连线，但上游卡片里还没有图纸 · 请先给上游上传图片"
+                                    : "还没有底图 · 从模板图片或核对表连线过来"
+                            }
                         />
                     </div>
 

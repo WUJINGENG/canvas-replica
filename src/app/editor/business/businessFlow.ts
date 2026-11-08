@@ -10,6 +10,7 @@
  *   "这个上游能接什么下游"。三处各写 if 必然漂移，所以规则只在这里定义一次。
  */
 import { BUSINESS_NODE_TYPES } from "./plugin";
+import type { BusinessRole } from "./types";
 
 /**
  * 上游节点类型 → 允许生成的业务节点类型列表。
@@ -55,6 +56,39 @@ export const FUTURE_NODE_TYPES = {
     costing: "infinite-canvas.costing",
     bom: "infinite-canvas.bom",
 } as const;
+
+/**
+ * 节点类型 → 业务角色（**唯一映射**）。
+ *
+ * 【为什么必须有这张表（2026-11-08 实测的真 bug）】
+ *   `businessOf()` 有一道有意的守卫：`params.business` 里**没有 role 就当作"不是业务数据"**，
+ *   返回 null（见 types.ts）。而轮廓节点**建卡时从来没人写过 role** ——
+ *   于是它 `params.business.contour` 里存的来源/几何/状态，**任何读取方都读不到**：
+ *     · 卡片显示"未接底图"
+ *     · 提取函数 0 毫秒返回 no-source
+ *     · 引擎明明把 source 写进去了（日志里 adopted.changed=true），也是白写
+ *     · `withBusiness` 用 `businessOf(node) ?? {}` 打底 → 每次写都往一个永远读不出来的对象里加字段
+ *   其它业务卡没暴露这个问题，是因为它们的 role 在"上传图纸/解析 DXF/识别核对表"时顺手写进去了；
+ *   轮廓卡没有"上传"这一步，所以从来没有 role。
+ *
+ * 【为什么放这里而不是建在卡片里】
+ *   role 是业务语义，映射属于业务层；建卡入口只查表、不自己判断类型。
+ *   卡片更不许"猜着补 role"—— 那会让 role 变成可选字段，守卫就废了。
+ */
+export const BUSINESS_ROLE_OF_TYPE: Record<string, BusinessRole> = {
+    [BUSINESS_NODE_TYPES.productImage]: "product",
+    [BUSINESS_NODE_TYPES.templateImage]: "template",
+    [BUSINESS_NODE_TYPES.dxf]: "dxf",
+    [BUSINESS_NODE_TYPES.review]: "review",
+    [BUSINESS_NODE_TYPES.sheet]: "sheet",
+    [FUTURE_NODE_TYPES.contour]: "contour",
+};
+
+/** 按节点类型查业务角色（没有 = 不是业务节点，返回 null，不猜） */
+export function businessRoleOfType(nodeType: string | null | undefined): BusinessRole | null {
+    if (!nodeType) return null;
+    return BUSINESS_ROLE_OF_TYPE[nodeType] ?? null;
+}
 
 export const BUSINESS_FLOW: Record<string, readonly string[]> = {
     [BUSINESS_NODE_TYPES.productImage]: [BUSINESS_NODE_TYPES.templateImage, BUSINESS_NODE_TYPES.dxf],

@@ -23,7 +23,7 @@ import { tableConfigOf } from "../nodes/table/tableModel";
 import { getBackend } from "../../platform/backend";
 // 轮廓（自动提取）：来源解析与提取执行体都在 contour/ 里，本文件只负责"按规则派发"
 import { resolveContourReviewRows, resolveContourSource } from "./contour/upstream-source";
-import { clearBindingsOfNode, clearContoursOfNode, extractContoursIntoNode, withAdoptedSource } from "./contour/extract";
+import { clearBindingsOfNode, clearContoursOfNode, contourNeedsRecovery, extractContoursIntoNode, withAdoptedSource } from "./contour/extract";
 import { contourParamsOf } from "./contour/params";
 import { businessOf } from "./types";
 
@@ -188,10 +188,12 @@ export async function runLineEngine(ctx: LineEngineContext): Promise<boolean> {
         const current = nodesNow.find((n) => n.id === contourId);
         if (!current) continue;
         // 指纹相同就不重提（用户可能刚手工改过几何，白跑一次等于覆盖他的成果）
+        // **例外**：来源认领了但几何从没提出过（旧 bug 留下的残局）→ 必须补提，
+        //   否则用户"删线重连"也会被指纹挡住，永远救不回来。
         const adopted = withAdoptedSource(current, resolved);
-        if (!adopted.changed) continue;
+        if (!adopted.changed && !contourNeedsRecovery(current)) continue;
         const adoptedNode = adopted.node;
-        contourPort.updateNode(contourId, () => adoptedNode);
+        if (adopted.changed) contourPort.updateNode(contourId, () => adoptedNode);
         const rowsInfo = resolveContourReviewRows(nodesNow, connsNow, contourId);
         await extractContoursIntoNode({
             node: adoptedNode,
