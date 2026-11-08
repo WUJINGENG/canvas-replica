@@ -546,6 +546,122 @@ export async function requestBase<T>(base: string, path: string, init: RequestIn
     return json as T;
 }
 
+/* ══════════════ 识别任务进度（SSE） ══════════════ */
+
+/**
+ * 后端推送的一帧（契约照抄后端 recognitionStreamController）：
+ *   progress → 状态/进度变化；done → 终态 + items（结果）；error → 异常
+ * 心跳帧（以 ':' 开头的注释）不产生事件，仅用于证明连接还活着。
+ */
+export type RecognitionStreamEvent =
+    | {
+          type: "progress";
+          id: string;
+          status: string;
+          done: number;
+          total: number;
+          failed: number;
+          error: string;
+          serverAgeMs: number;
+      }
+    | {
+          type: "done";
+          id: string;
+          status: string;
+          done: number;
+          total: number;
+          failed: number;
+          error: string;
+          serverAgeMs: number;
+          items: unknown[];
+      }
+    | { type: "error"; message: string };
+
+/**
+ * 订阅识别任务（SSE over fetch）。
+ *
+ * 为什么不用 EventSource：它无法携带 Authorization 头（后端这套是全接口鉴权）。
+ * 为什么不用轮询：后端早就为"进度"专门做了这个推送流（只在变化时推 + 心跳），
+ *   轮询会让前端被迫自己维护"任务状态"，于是要恢复、要判僵尸、要兜底收尾 ——
+ *   那些状态本该由后端持有（任务表就是唯一真相）。
+ *
+ * 生命周期：终态（done）或 error 之后后端主动关连接，函数返回。
+ * 断开方式：传 signal（刷新/切页时中止），或后端关流。
+ */
+export async function subscribeRecognitionTask(
+    taskId: string,
+    onEvent: (event: RecognitionStreamEvent) => void,
+    signal?: AbortSignal,
+): Promise<void> {
+    const token = getToken();
+    if (!token) throw new CanvasApiError("未登录：请先登录", 401);
+    const res = await fetch(`${getBackendUrl()}/api/ai/recognize/${encodeURIComponent(taskId)}/events`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
+        ...(signal ? { signal } : {}),
+    });
+    if (!res.ok || !res.body) {
+        throw new CanvasApiError(`订阅识别进度失败（HTTP ${res.status}）`, res.status);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    try {
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            /* SSE 以空行分帧 */
+            let cut = buf.indexOf("\n\n");
+            while (cut >= 0) {
+                const frame = buf.slice(0, cut);
+                buf = buf.slice(cut + 2);
+                cut = buf.indexOf("\n\n");
+                /* 心跳/注释帧（以 ':' 开头）→ 只证明连接还在，不产生事件 */
+                if (!frame || frame.startsWith(":")) continue;
+                let name = "message";
+                const dataLines: string[] = [];
+                for (const line of frame.split("\n")) {
+                    if (line.startsWith("event:")) name = line.slice(6).trim();
+                    else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+                }
+                if (!dataLines.length) continue;
+                let payload: Record<string, unknown>;
+                try {
+                    payload = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+                } catch {
+                    continue; // 半帧/非法 JSON → 跳过（不猜）
+                }
+                const common = {
+                    id: String(payload.id ?? taskId),
+                    status: String(payload.status ?? ""),
+                    done: Number(payload.done ?? 0),
+                    total: Number(payload.total ?? 0),
+                    failed: Number(payload.failed ?? 0),
+                    error: String(payload.error ?? ""),
+                    serverAgeMs: Number(payload.server_age_ms ?? 0),
+                };
+                if (name === "progress") onEvent({ type: "progress", ...common });
+                else if (name === "done") {
+                    onEvent({
+                        type: "done",
+                        ...common,
+                        items: Array.isArray(payload.items) ? (payload.items as unknown[]) : [],
+                    });
+                } else if (name === "error") {
+                    onEvent({ type: "error", message: String(payload.message ?? "识别进度连接出错") });
+                }
+            }
+        }
+    } finally {
+        try {
+            reader.releaseLock();
+        } catch {
+            /* 已释放 */
+        }
+    }
+}
+
 /** 带文件的上传（不能走 requestBase：那是 JSON） */
 async function requestUpload<T>(path: string, file: File, field = "file"): Promise<T> {
     const token = getToken();

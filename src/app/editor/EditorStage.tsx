@@ -72,7 +72,7 @@ import { imagesNeedingRecognition } from "./business/flow/queries";
 import { businessRoleOfType } from "./business/businessFlow";
 import { withBusiness } from "./business/types";
 import { runningConnectionIds } from "./business/connectionRun";
-import { imageInputOfNode, resumeRunningRecognitions, runBatchRecognition, type CanvasOps } from "./business/recognition";
+import { imageInputOfNode, runBatchRecognition, type CanvasOps } from "./business/recognition";
 
 export type Viewport = { x: number; y: number; scale: number };
 
@@ -314,42 +314,101 @@ export function EditorStage({
     }, []);
 
     /**
-     * ══════════ 上传即识别（用户 2026-11-08 架构）══════════
+     * ══════════ 识别：进度是界面内存态，结果写真身 ══════════
      *
-     * 识别是**图片节点自己的生产行为**：一张图拿到附件、还没有识别结果 → 就该去识别，
-     * 与"连没连线"无关（行先存在图片节点里，用户之后连表就会投影出来）。
+     * 用户 2026-11-08 定稿的模型（就是后端原本的设计）：
+     *   ① 前端**只发一次请求**，进度由后端 SSE 推送（不再 2 秒轮询 × 300 次）；
+     *   ② 进度**不写节点、不落库** —— 它是界面瞬时状态（进度条），刷新后重新算；
+     *   ③ 结果只落 business.rows（真身）；
+     *   ④ 没结果的图 → 卡片上"重新识别"按钮，**用户点才跑**（不自动重试、不偷偷花钱）。
      *
-     * 判据全在 flow/queries.imagesNeedingRecognition（纯数据）：
-     *   有附件 + 没有 rows + 不在识别中 → 选中。
-     * 选中后**一次批量提交**（N 张合成一个任务，避开后端并发上限 3）。
-     * 发起后图片节点立刻变成 running → 下一轮不会再被选中（天然幂等，不需要额外记忆）。
+     * 这样：没有僵尸状态（无状态可存）、没有双轨（只有一份内存态）、
+     *       刷新不会重跑（有结果不动）、失败不会被静默（错误原文显示）。
      */
+    const [recognizeUi, setRecognizeUi] = useState<
+        Record<string, { status: string; done: number; total: number; error?: string }>
+    >({});
+
+    /** "别再自动发起"的节点：在跑 / 排队 / 已失败（失败等用户点重提取）*/
+    const recognizeBusy = useMemo(() => {
+        const out = new Set<string>();
+        for (const [id, v] of Object.entries(recognizeUi)) {
+            if (v.status !== "done") out.add(id);
+        }
+        return out;
+    }, [recognizeUi]);
+
+    /** 发起点（上传即识别、用户点重新识别 共用这一条路径）*/
+    const startRecognition = useCallback(
+        (imageNodeIds: string[]) => {
+            const images = imageNodeIds
+                .map((id) => {
+                    const target = nodes.find((n) => n.id === id);
+                    return target ? imageInputOfNode(target) : null;
+                })
+                .filter((x): x is NonNullable<typeof x> => !!x);
+            if (!images.length) return;
+            const ops: CanvasOps = {
+                getNodes: () => nodes,
+                getConnections: () => connections,
+                patchNodes: (fn) => setNodes((p) => fn(p)),
+                patchConnections: (fn) => setConnections((p) => fn(p)),
+            };
+            void runBatchRecognition({
+                images,
+                ops,
+                canvasId,
+                ...(modelNumber ? { modelNumber } : {}),
+                // 识别归图片自己：不擅自建核对表
+                autoCreateReview: false,
+                onProgress: (progress) =>
+                    setRecognizeUi((prev) => {
+                        const next = { ...prev };
+                        for (const id of progress.imageNodeIds) {
+                            next[id] = {
+                                status: progress.status,
+                                done: progress.done,
+                                total: progress.total,
+                                ...(progress.error ? { error: progress.error } : {}),
+                            };
+                        }
+                        return next;
+                    }),
+                onImageResult: (imageNodeId, result) =>
+                    setRecognizeUi((prev) => ({
+                        ...prev,
+                        [imageNodeId]: {
+                            status: result.ok ? "done" : "failed",
+                            done: 1,
+                            total: 1,
+                            ...(result.error ? { error: result.error } : {}),
+                        },
+                    })),
+            });
+        },
+        [nodes, connections, canvasId, modelNumber],
+    );
+
+    /** 用户点"重新识别"：清掉该节点的进度记录后立刻重跑（唯一手动入口）*/
+    const reRecognize = useCallback(
+        (imageNodeId: string) => {
+            setRecognizeUi((prev) => {
+                const next = { ...prev };
+                delete next[imageNodeId];
+                return next;
+            });
+            startRecognition([imageNodeId]);
+        },
+        [startRecognition],
+    );
+
+    /* 上传即识别：有附件、还没结果、且不在跑/没失败 → 自动发起（纯数据判据）*/
     useEffect(() => {
-        const need = imagesNeedingRecognition(nodes);
+        const need = imagesNeedingRecognition(nodes, recognizeBusy);
         if (!need.length) return;
-        const images = need
-            .map((item) => {
-                const node = nodes.find((n) => n.id === item.nodeId);
-                return node ? imageInputOfNode(node) : null;
-            })
-            .filter((x): x is NonNullable<typeof x> => !!x);
-        if (!images.length) return;
-        const ops: CanvasOps = {
-            getNodes: () => nodes,
-            getConnections: () => connections,
-            patchNodes: (fn) => setNodes((p) => fn(p)),
-            patchConnections: (fn) => setConnections((p) => fn(p)),
-        };
-        void runBatchRecognition({
-            images,
-            ops,
-            canvasId,
-            ...(modelNumber ? { modelNumber } : {}),
-            // 识别归图片自己：不擅自建核对表（用户讨厌"乱建表"）
-            autoCreateReview: false,
-        });
+        startRecognition(need.map((item) => item.nodeId));
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [nodes]);
+    }, [nodes, recognizeBusy]);
 
     /**
      * 正文层写操作的唯一入口：绑定 dispatchIntent（意图层）。
@@ -491,23 +550,12 @@ export function EditorStage({
      * —— 否则用户删不掉线（源项目点过名的坑）。
      */
     /**
-     * 进画布时**恢复轮询**：上次还没跑完的识别接着跑（否则界面永远停在"提取中"）。
-     * 只跑一次；任务归属/存活性由 resumeRunningRecognitions 内部校验（不属于本画布或已清理 → 标失败）。
+     * 进画布时**不再恢复任务**（也不需要）：识别状态是界面瞬时状态，不落节点、不落库。
+     * 刷新后看到的是"有结果 / 没结果"两种事实：
+     *   · 有结果 → 表格直接显示；
+     *   · 没结果 → 卡片上给"重新识别"按钮，用户点才重跑（不自动重跑、不偷偷花钱）。
      */
-    const resumedRef = useRef(false);
-    useEffect(() => {
-        if (resumedRef.current) return;
-        resumedRef.current = true;
-        const ops: CanvasOps = {
-            getNodes: () => nodes,
-            getConnections: () => connections,
-            patchNodes: (fn) => setNodes((p) => fn(p)),
-            patchConnections: (fn) => setConnections((p) => fn(p)),
-        };
-        void resumeRunningRecognitions(ops, canvasId);
-        // 只在首次挂载跑（canvasId 变了会由 key 重挂载，天然重置）
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+
     /**
      * ══════════ 用料表汇总 → 已由数据流动层负责 ══════════
      *
@@ -1067,6 +1115,8 @@ export function EditorStage({
                 highlightedSource={highlightedSource}
                 onUpdateNode={(id, updater) => setNodes((prev) => prev.map((n) => (n.id === id ? updater(n) : n)))}
                     onPatchNodes={(fn) => setNodes((prev) => fn(prev))}
+                    recognizeState={recognizeUi}
+                    onReRecognize={reRecognize}
                 connections={() => connections}
                 runIntent={runIntentForDoc}
                 /** 源码 cs(id, additive) L64435：正文点上游文本卡按钮 → 选中它 */
@@ -1405,6 +1455,8 @@ export function EditorStage({
                     highlightedSource={highlightedSource}
                     onUpdateNode={(id, updater) => setNodes((prev) => prev.map((n) => (n.id === id ? updater(n) : n)))}
                     onPatchNodes={(fn) => setNodes((prev) => fn(prev))}
+                    recognizeState={recognizeUi}
+                    onReRecognize={reRecognize}
                 >
                     {(() => {
                         const fsNode = nodes.find((n) => n.id === tableFullscreenId);

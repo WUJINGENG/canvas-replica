@@ -24,9 +24,8 @@ import { businessLink } from "./relations";
 import { placeRightOf, rectsOf, reviewTitleFor } from "./placement";
 import { rowsFromRecognition, type ReviewRow } from "./reviewRows";
 
-import { getBackend } from "../../platform/backend";
+import { getBackend, subscribeRecognitionTask } from "../../platform/backend";
 import { detectFromFileName } from "./dxf/name-category.js";
-import { setRun } from "./run";
 
 /** 画布读写接口（把 React 状态隔离在外面，本模块只算逻辑） */
 export type CanvasOps = {
@@ -62,57 +61,41 @@ export type RecognitionSummary = {
     message: string;
 };
 
-/** 每张图的处理状态（写在节点 params.business.job 上，驱动卡片上的转圈/完成/失败） */
-type ReviewJob = {
-    id?: string;
+/**
+ * 识别进度（**界面内存态**：不写节点、不落库）。
+ *
+ * 后端 SSE 推一次就更新一次；刷新后重新发起，不存在"僵尸状态"
+ * （以前把进度存进 node.run 并落库，于是有了过期状态、恢复逻辑、双轨显示）。
+ */
+export type RecognitionProgress = {
     status: "pending" | "running" | "done" | "failed";
     done: number;
     total: number;
     failed: number;
     error?: string;
+    /** 这批进度涉及哪些图片节点（界面按节点 id 显示） */
+    imageNodeIds: string[];
 };
 
-/**
- * 更新某张核对表的运行态。
- * ★ 2026-11-07 定稿：写**标的原生字段 node.run**（不写 business.job）——
- *   同一件事两个字段就是第二真相；卡片渲染统一读 run（business/run.ts）。
- */
-function patchJob(ops: CanvasOps, reviewId: string, job: ReviewJob): void {
-    ops.patchNodes((prev) =>
-        prev.map((n) =>
-            n.id === reviewId
-                ? setRun(n, {
-                      status: job.status,
-                      ...(job.id ? { taskId: job.id } : {}),
-                      done: job.done,
-                      total: job.total,
-                      ...(job.error ? { error: job.error } : {}),
-                      ...(job.status === "running" ? { startedAt: n.run?.startedAt || Date.now() } : {}),
-                  })
-                : n,
-        ),
-    );
-}
 
 /**
- * 图片节点自己的运行态（没有核对表可显示时用它）。
- * 与 patchJob 同一套字段（node.run），只是落在图片节点上。
+ * 一张图这一轮识别下来的结果（**由调用方决定怎么显示**）。
+ *
+ * ★ 为什么不再写 node.run：
+ *   识别进度是**界面瞬时状态**（进度条），不是数据。以前把它写进节点、存进库，
+ *   于是有了僵尸状态（任务早结束了界面还在转）、双轨状态（图片和核对表各写一份）、
+ *   刷新恢复（前端自己维护任务生命周期）—— 全是这一个决定的连锁反应。
+ *   现在：状态不落节点、不落库；进度靠后端 SSE 推、前端只放内存；
+ *        结果只落 business.rows（真身）。
  */
-function patchJobOnImage(ops: CanvasOps, imageNodeId: string, job: ReviewJob): void {
-    ops.patchNodes((prev) =>
-        prev.map((n) =>
-            n.id === imageNodeId
-                ? setRun(n, {
-                      status: job.status,
-                      ...(job.id ? { taskId: job.id } : {}),
-                      done: job.done,
-                      total: job.total,
-                      ...(job.error ? { error: job.error } : {}),
-                  })
-                : n,
-        ),
-    );
-}
+export type RecognitionImageResult = {
+    /** 这张图的识别是否成功（拿到可用内容） */
+    ok: boolean;
+    /** 这次写入了多少行（成功时） */
+    rows: number;
+    /** 失败原因（成功时无） */
+    error?: string;
+};
 
 /**
  * 确保某张图片节点右侧存在「核对表」，返回它。
@@ -178,11 +161,16 @@ export function dispatchRecognitionItems(args: {
     /** 附件路径（去 /uploads/ 前缀）→ 图片节点 id（写回身份 + 断线校验都要它）*/
     imageByPath: Map<string, string>;
     ops: CanvasOps;
-    /** 本批总项数（只用于 job 进度展示） */
+    /** 本批总项数（只用于日志/统计） */
     total: number;
+    /**
+     * 每张图处理完就上报一次（**由调用方决定怎么显示**：内存态进度、卡片提示…）。
+     * 本函数不再往节点上写任何运行态 —— 状态是界面瞬时状态，不是数据。
+     */
+    onImageResult?: (imageNodeId: string, result: RecognitionImageResult) => void;
 }): DispatchResult {
-    const { items, taskId, reviewByPath, imageByPath, ops, total } = args;
-    void total; // 进度总数现在由轮询侧统一写（状态只落在图片节点上）
+    const { items, taskId, reviewByPath, imageByPath, ops, total, onImageResult } = args;
+    void total;
     const settled = new Map<string, "ok" | "failed">();
     const written: Record<string, number> = {};
 
@@ -201,13 +189,17 @@ export function dispatchRecognitionItems(args: {
         if (item.error) {
             const detail = typeof item.error === "string" ? item.error : JSON.stringify(item.error).slice(0, 200);
             settled.set(reviewId, "failed");
-            patchJobOnImage(ops, imageNodeId, { id: taskId, status: "failed", done: 1, total: 1, failed: 1, error: detail });
+            onImageResult?.(imageNodeId, { ok: false, rows: 0, error: detail });
             continue;
         }
         // ③ 终态判据用 rawText
         if (typeof item.rawText !== "string" || !item.rawText.trim()) {
             settled.set(reviewId, "failed");
-            patchJobOnImage(ops, imageNodeId, { id: taskId, status: "failed", done: 1, total: 1, failed: 1, error: "模型没有返回内容（可能是思考把 token 额度用光）" });
+            onImageResult?.(imageNodeId, {
+                ok: false,
+                rows: 0,
+                error: "模型没有返回内容（可能是思考把 token 额度用光；可调大 max_tokens 或换模型）",
+            });
             continue;
         }
         /* ② 只解析这一张图 */
@@ -227,13 +219,10 @@ export function dispatchRecognitionItems(args: {
         const linkedOk = reviewId ? ops.getConnections().some((c) => c.from === imageNodeId && c.to === reviewId) : true;
         if (!imageAlive || !linkedOk) {
             if (reviewId) settled.set(reviewId, "failed");
-            patchJobOnImage(ops, imageNodeId, {
-                id: taskId,
-                status: "failed",
-                done: 1,
-                total: 1,
-                failed: 1,
-                error: linkedOk ? "图片来源已不在画布上，结果作废" : "来源线已断开，结果作废（可重新连线后再识别）",
+            onImageResult?.(imageNodeId, {
+                ok: false,
+                rows: 0,
+                error: linkedOk ? "图片来源已不在画布上，结果作废" : "来源线已断开，结果作废（重新连线后再识别）",
             });
             continue;
         }
@@ -244,12 +233,9 @@ export function dispatchRecognitionItems(args: {
         ops.patchNodes((prev) =>
             prev.map((n) => (n.id === imageNodeId ? writeRecognitionRowsIntoImageNode(n, rows, { fromSha: path }) : n)),
         );
-        /* 图片节点自己的状态也要收尾（否则卡片永远停在"提取中"）*/
-        patchJobOnImage(ops, imageNodeId, { id: taskId, status: "done", done: 1, total: 1, failed: 0 });
-        /* 核对表上继续显示"提取中/完成"（用户口径：交互留在核对表）*/
         settled.set(reviewId, "ok");
         written[reviewId] = rows.length;
-        patchJobOnImage(ops, imageNodeId, { id: taskId, status: "done", done: 1, total: 1, failed: 0 });
+        onImageResult?.(imageNodeId, { ok: true, rows: rows.length });
     }
     return { settled, written };
 }
@@ -294,10 +280,6 @@ export function writeRecognitionRowsIntoImageNode(
     });
 }
 
-/** 轮询间隔与上限：单张最长 240s（后端 attempt timeout），整批可能更久 → 给到 10 分钟 */
-const POLL_INTERVAL_MS = 2000;
-const POLL_MAX_TIMES = 300;
-
 /**
  * 跑一次批量识别。**一个任务 → 按 itemId 分发回各自的核对表**。
  *
@@ -327,8 +309,17 @@ export async function runBatchRecognition(args: {
      *   · 单张上传识别 → **false**（识别是图片自己的生产行为，不擅自建表）
      */
     autoCreateReview?: boolean;
+    /**
+     * 进度回调（**界面内存态**：不写节点、不落库）。
+     * 进度是瞬时 UI，刷新后重新算 —— 存下来就会变成"僵尸状态"。
+     */
+    onProgress?: (progress: RecognitionProgress) => void;
+    /** 每张图出结果就回调一次（成功/失败都上报，由界面决定怎么显示） */
+    onImageResult?: (imageNodeId: string, result: RecognitionImageResult) => void;
+    /** 中止订阅（刷新/切页/用户取消时用） */
+    signal?: AbortSignal;
 }): Promise<RecognitionSummary> {
-    const { images, ops, canvasId, modelNumber = "", notes = {}, targets, autoCreateReview = true } = args;
+    const { images, ops, canvasId, modelNumber = "", notes = {}, targets, autoCreateReview = true, onProgress, onImageResult, signal } = args;
     if (!images.length) return { ok: 0, failed: 0, rows: 0, message: "没有可识别的图片" };
 
     // ── 1) 建立「附件路径 → 核对表」映射 ──
@@ -362,7 +353,6 @@ export async function runBatchRecognition(args: {
                     ...(notes[img.ref] ? { note: notes[img.ref] } : {}),
                 },
             });
-            patchJobOnImage(ops, img.node.id, { status: "pending", done: 0, total: 1, failed: 0 });
             continue;
         }
         pairs.push({
@@ -375,13 +365,8 @@ export async function runBatchRecognition(args: {
                 ...(notes[img.ref] ? { note: notes[img.ref] } : {}),
             },
         });
-        patchJobOnImage(ops, img.node.id, { status: "pending", done: 0, total: 1, failed: 0 });
     }
     if (!pairs.length) return { ok: 0, failed: 0, rows: 0, message: "没有可识别的图片（图片节点或核对表创建失败）" };
-
-    /** 只认附件路径（dataURL 不参与匹配：宁可不贴，也不贴错） */
-    const reviewByPath = new Map<string, string>();
-    for (const p of pairs) reviewByPath.set(String(p.source.ref).replace(/^\/uploads\//, ""), p.reviewId);
 
     // ── 2) 一次提交（N 张图合成一个任务：拆开必撞"用户级 3 个任务"上限） ──
     let taskId = "";
@@ -393,182 +378,101 @@ export async function runBatchRecognition(args: {
         });
         taskId = String(task.id || "");
         if (!taskId) throw new Error("后端没有返回识别任务 id");
-        for (const p of pairs) {
-            /* 图片节点也要记 taskId：否则刷新后"恢复轮询"认不出它 → 永远停在提取中 */
-            patchJobOnImage(ops, p.imageNodeId, { id: taskId, status: "running", done: 0, total: pairs.length, failed: 0 });
-        }
+        /* 状态不写节点：进度交给订阅回调（内存态）*/
     } catch (reason) {
         const detail = reason instanceof Error ? reason.message : String(reason);
-        for (const p of pairs) patchJobOnImage(ops, p.imageNodeId, { status: "failed", done: 0, total: 1, failed: 1, error: detail });
+        for (const p of pairs) onImageResult?.(p.imageNodeId, { ok: false, rows: 0, error: detail });
         return { ok: 0, failed: pairs.length, rows: 0, message: detail };
     }
 
-    // ── 3) 轮询 + 按项分发（与"刷新恢复"共用同一实现） ──
-    return pollRecognitionUntilDone({
-        taskId,
-        pairs: pairs.map((p) => ({ reviewId: p.reviewId, path: String(p.source.ref).replace(/^\/uploads\//, ""), imageNodeId: p.imageNodeId })),
-        ops,
-    });
-}
-
-/** 轮询所需的最小对：某张表 ← 某个附件路径（恢复时靠连线重建） */
-type PollPair = { reviewId: string; path: string; imageNodeId: string };
-
-/**
- * 轮询一个已在跑的任务，把结果**按项身份分发**回各自的核对表，直到终态。
- *
- * 为什么单独抽出来：**新提交**和**刷新恢复**必须走同一套（否则恢复路径会变成第二套实现，
- * 两边的"没匹配到就标失败""整批结束仍未定稿"规则慢慢就不一致了）。
- */
-async function pollRecognitionUntilDone(args: {
-    taskId: string;
-    pairs: PollPair[];
-    ops: CanvasOps;
-}): Promise<RecognitionSummary> {
-    const { taskId, pairs, ops } = args;
+    // ── 3) 订阅后端推送（SSE）：进度 → 回调；终态 → 按项分发写回真身 ──
     const reviewByPath = new Map<string, string>();
     const imageByPath = new Map<string, string>();
     for (const p of pairs) {
-        reviewByPath.set(p.path, p.reviewId);
-        if (p.imageNodeId) imageByPath.set(p.path, p.imageNodeId);
+        reviewByPath.set(String(p.source.ref).replace(/^\/uploads\//, ""), p.reviewId);
+        imageByPath.set(String(p.source.ref).replace(/^\/uploads\//, ""), p.imageNodeId);
     }
-
+    const imageNodeIds = pairs.map((p) => p.imageNodeId);
     const settled = new Map<string, "ok" | "failed">();
-    const written: Record<string, number> = {};
     let rowTotal = 0;
+    const emit = (
+        status: RecognitionProgress["status"],
+        done: number,
+        total: number,
+        failed: number,
+        error?: string,
+    ) => onProgress?.({ status, done, total, failed, ...(error ? { error } : {}), imageNodeIds });
 
-    const applyItems = (items: unknown[]) => {
-        const res = dispatchRecognitionItems({ items, taskId, reviewByPath, imageByPath, ops, total: pairs.length });
-        for (const [rid, state] of res.settled) settled.set(rid, state);
-        Object.assign(written, res.written);
-        rowTotal = Object.values(written).reduce((a, b) => a + b, 0);
-    };
-
-    /** 整批进度：还没定稿的表保持运行中；整批结束后仍未定稿 → 明确失败（不能一直转圈） */
-    const applyProgress = (status: string, done: number, total: number, failed: number, batchOver: boolean) => {
-        /**
-         * 失败原因兜底（真因优先）：
-         *   ① 节点上已经有具体原因（dispatch 写的"模型没有返回内容"等）→ 保留
-         *   ② 否则按这一批的实际结果给可操作的提示（而不是干巴巴"识别失败"）
-         */
-        const keepError = String(ops.getNodes().find((n) => n.id === pairs[0]?.reviewId)?.run?.error ?? "");
-        const fallbackError =
-            keepError ||
-            (failed > 0
-                ? "识别未完成：模型没有返回可用内容（常见原因：思考把 token 额度用光，可调大 max_tokens 或换模型）"
-                : "识别失败（后端未给出原因）");
-        for (const p of pairs) {
-            const state = settled.get(p.reviewId);
-            if (state) {
-                patchJob(ops, p.reviewId, {
-                    id: taskId,
-                    status: state === "ok" ? "done" : "failed",
-                    done,
-                    total,
-                    failed,
-                    /**
-             * ★ 不覆盖已有的具体原因（"模型没有返回内容" / "来源线已断开" 等）。
-             *   以前这里硬写"识别失败"，把真因盖掉 → 用户只看到四个字的静默失败。
-             */
-            ...(state === "failed" ? { error: fallbackError } : {}),
-                });
-                continue;
-            }
-            if (!batchOver) {
-                patchJobOnImage(ops, p.imageNodeId, { id: taskId, status: status === "pending" ? "pending" : "running", done, total, failed });
-                continue;
-            }
-            settled.set(p.reviewId, "failed");
-            patchJobOnImage(ops, p.imageNodeId, { id: taskId, status: "failed", done, total, failed, error: "没匹配到结果（项身份不一致）" });
-        }
-    };
-
-    for (let i = 0; i < POLL_MAX_TIMES; i += 1) {
-        await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
-        let task: { status?: string; items?: unknown[]; done?: number; total?: number; failed?: number; error?: string };
-        try {
-            task = await getBackend().getRecognitionTask(taskId);
-        } catch {
-            continue; // 单次查询失败不终止（后端还在跑）
-        }
-        const items = Array.isArray(task.items) ? task.items : [];
-        if (items.length) applyItems(items);
-        const status = String(task.status || "running");
-        const over = ["done", "failed", "cancelled"].includes(status);
-        applyProgress(status, Number(task.done ?? 0), Number(task.total ?? pairs.length), Number(task.failed ?? 0), over);
-        if (!over) continue;
-        if (status !== "done") {
-            const detail = task.error ? `：${task.error}` : "";
-            return {
-                ok: pairs.filter((p) => settled.get(p.reviewId) === "ok").length,
-                failed: pairs.length - pairs.filter((p) => settled.get(p.reviewId) === "ok").length,
-                rows: rowTotal,
-                message: `识别${status === "failed" ? "失败" : "已取消"}${detail}`,
-            };
-        }
-        return {
-            ok: pairs.filter((p) => settled.get(p.reviewId) === "ok").length,
-            failed: pairs.filter((p) => settled.get(p.reviewId) !== "ok").length,
-            rows: rowTotal,
-            message: `识别完成：${pairs.length} 张图纸，共 ${rowTotal} 行。`,
-        };
-    }
-    return { ok: settled.size, failed: pairs.length - settled.size, rows: rowTotal, message: "识别任务仍在后台运行，稍后可在画布上查看结果。" };
-}
-
-/**
- * **刷新/切页回来后恢复轮询**（否则界面永远停在"提取中"）。
- *
- * 两条边界（源项目 L3032-3063 亲读，照抄）：
- *   · 任务必须**属于本画布**（比对后端 recognition_tasks.canvas_id）——
- *     复制画布带过来的旧 taskId 会让两个画布抢同一个任务，数据串台；
- *   · 任务查不到（已清理/换账号）→ 标失败，交给用户删线重连，**不猜、不空转**。
- */
-export async function resumeRunningRecognitions(ops: CanvasOps, canvasId: string): Promise<void> {
-    const running = ops
-        .getNodes()
-        .filter((n) => {
-            const status = String(n.run?.status || "");
-            return Boolean(n.run?.taskId) && (status === "pending" || status === "running");
-        });
-    if (!running.length) return;
-
-    // 按 taskId 分组（一个任务可能对应多张表：会话一次批量识别）
-    const byTask = new Map<string, NodeModel[]>();
-    for (const node of running) {
-        const taskId = String(node.run?.taskId || "");
-        byTask.set(taskId, [...(byTask.get(taskId) ?? []), node]);
-    }
-
-    for (const [taskId, reviewNodes] of byTask) {
-        try {
-            const task = (await getBackend().getRecognitionTask(taskId)) as { canvasId?: string; canvas_id?: string; status?: string };
-            const owner = String(task?.canvasId ?? task?.canvas_id ?? "");
-            if (owner && owner !== canvasId) {
-                // 属于别的画布（复制画布带来的旧 taskId）→ 不续，标失败让人重连
-                for (const n of reviewNodes) {
-                    patchJob(ops, n.id, { id: taskId, status: "failed", done: 0, total: reviewNodes.length, failed: 1, error: "这个识别任务属于别的画布" });
+    emit("running", 0, pairs.length, 0);
+    try {
+        await subscribeRecognitionTask(
+            taskId,
+            (event) => {
+                if (event.type === "progress") {
+                    emit(
+                        event.status === "pending" ? "pending" : "running",
+                        event.done,
+                        event.total,
+                        event.failed,
+                        event.error || undefined,
+                    );
+                    return;
                 }
-                continue;
-            }
-            // 重建 pairs：每张表 ← 它连着的图片节点（附件路径）
-            const nodes = ops.getNodes();
-            const conns = ops.getConnections();
-            const pairs: PollPair[] = [];
-            for (const review of reviewNodes) {
-                const link = conns.find((c) => c.to === review.id);
-                const upstream = link ? nodes.find((n) => n.id === link.from) : null;
-                const input = upstream ? imageInputOfNode(upstream) : null;
-                if (input && upstream) pairs.push({ reviewId: review.id, path: input.ref.replace(/^\/uploads\//, ""), imageNodeId: upstream.id });
-            }
-            if (!pairs.length) continue;
-            for (const p of pairs) patchJobOnImage(ops, p.imageNodeId, { id: taskId, status: "running", done: 0, total: pairs.length, failed: 0 });
-            void pollRecognitionUntilDone({ taskId, pairs, ops });
-        } catch {
-            // 任务取不到 → 不续（否则永远停在这一页的"提取中"）
-            for (const n of reviewNodes) {
-                patchJob(ops, n.id, { id: taskId, status: "failed", done: 0, total: reviewNodes.length, failed: 1, error: "识别任务已不存在，删线重连可重新提取" });
-            }
-        }
+                if (event.type === "error") {
+                    emit("failed", 0, pairs.length, pairs.length, event.message);
+                    return;
+                }
+                /* 终态：把结果按项身份分发，写进各自图片节点的真身 */
+                const handled = new Set<string>();
+                const res = dispatchRecognitionItems({
+                    items: event.items,
+                    taskId,
+                    reviewByPath,
+                    imageByPath,
+                    ops,
+                    total: pairs.length,
+                    onImageResult: (imageNodeId, result) => {
+                        handled.add(imageNodeId);
+                        rowTotal += result.rows;
+                        onImageResult?.(imageNodeId, result);
+                    },
+                });
+                for (const [rid, state] of res.settled) settled.set(rid, state);
+                /**
+                 * 整批结束但某张图没拿到结果 → 明确失败（不能一直"提取中"）。
+                 * 真因优先用后端给的 error，否则给可操作提示。
+                 */
+                for (const p of pairs) {
+                    if (handled.has(p.imageNodeId)) continue;
+                    onImageResult?.(p.imageNodeId, {
+                        ok: false,
+                        rows: 0,
+                        error:
+                            event.error ||
+                            "识别未完成：模型没有返回可用内容（常见原因：思考把 token 额度用光，可调大 max_tokens 或换模型）",
+                    });
+                }
+                emit(
+                    event.status === "done" ? "done" : "failed",
+                    event.done,
+                    event.total,
+                    event.failed,
+                    event.status === "done" ? undefined : event.error || undefined,
+                );
+            },
+            signal,
+        );
+    } catch (reason) {
+        const detail = reason instanceof Error ? reason.message : String(reason);
+        emit("failed", 0, pairs.length, pairs.length, detail);
+        return { ok: 0, failed: pairs.length, rows: rowTotal, message: detail };
     }
+
+    const okCount = [...settled.values()].filter((x) => x === "ok").length;
+    return {
+        ok: okCount,
+        failed: pairs.length - okCount,
+        rows: rowTotal,
+        message: okCount === pairs.length ? `识别完成：${pairs.length} 张图，共 ${rowTotal} 行。` : `识别完成：${okCount}/${pairs.length} 张成功，共 ${rowTotal} 行。`,
+    };
 }

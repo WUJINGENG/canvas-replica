@@ -40,6 +40,13 @@ export type BodyDoc = {
      * 卡正文只上报"哪张核对表哪一行"，高亮状态与模板图回溯由画布层负责。
      */
     highlightSourceRow?: (reviewNodeId: string, sourceRid: string) => void;
+    /**
+     * 识别进度（**界面内存态**，按节点 id 查）。
+     * 卡片用它显示"提取中 / 失败原因"；刷新后自然为空（不存在僵尸状态）。
+     */
+    recognizeState?: Record<string, { status: string; done: number; total: number; error?: string }>;
+    /** 让某张图重新识别（用户点"重新识别"按钮 → 走这里，唯一起点）*/
+    reRecognize?: (imageNodeId: string) => void;
     /** 当前高亮的来源行（用料表点行后置上）；模板图片卡据此把对应文字框画出来 */
     highlightedSource?: { reviewNodeId: string; rid: string } | null;
     /** 唯一写入口：正文改数据（行/单元格等）都走它，避免正文各自持有文档 */
@@ -129,6 +136,8 @@ export function BodyDocProvider({
     openTableFullscreen,
     onHighlightSourceRow,
     highlightedSource,
+    recognizeState,
+    onReRecognize,
     connections,
     runIntent,
     midjourneyEngines,
@@ -159,6 +168,8 @@ export function BodyDocProvider({
     onPatchNodes?: (fn: (prev: NodeModel[]) => NodeModel[]) => void;
     openTableFullscreen: (nodeId: string) => void;
     onHighlightSourceRow?: (reviewNodeId: string, sourceRid: string) => void;
+    recognizeState?: Record<string, { status: string; done: number; total: number; error?: string }>;
+    onReRecognize?: (imageNodeId: string) => void;
     highlightedSource?: { reviewNodeId: string; rid: string } | null;
     connections: () => { from: string; to: string; toPort?: string; kind?: string }[];
     runIntent: (intent: Intent) => void;
@@ -205,6 +216,8 @@ export function BodyDocProvider({
         openTableFullscreen,
         highlightSourceRow: onHighlightSourceRow,
         highlightedSource,
+        recognizeState,
+        reRecognize: onReRecognize,
         updateNode: onUpdateNode,
         patchNodes: onPatchNodes,
         connections,

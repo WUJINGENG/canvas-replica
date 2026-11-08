@@ -24,10 +24,10 @@ import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { BUSINESS_NODE_TYPES } from "../plugin";
 import { businessOf, withBusiness } from "../types";
-import { isNodeBusy, runViewOf } from "../run";
 import { attachmentPreviewUrl, pickFiles, readImageMeta } from "../upload";
 import { getBackend } from "../../../platform/backend";
 import { tableConfigOf } from "../../nodes/table/tableModel";
+import { isNodeBusy } from "../run";
 
 /** 资产卡头部图标（图片框 + 山，与项目既有资产图标同源） */
 const ASSET_ICON =
@@ -49,7 +49,6 @@ export function ImageBizNode({ node }: NodeBodyProps) {
         | undefined;
     const attachment = biz?.attachment;
     const isProduct = node.nodeType === BUSINESS_NODE_TYPES.productImage;
-    const run = runViewOf(node);
     const busy = isNodeBusy(node);
 
     const [src, setSrc] = useState("");
@@ -158,15 +157,24 @@ export function ImageBizNode({ node }: NodeBodyProps) {
         doc.updateNode(node.id, (cur) => ({ ...cur, title: next }));
     };
 
+    /**
+     * 识别状态：**读界面内存态**（doc.recognizeState，按本节点 id）。
+     * 不写节点、不落库 —— 刷新后这里为空，卡片显示"就绪/未上传"，
+     * 没结果的等用户点「重新识别」（不自动重试、不偷偷花钱）。
+     */
+    const recog = doc.recognizeState?.[node.id];
+    const recognizing = recog?.status === "running" || recog?.status === "pending";
     const statusText = uploading
         ? "上传中…"
-        : run.phase === "running"
-          ? run.badge
-          : run.phase === "failed"
-            ? "失败"
-            : attachment?.path
-              ? "就绪"
-              : "未上传";
+        : recognizing
+          ? `识别中 ${recog?.done ?? 0}/${recog?.total ?? 0}`
+          : recog?.status === "failed"
+            ? "识别失败"
+            : recog?.status === "done"
+              ? "已识别"
+              : attachment?.path
+                ? "就绪"
+                : "未上传";
 
     return (
         <>
@@ -195,7 +203,39 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                     }}
                     {...V}
                 />
-                <small {...V}>{statusText}</small>
+                {/* 识别状态 + 真实失败原因（长文案放 title，不撑破卡片）*/}
+                <small
+                    title={recog?.status === "failed" ? recog.error || "识别失败" : statusText}
+                    style={
+                        recog?.status === "failed"
+                            ? { color: "var(--danger, #d4380d)" }
+                            : recognizing
+                              ? { color: "var(--accent, #1677ff)" }
+                              : undefined
+                    }
+                    {...V}
+                >
+                    {statusText}
+                </small>
+                {/*
+                  重新识别（用户口径：前端只需要这一个手动按钮）：
+                  自动发起只在"上传后第一次"发生；之后想重跑必须用户点这里。
+                */}
+                {attachment?.path && doc.reRecognize ? (
+                    <button
+                        type="button"
+                        title={recog?.status === "failed" ? `识别失败：${recog.error || "未知原因"}｜点这里重试` : "重新识别这张图"}
+                        disabled={recognizing || !editable}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            doc.reRecognize?.(node.id);
+                        }}
+                        {...V}
+                    >
+                        {recognizing ? "识别中…" : "重新识别"}
+                    </button>
+                ) : null}
             </div>
 
             {/* 图片区：有图显示图（+ 高亮框），无图显示空态并可点击上传 */}

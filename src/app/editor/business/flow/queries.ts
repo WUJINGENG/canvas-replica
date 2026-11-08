@@ -114,61 +114,55 @@ export function contourMismatchOf(
  * 哪些图片节点"该去识别"（纯数据判断，界面层直接用）。
  *
  * 判据（三条同时满足）：
- *   ① 它能产出 image 形态（= 是"带附件的图片节点"，按注册表判断，不硬编码类型）
+ *   ① 它能产出 image 形态（= 带附件的图片节点，按注册表判断，不硬编码类型）
  *   ② 它还没有任何 rows 形态（= 真身里没有识别结果）
- *   ③ 它当前不在"识别中/等待中"（避免重复派发同一个任务）
+ *   ③ 它**不在调用方给的"忙碌集合"里**
  *
- * ★ 这就是"上传即识别"的声明式实现：不依赖上传代码路径 ——
- *   上传、粘贴、复制画布……只要图片拿到附件且没结果，就会被这里选中。
+ * ★ 为什么第 ③ 条由调用方给（而不是读 node.run）：
+ *   识别状态现在是**界面内存态**（进度条），不再写节点、不落库 ——
+ *   所以"这张图正在跑 / 刚失败别自动重试"只有界面知道，判断权在它手里。
+ *
+ * @param skipNodeIds 界面侧认为"别再自动发起"的节点（在跑 / 排队 / 已失败等用户点重提取）
  */
 export function imagesNeedingRecognition(
     nodes: readonly NodeModel[],
+    skipNodeIds: ReadonlySet<string> = new Set(),
 ): { nodeId: string; imagePath: string }[] {
     const out: { nodeId: string; imagePath: string }[] = [];
     for (const node of nodes) {
+        if (skipNodeIds.has(node.id)) continue;
         const produce = SOURCE_PRODUCERS.get(nodeTypeOf(node));
         if (!produce) continue;
         const sources = produce(node);
         const image = sources.find((s) => s.sourceKind === "image");
         if (!image) continue; // 没附件 → 还没东西可识别
         if (sources.some((s) => s.sourceKind === "rows")) continue; // 已经有结果
-        const status = String(node.run?.status ?? "");
-        const taskId = String(node.run?.taskId ?? "");
-        const startedAt = Number(node.run?.startedAt ?? 0);
-        /**
-         * 僵尸状态兜底：pending/running **却没有 taskId**（或已经跑太久）时，
-         * 说明那次派发没落地/任务已丢 —— 不能当成"正在跑"，
-         * 否则它永远不会被恢复、也不会被重发 → 卡片永远停在"提取中"。
-         */
-        const stale = startedAt > 0 && Date.now() - startedAt > 10 * 60 * 1000;
-        const reallyRunning = (status === "running" || status === "pending") && !!taskId && !stale;
-        if (reallyRunning) continue; // 真的在跑 → 别再发
-        /* 已经失败过 → 不再自动重试（等用户手动触发）*/
-        if (status === "failed" || status === "error") continue;
         out.push({ nodeId: node.id, imagePath: image.identity });
     }
     return out;
 }
 
 /**
- * 上游节点的运行态（**状态的唯一真相在生产方**，消费方读它显示）。
+ * 本节点上游的"图片来源节点"id（只找 id，不读状态）。
  *
- * 为什么需要：识别状态只写在图片节点上（生产方），核对表不再存副本 ——
- * 否则同一件事两处收尾，漏一处就"一个转圈一个失败"（本轮踩过）。
+ * 用途：核对表要显示识别进度，而**进度是界面内存态、按节点 id 存**（在生产方 = 图片节点上）。
+ * 这里只负责回答"我上游那张图是谁"，状态由调用方去 recognizeState 里取。
  *
- * @returns 第一个"有运行态"的上游节点的 run；都没有则 null
+ * @returns 第一个能产出 image 形态的上游节点 id；没有则 null
  */
-export function upstreamRunOf(
+export function upstreamImageIdOf(
     nodes: readonly NodeModel[],
     connections: readonly { from: string; to: string }[],
     nodeId: string,
-): NodeModel["run"] | null {
+): string | null {
     const byId = new Map(nodes.map((n) => [n.id, n]));
     for (const conn of connections) {
         if (conn.to !== nodeId) continue;
         const upstream = byId.get(conn.from);
-        const status = String(upstream?.run?.status ?? "");
-        if (status && status !== "idle") return upstream!.run ?? null;
+        if (!upstream) continue;
+        const produce = SOURCE_PRODUCERS.get(nodeTypeOf(upstream));
+        if (!produce) continue;
+        if (produce(upstream).some((x) => x.sourceKind === "image")) return upstream.id;
     }
     return null;
 }
