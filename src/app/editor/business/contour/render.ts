@@ -114,3 +114,60 @@ export function contourThumbViewBox(contour: Partial<ContourData> | null | undef
 function round2(value: number): number {
     return Math.round(value * 100) / 100;
 }
+/**
+ * 选中轮廓的**外接矩形**（照源项目 contour-canvas.tsx L447-486 的逻辑，纯几何）。
+ *
+ * 源项目用 canvas 2d 画：按 `angle` 旋转四角、虚线、中心点、以及「外接矩形」文字。
+ * 这里只算几何（四角 + 中心 + 文字位置），画由预览组件做 —— 纯函数才能被断言。
+ *
+ * @returns null = 没有 rect（老数据 / 退化），调用方不画（不猜矩形）
+ */
+export type BoundingBoxGeom = {
+    corners: { x: number; y: number }[];
+    cx: number;
+    cy: number;
+    /** 文字竖直位置：源项目口径「远离画布中线」——cy 在下半部就往上偏 */
+    textY: number;
+};
+
+export function contourBoundingBox(
+    contour: Partial<ContourData> | null | undefined,
+    imageHeight: number,
+): BoundingBoxGeom | null {
+    const rect = (contour as { rect?: { cx?: number; cy?: number; width?: number; height?: number; angle?: number } | null } | null)?.rect;
+    const cx = Number(rect?.cx);
+    const cy = Number(rect?.cy);
+    const w = Number(rect?.width);
+    const h = Number(rect?.height);
+    if (!Number.isFinite(cx) || !Number.isFinite(cy) || !(w > 0) || !(h > 0)) return null;
+    const deg = Number(rect?.angle);
+    const rad = ((Number.isFinite(deg) ? deg : 0) * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const hw = w / 2;
+    const hh = h / 2;
+    const corners = [
+        [-hw, -hh],
+        [hw, -hh],
+        [hw, hh],
+        [-hw, hh],
+    ].map(([dx, dy]) => ({ x: dx * cos - dy * sin + cx, y: dx * sin + dy * cos + cy }));
+    // 源项目：textOffset = cy > imgH/2 ? -20 : +20
+    const textY = cy > Number(imageHeight || 0) / 2 ? cy - 20 : cy + 20;
+    return { corners, cx, cy, textY };
+}
+
+/** 外接矩形的绘制参数（源项目 ImageProcessor L1461-1495 的原值） */
+export const BOUNDING_BOX_STYLE = {
+    /** 线/中心点（oklch(.54 .01 70 / 0.5)） */
+    color: "oklch(54% 0.01 70 / 0.5)",
+    /** 文字（oklch(.42 .012 60 / 0.7)） */
+    textColor: "oklch(42% 0.012 60 / 0.7)",
+    /** 文字内容（源项目 i18n business.contourBoundingBox） */
+    text: "外接矩形",
+} as const;
+
+/** baseW = max(2, 图像宽/500)（源项目 contourBaseWidth；老项目 baseLineWidth 口径） */
+export function contourBaseWidth(imageWidth: number): number {
+    return Math.max(2, Number(imageWidth || 0) / 500);
+}

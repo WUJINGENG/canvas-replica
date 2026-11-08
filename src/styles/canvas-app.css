@@ -1538,3 +1538,27 @@
     font: 600 8.5px/1 var(--font);
     letter-spacing: 0.02em;
 }
+
+/* 多图跳转：分段控件（复用 .biz-panel-seg 的轨道/按钮/选中态数值，这里只定位置与溢出）
+   位置数值照本项目既有惯例 .llm-execution-switch{margin:9px 11px 0;align-self:flex-start} */
+.contour-card .contour-frame-switch {
+    margin: 9px 11px 0;
+    align-self: flex-start;
+    max-width: calc(100% - 22px);
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    flex: 0 0 auto;
+}
+
+.contour-card .contour-frame-switch::-webkit-scrollbar {
+    display: none;
+}
+
+/* 文件名可能很长：单行 + 省略号，不撑破卡片 */
+.contour-card .contour-frame-switch button em {
+    max-width: 96px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}

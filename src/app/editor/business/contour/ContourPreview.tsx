@@ -1,22 +1,31 @@
 /**
- * ContourPreview.tsx —— 轮廓预览（多帧：上游几张图就画几张），卡片与全屏共用同一份。
+ * ContourPreview.tsx —— 轮廓预览（**当前帧**：底图 + 轮廓 + 选中那条的「外接矩形」）
  *
- * 【为什么要多帧】（契约层铁律二：数据自带归属身份）
- *   轮廓点是"某一张图的像素坐标"，不同图尺寸不同。所以预览也必须是"一帧一块"，
- *   每块用自己的 viewBox 画自己的底图和自己的轮廓 —— 混在一个 viewBox 里必然错位。
+ * 【为什么只画当前帧】（用户 2026-11-08：多图之间用分段控件"跳转"看）
+ *   上下同时铺多张图，360 宽卡里每张只剩邮票大；改成一次一帧 + 上方分段控件切换。
+ *   数据上仍是多帧全收（铁律一），切换只是**视图选择**，不影响任何几何/绑定。
  *
- * 【只读 / 可交互的分界线】
- *   本组件只做"看"和"点选一条轮廓"。几何编辑（拖锚点等）是后续全屏编辑器的事。
- *
- * 【为什么卡片和全屏共用一个组件】
- *   两处各写一个"画底图 + 画轮廓"必然逐渐漂移。尺寸差异由父级容器决定，
- *   组件只负责按 viewBox 缩放。
+ * 【外接矩形照源项目 contour-canvas.tsx L447-486】
+ *   条件：有 rect 且不是钢笔工具（本卡没有钢笔，所以恒成立）
+ *   虚线 setLineDash([baseW*3, baseW*3])、线宽 max(1, baseW*0.8)、颜色 oklch(.54 .01 70 / 0.5)
+ *   中心实心点 r=max(1.5, baseW)、文字「外接矩形」oklch(.42 .012 60 / 0.7) / bold max(12, baseW*4)px
+ *   文字位置：远离画布中线（cy > H/2 就往上偏 20，否则往下 20）
+ *   baseW = max(2, 图像宽/500)（源项目 contourBaseWidth）
  */
 import { useEffect, useRef, useState } from "react";
 
 import { attachmentPreviewUrl } from "../upload";
 import type { ContourData } from "./algo/contourPipeline";
-import { contourFill, contourPathD, contourStroke, contourStrokeWidth, contourVisible } from "./render";
+import {
+    BOUNDING_BOX_STYLE,
+    contourBaseWidth,
+    contourBoundingBox,
+    contourFill,
+    contourPathD,
+    contourStroke,
+    contourStrokeWidth,
+    contourVisible,
+} from "./render";
 
 /** 无轮廓时的兜底描边色（取调色板首色，与 algo 的 CONTOUR_COLORS[0] 同值） */
 const FALLBACK_STROKE = "#3b82f6";
@@ -31,12 +40,13 @@ export type ContourPreviewFrame = {
     imageWidth: number;
     imageHeight: number;
     contours: readonly Partial<ContourData>[];
-    /** 这一帧的状态文案（加载失败/没提到轮廓时显示） */
+    /** 这一帧的提示文案（加载失败/没提到轮廓时显示） */
     note?: string;
 };
 
 export function ContourPreview({
     frames,
+    activeFrameId,
     activeId,
     onSelect,
     onPickPoint,
@@ -45,22 +55,21 @@ export function ContourPreview({
     frameHeight = 170,
 }: {
     frames: readonly ContourPreviewFrame[];
+    /** 当前显示哪一帧（多图时由分段控件决定；为空则第一帧） */
+    activeFrameId?: string | null;
     activeId?: string | null;
-    /** 点一条轮廓 → 上报 id（不传则纯只读，点击穿透给父级） */
+    /** 点一条轮廓 → 上报 id */
     onSelect?: (id: string) => void;
-    /**
-     * 点画布任意位置 → 上报**哪一帧 + 该帧底图像素坐标**（手动拉直用）。
-     * 为什么带 frameId：多图时"这条边属于哪张图"必须明确，否则会拿错帧的轮廓。
-     */
+    /** 点画布任意位置 → 上报**哪一帧 + 该帧底图像素坐标**（手动拉直用） */
     onPickPoint?: (frameId: string, point: { x: number; y: number }) => void;
     /** 一帧都没有时的说明（"为什么没有底图"只有卡片知道） */
     emptyText?: string;
     className?: string;
-    /** 单帧高度（屏幕像素） */
+    /** 帧高度（屏幕像素） */
     frameHeight?: number;
 }) {
-    const list = [...frames];
-    if (!list.length) {
+    const frame = frames.find((f) => f.id === activeFrameId) ?? frames[0] ?? null;
+    if (!frame) {
         return (
             <div className={`contour-preview${className ? ` ${className}` : ""}`}>
                 <div className="contour-preview-empty">{emptyText ?? "还没有底图 · 从模板图片或核对表连线过来"}</div>
@@ -69,31 +78,26 @@ export function ContourPreview({
     }
     return (
         <div className={`contour-preview-frames${className ? ` ${className}` : ""}`}>
-            {list.map((frame) => (
-                <ContourFrameView
-                    key={frame.id}
-                    frame={frame}
-                    activeId={activeId}
-                    onSelect={onSelect}
-                    onPickPoint={onPickPoint}
-                    emptyText={emptyText}
-                    height={frameHeight}
-                    single={list.length === 1}
-                />
-            ))}
+            <FrameView
+                frame={frame}
+                activeId={activeId}
+                onSelect={onSelect}
+                onPickPoint={onPickPoint}
+                emptyText={emptyText}
+                height={frameHeight}
+            />
         </div>
     );
 }
 
-/** 单帧：自己的底图（带 Bearer 取字节 + revoke）+ 自己的轮廓 */
-function ContourFrameView({
+/** 单帧：自己的底图（带 Bearer 取字节 + revoke）+ 自己的轮廓 + 选中那条的外接矩形 */
+function FrameView({
     frame,
     activeId,
     onSelect,
     onPickPoint,
     emptyText,
     height,
-    single,
 }: {
     frame: ContourPreviewFrame;
     activeId?: string | null;
@@ -101,7 +105,6 @@ function ContourFrameView({
     onPickPoint?: (frameId: string, point: { x: number; y: number }) => void;
     emptyText?: string;
     height: number;
-    single: boolean;
 }) {
     const [src, setSrc] = useState("");
     const [failed, setFailed] = useState(false);
@@ -145,13 +148,14 @@ function ContourFrameView({
     const H = Number(frame.imageHeight) || 0;
     const hasGeometry = W > 0 && H > 0;
 
+    /** 选中那条的外接矩形（源项目：有 rect 才画） */
+    const activeContour = (frame.contours || []).find((c) => String((c as { id?: unknown }).id ?? "") === activeId) ?? null;
+    const bbox = activeContour ? contourBoundingBox(activeContour, H) : null;
+    const baseW = contourBaseWidth(W);
+
     return (
-        <div
-            className={`contour-preview-frame${single ? " single" : ""}`}
-            style={{ height }}
-        >
+        <div className="contour-preview-frame single" style={{ height }}>
             {!hasGeometry ? (
-                // 没有底图尺寸 = 还没提取过（或没连底图）→ 不画半张图，给一句说明
                 <div className="contour-preview-empty">
                     {frame.note ?? emptyText ?? (frame.imagePath ? "等待提取…" : "这一帧还没有底图")}
                 </div>
@@ -183,6 +187,8 @@ function ContourFrameView({
                             底图加载失败
                         </text>
                     ) : null}
+
+                    {/* 轮廓（先画，矩形压在它上面 —— 源项目里矩形是最后画的） */}
                     {(frame.contours || []).map((contour) => {
                         const id = String((contour as { id?: unknown }).id ?? "");
                         if (!id) return null;
@@ -198,11 +204,7 @@ function ContourFrameView({
                                 strokeWidth={contourStrokeWidth(contour, selected)}
                                 strokeLinejoin="round"
                                 vectorEffect="non-scaling-stroke"
-                                /**
-                                 * ★ 用 `all` 而不是默认值：未选中的轮廓 fill="none"，
-                                 *   默认命中测试只认"画出来的部分"，于是只有那 1px 描边能点中，
-                                 *   用户点形状内部毫无反应（实测踩到）。`all` 让整个填充区域可命中。
-                                 */
+                                /** `all` 让整个填充区域可命中（未选中 fill="none" 时否则只有 1px 描边能点中） */
                                 style={{ pointerEvents: onSelect ? "all" : "none", cursor: onSelect ? "pointer" : "default" }}
                                 onPointerDown={
                                     onSelect
@@ -215,6 +217,31 @@ function ContourFrameView({
                             />
                         );
                     })}
+
+                    {/* 外接矩形（虚线框 + 中心点 + 文字），尺寸单位与底图一致 → 随缩放同比 */}
+                    {bbox ? (
+                        <g style={{ pointerEvents: "none" }}>
+                            <polygon
+                                points={bbox.corners.map((p) => `${p.x},${p.y}`).join(" ")}
+                                fill="none"
+                                stroke={BOUNDING_BOX_STYLE.color}
+                                strokeWidth={Math.max(1, baseW * 0.8)}
+                                strokeDasharray={`${baseW * 3} ${baseW * 3}`}
+                                strokeLinejoin="round"
+                            />
+                            <circle cx={bbox.cx} cy={bbox.cy} r={Math.max(1.5, baseW)} fill={BOUNDING_BOX_STYLE.color} />
+                            <text
+                                x={bbox.cx}
+                                y={bbox.textY}
+                                textAnchor="middle"
+                                fontSize={Math.max(12, baseW * 4)}
+                                fontWeight="bold"
+                                fill={BOUNDING_BOX_STYLE.textColor}
+                            >
+                                {BOUNDING_BOX_STYLE.text}
+                            </text>
+                        </g>
+                    ) : null}
                 </svg>
             )}
         </div>

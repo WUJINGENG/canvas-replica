@@ -31,7 +31,7 @@ import { CONTOUR_ICONS } from "./contourIcons";
 import { ContourPreview, type ContourPreviewFrame } from "../contour/ContourPreview";
 import { CONTOUR_PARAM_SPECS, clampContourParam, contourParamsOf, type ContourParams } from "../contour/params";
 import { extractContoursIntoNode } from "../contour/extract";
-import { allContours, framesOf, frameOfContour, summarizeFrames, withFrameContours } from "../contour/frames";
+import { allContours, frameLabelOf, frameOfContour, framesOf, summarizeFrames, withFrameContours } from "../contour/frames";
 import { alignContourAtPoint } from "../contour/align";
 import { contourSourceMismatch, resolveContourReviewRows } from "../contour/upstream-source";
 import { bindingStateOf } from "../contour/row-binding";
@@ -127,6 +127,17 @@ export function ContourNode({ node }: NodeBodyProps) {
     const activeId = data?.activeId ?? null;
     const active = contours.find((c) => c.id === activeId) ?? null;
     const stats = summarizeFrames(frames);
+    /** 当前显示哪一帧（多图时由分段控件切换；未设则第一帧） */
+    const activeFrame = frames.find((f) => f.id === data?.activeFrameId) ?? frames[0] ?? null;
+    /** 切帧：只改视图选择（activeFrameId），同时把选中轮廓落到该帧第一条（不留跨帧选中） */
+    const selectFrame = (frameId: string) => {
+        const frame = frames.find((f) => f.id === frameId);
+        const first = ((frame?.contours ?? []) as ContourData[])[0] ?? null;
+        doc.updateNode(node.id, (cur) => {
+            const prev = businessOf(cur)?.contour;
+            return withBusiness(cur, { contour: { ...(prev ?? {}), activeFrameId: frameId, activeId: first?.id ?? null } as never });
+        });
+    };
     const params = contourParamsOf(data);
     /** 拉直方式：默认自动（提取后系统就拉直了） */
     const alignMode: "auto" | "manual" = (data?.alignMode as "auto" | "manual") === "manual" ? "manual" : "auto";
@@ -458,10 +469,33 @@ export function ContourNode({ node }: NodeBodyProps) {
             statusTone={statusInfo.tone}
             media={
                 <>
-                    {/* ① 预览（每帧一块；固定高度、不参与滚动） */}
+                    {/**
+                     * 多图跳转：用项目现成的分段控件（.biz-panel-seg，数值同 .llm-mode-switch：
+                     * 轨道 gap2/padding3/radius10/--canvas-param-fill，按钮 h25/radius7，选中 --solid）
+                     * 名称 = 用户上传的文件名（frameLabelOf 去掉哈希后缀），不是"第 N 张图"。
+                     */}
+                    {frames.length > 1 ? (
+                        <div className="contour-frame-switch biz-panel-seg" {...V}>
+                            {frames.map((frame) => (
+                                <button
+                                    key={frame.id}
+                                    type="button"
+                                    className={frame.id === activeFrame?.id ? "on" : ""}
+                                    title={frame.source?.path}
+                                    onClick={() => selectFrame(frame.id)}
+                                    {...V}
+                                >
+                                    <em {...V}>{frameLabelOf(frame.source) || "未命名图"}</em>
+                                </button>
+                            ))}
+                        </div>
+                    ) : null}
+
+                    {/* ① 预览（当前帧；固定高度、不参与滚动） */}
                     <div className="contour-preview-box" {...V}>
                         <ContourPreview
                             frames={previewFrames}
+                            activeFrameId={activeFrame?.id ?? null}
                             activeId={activeId}
                             onSelect={editable ? selectContour : undefined}
                             onPickPoint={editable && alignMode === "manual" ? onPickEdge : undefined}

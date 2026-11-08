@@ -199,3 +199,20 @@ export function withFramePatch(node: NodeModel, frameId: string, patch: Partial<
     const frames = framesOf(data).map((f) => (f.id === frameId ? { ...f, ...patch } : f));
     return withBusiness(node, { contour: { ...(data ?? {}), frames } as BusinessContour });
 }
+/**
+ * 帧的显示名 = **用户上传的文件名**（用户 2026-11-08：「名称就是用户上传文件名称」）。
+ *
+ * 后端附件路径形如 `attachments/<账号>/真皮 (5)_attr1_subject-7c9dfdce7507d67a.png`：
+ *   末尾那串 `-<16位十六进制>` 是去重哈希（见 BusinessAttachment 注释），不是用户起的名，
+ *   显示出来很脏，所以去掉；扩展名保留（用户要靠它区分 png / jpg）。
+ *
+ * 取不到路径 → 返回空串，由调用方退回"第 N 张图"（不猜文件名）。
+ */
+export function frameLabelOf(source: BusinessContourSource | null | undefined): string {
+    const raw = String(source?.path ?? "").trim();
+    if (!raw) return "";
+    const file = raw.split("/").pop() ?? "";
+    // 去掉 "-<16位hash>" 后再拼回扩展名：xxx-7c9dfdce7507d67a.png → xxx.png
+    const stripped = file.replace(/-[0-9a-f]{16}(\.[A-Za-z0-9]+)?$/, "$1");
+    return stripped || file;
+}
