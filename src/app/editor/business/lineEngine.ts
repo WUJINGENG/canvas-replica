@@ -23,7 +23,7 @@ import { tableConfigOf } from "../nodes/table/tableModel";
 import { getBackend } from "../../platform/backend";
 // 轮廓（自动提取）：来源解析与提取执行体都在 contour/ 里，本文件只负责"按规则派发"
 import { resolveContourReviewRows, resolveContourSource } from "./contour/upstream-source";
-import { adoptContourSource, clearBindingsOfNode, clearContoursOfNode, extractContoursIntoNode } from "./contour/extract";
+import { clearBindingsOfNode, clearContoursOfNode, extractContoursIntoNode, withAdoptedSource } from "./contour/extract";
 import { contourParamsOf } from "./contour/params";
 import { businessOf } from "./types";
 
@@ -171,23 +171,32 @@ export async function runLineEngine(ctx: LineEngineContext): Promise<boolean> {
         ops.patchNodes((prev) => prev.map((n) => (n.id === sheet.id ? sheetRowSource.commitRows(n, synced) : n)));
     }
     // ⑤ 提取轮廓（连上 模板图片→轮廓 / 核对表→轮廓 时）
-    //   顺序讲究：**先把"连线解析出来的来源"写进字段**（规则 1 的唯一翻译处），
-    //   再让执行体从字段读 —— 执行体永远不去查连线，这样删除中的瞬间不会有二套真相。
+    //
+    //   顺序讲究：**先把"连线解析出来的来源"算进节点**，再让执行体从字段读 ——
+    //   执行体永远不去查连线，这样删除中的瞬间不会有二套真相。
+    //
+    //   ★ 这里**绝对不能**"写完再 getNodes() 读回来"（2026-11-08 实测过的真 bug）：
+    //     ops.patchNodes 在真实运行时是 setNodes((p) => fn(p))，**不会立即生效**，
+    //     回读拿到的是 effect 闭包里的旧数组（没有刚写的 source）→ 执行体判定 no-source
+    //     → 界面上就是"连了线但一直未接底图"。
+    //     正确做法：纯函数算出新节点 → 写下去 → **用算出来的那个节点**继续干活。
     for (const contourId of contourTargets) {
         const nodesNow = ops.getNodes();
         const connsNow = ops.getConnections();
         const resolved = resolveContourSource(nodesNow, connsNow, contourId);
-        if (!resolved) continue; // 没底图可描（如 DXF 直连）→ 不猜、不跑，卡片会显示"从核对表/图纸连线"
+        if (!resolved) continue; // 没底图可描（如 DXF 直连）→ 不猜、不跑，卡片会显示"未接底图"
+        const current = nodesNow.find((n) => n.id === contourId);
+        if (!current) continue;
         // 指纹相同就不重提（用户可能刚手工改过几何，白跑一次等于覆盖他的成果）
-        const changed = adoptContourSource(contourId, contourPort, resolved);
-        if (!changed) continue;
-        const node = ops.getNodes().find((n) => n.id === contourId);
-        if (!node) continue;
+        const adopted = withAdoptedSource(current, resolved);
+        if (!adopted.changed) continue;
+        const adoptedNode = adopted.node;
+        contourPort.updateNode(contourId, () => adoptedNode);
         const rowsInfo = resolveContourReviewRows(nodesNow, connsNow, contourId);
         await extractContoursIntoNode({
-            node,
+            node: adoptedNode,
             port: contourPort,
-            params: contourParamsOf(businessOf(node)?.contour),
+            params: contourParamsOf(businessOf(adoptedNode)?.contour),
             rows: rowsInfo?.rows ?? null,
         });
     }

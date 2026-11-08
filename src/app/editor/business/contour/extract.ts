@@ -214,13 +214,49 @@ export function autoAlignContoursOfNode(args: {
 }
 
 /**
- * 把"按连线解析出来的来源"**写进节点字段**（规则 1 的落地处，唯一一处）。
+ * 把"按连线解析出来的来源"写进节点字段 —— **纯函数版**（不写，只算）。
  *
- * 为什么单独成函数并放在这里：连线 → 字段 的翻译只允许发生一次、一个地方。
- * 卡片、执行体、参数面板之后全都只读这个字段（这就是"上游数据流不漂移"的支点）。
- * 指纹相同就**不写也不重提**（返回 false），避免每次连线事件都白刷一遍几何。
+ * ★ 为什么必须有这一版（2026-11-08 实测根因）：
+ *   `port.updateNode` 在真实运行里落到 `setNodes((p) => fn(p))`（React 函数式 setState），
+ *   **不会立即生效**。谁要是"写完再 getNodes() 读回来"，读到的是旧数组 ——
+ *   我第一版 lineEngine 就这么写的，导致 `contourSourceOfNode(node)` 永远拿到 null，
+ *   提取直接返回 no-source，界面上表现为"连了线但一直未接底图"。
+ *   所以调用方必须：**先用本函数算出新节点 → 写下去 → 用算出来的那个节点继续干活**，
+ *   全程不回读。
+ *
+ * @returns node = 处理后的节点（同一张图则原样返回）；changed = 是否真的换了来源
+ */
+export function withAdoptedSource(
+    node: NodeModel,
+    source: BusinessContourSource,
+): { node: NodeModel; changed: boolean } {
+    const prevContour = businessOf(node)?.contour;
+    const key = contourSourceKey(source);
+    if (prevContour?.sourceKey === key && prevContour?.source) return { node, changed: false }; // 同一张图，不动
+    const next = withBusiness(node, {
+        contour: {
+            contours: [],
+            imageWidth: 0,
+            imageHeight: 0,
+            status: "idle",
+            ...prevContour,
+            source,
+            sourceKey: key,
+            // 换图 = 旧几何与旧绑定全部作废（几何与身份都属那一张图）
+            ...(prevContour?.sourceKey && prevContour.sourceKey !== key
+                ? { bindSummary: null, activeId: null, selection: [] }
+                : {}),
+        },
+    });
+    return { node: next, changed: true };
+}
+
+/**
+ * 把来源写进节点（写入版：纯函数算 + 交给端口落盘）。
  *
  * @returns 是否发生了变化（true = 写了新来源，调用方应当重新提取）
+ * @deprecated 新代码请直接用 `withAdoptedSource` 算出节点后再写 —— 因为端口写入在本环境是
+ *   **异步**的，本函数的调用方若紧接着 `getNodes()` 回读会拿到旧值（真实踩过）。
  */
 export function adoptContourSource(
     nodeId: string,
@@ -229,25 +265,9 @@ export function adoptContourSource(
 ): boolean {
     let changed = false;
     port.updateNode(nodeId, (n) => {
-        const prevContour = businessOf(n)?.contour;
-        const key = contourSourceKey(source);
-        if (prevContour?.sourceKey === key && prevContour?.source) return n; // 同一张图，不动
-        changed = true;
-        return withBusiness(n, {
-            contour: {
-                contours: [],
-                imageWidth: 0,
-                imageHeight: 0,
-                status: "idle",
-                ...prevContour,
-                source,
-                sourceKey: key,
-                // 换图 = 旧几何与旧绑定全部作废（几何与身份都属那一张图）
-                ...(prevContour?.sourceKey && prevContour.sourceKey !== key
-                    ? { bindSummary: null, activeId: null, selection: [] }
-                    : {}),
-            },
-        });
+        const out = withAdoptedSource(n, source);
+        changed = out.changed;
+        return out.node;
     });
     return changed;
 }
