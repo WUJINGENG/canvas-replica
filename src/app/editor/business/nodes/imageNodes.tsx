@@ -40,7 +40,16 @@ export const IMAGE_BUSINESS_NODES: BusinessNodeSpec[] = [
             // 源头：没有输入
             inputs: [],
             // 一张图 → 单值 media.image（不是数组；它不产多张）
-            outputs: [{ id: "image", title: "产品主图", type: "media.image" }],
+            /**
+             * 两种输出（对应它产出的两种原始数据）：
+             *   · image —— 图片本身（轮廓算几何用）
+             *   · rows  —— 识别出来的行（核对表/用料表铺表用）
+             * 加上 rows 才能让用户**自己把线画到核对表**（以前靠自动连线，删了就再也连不回去）。
+             */
+            outputs: [
+                { id: "image", title: "产品主图", type: "media.image" },
+                { id: "rows", title: "识别出的行", type: "table" },
+            ],
         },
         body: ImageBizNode,
         menu: { label: "产品主图", icon: QUICK_MENU_ICONS.IMAGE_COMPARE },
@@ -56,7 +65,15 @@ export const IMAGE_BUSINESS_NODES: BusinessNodeSpec[] = [
             defaultSize: { width: 300, height: 220 },
             // 接收产品主图的连接（BUSINESS_FLOW: ProductImage → TemplateImage）
             inputs: [{ id: "product", title: "产品主图", type: "media.image" }],
-            outputs: [{ id: "image", title: "图纸", type: "media.image" }],
+            /**
+             * 两种输出（对应它产出的两种原始数据）：
+             *   · image —— 图纸本身（轮廓算几何用）
+             *   · rows  —— 识别出来的行（核对表/用料表铺表用）
+             */
+            outputs: [
+                { id: "image", title: "图纸", type: "media.image" },
+                { id: "rows", title: "识别出的行", type: "table" },
+            ],
         },
         body: ImageBizNode,
         menu: { label: "模板图片", icon: QUICK_MENU_ICONS.UPLOAD },

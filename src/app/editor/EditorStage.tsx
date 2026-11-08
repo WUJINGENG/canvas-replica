@@ -359,8 +359,6 @@ export function EditorStage({
                 ops,
                 canvasId,
                 ...(modelNumber ? { modelNumber } : {}),
-                // 识别归图片自己：不擅自建核对表
-                autoCreateReview: false,
                 onProgress: (progress) =>
                     setRecognizeUi((prev) => {
                         const next = { ...prev };

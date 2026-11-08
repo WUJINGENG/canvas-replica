@@ -304,12 +304,6 @@ export async function runBatchRecognition(args: {
      */
     targets?: { imageNodeId: string; reviewNodeId: string }[];
     /**
-     * 没有 targets 时，要不要"一图一表"自动建核对表。
-     *   · 会话批量入口 → true（保留原有便利）
-     *   · 单张上传识别 → **false**（识别是图片自己的生产行为，不擅自建表）
-     */
-    autoCreateReview?: boolean;
-    /**
      * 进度回调（**界面内存态**：不写节点、不落库）。
      * 进度是瞬时 UI，刷新后重新算 —— 存下来就会变成"僵尸状态"。
      */
@@ -319,24 +313,25 @@ export async function runBatchRecognition(args: {
     /** 中止订阅（刷新/切页/用户取消时用） */
     signal?: AbortSignal;
 }): Promise<RecognitionSummary> {
-    const { images, ops, canvasId, modelNumber = "", notes = {}, targets, autoCreateReview = true, onProgress, onImageResult, signal } = args;
+    const { images, ops, canvasId, modelNumber = "", notes = {}, targets, onProgress, onImageResult, signal } = args;
     if (!images.length) return { ok: 0, failed: 0, rows: 0, message: "没有可识别的图片" };
 
     // ── 1) 建立「附件路径 → 核对表」映射 ──
     //   · 有 targets（线决定的）→ **严格按它**：不建表、不猜表、不加表；
     //   · 无 targets（会话批量入口）→ 才走"一图一表"自动建表。
-    const occupancy: NodeModel[] = [...ops.getNodes(), ...images.map((img) => img.node)];
     const targetByImage = new Map((targets ?? []).map((t) => [t.imageNodeId, t.reviewNodeId]));
     const pairs: { reviewId: string; imageNodeId: string; source: { ref: string; kind: "path"; category?: string; note?: string } }[] = [];
     for (const img of images) {
-        // 目标表：优先用线给的；没有才自动建（自动入口）
+        /**
+         * 目标表：**只认用户画的线**（targets）。
+         *
+         * ★ 不再自动建表、也不自动连线（用户 2026-11-08）：
+         *   系统替用户建表+拉线 = 隐式绑定，删了线就"再连不上"、数据也传不到别的表。
+         *   线是数据归属的唯一声明，必须用户自己画。
+         *   没有连线 → 识别结果只落在图片节点（真身），用户之后连哪张表，数据就流向哪张。
+         */
         const targetId = targetByImage.get(img.node.id);
-        /* 目标表：线给的优先；没有 targets 时只有"允许自动建表"才建（单张上传不建）*/
-        const review = targetId
-            ? ops.getNodes().find((n) => n.id === targetId) ?? null
-            : autoCreateReview
-              ? ensureReviewNodeFor(img.node, ops, occupancy)
-              : null;
+        const review = targetId ? ops.getNodes().find((n) => n.id === targetId) ?? null : null;
         /**
          * 没有目标表时（单张上传）：识别只针对"图片节点"跑，行写进图片节点的真身。
          * 状态没地方显示（没有核对表）—— 就用图片自己的 run 状态，
