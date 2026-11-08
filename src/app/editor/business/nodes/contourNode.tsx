@@ -125,10 +125,17 @@ export function ContourNode({ node }: NodeBodyProps) {
     const frames = framesOf(data);
     const contours = allContours(frames);
     const activeId = data?.activeId ?? null;
-    const active = contours.find((c) => c.id === activeId) ?? null;
     const stats = summarizeFrames(frames);
     /** 当前显示哪一帧（多图时由分段控件切换；未设则第一帧） */
     const activeFrame = frames.find((f) => f.id === data?.activeFrameId) ?? frames[0] ?? null;
+    /** 当前帧自己的轮廓（用户口径：点一张图就只看这张图的列表与部件，不混着显示） */
+    const frameContours = (activeFrame?.contours ?? []) as ContourData[];
+    /**
+     * 选中轮廓**限定在当前帧内**：切图后不会残留"上一张图的选中"，
+     * 否则会出现"列表是 A 图的，部件面板显示 B 图某条"的错位。
+     * 帧内没有选中 → 落到该帧第一条（有就自动选上，不空着）。
+     */
+    const active = frameContours.find((c) => c.id === activeId) ?? frameContours[0] ?? null;
     /** 切帧：只改视图选择（activeFrameId），同时把选中轮廓落到该帧第一条（不留跨帧选中） */
     const selectFrame = (frameId: string) => {
         const frame = frames.find((f) => f.id === frameId);
@@ -367,12 +374,11 @@ export function ContourNode({ node }: NodeBodyProps) {
     /** 一帧的轮廓行（多帧时按帧分组显示） */
     const renderFrameRows = (frame: BusinessContourFrame) => {
         const list = (frame.contours ?? []) as ContourData[];
-        const isPairFrame = !!frame.source?.path;
         return (
             <div key={frame.id} className="contour-layers" {...V}>
                 {frames.length > 1 ? (
                     <div className="contour-frame-caption" {...V}>
-                        第 {frames.indexOf(frame) + 1} 张图 · {list.length} 条{isPairFrame ? "" : ""}
+                        {frameLabelOf(frame.source) || "未命名图"} · {list.length} 条
                     </div>
                 ) : null}
                 {list.length === 0 ? (
@@ -522,14 +528,14 @@ export function ContourNode({ node }: NodeBodyProps) {
                         <Block
                             icon={CONTOUR_ICONS.LAYERS}
                             title="轮廓"
-                            extra={`${stats.contours} 条${frames.length > 1 ? ` · ${frames.length} 图` : ""}${stats.hasBind ? ` · 已绑 ${stats.paired}/${stats.rows}` : ""}`}
+                            extra={`${frameContours.length} 条${frames.length > 1 ? ` · 共 ${stats.contours}` : ""}${activeFrame?.bindSummary ? ` · 已绑 ${activeFrame.bindSummary.paired}/${activeFrame.bindSummary.rows}` : ""}`}
                             open={openLayers}
                             onToggle={() => setOpenLayers((v) => !v)}
                         >
-                            {frames.length === 0 ? (
+                            {!activeFrame ? (
                                 <div className="contour-block-empty" {...V}>还没有轮廓</div>
                             ) : (
-                                frames.map(renderFrameRows)
+                                renderFrameRows(activeFrame)
                             )}
                         </Block>
 

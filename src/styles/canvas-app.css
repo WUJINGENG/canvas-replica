@@ -1547,12 +1547,27 @@
     max-width: calc(100% - 22px);
     overflow-x: auto;
     overflow-y: hidden;
-    scrollbar-width: none;
     flex: 0 0 auto;
+    /* 滑块默认隐身（thumb 透明），鼠标移到切换条上才显现 —— 用户口径 2026-11-08 */
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+}
+
+.contour-card .contour-frame-switch:hover {
+    scrollbar-color: var(--line-soft) transparent;
 }
 
 .contour-card .contour-frame-switch::-webkit-scrollbar {
-    display: none;
+    height: 4px;
+}
+
+.contour-card .contour-frame-switch::-webkit-scrollbar-thumb {
+    border-radius: 2px;
+    background: transparent;
+}
+
+.contour-card .contour-frame-switch:hover::-webkit-scrollbar-thumb {
+    background: var(--line-soft);
 }
 
 /* 文件名可能很长：单行 + 省略号，不撑破卡片 */
