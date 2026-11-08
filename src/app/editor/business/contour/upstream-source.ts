@@ -29,6 +29,7 @@ import type { NodeModel } from "../../nodes/nodeModel";
 import type { ConnectionModel } from "../../nodes/demoConnections";
 import { BUSINESS_NODE_TYPES } from "../plugin";
 import { businessOf, type BusinessContourSource } from "../types";
+import type { ReviewRow } from "../reviewRows";
 
 /** 能当底图的节点类型：模板图片 / 产品主图（都是位图） */
 const BITMAP_SOURCE_TYPES: readonly string[] = [BUSINESS_NODE_TYPES.templateImage, BUSINESS_NODE_TYPES.productImage];
@@ -58,8 +59,14 @@ export function bitmapSourceOf(node: NodeModel | undefined): BusinessContourSour
  * 解析轮廓节点的底图来源（沿连线找，**穿透一层核对表**）。
  *
  * 数据链（用户口径）：
- *   轮廓 ← 核对表 ← 模板图片/产品主图   （主路径：一张核对表一个轮廓节点）
- *   轮廓 ← 模板图片/产品主图             （也允许直连）
+ *   轮廓 ← 模板图片/产品主图                （直连底图）
+ *   轮廓 ← 核对表 ← 模板图片/产品主图        （主路径：一张核对表一个轮廓节点）
+ *
+ * ★ 扫描**全部入线**，不是取第一条：
+ *   轮廓合法地有两个输入孔（底图 + 行），所以"模板图片→轮廓"和"核对表→轮廓"
+ *   两条线可以同时存在。只取 connections 里的第一条 = 结果取决于数组顺序，
+ *   用户拖动连线先后不同就会拿到不同的底图 —— 这是不稳定，不是解析。
+ *   优先级（确定、与顺序无关）：**直连的位图 > 经核对表穿透找到的位图**。
  *
  * @param nodes       当前画布全部节点
  * @param connections 当前画布全部连线
@@ -73,16 +80,29 @@ export function resolveContourSource(
 ): BusinessContourSource | null {
     if (!contourNodeId) return null;
     const byId = new Map(nodes.map((n) => [n.id, n]));
-    const link = connections.find((c) => c.to === contourNodeId);
-    let upstream = link ? byId.get(link.from) ?? null : null;
-    if (!upstream) return null;
+    const inbound = connections.filter((c) => c.to === contourNodeId).map((c) => byId.get(c.from)).filter(Boolean) as NodeModel[];
+    if (!inbound.length) return null;
 
-    // 上游是核对表 → 再往上一层找它的输入节点（主路径）
-    if (upstream.nodeType === BUSINESS_NODE_TYPES.review) {
-        const inner = connections.find((c) => c.to === upstream!.id);
-        upstream = inner ? byId.get(inner.from) ?? null : null;
+    // ① 优先：直接连过来的位图节点
+    for (const upstream of inbound) {
+        const direct = bitmapSourceOf(upstream);
+        if (direct) return direct;
     }
-    return bitmapSourceOf(upstream ?? undefined);
+
+    // ② 再：上游是核对表 → 穿透一层找它的输入节点（一张核对表只该有一条入线，
+    //    但这里同样不假设顺序：逐条试，找到位图为止）
+    for (const upstream of inbound) {
+        if (upstream.nodeType !== BUSINESS_NODE_TYPES.review) continue;
+        const inner = connections
+            .filter((c) => c.to === upstream.id)
+            .map((c) => byId.get(c.from))
+            .filter(Boolean) as NodeModel[];
+        for (const candidate of inner) {
+            const found = bitmapSourceOf(candidate);
+            if (found) return found;
+        }
+    }
+    return null;
 }
 
 /**
@@ -100,13 +120,17 @@ export function resolveContourReviewRows(
     nodes: readonly NodeModel[],
     connections: readonly ConnectionModel[],
     contourNodeId: string,
-): { reviewNodeId: string; rows: unknown[] } | null {
+): { reviewNodeId: string; rows: ReviewRow[] } | null {
+    if (!contourNodeId) return null;
     const byId = new Map(nodes.map((n) => [n.id, n]));
-    const link = connections.find((c) => c.to === contourNodeId);
-    const upstream = link ? byId.get(link.from) ?? null : null;
-    if (!upstream || upstream.nodeType !== BUSINESS_NODE_TYPES.review) return null;
-    const rows = businessOf(upstream)?.rows;
-    return { reviewNodeId: upstream.id, rows: Array.isArray(rows) ? rows : [] };
+    // 与 resolveContourSource 同样：扫全部入线找核对表，不取"第一条"（顺序不稳）
+    const review = connections
+        .filter((c) => c.to === contourNodeId)
+        .map((c) => byId.get(c.from))
+        .find((n) => n?.nodeType === BUSINESS_NODE_TYPES.review);
+    if (!review) return null;
+    const rows = businessOf(review)?.rows;
+    return { reviewNodeId: review.id, rows: Array.isArray(rows) ? rows : [] };
 }
 
 /**

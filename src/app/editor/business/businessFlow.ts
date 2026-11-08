@@ -17,7 +17,7 @@ import { BUSINESS_NODE_TYPES } from "./plugin";
  *
  * 逐条对照源项目注释：
  *   Image        → [Review, Contour]        图片进来先出核对表，也可直接做轮廓
- *   Dxf          → [Review, Contour]        同上
+ *   Dxf          → [Review, Nesting]       ★ 与源项目不同，见下方「偏离登记」
  *   TemplateImage→ [Review, Contour]        模板图片同样是"一页图纸"
  *   ProductImage → [TemplateImage, Dxf]     产品主图是流程源头，下游是模板图与 DXF
  *   Review       → [Contour, Sheet]         核对完成后 → 轮廓 / 用料表
@@ -27,20 +27,51 @@ import { BUSINESS_NODE_TYPES } from "./plugin";
  *   Costing      → [Bom]                    核算完成 → BOM
  *   Bom          → []                       终点
  *
- * ⚠ 当前我们已实现的业务节点只有：产品主图 / 模板图片 / DXF / 核对表 / 用料表。
- *   表里出现的 Contour / Nesting / Costing / Bom 是**目标形态**（节点还没建），
+ * ── 偏离登记（用户 2026-11-08 裁定，源项目原文不同）──
+ *   源项目 L58：Dxf → [Review, Contour]
+ *   本项目：    Dxf → [Review, Nesting]      —— **DXF 不连轮廓节点**
+ *   理由（用户原话）：「DXF 不要连轮廓，DXF 后面会直连排版，都已经是轮廓了」。
+ *     DXF 解析出来的裁片几何本身就是轮廓（矢量），不需要再"提一次轮廓"；
+ *     源项目 upstream-source.ts L68 那句注释「它的裁片几何本身就是轮廓，走另一条路」
+ *     —— 那条"另一条路"用户已明确：DXF 直连排版。
+ *   连带效果：轮廓节点的底图只可能来自 模板图片 / 产品主图（经核对表或直连），
+ *     这与 upstream-source.ts 里 bitmapSourceOf 对 DXF 返回 null 的实现一致。
+ *
+ * ⚠ 当前我们已实现的业务节点只有：产品主图 / 模板图片 / DXF / 核对表 / 用料表 / 轮廓。
+ *   表里出现的 Nesting / Costing / Bom 是**目标形态**（节点还没建），
  *   菜单按"已注册节点"再过滤一次，所以不会出现点不到的条目。
  */
+/**
+ * 尚未注册的"目标形态"节点类型（源项目有、我们还没做到）。
+ *
+ * 为什么在这里声明而不是塞进 BUSINESS_NODE_TYPES：
+ *   那张表是"已存在、可注册的节点"，混进未实现项会让建卡/注册表出现点不到的类型。
+ *   但字符串总得有一处定义 —— 就这里，别处不许再抄一遍裸字符串。
+ * 菜单会按"已注册节点"再过滤一次，所以这些类型不会变成点得到的条目。
+ */
+export const FUTURE_NODE_TYPES = {
+    contour: BUSINESS_NODE_TYPES.contour,
+    nesting: "infinite-canvas.nesting",
+    costing: "infinite-canvas.costing",
+    bom: "infinite-canvas.bom",
+} as const;
+
 export const BUSINESS_FLOW: Record<string, readonly string[]> = {
     [BUSINESS_NODE_TYPES.productImage]: [BUSINESS_NODE_TYPES.templateImage, BUSINESS_NODE_TYPES.dxf],
-    [BUSINESS_NODE_TYPES.templateImage]: [BUSINESS_NODE_TYPES.review, "infinite-canvas.contour"],
-    [BUSINESS_NODE_TYPES.dxf]: [BUSINESS_NODE_TYPES.review, "infinite-canvas.contour"],
-    [BUSINESS_NODE_TYPES.review]: ["infinite-canvas.contour", BUSINESS_NODE_TYPES.sheet],
-    [BUSINESS_NODE_TYPES.sheet]: ["infinite-canvas.nesting", "infinite-canvas.costing"],
-    "infinite-canvas.contour": ["infinite-canvas.nesting"],
-    "infinite-canvas.nesting": ["infinite-canvas.costing"],
-    "infinite-canvas.costing": ["infinite-canvas.bom"],
-    "infinite-canvas.bom": [],
+    [BUSINESS_NODE_TYPES.templateImage]: [BUSINESS_NODE_TYPES.review, FUTURE_NODE_TYPES.contour],
+    [BUSINESS_NODE_TYPES.dxf]: [BUSINESS_NODE_TYPES.review, FUTURE_NODE_TYPES.nesting],
+    [BUSINESS_NODE_TYPES.review]: [FUTURE_NODE_TYPES.contour, BUSINESS_NODE_TYPES.sheet],
+    [BUSINESS_NODE_TYPES.sheet]: [FUTURE_NODE_TYPES.nesting, FUTURE_NODE_TYPES.costing],
+    /**
+     * ⚠ 这一条是**我们新增**，源项目 BUSINESS_FLOW 里没有 Contour 作为 key。
+     * 理由（合理但是推断，不是抄）：轮廓的产物是排版/算料的输入。
+     * 用户尚未裁定要不要留（已上报）；留着不会造成错误行为（nesting 未注册 → 菜单过滤掉），
+     * 但**不能假装它是源项目口径**，所以在这里明写。
+     */
+    [FUTURE_NODE_TYPES.contour]: [FUTURE_NODE_TYPES.nesting],
+    [FUTURE_NODE_TYPES.nesting]: [FUTURE_NODE_TYPES.costing],
+    [FUTURE_NODE_TYPES.costing]: [FUTURE_NODE_TYPES.bom],
+    [FUTURE_NODE_TYPES.bom]: [],
 };
 
 /** 编组节点类型（源项目 Group 的下游是用料表：批量连线快捷方式） */

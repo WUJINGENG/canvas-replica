@@ -21,6 +21,11 @@ import { sheetSourceFingerprint, syncSheetRows } from "./sheet";
 import { sheetRowSource } from "./table/sheetRowSource";
 import { tableConfigOf } from "../nodes/table/tableModel";
 import { getBackend } from "../../platform/backend";
+// 轮廓（自动提取）：来源解析与提取执行体都在 contour/ 里，本文件只负责"按规则派发"
+import { resolveContourReviewRows, resolveContourSource } from "./contour/upstream-source";
+import { adoptContourSource, clearBindingsOfNode, clearContoursOfNode, extractContoursIntoNode } from "./contour/extract";
+import { contourParamsOf } from "./contour/params";
+import { businessOf } from "./types";
 
 const isReview = (n: NodeModel) => String(n.nodeType || "").endsWith(".review");
 const rowsOfReview = (n: NodeModel) => tableConfigOf(n).rowCards as never;
@@ -51,6 +56,12 @@ export async function runLineEngine(ctx: LineEngineContext): Promise<boolean> {
     const clearTargets: { reviewNodeId: string; fromNodeId: string }[] = [];
     /** 本次要终止的上游生产 */
     const cancelSources: string[] = [];
+    /** 本次要提取轮廓的节点（去重：同一张轮廓卡被两条线同时改动也只跑一次） */
+    const contourTargets: string[] = [];
+    /** 本次要清空几何的轮廓节点（断开底图那条线） */
+    const contourClearGeometry: string[] = [];
+    /** 本次只清绑定的轮廓节点（断开核对表那条线，**几何保留**） */
+    const contourClearBindings: string[] = [];
 
     for (const action of actions) {
         if (action.kind === "produce") {
@@ -66,6 +77,12 @@ export async function runLineEngine(ctx: LineEngineContext): Promise<boolean> {
             clearTargets.push({ reviewNodeId: action.toNodeId, fromNodeId: action.fromNodeId });
         } else if (action.kind === "cancelProduction") {
             cancelSources.push(action.fromNodeId);
+        } else if (action.kind === "extractContours") {
+            if (!contourTargets.includes(action.toNodeId)) contourTargets.push(action.toNodeId);
+        } else if (action.kind === "clearContours") {
+            if (!contourClearGeometry.includes(action.toNodeId)) contourClearGeometry.push(action.toNodeId);
+        } else if (action.kind === "clearBindings") {
+            if (!contourClearBindings.includes(action.toNodeId)) contourClearBindings.push(action.toNodeId);
         }
     }
 
@@ -81,6 +98,12 @@ export async function runLineEngine(ctx: LineEngineContext): Promise<boolean> {
         }
         // 用料表：由下面的 ④ 连体同步负责（syncSheetRows 会移除该来源贡献的行）
     }
+
+    // ①½ 轮廓：断开的那两条线各自清**自己投递的东西**（先清再提，避免新结果被旧清除抹掉）
+    //   · 底图线没了 → 清几何（含绑定，因为绑定依附在几何上）
+    //   · 表线没了   → 只清绑定，几何保留（它来自底图那条线，与本条线无关）
+    for (const contourId of contourClearGeometry) clearContoursOfNode(contourId, ops);
+    for (const contourId of contourClearBindings) clearBindingsOfNode(contourId, ops);
 
     // ② 终止上游生产（删线 → 这张图不用提取了）
     for (const fromNodeId of cancelSources) {
@@ -138,6 +161,28 @@ export async function runLineEngine(ctx: LineEngineContext): Promise<boolean> {
         if (synced === current) continue;
         ops.patchNodes((prev) => prev.map((n) => (n.id === sheet.id ? sheetRowSource.commitRows(n, synced) : n)));
     }
+    // ⑤ 提取轮廓（连上 模板图片→轮廓 / 核对表→轮廓 时）
+    //   顺序讲究：**先把"连线解析出来的来源"写进字段**（规则 1 的唯一翻译处），
+    //   再让执行体从字段读 —— 执行体永远不去查连线，这样删除中的瞬间不会有二套真相。
+    for (const contourId of contourTargets) {
+        const nodesNow = ops.getNodes();
+        const connsNow = ops.getConnections();
+        const resolved = resolveContourSource(nodesNow, connsNow, contourId);
+        if (!resolved) continue; // 没底图可描（如 DXF 直连）→ 不猜、不跑，卡片会显示"从核对表/图纸连线"
+        // 指纹相同就不重提（用户可能刚手工改过几何，白跑一次等于覆盖他的成果）
+        const changed = adoptContourSource(contourId, ops, resolved);
+        if (!changed) continue;
+        const node = ops.getNodes().find((n) => n.id === contourId);
+        if (!node) continue;
+        const rowsInfo = resolveContourReviewRows(nodesNow, connsNow, contourId);
+        await extractContoursIntoNode({
+            node,
+            ops,
+            params: contourParamsOf(businessOf(node)?.contour),
+            rows: rowsInfo?.rows ?? null,
+        });
+    }
+
     // 指纹用作下一次"内容是否变"的判据（由 EditorStage 的同步 effect 维护，这里只刷新一次）
     void sheetSourceFingerprint;
 

@@ -1,0 +1,52 @@
+/**
+ * 轮廓类业务节点声明 —— **自动提取轮廓**专用卡。
+ *
+ * ══ 这张卡是什么 / 不是什么（用户 2026-11-08 裁定拆两半）══
+ *   ✅ 是：连上底图 → 机器自动提出轮廓 + 与核对表行绑身份 + 参数控制 + 拉直 + 复制
+ *   ❌ 不是：手绘、挖孔、画矩形、布尔运算 —— 那些归"钢笔（手绘）节点"，本轮不做
+ *
+ * ══ 尺寸 960×600 ══
+ *   取源项目 `constant/canvas.ts` L30/L86 的实测值（NODE_DEFAULT_SIZE / NODE_SPECS 两处一致），
+ *   不是"默认卡片大小"、也不是本项目的 360×375（那是面板类卡的对齐 Agent 卡口径）。
+ *   轮廓卡要大：它是"看着图判断轮廓提得对不对"的工作面，太小看不出形态。
+ *
+ * ══ 端口（逐条照抄源项目 `lib/canvas/node-declarations.ts` L145-152）══
+ *   inputs:  image（底图 media.image）+ rows（核对行 json）
+ *   outputs: contours（轮廓点集 json, multiple）
+ *   连线合法性由 portCompatibility 判：
+ *     · 模板图片 output image(media.image) → 本卡 image(media.image)   同型 ✓
+ *     · 核对表   output rows(table)        → 本卡 rows(json)           规则4 允许 ✓
+ *
+ * ══ 为什么本轮没有 body ══
+ *   registerBusinessNodes 允许正文缺省（只渲染卡壳与端口），这样"数据通不通"可以先独立验证；
+ *   卡片正文（预览 / 状态行 / 全屏按钮）是第 6 步的事。
+ *   ⚠ 所以本步提交后轮廓节点**能连线、能自动提取、数据落库**，但画面上还看不到轮廓 —— 如实登记。
+ *
+ * ══ 图标（⚠ 未定，暂用占位）══
+ *   本项目图标库（quickMenuIcons.ts）只有标的自带的 13 个键，没有轮廓适用的；
+ *   源项目用的是 lucide 的 PenTool，与本项目的 Phosphor 体系不同源，直接搬会画错。
+ *   这里先取 IMAGE_COMPARE（语义上"轮廓来自这张图"），**等用户定最终图标**再换。
+ */
+import type { BusinessNodeSpec } from "../register";
+import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
+import { BUSINESS_NODE_TYPES } from "../plugin";
+
+export const CONTOUR_BUSINESS_NODES: BusinessNodeSpec[] = [
+    {
+        definition: {
+            type: BUSINESS_NODE_TYPES.contour,
+            kind: "panel",
+            version: 1,
+            stateVersion: 1,
+            title: "轮廓",
+            category: "data",
+            defaultSize: { width: 960, height: 600 },
+            inputs: [
+                { id: "image", title: "底图", type: "media.image" },
+                { id: "rows", title: "核对行", type: "json" },
+            ],
+            outputs: [{ id: "contours", title: "轮廓点集", type: "json", multiple: true }],
+        },
+        menu: { label: "轮廓", icon: QUICK_MENU_ICONS.IMAGE_COMPARE },
+    },
+];

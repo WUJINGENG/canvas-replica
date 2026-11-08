@@ -23,16 +23,18 @@
  * 目前为空：产品图 / 模板图 / DXF 等按用户节奏逐个加。
  */
 import type { BusinessNodeSpec } from "../register";
+import { CONTOUR_BUSINESS_NODES } from "./contourNodes";
 import { IMAGE_BUSINESS_NODES } from "./imageNodes";
 import { PANEL_BUSINESS_NODES } from "./panelNodes";
 import { TABLE_BUSINESS_NODES } from "./tableNodes";
 
 /**
  * 业务节点声明表（**汇总处**）。
- * 拆成多个文件按业务阶段分组：图片类 / 面板类 / 表格类…，这里拼成一张总表。
+ * 拆成多个文件按业务阶段分组：图片类 / 面板类 / 表格类 / 轮廓类，这里拼成一张总表。
  */
 export const BUSINESS_NODE_SPECS: readonly BusinessNodeSpec[] = [
     ...IMAGE_BUSINESS_NODES,
     ...PANEL_BUSINESS_NODES,
     ...TABLE_BUSINESS_NODES,
+    ...CONTOUR_BUSINESS_NODES,
 ];

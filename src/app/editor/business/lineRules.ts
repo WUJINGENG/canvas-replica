@@ -60,7 +60,29 @@ export type LineAction =
     /** 清空下游表里"这个来源"贡献的数据 */
     | { kind: "clearSource"; toNodeId: string; fromNodeId: string }
     /** 终止上游那次生产（删线 → 这张图不用提取了） */
-    | { kind: "cancelProduction"; fromNodeId: string };
+    | { kind: "cancelProduction"; fromNodeId: string }
+    /**
+     * 提取轮廓（连上轮廓节点的线）。
+     *
+     * 为什么单列一个动作，而不是复用 produce 让执行体去判断"下游是不是轮廓"：
+     *   那样就把"这条线做什么"的知识从规则表**漏到执行体**里去了（第二个 owner）。
+     *   规则表说 produce，执行体就只该知道"投递产物"；投递成什么样是规则的事。
+     */
+    | { kind: "extractContours"; fromNodeId: string; toNodeId: string }
+    /** 清空轮廓几何（断开"底图"那条线；几何来自图，图线没了几何就没了） */
+    | { kind: "clearContours"; toNodeId: string }
+    /**
+     * 只清"行绑定"，**保留几何**。
+     *
+     * 为什么必须与 clearContours 分开（这是"线断数据消失"的精确化，不是多加一档）：
+     *   轮廓节点合法地有两条入线，各自投递不同的东西：
+     *     · 模板图片 → 轮廓：投递的是**底图**，轮廓几何由它算出来
+     *     · 核对表   → 轮廓：投递的是**行**，用来给轮廓绑身份（partRowId）
+     *   所以删掉核对表那条线，消失的应该是"绑定"，几何仍然是从图上提的、不该跟着没；
+     *   反之删掉底图那条线，几何没了，绑定自然也无从依附（由 clearContours 一并清）。
+     *   合成一个动作就会二选一：要么删表线误删几何，要么删图线留下无主绑定。
+     */
+    | { kind: "clearBindings"; toNodeId: string };
 
 /* ────────────────────────────────────────────────────────────────
  * 规则表
@@ -91,6 +113,33 @@ export const LINE_RULES: readonly LineRule[] = [
         onConnect: (ctx) => ({ kind: "produce", fromNodeId: ctx.fromNode.id, toNodeId: ctx.toNode.id }),
         /** 断开：这张核对表贡献的行从用料表消失 */
         onDisconnect: (ctx) => ({ kind: "clearSource", toNodeId: ctx.toNode.id, fromNodeId: ctx.fromNode.id }),
+    },
+    /* ── 轮廓节点（自动提取）────────────────────────────────────
+     * 上游只允许 **模板图片** 与 **核对表** 两条线：
+     *   · 模板图片 → 轮廓：底图直连（用户手工连线，不经核对表）
+     *   · 核对表   → 轮廓：主路径，底图由核对表再往上穿透找到
+     * ★ 有意**没有 DXF → 轮廓** 这一行（用户 2026-11-08 裁定）：
+     *   DXF 的裁片几何本身就是轮廓，不需要再提一次；DXF 后面直连排版。
+     *   源项目 L58 允许 Dxf→Contour，但它的 upstream-source 对 DXF 返回 null
+     *   （拿不到底图）—— 也就是说源项目那条线本来就是个空门，我们不再留。
+     */
+    {
+        id: "template-to-contour",
+        from: BUSINESS_NODE_TYPES.templateImage,
+        to: BUSINESS_NODE_TYPES.contour,
+        /** 连上：按这条线解析底图 → 提轮廓 */
+        onConnect: (ctx) => ({ kind: "extractContours", fromNodeId: ctx.fromNode.id, toNodeId: ctx.toNode.id }),
+        /** 断开：底图没了 → 几何清空 */
+        onDisconnect: (ctx) => ({ kind: "clearContours", toNodeId: ctx.toNode.id }),
+    },
+    {
+        id: "review-to-contour",
+        from: BUSINESS_NODE_TYPES.review,
+        to: BUSINESS_NODE_TYPES.contour,
+        /** 连上：底图由核对表穿透找到；有行就顺带绑一次 */
+        onConnect: (ctx) => ({ kind: "extractContours", fromNodeId: ctx.fromNode.id, toNodeId: ctx.toNode.id }),
+        /** 断开：这条线投递的是"行"，所以只清绑定，**保留几何** */
+        onDisconnect: (ctx) => ({ kind: "clearBindings", toNodeId: ctx.toNode.id }),
     },
 ];
 

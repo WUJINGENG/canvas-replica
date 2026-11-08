@@ -38,6 +38,14 @@ export const BUSINESS_NODE_TYPES = {
     review: `${BUSINESS_PLUGIN_ID}.review`,
     /** 用料表：多张核对表的汇总（拼接，一行对一行；行带 origin 回指来源） */
     sheet: `${BUSINESS_PLUGIN_ID}.sheet`,
+    /**
+     * 轮廓（**自动提取专用**）。
+     * 用户 2026-11-08 裁定拆成两个节点：
+     *   · 轮廓节点 = 机器从图纸提轮廓（本类型）
+     *   · 手绘轮廓 = 钢笔工具画（另一个节点类型，本轮不做）
+     * 所以本节点**不带任何手绘/挖孔/矩形/布尔能力**。
+     */
+    contour: `${BUSINESS_PLUGIN_ID}.contour`,
 } as const;
 
 /** 判断一张卡是不是业务插件节点（按命名空间，不看 kind） */

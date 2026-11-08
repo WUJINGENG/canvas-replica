@@ -129,10 +129,19 @@ export function clampContourParam(spec: ContourParamSpec, raw: unknown): number 
     return Math.min(spec.max, Math.max(spec.min, stepped));
 }
 
-/** 从节点 metadata 还原参数（缺字段回落默认，兼容老数据与"从没调过参数"的常见情况） */
-export function contourParamsOf(meta: Record<string, unknown> | undefined | null): ContourParams {
+/**
+ * 从已存的轮廓业务数据里还原参数。
+ *
+ * 【位置口径】参数存在 `params.business.contour.params`（本工程业务数据只有一个命名空间），
+ *   **不是** 源项目的 `node.metadata.contourXxx` —— 所以这里收的是轮廓业务对象本身，
+ *   不是 metadata。别处不许再去 metadata 里摸这几个键。
+ * 【老数据/没调过参数】都回落默认值（= 与源项目逐位等价那组），不报错也不猜。
+ */
+export function contourParamsOf(
+    contour: { params?: Record<string, unknown> } | null | undefined,
+): ContourParams {
     const base = defaultContourParams();
-    const stored = (meta?.contourParams ?? {}) as Record<string, unknown>;
+    const stored = (contour?.params ?? {}) as Record<string, unknown>;
     for (const spec of CONTOUR_PARAM_SPECS) {
         if (stored[spec.key] !== undefined) base[spec.key] = clampContourParam(spec, stored[spec.key]);
     }
