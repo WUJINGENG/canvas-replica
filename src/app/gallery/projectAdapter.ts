@@ -25,15 +25,16 @@ function formatListDate(iso?: string): string {
 /**
  * 后端摘要 → 画廊卡片。
  *
- * `cardCount` 固定 0 的理由：列表接口（listCanvases）只查元数据、不查 graph，
- * 拿不到节点数。**不猜**（乱显示"9 张"比显示 0 更误导）；要真实数量得让列表
- * 接口返回 node_count，届时改这一处即可。
+ * `cardCount` 的真实来源（2026-11-08 接通）：
+ *   列表接口 listCanvases 现在返回 `card_count`（后端只算数量、**仍不返回 graph**），
+ *   经 platform/backend 归一成 `Project.cardCount`，这里直接透传。
+ *   拿不到（旧后端 / 缺字段）→ 0，仍不猜。
  */
 export function toGalleryProject(p: Project): GalleryProject {
     return {
         id: p.id,
         title: p.name || "未命名画布",
-        cardCount: 0,
+        cardCount: Number(p.cardCount) || 0,
         ownerLabel: p.mine ? "我创建" : "共享给我",
         dateLabel: formatListDate(p.updatedAt),
         // 后端暂无可见性字段：未共享即私有（与标的默认一致）

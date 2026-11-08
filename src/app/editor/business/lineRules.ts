@@ -160,7 +160,19 @@ export function isDataLine(connection: ConnectionModel, nodesById: Map<string, N
     return ruleOf(connection, nodesById) !== null;
 }
 
-const keyOf = (c: { from: string; to: string }) => `${c.from}->${c.to}`;
+/**
+ * 连线的身份 = **起止节点 + 两端端口**。
+ *
+ * ★ 2026-11-08 修：原来只算 `from->to`，忽略端口。
+ *   轮廓节点有两个输入口（image 底图 / rows 核对行），
+ *   当用户把同一对节点之间的线从 image 口改拖到 rows 口（或反之）时，
+ *   from->to 完全一样 → diff 判定"没变化" → **既不触发提取也不触发清空**，
+ *   现象就是"线明明连着（或重连了），卡片里却什么都不发生"。
+ *   端口是数据语义的一部分（契约层铁律：谁是底图由端口 id + 类型决定），
+ *   所以它必须进身份，否则两条语义不同的线会被当成同一条。
+ */
+const keyOf = (c: { from: string; to: string; fromPort?: string; toPort?: string }) =>
+    `${c.from}:${c.fromPort || ""}->${c.to}:${c.toPort || ""}`;
 
 /**
  * 对比前后两份连线，算出**这次要执行的动作**。

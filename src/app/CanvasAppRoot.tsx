@@ -18,7 +18,7 @@
  *     · 编辑器拿真实 canvasId/title/revision/access/初始图，`key={id}` 切画布重挂载
  *   `?view=editor` 保留为**演示直达**（无 session 时用 DEMO 数据，不写后端）。
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { applyAppearance, readMode, resolveAppearance, watchSystemAppearance, writeMode, type ThemeMode } from "./platform/theme";
 import { V } from "@/shared/scopes";
 import { GalleryView } from "./gallery/GalleryView";
@@ -31,15 +31,45 @@ import { nameForNewCanvas } from "./editor/state/canvasNaming";
 
 export type AppView = "gallery" | "editor";
 
+/** 地址栏里的画布参数名（写/读都用这一个常量，避免两处拼错） */
+const CANVAS_PARAM = "canvas";
+
+/**
+ * 把"当前打开的画布"写进地址栏（或清掉）。
+ *
+ * 为什么用 replaceState 而不是 pushState：
+ *   点画布 → 进编辑器 不是"页面跳转"，不该产生历史记录；否则用户按浏览器返回，
+ *   会退到"上一个画布"而不是回列表，与标的的交互不一致。
+ */
+function setUrlCanvas(canvasId: string | null): void {
+    try {
+        const url = new URL(window.location.href);
+        if (canvasId) url.searchParams.set(CANVAS_PARAM, canvasId);
+        else url.searchParams.delete(CANVAS_PARAM);
+        window.history.replaceState(null, "", url.toString());
+    } catch {
+        /* 地址栏操作失败不影响功能（只是刷新后回列表） */
+    }
+}
+
+/** 地址栏里带的画布 id（没有就空串） */
+function canvasIdFromUrl(): string {
+    try {
+        return new URLSearchParams(window.location.search).get(CANVAS_PARAM) ?? "";
+    } catch {
+        return "";
+    }
+}
+
 /** 演示直达（`?view=editor`）用的假画布 id —— 只在没有登录态/画布时垫场 */
 const DEMO_CANVAS_ID = "demo-canvas";
 
 export function CanvasAppRoot() {
     /** 标的 Z.value：初始 "gallery"（L39631 附近 `const Z = P("gallery")`） */
     /** 初始视图：默认 gallery（与标的 Z.value 一致）；`?view=editor` 仅供验收/调试直达 */
-    const [view, setView] = useState<AppView>(() =>
-        new URLSearchParams(window.location.search).get("view") === "editor" ? "editor" : "gallery",
-    );
+    const [view, setView] = useState<AppView>(() => {
+        return new URLSearchParams(window.location.search).get("view") === "editor" ? "editor" : "gallery";
+    });
     /**
      * 外观：platform 层负责"读偏好/系统偏好/写根元素"，本组件只持有状态并派生 is-dark。
      * mode = system/light/dark；resolved = light/dark（system 时跟系统）。
@@ -85,6 +115,35 @@ export function CanvasAppRoot() {
         void refreshProjects();
     }, [refreshProjects]);
 
+    /**
+     * 启动恢复（只跑一次）：地址栏带 ?canvas=<id> 且本地有登录态 → 自动打开那张画布。
+     *
+     * 为什么必须放在这里：view 的初值只能靠 URL 判断（useState 里读不到 token/session），
+     * 所以先按 URL 判定视图、再用会话恢复数据 —— 两件事分开，读的是同一份真实凭据。
+     *
+     * 失败处理：画布已被删/无权限 → 清掉 URL 参数，安静停在列表（不弹错、不卡住）。
+     * StrictMode 会双跑 effect：用 ref 挡住第二次（否则会重复 loadCanvas）。
+     */
+    const restoredRef = useRef(false);
+    useEffect(() => {
+        if (restoredRef.current) return;
+        restoredRef.current = true;
+        const id = canvasIdFromUrl();
+        if (!id) return;
+        if (id === DEMO_CANVAS_ID) return; // 演示画布不走后端
+        void (async () => {
+            try {
+                const doc = await getBackend().loadCanvas(id);
+                setSession(doc);
+                setError(null);
+                setView("editor");
+            } catch {
+                setUrlCanvas(null); // 恢复失败：清参数，停在列表
+            }
+        })();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
     /** 打开画布（标的：点项目卡 → 加载文档 → Z.value="editor"） */
     const openProject = useCallback(async (id: string) => {
         setBusy(true);
@@ -93,6 +152,8 @@ export function CanvasAppRoot() {
             setSession(doc);
             setError(null);
             setView("editor");
+            // 把画布身份写进地址栏 → 刷新后还能回到这张画布（否则必回列表）
+            setUrlCanvas(doc.id || id);
         } catch (e) {
             setError(e instanceof Error ? e.message : String(e));
         } finally {
@@ -113,6 +174,7 @@ export function CanvasAppRoot() {
             setSession(doc);
             setError(null);
             setView("editor");
+            setUrlCanvas(doc.id);
         } catch (e) {
             setError(e instanceof Error ? e.message : String(e));
         } finally {
@@ -186,6 +248,7 @@ export function CanvasAppRoot() {
         setAgentOpen(false);
         setView("gallery");
         setSession(null);
+        setUrlCanvas(null); // 地址栏也要回列表，否则刷新又跳回画布
         void refreshProjects();
         // 演示直达的 ?view=editor 参数去掉，刷新后仍停在首页
         if (new URLSearchParams(window.location.search).get("view") === "editor") {

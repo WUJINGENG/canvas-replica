@@ -18,7 +18,18 @@
  *   本文件照抄：非 2xx 一律抛 CanvasApiError，由调用方决定怎么显示。
  */
 
-export type Project = { id: string; name: string; mine: boolean; updatedAt?: string };
+export type Project = {
+    id: string;
+    name: string;
+    mine: boolean;
+    updatedAt?: string;
+    /**
+     * 画布里的节点数（画廊卡片显示「N 张卡片」）。
+     * 来源：GET /api/v2/canvas 的 card_count（后端只算数量、不返回 graph）。
+     * 缺省 0 = "拿不到数量"，不是"确实是空画布"—— 组件里按 0 显示，与标的"空项目"一致。
+     */
+    cardCount?: number;
+};
 export type CanvasDocMeta = {
     id: string;
     projectId: string;
@@ -572,12 +583,14 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
     return {
         async listProjects() {
             const res = await api("/canvas");
-            const rows = (res as { data?: Array<{ id: string; title: string; updated_at?: string }> }).data ?? [];
+            const rows = (res as { data?: Array<{ id: string; title: string; updated_at?: string; card_count?: number }> }).data ?? [];
             return rows.map((r) => ({
                 id: r.id,
                 name: r.title,
                 mine: true,
                 updatedAt: r.updated_at,
+                // 后端只给数量（不含 graph）；拿不到就当 0，不猜
+                cardCount: Number(r.card_count) || 0,
             }));
         },
 
