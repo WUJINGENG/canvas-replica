@@ -34,7 +34,7 @@ import { CONTOUR_PARAM_SPECS, clampContourParam, contourParamsOf, type ContourPa
 import { extractContoursIntoNode } from "../contour/extract";
 import { allContours, frameLabelOf, frameOfContour, framesOf, summarizeFrames, withFrameContours } from "../contour/frames";
 import { alignContourAtPoint } from "../contour/align";
-import { contourSourceMismatch, resolveContourReviewRows } from "../contour/upstream-source";
+import { contourMismatchOf, rowsContextOf, sourcesOfNode } from "../flow/queries";
 import { bindingStateOf } from "../contour/row-binding";
 import { contourPathD, contourThumbViewBox } from "../contour/render";
 import { contourRectText, contourSizeText, removeContour, resizeContourMm, type ContourPropPatch } from "../contour/patch";
@@ -163,13 +163,18 @@ export function ContourNode({ node }: NodeBodyProps) {
 
     const port = useMemo(() => ({ updateNode: doc.updateNode }), [doc]);
 
-    const rows = useMemo(() => {
-        const info = resolveContourReviewRows(doc.allNodes(), asConnections(doc.connections()), node.id);
-        return info?.rows ?? [];
-    }, [doc, node.id, data?.framesKey]);
+    /** 当前上游原始数据（唯一来源：flow 层；卡片不自己扫连线）*/
+    const sources = useMemo(
+        () => sourcesOfNode(doc.allNodes(), asConnections(doc.connections()), node.id),
+        [doc, node.id, data?.framesKey],
+    );
+    /** 行（用于部件绑定/配对）—— 由 rows 类来源解析 */
+    const rowCtx = useMemo(() => rowsContextOf(doc.allNodes(), sources), [doc, sources]);
+    const rows = rowCtx?.rows ?? [];
+    const reviewImagePath = rowCtx?.imagePath ?? "";
 
     const mismatch = useMemo(
-        () => contourSourceMismatch(node, doc.allNodes(), asConnections(doc.connections()), node.id),
+        () => contourMismatchOf(node, doc.allNodes(), asConnections(doc.connections()), node.id),
         [doc, node, data?.framesKey],
     );
 
@@ -252,13 +257,12 @@ export function ContourNode({ node }: NodeBodyProps) {
         setBusy(true);
         setNotice("");
         try {
-            const info = resolveContourReviewRows(doc.allNodes(), asConnections(doc.connections()), node.id);
             const res = await extractContoursIntoNode({
                 node,
                 port,
                 params: contourParamsOf(data),
-                rows: info?.rows ?? null,
-                reviewImagePath: info?.imagePath ?? "",
+                rows: rows.length ? (rows as never) : null,
+                reviewImagePath,
             });
             if (res.kind === "no-source") setNotice("还没有底图：请从模板图片或核对表连线过来");
             else if (res.kind === "failed") setNotice(`提取失败：${res.reason}`);

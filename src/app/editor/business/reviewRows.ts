@@ -20,6 +20,13 @@ export type ReviewRowBox = import("../nodes/table/tableModel").RowBox;
 export type ReviewRow = {
     /** 永久行 id（发一次永不换；重提取换新） */
     rid: string;
+    /**
+     * 行的来源（**类型契约的一部分**，不是附加信息）。
+     *   · 由上游原始数据带来的行：src = { nodeId: 来源节点, identity: 来源身份 }
+     *   · 人工行 / 导入行 / 复制行：**没有 src** → 任何重算都不会删它
+     * 与 tableModel.TableRowSrc 同形（那边是存储形态，这里是工作视图）。
+     */
+    src?: { nodeId: string; identity: string };
     /** 12 列单元格 */
     c: string[];
     /** 归一化定位框 [左,上,右,下]（0~1）；模型没给就没有这个字段。**它是行的一部分**：复制行要沿用、读写要一路带着 */

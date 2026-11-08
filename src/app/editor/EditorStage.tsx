@@ -67,12 +67,10 @@ import { organizeCanvas } from "./organize";
 import { Toast } from "./view/Toast";
 import { StageHint } from "./StageHint";
 import { loadSkills, useSkillCatalog } from "./skills/skillCatalogStore";
-import { runLineEngine } from "./business/lineEngine";
+import { runFlowEngine, recomputeAll } from "./business/flow";
 import { businessRoleOfType } from "./business/businessFlow";
 import { withBusiness } from "./business/types";
 import { runningConnectionIds } from "./business/connectionRun";
-import { sheetSourceFingerprint, syncSheetRows } from "./business/sheet";
-import { sheetRowSource } from "./business/table/sheetRowSource";
 import { resumeRunningRecognitions, type CanvasOps } from "./business/recognition";
 
 export type Viewport = { x: number; y: number; scale: number };
@@ -296,6 +294,25 @@ export function EditorStage({
     }, [connections]);
 
     /**
+     * 加载后**全量重算一次**：让所有接收节点按当前来源收敛（历史中间态自愈）。
+     * 只跑一次：之后由连线的 diff 驱动。
+     * 安全性来自 EditorShell 用 key={canvasId} 重挂载 —— nodes 与 connections 同时就位。
+     */
+    const flowBootRef = useRef(false);
+    useEffect(() => {
+        if (flowBootRef.current) return;
+        flowBootRef.current = true;
+        const ops: CanvasOps = {
+            getNodes: () => nodes,
+            getConnections: () => connections,
+            patchNodes: (fn) => setNodes((p) => fn(p)),
+            patchConnections: (fn) => setConnections((p) => fn(p)),
+        };
+        recomputeAll(ops);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    /**
      * 正文层写操作的唯一入口：绑定 dispatchIntent（意图层）。
      * deps 在这里组装一次，Provider 与建卡路径共用（机制十三：单一口径）。
      */
@@ -414,12 +431,12 @@ export function EditorStage({
     }, [nodes, connections]);
 
     /**
-     * 「DXF → 核对表」的同步**已并入连线执行体**（business/lineEngine.ts）。
+     * 「DXF → 核对表」的同步由**数据流动层**负责（business/flow/：连线变化 → 接收方 derive）。
      *
      * 为什么删掉这里原来的独立 effect：
      *   它写的是 `useEffect(..., [nodes, connections])` —— **每帧维持不变式**，不管线在不在。
      *   后果（用户实测踩过）：删掉 DXF→核对表 的线，下一帧它又把行写回来 → "删了线数据还在"。
-     *   现在改成：只在**连线变化**时由 lineEngine 执行一次，且 DXF→核对表 是规则表里的一行。
+     *   现在：只在**连线变化**时由 flow 引擎跑一次（接收方自己的 derive 决定怎么解释上游数据）。
      * 语义校正（用户裁定 A）：**删线只清下游，不动上游**。
      */
 
@@ -453,43 +470,18 @@ export function EditorStage({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
     /**
-     * ══════════ 用料表「连体同步」（用户口径 2026-11-07）══════════
+     * ══════════ 用料表汇总 → 已由数据流动层负责 ══════════
      *
-     * 连不连体**看连线不看组**：连进来的核对表，其行按 origin 对齐进用料表；
-     * 断开就连它的行一起移除。拼接不合并（一行对一行）。
-     *
-     * 触发方式 = **来源指纹比对**（不是每帧全量重算）：
-     *   指纹 = 连进来的核对表 id + 每行的 rid/内容。没变就完全不动
-     *   —— 拖动/改标题/改宽高都不会触发同步，也不会误清空（源项目踩过"刷新后数据全没"）。
-     *
-     * 我们不需要源项目那个"就绪守卫"：EditorShell 用 key={canvasId} 重挂载、
-     * initialGraph 一次性传入（nodes 与 connections 同时就位），**不存在加载中间态**。
+     * 以前这里有一段"连体同步 + 来源指纹"的 effect（靠每轮比对猜哪些行还有来源）。
+     * 新架构（business/flow/）里，用料表的行 = derive(它的上游原始数据) 的纯函数结果：
+     *   连上 → 行的来源出现在 sources 里 → 行出现
+     *   断开 → 来源不在 sources 里 → 行自然消失
+     * 人工行/导入行没有来源身份 → 结构上不可能被重算删除。
+     * 所以这里不再需要任何同步代码。
      */
-    const sheetFingerprintRef = useRef(new Map<string, string>());
-    useEffect(() => {
-        const isReviewNode = (n: NodeModel) => String(n.nodeType || "").endsWith(".review");
-        const rowsOfReview = (n: NodeModel) => tableConfigOf(n).rowCards as never;
-        const sheets = nodes.filter((n) => String(n.nodeType || "").endsWith(".sheet"));
-        if (!sheets.length) return;
-
-        let next: NodeModel[] | null = null;
-        for (const sheet of sheets) {
-            const fp = sheetSourceFingerprint(nodes, connections, sheet.id, isReviewNode, rowsOfReview);
-            if (sheetFingerprintRef.current.get(sheet.id) === fp) continue;
-            sheetFingerprintRef.current.set(sheet.id, fp);
-
-            const current = sheetRowSource.rowsOf(sheet);
-            const synced = syncSheetRows(nodes, connections, sheet.id, current, isReviewNode, rowsOfReview);
-            // 同引用 = 无变化 → 不写（避免自激）
-            if (synced === current) continue;
-            next = (next ?? nodes).map((n) => (n.id === sheet.id ? sheetRowSource.commitRows(n, synced) : n));
-        }
-        if (next) setNodes(next);
-        // 只在节点/连线变化时跑
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [nodes, connections]);
 
     /**
+     * ══════════ 用料表「点行 → 高亮来源」（用户口径 2026-11-07：必须保留）══════════    /**
      * ══════════ 用料表「点行 → 高亮来源」（用户口径 2026-11-07：必须保留）══════════
      * 点用料表某行 → 按 origin 回溯到核对表那一行 → 让模板图上对应的文字框亮起来。
      * 这里只维护"当前高亮的来源行"，真正的模板图高亮由 BodyContext 传给模板图片卡消费。
@@ -511,8 +503,8 @@ export function EditorStage({
      *   图片/DXF → 核对表 = 识别/解析；核对表 → 用料表 = 汇总；其它线 = 纯视觉（无动作）。
      *
      * 分工（"线的规则统一"的落地）：
-     *   · business/lineRules.ts  —— 规则表：什么线做什么（纯数据，唯一真相）
-     *   · business/lineEngine.ts —— 唯一执行体：diff 连线 → 按规则派发
+     *   · business/flow/source.ts —— 原始数据的唯一表示与唯一取用入口
+     *   · business/flow/engine.ts —— 唯一编排：diff 连线 → 各接收方 derive → 声明生产请求
      *   · 本组件只负责"连线变了就调它一次"，**不判断任何具体节点类型**
      *
      * 为什么不再写三段 effect：以前图片 / DXF / 用料表各有一段、各判一次，
@@ -529,8 +521,8 @@ export function EditorStage({
             patchNodes: (fn) => setNodes((p) => fn(p)),
             patchConnections: (fn) => setConnections((p) => fn(p)),
         };
-        // 严格按"线"派发：目标表由线决定，执行体不再自己猜表（这是"删线重连乱建表"的根治）
-        void runLineEngine({ ops, canvasId, modelNumber, prevConnections: prev, nextConnections: connections });
+        // 唯一派发：数据流动层（它只做"取上游原始数据 → 各自 derive"，不含任何节点类型判断）
+        void runFlowEngine({ ops, canvasId, ...(modelNumber ? { modelNumber } : {}), prevConnections: prev, nextConnections: connections });
         // 只在连线变化时跑；nodes 读当帧快照（canvasId 变了会由 key 重挂载）
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [connections]);

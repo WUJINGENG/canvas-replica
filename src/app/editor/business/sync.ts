@@ -68,7 +68,11 @@ export function writeRowsIntoReviewNode(node: NodeModel, rows: string[][], sync:
      * 为什么不需要画布 id：两份画布提取同一份图纸得到同一批号，但它们各自活在自己画布的
      * graph 里（物理隔离），复制画布时后端还会把所有 rid 重映射（第二层）→ 不会串。
      */
-    const cards = normalized.map((cells, rowIndex) => newTaskRow(columns, sync.fromSha, rowIndex, cells));
+    const cards = normalized.map((cells, rowIndex) => ({
+        ...newTaskRow(columns, sync.fromSha, rowIndex, cells),
+        // 行级来源：这份图纸的哪一份原始数据（断线撤销/高亮回溯都靠它）
+        src: { nodeId: String(sync.fromCardId ?? ""), identity: String(sync.fromSha ?? "") },
+    }));
     return withBusiness(setTableShape(node, columns, cards), { role: "review", sync });
 }
 
@@ -86,6 +90,12 @@ export function writeRecognitionRowsIntoReviewNode(node: NodeModel, rows: readon
         rid: row.rid,                                   // 后端发的 uuid，原样用
         c: columns.map((_c, i) => String(row.c[i] ?? "")),
         ...(row.box ? { box: row.box } : {}),           // 文字框一并落盘
+        /**
+         * 行级来源：这行是**哪张图**识别出来的。
+         * fromCardId 必须是图片节点 id（以前传的是核对表自己的 id —— 那等于"来源是自己"，
+         * 断线撤销、高亮回溯全都会指错）。
+         */
+        src: { nodeId: String(sync.fromCardId ?? ""), identity: String(sync.fromSha ?? "") },
     }));
     return withBusiness(setTableShape(node, columns, cards), { role: "review", sync });
 }

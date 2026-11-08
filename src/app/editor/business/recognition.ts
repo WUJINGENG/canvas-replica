@@ -155,11 +155,13 @@ export function dispatchRecognitionItems(args: {
     taskId: string;
     /** 附件路径（去 /uploads/ 前缀）→ 核对表节点 id */
     reviewByPath: Map<string, string>;
+    /** 附件路径（去 /uploads/ 前缀）→ 图片节点 id（写回身份 + 断线校验都要它）*/
+    imageByPath: Map<string, string>;
     ops: CanvasOps;
     /** 本批总项数（只用于 job 进度展示） */
     total: number;
 }): DispatchResult {
-    const { items, taskId, reviewByPath, ops, total } = args;
+    const { items, taskId, reviewByPath, imageByPath, ops, total } = args;
     const settled = new Map<string, "ok" | "failed">();
     const written: Record<string, number> = {};
 
@@ -184,12 +186,31 @@ export function dispatchRecognitionItems(args: {
             patchJob(ops, reviewId, { id: taskId, status: "failed", done: 1, total, failed: 1, error: "模型没有返回内容" });
             continue;
         }
-        // ② 只解析这一张图
+        /* ② 只解析这一张图 */
         const rows: ReviewRow[] = rowsFromRecognition([item], taskId);
+        const imageNodeId = String(imageByPath.get(path) ?? "");
+        /**
+         * ★ 写回前校验**原始数据还在**（用户口径 B）：
+         *   这一份识别结果来自"某张图 → 该核对表"这条线。线已被用户断开 →
+         *   那份原始数据就不在下游可用的集合里了，**结果必须丢弃**，不能写回去。
+         *   （后端任务可能已经在跑完 —— 我们只负责不再把它变成派生数据。）
+         */
+        const stillLinked = !!imageNodeId && ops.getConnections().some((c) => c.from === imageNodeId && c.to === reviewId);
+        if (!stillLinked) {
+            settled.set(reviewId, "failed");
+            patchJob(ops, reviewId, { id: taskId, status: "failed", done: 1, total, failed: 1, error: "来源线已断开，识别结果已作废" });
+            continue;
+        }
         ops.patchNodes((prev) =>
             prev.map((n) =>
                 n.id === reviewId
-                    ? writeRecognitionRowsIntoReviewNode(n, rows, { fromCardId: reviewId, fromSha: path, at: Date.now() })
+                    ? writeRecognitionRowsIntoReviewNode(n, rows, {
+                          // 来源 = 图片节点（不是核对表自己）
+                          fromCardId: imageNodeId,
+                          fromSha: path,
+                          kind: "image",
+                          at: Date.now(),
+                      })
                     : n,
             ),
         );
@@ -229,7 +250,7 @@ export async function runBatchRecognition(args: {
     /** 逐图备注（用户补充要求，可选） */
     notes?: Record<string, string>;
     /**
-     * **目标表**（由"线"决定，见 business/lineRules.ts）。
+     * **目标表**（由"线"决定：接收方 derive 声明的生产请求里带着它）。
      *   给了 → **严格按它写**：不建表、不猜表、不多建（用户把线连到哪张就写哪张）。
      *   没给 → 才走"一图一表"的自动兜底（会话批量上传入口）。
      *
@@ -247,7 +268,7 @@ export async function runBatchRecognition(args: {
     //   · 无 targets（会话批量入口）→ 才走"一图一表"自动建表。
     const occupancy: NodeModel[] = [...ops.getNodes(), ...images.map((img) => img.node)];
     const targetByImage = new Map((targets ?? []).map((t) => [t.imageNodeId, t.reviewNodeId]));
-    const pairs: { reviewId: string; source: { ref: string; kind: "path"; category?: string; note?: string } }[] = [];
+    const pairs: { reviewId: string; imageNodeId: string; source: { ref: string; kind: "path"; category?: string; note?: string } }[] = [];
     for (const img of images) {
         // 目标表：优先用线给的；没有才自动建（自动入口）
         const targetId = targetByImage.get(img.node.id);
@@ -257,6 +278,7 @@ export async function runBatchRecognition(args: {
         if (!review) continue;
         pairs.push({
             reviewId: review.id,
+            imageNodeId: img.node.id,
             source: {
                 ref: img.ref,
                 kind: "path",
@@ -294,13 +316,13 @@ export async function runBatchRecognition(args: {
     // ── 3) 轮询 + 按项分发（与"刷新恢复"共用同一实现） ──
     return pollRecognitionUntilDone({
         taskId,
-        pairs: pairs.map((p) => ({ reviewId: p.reviewId, path: String(p.source.ref).replace(/^\/uploads\//, "") })),
+        pairs: pairs.map((p) => ({ reviewId: p.reviewId, path: String(p.source.ref).replace(/^\/uploads\//, ""), imageNodeId: p.imageNodeId })),
         ops,
     });
 }
 
 /** 轮询所需的最小对：某张表 ← 某个附件路径（恢复时靠连线重建） */
-type PollPair = { reviewId: string; path: string };
+type PollPair = { reviewId: string; path: string; imageNodeId: string };
 
 /**
  * 轮询一个已在跑的任务，把结果**按项身份分发**回各自的核对表，直到终态。
@@ -315,14 +337,18 @@ async function pollRecognitionUntilDone(args: {
 }): Promise<RecognitionSummary> {
     const { taskId, pairs, ops } = args;
     const reviewByPath = new Map<string, string>();
-    for (const p of pairs) reviewByPath.set(p.path, p.reviewId);
+    const imageByPath = new Map<string, string>();
+    for (const p of pairs) {
+        reviewByPath.set(p.path, p.reviewId);
+        if (p.imageNodeId) imageByPath.set(p.path, p.imageNodeId);
+    }
 
     const settled = new Map<string, "ok" | "failed">();
     const written: Record<string, number> = {};
     let rowTotal = 0;
 
     const applyItems = (items: unknown[]) => {
-        const res = dispatchRecognitionItems({ items, taskId, reviewByPath, ops, total: pairs.length });
+        const res = dispatchRecognitionItems({ items, taskId, reviewByPath, imageByPath, ops, total: pairs.length });
         for (const [rid, state] of res.settled) settled.set(rid, state);
         Object.assign(written, res.written);
         rowTotal = Object.values(written).reduce((a, b) => a + b, 0);
@@ -428,7 +454,7 @@ export async function resumeRunningRecognitions(ops: CanvasOps, canvasId: string
                 const link = conns.find((c) => c.to === review.id);
                 const upstream = link ? nodes.find((n) => n.id === link.from) : null;
                 const input = upstream ? imageInputOfNode(upstream) : null;
-                if (input) pairs.push({ reviewId: review.id, path: input.ref.replace(/^\/uploads\//, "") });
+                if (input && upstream) pairs.push({ reviewId: review.id, path: input.ref.replace(/^\/uploads\//, ""), imageNodeId: upstream.id });
             }
             if (!pairs.length) continue;
             for (const p of pairs) patchJob(ops, p.reviewId, { id: taskId, status: "running", done: 0, total: pairs.length, failed: 0 });

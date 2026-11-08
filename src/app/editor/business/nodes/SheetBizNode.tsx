@@ -17,7 +17,7 @@ import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { TableEditorCore } from "../table/TableEditorCore";
 import { sheetRowSource } from "../table/sheetRowSource";
-import { sheetWriteBacks } from "../sheet";
+import { sheetSourceOf, sheetWriteBacks } from "../sheet";
 import { importRowsFromFile } from "../sheet/importRows";
 import { sortSheetRows, type CategorySystemMap } from "../sheet/sortRows";
 import { pickFiles } from "../upload";
@@ -92,7 +92,7 @@ export function SheetBizNode({ node }: NodeBodyProps) {
 
     /**
      * 回写（连体契约：改一起改）：用料表改完 → 把变了的格写回来源核对表。
-     * 规则全在 sheetWriteBacks（纯函数）：只回有 origin 的行、只回已存在的行、只回真的变了的格。
+     * 规则全在 sheetWriteBacks（纯函数）：只回**有来源(src)**的行、只回已存在的行、只回真的变了的格。
      * 这样用户改用料表，核对表跟着变；点行再看模板图，两边的值是同一份。
      */
     const onAfterCommit = useCallback(
@@ -101,7 +101,7 @@ export function SheetBizNode({ node }: NodeBodyProps) {
                 doc.updateNode(write.reviewNodeId, (cur) => {
                     const rowsOfReview = reviewRowSource.rowsOf(cur);
                     const idx = rowsOfReview.findIndex((row) => row.rid === write.rid);
-                    if (idx < 0) return cur; // 来源行已不在（删了）→ 不回写，交给同步处理
+                    if (idx < 0) return cur; // 来源行已不在（删了）→ 不回写（重算会自行收敛）
                     const rows = rowsOfReview.map((row) => {
                         if (row.rid !== write.rid) return row;
                         const c = [...row.c];
@@ -124,8 +124,10 @@ export function SheetBizNode({ node }: NodeBodyProps) {
     const onRowClick = useCallback(
         (rowIndex: number) => {
             const row = rows[rowIndex];
-            if (!row?.origin) return; // 人工行没有来源 → 不高亮（不猜）
-            doc.highlightSourceRow?.(row.origin.reviewNodeId, row.origin.rid);
+            // 来源只从 sheetSourceOf 解（唯一实现）；人工行/格式不对 → 不高亮（不猜）
+            const source = row ? sheetSourceOf(row) : null;
+            if (!source) return;
+            doc.highlightSourceRow?.(source.reviewNodeId, source.rid);
         },
         [doc, rows],
     );

@@ -34,16 +34,41 @@ export const TABLE_MAX_CELL_CHARS = 20000;   // V0
  */
 export type RowBox = [number, number, number, number];
 
+/**
+ * 行的**来源** —— 这一行的内容是哪份原始数据带来的。
+ *
+ * 定义（与 flow/source.ts 的 FlowSource 一一对应）：
+ *   · nodeId   ：产出这份原始数据的节点（断线撤销、高亮定位都靠它）
+ *   · identity ：那份原始数据自己的身份（图片=附件路径 / 图纸=sha256 / 表格行=来源行 rid）
+ *
+ * 没有 src 的行 = **人工行**（用户手输 / 导入 / 复制出来的独立行）：
+ * 它们不是任何上游带来的，所以**永远不会被重算删除**。
+ */
+export type TableRowSrc = {
+    nodeId: string;
+    identity: string;
+};
+
 export type TableRowCard = {
     /** 行身份（表内唯一；一次性发放，规则见 ridOfTaskRow / ridOfUserRow） */
     rid: string;
     /** 行内容（列数与 columns 对齐） */
     c: string[];
     /**
+     * 来源（可选）：缺省 = 人工行。
+     * ★ 这是**类型契约的一部分**：读函数必须原样带出来，不许挑字段。
+     */
+    src?: TableRowSrc;
+    /**
      * 文字框（可选）—— **行的一部分，不是额外信息**：
      * 复制行要一并沿用，写盘/读盘要一路带着，否则"点行高亮原图"就定位不到。
      */
     box?: RowBox;
+    /**
+     * @deprecated 旧口径（来源指针），已由 src 取代。
+     * 保留只为读老数据时不炸；新写入一律写 src，读到 origin 时按 src 兜底解释。
+     */
+    origin?: { reviewNodeId: string; rid: string };
 };
 
 export type TableConfig = {
@@ -197,7 +222,35 @@ export function tableConfigOf(node: NodeModel): TableConfig {
         if (used.has(rid)) continue;        // 重复号：非法，丢弃后来的（唯一性优先）
         used.add(rid);
         const box = normalizeBox((card as { box?: unknown }).box);
-        rowCards.push({ rid, c: normalizeCells(Array.isArray(o.c) ? o.c : []), ...(box ? { box } : {}) });
+        /**
+         * ★ 2026-11-08：origin 必须**读出来保留**。
+         *   它是"这行从哪张表哪一行来的"来源指针；用料表的连体同步靠它判"派生行"。
+         *   sheetRowSource 文件头写明「读的时候保留、写的时候也保留，否则连体同步立刻失效」，
+         *   而这里以前只搬 rid/c/box → 读一次就丢 → 派生行被判成人工行 → 内容永不更新。
+         */
+        const srcRaw = (card as { src?: unknown }).src;
+        const src =
+            srcRaw && typeof srcRaw === "object"
+                ? {
+                      nodeId: String((srcRaw as { nodeId?: unknown }).nodeId ?? ""),
+                      identity: String((srcRaw as { identity?: unknown }).identity ?? ""),
+                  }
+                : undefined;
+        const originRaw = (card as { origin?: unknown }).origin;
+        const origin =
+            originRaw && typeof originRaw === "object"
+                ? {
+                      reviewNodeId: String((originRaw as { reviewNodeId?: unknown }).reviewNodeId ?? ""),
+                      rid: String((originRaw as { rid?: unknown }).rid ?? ""),
+                  }
+                : undefined;
+        rowCards.push({
+            rid,
+            c: normalizeCells(Array.isArray(o.c) ? o.c : []),
+            ...(box ? { box } : {}),
+            ...(src && src.nodeId && src.identity ? { src } : {}),
+            ...(origin && origin.reviewNodeId && origin.rid ? { origin } : {}),
+        });
     }
 
     return {

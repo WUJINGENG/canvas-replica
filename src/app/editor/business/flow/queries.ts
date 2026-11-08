@@ -1,0 +1,111 @@
+/**
+ * flow/queries.ts —— 卡片层用的**只读查询**（不写任何数据）。
+ *
+ * 为什么单独一个文件：
+ *   卡片（contourNode / SheetBizNode / reviewNode ...）需要显示"我现在接到了什么"，
+ *   但它们**不该自己扫连线**（那会变成第三套"取上游"）。所以统一问这里。
+ *
+ * 这里所有数据都来自 flow/source.collectInboundSources（唯一实现），
+ * 卡片拿到的就是"数据流动层看到的同一份上游"。
+ */
+import type { NodeModel } from "../../nodes/nodeModel";
+import type { ConnectionModel } from "../../nodes/demoConnections";
+import type { ReviewRow } from "../reviewRows";
+import { businessOf } from "../types";
+import { framesKeyOf } from "../contour/frames";
+import type { BusinessContourSource } from "../types";
+import { collectInboundSources, type FlowSource } from "./source";
+import { SOURCE_PRODUCERS } from "./producers";
+
+/** 某节点当前的全部上游原始数据 */
+export function sourcesOfNode(
+    nodes: readonly NodeModel[],
+    connections: readonly ConnectionModel[],
+    nodeId: string,
+): FlowSource[] {
+    return collectInboundSources(nodes, connections, nodeId, SOURCE_PRODUCERS);
+}
+
+/** 把 rows 类来源解析成"行 + 行所属的底图路径"（轮廓绑定/配对用）*/
+export function rowsContextOf(
+    nodes: readonly NodeModel[],
+    sources: readonly FlowSource[],
+): { reviewNodeId: string; rows: ReviewRow[]; imagePath: string } | null {
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    // 取第一张带来行的核对表（与既有实现同口径：一行属于一张图）
+    const rowSource = sources.find((s) => s.sourceKind === "rows");
+    if (!rowSource) return null;
+    const rows: ReviewRow[] = sources
+        .filter((s) => s.sourceKind === "rows" && s.fromNodeId === rowSource.fromNodeId)
+        .map((s) => {
+            const payload = s.payload as { rid?: string; c?: string[]; box?: number[] };
+            return {
+                rid: String(payload.rid ?? s.identity),
+                c: (payload.c ?? []).slice(),
+                ...(Array.isArray(payload.box) && payload.box.length === 4 ? { box: payload.box as ReviewRow["box"] } : {}),
+            };
+        });
+    const review = byId.get(rowSource.fromNodeId);
+    const imagePath = String(
+        (businessOf(review ?? ({} as never)) as { sync?: { fromSha?: string } } | undefined)?.sync?.fromSha ?? "",
+    );
+    return { reviewNodeId: rowSource.fromNodeId, rows, imagePath };
+}
+
+/** 轮廓卡：当前帧来源（用于展示/比对）*/
+export function contourSourcesOf(sources: readonly FlowSource[], nodes: readonly NodeModel[]): BusinessContourSource[] {
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const out: BusinessContourSource[] = [];
+    const seen = new Set<string>();
+    for (const s of sources) {
+        let source: BusinessContourSource | null = null;
+        if (s.sourceKind === "image") {
+            source = {
+                nodeId: s.fromNodeId,
+                path: s.identity,
+                mimeType: String((s.payload as { mimeType?: string }).mimeType ?? "image/png"),
+            };
+        } else if (s.sourceKind === "rows") {
+            const review = byId.get(s.fromNodeId);
+            const path = String(
+                (businessOf(review ?? ({} as never)) as { sync?: { fromSha?: string } } | undefined)?.sync?.fromSha ?? "",
+            );
+            if (path) {
+                source = {
+                    nodeId: s.fromNodeId,
+                    path,
+                    mimeType: String(
+                        (businessOf(review ?? ({} as never)) as { attachment?: { mimeType?: string } } | undefined)
+                            ?.attachment?.mimeType ?? "image/png",
+                    ),
+                };
+            }
+        }
+        if (!source || seen.has(source.path)) continue;
+        seen.add(source.path);
+        out.push(source);
+    }
+    return out;
+}
+
+/**
+ * 轮廓卡：上游换过底图、但轮廓还指着旧图 → 只提示不重跑（用户 2026-11-08 裁定）。
+ * 判据：节点里记的帧来源指纹 ≠ 当前来源指纹。
+ */
+export function contourMismatchOf(
+    node: NodeModel | null | undefined,
+    nodes: readonly NodeModel[],
+    connections: readonly ConnectionModel[],
+    contourNodeId: string,
+): { storedPath: string; currentPath: string } | null {
+    const storedKey = String(businessOf(node ?? ({} as never))?.contour?.framesKey ?? "");
+    if (!storedKey) return null; // 从来没连过 → 不是"换了"
+    const sources = contourSourcesOf(sourcesOfNode(nodes, connections, contourNodeId), nodes);
+    if (!sources.length) return null; // 线被删了走另一条路径
+    const nextKey = framesKeyOf(sources);
+    if (nextKey === storedKey) return null;
+    return {
+        storedPath: storedKey.split("\u0000").join(" + "),
+        currentPath: sources.map((s) => s.path).join(" + "),
+    };
+}

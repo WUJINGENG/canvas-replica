@@ -1,0 +1,114 @@
+/**
+ * flow/source.ts —— 「原始数据」的唯一表示与唯一获取入口（数据流动层的**地基**）。
+ *
+ * ══════════ 定义（本文件就是定义，别处不许再定义一遍）══════════
+ *
+ * 【原始数据 Source】上游节点产出的、线负责搬运的东西。
+ *   一份原始数据只有一个身份，从源头算起，传多远都不变：
+ *     · 图片    → identity = 附件路径（`attachments/xxx.png`，与识别 itemId 同源）
+ *     · 图纸DXF → identity = 图纸 sha256
+ *     · 表格行  → identity = 行 rid（一行就是一份原始数据）
+ *
+ * 【形态由接收方解释】Source 的 payload 是**原始形态**（路径 / sha / 行内容），
+ *   不预先塑形。接收方按自己的**角色**决定怎么用、怎么存、怎么呈现 ——
+ *   核对表把图片/DXF/表格行都统一成 12 列表格，就是这条规则的体现。
+ *
+ * 【唯一性】同一来源的同一份数据，无论被几条线搬到几个节点，identity 都一样。
+ *   所以下游派生数据的身份可以从它确定性算出（`s-<hash16来源>-<hash16行>` 等）。
+ *
+ * 【为什么必须有这个文件】
+ *   以前"取上游"有三套实现（contour/upstream-source.ts 的 inboundNodes、
+ *   sheet.ts 的 reviewNodesFeedingSheet、各处 connections.filter），
+ *   每套对"什么算上游""哪个端口"各有各的理解 → 加一种节点要改三处。
+ *   现在只有 collectInboundSources 一处。
+ */
+import type { NodeModel } from "../../nodes/nodeModel";
+import type { ConnectionModel } from "../../nodes/demoConnections";
+
+/**
+ * 一份原始数据。
+ *
+ * `payload` 的类型由 sourceKind 决定，接收方按 sourceKind 解释：
+ *   · "image"  → { path: string; mimeType?: string }
+ *   · "dxf"    → { sha256: string; rows: readonly string[][] }
+ *   · "rows"   → { rid: string; c: readonly string[]; box?: number[] }
+ */
+export type FlowSource = {
+    /** 产出这份数据的节点 id（撤销/回溯/高亮都用它）*/
+    fromNodeId: string;
+    /** 从哪个端口出来的（同节点不同端口是不同语义）*/
+    fromPort: string;
+    /** 数据形态（接收方据此解释 payload）*/
+    sourceKind: "image" | "dxf" | "rows";
+    /**
+     * 原始数据的身份 —— 由源头定义，全链路不变。
+     * 这是"数据唯一性"的落点：身份相同 = 同一份原始数据。
+     */
+    identity: string;
+    /** 原始形态的内容（不塑形）*/
+    payload: unknown;
+};
+
+/** 源头节点"我能产出哪些原始数据"——每类源头实现一次（注册在 SOURCE_PRODUCERS）*/
+export type SourceProducer = (node: NodeModel) => FlowSource[];
+
+/** 取某节点的全部入线（唯一的"谁连到我"实现）*/
+export function inboundConnections(
+    connections: readonly ConnectionModel[],
+    nodeId: string,
+): ConnectionModel[] {
+    return connections.filter((c) => c.to === nodeId);
+}
+
+/**
+ * **取一个节点的全部上游原始数据**（全项目唯一实现）。
+ *
+ * 纪律：
+ *   · 只按**连线**取，不看节点分组、不看顺序、不看"第一张图"—— 连几份就是几份；
+ *   · 同一条线的端口原样带上（接收方自己决定这个端口收不收）；
+ *   · 取不到（上游没有产出、或形态不支持）就**不出现在结果里**，不猜、不造默认值。
+ */
+export function collectInboundSources(
+    nodes: readonly NodeModel[],
+    connections: readonly ConnectionModel[],
+    nodeId: string,
+    producers: ReadonlyMap<string, SourceProducer>,
+): FlowSource[] {
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const out: FlowSource[] = [];
+    for (const conn of inboundConnections(connections, nodeId)) {
+        const upstream = byId.get(conn.from);
+        if (!upstream) continue;
+        const produce = producers.get(nodeTypeOf(upstream));
+        if (!produce) continue; // 这个上游不产出原始数据（纯展示节点）→ 不参与
+        for (const source of produce(upstream)) {
+            out.push({
+                ...source,
+                // 端口记录**这条线**的端口（同一节点被不同端口连时语义不同）
+                fromPort: String(conn.fromPort || source.fromPort || ""),
+            });
+        }
+    }
+    return out;
+}
+
+/** 节点类型（`infinite-canvas.review` → `review`）*/
+export function nodeTypeOf(node: NodeModel): string {
+    return String(node.nodeType || "").split(".").pop() ?? "";
+}
+
+/** 两份来源集合是否等价（按"来源节点 + 身份 + 端口"比较，顺序无关）*/
+export function sameSourceSet(a: readonly FlowSource[], b: readonly FlowSource[]): boolean {
+    if (a.length !== b.length) return false;
+    const key = (s: FlowSource) => `${s.fromNodeId}|${s.fromPort}|${s.identity}`;
+    const setA = new Set(a.map(key));
+    return b.every((s) => setA.has(key(s)));
+}
+
+/** 来源指纹（纯比较用；同一集合永远同一串）*/
+export function sourcesKeyOf(sources: readonly FlowSource[]): string {
+    return sources
+        .map((s) => `${s.fromNodeId}|${s.fromPort}|${s.sourceKind}|${s.identity}`)
+        .sort()
+        .join("\n");
+}

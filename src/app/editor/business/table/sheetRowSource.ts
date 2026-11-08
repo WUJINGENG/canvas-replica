@@ -9,7 +9,7 @@
 import type { NodeModel } from "../../nodes/nodeModel";
 import { REVIEW_COLUMNS, REVIEW_HEADERS, type ReviewRow } from "../reviewRows";
 import { tableConfigOf } from "../../nodes/table/tableModel";
-import { setRowCards } from "../../nodes/table/tableOps";
+import { setTableShape } from "../../nodes/table/tableOps";
 import type { TableRowSource } from "./tableRowSource";
 
 const SHEET_SUFFIX = ".sheet";
@@ -37,8 +37,23 @@ export const sheetRowSource: TableRowSource = {
     columns: REVIEW_COLUMNS,
     headers: REVIEW_HEADERS,
     rowsOf: (node: NodeModel): ReviewRow[] => toRows(node),
-    /** 写回：走与核对表同一个写出口（setRowCards），只是卡片里多了 origin */
-    commitRows: (node: NodeModel, rows: ReviewRow[]): NodeModel => setRowCards(node, toCards(rows)),
+    /**
+     * 写回：卡片里多了 origin；并且**保证节点上有列定义**。
+     *
+     * ★ 2026-11-08 根因修复：
+     *   以前只调 setRowCards，它沿用节点现有的 columns；而用料表节点从来没被写入过列定义
+     *   （columns=[]），于是 tableConfigOf 按列数规范化单元格时把每行内容裁成 []：
+     *     · 卡片里看不到内容
+     *     · origin 也被丢 → 派生行被判成人工行 → 连体同步永久失效
+     *     · 同步每轮都认为"有变化" → 写回 → 又裁空 → 死循环（实测每秒 1 次保存）
+     *   列定义的 owner 就是本数据源的标题表（REVIEW_HEADERS，与核对表同一套 12 列），
+     *   写回时补齐它，上面四个症状一起消失。
+     */
+    commitRows: (node: NodeModel, rows: ReviewRow[]): NodeModel => {
+        const columns = tableConfigOf(node).columns;
+        const shape = columns.length ? columns : REVIEW_HEADERS.slice();
+        return setTableShape(node, shape, toCards(rows));
+    },
     role: "sheet",
     /** 核对表 + 用料表都参与学词（用料表是汇总，词更全） */
     isVocabSource: (node: NodeModel): boolean => {
