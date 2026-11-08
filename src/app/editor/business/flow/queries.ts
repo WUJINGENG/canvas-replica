@@ -109,7 +109,23 @@ export function contourMismatchOf(
     const nextKey = framesKeyOf(sources);
     if (nextKey === storedKey) return null;
     return {
-        storedPath: storedKey.split("\u0000").join(" + "),
+        /**
+         * 把指纹还原成"人看的路径"。
+         * 新格式是 JSON 数组（['a.png','b.png']）；旧格式是 NUL 分隔（a.png\0b.png，已废弃）。
+         * 这里两种都认 —— 老画布里存的是旧格式，不能因为它显示不出来。
+         */
+        storedPath: (() => {
+            if (!storedKey) return "";
+            if (storedKey.startsWith("[")) {
+                try {
+                    const arr = JSON.parse(storedKey) as unknown;
+                    if (Array.isArray(arr)) return arr.map((x) => String(x)).join(" + ");
+                } catch {
+                    /* 落到下面的旧格式 */
+                }
+            }
+            return storedKey.split("\u0000").join(" + ");
+        })(),
         currentPath: sources.map((s) => s.path).join(" + "),
     };
 }

@@ -22,9 +22,19 @@ import type { NodeModel } from "../../nodes/nodeModel";
 import { businessOf, withBusiness, type BusinessContour, type BusinessContourFrame, type BusinessContourSource } from "../types";
 import type { ContourData } from "./algo/contourPipeline";
 
-/** 帧来源指纹：路径按顺序拼接（顺序 = 上游解析顺序，稳定） */
+/**
+ * 帧来源指纹：路径按顺序组成 JSON 数组（顺序 = 上游解析顺序，稳定）。
+ *
+ * ★ 为什么不能用 "\u0000" 当分隔符（2026-11-09 实测踩坑）：
+ *   PostgreSQL 的 jsonb **不接受 NUL 字符**（报"不支持的Unicode转义序列"，22P02），
+ *   而这个指纹会随节点一起存进画布 graph —— 轮廓一旦有两张以上底图（路径间出现分隔符），
+ *   整张画布的保存就会被数据库拒绝（400）→ 改动没落盘 → 刷新后连线消失。
+ *   单张图时没有分隔符，所以问题只在多图/连轮廓时出现。
+ *
+ * JSON 数组既不会产生控制字符，也保序、可读、稳定。
+ */
 export function framesKeyOf(sources: readonly BusinessContourSource[]): string {
-    return sources.map((s) => s.path).join("\u0000");
+    return JSON.stringify(sources.map((s) => s.path));
 }
 
 /** 路径短哈希（确定性、无依赖）：用来把"图"纳入帧身份 */

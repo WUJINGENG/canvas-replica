@@ -100,6 +100,28 @@ export function useCanvasPersistence(input: CanvasPersistenceInput): CanvasPersi
                 supplier,
                 meta,
             };
+            /* ⚠ 临时诊断：扫出请求体里的孤立代理项（后端会因此 400）*/
+            try {
+                const bad = diagFindLoneSurrogate(body);
+                if (bad.length) {
+                    console.warn("[保存诊断] 发现坏字符 " + bad.length + " 处（前3）:");
+                    for (const b of bad.slice(0, 3)) console.warn("  " + b.path + " | " + b.code + " | " + b.around);
+                }
+            } catch {
+                /* 诊断自身出错不影响保存 */
+            }
+            /* ⚠ 临时诊断：先本地序列化一次，失败时好对照 */
+            let diagJson = "";
+            try {
+                diagJson = JSON.stringify(body);
+                const bad = diagFindLoneSurrogate(body);
+                if (bad.length) {
+                    console.warn("[保存诊断] 坏字符 " + bad.length + " 处（前3）:");
+                    for (const b of bad.slice(0, 3)) console.warn("  " + b.path + " | " + b.code + " | " + b.around);
+                }
+            } catch (e) {
+                console.warn("[保存诊断] 本地序列化失败:", (e as Error).message);
+            }
             try {
                 const { revision } = await getBackend().saveCanvas(body);
                 const next = Number(revision);
@@ -133,6 +155,13 @@ export function useCanvasPersistence(input: CanvasPersistenceInput): CanvasPersi
                     }
                     setLastError("画布已被其它窗口修改：正在用最新版本重试保存");
                 } else {
+                    /* ⚠ 临时诊断：失败时看 body 是否可能被后端判为非法 JSON */
+                    console.warn(
+                        "[保存诊断] 保存失败:", (error as Error).message,
+                        "| body长度=" + diagJson.length,
+                        "| 开头=" + diagJson.slice(0, 120),
+                        "| 本地可解析=" + (() => { try { JSON.parse(diagJson); return "是"; } catch { return "否"; } })(),
+                    );
                     setLastError(error instanceof Error ? error.message : String(error));
                 }
                 return false;
@@ -176,7 +205,13 @@ export function useCanvasPersistence(input: CanvasPersistenceInput): CanvasPersi
             waitersRef.current.splice(0).forEach((resolve) => resolve());
             if (dirtyRef.current) {
                 setSaving(true);
-                void saveLoop(); // ★ 还有脏 → 再来一轮（标的 finally 里 xa && fe()）
+                /**
+                 * ★ 还有脏 → 再来一轮，但**必须隔一个防抖间隔**（等价标的 finally 里的 xa && fe()）：
+                 *   fe() = 脏标记 + setTimeout(600)。若这里直接 saveLoop()，
+                 *   保存持续失败时就会变成高频重试（实测把控制台刷满 400）。
+                 */
+                if (timer.current) window.clearTimeout(timer.current);
+                timer.current = window.setTimeout(() => void saveLoop(), 600);
             } else {
                 setSaving(false);
             }
@@ -229,4 +264,37 @@ export function useCanvasPersistence(input: CanvasPersistenceInput): CanvasPersi
         () => ({ saving, canEdit, lastError, requestSave, flushSave, syncRevision }),
         [saving, canEdit, lastError, requestSave, flushSave, syncRevision],
     );
+}
+
+/* ⚠ 临时诊断（定位"保存 400 / 不支持的Unicode转义序列"的来源；定位后删）*/
+function diagFindLoneSurrogate(value: unknown, path = "", out: { path: string; code: string; around: string }[] = []) {
+    if (typeof value === "string") {
+        for (let i = 0; i < value.length; i += 1) {
+            const c = value.charCodeAt(i);
+            const isHigh = c >= 0xd800 && c <= 0xdbff;
+            const isLow = c >= 0xdc00 && c <= 0xdfff;
+            if (!isHigh && !isLow) continue;
+            const pair = isHigh ? value.charCodeAt(i + 1) : value.charCodeAt(i - 1);
+            const ok = isHigh ? pair >= 0xdc00 && pair <= 0xdfff : pair >= 0xd800 && pair <= 0xdbff;
+            if (!ok) {
+                out.push({
+                    path,
+                    code: (isHigh ? "高代理 U+" : "低代理 U+") + c.toString(16),
+                    around: value.slice(Math.max(0, i - 25), i + 25),
+                });
+                break;
+            }
+        }
+        return out;
+    }
+    if (Array.isArray(value)) {
+        value.forEach((item, i) => diagFindLoneSurrogate(item, `${path}[${i}]`, out));
+        return out;
+    }
+    if (value && typeof value === "object") {
+        for (const key of Object.keys(value as Record<string, unknown>)) {
+            diagFindLoneSurrogate((value as Record<string, unknown>)[key], path ? `${path}.${key}` : key, out);
+        }
+    }
+    return out;
 }
