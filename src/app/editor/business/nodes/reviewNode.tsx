@@ -28,6 +28,7 @@ import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 // 编辑内核：核对表专属（源项目 table-editor-view 全量移植）—— 不再套多维表格 TableGrid
 import { TableEditorCore } from "../table/TableEditorCore";
 import { commitTableRows } from "../flow/commit";
+import { upstreamRunOf } from "../flow/queries";
 import { TableStaticPreview } from "../../nodes/table/TableStaticPreview";
 import { tableConfigOf } from "../../nodes/table/tableModel";
 import { TABLE_ICONS } from "../../nodes/tableIcons";
@@ -45,7 +46,13 @@ export function ReviewNode({ node }: NodeBodyProps) {
      * 运行态（标的原生 run.status）：运行中/失败但**还没有行**时铺蒙层，
      * 有行了就不挡内容，只在卡头出徽标 —— 用户能看见"在干什么、干了多久"。
      */
-    const run = runViewOf(node);
+    /**
+     * 运行态：**读上游生产方（图片节点）的状态**，本节点不存副本。
+     * 原因：状态只写一处（图片），这里只负责显示 —— 否则两处各收尾一次，漏一处就
+     * "图片还在转圈、核对表已经失败"（本轮踩过）。
+     */
+    const upstreamRun = upstreamRunOf(doc.allNodes(), doc.connections(), node.id);
+    const run = runViewOf(upstreamRun ? ({ ...node, run: upstreamRun } as typeof node) : node);
     const hasRows = cfg.rows.length > 0;
 
     /**

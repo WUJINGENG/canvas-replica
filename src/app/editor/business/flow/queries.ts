@@ -133,11 +133,42 @@ export function imagesNeedingRecognition(
         if (!image) continue; // 没附件 → 还没东西可识别
         if (sources.some((s) => s.sourceKind === "rows")) continue; // 已经有结果
         const status = String(node.run?.status ?? "");
-        /* 正在跑 / 排队中 → 别再发（否则同一张图会被反复送去识别，既花钱又制造保存风暴）*/
-        if (status === "running" || status === "pending") continue;
-        /* 已经失败过 → 不再自动重试（等用户手动触发；否则每次 nodes 变化都会重发一次）*/
+        const taskId = String(node.run?.taskId ?? "");
+        const startedAt = Number(node.run?.startedAt ?? 0);
+        /**
+         * 僵尸状态兜底：pending/running **却没有 taskId**（或已经跑太久）时，
+         * 说明那次派发没落地/任务已丢 —— 不能当成"正在跑"，
+         * 否则它永远不会被恢复、也不会被重发 → 卡片永远停在"提取中"。
+         */
+        const stale = startedAt > 0 && Date.now() - startedAt > 10 * 60 * 1000;
+        const reallyRunning = (status === "running" || status === "pending") && !!taskId && !stale;
+        if (reallyRunning) continue; // 真的在跑 → 别再发
+        /* 已经失败过 → 不再自动重试（等用户手动触发）*/
         if (status === "failed" || status === "error") continue;
         out.push({ nodeId: node.id, imagePath: image.identity });
     }
     return out;
+}
+
+/**
+ * 上游节点的运行态（**状态的唯一真相在生产方**，消费方读它显示）。
+ *
+ * 为什么需要：识别状态只写在图片节点上（生产方），核对表不再存副本 ——
+ * 否则同一件事两处收尾，漏一处就"一个转圈一个失败"（本轮踩过）。
+ *
+ * @returns 第一个"有运行态"的上游节点的 run；都没有则 null
+ */
+export function upstreamRunOf(
+    nodes: readonly NodeModel[],
+    connections: readonly { from: string; to: string }[],
+    nodeId: string,
+): NodeModel["run"] | null {
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    for (const conn of connections) {
+        if (conn.to !== nodeId) continue;
+        const upstream = byId.get(conn.from);
+        const status = String(upstream?.run?.status ?? "");
+        if (status && status !== "idle") return upstream!.run ?? null;
+    }
+    return null;
 }
