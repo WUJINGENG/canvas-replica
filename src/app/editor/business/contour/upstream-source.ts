@@ -187,3 +187,31 @@ export function decideContourSource(
     if (nextKey === storedKey) return { kind: "keep" };
     return { kind: "re-extract", source: resolved };
 }
+
+/**
+ * 上游换过图、但轮廓还指着旧图 —— **只检测，不自动重提**（用户 2026-11-08 裁定）。
+ *
+ * 场景：你在一张模板图片卡上重新上传了另一张图（附件路径变了），但**线没动**。
+ * 因为"只有连线变化才是事件源"，轮廓不会自己重跑，于是它描的还是旧图。
+ * 用户原话：「这个属于边界很少见，提示即可，不要做了」→
+ *   所以这里**只返回一条提示信息**，由卡片状态行显示"底图已更换，请重新提取"，
+ *   绝不偷偷重跑（偷偷重跑会覆盖用户可能已经手工调整过的轮廓，代价比不提示大）。
+ *
+ * 判定复用决定表（decideContourSource），不另写一套比较逻辑 —— 单一 owner。
+ *
+ * @returns 需要提示时返回新旧路径；一切正常/没有来源时返回 null（不打扰）
+ */
+export function contourSourceMismatch(
+    node: NodeModel | null | undefined,
+    nodes: readonly NodeModel[],
+    connections: readonly ConnectionModel[],
+    contourNodeId: string,
+): { storedPath: string; currentPath: string } | null {
+    const stored = businessOf(node ?? undefined as never)?.contour;
+    const storedKey = String(stored?.sourceKey ?? "");
+    if (!storedKey) return null; // 从来没有来源 → 不是"换了"，是"还没连"，不提示
+    const resolved = resolveContourSource(nodes, connections, contourNodeId);
+    const decision = decideContourSource(storedKey, resolved);
+    if (decision.kind !== "re-extract") return null; // 同图 / 没来源(删线已有别的路径处理) 都不提示
+    return { storedPath: storedKey, currentPath: decision.source.path };
+}
