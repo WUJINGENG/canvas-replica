@@ -47,14 +47,17 @@ export function contourStroke(contour: Partial<ContourData> | null | undefined, 
 /**
  * 填充色。
  * 源项目口径：`fillColor` 缺省 = 不填充（"transparent" 走 none 变体）。
- * **但选中时给一层淡填充** —— 否则一堆同色描边的轮廓叠在一起，用户看不出点了哪条。
+ *
+ * ★ 2026-11-08 用户口径：「提取轮廓应该是路径，也就是 SVG 线，不应该是像素」
+ *   所以**默认不填充**（fill=none），轮廓就是一条线；
+ *   只有用户**显式选了填充色**才填（fillColor 非空且非 transparent）。
+ *   选中态不再靠填淡色区分 —— 改由描边加粗区分（见 contourStrokeWidth：0.75 → 1.5）。
+ *   理由：填色会让轮廓看起来像"像素块/色块"，而这一列要表达的是"零件的边"。
  */
-export function contourFill(contour: Partial<ContourData> | null | undefined, selected: boolean): string {
+export function contourFill(contour: Partial<ContourData> | null | undefined, _selected: boolean): string {
     const fill = String((contour as { fillColor?: unknown })?.fillColor ?? "");
     if (fill && fill !== "transparent") return fill;
-    if (!selected) return "none";
-    const color = String((contour as { color?: unknown })?.color ?? "");
-    return color ? `${color}22` : "none";
+    return "none";
 }
 
 /**

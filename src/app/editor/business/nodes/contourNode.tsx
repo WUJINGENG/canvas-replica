@@ -400,8 +400,21 @@ export function ContourNode({ node }: NodeBodyProps) {
                             >
                                 <span className="contour-thumb" {...V}>
                                     {vb && d ? (
+                                        /**
+                                         * 缩略图也画**描边路径**（用户 2026-11-08：「不应该是像素」，第 1 项也要）
+                                         * vectorEffect=non-scaling-stroke：缩略图 viewBox 与形状尺寸差很多，
+                                         * 不锁屏幕线宽的话小形状的线会粗到糊成一团。
+                                         */
                                         <svg viewBox={vb} preserveAspectRatio="xMidYMid meet" aria-hidden="true" {...V}>
-                                            <path d={d} fill={String(c.color ?? "#3b82f6")} fillRule="evenodd" {...V} />
+                                            <path
+                                                d={d}
+                                                fill="none"
+                                                stroke={String(c.color ?? "#3b82f6")}
+                                                strokeWidth={1}
+                                                strokeLinejoin="round"
+                                                vectorEffect="non-scaling-stroke"
+                                                {...V}
+                                            />
                                         </svg>
                                     ) : (
                                         <i style={{ background: String(c.color ?? "#3b82f6") }} {...V} />
