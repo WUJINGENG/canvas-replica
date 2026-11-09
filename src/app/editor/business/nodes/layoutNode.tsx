@@ -91,33 +91,55 @@ export function LayoutNode({ node }: NodeBodyProps) {
     /** 下方排版画布面板显隐 */
     const [openCanvas, setOpenCanvas] = useState(true);
     /**
-     * anchor 的屏幕位置。
+     * 画布层（.world）—— 面板的挂载点。
      *
-     * 为什么不用 node.x/node.y 直接当 left/top：那是**世界坐标**，
-     * 我们画布外面套了 translate(viewport.x) + scale(scale)（EditorStage L1069/1076），
-     * 直接放世界坐标，缩放/平移后就和卡片错位。
-     *
-     * 用卡片 DOM 的 getBoundingClientRect 拿屏幕坐标最稳（不依赖画布内部状态），
-     * 并在 viewport 变化（窗口缩放 / 画布平移）时重算 —— 标的是每帧调用 km()，
-     * 我们这里用 effect + 依赖节点坐标，等价于"卡片动了就更新"。
+     * ★ 为什么必须挂这里而不是 body（我前几版搞错的关键）：
+     *   标的 `to: Lo.value || "body"` 里的 Lo 是**画布层元素**（wn 就是读它的 clientWidth），
+     *   anchor 的 left/top 直接写卡片**世界坐标**才成立 —— 因为画布层自带 translate+scale。
+     *   挂 body 就得自己做屏幕换算，且面板不会跟画布缩放（错）。
      */
-    const [panelPos, setPanelPos] = useState<{ left: number; top: number; w: number; h: number } | null>(null);
+    const [worldEl, setWorldEl] = useState<HTMLElement | null>(null);
+    /** 画布视口尺寸（标的的 wn：Lo.clientWidth/Height，未缩放的布局尺寸）*/
+    const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
 
     useEffect(() => {
+        const el = document.querySelector(".world") as HTMLElement | null;
+        const stage = document.querySelector(".stage") as HTMLElement | null;
+        setWorldEl(el);
         const measure = () => {
-            const el = document.querySelector(`[data-card-id="${node.id}"]`) as HTMLElement | null;
-            if (!el) return;
-            const r = el.getBoundingClientRect();
-            setPanelPos({ left: r.left, top: r.top, w: r.width, h: r.height });
+            if (stage) setStageSize({ w: stage.clientWidth, h: stage.clientHeight });
         };
         measure();
         window.addEventListener("resize", measure);
-        const t = window.setInterval(measure, 200); // 画布平移/缩放时兜底跟随
-        return () => {
-            window.removeEventListener("resize", measure);
-            window.clearInterval(t);
+        return () => window.removeEventListener("resize", measure);
+    }, [node.id]);
+
+    /**
+     * 面板尺寸与缩放补偿 —— 逐行照标的 yA(t, e)（char 1655159）：
+     *   n = max(260, stageW-32) · i = max(320, stageH-48)
+     *   s = min(720, n)（面板宽）· r = 258（面板高基准）
+     *   v = min(1, n/s, i/r) · y = min(1.1, n/s, i/r)
+     *   w = v * max(1, y/scale)   ← 缩放补偿：面板在 scale 层内，靠这项抵消画布缩放
+     *   transform: translate(-50%, 10px) scale(w)，origin top center
+     */
+    const panelStyle = useMemo<React.CSSProperties>(() => {
+        if (openCanvas) return {}; /* 展开态：标的 Yo===id 时 yA 返回 {} */
+        const n = Math.max(260, stageSize.w - 32);
+        const i = Math.max(320, stageSize.h - 48);
+        const width = Math.min(720, n);
+        const r = 258;
+        const u = Math.max(Number.MIN_VALUE, doc.scale || 1);
+        const v = Math.min(1, n / width, i / r);
+        const y = Math.min(1.1, n / width, i / r);
+        const k = v * Math.max(1, y / u);
+        return {
+            width: `${width}px`,
+            transform: `translate(-50%, 10px) scale(${k})`,
+            transformOrigin: "top center",
+            marginLeft: 0,
+            marginTop: 0,
         };
-    }, [node.id, node.x, node.y, node.w, node.h]);
+    }, [openCanvas, stageSize, doc.scale]);
 
     const group = model.groups.find((g) => g.category === activeCat) ?? model.groups[0] ?? null;
     const partsExpanded = openParts ?? (group ? group.parts.length <= 3 : false);
@@ -412,32 +434,52 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 </button>
             </div>
 
-            {
-                /* 下方面板：Teleport 到 body（照标的 to:body）。
-                   放在同一个返回里渲染 —— 之前 try 死代码是因为提前 return 了卡片正文。*/
-                createPortal(
+            {/*
+              下方面板 —— 结构逐层照标的：
+
+                Teleport → 画布层（标的 to: Lo.value）
+                  .generation-params-anchor   left/top = 卡片世界坐标（km()）
+                                              width/height = 卡片宽高（bA()）
+                                              CSS: position:absolute; z-index:1001; pointer-events:none
+                    .node-params              width/transform = yA() 算出来的（含缩放补偿）
+                                              CSS: min-height:284px; radius:20; grid
+                        .np-expand            26×26 右上角（放大/还原）
+                        内容                   只有排版画布（用户口径）
+
+              显示条件照标的 Ee = access !== "read"：只读画布不出现面板。
+            */}
+            {worldEl && editable
+                ? createPortal(
                     <div
-                        className="generation-params-anchor"
+                        className={`generation-params-anchor${openCanvas ? " expanded" : ""}`}
                         style={{
-                            position: "fixed",
-                            left: `${panelPos?.left ?? node.x}px`,
-                            top: `${panelPos?.top ?? node.y}px`,
-                            width: `${panelPos?.w ?? node.w}px`,
-                            height: `${panelPos?.h ?? node.h}px`,
-                            pointerEvents: "none",
-                            zIndex: 1001,
+                            left: `${node.x}px`,
+                            top: `${node.y}px`,
+                            width: `${node.w}px`,
+                            height: `${node.h}px`,
                         }}
                         {...V}
                     >
+                        {openCanvas ? (
+                            <div
+                                className="fullscreen-composer-backdrop"
+                                onPointerDown={(e) => e.stopPropagation()}
+                                {...V}
+                            />
+                        ) : null}
                         <section
-                            className={`node-params layout-only-canvas${openCanvas ? " expanded" : ""}`}
+                            className={`node-params layout-only-canvas params-nesting${openCanvas ? " expanded" : ""}`}
+                            style={panelStyle}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => e.stopPropagation()}
+                            onWheel={(e) => e.stopPropagation()}
                             {...V}
                         >
                             <button
                                 type="button"
                                 className="np-expand"
-                                aria-expanded={openCanvas}
-                                title={openCanvas ? "缩小" : "放大"}
+                                title={openCanvas ? "还原参数面板" : "放大参数面板"}
+                                aria-label={openCanvas ? "还原参数面板" : "放大参数面板"}
                                 onClick={() => setOpenCanvas((v) => !v)}
                                 {...V}
                             >
@@ -458,9 +500,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             </div>
                         </section>
                     </div>,
-                    document.body,
+                    worldEl,
                 )
-            }
+                : null}
         </>
     );
 }
