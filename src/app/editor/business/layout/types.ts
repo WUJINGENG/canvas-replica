@@ -164,16 +164,37 @@ export type NestingPlacementOut = {
  * 只保留画布与后续导出真正需要的字段，字段名与源项目一致。
  */
 export type NestingPlateMeta = {
-    /** 官方编号（1 起）*/
+    /** 编号（1 起；后端 bins[].index = 入参顺序）*/
     index: number;
     /** 板名（'Sheet 1' / '皮 1'）*/
     name?: string;
     /** 该板件数 */
     items: number;
-    /** 该板已排长度（mm，板内坐标）*/
+    /**
+     * 该板已排长度（mm，**画布可视口径** = 板内已排 + edge）。
+     * 照 solver.worker.ts:563；按零件**真实顶点**算（后端 :106-112 原话：
+     * 包围盒近似对大异形件旋转后虚报 400mm+ → 界面数字偏大、还会挑错候选）。
+     */
     usedMm?: number;
-    /** 该板利用率（百分数）*/
+    /** 该板利用率（**百分数**，官方 Sheet Utilization = 零件面积 ÷ 板面积）*/
     utilization?: number;
+    /** 填充密度（**百分数**，官方 Fill Density = 零件面积 ÷ 已用区域）*/
+    fillDensity?: number;
+    /** 官方 Nest Length（mm，板内零件沿 X 的最大占用）*/
+    nestLengthMm?: number;
+    /** 该板零件面积（mm²）*/
+    partAreaMm2?: number;
+    /** 该板板面积（mm²；不规则皮 = 轮廓真实面积）*/
+    sheetAreaMm2?: number;
+    /** 这张板有没有余料（已用区域 < 整板；后端 hasOffcut 统一算）*/
+    hasOffcut?: boolean;
+    /**
+     * 是否"官方位次的最后一张"（牛皮用量按它的填充密度打折）。
+     * ⚠ 未定位：后端 bins[].index 是入参顺序，NestFab 重排板序后的官方 nestID
+     *   没有透传进最终结果 → 这里先用"入参最后一张"（与源项目对旧后端的兜底一致，
+     *   WoodPage.jsx:469），拿到官方编号后再升级判据。
+     */
+    isLast?: boolean;
 };
 
 /** 归一化后的最终结果（数据层 mm，可直接落库/导出）*/

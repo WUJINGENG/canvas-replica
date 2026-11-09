@@ -246,6 +246,24 @@ function placementOf(
     };
 }
 
+/**
+ * 一件"已摆放零件"沿 X 的最大占用（mm）。
+ * 后端结果 placement 自带 points（已旋转平移的真实顶点，sparrowNativeService.js:877-891），
+ * 直接取顶点最大 x —— 这是后端 :106-112 修正后的口径（包围盒四角近似会虚报）。
+ * 拿不到 points 的旧数据 → 返回 null（调用方退回 translation.x，不猜）。
+ */
+function maxXOfPl(raw: Record<string, unknown>): number | null {
+    const pts = raw.points;
+    if (!Array.isArray(pts) || !pts.length) return null;
+    let mx = -Infinity;
+    for (const q of pts as unknown[]) {
+        if (!Array.isArray(q)) continue;
+        const x = Number(q[0]);
+        if (Number.isFinite(x) && x > mx) mx = x;
+    }
+    return Number.isFinite(mx) ? mx : null;
+}
+
 /** 给同一 rid 的多件补 copyIndex（sparrow 的 name 只写 rid，多件同名）*/
 function assignCopyIndex(list: NestingPlacementOut[]): NestingPlacementOut[] {
     const seen = new Map<string, number>();
@@ -384,21 +402,50 @@ export function normalizeOutcome(
     const utilRaw = Number(resultRaw.utilization ?? 0);
     const utilization = Number.isFinite(utilRaw) ? Math.min(1, Math.max(0, utilRaw / 100)) : 0;
 
-    /* 逐板元数据（照源项目 costproPlates；画布逐张标注要用）*/
+    /**
+     * 逐板元数据（照源项目 costproPlates：worker 的 sheetsMeta + 后端 bins[] 同一口径）。
+     * 后端 bins[] = nestStats.js 输出：{index,name,partCount,utilization(百分数),
+     *   fillDensity(百分数),nestLengthMm,partAreaMm2,sheetAreaMm2,hasOffcut}
+     * ⚠ 字段白名单要**全带**（AGENTS §11：挑字段会静默漏新字段 —— 牛皮用量公式
+     *   就是被 fillDensity/isLast 漏掉逼着前端自己重算的，WoodPage.jsx:456-467 记着这个坑）。
+     */
+    const officialBins = (Array.isArray(resultRaw.bins) ? resultRaw.bins : []) as Record<string, unknown>[];
+
+    /* 板内已排长度：按**原始坐标**（buildVirtualStrip 之前）的真实顶点算，再 +edge
+       —— 与 solver.worker.ts:563 同口径（画布可视坐标 = 板内 + edge）*/
+    const rawByBin = new Map<number, number>();
+    for (let i = 0; i < rawList.length; i += 1) {
+        const raw = rawList[i] as Record<string, unknown>;
+        const binRaw = Number(raw.sheetIndex ?? raw.sheet ?? 0);
+        const bin = Number.isFinite(binRaw) ? Math.max(0, Math.trunc(binRaw)) : 0;
+        /* 后端 points 是**板内坐标**（未加板位移），直接可用 */
+        const mx = maxXOfPl(raw);
+        const fallback = Number((raw.translation as number[] | undefined)?.[0] ?? 0) || 0;
+        const right = mx ?? fallback;
+        if (right > (rawByBin.get(bin) ?? 0)) rawByBin.set(bin, right);
+    }
+
     const plates: NestingPlateMeta[] = strip.plates.map((_plate, i) => {
         const inPlate = strip.placements.filter((p) => p.bin === i);
-        const official = (Array.isArray(resultRaw.bins) ? resultRaw.bins : []) as {
-            index?: number;
-            utilization?: number;
-            name?: string;
-            items?: unknown[];
-        }[];
-        const bin = official[i];
+        const bin = officialBins[i] ?? {};
+        const num = (v: unknown): number | undefined => {
+            const n = Number(v);
+            return Number.isFinite(n) ? n : undefined;
+        };
         return {
-            index: Number(bin?.index) || i + 1,
-            name: bin?.name ? String(bin.name) : undefined,
+            index: num(bin.index) ?? i + 1,
+            name: bin.name ? String(bin.name) : undefined,
             items: inPlate.length,
-            utilization: Number.isFinite(Number(bin?.utilization)) ? Number(bin!.utilization) : undefined,
+            /* 板内已排 + edge（画布可视口径，solver.worker.ts:563）*/
+            usedMm: Math.round(((rawByBin.get(i) ?? 0) + ctx.edge) * 100) / 100,
+            utilization: num(bin.utilization),
+            fillDensity: num(bin.fillDensity),
+            nestLengthMm: num(bin.nestLengthMm),
+            partAreaMm2: num(bin.partAreaMm2),
+            sheetAreaMm2: num(bin.sheetAreaMm2),
+            hasOffcut: bin.hasOffcut === true,
+            /* ⚠ 兜底：官方 nestID 未透传（见 types.ts isLast 注释）→ 入参最后一张 */
+            isLast: i === strip.plates.length - 1,
         };
     });
 

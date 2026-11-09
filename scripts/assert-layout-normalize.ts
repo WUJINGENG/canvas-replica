@@ -150,6 +150,64 @@ const square = (x: number, y: number): number[][] => [
     eq("空结果 → null", out, null, "上层据此提示「零件可能全部没排进去」");
 }
 
+/* ══════════════ ⑦ 板元数据透传（bins → costproPlates）══════════════ */
+{
+    /* 两张板：板0 一件在 x=100（宽50 → 右边界150）；板1 一件在 x=20（右边界35）
+       points 是**板内坐标**（sparrowNativeService.js:877-891 旋转平移后的真实顶点）*/
+    const raw = {
+        engine: "sparrow-native",
+        mode: "sheets",
+        sheets: 2,
+        utilization: 80,
+        density: 0.8,
+        stripWidth: 2440,
+        elapsedMs: 100,
+        unplaced: 0,
+        placements: [
+            { name: "rA", translation: [100, 0], rotation: 0, sheetIndex: 0,
+              points: [[100, 0], [150, 0], [150, 40], [100, 40]] },
+            { name: "rB", translation: [20, 0], rotation: 0, sheetIndex: 1,
+              points: [[20, 0], [35, 0], [35, 30], [20, 30]] },
+        ],
+        /* 后端 nestStats.js:104-123 的 bins 形状（利用率/密度都是百分数）*/
+        bins: [
+            { index: 1, name: "Sheet 1", partCount: 1, utilization: 88.5, fillDensity: 91.2,
+              nestLengthMm: 150, partAreaMm2: 2000000, sheetAreaMm2: 2440000, hasOffcut: true },
+            { index: 2, name: "Sheet 2", partCount: 1, utilization: 12.3, fillDensity: 20,
+              nestLengthMm: 35, partAreaMm2: 105000, sheetAreaMm2: 2440000, hasOffcut: true },
+        ],
+    };
+    /* 板材 ctx：plateL=2440、plateW=1220、edge=5 */
+    const ctx = stripContextOf({
+        mode: "sheets",
+        binWidth: 1220,
+        binLength: 2440,
+        edgeSpacingMm: 5,
+    } as NestingRequest);
+    const out = normalizeOutcome(raw, ctx, ["rA", "rB"]);
+    if (!out) throw new Error("归一化返回空");
+
+    const p0 = out.costproPlates?.[0];
+    const p1 = out.costproPlates?.[1];
+
+    /* usedMm = 板内真实顶点最大 x + edge（solver.worker.ts:563 同口径）*/
+    eq("板0 usedMm = 150 + 5", p0?.usedMm, 155, "solver.worker.ts:563 usedMm+EDGE");
+    eq("板1 usedMm = 35 + 5", p1?.usedMm, 40, "同上");
+
+    /* 官方字段原样透传（百分数不折算 —— 面板与牛皮公式按百分数读）*/
+    eq("板0 utilization 透传", p0?.utilization, 88.5, "nestStats.js:111 百分数");
+    eq("板0 fillDensity 透传", p0?.fillDensity, 91.2, "nestStats.js:119 百分数");
+    eq("板0 nestLengthMm 透传", p0?.nestLengthMm, 150, "nestStats.js:117");
+    eq("板0 hasOffcut 透传", p0?.hasOffcut, true, "nestStats.js:103");
+    eq("板0 name 透传", p0?.name, "Sheet 1", "nestStats.js:106");
+
+    /* isLast 兜底 = 入参最后一张（官方 nestID 未透传，WoodPage.jsx:469 同款兜底）*/
+    eq("isLast 只标最后一张", [p0?.isLast, p1?.isLast], [false, true], "WoodPage.jsx:469 兜底口径");
+
+    /* 整体 utilization 仍是 0~1 小数（与板级百分数**不同口径**，别混）*/
+    near("整体 utilization 折小数", out.utilization, 0.8, 1e-9, "sparrowNativeService.js:994 百分数→0~1");
+}
+
 /* ══════════════ 汇总 ══════════════ */
 console.log(`\n[归一化] 通过 ${pass} 条`);
 if (failures.length) {

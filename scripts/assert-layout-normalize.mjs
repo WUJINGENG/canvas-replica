@@ -113,6 +113,17 @@ function placementOf(raw, ridByIndex, fallbackCopy, bin) {
     bin: Number.isFinite(rawBin) ? Math.max(0, Math.trunc(rawBin)) : 0
   };
 }
+function maxXOfPl(raw) {
+  const pts = raw.points;
+  if (!Array.isArray(pts) || !pts.length) return null;
+  let mx = -Infinity;
+  for (const q of pts) {
+    if (!Array.isArray(q)) continue;
+    const x = Number(q[0]);
+    if (Number.isFinite(x) && x > mx) mx = x;
+  }
+  return Number.isFinite(mx) ? mx : null;
+}
 function assignCopyIndex(list) {
   const seen = /* @__PURE__ */ new Map();
   return list.map((p) => {
@@ -160,15 +171,38 @@ function normalizeOutcome(resultRaw, ctx, ridByIndex) {
   const strip = buildVirtualStrip(withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount);
   const utilRaw = Number(resultRaw.utilization ?? 0);
   const utilization = Number.isFinite(utilRaw) ? Math.min(1, Math.max(0, utilRaw / 100)) : 0;
+  const officialBins = Array.isArray(resultRaw.bins) ? resultRaw.bins : [];
+  const rawByBin = /* @__PURE__ */ new Map();
+  for (let i = 0; i < rawList.length; i += 1) {
+    const raw2 = rawList[i];
+    const binRaw = Number(raw2.sheetIndex ?? raw2.sheet ?? 0);
+    const bin = Number.isFinite(binRaw) ? Math.max(0, Math.trunc(binRaw)) : 0;
+    const mx = maxXOfPl(raw2);
+    const fallback = Number(raw2.translation?.[0] ?? 0) || 0;
+    const right = mx ?? fallback;
+    if (right > (rawByBin.get(bin) ?? 0)) rawByBin.set(bin, right);
+  }
   const plates = strip.plates.map((_plate, i) => {
     const inPlate = strip.placements.filter((p) => p.bin === i);
-    const official = Array.isArray(resultRaw.bins) ? resultRaw.bins : [];
-    const bin = official[i];
+    const bin = officialBins[i] ?? {};
+    const num = (v) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : void 0;
+    };
     return {
-      index: Number(bin?.index) || i + 1,
-      name: bin?.name ? String(bin.name) : void 0,
+      index: num(bin.index) ?? i + 1,
+      name: bin.name ? String(bin.name) : void 0,
       items: inPlate.length,
-      utilization: Number.isFinite(Number(bin?.utilization)) ? Number(bin.utilization) : void 0
+      /* 板内已排 + edge（画布可视口径，solver.worker.ts:563）*/
+      usedMm: Math.round(((rawByBin.get(i) ?? 0) + ctx.edge) * 100) / 100,
+      utilization: num(bin.utilization),
+      fillDensity: num(bin.fillDensity),
+      nestLengthMm: num(bin.nestLengthMm),
+      partAreaMm2: num(bin.partAreaMm2),
+      sheetAreaMm2: num(bin.sheetAreaMm2),
+      hasOffcut: bin.hasOffcut === true,
+      /* ⚠ 兜底：官方 nestID 未透传（见 types.ts isLast 注释）→ 入参最后一张 */
+      isLast: i === strip.plates.length - 1
     };
   });
   const engineRaw = String(resultRaw.engine ?? "").toLowerCase();
@@ -325,6 +359,78 @@ var square = (x, y) => [
   const ctx = stripContextOf({ mode: "strip", binWidth: 1e3, binLength: 1e3, materialLengthMm: 2e3, edgeSpacingMm: 0 });
   const out = normalizeOutcome({ placements: [] }, ctx, []);
   eq("\u7A7A\u7ED3\u679C \u2192 null", out, null, "\u4E0A\u5C42\u636E\u6B64\u63D0\u793A\u300C\u96F6\u4EF6\u53EF\u80FD\u5168\u90E8\u6CA1\u6392\u8FDB\u53BB\u300D");
+}
+{
+  const raw = {
+    engine: "sparrow-native",
+    mode: "sheets",
+    sheets: 2,
+    utilization: 80,
+    density: 0.8,
+    stripWidth: 2440,
+    elapsedMs: 100,
+    unplaced: 0,
+    placements: [
+      {
+        name: "rA",
+        translation: [100, 0],
+        rotation: 0,
+        sheetIndex: 0,
+        points: [[100, 0], [150, 0], [150, 40], [100, 40]]
+      },
+      {
+        name: "rB",
+        translation: [20, 0],
+        rotation: 0,
+        sheetIndex: 1,
+        points: [[20, 0], [35, 0], [35, 30], [20, 30]]
+      }
+    ],
+    /* 后端 nestStats.js:104-123 的 bins 形状（利用率/密度都是百分数）*/
+    bins: [
+      {
+        index: 1,
+        name: "Sheet 1",
+        partCount: 1,
+        utilization: 88.5,
+        fillDensity: 91.2,
+        nestLengthMm: 150,
+        partAreaMm2: 2e6,
+        sheetAreaMm2: 244e4,
+        hasOffcut: true
+      },
+      {
+        index: 2,
+        name: "Sheet 2",
+        partCount: 1,
+        utilization: 12.3,
+        fillDensity: 20,
+        nestLengthMm: 35,
+        partAreaMm2: 105e3,
+        sheetAreaMm2: 244e4,
+        hasOffcut: true
+      }
+    ]
+  };
+  const ctx = stripContextOf({
+    mode: "sheets",
+    binWidth: 1220,
+    binLength: 2440,
+    edgeSpacingMm: 5
+  });
+  const out = normalizeOutcome(raw, ctx, ["rA", "rB"]);
+  if (!out) throw new Error("\u5F52\u4E00\u5316\u8FD4\u56DE\u7A7A");
+  const p0 = out.costproPlates?.[0];
+  const p1 = out.costproPlates?.[1];
+  eq("\u677F0 usedMm = 150 + 5", p0?.usedMm, 155, "solver.worker.ts:563 usedMm+EDGE");
+  eq("\u677F1 usedMm = 35 + 5", p1?.usedMm, 40, "\u540C\u4E0A");
+  eq("\u677F0 utilization \u900F\u4F20", p0?.utilization, 88.5, "nestStats.js:111 \u767E\u5206\u6570");
+  eq("\u677F0 fillDensity \u900F\u4F20", p0?.fillDensity, 91.2, "nestStats.js:119 \u767E\u5206\u6570");
+  eq("\u677F0 nestLengthMm \u900F\u4F20", p0?.nestLengthMm, 150, "nestStats.js:117");
+  eq("\u677F0 hasOffcut \u900F\u4F20", p0?.hasOffcut, true, "nestStats.js:103");
+  eq("\u677F0 name \u900F\u4F20", p0?.name, "Sheet 1", "nestStats.js:106");
+  eq("isLast \u53EA\u6807\u6700\u540E\u4E00\u5F20", [p0?.isLast, p1?.isLast], [false, true], "WoodPage.jsx:469 \u515C\u5E95\u53E3\u5F84");
+  near("\u6574\u4F53 utilization \u6298\u5C0F\u6570", out.utilization, 0.8, 1e-9, "sparrowNativeService.js:994 \u767E\u5206\u6570\u21920~1");
 }
 console.log(`
 [\u5F52\u4E00\u5316] \u901A\u8FC7 ${pass} \u6761`);
