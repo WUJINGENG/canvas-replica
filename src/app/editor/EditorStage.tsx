@@ -1321,6 +1321,8 @@ export function EditorStage({
                     onStartNesting={startNesting}
                     onStopNesting={stopNesting}
                     onFreezeNesting={freezeNesting}
+                    /** 选中态唯一来源：正文里那些「跟着选中出现」的浮层只读它 */
+                    selectedIds={selection}
                 connections={() => connections}
                 runIntent={runIntentForDoc}
                 /** 源码 cs(id, additive) L64435：正文点上游文本卡按钮 → 选中它 */

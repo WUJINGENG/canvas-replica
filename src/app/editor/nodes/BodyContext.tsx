@@ -62,6 +62,12 @@ export type BodyDoc = {
     onStartNesting?: (nodeId: string) => void;
     /** 停止某个排版节点的排样（用户点「停止」）*/
     onStopNesting?: (nodeId: string) => void;
+    /**
+     * 当前**被选中的节点 id 列表**（唯一 owner = EditorStage.selection）。
+     * 用途：排版图区这类"跟着选中出现/消失"的浮层，正文只读它判断自己是否 active。
+     * ⚠ 必须是响应式传入（不能用 getter），否则选中变化不会重渲染 → 面板永远不出现。
+     */
+    selectedIds?: string[];
     /** 冻结当前最优解并落库（照源项目 App.tsx:1287；不停求解）*/
     onFreezeNesting?: (nodeId: string) => void;
     /** 当前高亮的来源行（用料表点行后置上）；模板图片卡据此把对应文字框画出来 */
@@ -160,6 +166,7 @@ export function BodyDocProvider({
     onStartNesting,
     onStopNesting,
     onFreezeNesting,
+    selectedIds,
     connections,
     runIntent,
     midjourneyEngines,
@@ -196,6 +203,7 @@ export function BodyDocProvider({
     onStartNesting?: (nodeId: string) => void;
     onStopNesting?: (nodeId: string) => void;
     onFreezeNesting?: (nodeId: string) => void;
+    selectedIds?: string[];
     highlightedRid?: string | null;
     connections: () => { from: string; to: string; toPort?: string; kind?: string }[];
     runIntent: (intent: Intent) => void;
@@ -248,6 +256,7 @@ export function BodyDocProvider({
         onStartNesting,
         onStopNesting,
         onFreezeNesting,
+        selectedIds,
         updateNode: onUpdateNode,
         patchNodes: onPatchNodes,
         connections,

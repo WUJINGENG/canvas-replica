@@ -321,6 +321,36 @@ export function LayoutNode({ node }: NodeBodyProps) {
         </label>
     );
 
+    /**
+     * 排版图区显隐 = **跟着节点选中态**（对齐标的交互，用户口径 2026-11-10）：
+     *   · 点卡片 → 节点被选中 → 面板出现
+     *   · 点画布空白 → 选中被清空（marquee.ts mergeSelection(…, [], false) → []）→ 面板消失
+     *   · 默认不显示；新建节点 / 连线后已自动 setSelection([created.id]) → 自动出现
+     * ⚠ 不是"收起动画"，是**根本不渲染**（从画布消失）。
+     * ⚠ 选中态唯一 owner 是 EditorStage.selection，这里只读（经 BodyContext 透传）。
+     */
+    const isActive = (doc.selectedIds ?? []).includes(node.id);
+
+    /** 图区（排版画布）—— 全项目唯一一处（展开态与普通态共用，避免改一处漏一处）*/
+    const stageSlot = (
+        <div className="layout-panel-canvas" {...V}>
+            <LayoutStage
+                group={group}
+                params={params}
+                result={savedResult}
+                preview={livePreview}
+                containers={containers}
+                emptyText={
+                    !model.hasRows
+                        ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
+                        : !model.hasGeometry
+                          ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
+                          : "这组零件还没有可用几何"
+                }
+            />
+        </div>
+    );
+
     return (
         <>
             {/* ══════ 卡片正文：与轮廓卡同一套壳（BizPanelShell + BizBlock）══════ */}
@@ -791,7 +821,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 用它决定显隐会导致「缩小画布面板消失」。
                 标的只在 access === "read" 时不显示（Ee，char 852020），与缩放无关。
             */}
-            {expanded && stageEl ? (
+            {!isActive ? null : expanded && stageEl ? (
                 createPortal(
                     <div className="generation-params-anchor expanded" style={{ left: "0px", top: "0px" }} {...V}>
                         <div
@@ -804,6 +834,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             {...V}
                         />
                         <section
+                            /* 展开态（用户点了"放大"）= 就是要看大图 → 图区常显，不参与悬停收起 */
                             className="node-params params-nesting expanded"
                             onPointerDown={(e) => e.stopPropagation()}
                             onClick={(e) => e.stopPropagation()}
@@ -820,22 +851,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             >
                                 <span dangerouslySetInnerHTML={{ __html: EXPAND_ICON }} {...V} />
                             </button>
-                            <div className="layout-panel-canvas" {...V}>
-                                <LayoutStage
-                                    group={group}
-                                    params={params}
-                                    result={savedResult}
-                                    preview={livePreview}
-                                    containers={containers}
-                                    emptyText={
-                                        !model.hasRows
-                                            ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
-                                            : !model.hasGeometry
-                                              ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
-                                              : "这组零件还没有可用几何"
-                                    }
-                                />
-                            </div>
+                            {stageSlot}
                         </section>
                     </div>,
                     stageEl,
@@ -870,22 +886,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                         >
                             <span dangerouslySetInnerHTML={{ __html: EXPAND_ICON }} {...V} />
                         </button>
-                        <div className="layout-panel-canvas" {...V}>
-                                <LayoutStage
-                                    group={group}
-                                    params={params}
-                                    result={savedResult}
-                                    preview={livePreview}
-                                    containers={containers}
-                                    emptyText={
-                                        !model.hasRows
-                                            ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
-                                            : !model.hasGeometry
-                                              ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
-                                              : "这组零件还没有可用几何"
-                                    }
-                                />
-                        </div>
+                        {stageSlot}
                     </section>
                 </div>
             )}
