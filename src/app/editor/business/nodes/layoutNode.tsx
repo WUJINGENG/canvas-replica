@@ -85,6 +85,12 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const params: BusinessLayoutParams = { ...DEFAULT_LAYOUT_PARAMS, ...(data?.params ?? {}) };
 
     const [activeCat, setActiveCat] = useState<string | null>(null);
+    /**
+     * 零部件展开状态（下拉）。
+     * 默认：≤3 种展开（一眼看全），>3 种收起（零部件多时别占地方）。
+     * null = 还没点过，按数量自动判定；点过之后完全听用户的。
+     */
+    const [openParts, setOpenParts] = useState<boolean | null>(null);
     const group = model.groups.find((g) => g.category === activeCat) ?? model.groups[0] ?? null;
 
     const patch = (p: Partial<BusinessLayoutParams>) => {
@@ -95,6 +101,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
             }),
         );
     };
+
+    /** 实际展开与否：点过用用户的，没点过按数量（≤3 展开） */
+    const partsExpanded = openParts ?? (group ? group.parts.length <= 3 : false);
 
     const missing = group?.missingGeo ?? 0;
     const statusText = !model.hasRows ? "等待接料" : !model.hasGeometry || missing > 0 ? "缺几何" : "就绪";
@@ -142,32 +151,47 @@ export function LayoutNode({ node }: NodeBodyProps) {
             </div>
 
             {/* ③ 零部件列表 —— 放在排版设置**上面**（用户第 1 条）*/}
+            {/* ③ 零部件列表 —— 放在排版设置上面；用**下拉**，零件多时不占地方、不遮控件 */}
             {group ? (
-                <div className="layout-parts" {...V}>
-                    {group.parts.slice(0, 6).map((part) => (
-                        <div key={part.rid} className="layout-part-card" title={part.rid} {...V}>
-                            {/* 轮廓缩略图：用零件的真实点集画（没有几何时显示占位）*/}
-                            <span className="layout-part-thumb" {...V}>
-                                {part.points ? (
-                                    <svg viewBox="0 0 40 40" preserveAspectRatio="xMidYMid meet" {...V}>
-                                        <path d={thumbPathOf(part.points)} {...V} />
-                                    </svg>
-                                ) : (
-                                    <em {...V}>缺</em>
-                                )}
-                            </span>
-                            <span className="layout-part-text" {...V}>
-                                <b {...V}>{part.name || "(未命名)"}</b>
-                                <small {...V}>{part.size || "—"}</small>
-                            </span>
-                            <span className="layout-part-qty" {...V}>
-                                ×{part.qty}
-                            </span>
-                        </div>
-                    ))}
-                    {group.parts.length > 6 ? (
-                        <div className="layout-part-more" {...V}>
-                            还有 {group.parts.length - 6} 种…
+                <div className="layout-parts-wrap" {...V}>
+                    {/* 折叠头（点一下展开/收起）*/}
+                    <button
+                        type="button"
+                        className={`layout-parts-toggle${partsExpanded ? " on" : ""}`}
+                        aria-expanded={partsExpanded}
+                        onClick={() => setOpenParts(!partsExpanded)}
+                        {...V}
+                    >
+                        <span {...V}>零部件</span>
+                        <small {...V}>
+                            {group.parts.length} 种 · {group.totalQty} 件
+                        </small>
+                        <em {...V} />
+                    </button>
+                    {/* 展开：列表有最大高度，内部滚动 —— 绝不遮盖下面的控件 */}
+                    {partsExpanded ? (
+                        <div className="layout-parts" {...V}>
+                            {group.parts.map((part) => (
+                                <div key={part.rid} className="layout-part-card" title={part.rid} {...V}>
+                                    {/* 轮廓缩略图：用零件真实点集画 */}
+                                    <span className="layout-part-thumb" {...V}>
+                                        {part.points ? (
+                                            <svg viewBox="0 0 40 40" preserveAspectRatio="xMidYMid meet" {...V}>
+                                                <path d={thumbPathOf(part.points)} {...V} />
+                                            </svg>
+                                        ) : (
+                                            <em {...V}>缺</em>
+                                        )}
+                                    </span>
+                                    <span className="layout-part-text" {...V}>
+                                        <b {...V}>{part.name || "(未命名)"}</b>
+                                        <small {...V}>{part.size || "—"}</small>
+                                    </span>
+                                    <span className="layout-part-qty" {...V}>
+                                        ×{part.qty}
+                                    </span>
+                                </div>
+                            ))}
                         </div>
                     ) : null}
                 </div>
