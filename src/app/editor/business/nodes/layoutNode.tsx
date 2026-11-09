@@ -25,6 +25,7 @@ import { layoutModelOf } from "../flow/queries";
 import { BizPanelShell } from "../panel/BizPanelShell";
 import { CONTOUR_ICONS } from "./contourIcons";
 import { BizBlock as Block } from "./BizBlock";
+import { LayoutCanvas } from "./LayoutCanvas";
 
 /**
  * 排版默认参数。
@@ -140,7 +141,52 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 ) : null
             }
             media={
-                <div className="contour-scroll" {...V}>
+                <>
+                    {/* ① 排版画布（固定高度，不参与滚动）：容器框 + 待排零件的轮廓 */}
+                    <div className="layout-canvas-box" {...V}>
+                        <LayoutCanvas
+                            group={group}
+                            params={params}
+                            emptyText={
+                                !model.hasRows
+                                    ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
+                                    : !model.hasGeometry
+                                      ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
+                                      : "这组零件还没有可用几何"
+                            }
+                        />
+                    </div>
+                    {/* ② 滚动区：零件（上）→ 参数（下）*/}
+                    <div className="contour-scroll" {...V}>
+                    {/* 零件列表（当前分类；派生只读） */}
+                    <Block
+                        icon={CONTOUR_ICONS.LAYERS}
+                        title="零件"
+                        extra={group ? `${group.parts.length} 种 · ${group.totalQty} 件` : "无"}
+                        open={openParts}
+                        onToggle={() => setOpenParts((v) => !v)}
+                    >
+                        {!group ? (
+                            <div className="contour-block-empty" {...V}>
+                                {model.hasRows ? "还没有可排的零件" : "还没有数据 · 连核对表和 DXF/轮廓"}
+                            </div>
+                        ) : (
+                            <div className="contour-layers" {...V}>
+                                {group.parts.map((part) => (
+                                    <div key={part.rid} className="contour-layer-row" {...V}>
+                                        <span className="contour-thumb" {...V} />
+                                        <span title={part.rid} {...V}>
+                                            <b {...V}>{part.name || "(未命名)"}</b>
+                                            <small {...V}>
+                                                {part.size || "—"} · ×{part.qty}
+                                                {part.points ? "" : " · 缺几何"}
+                                            </small>
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </Block>
                     {/* 参数 */}
                     <Block
                         icon={CONTOUR_ICONS.PARAMS}
@@ -250,36 +296,8 @@ export function LayoutNode({ node }: NodeBodyProps) {
                         </div>
                     </Block>
 
-                    {/* 零件列表（当前分类；派生只读） */}
-                    <Block
-                        icon={CONTOUR_ICONS.LAYERS}
-                        title="零件"
-                        extra={group ? `${group.parts.length} 种 · ${group.totalQty} 件` : "无"}
-                        open={openParts}
-                        onToggle={() => setOpenParts((v) => !v)}
-                    >
-                        {!group ? (
-                            <div className="contour-block-empty" {...V}>
-                                {model.hasRows ? "还没有可排的零件" : "还没有数据 · 连核对表和 DXF/轮廓"}
-                            </div>
-                        ) : (
-                            <div className="contour-layers" {...V}>
-                                {group.parts.map((part) => (
-                                    <div key={part.rid} className="contour-layer-row" {...V}>
-                                        <span className="contour-thumb" {...V} />
-                                        <span title={part.rid} {...V}>
-                                            <b {...V}>{part.name || "(未命名)"}</b>
-                                            <small {...V}>
-                                                {part.size || "—"} · ×{part.qty}
-                                                {part.points ? "" : " · 缺几何"}
-                                            </small>
-                                        </span>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </Block>
-                </div>
+                    </div>
+                </>
             }
             footerActions={
                 <span className="contour-footer-actions" {...V}>

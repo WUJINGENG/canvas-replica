@@ -1611,3 +1611,32 @@
   flex-direction: column;
   min-height: 0;
 }
+
+/* 排版卡的画布区（对照轮廓卡的预览区：固定高度、不参与滚动）*/
+.layout-canvas-box {
+  flex: 0 0 auto;
+  min-height: 0;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--canvas-param-fill);
+}
+.layout-canvas {
+  width: 100%;
+  height: 170px;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  box-sizing: border-box;
+}
+.layout-canvas svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.layout-canvas-empty {
+  padding: 0 12px;
+  text-align: center;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--ink-faint);
+}
