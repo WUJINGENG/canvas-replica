@@ -53,6 +53,17 @@ export function clearDxfPartsCache() {
  * 预热缓存：上传时已经解析过一次（要拿 rows/统计），把结果直接放进缓存，
  * 避免卡片挂载后又解析一遍（大图纸实测 158~432ms，白等一次没意义）。
  */
+/**
+ * **同步**读几何缓存（不触发解析）。
+ *
+ * 为什么需要它：producers（数据源工厂）是同步纯函数，而 useDxfParts 是 hook ——
+ * 下游要沿线路拿几何，只能同步取已经解析过的那份。没解析过就返回 null（不猜、不阻塞）。
+ */
+export function cachedDxfParts(path: string): DxfPart[] | null {
+    if (!path) return null;
+    return cache.get(path) ?? null;
+}
+
 export function primeDxfPartsCache(path: string, parts: DxfPart[]): void {
     if (path) cache.set(path, parts);
 }

@@ -22,6 +22,7 @@ import { useMemo, useState } from "react";
 
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
+import { BizBlock as Block } from "./BizBlock";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { businessOf, withBusiness } from "../types";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
@@ -79,45 +80,6 @@ function bindText(contour: ContourData, rows: readonly unknown[]): { text: strin
     if (state.state === "unbound") return { text: "未配对", tone: "muted" };
     if (state.state === "stale") return { text: "行已失效", tone: "warn" };
     return { text: "已绑", tone: "ok" };
-}
-
-/** 胶囊开关块（结构照标的 `.generation-public-panel`） */
-function Block(props: { icon: string; title: string; extra?: string; open: boolean; onToggle: () => void; children: React.ReactNode }) {
-    const { icon, title, extra, open, onToggle, children } = props;
-    return (
-        <section className={`contour-block${open ? " on" : ""}`} {...V}>
-            <div
-                className="contour-block-head"
-                onClick={onToggle}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") onToggle();
-                }}
-                {...V}
-            >
-                <span className="contour-block-icon" dangerouslySetInnerHTML={{ __html: icon }} {...V} />
-                <div className="contour-block-title" {...V}>
-                    <b {...V}>{title}</b>
-                    {extra ? <small {...V}>{extra}</small> : null}
-                </div>
-                <button
-                    type="button"
-                    role="switch"
-                    aria-checked={open}
-                    aria-label={`${title}面板`}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        onToggle();
-                    }}
-                    {...V}
-                >
-                    <em {...V} />
-                </button>
-            </div>
-            {open ? <div className="contour-block-body" {...V}>{children}</div> : null}
-        </section>
-    );
 }
 
 export function ContourNode({ node }: NodeBodyProps) {

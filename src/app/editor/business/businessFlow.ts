@@ -52,7 +52,7 @@ import type { BusinessRole } from "./types";
  */
 export const FUTURE_NODE_TYPES = {
     contour: BUSINESS_NODE_TYPES.contour,
-    nesting: "infinite-canvas.nesting",
+    nesting: BUSINESS_NODE_TYPES.nesting,
     costing: "infinite-canvas.costing",
     bom: "infinite-canvas.bom",
 } as const;
@@ -82,6 +82,7 @@ export const BUSINESS_ROLE_OF_TYPE: Record<string, BusinessRole> = {
     [BUSINESS_NODE_TYPES.review]: "review",
     [BUSINESS_NODE_TYPES.sheet]: "sheet",
     [FUTURE_NODE_TYPES.contour]: "contour",
+    [FUTURE_NODE_TYPES.nesting]: "nesting",
 };
 
 /** 按节点类型查业务角色（没有 = 不是业务节点，返回 null，不猜） */
@@ -94,7 +95,13 @@ export const BUSINESS_FLOW: Record<string, readonly string[]> = {
     [BUSINESS_NODE_TYPES.productImage]: [BUSINESS_NODE_TYPES.templateImage, BUSINESS_NODE_TYPES.dxf],
     [BUSINESS_NODE_TYPES.templateImage]: [BUSINESS_NODE_TYPES.review, FUTURE_NODE_TYPES.contour],
     [BUSINESS_NODE_TYPES.dxf]: [BUSINESS_NODE_TYPES.review, FUTURE_NODE_TYPES.nesting],
-    [BUSINESS_NODE_TYPES.review]: [FUTURE_NODE_TYPES.contour, BUSINESS_NODE_TYPES.sheet],
+    /**
+     * ★ 2026-11-09 用户口径：**核对表也要能直连排版**。
+     *   源项目是 Review → [Contour, Sheet]（排版只从用料表来）；
+     *   本项目的业务流是「DXF/轮廓 都过核对表，再由核对表把 分类+数量 交给排版」，
+     *   所以把 nesting 加进核对表的下游。
+     */
+    [BUSINESS_NODE_TYPES.review]: [FUTURE_NODE_TYPES.contour, BUSINESS_NODE_TYPES.sheet, FUTURE_NODE_TYPES.nesting],
     [BUSINESS_NODE_TYPES.sheet]: [FUTURE_NODE_TYPES.nesting, FUTURE_NODE_TYPES.costing],
     /**
      * ⚠ 这一条是**我们新增**，源项目 BUSINESS_FLOW 里没有 Contour 作为 key。

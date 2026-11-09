@@ -30,8 +30,10 @@ import type { ConnectionModel } from "../../nodes/demoConnections";
  *
  * `payload` 的类型由 sourceKind 决定，接收方按 sourceKind 解释：
  *   · "image"  → { path: string; mimeType?: string }
- *   · "dxf"    → { sha256: string; rows: readonly string[][] }
+ *   · "dxf"    → { sha256: string; rows: readonly string[][]; path: string; parts: readonly DxfPart[] }
  *   · "rows"   → { rid: string; c: readonly string[]; box?: number[] }
+ *   · "parts"  → { path: string; imageWidth?: number; imageHeight?: number; contours?: unknown[] }
+ *                （轮廓节点提出来的一帧几何；像素坐标，下游按帧尺寸换 mm）
  */
 export type FlowSource = {
     /** 产出这份数据的节点 id（撤销/回溯/高亮都用它）*/
@@ -39,7 +41,7 @@ export type FlowSource = {
     /** 从哪个端口出来的（同节点不同端口是不同语义）*/
     fromPort: string;
     /** 数据形态（接收方据此解释 payload）*/
-    sourceKind: "image" | "dxf" | "rows";
+    sourceKind: "image" | "dxf" | "rows" | "parts";
     /**
      * 原始数据的身份 —— 由源头定义，全链路不变。
      * 这是"数据唯一性"的落点：身份相同 = 同一份原始数据。

@@ -30,7 +30,16 @@ export const PANEL_BUSINESS_NODES: BusinessNodeSpec[] = [
             inputs: [],
             // 输出类型必须是 `table`：它产出的是 12 列行数据，下游核对表的入口也是 table。
             // （原先写 artifact 是错的：兼容表里 artifact 只能做接收端，从源端发不出去 → 连不到核对表）
-            outputs: [{ id: "rows", title: "行数据", type: "table" }],
+            /**
+             * 两个输出：
+             *   · rows  —— 12 列行（核对表要）
+             *   · parts —— 裁片几何（**排版节点要**；点集 mm + 片名 + 几何身份）
+             * 几何以前只存在节点内部（business.dxf + 缓存），下游拿不到 → 无法排样。
+             */
+            outputs: [
+                { id: "rows", title: "行数据", type: "table" },
+                { id: "parts", title: "裁片几何", type: "json", multiple: true },
+            ],
         },
         menu: { label: "DXF 图纸", icon: DXF_ICON },
         body: DxfNode,

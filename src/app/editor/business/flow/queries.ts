@@ -9,6 +9,7 @@
  * 卡片拿到的就是"数据流动层看到的同一份上游"。
  */
 import type { NodeModel } from "../../nodes/nodeModel";
+import { COL } from "../reviewRows";
 import type { ConnectionModel } from "../../nodes/demoConnections";
 import type { ReviewRow } from "../reviewRows";
 import { businessOf } from "../types";
@@ -225,4 +226,124 @@ export function baseImagePathOf(
 
     const biz = businessOf(node) as { sync?: { fromSha?: string } } | undefined;
     return String(biz?.sync?.fromSha ?? "").replace(/^\/uploads\//, "");
+}
+
+/* ════════════════ 排版派生模型（排版节点用；纯函数，不写节点）════════════════ */
+
+/** 排版里的一个零件（= 核对表一行 + 匹配到的几何）*/
+export type LayoutPart = {
+    /** 行身份（核对表行 rid；反写利用率、画布还原都靠它）*/
+    rid: string;
+    /** 子部件名称（= DXF 裁片的 pieceName，几何按它匹配）*/
+    name: string;
+    /** 尺寸（显示用，原样字串）*/
+    size: string;
+    /** 数量（生产套数会再乘）*/
+    qty: number;
+    /** 几何（mm 点集）；null = 这行没匹配到几何（不能排）*/
+    points: Array<[number, number]> | null;
+    /** 几何内容身份（DXF 的 pieceKey；画布还原/去重用）*/
+    pieceKey?: string;
+};
+
+/** 一个分类（= 一组待排；一组一料，不同材料不混排）*/
+export type LayoutGroup = {
+    /** 分类名（核对表「类别」列；空则「未分类」）*/
+    category: string;
+    parts: LayoutPart[];
+    /** 总件数（含数量）*/
+    totalQty: number;
+    /** 缺几何的件数（>0 时这组不能直接排）*/
+    missingGeo: number;
+};
+
+export type LayoutModel = {
+    groups: LayoutGroup[];
+    /** 有没有收到行数据（核对表）*/
+    hasRows: boolean;
+    /** 有没有收到几何（DXF 裁片 / 轮廓）*/
+    hasGeometry: boolean;
+    /** 几何来源类型，供卡片提示 */
+    geometryFrom: "none" | "dxf" | "contour" | "mixed";
+};
+
+/**
+ * 排版派生模型：**分类 → 零件列表**。
+ *
+ * 口径（用户 2026-11-09）：
+ *   · 数据（分类/名称/尺寸/数量/行身份）来自**核对表**的行 —— 线只传数据
+ *   · 几何（点集 mm）来自 **DXF 节点**（parts）或**轮廓节点**（parts）
+ *   · 匹配键 = 子部件名称（DXF 的 pieceName 就是写进核对表「子部件名称」列的那个值）
+ *
+ * ★ 全部是派生数据，**不写节点**：断线后自然消失，不需要任何清理代码。
+ */
+export function layoutModelOf(
+    nodes: readonly NodeModel[],
+    connections: readonly ConnectionModel[],
+    nodeId: string,
+): LayoutModel {
+    const sources = sourcesOfNode(nodes, connections, nodeId);
+
+    /* ① 几何索引：片名 → 点集（DXF 优先；轮廓的像素坐标暂不换算，见下）*/
+    const geoByName = new Map<string, { points: Array<[number, number]>; pieceKey?: string }>();
+    let sawDxf = false;
+    let sawContour = false;
+    for (const s of sources) {
+        if (s.sourceKind === "dxf") {
+            const payload = s.payload as { parts?: Array<{ pieceName?: string; points?: Array<[number, number]> }> };
+            for (const part of payload.parts ?? []) {
+                const name = String(part?.pieceName ?? "").trim();
+                const points = part?.points;
+                if (!name || !Array.isArray(points) || points.length < 3) continue;
+                if (!geoByName.has(name)) geoByName.set(name, { points });
+            }
+            if ((payload.parts ?? []).length) sawDxf = true;
+        } else if (s.sourceKind === "parts") {
+            /* 轮廓：几何是**底图像素坐标**，要按帧尺寸换 mm 才能排 —— 换算在排样调用那一步做；
+               这里只记下"有轮廓几何"，不假装它是可用的 mm 点集。 */
+            sawContour = true;
+        }
+    }
+
+    /* ② 行来源 → 按「类别」分组 */
+    const groups = new Map<string, LayoutGroup>();
+    let hasRows = false;
+    for (const s of sources) {
+        if (s.sourceKind !== "rows") continue;
+        hasRows = true;
+        const payload = s.payload as { rid?: string; c?: string[] };
+        const cells = payload.c ?? [];
+        const rid = String(payload.rid ?? s.identity);
+        const category = String(cells[COL.category] ?? "").trim() || "未分类";
+        const name = String(cells[COL.subPart] ?? "").trim();
+        const size = String(cells[COL.size] ?? "").trim();
+        const qty = Math.max(1, Math.round(Number(cells[COL.qty]) || 1));
+        const hit = name ? geoByName.get(name) : undefined;
+
+        let group = groups.get(category);
+        if (!group) {
+            group = { category, parts: [], totalQty: 0, missingGeo: 0 };
+            groups.set(category, group);
+        }
+        group.parts.push({
+            rid,
+            name,
+            size,
+            qty,
+            points: hit ? hit.points : null,
+            ...(hit?.pieceKey ? { pieceKey: hit.pieceKey } : {}),
+        });
+        group.totalQty += qty;
+        if (!hit) group.missingGeo += 1;
+    }
+
+    const geometryFrom: LayoutModel["geometryFrom"] =
+        sawDxf && sawContour ? "mixed" : sawDxf ? "dxf" : sawContour ? "contour" : "none";
+
+    return {
+        groups: [...groups.values()].sort((a, b) => a.category.localeCompare(b.category, "zh-CN")),
+        hasRows,
+        hasGeometry: sawDxf || sawContour,
+        geometryFrom,
+    };
 }

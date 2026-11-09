@@ -24,6 +24,7 @@
  */
 import type { BusinessNodeSpec } from "../register";
 import { CONTOUR_BUSINESS_NODES } from "./contourNodes";
+import { LAYOUT_BUSINESS_NODES } from "./layoutNodes";
 import { IMAGE_BUSINESS_NODES } from "./imageNodes";
 import { PANEL_BUSINESS_NODES } from "./panelNodes";
 import { TABLE_BUSINESS_NODES } from "./tableNodes";
@@ -37,4 +38,5 @@ export const BUSINESS_NODE_SPECS: readonly BusinessNodeSpec[] = [
     ...PANEL_BUSINESS_NODES,
     ...TABLE_BUSINESS_NODES,
     ...CONTOUR_BUSINESS_NODES,
+    ...LAYOUT_BUSINESS_NODES,
 ];

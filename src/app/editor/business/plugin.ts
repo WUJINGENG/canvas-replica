@@ -46,6 +46,13 @@ export const BUSINESS_NODE_TYPES = {
      * 所以本节点**不带任何手绘/挖孔/矩形/布尔能力**。
      */
     contour: `${BUSINESS_PLUGIN_ID}.contour`,
+    /**
+     * 排版（排样工作台）。
+     * 接两条线：核对表（数据：分类/数量/rid）+ DXF 或轮廓（几何）。
+     * 一次排一组（按核对表「类别」列分组）；结果可反写利用率到用料表。
+     * 连线规则见 businessFlow.ts（dxf/sheet/contour → nesting → costing）。
+     */
+    nesting: `${BUSINESS_PLUGIN_ID}.nesting`,
 } as const;
 
 /** 判断一张卡是不是业务插件节点（按命名空间，不看 kind） */

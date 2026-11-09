@@ -147,6 +147,8 @@ export type BusinessData = {
     verifiedRids?: string[];
     /** 轮廓节点（自动提取）：来源/几何/参数/状态，见 BusinessContour */
     contour?: BusinessContour;
+    /** 排版节点：参数/结果/手导容器（零件列表是派生的，不存） */
+    layout?: BusinessLayout;
 };
 
 /**
@@ -300,3 +302,75 @@ export function assertNoLegacyBusinessKeys(params: Record<string, unknown> | und
 export function isBusinessNode(node: NodeModel): boolean {
     return businessOf(node) !== null;
 }
+
+/**
+ * 排版节点的业务数据。
+ *
+ * 【只存什么】**参数 + 结果 + 容器**。
+ *   零件列表（分类/名称/数量/几何）是**派生产物** —— 它来自上游的核对表行与 DXF/轮廓几何，
+ *   每次重算从来源长出来，**绝不落库**。存了就等于造第二个真相（断了线还留着）。
+ *
+ * 【单位】统一 mm（与后端排样接口一致）。
+ */
+export type BusinessLayoutRotation = "free" | "quarter" | "half" | "none";
+export type BusinessLayoutEngine = "sparrow" | "nestfab";
+export type BusinessLayoutContainerKind = "sheet" | "strip" | "outline";
+
+/** 排版参数（口径照源项目：引擎/容器/旋转/间隙/边距/时间/套数） */
+export type BusinessLayoutParams = {
+    /** 求解引擎：sparrow（默认）/ nestfab（Solid Edge CLI） */
+    engine: BusinessLayoutEngine;
+    /** 容器形态：板材 / 条带 / 不规则轮廓 */
+    containerKind: BusinessLayoutContainerKind;
+    /** 板材宽（mm；条带模式=条带宽；不规则模式由轮廓决定，此值仅参考） */
+    binWidth: number;
+    /** 板材长（mm；条带模式不用） */
+    binLength: number;
+    /** 允许旋转 */
+    rotations: BusinessLayoutRotation;
+    /** 件间距（mm） */
+    spacing: number;
+    /** 板边留边（mm；仅 nestfab 用） */
+    margin: number;
+    /** 求解时间上限（秒） */
+    timeLimitSec: number;
+    /** 生产套数（每类零件的倍数） */
+    sets: number;
+};
+
+/** 一个分类（= 一组待排）的求解结果 */
+export type BusinessLayoutResult = {
+    /** 分类名（核对表「类别」列；一组一料，不同材料不混排） */
+    category: string;
+    /** 用板张数 */
+    sheets: number;
+    /** 利用率 0~1 */
+    utilization: number;
+    /** 材料总长（sparrow 条带口径，mm） */
+    stripWidth: number;
+    /** 每件摆放位置（rid = 核对表行身份，供画布还原与反写） */
+    placements: Array<{ rid: string; x: number; y: number; angle: number; bin: number }>;
+    elapsedMs: number;
+    /** 算完的时间戳（判断是否陈旧用） */
+    at: number;
+};
+
+/** 手导的容器轮廓（不规则的皮张/板） */
+export type BusinessLayoutContainer = {
+    label: string;
+    /** 附件路径（原件在后端；几何按需解析） */
+    path: string;
+    /** 解析出的闭合轮廓点集（mm） */
+    points: Array<[number, number]>;
+};
+
+export type BusinessLayout = {
+    /** 参数（用户设定；未设则用默认值） */
+    params?: BusinessLayoutParams;
+    /** 分类 → 结果（只保留算过的组） */
+    results?: Record<string, BusinessLayoutResult>;
+    /** 手导容器轮廓（可多张） */
+    containers?: BusinessLayoutContainer[];
+    /** 最近一次求解的错误（失败才写，成功即清） */
+    error?: string;
+};

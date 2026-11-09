@@ -21,6 +21,7 @@ import { businessOf } from "../types";
 import { tableConfigOf } from "../../nodes/table/tableModel";
 import type { FlowSource, SourceProducer } from "./source";
 import { nodeTypeOf } from "./source";
+import { cachedDxfParts } from "../dxf/use-dxf-parts";
 
 /**
  * 图片（产品主图 / 模板图片）：产出**两种**原始数据。
@@ -72,19 +73,72 @@ const imageProducer: SourceProducer = (node) => {
 
 /** 图纸 DXF：一份原始数据 = 一份图纸（rows 是解析出来的行，随身份一起走）*/
 const dxfProducer: SourceProducer = (node) => {
-    const biz = businessOf(node) as { dxf?: { sourceSha256?: string }; rows?: { c?: string[] }[] } | undefined;
+    const biz = businessOf(node) as
+        | { dxf?: { sourceSha256?: string }; rows?: { c?: string[] }[]; attachment?: { path?: string } }
+        | undefined;
     const sha = String(biz?.dxf?.sourceSha256 ?? "").trim();
     if (!sha) return []; // 还没解析 → 没有原始数据
     const rows = (biz?.rows ?? []).map((r) => (Array.isArray(r?.c) ? r.c.map((x) => String(x ?? "")) : []));
+    /**
+     * ★ 几何随身份一起走（2026-11-09 补）。
+     *   以前只传 {sha256, rows}：下游（排版）拿不到点集，无法排样。
+     *   parts 从**已解析的缓存**同步取（解析在卡片挂载/上传时已经做过），
+     *   取不到就是 null —— 不在这里触发解析（producer 是同步纯函数）。
+     */
+    const path = String(biz?.attachment?.path ?? "");
+    const parts = path ? cachedDxfParts(path) : null;
     return [
         {
             fromNodeId: node.id,
             fromPort: "",
             sourceKind: "dxf",
             identity: sha,
-            payload: { sha256: sha, rows },
+            payload: { sha256: sha, rows, path, parts: parts ?? [] },
         },
     ];
+};
+
+/**
+ * 轮廓：**每一帧 = 一份几何原始数据**（像素坐标 + 该帧底图尺寸）。
+ *
+ * 为什么按帧：轮廓点的坐标系是"这张图自己的像素"，换图坐标就变；
+ *   帧上带着 imageWidth/imageHeight，下游才能换算成 mm。
+ * 没有几何（还没提取）的帧不产出 —— 不猜、不传空壳。
+ */
+const contourProducer: SourceProducer = (node) => {
+    const biz = businessOf(node) as
+        | {
+              contour?: {
+                  frames?: Array<{
+                      id?: string;
+                      source?: { path?: string };
+                      imageWidth?: number;
+                      imageHeight?: number;
+                      contours?: unknown[];
+                  }>;
+              };
+          }
+        | undefined;
+    const frames = biz?.contour?.frames ?? [];
+    const out: FlowSource[] = [];
+    for (const frame of frames) {
+        const path = String(frame?.source?.path ?? "").trim();
+        const contours = frame?.contours;
+        if (!path || !Array.isArray(contours) || contours.length === 0) continue;
+        out.push({
+            fromNodeId: node.id,
+            fromPort: "",
+            sourceKind: "parts",
+            identity: String(frame?.id ?? path),
+            payload: {
+                path,
+                imageWidth: Number(frame?.imageWidth) || 0,
+                imageHeight: Number(frame?.imageHeight) || 0,
+                contours,
+            },
+        });
+    }
+    return out;
 };
 
 /**
@@ -111,6 +165,7 @@ export const SOURCE_PRODUCERS: ReadonlyMap<string, SourceProducer> = new Map<str
     ["dxf", dxfProducer],
     ["review", rowsProducer],
     ["sheet", rowsProducer],
+    ["contour", contourProducer],
 ]);
 
 /** 这个节点会不会产出原始数据（= 能不能当上游）*/
