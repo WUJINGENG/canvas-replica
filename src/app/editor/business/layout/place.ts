@@ -128,6 +128,52 @@ export function normalizePreview(
 }
 
 /** 最终结果 → 虚拟条带 + costpro 元数据 */
+/**
+ * 把 **candidate / live 事件**摊平成与最终 result 同形的对象，好复用 normalizeOutcome。
+ *
+ * ══════════ 为什么需要（照源项目语义）══════════
+ *   源项目 App.tsx:1287「当前最优解」按钮 = 冻结当前最优解并回传（不停求解）。
+ *   我们要把"跑到一半的最优解"也存进节点，否则用户一按停止就什么都没了。
+ *   中间解在事件里是 `solution.layouts[].placed_items`（板材）或 `solution.layout.placed_items`（条带），
+ *   而 normalizeOutcome 吃的是最终 result 的 `placements[]` —— 这里只做**形状摊平**，
+ *   归一化仍然只有 normalizeOutcome 一个 owner（不写第二套）。
+ */
+export function resultLikeOfEvent(record: Record<string, unknown>): Record<string, unknown> {
+    const solution = (record.solution ?? {}) as Record<string, unknown>;
+    const placements: Record<string, unknown>[] = [];
+    const layouts = Array.isArray(solution.layouts) ? (solution.layouts as Record<string, unknown>[]) : null;
+    if (layouts) {
+        /* 板材：每张板一个 layout，bin = 板下标 */
+        layouts.forEach((layout, binIdx) => {
+            const items = layout && Array.isArray(layout.placed_items) ? (layout.placed_items as unknown[]) : [];
+            for (const item of items) placements.push({ ...(item as Record<string, unknown>), bin: binIdx });
+        });
+    } else {
+        const layout = (solution.layout ?? {}) as Record<string, unknown>;
+        const items = Array.isArray(layout.placed_items) ? (layout.placed_items as unknown[]) : [];
+        for (const item of items) placements.push({ ...(item as Record<string, unknown>), bin: 0 });
+    }
+    return {
+        placements,
+        /* 板数与条带长：事件里在顶层 costpro* 字段上（protocol.ts:28-31,50-51）*/
+        sheets: record.costproSheets,
+        stripWidth: record.costproStripWidth ?? solution.strip_width,
+        costproSheets: record.costproSheets,
+        costproPlateL: record.costproPlateL,
+        costproPlateW: record.costproPlateW,
+        costproGap: record.costproGap,
+        costproSheetOffsets: record.costproSheetOffsets,
+        costproContainers: record.costproContainers,
+        costproPlates: record.costproPlates,
+        costproStripWidth: record.costproStripWidth,
+        costproStripLength: record.costproStripLength,
+        nestSummary: record.nestSummary,
+        nestStats: record.nestStats,
+        unplaced: record.unplaced,
+        containerOverflow: record.containerOverflow,
+    };
+}
+
 export function normalizeOutcome(
     resultRaw: Record<string, unknown>,
     ctx: StripContext,

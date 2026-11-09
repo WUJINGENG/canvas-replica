@@ -49,8 +49,8 @@ import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
 } from "./business/layout/params";
-import { disposeAll, disposeNode, startRun, stopRun } from "./business/layout/runner";
-import { IDLE_STATE, type NestingUiMap } from "./business/layout/types";
+import { bestOf, disposeAll, disposeNode, startRun, stopRun } from "./business/layout/runner";
+import { IDLE_STATE, type NestingOutcome, type NestingUiMap } from "./business/layout/types";
 import { MediaViewer, type ViewerItem } from "./view/MediaViewer";
 import { Connections } from "./nodes/Connections";
 import { type ConnectionModel } from "./nodes/demoConnections";
@@ -353,56 +353,23 @@ export function EditorStage({
         setNestingUi((prev) => ({ ...prev, [nodeId]: next }));
     }, []);
 
-    /** 开始排样：校验 → 起流 → 边跑边更新运行态 → 结束时写一次节点 */
-    const startNesting = useCallback(
-        (nodeId: string) => {
-            const node = nodes.find((n) => n.id === nodeId);
-            if (!node) return;
-            /* 已有的在跑 → runner 会拒绝（in-flight 锁），这里先给用户明确反馈 */
-            const data = businessOf(node)?.layout;
-            const params = { ...DEFAULT_LAYOUT_PARAMS, ...(data?.params ?? {}) };
-            const group = layoutModelOf(nodes, connections, nodeId).groups[0] ?? null;
+    /**
+     * 每次排样的上下文（落库要用分类与两个 hash；停止/冻结时也靠它）。
+     */
+    const runMetaRef = useRef<Map<string, { category: string; paramsHash: string; partsHash: string }>>(new Map());
 
-            const built = buildNestingRequest({ params, group, containers: data?.containers });
-            if (!built.ok) {
-                patchNestingUi(nodeId, { status: "error", message: built.error });
-                return;
-            }
+    /**
+     * ★ **唯一落库入口**：把一次排版结果写进节点。
+     *   调用方三处：① 收到最终 result ② 用户点「当前最优解」 ③ 用户点「停止」。
+     *   为什么必须只有一处：写节点的字段白名单很长（costproPlates/nestSummary/...），
+     *   分散写必然出现"某条路径少带一个字段"（AGENTS §11 记过同类事故）。
+     */
+    const persistOutcome = useCallback(
+        (nodeId: string, outcome: NestingOutcome) => {
+            const meta = runMetaRef.current.get(nodeId);
+            if (!meta) return;
+            const category = meta.category;
 
-            const category = group?.category ?? "";
-            const startedAt = Date.now();
-            patchNestingUi(nodeId, { status: "running", phase: "准备中", preview: null, startedAt });
-
-            const started = startRun(nodeId, built.request, built.ridByIndex, {
-                onPhase: (phase) => {
-                    setNestingUi((prev) => {
-                        const cur = prev[nodeId];
-                        return {
-                            ...prev,
-                            [nodeId]: {
-                                status: "running",
-                                phase,
-                                preview: cur?.status === "running" ? cur.preview : null,
-                                startedAt: cur?.status === "running" ? cur.startedAt : startedAt,
-                            },
-                        };
-                    });
-                },
-                onPreview: (preview) => {
-                    setNestingUi((prev) => {
-                        const cur = prev[nodeId];
-                        return {
-                            ...prev,
-                            [nodeId]: {
-                                status: "running",
-                                phase: cur?.status === "running" ? cur.phase : "探索中",
-                                preview,
-                                startedAt: cur?.status === "running" ? cur.startedAt : startedAt,
-                            },
-                        };
-                    });
-                },
-                onResult: (outcome) => {
                     /* ★ 只写一次节点（撤销粒度 = 1 次排样）*/
                     setNodes((prev) =>
                         prev.map((n) => {
@@ -440,13 +407,75 @@ export function EditorStage({
                                 placements: outcome.placements,
                                 elapsedMs: outcome.elapsedMs,
                                 at: Date.now(),
-                                paramsHash: built.paramsHash,
-                                partsHash: built.partsHash,
+                                paramsHash: meta.paramsHash,
+                                partsHash: meta.partsHash,
                             };
                             return withBusiness(n, { layout: { ...prevData, results, error: undefined } });
                         }),
                     );
-                    patchNestingUi(nodeId, { status: "done", at: Date.now() });
+        },
+        [setNodes],
+    );
+
+    /** 开始排样：校验 → 起流 → 边跑边更新运行态 → 结束时写一次节点 */
+    const startNesting = useCallback(
+        (nodeId: string) => {
+            const node = nodes.find((n) => n.id === nodeId);
+            if (!node) return;
+            /* 已有的在跑 → runner 会拒绝（in-flight 锁），这里先给用户明确反馈 */
+            const data = businessOf(node)?.layout;
+            const params = { ...DEFAULT_LAYOUT_PARAMS, ...(data?.params ?? {}) };
+            const group = layoutModelOf(nodes, connections, nodeId).groups[0] ?? null;
+
+            const built = buildNestingRequest({ params, group, containers: data?.containers });
+            if (!built.ok) {
+                patchNestingUi(nodeId, { status: "error", message: built.error });
+                return;
+            }
+
+            const category = group?.category ?? "";
+            const startedAt = Date.now();
+            patchNestingUi(nodeId, { status: "running", phase: "准备中", preview: null, startedAt });
+
+            /* 落库上下文（分类 + 两个 hash）—— 冻结/停止时 persistOutcome 要用 */
+            runMetaRef.current.set(nodeId, {
+                category,
+                paramsHash: built.paramsHash,
+                partsHash: built.partsHash,
+            });
+            const started = startRun(nodeId, built.request, built.ridByIndex, {
+                onPhase: (phase) => {
+                    setNestingUi((prev) => {
+                        const cur = prev[nodeId];
+                        return {
+                            ...prev,
+                            [nodeId]: {
+                                status: "running",
+                                phase,
+                                preview: cur?.status === "running" ? cur.preview : null,
+                                startedAt: cur?.status === "running" ? cur.startedAt : startedAt,
+                            },
+                        };
+                    });
+                },
+                onPreview: (preview) => {
+                    setNestingUi((prev) => {
+                        const cur = prev[nodeId];
+                        return {
+                            ...prev,
+                            [nodeId]: {
+                                status: "running",
+                                phase: cur?.status === "running" ? cur.phase : "探索中",
+                                preview,
+                                startedAt: cur?.status === "running" ? cur.startedAt : startedAt,
+                            },
+                        };
+                    });
+                },
+                onResult: (outcome) => {
+                    /* ★ 走唯一落库入口 */
+                    persistOutcome(nodeId, outcome);
+
                 },
                 onError: (message) => {
                     patchNestingUi(nodeId, { status: "error", message });
@@ -458,11 +487,37 @@ export function EditorStage({
         [nodes, connections, patchNestingUi],
     );
 
-    /** 停止排样（流在 runner 里，这里只是让它 abort）*/
-    const stopNesting = useCallback((nodeId: string) => {
-        stopRun(nodeId);
-        patchNestingUi(nodeId, IDLE_STATE);
-    }, [patchNestingUi]);
+    /**
+     * 停止排样（流在 runner 里，这里只是让它 abort）。
+     * ★ 停止前先把**已收到的最优解**存进节点 —— 否则跑到一半按停止，结果全丢
+     *   （用户 2026-11-09：「一直探索，无法固定结果，停止就保存不了」）。
+     */
+    const stopNesting = useCallback(
+        (nodeId: string) => {
+            const best = bestOf(nodeId);
+            if (best) persistOutcome(nodeId, best);
+            stopRun(nodeId);
+            patchNestingUi(nodeId, IDLE_STATE);
+        },
+        [patchNestingUi, persistOutcome],
+    );
+
+    /**
+     * 冻结「当前最优解」（照源项目 App.tsx:1287：落库 + 可继续探索，**不停求解**）。
+     */
+    const freezeNesting = useCallback(
+        (nodeId: string) => {
+            const best = bestOf(nodeId);
+            if (!best) return;
+            persistOutcome(nodeId, best);
+            /* 用 setNestingUi 直接更新：patchNestingUi 的签名是"直接给新状态"，不接受更新函数 */
+            setNestingUi((prev) => {
+                const cur = prev[nodeId];
+                return cur && cur.status === "running" ? { ...prev, [nodeId]: { ...cur, frozen: true } } : prev;
+            });
+        },
+        [persistOutcome],
+    );
 
     /** 切画布/卸载时把还在跑的流全部停掉（避免后台白算）*/
     useEffect(() => () => disposeAll(), []);
@@ -1265,6 +1320,7 @@ export function EditorStage({
                     nestingUi={nestingUi}
                     onStartNesting={startNesting}
                     onStopNesting={stopNesting}
+                    onFreezeNesting={freezeNesting}
                 connections={() => connections}
                 runIntent={runIntentForDoc}
                 /** 源码 cs(id, additive) L64435：正文点上游文本卡按钮 → 选中它 */

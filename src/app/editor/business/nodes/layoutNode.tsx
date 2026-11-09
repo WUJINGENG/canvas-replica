@@ -696,17 +696,31 @@ export function LayoutNode({ node }: NodeBodyProps) {
                     /* 照轮廓卡：图标 + 文字，主键用 .generation-card-graph-run（蓝底）*/
                     <span className="contour-footer-actions" {...V}>
                         {isRunningNow ? (
-                            /* 排样中：同一个位置变「停止」（流在 runner.ts，这里只是让它 abort）*/
-                            <button
-                                type="button"
-                                className="generation-card-run"
-                                title="停止当前排样（后端那次求解也会收到停止请求）"
-                                onClick={() => doc.onStopNesting?.(node.id)}
-                                {...V}
-                            >
-                                <span dangerouslySetInnerHTML={{ __html: STOP_ICON }} {...V} />
-                                <b {...V}>停止</b>
-                            </button>
+                            /* 排样中给两个键（照源项目 App.tsx:1287 Live search / 当前最优解）：
+                               · 「当前最优解」= 把**已经搜到的最好可行解**存进节点，**不停求解**
+                                 （源项目 setSolverLive(false) 只是冻结显示；这里同时落库，否则刷新就丢）
+                               · 「停止」= 让前端流 + 后端求解一起停（停之前也会自动存一次最优解）*/
+                            <>
+                                <button
+                                    type="button"
+                                    className="generation-card-run"
+                                    title="把当前搜到的最优解存进节点（可继续探索，不影响求解）"
+                                    onClick={() => doc.onFreezeNesting?.(node.id)}
+                                    {...V}
+                                >
+                                    <b {...V}>当前最优解</b>
+                                </button>
+                                <button
+                                    type="button"
+                                    className="generation-card-run"
+                                    title="停止当前排样（停止前会自动保存当前最优解）"
+                                    onClick={() => doc.onStopNesting?.(node.id)}
+                                    {...V}
+                                >
+                                    <span dangerouslySetInnerHTML={{ __html: STOP_ICON }} {...V} />
+                                    <b {...V}>停止</b>
+                                </button>
+                            </>
                         ) : (
                         <button
                             type="button"

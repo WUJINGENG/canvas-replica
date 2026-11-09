@@ -316,6 +316,8 @@ export type NestingUiState =
           startedAt: number;
           /** nestfab 排队提示（后端单席位串行）*/
           queued?: boolean;
+          /** 用户已点「当前最优解」冻结结果（照源项目 App.tsx:1287 resultMode='checked'）*/
+          frozen?: boolean;
       }
     | { status: "done"; at: number }
     | { status: "error"; message: string };

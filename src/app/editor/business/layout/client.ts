@@ -14,7 +14,7 @@
  */
 import { streamNesting } from "../../../platform/backend";
 import type { NestingOutcome, NestingPreview, NestingRequest, NestingUiState } from "./types";
-import { normalizePreview, normalizeOutcome, stripContextOf } from "./place";
+import { normalizePreview, normalizeOutcome, resultLikeOfEvent, stripContextOf } from "./place";
 import type { StripContext } from "./place";
 import type { RawEventRecord } from "./parse";
 
@@ -27,6 +27,13 @@ export type NestingCallbacks = {
     /** 中间解（已按 intervalMs 节流；坐标已是虚拟条带 mm）*/
     onPreview?: (preview: NestingPreview) => void;
     onResult: (outcome: NestingOutcome) => void;
+    /**
+     * 可行解（candidate）快照 —— 供「当前最优解」按钮与「停止时保存」用。
+     * 与 onPreview 的区别：preview 是**节流的画布帧**，这个是**完整 outcome**（可落库）。
+     * 依据：sparrowNativeService.js:13-14 「candidate = 可行解 / live = 过程快照（可能重叠）」，
+     *      所以只有 candidate 能当"最优解"存下来。
+     */
+    onCandidate?: (outcome: NestingOutcome) => void;
     onError: (message: string) => void;
     onRunId?: (runId: string) => void;
 };
@@ -101,6 +108,12 @@ export function startNesting(
                     if (record.type === "live" || record.type === "candidate") {
                         const preview = normalizePreview(record, ctx, ridByIndex);
                         if (preview) pushPreview(preview);
+                        /* ★ 只有 candidate（可行解）才记成"当前最优解" —— live 是过程快照，可能重叠，
+                              不能当结果显示/落库（sparrowNativeService.js:13-14）。*/
+                        if (record.type === "candidate") {
+                            const outcome = normalizeOutcome(resultLikeOfEvent(record), ctx, ridByIndex);
+                            if (outcome) callbacks.onCandidate?.(outcome);
+                        }
                     }
                 },
                 controller.signal,

@@ -175,6 +175,40 @@ function stripContextOf(request) {
     /* sparrow 不返回官方 offsets（后端只有 NestFab 的 refX）→ 这里不给，走兜底 */
   };
 }
+function resultLikeOfEvent(record) {
+  const solution = record.solution ?? {};
+  const placements = [];
+  const layouts = Array.isArray(solution.layouts) ? solution.layouts : null;
+  if (layouts) {
+    layouts.forEach((layout, binIdx) => {
+      const items = layout && Array.isArray(layout.placed_items) ? layout.placed_items : [];
+      for (const item of items) placements.push({ ...item, bin: binIdx });
+    });
+  } else {
+    const layout = solution.layout ?? {};
+    const items = Array.isArray(layout.placed_items) ? layout.placed_items : [];
+    for (const item of items) placements.push({ ...item, bin: 0 });
+  }
+  return {
+    placements,
+    /* 板数与条带长：事件里在顶层 costpro* 字段上（protocol.ts:28-31,50-51）*/
+    sheets: record.costproSheets,
+    stripWidth: record.costproStripWidth ?? solution.strip_width,
+    costproSheets: record.costproSheets,
+    costproPlateL: record.costproPlateL,
+    costproPlateW: record.costproPlateW,
+    costproGap: record.costproGap,
+    costproSheetOffsets: record.costproSheetOffsets,
+    costproContainers: record.costproContainers,
+    costproPlates: record.costproPlates,
+    costproStripWidth: record.costproStripWidth,
+    costproStripLength: record.costproStripLength,
+    nestSummary: record.nestSummary,
+    nestStats: record.nestStats,
+    unplaced: record.unplaced,
+    containerOverflow: record.containerOverflow
+  };
+}
 function normalizeOutcome(resultRaw, ctx, ridByIndex) {
   const rawList = Array.isArray(resultRaw.placements) ? resultRaw.placements : [];
   const raw = collectRaw(rawList, ridByIndex, 0);
@@ -609,6 +643,64 @@ var square = (x, y) => [
 }
 console.log(`
 [\u5F52\u4E00\u5316] \u901A\u8FC7 ${pass} \u6761`);
+{
+  const sheetsEvent = {
+    kind: "event",
+    type: "candidate",
+    costproSheets: 2,
+    costproPlateL: 1e3,
+    costproPlateW: 600,
+    costproGap: 100,
+    solution: {
+      layouts: [
+        { placed_items: [{ item_id: 0, transformation: { rotation: 0, translation: [10, 20] } }] },
+        { placed_items: [{ item_id: 1, transformation: { rotation: 0, translation: [30, 40] } }] }
+      ]
+    }
+  };
+  const like1 = resultLikeOfEvent(sheetsEvent);
+  const pl1 = like1.placements;
+  eq("\u677F\u6750 candidate \u644A\u5E73\u540E 2 \u4EF6", pl1.length, 2, "App.tsx:1287 \u51BB\u7ED3\u6700\u4F18\u89E3");
+  eq("\u7B2C 1 \u4EF6 bin", pl1[0].bin, 0, "layouts \u4E0B\u6807");
+  eq("\u7B2C 2 \u4EF6 bin", pl1[1].bin, 1, "layouts \u4E0B\u6807");
+  eq("sheets \u900F\u4F20", like1.sheets, 2, "protocol.ts:28");
+  eq("plateL \u900F\u4F20", like1.costproPlateL, 1e3, "protocol.ts:29");
+  const req2 = {
+    parts: [
+      { name: "r0", points: [[0, 0], [100, 0], [100, 100], [0, 100]], qty: 1 },
+      { name: "r1", points: [[0, 0], [100, 0], [100, 100], [0, 100]], qty: 1 }
+    ],
+    binWidth: 600,
+    binLength: 1e3,
+    spacing: 0,
+    edgeSpacingMm: 0,
+    rotations: { kind: "continuous" },
+    timeLimitSec: 5,
+    mode: "sheets"
+  };
+  const ctx2 = stripContextOf(req2);
+  const out2 = normalizeOutcome(like1, ctx2, ["r0", "r1"]);
+  eq("\u677F\u6750 candidate \u80FD\u5F52\u4E00\u5316\u6210 outcome", !!out2, true, "\u5426\u5219\u300C\u5F53\u524D\u6700\u4F18\u89E3\u300D\u6309\u94AE\u65E0\u4ECE\u843D\u5E93");
+  if (out2) {
+    eq("outcome \u4EF6\u6570", out2.placements.length, 2, "\u540C\u4E0A");
+    eq("outcome mode", out2.mode, "sheets", "\u6709 layouts \u5C31\u662F\u677F\u6750");
+    eq("outcome sheets", out2.sheets, 2, "\u53D6 costproSheets\uFF0C\u4E0D\u81EA\u5DF1\u91CD\u7B97");
+  }
+  const stripEvent = {
+    kind: "event",
+    type: "candidate",
+    costproStripWidth: 800,
+    solution: {
+      strip_width: 800,
+      layout: { placed_items: [{ item_id: 0, transformation: { rotation: 0, translation: [5, 6] } }] }
+    }
+  };
+  const like2 = resultLikeOfEvent(stripEvent);
+  const pl2 = like2.placements;
+  eq("\u6761\u5E26 candidate \u644A\u5E73\u540E 1 \u4EF6", pl2.length, 1, "solution.layout.placed_items");
+  eq("\u6761\u5E26 bin \u6052 0", pl2[0].bin, 0, "\u5355\u6761\u5E26\u65E0\u677F\u53F7");
+  eq("stripWidth \u53D6 costproStripWidth", like2.stripWidth, 800, "protocol.ts:50");
+}
 if (failures.length) {
   console.error(`\u5931\u8D25 ${failures.length} \u6761\uFF1A
 `);
@@ -616,4 +708,5 @@ if (failures.length) {
 `);
   process.exit(1);
 }
+console.log(`[\u5F52\u4E00\u5316] \u901A\u8FC7 ${pass} \u6761`);
 console.log("[\u5F52\u4E00\u5316] \u5168\u90E8\u901A\u8FC7 \u2705");

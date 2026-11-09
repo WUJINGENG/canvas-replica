@@ -22,6 +22,8 @@ import type { NestingRequest } from "./types";
 
 /** nodeId → 正在跑的流 */
 const runs = new Map<string, NestingRun>();
+/** nodeId → 已收到的**最优 outcome**（candidate 可行解；供「当前最优解」/停止时落库）*/
+const bests = new Map<string, import("./types").NestingOutcome>();
 /** nodeId → 后端 runId（停止时要靠它通知后端真正停下）*/
 const runIds = new Map<string, string>();
 
@@ -59,8 +61,14 @@ export function startRun(
     if (existing && !existing.isDone()) {
         return { ok: false, error: "这个排版节点正在排样中，请先停止" };
     }
+    /* 新一轮开始 → 上一轮的最优解作废（避免"停止后存到上上次的结果"）*/
+    bests.delete(nodeId);
     const run = startNesting(request, ridByIndex, {
         ...callbacks,
+        onCandidate: (outcome) => {
+            bests.set(nodeId, outcome);
+            callbacks.onCandidate?.(outcome);
+        },
         onRunId: (rid) => {
             runIds.set(nodeId, rid);
         },
@@ -90,6 +98,15 @@ export function stopRun(nodeId: string): void {
     run.abort();
     runs.delete(nodeId);
     runIds.delete(nodeId);
+}
+
+/**
+ * 该节点当前已知的**最优解**。
+ * 用途：①「当前最优解」按钮 ②按「停止」时兜底保存（否则跑到一半的结果全丢）。
+ * ⚠ 只在 candidate 事件里更新（可行解）；live 过程快照不进这里。
+ */
+export function bestOf(nodeId: string): import("./types").NestingOutcome | null {
+    return bests.get(nodeId) ?? null;
 }
 
 /** 该节点现在是否在跑（同步判断，不受 React 渲染影响）*/

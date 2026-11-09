@@ -9,6 +9,7 @@
  *   nestfab placements：name 形如 `rid#copyIndex`，angle 已是度
  */
 import { normalizeOutcome, stripContextOf } from "../src/app/editor/business/layout/client";
+import { resultLikeOfEvent } from "../src/app/editor/business/layout/place";
 import type { NestingRequest } from "../src/app/editor/business/layout/types";
 
 let pass = 0;
@@ -307,9 +308,81 @@ const square = (x: number, y: number): number[][] => [
 
 /* ══════════════ 汇总 ══════════════ */
 console.log(`\n[归一化] 通过 ${pass} 条`);
+/* ══════════════ ⑨ candidate 事件 → 可落库的 outcome（「当前最优解」的底座）══════════════ */
+
+/*
+ * 依据：源项目 App.tsx:1287「当前最优解」= 冻结当前最优解并回传；而中间解在事件里是
+ *   solution.layouts[].placed_items（板材）或 solution.layout.placed_items（条带），
+ *   与最终 result 的 placements[] 形状不同 → 需要 resultLikeOfEvent 摊平（只摊平，不复写归一化）。
+ * 依据（事件字段位置）：protocol.ts:22-51（costpro* 在事件顶层）。
+ */
+{
+    /* ① 板材：两张板，每张 1 件 —— bin 必须按 layout 下标填 */
+    const sheetsEvent: Record<string, unknown> = {
+        kind: "event",
+        type: "candidate",
+        costproSheets: 2,
+        costproPlateL: 1000,
+        costproPlateW: 600,
+        costproGap: 100,
+        solution: {
+            layouts: [
+                { placed_items: [{ item_id: 0, transformation: { rotation: 0, translation: [10, 20] } }] },
+                { placed_items: [{ item_id: 1, transformation: { rotation: 0, translation: [30, 40] } }] },
+            ],
+        },
+    };
+    const like1 = resultLikeOfEvent(sheetsEvent);
+    const pl1 = like1.placements as Record<string, unknown>[];
+    eq("板材 candidate 摊平后 2 件", pl1.length, 2, "App.tsx:1287 冻结最优解");
+    eq("第 1 件 bin", pl1[0].bin, 0, "layouts 下标");
+    eq("第 2 件 bin", pl1[1].bin, 1, "layouts 下标");
+    eq("sheets 透传", like1.sheets, 2, "protocol.ts:28");
+    eq("plateL 透传", like1.costproPlateL, 1000, "protocol.ts:29");
+
+    const req2: NestingRequest = {
+        parts: [
+            { name: "r0", points: [[0, 0], [100, 0], [100, 100], [0, 100]], qty: 1 },
+            { name: "r1", points: [[0, 0], [100, 0], [100, 100], [0, 100]], qty: 1 },
+        ],
+        binWidth: 600,
+        binLength: 1000,
+        spacing: 0,
+        edgeSpacingMm: 0,
+        rotations: { kind: "continuous" },
+        timeLimitSec: 5,
+        mode: "sheets",
+    };
+    const ctx2 = stripContextOf(req2);
+    const out2 = normalizeOutcome(like1, ctx2, ["r0", "r1"]);
+    eq("板材 candidate 能归一化成 outcome", !!out2, true, "否则「当前最优解」按钮无从落库");
+    if (out2) {
+        eq("outcome 件数", out2.placements.length, 2, "同上");
+        eq("outcome mode", out2.mode, "sheets", "有 layouts 就是板材");
+        eq("outcome sheets", out2.sheets, 2, "取 costproSheets，不自己重算");
+    }
+
+    /* ② 条带：单个 layout —— bin 恒 0 */
+    const stripEvent: Record<string, unknown> = {
+        kind: "event",
+        type: "candidate",
+        costproStripWidth: 800,
+        solution: {
+            strip_width: 800,
+            layout: { placed_items: [{ item_id: 0, transformation: { rotation: 0, translation: [5, 6] } }] },
+        },
+    };
+    const like2 = resultLikeOfEvent(stripEvent);
+    const pl2 = like2.placements as Record<string, unknown>[];
+    eq("条带 candidate 摊平后 1 件", pl2.length, 1, "solution.layout.placed_items");
+    eq("条带 bin 恒 0", pl2[0].bin, 0, "单条带无板号");
+    eq("stripWidth 取 costproStripWidth", like2.stripWidth, 800, "protocol.ts:50");
+}
+
 if (failures.length) {
     console.error(`失败 ${failures.length} 条：\n`);
     for (const f of failures) console.error(`  ✗ ${f}\n`);
     process.exit(1);
 }
+console.log(`[归一化] 通过 ${pass} 条`);
 console.log("[归一化] 全部通过 ✅");

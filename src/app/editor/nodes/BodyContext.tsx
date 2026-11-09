@@ -62,6 +62,8 @@ export type BodyDoc = {
     onStartNesting?: (nodeId: string) => void;
     /** 停止某个排版节点的排样（用户点「停止」）*/
     onStopNesting?: (nodeId: string) => void;
+    /** 冻结当前最优解并落库（照源项目 App.tsx:1287；不停求解）*/
+    onFreezeNesting?: (nodeId: string) => void;
     /** 当前高亮的来源行（用料表点行后置上）；模板图片卡据此把对应文字框画出来 */
     /** 当前被点中的真身行 id（一个字符串；不再需要"属于哪个节点"）*/
     highlightedRid?: string | null;
@@ -157,6 +159,7 @@ export function BodyDocProvider({
     nestingUi,
     onStartNesting,
     onStopNesting,
+    onFreezeNesting,
     connections,
     runIntent,
     midjourneyEngines,
@@ -192,6 +195,7 @@ export function BodyDocProvider({
     nestingUi?: NestingUiMap;
     onStartNesting?: (nodeId: string) => void;
     onStopNesting?: (nodeId: string) => void;
+    onFreezeNesting?: (nodeId: string) => void;
     highlightedRid?: string | null;
     connections: () => { from: string; to: string; toPort?: string; kind?: string }[];
     runIntent: (intent: Intent) => void;
@@ -243,6 +247,7 @@ export function BodyDocProvider({
         nestingUi,
         onStartNesting,
         onStopNesting,
+        onFreezeNesting,
         updateNode: onUpdateNode,
         patchNodes: onPatchNodes,
         connections,
