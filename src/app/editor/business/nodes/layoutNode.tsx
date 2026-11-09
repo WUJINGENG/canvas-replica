@@ -228,8 +228,23 @@ export function LayoutNode({ node }: NodeBodyProps) {
             return w === params.binWidth && l === params.binLength;
         })?.[0] ?? "custom";
 
-    /** 能开始排样：可编辑 + 有零件 + 无缺几何 + 当前没在跑 */
-    const canRun = editable && !!group && missing === 0 && !isRunningNow;
+    /**
+     * 缺几何的零件（名称 + rid）。
+     * 用处：① 点排版前弹确认时列出名字 ② 底部提示点名 ③ 列表行标红。
+     * 判定口径见 flow/queries.ts:321 —— 按「子部件名称」去 DXF 的 pieceName 里找，
+     * 找不到就是缺（常见原因：名称有空格/全角/后缀差异，或 DXF 里确实没这个件）。
+     */
+    const missingParts = (group?.parts ?? []).filter((p) => !p.points);
+    const missingNames = missingParts.map((p) => p.name || p.rid);
+    /** 有几何、真能排的零件数 */
+    const usableCount = (group?.parts.length ?? 0) - missingParts.length;
+
+    /**
+     * 能开始排样：可编辑 + 有零件 + **至少一件有几何** + 当前没在跑。
+     * 用户口径 2026-11-09（方案 C）：缺部分几何不再一刀切禁用，
+     * 改成"能点，但点下去先确认只排其余部分"。
+     */
+    const canRun = editable && !!group && usableCount > 0 && !isRunningNow;
 
     /* 参数单元格（照轮廓卡 paramCell：label > span + 控件）*/
     const cell = (label: string, control: React.ReactNode) => (
@@ -424,8 +439,12 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                         {group.parts.map((part) => (
                                             <div
                                                 key={part.rid}
-                                                className="layout-part-row"
-                                                title={`${part.name || "(未命名)"} · ${part.size || "无尺寸"} · ${part.rid}`}
+                                                className={`layout-part-row${part.points ? "" : " is-missing"}`}
+                                                title={
+                                                    part.points
+                                                        ? `${part.name || "(未命名)"} · ${part.size || "无尺寸"} · ${part.rid}`
+                                                        : `${part.name || "(未命名)"} · 缺几何（名称没对上 DXF）· ${part.rid}`
+                                                }
                                                 {...V}
                                             >
                                                 <span className="layout-part-thumb" {...V}>
@@ -472,7 +491,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                           : !model.hasRows
                             ? "连核对表与 DXF/轮廓后开始排版"
                             : missing > 0
-                              ? `${missing} 种零件缺几何`
+                              ? `${missing} 种缺几何：${missingNames.slice(0, 3).join("、")}${missingNames.length > 3 ? "…" : ""}（名称没对上 DXF）`
                               : savedResult
                                 ? `已排：${savedResult.sheets} 张 · 利用率 ${(savedResult.utilization * 100).toFixed(1)}%`
                                 : "准备就绪 · 下方是排版预览"
@@ -507,6 +526,17 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                         : "开始排版当前分类"
                             }
                             onClick={() => {
+                                /* 方案 C：缺几何时先确认（照项目惯例用 window.confirm，无 Modal 组件）*/
+                                if (missingParts.length > 0) {
+                                    const shown = missingNames.slice(0, 6).join("、");
+                                    const more = missingNames.length > 6 ? ` 等 ${missingNames.length} 种` : "";
+                                    const ok = window.confirm(
+                                        `有 ${missingParts.length} 种零件缺几何，只排其余 ${usableCount} 种？\n\n` +
+                                            `缺几何：${shown}${more}\n\n` +
+                                            "（缺几何 = 核对表的「子部件名称」在 DXF 里找不到同名件）",
+                                    );
+                                    if (!ok) return;
+                                }
                                 /* 起排样：校验 → 起流 → 落状态都在 EditorStage（流在 runner.ts 持有）*/
                                 doc.onStartNesting?.(node.id);
                             }}

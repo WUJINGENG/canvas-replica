@@ -1836,3 +1836,15 @@
   top: 100%;
   pointer-events: auto;
 }
+
+/* 缺几何的零件行标红（用户口径 2026-11-09：要能一眼看出哪行没对上 DXF）*/
+.layout-part-row.is-missing > b {
+  color: var(--danger);
+}
+.layout-part-row.is-missing > .layout-part-thumb > i {
+  background: var(--danger);
+}
+.layout-part-row.is-missing > em {
+  color: var(--danger);
+  opacity: 0.75;
+}
