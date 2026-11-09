@@ -169,8 +169,6 @@ function normalizeOutcome(resultRaw, ctx, ridByIndex) {
   const backendStripWidth = Number(resultRaw.stripWidth ?? resultRaw.strip_width ?? 0) || 0;
   const realSheets = Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : ctx.mode === "sheets" ? sheetCount : Math.max(1, Math.ceil((backendStripWidth - 1e-6) / Math.max(1, ctx.plateW)));
   const strip = buildVirtualStrip(withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount);
-  const utilRaw = Number(resultRaw.utilization ?? 0);
-  const utilization = Number.isFinite(utilRaw) ? Math.min(1, Math.max(0, utilRaw / 100)) : 0;
   const officialBins = Array.isArray(resultRaw.bins) ? resultRaw.bins : [];
   const rawByBin = /* @__PURE__ */ new Map();
   for (let i = 0; i < rawList.length; i += 1) {
@@ -189,10 +187,13 @@ function normalizeOutcome(resultRaw, ctx, ridByIndex) {
       const n = Number(v);
       return Number.isFinite(n) ? n : void 0;
     };
+    const agg = /* @__PURE__ */ new Map();
+    for (const p of inPlate) agg.set(p.rid, (agg.get(p.rid) ?? 0) + 1);
     return {
       index: num(bin.index) ?? i + 1,
       name: bin.name ? String(bin.name) : void 0,
       items: inPlate.length,
+      parts: [...agg.entries()].map(([name, qty]) => ({ name, qty })),
       /* 板内已排 + edge（画布可视口径，solver.worker.ts:563）*/
       usedMm: Math.round(((rawByBin.get(i) ?? 0) + ctx.edge) * 100) / 100,
       utilization: num(bin.utilization),
@@ -205,13 +206,46 @@ function normalizeOutcome(resultRaw, ctx, ridByIndex) {
       isLast: i === strip.plates.length - 1
     };
   });
+  const backendSummary = resultRaw.nestSummary;
+  const nestSummary = (() => {
+    if (backendSummary && typeof backendSummary === "object") {
+      const nm = (v) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : 0;
+      };
+      return {
+        sheetsUsed: nm(backendSummary.sheetsUsed),
+        nests: nm(backendSummary.nests),
+        partsNested: nm(backendSummary.partsNested),
+        totalPartAreaMm2: nm(backendSummary.totalPartAreaMm2),
+        usedSheetAreaMm2: nm(backendSummary.usedSheetAreaMm2),
+        utilization: nm(backendSummary.utilization),
+        nestLengthMm: nm(backendSummary.nestLengthMm),
+        nestEfficiency: null
+      };
+    }
+    const list = officialBins.filter(Boolean);
+    if (!list.length) return void 0;
+    const usedList = list.filter((b) => (Number(b.partCount) || 0) > 0);
+    const totalPart = list.reduce((n, b) => n + (Number(b.partAreaMm2) || 0), 0);
+    const usedArea = usedList.reduce((n, b) => n + (Number(b.sheetAreaMm2) || 0), 0);
+    return {
+      sheetsUsed: usedList.length,
+      nests: strip.plates.length,
+      partsNested: list.reduce((n, b) => n + (Number(b.partCount) || 0), 0),
+      totalPartAreaMm2: Math.round(totalPart),
+      usedSheetAreaMm2: Math.round(usedArea),
+      utilization: usedArea > 0 ? totalPart / usedArea * 100 : 0,
+      nestLengthMm: list.reduce((n, b) => n + (Number(b.nestLengthMm) || 0), 0),
+      nestEfficiency: null
+    };
+  })();
   const engineRaw = String(resultRaw.engine ?? "").toLowerCase();
   return {
     engine: engineRaw.includes("nestfab") ? "nestfab" : "sparrow",
     mode: ctx.mode,
     /* sheets = 实际板数（报表口径）*/
     sheets: realSheets,
-    utilization,
     density: Number(resultRaw.density ?? 0) || 0,
     /* stripWidth = 后端条带总长（条带模式）；板材模式下它是单板宽，画框用 costproPlateL */
     stripWidth: backendStripWidth || strip.width,
@@ -225,7 +259,10 @@ function normalizeOutcome(resultRaw, ctx, ridByIndex) {
     costproPlateW: ctx.plateW,
     costproGap: ctx.mode === "sheets" ? 100 : 0,
     costproStripLength: ctx.mode === "sheets" ? void 0 : ctx.plateL,
-    costproPlates: plates
+    costproPlates: plates,
+    ...nestSummary ? { nestSummary } : {},
+    /* 条带可用宽度 = binWidth − 2×edge（solver.worker.ts:729 同式；板材模式无此概念）*/
+    ...ctx.mode === "strip" ? { costproStripWidth: Math.max(1, ctx.plateW - 2 * ctx.edge) } : {}
   };
 }
 
@@ -293,7 +330,7 @@ var square = (x, y) => [
   if (!out) {
     failures.push("sparrow \u5F52\u4E00\u5316\u8FD4\u56DE null\uFF08\u4E0D\u5E94\u8BE5\uFF09");
   } else {
-    near("\u5229\u7528\u7387 \u767E\u5206\u6570\u21920~1", out.utilization, 0.7656, 1e-9, "sparrowNativeService.js:508 \u540E\u7AEF \xD7100");
+    near("\u540E\u7AEF\u5BC6\u5EA6\u539F\u6837\u4FDD\u7559", out.density, 0.8, 1e-9, "solution.density \u539F\u6837\u900F\u4F20\uFF0C\u4E0D\u5F53\u5229\u7528\u7387\u7528");
     eq("\u5F20\u6570\u539F\u6837", out.sheets, 2, "sparrowNativeService.js:493");
     eq("\u6761\u5E26\u603B\u957F", out.stripWidth, 4880, "sparrowNativeService.js:495");
     eq("\u4EF6\u6570", out.placements.length, 2, "\u4E24\u4EF6\u90FD\u8981\u4FDD\u7559");
@@ -430,7 +467,114 @@ var square = (x, y) => [
   eq("\u677F0 hasOffcut \u900F\u4F20", p0?.hasOffcut, true, "nestStats.js:103");
   eq("\u677F0 name \u900F\u4F20", p0?.name, "Sheet 1", "nestStats.js:106");
   eq("isLast \u53EA\u6807\u6700\u540E\u4E00\u5F20", [p0?.isLast, p1?.isLast], [false, true], "WoodPage.jsx:469 \u515C\u5E95\u53E3\u5F84");
-  near("\u6574\u4F53 utilization \u6298\u5C0F\u6570", out.utilization, 0.8, 1e-9, "sparrowNativeService.js:994 \u767E\u5206\u6570\u21920~1");
+  eq("\u5F52\u4E00\u5316\u7ED3\u679C\u4E0D\u5E26 utilization", "utilization" in out, false, "App.tsx:868-872 \u6D3E\u751F\u53E3\u5F84");
+}
+{
+  const raw = {
+    engine: "sparrow-native",
+    mode: "sheets",
+    sheets: 2,
+    density: 87.5,
+    stripWidth: 2e3,
+    elapsedMs: 10,
+    placements: [
+      {
+        name: "rA",
+        translation: [100, 0],
+        rotation: 0,
+        sheetIndex: 0,
+        points: [[100, 0], [150, 0], [150, 40], [100, 40]]
+      },
+      {
+        name: "rA",
+        translation: [200, 0],
+        rotation: 0,
+        sheetIndex: 0,
+        points: [[200, 0], [250, 0], [250, 40], [200, 40]]
+      },
+      {
+        name: "rB",
+        translation: [20, 0],
+        rotation: 0,
+        sheetIndex: 1,
+        points: [[20, 0], [35, 0], [35, 30], [20, 30]]
+      }
+    ],
+    bins: [
+      {
+        index: 1,
+        name: "Sheet 1",
+        partCount: 2,
+        utilization: 88.5,
+        fillDensity: 91.2,
+        nestLengthMm: 150,
+        partAreaMm2: 2e6,
+        sheetAreaMm2: 244e4,
+        hasOffcut: true
+      },
+      {
+        index: 2,
+        name: "Sheet 2",
+        partCount: 1,
+        utilization: 12.3,
+        fillDensity: 20,
+        nestLengthMm: 35,
+        partAreaMm2: 105e3,
+        sheetAreaMm2: 244e4,
+        hasOffcut: true
+      }
+    ]
+  };
+  const ctx = stripContextOf({
+    mode: "sheets",
+    binWidth: 1220,
+    binLength: 2440,
+    edgeSpacingMm: 5
+  });
+  const out = normalizeOutcome(raw, ctx, ["rA", "rB"]);
+  if (!out) throw new Error("\u5F52\u4E00\u5316\u8FD4\u56DE\u7A7A");
+  near("density \u539F\u6837\u900F\u4F20\uFF08\u4E0D\u6298\u7B97\uFF09", out.density, 87.5, 1e-9, "solution.density \u662F\u540E\u7AEF\u539F\u503C\uFF0C\u5229\u7528\u7387\u53E6\u7B97");
+  const sm = out.nestSummary;
+  eq("sheetsUsed = \u6709\u96F6\u4EF6\u7684\u677F\u6570", sm?.sheetsUsed, 2, "worker L570 partCount>0");
+  eq("nests = \u603B\u677F\u6570", sm?.nests, 2, "worker L575");
+  eq("totalPartAreaMm2", sm?.totalPartAreaMm2, 2105e3, "worker L571 \u03A3partArea");
+  eq("usedSheetAreaMm2", sm?.usedSheetAreaMm2, 488e4, "worker L572 \u03A3\u5DF2\u7528\u677F\u9762\u79EF");
+  near("\u6574\u4F53\u5229\u7528\u7387\uFF08\u4E0D\u662F\u9664\u4EE5\u5168\u90E8\u677F\xD7\u5F20\u6570\uFF09", sm?.utilization ?? 0, 2105e3 / 488e4 * 100, 1e-9, "worker L579");
+  eq("nestLengthMm = \u03A3", sm?.nestLengthMm, 185, "worker L580 150+35");
+  eq("nestEfficiency \u6052 null", sm?.nestEfficiency, null, "\u5B98\u65B9\u539F\u751F\u7B97\u6CD5\u4E0D\u8F93\u51FA");
+  eq("\u677F0 parts \u805A\u5408", out.costproPlates?.[0]?.parts, [{ name: "rA", qty: 2 }], "worker L564 Map \u805A\u5408");
+  eq("\u677F1 parts", out.costproPlates?.[1]?.parts, [{ name: "rB", qty: 1 }], "\u540C\u4E0A");
+  eq("\u677F\u6750\u65E0 stripWidth \u5B57\u6BB5", out.costproStripWidth, void 0, "worker L729 \u4EC5\u6761\u5E26\u5206\u652F");
+}
+{
+  const raw = {
+    engine: "nestfab",
+    mode: "sheets",
+    sheets: 1,
+    density: 0.875,
+    stripWidth: 2e3,
+    placements: [{ name: "rA", translation: [10, 0], rotation: 0, sheetIndex: 0, points: [[10, 0], [60, 0], [60, 40], [10, 40]] }],
+    bins: [{ index: 1, name: "Sheet 1", partCount: 1, utilization: 88.5, sheetAreaMm2: 244e4, partAreaMm2: 2e6 }]
+  };
+  const ctx = stripContextOf({ mode: "sheets", binWidth: 1220, binLength: 2440, edgeSpacingMm: 0 });
+  const out = normalizeOutcome(raw, ctx, ["rA"]);
+  eq("\u65E0 density \u65F6\u4E0D\u4EA7 utilization \u5B57\u6BB5", "utilization" in out, false, "\u6D3E\u751F\u804C\u8D23\u5DF2\u5916\u79FB");
+  const raw2 = { ...raw, density: 0 };
+  const out2 = normalizeOutcome(raw2, ctx, ["rA"]);
+  eq("density=0 \u4E5F\u4E0D\u4EA7 utilization", "utilization" in (out2 ?? {}), false, "\u540C\u4E0A");
+}
+{
+  const raw = {
+    engine: "sparrow-native",
+    mode: "strip",
+    sheets: 2,
+    density: 0.8,
+    stripWidth: 3e3,
+    placements: [{ name: "rA", translation: [10, 0], rotation: 0, sheetIndex: 0, points: [[10, 0], [60, 0], [60, 40], [10, 40]] }]
+  };
+  const ctx = stripContextOf({ mode: "strip", binWidth: 1e3, binLength: 1e3, materialLengthMm: 2440, edgeSpacingMm: 5 });
+  const out = normalizeOutcome(raw, ctx, ["rA"]);
+  eq("\u6761\u5E26\u53EF\u7528\u5BBD = 1000\u22122\xD75", out?.costproStripWidth, 990, "worker L729 binWidth\u22122\xD7edge");
 }
 console.log(`
 [\u5F52\u4E00\u5316] \u901A\u8FC7 ${pass} \u6761`);

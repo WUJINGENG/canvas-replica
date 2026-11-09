@@ -398,9 +398,6 @@ export function normalizeOutcome(
 
     const strip = buildVirtualStrip(withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount);
 
-    /* utilization：后端是百分数 → 归一化 0~1 */
-    const utilRaw = Number(resultRaw.utilization ?? 0);
-    const utilization = Number.isFinite(utilRaw) ? Math.min(1, Math.max(0, utilRaw / 100)) : 0;
 
     /**
      * 逐板元数据（照源项目 costproPlates：worker 的 sheetsMeta + 后端 bins[] 同一口径）。
@@ -432,10 +429,15 @@ export function normalizeOutcome(
             const n = Number(v);
             return Number.isFinite(n) ? n : undefined;
         };
+        /* 该板排了哪些料（照 solver.worker.ts:564：按名称聚合成 {name,qty}）*/
+        const agg = new Map<string, number>();
+        for (const p of inPlate) agg.set(p.rid, (agg.get(p.rid) ?? 0) + 1);
+
         return {
             index: num(bin.index) ?? i + 1,
             name: bin.name ? String(bin.name) : undefined,
             items: inPlate.length,
+            parts: [...agg.entries()].map(([name, qty]) => ({ name, qty })),
             /* 板内已排 + edge（画布可视口径，solver.worker.ts:563）*/
             usedMm: Math.round(((rawByBin.get(i) ?? 0) + ctx.edge) * 100) / 100,
             utilization: num(bin.utilization),
@@ -449,6 +451,48 @@ export function normalizeOutcome(
         };
     });
 
+    /**
+     * 整体汇总（照 solver.worker.ts:568-583 **整套**算，不挑字段）：
+     *   utilisation = Σ零件面积 ÷ Σ**已用**板面积（不是除以全部板×张数）
+     * 后端 sparrow 的 nestSummary 恒为 null（sparrowNativeService.js:977），
+     * 所以这里优先用后端的、没有就从 bins（= nestStats 输出）自己汇总。
+     */
+    const backendSummary = resultRaw.nestSummary as Record<string, unknown> | null | undefined;
+    const nestSummary = (() => {
+        if (backendSummary && typeof backendSummary === "object") {
+            const nm = (v: unknown) => {
+                const n = Number(v);
+                return Number.isFinite(n) ? n : 0;
+            };
+            return {
+                sheetsUsed: nm(backendSummary.sheetsUsed),
+                nests: nm(backendSummary.nests),
+                partsNested: nm(backendSummary.partsNested),
+                totalPartAreaMm2: nm(backendSummary.totalPartAreaMm2),
+                usedSheetAreaMm2: nm(backendSummary.usedSheetAreaMm2),
+                utilization: nm(backendSummary.utilization),
+                nestLengthMm: nm(backendSummary.nestLengthMm),
+                nestEfficiency: null,
+            };
+        }
+        /* 后端没给 → 从 bins 汇总（与 worker 的算法逐行一致）*/
+        const list = officialBins.filter(Boolean);
+        if (!list.length) return undefined;
+        const usedList = list.filter((b) => (Number(b.partCount) || 0) > 0);
+        const totalPart = list.reduce((n, b) => n + (Number(b.partAreaMm2) || 0), 0);
+        const usedArea = usedList.reduce((n, b) => n + (Number(b.sheetAreaMm2) || 0), 0);
+        return {
+            sheetsUsed: usedList.length,
+            nests: strip.plates.length,
+            partsNested: list.reduce((n, b) => n + (Number(b.partCount) || 0), 0),
+            totalPartAreaMm2: Math.round(totalPart),
+            usedSheetAreaMm2: Math.round(usedArea),
+            utilization: usedArea > 0 ? (totalPart / usedArea) * 100 : 0,
+            nestLengthMm: list.reduce((n, b) => n + (Number(b.nestLengthMm) || 0), 0),
+            nestEfficiency: null,
+        };
+    })();
+
     /* 引擎名从后端结果取（sparrowNativeService.js:490 'sparrow-native' / nestfabStreamService.js:365 'nestfab'）*/
     const engineRaw = String(resultRaw.engine ?? "").toLowerCase();
 
@@ -457,7 +501,6 @@ export function normalizeOutcome(
         mode: ctx.mode,
         /* sheets = 实际板数（报表口径）*/
         sheets: realSheets,
-        utilization,
         density: Number(resultRaw.density ?? 0) || 0,
         /* stripWidth = 后端条带总长（条带模式）；板材模式下它是单板宽，画框用 costproPlateL */
         stripWidth: backendStripWidth || strip.width,
@@ -472,6 +515,11 @@ export function normalizeOutcome(
         costproGap: ctx.mode === "sheets" ? 100 : 0,
         costproStripLength: ctx.mode === "sheets" ? undefined : ctx.plateL,
         costproPlates: plates,
+        ...(nestSummary ? { nestSummary } : {}),
+        /* 条带可用宽度 = binWidth − 2×edge（solver.worker.ts:729 同式；板材模式无此概念）*/
+        ...(ctx.mode === "strip"
+            ? { costproStripWidth: Math.max(1, ctx.plateW - 2 * ctx.edge) }
+            : {}),
     };
 }
 

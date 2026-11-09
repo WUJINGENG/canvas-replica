@@ -345,7 +345,6 @@ export type BusinessLayoutResult = {
     /** 用板张数 */
     sheets: number;
     /** 利用率 0~1 */
-    utilization: number;
     /** 材料总长（sparrow 条带口径，mm） */
     stripWidth: number;
     /**
@@ -379,6 +378,14 @@ export type BusinessLayoutResult = {
     costproStripLength?: number;
     /** 逐板元数据（画布逐张标注用）*/
     costproPlates?: import("./layout/types").NestingPlateMeta[];
+    /**
+     * 整体汇总（照源项目 Result.nestSummary，整套存）。
+     * ⚠ 材料利用率**不落库**——它由 layout/metrics.ts 的 utilizationOf 从
+     *   nestSummary + 需求面积 + 材料宽派生（源项目 App.tsx:868-872 是唯一 owner）。
+     */
+    nestSummary?: import("./layout/types").NestSummary;
+    /** 条带可用宽度（mm）= binWidth − 2×edge */
+    costproStripWidth?: number;
     /**
      * 参数指纹（加固 2）：参与求解的参数 + 引擎 的稳定 hash。
      * 用户改了参数但没重排 → 指纹不一致 → UI 显示「参数已改，请重排」，

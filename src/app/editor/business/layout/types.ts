@@ -100,6 +100,30 @@ export type RawSolution = {
     [k: string]: unknown;
 };
 
+/**
+ * 整体汇总（照源项目 solver.worker.ts:568-583 的 nestSummary，**整套搬不挑字段**）。
+ * 口径：utilization = Σ零件面积 ÷ Σ**已用**板面积（与逐张一致，不是除以全部板）。
+ * nestEfficiency 恒 null（官方原生算法命令行不输出）。
+ */
+export type NestSummary = {
+    /** 真正用到的板数（有零件的）*/
+    sheetsUsed: number;
+    /** 总板数（含空板）*/
+    nests: number;
+    /** 已排零件总数 */
+    partsNested: number;
+    /** Σ零件面积（mm²）*/
+    totalPartAreaMm2: number;
+    /** Σ**已用**板面积（mm²）*/
+    usedSheetAreaMm2: number;
+    /** 整体利用率（**百分数**）*/
+    utilization: number;
+    /** Σ Nest Length（mm）*/
+    nestLengthMm: number;
+    /** 官方 Nest Efficiency（命令行拿不到 → null）*/
+    nestEfficiency: number | null;
+};
+
 /** 一张板在虚拟条带上的位置（画布画框用；mm，y 向上）*/
 export type NestingPlateBox = {
     /** 板序号（0 基）*/
@@ -186,6 +210,9 @@ export type NestingPlateMeta = {
     partAreaMm2?: number;
     /** 该板板面积（mm²；不规则皮 = 轮廓真实面积）*/
     sheetAreaMm2?: number;
+    /** 这张板排了哪些料（照 solver.worker.ts:564：按名称聚合，含件数）*/
+    parts?: { name: string; qty: number }[];
+
     /** 这张板有没有余料（已用区域 < 整板；后端 hasOffcut 统一算）*/
     hasOffcut?: boolean;
     /**
@@ -208,7 +235,11 @@ export type NestingOutcome = {
      */
     mode: NestingMode;
     sheets: number;
-    utilization: number;
+    /**
+     * 后端自报的密度（**小数**，solution.density）。
+     * ⚠ **不是**面板显示的"材料利用率"—— 那个由 layout/metrics.ts 的 utilizationOf
+     *   从 nestSummary / 需求面积算（源项目 App.tsx:868-872 是唯一 owner）。
+     */
     density: number;
     stripWidth: number;
     /** 板高（材料宽度，mm）*/
@@ -232,6 +263,10 @@ export type NestingOutcome = {
     costproStripLength?: number;
     /** 逐板元数据 */
     costproPlates?: NestingPlateMeta[];
+    /** 整体汇总（照 solver.worker.ts:568-583，整套透传）*/
+    nestSummary?: NestSummary;
+    /** 条带可用宽度（mm）= binWidth − 2×edge（solver.worker.ts:729）*/
+    costproStripWidth?: number;
 };
 
 /* ═══════════════════ ③ 运行态（界面内存态）═══════════════════ */

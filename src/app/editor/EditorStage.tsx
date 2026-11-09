@@ -412,7 +412,6 @@ export function EditorStage({
                             results[category] = {
                                 category,
                                 sheets: outcome.sheets,
-                                utilization: outcome.utilization,
                                 stripWidth: outcome.stripWidth,
                                 mode: outcome.mode,
                                 /* 板框元数据（画布/导出共用；含长边交换后的实际尺寸）*/
@@ -424,6 +423,10 @@ export function EditorStage({
                                     ? { costproStripLength: outcome.costproStripLength }
                                     : {}),
                                 ...(outcome.costproPlates ? { costproPlates: outcome.costproPlates } : {}),
+                                ...(outcome.nestSummary ? { nestSummary: outcome.nestSummary } : {}),
+                                ...(outcome.costproStripWidth !== undefined
+                                    ? { costproStripWidth: outcome.costproStripWidth }
+                                    : {}),
                                 /* 数据层虚拟条带 mm 坐标（y 向上）；画布的世界坐标在 LayoutStage 里转 */
                                 placements: outcome.placements,
                                 elapsedMs: outcome.elapsedMs,

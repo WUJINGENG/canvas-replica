@@ -296,12 +296,16 @@ export function LayoutStage({
                 ))}
             </svg>
 
-            <div className="layout-stage-badge" {...V}>
-                {!plan
-                    ? `待排版 · ${loose!.items.length} 种`
-                    : plan.isLive
-                      ? `探索中 · ${plan.plates.length} 张 · ${plan.placements.length} 件`
-                      : `已排 · ${plan.plates.length} 张 · ${((result?.utilization ?? 0) * 100).toFixed(1)}%`}
+            {/*
+             * 画布底部状态提示 —— 照 Workspace.tsx:540 的三态原文（文案中文化）：
+             *   Live search · overlapping areas shown in red.  ← 求解中
+             *   Geometry checked.                             ← 有结果
+             *   Preparing search…                             ← 准备中
+             * ⚠ 源项目画布没有「N 张 / 利用率%」这类角标（指标在面板 metrics 与逐张 Nest 标注里），
+             *   之前那个角标是我杜撰的，已删。
+             */}
+            <div className="layout-stage-hint" {...V}>
+                {plan?.isLive ? "实时搜索 · 重叠区域标红" : result ? "几何已校验" : "准备排样…"}
             </div>
         </div>
     );

@@ -75,7 +75,8 @@ const square = (x: number, y: number): number[][] => [
     if (!out) {
         failures.push("sparrow 归一化返回 null（不应该）");
     } else {
-        near("利用率 百分数→0~1", out.utilization, 0.7656, 1e-9, "sparrowNativeService.js:508 后端 ×100");
+        /* 同上：利用率不在归一化层（改为派生）。这里校验**后端密度原样保留**。*/
+    near("后端密度原样保留", out.density, 0.8, 1e-9, "solution.density 原样透传，不当利用率用");
         eq("张数原样", out.sheets, 2, "sparrowNativeService.js:493");
         eq("条带总长", out.stripWidth, 4880, "sparrowNativeService.js:495");
         eq("件数", out.placements.length, 2, "两件都要保留");
@@ -205,7 +206,103 @@ const square = (x: number, y: number): number[][] => [
     eq("isLast 只标最后一张", [p0?.isLast, p1?.isLast], [false, true], "WoodPage.jsx:469 兜底口径");
 
     /* 整体 utilization 仍是 0~1 小数（与板级百分数**不同口径**，别混）*/
-    near("整体 utilization 折小数", out.utilization, 0.8, 1e-9, "sparrowNativeService.js:994 百分数→0~1");
+    /* ★ 口径修正：NestingOutcome **不再带 utilization**
+       —— 材料利用率是派生值（源项目 App.tsx:868-872 是唯一 owner），
+       由 layout/metrics.ts 的 utilizationOf 算，不在归一化层。*/
+    eq("归一化结果不带 utilization", "utilization" in (out as unknown as Record<string, unknown>), false, "App.tsx:868-872 派生口径");
+}
+
+/* ══════════════ ⑧ 整体利用率口径 + 汇总 + 逐板零件（B1-B5）══════════════ */
+{
+    /* 两板，bins 带官方统计；density 给**百分数 87.5**（后端有时这样）*/
+    const raw = {
+        engine: "sparrow-native",
+        mode: "sheets",
+        sheets: 2,
+        density: 87.5,
+        stripWidth: 2000,
+        elapsedMs: 10,
+        placements: [
+            { name: "rA", translation: [100, 0], rotation: 0, sheetIndex: 0,
+              points: [[100, 0], [150, 0], [150, 40], [100, 40]] },
+            { name: "rA", translation: [200, 0], rotation: 0, sheetIndex: 0,
+              points: [[200, 0], [250, 0], [250, 40], [200, 40]] },
+            { name: "rB", translation: [20, 0], rotation: 0, sheetIndex: 1,
+              points: [[20, 0], [35, 0], [35, 30], [20, 30]] },
+        ],
+        bins: [
+            { index: 1, name: "Sheet 1", partCount: 2, utilization: 88.5, fillDensity: 91.2,
+              nestLengthMm: 150, partAreaMm2: 2000000, sheetAreaMm2: 2440000, hasOffcut: true },
+            { index: 2, name: "Sheet 2", partCount: 1, utilization: 12.3, fillDensity: 20,
+              nestLengthMm: 35, partAreaMm2: 105000, sheetAreaMm2: 2440000, hasOffcut: true },
+        ],
+    };
+    const ctx = stripContextOf({
+        mode: "sheets",
+        binWidth: 1220,
+        binLength: 2440,
+        edgeSpacingMm: 5,
+    } as NestingRequest);
+    const out = normalizeOutcome(raw, ctx, ["rA", "rB"]);
+    if (!out) throw new Error("归一化返回空");
+
+    /* B1：density 给百分数 87.5 → 折成 0.875（toRatio：n>1 才除 100，App.tsx:381）*/
+    near("density 原样透传（不折算）", out.density, 87.5, 1e-9, "solution.density 是后端原值，利用率另算");
+
+    /* B3：nestSummary 从 bins 汇总（worker L568-583 同算法）
+       usedArea = 2×2440000 = 4880000；totalPart = 2000000+105000 = 2105000
+       utilization = 2105000/4880000×100 = 43.1352459016... */
+    const sm = out.nestSummary;
+    eq("sheetsUsed = 有零件的板数", sm?.sheetsUsed, 2, "worker L570 partCount>0");
+    eq("nests = 总板数", sm?.nests, 2, "worker L575");
+    eq("totalPartAreaMm2", sm?.totalPartAreaMm2, 2105000, "worker L571 ΣpartArea");
+    eq("usedSheetAreaMm2", sm?.usedSheetAreaMm2, 4880000, "worker L572 Σ已用板面积");
+    near("整体利用率（不是除以全部板×张数）", sm?.utilization ?? 0, (2105000 / 4880000) * 100, 1e-9, "worker L579");
+    eq("nestLengthMm = Σ", sm?.nestLengthMm, 185, "worker L580 150+35");
+    eq("nestEfficiency 恒 null", sm?.nestEfficiency, null, "官方原生算法不输出");
+
+    /* B5：plates[].parts 按名称聚合成 {name,qty}（worker L564）*/
+    eq("板0 parts 聚合", out.costproPlates?.[0]?.parts, [{ name: "rA", qty: 2 }], "worker L564 Map 聚合");
+    eq("板1 parts", out.costproPlates?.[1]?.parts, [{ name: "rB", qty: 1 }], "同上");
+
+    /* B4：板材模式不产 costproStripWidth（条带才有，worker L729 是 else 分支）*/
+    eq("板材无 stripWidth 字段", out.costproStripWidth, undefined, "worker L729 仅条带分支");
+}
+
+/* B1 反向：density 已是小数 0.875 → 保持 0.875（不许再除 100）*/
+{
+    const raw = {
+        engine: "nestfab",
+        mode: "sheets",
+        sheets: 1,
+        density: 0.875,
+        stripWidth: 2000,
+        placements: [{ name: "rA", translation: [10, 0], rotation: 0, sheetIndex: 0, points: [[10, 0], [60, 0], [60, 40], [10, 40]] }],
+        bins: [{ index: 1, name: "Sheet 1", partCount: 1, utilization: 88.5, sheetAreaMm2: 2440000, partAreaMm2: 2000000 }],
+    };
+    const ctx = stripContextOf({ mode: "sheets", binWidth: 1220, binLength: 2440, edgeSpacingMm: 0 } as NestingRequest);
+    const out = normalizeOutcome(raw, ctx, ["rA"]);
+    eq("无 density 时不产 utilization 字段", "utilization" in (out as unknown as Record<string, unknown>), false, "派生职责已外移");
+
+    /* 无 density → 逐板利用率平均兜底（App.tsx:383-386）*/
+    const raw2 = { ...raw, density: 0 };
+    const out2 = normalizeOutcome(raw2, ctx, ["rA"]);
+    eq("density=0 也不产 utilization", "utilization" in ((out2 ?? {}) as unknown as Record<string, unknown>), false, "同上");
+}
+
+/* B4：条带模式才有 costproStripWidth = binWidth − 2×edge（worker L729）*/
+{
+    const raw = {
+        engine: "sparrow-native",
+        mode: "strip",
+        sheets: 2,
+        density: 0.8,
+        stripWidth: 3000,
+        placements: [{ name: "rA", translation: [10, 0], rotation: 0, sheetIndex: 0, points: [[10, 0], [60, 0], [60, 40], [10, 40]] }],
+    };
+    const ctx = stripContextOf({ mode: "strip", binWidth: 1000, binLength: 1000, materialLengthMm: 2440, edgeSpacingMm: 5 } as NestingRequest);
+    const out = normalizeOutcome(raw, ctx, ["rA"]);
+    eq("条带可用宽 = 1000−2×5", out?.costproStripWidth, 990, "worker L729 binWidth−2×edge");
 }
 
 /* ══════════════ 汇总 ══════════════ */
