@@ -1662,19 +1662,7 @@
 
 
 
-/* 面板里只有画布时，把 grid 的其它行压掉（head/thumbs/params/run 都不用）*/
-.node-params.layout-only-canvas {
-  grid-template-areas: "prompt prompt" "prompt prompt";
-  grid-template-rows: minmax(0, 1fr);
-  align-items: stretch;
-}
 
-/* ══════════ 排版卡的面板内容（只有画布）══════════
-   面板本体完全用 .node-params 的原始样式（660×284 / grid / radius 20 / 阴影），
-   这里只做两件事：
-     ① 把 grid 区域压成一块（因为我们只放画布，不用 head/thumbs/params/run 四行）
-     ② 画布撑满 */
-.node-params.layout-only-canvas {
 
 /* ══════════════════════════════════════════════════════════════════════
    排版卡的独有内容（标的没有这两块，因为标的那个面板装的是提示词输入框；
