@@ -2148,10 +2148,30 @@
   margin-top: auto;
 }
 
-/* 面板比卡片宽（660 vs 360）—— 照标的 .node-params 的做法：
-   标的是 left:50% 且靠 transform-origin 处理，我们显式用 translateX(-50%) 居中；
-   父容器（卡片）不加 overflow:hidden，否则会被裁掉。 */
-.layout-dock {
-  left: 50%;
-  transform: translateX(-50%);
+/* 排版预览画布（放在 .node-params 面板里；用户口径：面板里只有它）*/
+.node-params .layout-dock-canvas {
+  flex: 1 1 auto;
+  min-height: 230px;
+  display: grid;
+  place-items: center;
+  padding: 6px;
+  border-radius: 11px;
+  background: var(--canvas-param-fill);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.node-params.expanded .layout-dock-canvas {
+  min-height: 480px;
+}
+.node-params .layout-dock-canvas svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.node-params .layout-dock-canvas .layout-canvas-empty {
+  padding: 0 18px;
+  text-align: center;
+  font-size: 10px;
+  line-height: 1.55;
+  color: var(--ink-faint);
 }

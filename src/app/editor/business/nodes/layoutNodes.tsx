@@ -27,7 +27,12 @@ export const LAYOUT_BUSINESS_NODES: BusinessNodeSpec[] = [
             stateVersion: 1,
             title: "排版",
             category: "data",
-            defaultSize: { width: 360, height: 560 },
+            /**
+             * 【尺寸 300×380】实证：标的源码 `const Uc = 300; const E0 = 380;`
+             *   `if (Xn.value === "generator") return { w: Uc, h: E0 }`
+             *   —— 生成输入卡就是 300 宽 × 380 高，排版卡与它同形（用户口径：按它来）。
+             */
+            defaultSize: { width: 300, height: 380 },
             inputs: [
                 { id: "rows", title: "行数据", type: "table", multiple: true },
                 { id: "parts", title: "零件几何", type: "json", multiple: true },

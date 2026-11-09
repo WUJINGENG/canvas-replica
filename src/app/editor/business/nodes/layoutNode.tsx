@@ -389,73 +389,71 @@ export function LayoutNode({ node }: NodeBodyProps) {
             </div>
 
             {/*
-              下方排版画布面板 —— 照标的 .node-params 的真实形态：
+              下方 = 排版预览画布（照标的 .node-params 的真实形态与尺寸）：
                 width:660px; min-height:284px; padding:12px 13px 11px; radius:16px;
                 bg:--canvas-composer-surface; shadow:0 14px 34px -24px #00000080
-              右上角 26×26 展开按钮（照 .np-expand）。
+                定位：.node.kind-generator>.node-params:not(.expanded){position:absolute;top:100%}
+              ⚠ 用户口径：这里**只放画布**，不加任何其它东西（按钮在卡片里）。
             */}
-            <section className="layout-dock" {...V}>
-                <div className="layout-dock-head" {...V}>
-                    <b {...V}>排版画布</b>
-                    <small {...V}>{group ? `${group.parts.length} 种 · ${group.totalQty} 件` : "未接料"}</small>
-                </div>
+            <section className={`node-params${openCanvas ? " expanded" : ""}`} {...V}>
+                {/* 右上角展开按钮（照 .np-expand：26×26 / top:8 / right:8 / radius:7）*/}
                 <button
                     type="button"
-                    className="layout-dock-expand"
+                    className="np-expand"
                     aria-expanded={openCanvas}
-                    title={openCanvas ? "收起画布" : "展开画布"}
+                    title={openCanvas ? "缩小" : "放大"}
                     onClick={() => setOpenCanvas((v) => !v)}
                     {...V}
                 >
                     <span dangerouslySetInnerHTML={{ __html: EXPAND_ICON }} {...V} />
                 </button>
-                {openCanvas ? (
-                    <div className="layout-dock-canvas" {...V}>
-                        <LayoutCanvas
-                            group={group}
-                            params={params}
-                            emptyText={
-                                !model.hasRows
-                                    ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
-                                    : !model.hasGeometry
-                                      ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
-                                      : "这组零件还没有可用几何"
-                            }
-                        />
-                    </div>
-                ) : null}
-                {/* 底部工具条（照 .np-bar min-height 34）*/}
-                <div className="layout-dock-bar" {...V}>
-                    <button
-                        type="button"
-                        className="generation-card-run generation-card-graph-run"
-                        disabled={!canRun}
-                        title={
-                            !editable
-                                ? "只读画布不能排版"
-                                : !group
-                                    ? "还没有可排的零件"
-                                    : missing > 0
-                                      ? "这组有零件缺几何（上游 DXF/轮廓没连或还没解析）"
-                                      : "开始排版当前分类"
+                <div className="layout-dock-canvas" {...V}>
+                    <LayoutCanvas
+                        group={group}
+                        params={params}
+                        emptyText={
+                            !model.hasRows
+                                ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
+                                : !model.hasGeometry
+                                  ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
+                                  : "这组零件还没有可用几何"
                         }
-                        onClick={() => {
-                            // eslint-disable-next-line no-console
-                            console.info("[排版] 待接入后端排样：", {
-                                category: group?.category,
-                                parts: group?.parts.length,
-                                params,
-                            });
-                        }}
-                        {...V}
-                    >
-                        <span dangerouslySetInnerHTML={{ __html: RUN_ICON }} {...V} />
-                        <b {...V}>开始排版</b>
-                    </button>
+                    />
                 </div>
             </section>
 
 
+            {/*
+              开始排版 —— 留在卡片里（用户口径 A）。
+              用项目现成按钮类：generation-card-run（胶囊 h30/padding 0 12/600 10px）
+              + generation-card-graph-run（--accent 底 + --on-accent 字）。
+            */}
+            <button
+                type="button"
+                className="generation-card-run generation-card-graph-run layout-run-full"
+                disabled={!canRun}
+                title={
+                    !editable
+                        ? "只读画布不能排版"
+                        : !group
+                            ? "还没有可排的零件"
+                            : missing > 0
+                              ? "这组有零件缺几何（上游 DXF/轮廓没连或还没解析）"
+                              : "开始排版当前分类"
+                }
+                onClick={() => {
+                    // eslint-disable-next-line no-console
+                    console.info("[排版] 待接入后端排样：", {
+                        category: group?.category,
+                        parts: group?.parts.length,
+                        params,
+                    });
+                }}
+                {...V}
+            >
+                <span dangerouslySetInnerHTML={{ __html: RUN_ICON }} {...V} />
+                <b {...V}>开始排版</b>
+            </button>
         </>
     );
 }
