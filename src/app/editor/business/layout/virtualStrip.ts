@@ -127,3 +127,40 @@ export function platesUsedMm(
     }
     return out.map((v) => Math.round(v * 100) / 100);
 }
+
+/**
+ * 画布视口（纯函数，**可断言** —— 用来证明"框不会歪"）。
+ *
+ * 不变量：
+ *   ① 框的宽高**恒等于板尺寸**（板就是板，不因零件溢出而变）
+ *   ② 视口等比包含"框 ∪ 内容"的并集 → 框在屏幕上一定是正矩形
+ *      （SVG 的 <rect> 本身不可能歪；看起来歪只可能是留白不对称造成的错觉）
+ *   ③ 顶部/底部留白**对称**（顶部放 2 行文字，底部给同量级呼吸）
+ *
+ * @param plateW   板总宽（N 张并排后，mm）
+ * @param plateH   板高（mm）
+ * @param contentW 内容外接宽（含溢出，mm）
+ * @param contentH 内容外接高（含溢出，mm）
+ * @param pad      四周留白（mm）
+ * @param textH    顶部文字区高度（mm）
+ */
+export function viewportOf(
+    plateW: number,
+    plateH: number,
+    contentW: number,
+    contentH: number,
+    pad: number,
+    textH: number,
+): { x: number; y: number; w: number; h: number; plateW: number; plateH: number } {
+    const maxW = Math.max(1, plateW, contentW);
+    const maxH = Math.max(1, plateH, contentH);
+    return {
+        /* 左侧从 0 退 pad；y 从内容最高点再往上 文字区 + pad */
+        x: -pad,
+        y: -maxH - textH - pad,
+        w: maxW + pad * 2,
+        h: maxH + textH + pad + pad,
+        plateW: Math.max(1, plateW),
+        plateH: Math.max(1, plateH),
+    };
+}

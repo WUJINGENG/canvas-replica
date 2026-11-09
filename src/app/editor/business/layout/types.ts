@@ -157,6 +157,17 @@ export type NestingPreview = {
     stripHeight: number;
     /** 每张板的位置（板材 N 个；条带 1 个）*/
     plates: NestingPlateBox[];
+    /**
+     * 逐板官方统计 —— **只有 candidate 帧有，live 帧没有**。
+     *
+     * 依据（后端原文）：
+     *   sparrowNativeService.js:703-709  live      → 只推 solution
+     *   sparrowNativeService.js:752-760  candidate → 推 solution + nestStats(=sheetStatsOf)
+     * 所以这两个字段不是"可选装饰"，而是**两种帧的结构差异**：
+     *   live 帧用来画位置，candidate 帧还多一套统计。
+     * 呈现层必须允许"没有统计"（那时不画 Nest 行，绝不显示 0.00%）。
+     */
+    stats?: NestingPlateMeta[];
 };
 
 /**

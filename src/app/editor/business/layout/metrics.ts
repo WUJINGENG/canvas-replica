@@ -106,18 +106,25 @@ export function utilizationOf(
  */
 export function nestLabelOf(
     stat: { index?: number; name?: string; utilization?: number; fillDensity?: number; nestLengthMm?: number; usedMm?: number; isLast?: boolean } | undefined,
-    i: number,
-    isLast: boolean,
+    i = 0,
 ): string {
     const st = stat ?? {};
     const utilNm = Number(st.utilization) || 0;
     const fill = Number(st.fillDensity) || 0;
     /* 长度：官方 nestLengthMm 优先，否则用 usedMm（Workspace.tsx:510）*/
     const nl = st.nestLengthMm != null ? Math.round(Number(st.nestLengthMm)) : Math.round(Number(st.usedMm) || 0);
-    const nm = st.name || `Sheet ${i + 1}`;
-    const last = typeof st.isLast === "boolean" ? st.isLast : isLast;
-    /* 双百分比只在"官方最后一张 且 有密度"时出现（L513）*/
-    const pct = last && fill > 0 ? `${utilNm.toFixed(2)}% / ${fill.toFixed(2)}%` : `${utilNm.toFixed(2)}%`;
+    /* 板名：后端 name 优先 → 后端 index → 调用方给的下标（顺序不能反：
+       后端 index 才是官方序号，否则会显示 "Sheet NaN" / 错号）*/
+    const nm = st.name || `Sheet ${Number.isFinite(Number(st.index)) ? Number(st.index) : i + 1}`;
+    /*
+     * 双百分比的唯一判据 = **后端给的 isLast && 填充密度>0**（Workspace.tsx:513）。
+     * ⚠ 不再用"入参最后一张"兜底：官方 isLast = 官方位次(nestID)最大的那张，
+     *   而 NestFab 会重排板序（solver.worker.ts:545-548 原文），入参最后一张可能是错的。
+     *   后端当前**没有透传 isLast**（nestStats.js:104-123 不产该字段）→ 就不显示第二个数。
+     *   这是"数据没到就不显示"，不是缺陷（用户口径 1-A）。
+     */
+    const showBoth = st.isLast === true && fill > 0;
+    const pct = showBoth ? `${utilNm.toFixed(2)}% / ${fill.toFixed(2)}%` : `${utilNm.toFixed(2)}%`;
     return `Nest ${st.index ?? i + 1} (x1): '${nm}' (${pct}, ${nl}mm)`;
 }
 

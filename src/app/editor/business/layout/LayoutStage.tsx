@@ -22,7 +22,7 @@ import { V } from "@/shared/scopes";
 import type { BusinessLayoutParams, BusinessLayoutResult } from "../types";
 import type { LayoutGroup, LayoutPart } from "../flow/queries";
 import type { NestingPlacementOut, NestingPlateBox, NestingPreview } from "./types";
-import { platesUsedMm } from "./virtualStrip";
+import { platesUsedMm, viewportOf } from "./virtualStrip";
 import { nestLabelOf, plateHeaderOf } from "./metrics";
 
 /** viewBox 内边距（mm）*/
@@ -108,7 +108,15 @@ export function LayoutStage({
         /* 每板已排长度（画虚线 + 文案；platesUsedMm 纯函数，断言覆盖）*/
         const used = platesUsedMm(placements, plates);
 
-        return { placements, plates, used, isLive: !!preview };
+        /*
+         * 统计源（**两种帧结构不同**，见 types.ts NestingPreview.stats 注释）：
+         *   preview.stats —— candidate 帧才有（live 帧没有）
+         *   result.costproPlates —— 最终结果的 bins
+         * 都没有 → null → 呈现层不画 Nest 行（绝不显示 0.00%）
+         */
+        const stats = preview?.stats ?? result?.costproPlates ?? null;
+
+        return { placements, plates, used, stats, isLive: !!preview };
     }, [preview, result, params]);
 
     /* 未排：把零件铺开（世界坐标，y 取负后由外层 viewBox 处理）*/
@@ -171,22 +179,23 @@ export function LayoutStage({
     /* 字号只跟板尺寸挂钩（不跟溢出内容挂钩 → 字号稳定不跳）*/
     const fpx = Math.max(plateW, plateH) / 70;
 
-    /* 顶部留 2.6 行字（总览 1 行 + 逐张 1 行 + 间隙）*/
-    const TOP_MM = fpx * 2.6;
-    const vbW = Math.max(contentW, plateW) + PAD_MM * 2;
-    const vbH = Math.max(contentH, plateH) + PAD_MM + TOP_MM; /* 底部 PAD 留一点防止描边被裁 */
-    const vbY = Math.min(-plateH, -contentH) - TOP_MM;
+    /* 视口计算唯一入口（纯函数，断言见 assert-layout-strip）*/
+    const TEXT_H = fpx * 2.4;                     /* 顶部两行文字（总览 + 逐张）*/
+    const vp = viewportOf(plateW, plateH, contentW, contentH, PAD_MM, TEXT_H);
 
     return (
         <div className="layout-stage" {...V}>
             <svg
                 className="layout-stage-svg"
                 /* 世界坐标 y 是负的 → viewBox 从 −(H+pad) 开始 */
-                viewBox={`${-PAD_MM} ${vbY} ${vbW} ${vbH}`}
+                viewBox={`${vp.x} ${vp.y} ${vp.w} ${vp.h}`}
                 preserveAspectRatio="xMidYMid meet"
                 {...V}
             >
-                {/* 板框（照 Workspace.tsx:379：y = −W，height = W）*/}
+                {/* 板框（照 Workspace.tsx:379 逐字）：**实线**主题色，不是虚线！
+                    ⚠ 我之前写成 strokeDasharray="8 5" 是抄错了 —— 源项目只有"已排长度"那条
+                      竖线才是虚线（:382/:398），板框永远是实线。
+                      描边宽：源项目 2.5px（全屏画布）→ 卡片按比例取 1.5px。 */}
                 {plan?.plates.map((plate) => (
                     <rect
                         key={`plate-${plate.index}`}
@@ -195,9 +204,8 @@ export function LayoutStage({
                         width={plate.w}
                         height={plate.h}
                         fill="none"
-                        stroke="var(--ink-faint)"
-                        strokeDasharray="8 5"
-                        strokeWidth={1}
+                        stroke="var(--accent)"
+                        strokeWidth={1.5}
                         vectorEffect="non-scaling-stroke"
                         {...V}
                     />
@@ -250,7 +258,7 @@ export function LayoutStage({
                 {plan && (
                     <text
                         x={0}
-                        y={-(plan.plates[0]?.h ?? plateH) - fpx * 1.5}
+                        y={-plateH - fpx * 1.45}
                         fontSize={fpx}
                         fill="var(--ink-faint)"
                         pointerEvents="none"
@@ -266,23 +274,19 @@ export function LayoutStage({
                 )}
                 {/* ② 逐张 Nest 标注（照 L506-518）：`Nest 1 (x1): 'Sheet 1' (85.09%, 1797mm)`
                       官方位次最后一张 → `(67.44% / 83.54%, 1519mm)`（L513 判据 isLast&&fill>0）*/}
-                {plan && result?.costproPlates
+                {plan && plan.stats
                     ? plan.plates.map((plate, i) => (
                           <text
                               key={`nest-${i}`}
                               x={plate.x + 2}
-                              y={-plate.h - fpx * 0.45}
+                              y={-plate.h - fpx * 0.42}
                               fontSize={fpx * 0.82}
                               fill="var(--ink-faint)"
                               opacity={0.85}
                               pointerEvents="none"
                               {...V}
                           >
-                              {nestLabelOf(
-                                  result.costproPlates?.[i],
-                                  i,
-                                  i === plan.plates.length - 1,
-                              )}
+                              {nestLabelOf(plan.stats?.[i], i)}
                           </text>
                       ))
                     : null}

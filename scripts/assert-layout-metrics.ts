@@ -107,7 +107,6 @@ function near(name: string, actual: number, expected: number, eps: number, evide
         nestLabelOf(
             { index: 1, name: "Sheet 1", utilization: 85.09, fillDensity: 83.54, nestLengthMm: 1797, isLast: false },
             0,
-            false,
         ),
         `Nest 1 (x1): 'Sheet 1' (85.09%, 1797mm)`,
         "L513 非最后一张只一个百分比",
@@ -118,7 +117,6 @@ function near(name: string, actual: number, expected: number, eps: number, evide
         nestLabelOf(
             { index: 2, name: "Sheet 2", utilization: 67.44, fillDensity: 83.54, nestLengthMm: 1519, isLast: true },
             1,
-            true,
         ),
         `Nest 2 (x1): 'Sheet 2' (67.44% / 83.54%, 1519mm)`,
         "L513 原文示例逐字",
@@ -126,21 +124,30 @@ function near(name: string, actual: number, expected: number, eps: number, evide
     /* 最后一张但密度=0 → 退回单百分比（分母没有）*/
     eq(
         "最后一张无密度→单百分比",
-        nestLabelOf({ index: 2, utilization: 67.44, fillDensity: 0, nestLengthMm: 100, isLast: true }, 1, true),
+        nestLabelOf({ index: 2, utilization: 67.44, fillDensity: 0, nestLengthMm: 100, isLast: true }, 1),
         `Nest 2 (x1): 'Sheet 2' (67.44%, 100mm)`,
         "L513 fill>0 才双",
     );
-    /* isLast 缺省 → 用调用方传的兜底（WoodPage.jsx:469 同款）*/
+    /* ★ 口径变更（用户 1-A）：后端没给 isLast 就**不显示**第二个百分比，
+       绝不拿"入参最后一张"兜底 —— 官方 isLast = 位次(nestID)最大那张，
+       NestFab 会重排板序（solver.worker.ts:545-548），下标兜底会标错板。*/
     eq(
-        "isLast 缺省用兜底",
-        nestLabelOf({ index: 3, utilization: 50, fillDensity: 80, nestLengthMm: 200 }, 2, true),
-        `Nest 3 (x1): 'Sheet 3' (50.00% / 80.00%, 200mm)`,
-        "typeof isLast===\"boolean\" 才用它，否则用兜底",
+        "isLast 缺省 → 单百分比（不猜）",
+        nestLabelOf({ index: 3, utilization: 50, fillDensity: 80, nestLengthMm: 200 }),
+        `Nest 3 (x1): 'Sheet 3' (50.00%, 200mm)`,
+        "nestStats.js:104-123 不产 isLast → 数据没到就不显示",
+    );
+    /* 只有显式 isLast===true 且 fill>0 才两个数 */
+    eq(
+        "isLast===true 才双百分比",
+        nestLabelOf({ index: 4, utilization: 60, fillDensity: 75, nestLengthMm: 300, isLast: true }),
+        `Nest 4 (x1): 'Sheet 4' (60.00% / 75.00%, 300mm)`,
+        "Workspace.tsx:513",
     );
     /* 没有 nestLengthMm → 用 usedMm（L510）*/
     eq(
         "无 nestLengthMm 用 usedMm",
-        nestLabelOf({ index: 1, utilization: 10, usedMm: 123.6 }, 0, false),
+        nestLabelOf({ index: 1, utilization: 10, usedMm: 123.6 }, 0),
         `Nest 1 (x1): 'Sheet 1' (10.00%, 124mm)`,
         "L510 Math.round(usedMm)",
     );

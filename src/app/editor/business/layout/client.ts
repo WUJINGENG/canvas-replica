@@ -48,6 +48,11 @@ type RawEventRecord = {
         layouts?: unknown[];
         costproSheets?: number;
     };
+    /**
+     * 逐板官方统计 —— **只有 candidate 帧带**（sparrowNativeService.js:759）。
+     * live 帧只推 solution（:703-709），所以画布不能假设它一定存在。
+     */
+    nestStats?: Record<string, unknown>[];
     result?: Record<string, unknown>;
     message?: string;
     runId?: string;
@@ -264,6 +269,32 @@ function maxXOfPl(raw: Record<string, unknown>): number | null {
     return Number.isFinite(mx) ? mx : null;
 }
 
+/**
+ * 后端逐板统计 → 我们的板元数据（**live/candidate 与最终 bins 同一套公式**）。
+ *   来源：nestStats.js 的 buildNestStats 输出（nestStats.js:104-123）
+ * ⚠ 该函数**不产 isLast** —— 官方位次信息后端没透传，所以这里不填 isLast（不猜）。
+ */
+function toPlateStats(list: Record<string, unknown>[]): NestingPlateMeta[] {
+    return list.map((st, i) => {
+        const num = (v: unknown): number | undefined => {
+            const n = Number(v);
+            return Number.isFinite(n) ? n : undefined;
+        };
+        return {
+            index: num(st.index) ?? i + 1,
+            name: st.name ? String(st.name) : undefined,
+            items: num(st.partCount) ?? 0,
+            utilization: num(st.utilization),
+            fillDensity: num(st.fillDensity),
+            nestLengthMm: num(st.nestLengthMm),
+            partAreaMm2: num(st.partAreaMm2),
+            sheetAreaMm2: num(st.sheetAreaMm2),
+            hasOffcut: st.hasOffcut === true,
+            /* isLast 后端不给 → 不填（不猜；见函数注释）*/
+        };
+    });
+}
+
 /** 给同一 rid 的多件补 copyIndex（sparrow 的 name 只写 rid，多件同名）*/
 function assignCopyIndex(list: NestingPlacementOut[]): NestingPlacementOut[] {
     const seen = new Map<string, number>();
@@ -362,6 +393,12 @@ export function normalizePreview(
         /* 条带总长（后端口径）；板材模式下它是单板宽 */
         stripWidth: stripWidthRaw || strip.width,
         stripHeight: strip.height,
+        /*
+         * 逐板统计：**只有 candidate 帧有**（后端 :759），live 帧没有（:703-709）。
+         * 没有就不带这个字段 —— 呈现层据此不画 Nest 行（绝不显示 0.00%）。
+         * ⚠ isLast 后端不产（nestStats.js:104-123）→ 这里**不猜**，留空。
+         */
+        ...(Array.isArray(record.nestStats) && record.nestStats.length ? { stats: toPlateStats(record.nestStats) } : {}),
     };
 }
 
