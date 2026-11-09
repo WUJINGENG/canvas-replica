@@ -1979,3 +1979,150 @@
   background: var(--canvas-param-fill);
   box-sizing: border-box;
 }
+
+/* ══════════ 排版画布面板（卡片下方）══════════
+   数值照标的 .agent-composer：
+     margin:0 11px 11px; padding:8px; border:1px solid var(--line);
+     border-radius:15px; background:var(--canvas-composer-surface); box-shadow:0 8px 28px #0f172a14 */
+.layout-canvas-dock {
+  flex: 0 0 auto;
+  margin: 0 11px 11px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: var(--canvas-composer-surface);
+  box-shadow: 0 8px 28px #0f172a14;
+  box-sizing: border-box;
+}
+.layout-canvas-dock-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 22px;
+  margin-bottom: 6px;
+}
+.layout-canvas-dock-head > span {
+  color: var(--ink);
+  font-size: 9.5px;
+  font-weight: 650;
+}
+.layout-canvas-dock-head > small {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-faint);
+  font-size: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 折叠开关（照 .contour-block-head>button 的 27×16 开关）*/
+.layout-canvas-dock-toggle {
+  position: relative;
+  margin-left: auto;
+  width: 27px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-faint) 18%, transparent);
+  cursor: pointer;
+  transition: background 0.1s;
+}
+.layout-canvas-dock-toggle > em {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--solid);
+  box-shadow: 0 1px 3px #0003;
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.layout-canvas-dock.on .layout-canvas-dock-toggle {
+  background: var(--accent);
+}
+.layout-canvas-dock.on .layout-canvas-dock-toggle > em {
+  transform: translate(11px);
+}
+/* 面板里的画布：高度略高（这是主视图），圆角与面板内缘协调 */
+.layout-canvas-dock .layout-canvas {
+  width: 100%;
+  height: 200px;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--canvas-param-fill);
+  box-sizing: border-box;
+}
+.layout-canvas-dock .layout-canvas svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.layout-canvas-dock .layout-canvas-empty {
+  padding: 0 14px;
+  text-align: center;
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--ink-faint);
+}
+
+/* 零件行内的缩略图（放进轮廓节点的 .contour-layer-row 里，尺寸压到 22）*/
+.contour-layer-row .layout-part-thumb {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border-radius: 5px;
+  background: var(--canvas-param-fill);
+}
+.contour-layer-row .layout-part-thumb > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.contour-layer-row .layout-part-thumb > svg > path {
+  fill: color-mix(in srgb, var(--accent) 20%, transparent);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.contour-layer-row .layout-part-thumb > em {
+  color: var(--ink-faint);
+  font-size: 8px;
+  font-style: normal;
+}
+.contour-layer-row .layout-part-text {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.contour-layer-row .layout-part-text > b {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 9.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.contour-layer-row .layout-part-text > small {
+  overflow: hidden;
+  color: var(--ink-faint);
+  font-size: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.contour-layer-row .layout-part-qty {
+  flex: 0 0 auto;
+  color: var(--ink-faint);
+  font-size: 8.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 开始排版按钮占满整行 */
+.layout-card-body .layout-run-full {
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}

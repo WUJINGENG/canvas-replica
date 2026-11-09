@@ -86,12 +86,18 @@ export function LayoutNode({ node }: NodeBodyProps) {
 
     const [activeCat, setActiveCat] = useState<string | null>(null);
     /**
-     * 零部件展开状态（下拉）。
-     * 默认：≤3 种展开（一眼看全），>3 种收起（零部件多时别占地方）。
-     * null = 还没点过，按数量自动判定；点过之后完全听用户的。
+     * 零部件折叠状态（照轮廓节点的胶囊开关块）。
+     * 默认：≤3 种展开，>3 种收起（零部件多时别占地方）。
      */
     const [openParts, setOpenParts] = useState<boolean | null>(null);
+    /**
+     * 下方「排版画布面板」的显隐。
+     * 默认展开（这是排版的主视图，用户要看到排出来的图）。
+     */
+    const [openCanvas, setOpenCanvas] = useState(true);
+
     const group = model.groups.find((g) => g.category === activeCat) ?? model.groups[0] ?? null;
+    const partsExpanded = openParts ?? (group ? group.parts.length <= 3 : false);
 
     const patch = (p: Partial<BusinessLayoutParams>) => {
         if (!editable) return;
@@ -102,14 +108,10 @@ export function LayoutNode({ node }: NodeBodyProps) {
         );
     };
 
-    /** 实际展开与否：点过用用户的，没点过按数量（≤3 展开） */
-    const partsExpanded = openParts ?? (group ? group.parts.length <= 3 : false);
-
     const missing = group?.missingGeo ?? 0;
     const statusText = !model.hasRows ? "等待接料" : !model.hasGeometry || missing > 0 ? "缺几何" : "就绪";
     const stateClass = !model.hasRows ? "idle" : !model.hasGeometry || missing > 0 ? "warn" : "ok";
 
-    /** 板材规格回显 */
     const presetKey =
         BOARD_PRESETS.find(([key]) => {
             if (key === "custom") return false;
@@ -135,69 +137,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 </i>
             </header>
 
-            {/* ② 画布（容器框 + 零件）*/}
-            <div className="layout-canvas-box" {...V}>
-                <LayoutCanvas
-                    group={group}
-                    params={params}
-                    emptyText={
-                        !model.hasRows
-                            ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
-                            : !model.hasGeometry
-                              ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
-                              : "这组零件还没有可用几何"
-                    }
-                />
-            </div>
-
-            {/* ③ 零部件列表 —— 放在排版设置**上面**（用户第 1 条）*/}
-            {/* ③ 零部件列表 —— 放在排版设置上面；用**下拉**，零件多时不占地方、不遮控件 */}
-            {group ? (
-                <div className="layout-parts-wrap" {...V}>
-                    {/* 折叠头（点一下展开/收起）*/}
-                    <button
-                        type="button"
-                        className={`layout-parts-toggle${partsExpanded ? " on" : ""}`}
-                        aria-expanded={partsExpanded}
-                        onClick={() => setOpenParts(!partsExpanded)}
-                        {...V}
-                    >
-                        <span {...V}>零部件</span>
-                        <small {...V}>
-                            {group.parts.length} 种 · {group.totalQty} 件
-                        </small>
-                        <em {...V} />
-                    </button>
-                    {/* 展开：列表有最大高度，内部滚动 —— 绝不遮盖下面的控件 */}
-                    {partsExpanded ? (
-                        <div className="layout-parts" {...V}>
-                            {group.parts.map((part) => (
-                                <div key={part.rid} className="layout-part-card" title={part.rid} {...V}>
-                                    {/* 轮廓缩略图：用零件真实点集画 */}
-                                    <span className="layout-part-thumb" {...V}>
-                                        {part.points ? (
-                                            <svg viewBox="0 0 40 40" preserveAspectRatio="xMidYMid meet" {...V}>
-                                                <path d={thumbPathOf(part.points)} {...V} />
-                                            </svg>
-                                        ) : (
-                                            <em {...V}>缺</em>
-                                        )}
-                                    </span>
-                                    <span className="layout-part-text" {...V}>
-                                        <b {...V}>{part.name || "(未命名)"}</b>
-                                        <small {...V}>{part.size || "—"}</small>
-                                    </span>
-                                    <span className="layout-part-qty" {...V}>
-                                        ×{part.qty}
-                                    </span>
-                                </div>
-                            ))}
-                        </div>
-                    ) : null}
-                </div>
-            ) : null}
-
-            {/* ④ 分类页签（多组才显示；照 mj-mode-tabs）*/}
+            {/* ② 分类页签（多组才显示；照 mj-mode-tabs）*/}
             {model.groups.length > 1 ? (
                 <div className="mj-mode-tabs layout-cat-tabs" {...V}>
                     {model.groups.map((g) => (
@@ -215,7 +155,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 </div>
             ) : null}
 
-            {/* ⑤ 引擎：下拉，占一整行（用户第 2 条）*/}
+            {/* ③ 引擎（整行下拉）*/}
             <label className="layout-field-full" {...V}>
                 <span {...V}>引擎</span>
                 <select
@@ -229,7 +169,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 </select>
             </label>
 
-            {/* ⑥ 容器 / 旋转 / 规格（三列，照 mj-settings）*/}
+            {/* ④ 容器 / 旋转 / 规格 */}
             <div className="mj-settings layout-row-3" {...V}>
                 <label {...V}>
                     <span {...V}>容器</span>
@@ -282,7 +222,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 </label>
             </div>
 
-            {/* ⑦ 宽 / 长 / 间隙（三列）*/}
+            {/* ⑤ 宽 / 长 / 间隙 */}
             <div className="mj-settings layout-row-3" {...V}>
                 <label {...V}>
                     <span {...V}>宽 mm</span>
@@ -320,7 +260,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 </label>
             </div>
 
-            {/* ⑧ 标准（时间分段，蓝底选中）+ 数量写在它下面（用户第 3 条）*/}
+            {/* ⑥ 标准（时间分段，蓝底选中）*/}
             <div className="layout-field-full" {...V}>
                 <span className="layout-field-label" {...V}>
                     标准
@@ -340,7 +280,6 @@ export function LayoutNode({ node }: NodeBodyProps) {
                         </button>
                     ))}
                 </div>
-                {/* 数量（套数）紧跟标准之下 */}
                 <label className="layout-qty-row" {...V}>
                     <span {...V}>数量</span>
                     <input
@@ -354,13 +293,70 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 </label>
             </div>
 
-            {/* ⑨ 开始排版（蓝底胶囊，照截图 5；用户第 4 条）*/}
-            {/*
-              开始排版 —— 直接用项目**现成按钮样式**：
-                generation-card-run（基础：胶囊/高30/padding0 12/600 10px/深底）
-                + generation-card-graph-run（蓝色变体：--accent 底 + --on-accent 字）
-              数值全部来自 canvas-app.css，不自造。
-            */}
+            {/* ⑦ 零部件（轮廓节点同款折叠块）*/}
+            {group ? (
+                <section className={`contour-block${partsExpanded ? " on" : ""}`} {...V}>
+                    <div
+                        className="contour-block-head"
+                        onClick={() => setOpenParts(!partsExpanded)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") setOpenParts(!partsExpanded);
+                        }}
+                        {...V}
+                    >
+                        <span className="contour-block-icon" dangerouslySetInnerHTML={{ __html: PARTS_ICON }} {...V} />
+                        <div className="contour-block-title" {...V}>
+                            <b {...V}>零部件</b>
+                            <small {...V}>
+                                {group.parts.length} 种 · {group.totalQty} 件
+                            </small>
+                        </div>
+                        <button
+                            type="button"
+                            role="switch"
+                            aria-checked={partsExpanded}
+                            aria-label="零部件面板"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenParts(!partsExpanded);
+                            }}
+                            {...V}
+                        >
+                            <em {...V} />
+                        </button>
+                    </div>
+                    {partsExpanded ? (
+                        <div className="contour-block-body" {...V}>
+                            <div className="contour-layers" {...V}>
+                                {group.parts.map((part) => (
+                                    <div key={part.rid} className="contour-layer-row" title={part.rid} {...V}>
+                                        <span className="layout-part-thumb" {...V}>
+                                            {part.points ? (
+                                                <svg viewBox="0 0 40 40" preserveAspectRatio="xMidYMid meet" {...V}>
+                                                    <path d={thumbPathOf(part.points)} {...V} />
+                                                </svg>
+                                            ) : (
+                                                <em {...V}>缺</em>
+                                            )}
+                                        </span>
+                                        <span className="layout-part-text" {...V}>
+                                            <b {...V}>{part.name || "(未命名)"}</b>
+                                            <small {...V}>{part.size || "—"}</small>
+                                        </span>
+                                        <span className="layout-part-qty" {...V}>
+                                            ×{part.qty}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    ) : null}
+                </section>
+            ) : null}
+
+            {/* ⑧ 开始排版（项目真按钮：一键运行同款）*/}
             <button
                 type="button"
                 className="generation-card-run generation-card-graph-run layout-run-full"
@@ -375,7 +371,6 @@ export function LayoutNode({ node }: NodeBodyProps) {
                               : "开始排版当前分类"
                 }
                 onClick={() => {
-                    /* 阶段 3 接后端 /api/nesting；先占住入口 */
                     // eslint-disable-next-line no-console
                     console.info("[排版] 待接入后端排样：", {
                         category: group?.category,
@@ -388,6 +383,36 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 <span dangerouslySetInnerHTML={{ __html: RUN_ICON }} {...V} />
                 <b {...V}>开始排版</b>
             </button>
+
+            {/* ⑨ 卡片下方：排版画布面板（照 .agent-composer：圆角15/边框/阴影）*/}
+            <section className={`layout-canvas-dock${openCanvas ? " on" : ""}`} {...V}>
+                <div className="layout-canvas-dock-head" {...V}>
+                    <span {...V}>排版画布</span>
+                    <small {...V}>{group ? `${group.parts.length} 种 · ${group.totalQty} 件` : "未接料"}</small>
+                    <button
+                        type="button"
+                        className="layout-canvas-dock-toggle"
+                        aria-expanded={openCanvas}
+                        onClick={() => setOpenCanvas((v) => !v)}
+                        {...V}
+                    >
+                        <em {...V} />
+                    </button>
+                </div>
+                {openCanvas ? (
+                    <LayoutCanvas
+                        group={group}
+                        params={params}
+                        emptyText={
+                            !model.hasRows
+                                ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
+                                : !model.hasGeometry
+                                  ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
+                                  : "这组零件还没有可用几何"
+                        }
+                    />
+                ) : null}
+            </section>
         </div>
     );
 }
@@ -414,18 +439,20 @@ function thumbPathOf(points: ReadonlyArray<readonly [number, number]>): string {
     const spanX = Math.max(1e-6, maxX - minX);
     const spanY = Math.max(1e-6, maxY - minY);
     const scale = Math.min(box / spanX, box / spanY);
-    /* 居中偏移 */
     const offX = pad + (box - spanX * scale) / 2;
     const offY = pad + (box - spanY * scale) / 2;
     let d = "";
     points.forEach(([x, y], i) => {
         const px = offX + (x - minX) * scale;
         /* y 翻转：mm 向上 / SVG 向下 */
-        const py = offY + (box - (y - minY) * scale) + (pad - pad);
+        const py = offY + (box - (y - minY) * scale);
         d += `${i === 0 ? "M" : "L"}${px.toFixed(2)} ${py.toFixed(2)} `;
     });
     return d ? `${d}Z` : "";
 }
+
+/** 零部件图标（列表语义） */
+const PARTS_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H40A16,16 0,0 0,24,56V200a16,16 0,0 0,16,16H216a16,16 0,0 0,16-16V56A16,16 0,0 0,216,40ZM40,72H88v40H40Zm0,56H88v40H40Zm0,56V184H88v-16Zm176,0H104V184h112Zm0-56H104V128h112Zm0-56H104V72h112Z"/></svg>`;
 
 /** 标题图标 */
 const LAYOUT_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H40A16,16 0,0 0,24,56V200a16,16 0,0 0,16,16H216a16,16 0,0 0,16-16V56A16,16 0,0 0,216,40ZM40,56H88V96H40Zm0,56H88v48H40Zm0,104V160H88v56Zm176,0H104V160h112Zm0-72H104V96h112Z"/></svg>`;
