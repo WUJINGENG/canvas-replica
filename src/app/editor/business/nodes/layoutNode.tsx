@@ -147,15 +147,18 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const [anchorRect, setAnchorRect] = useState<{ left: number; top: number; w: number; h: number } | null>(null);
 
     useEffect(() => {
-        const stage = document.querySelector(".stage") as HTMLElement | null;
-        setStageEl(stage);
-        if (!stage) return;
+        let raf = 0;
+        let frames = 0;
+        let stopped = false;
+        const mo = new MutationObserver(() => measure());
 
         const measure = () => {
+            const stage = document.querySelector(".stage") as HTMLElement | null;
             const card = document.querySelector(`[data-card-id="${node.id}"]`) as HTMLElement | null;
-            if (!card) return;
+            if (!stage || !card) return false;
             const sRect = stage.getBoundingClientRect();
             const cRect = card.getBoundingClientRect();
+            setStageEl(stage);
             setStageSize({ w: stage.clientWidth, h: stage.clientHeight });
             setAnchorRect({
                 left: cRect.left - sRect.left,
@@ -163,22 +166,47 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 w: cRect.width,
                 h: cRect.height,
             });
+            return true;
         };
 
-        measure();
-        window.addEventListener("resize", measure);
+        /**
+         * 等 .stage 与卡片 DOM 同时就绪再挂监听。
+         *
+         * 为什么要等：正文可能在 LOD/延迟渲染阶段被挂载，首次 effect 时
+         * document 里还查不到卡片元素；只测一次就会把面板放到 0,0。
+         * 限 300 帧（≈5s）后放弃，避免无谓的长期轮询。
+         */
+        const boot = () => {
+            if (stopped) return;
+            if (measure()) {
+                const stage = document.querySelector(".stage");
+                if (stage) {
+                    stageElListeners(stage);
+                }
+                return;
+            }
+            frames += 1;
+            if (frames < 300) raf = requestAnimationFrame(boot);
+        };
 
-        /* 画布平移改 .viewport-layer 的 transform、缩放改 .world 的 transform；
-           盯这两个元素的 style 变化即可（等价标的每次变换后重跑 km() 的 w1()）*/
-        const viewportLayer = stage.querySelector(".viewport-layer");
-        const world = stage.querySelector(".world");
-        const mo = new MutationObserver(measure);
-        if (viewportLayer) mo.observe(viewportLayer, { attributes: true, attributeFilter: ["style"] });
-        if (world) mo.observe(world, { attributes: true, attributeFilter: ["style"] });
+        /** 挂监听：窗口尺寸 + 画布平移/缩放（盯 transform 变化，等价标的 w1() 重跑 km()）*/
+        const stageElListeners = (stage: Element) => {
+            const viewportLayer = stage.querySelector(".viewport-layer");
+            const world = stage.querySelector(".world");
+            if (viewportLayer) mo.observe(viewportLayer, { attributes: true, attributeFilter: ["style"] });
+            if (world) mo.observe(world, { attributes: true, attributeFilter: ["style"] });
+        };
+
+        const onResize = () => measure();
+
+        boot();
+        window.addEventListener("resize", onResize);
 
         return () => {
-            window.removeEventListener("resize", measure);
+            stopped = true;
+            cancelAnimationFrame(raf);
             mo.disconnect();
+            window.removeEventListener("resize", onResize);
         };
     }, [node.id, node.x, node.y, node.w, node.h]);
 
@@ -494,7 +522,8 @@ export function LayoutNode({ node }: NodeBodyProps) {
               挂载点 .stage（标的 Lo）、anchor=bA+km、面板=yA、展开=expanded、只读不显示=Ee
               内容：只有排版画布（用户口径）
             */}
-            {stageEl && editable
+            {/* anchorRect 为空 = 还没测到卡片位置：先不渲染，避免面板跑到画布左上角 */}
+            {stageEl && anchorRect && editable
                 ? createPortal(
                       <div
                           className={`generation-params-anchor${expanded ? " expanded" : ""}`}
