@@ -81,6 +81,18 @@ function Seg<T extends string>({
     );
 }
 
+/**
+ * 常用板材规格（下拉用）。value = "宽x长"；custom 表示当前尺寸不在列表里。
+ * 板材行业常见规格；用户选了就直填 binWidth/binLength，不改变其它参数。
+ */
+const BOARD_PRESETS: ReadonlyArray<readonly [string, string]> = [
+    ["1220x2440", "1220 × 2440"],
+    ["2440x1220", "2440 × 1220"],
+    ["1000x2000", "1000 × 2000"],
+    ["1500x3000", "1500 × 3000"],
+    ["custom", "自定义"],
+];
+
 export function LayoutNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
     const editable = doc.editable(node.id);
@@ -270,6 +282,52 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                     ] as const}
                                     onChange={(rotations) => patchParams({ rotations })}
                                 />,
+                            )}
+                            {/* 时间档：胶囊（少选项，一点就换时间上限）*/}
+                            {cell(
+                                "档位",
+                                <Seg
+                                    value={
+                                        params.timeLimitSec <= 10 ? "fast" : params.timeLimitSec <= 30 ? "standard" : "deep"
+                                    }
+                                    disabled={!editable}
+                                    options={[
+                                        ["fast", "快速"],
+                                        ["standard", "标准"],
+                                        ["deep", "深度"],
+                                    ] as const}
+                                    onChange={(preset) =>
+                                        patchParams({
+                                            timeLimitSec: preset === "fast" ? 10 : preset === "standard" ? 30 : 60,
+                                        })
+                                    }
+                                />,
+                            )}
+                            {/* 板材规格：下拉（选一个值；选中即填宽/长）*/}
+                            {cell(
+                                "规格",
+                                <select
+                                    className="biz-select"
+                                    disabled={!editable}
+                                    value={
+                                        BOARD_PRESETS.find(([key]) => {
+                                            const [w, l] = key.split("x").map(Number);
+                                            return w === params.binWidth && l === params.binLength;
+                                        })?.[0] ?? "custom"
+                                    }
+                                    onChange={(e) => {
+                                        const key = e.target.value;
+                                        if (key === "custom") return; // 自定义交给下面两个输入框
+                                        const [w, l] = key.split("x").map(Number);
+                                        patchParams({ binWidth: w, binLength: l });
+                                    }}
+                                >
+                                    {BOARD_PRESETS.map(([key, label]) => (
+                                        <option key={key} value={key}>
+                                            {label}
+                                        </option>
+                                    ))}
+                                </select>,
                             )}
                             {cell(
                                 "时间",
