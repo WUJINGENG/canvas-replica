@@ -235,7 +235,10 @@ export function LayoutNode({ node }: NodeBodyProps) {
      * 找不到就是缺（常见原因：名称有空格/全角/后缀差异，或 DXF 里确实没这个件）。
      */
     const missingParts = (group?.parts ?? []).filter((p) => !p.points);
-    const missingNames = missingParts.map((p) => p.name || p.rid);
+    /** ① 名称为空的（核对表第 3 列没填）→ 永远匹配不到几何 */
+    const missingNoName = missingParts.filter((p) => !p.name);
+    /** ② 有名称但在 DXF 里找不到同名件的 */
+    const missingNoMatch = missingParts.filter((p) => !!p.name);
     /** 有几何、真能排的零件数 */
     const usableCount = (group?.parts.length ?? 0) - missingParts.length;
 
@@ -491,7 +494,14 @@ export function LayoutNode({ node }: NodeBodyProps) {
                           : !model.hasRows
                             ? "连核对表与 DXF/轮廓后开始排版"
                             : missing > 0
-                              ? `${missing} 种缺几何：${missingNames.slice(0, 3).join("、")}${missingNames.length > 3 ? "…" : ""}（名称没对上 DXF）`
+                              ? missingNoName.length && !missingNoMatch.length
+                                  ? `${missing} 种缺几何：核对表「子部件名称」列（第 3 列）未填`
+                                  : missingNoMatch.length && !missingNoName.length
+                                    ? `${missing} 种缺几何：${missingNoMatch
+                                          .slice(0, 3)
+                                          .map((p) => p.name)
+                                          .join("、")}${missingNoMatch.length > 3 ? "…" : ""} 在 DXF 里找不到同名件`
+                                    : `${missing} 种缺几何：${missingNoName.length} 种未填名称、${missingNoMatch.length} 种名称对不上 DXF`
                               : savedResult
                                 ? `已排：${savedResult.sheets} 张 · 利用率 ${(savedResult.utilization * 100).toFixed(1)}%`
                                 : "准备就绪 · 下方是排版预览"
@@ -528,12 +538,24 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             onClick={() => {
                                 /* 方案 C：缺几何时先确认（照项目惯例用 window.confirm，无 Modal 组件）*/
                                 if (missingParts.length > 0) {
-                                    const shown = missingNames.slice(0, 6).join("、");
-                                    const more = missingNames.length > 6 ? ` 等 ${missingNames.length} 种` : "";
+                                    const lines: string[] = [];
+                                    if (missingNoName.length) {
+                                        lines.push(
+                                            `· 名称未填 ${missingNoName.length} 种：核对表「子部件名称」列（第 3 列）是空的`,
+                                        );
+                                    }
+                                    if (missingNoMatch.length) {
+                                        const shown = missingNoMatch
+                                            .slice(0, 6)
+                                            .map((p) => p.name)
+                                            .join("、");
+                                        const more = missingNoMatch.length > 6 ? " 等" : "";
+                                        lines.push(`· 名称对不上 ${missingNoMatch.length} 种：${shown}${more}`);
+                                    }
                                     const ok = window.confirm(
                                         `有 ${missingParts.length} 种零件缺几何，只排其余 ${usableCount} 种？\n\n` +
-                                            `缺几何：${shown}${more}\n\n` +
-                                            "（缺几何 = 核对表的「子部件名称」在 DXF 里找不到同名件）",
+                                            lines.join("\n") +
+                                            "\n\n（几何按「子部件名称」匹配 DXF 的件名）",
                                     );
                                     if (!ok) return;
                                 }
