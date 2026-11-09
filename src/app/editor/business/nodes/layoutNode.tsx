@@ -412,74 +412,59 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 </button>
             </div>
 
+            {
+                /* 下方面板：Teleport 到 body（照标的 to:body）。
+                   放在同一个返回里渲染 —— 之前 try 死代码是因为提前 return 了卡片正文。*/
+                createPortal(
+                    <div
+                        className="generation-params-anchor"
+                        style={{
+                            position: "fixed",
+                            left: `${panelPos?.left ?? node.x}px`,
+                            top: `${panelPos?.top ?? node.y}px`,
+                            width: `${panelPos?.w ?? node.w}px`,
+                            height: `${panelPos?.h ?? node.h}px`,
+                            pointerEvents: "none",
+                            zIndex: 1001,
+                        }}
+                        {...V}
+                    >
+                        <section
+                            className={`node-params layout-only-canvas${openCanvas ? " expanded" : ""}`}
+                            {...V}
+                        >
+                            <button
+                                type="button"
+                                className="np-expand"
+                                aria-expanded={openCanvas}
+                                title={openCanvas ? "缩小" : "放大"}
+                                onClick={() => setOpenCanvas((v) => !v)}
+                                {...V}
+                            >
+                                <span dangerouslySetInnerHTML={{ __html: EXPAND_ICON }} {...V} />
+                            </button>
+                            <div className="layout-dock-canvas" {...V}>
+                                <LayoutCanvas
+                                    group={group}
+                                    params={params}
+                                    emptyText={
+                                        !model.hasRows
+                                            ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
+                                            : !model.hasGeometry
+                                              ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
+                                              : "这组零件还没有可用几何"
+                                    }
+                                />
+                            </div>
+                        </section>
+                    </div>,
+                    document.body,
+                )
+            }
         </>
     );
-
-    /**
-     * 下方面板 —— **Teleport 到 body**（照标的：`to: Lo.value || "body"`）。
-     *
-     * 为什么必须传送出去：面板要浮在卡片外面、比卡片宽（660 vs 300），
-     *   塞在卡片 DOM 里会被卡片布局裁剪（实测就是这样被压进卡片里的）。
-     *
-     * 定位照标的 km()：`element.style.left = card.x; element.style.top = card.y`
-     *   —— 直接用卡片的世界坐标；画布缩放/平移由 canvas 层统一处理。
-     *   展开态 left/top 归零（标的是 `{ left:"0px", top:"0px" }`）。
-     */
-    const panel = (
-        /*
-          Teleport 到 body（照标的 `to: Lo.value || "body"`）。
-          anchor 的定位与尺寸照标的 km()/bA()：
-            · left/top = 卡片世界坐标（node.x / node.y）
-            · width/height = 卡片宽高（300 / 380）
-          面板本体 .node-params 在 anchor 里：width:660px、left:50%、top:100%
-          —— 660 > 300，靠 left:50% 向两侧溢出（标的就是这样做的）。
-        */
-        <div
-            className="generation-params-anchor"
-            style={{
-                position: "fixed",
-                left: `${panelPos?.left ?? node.x}px`,
-                top: `${panelPos?.top ?? node.y}px`,
-                width: `${panelPos?.w ?? node.w}px`,
-                height: `${panelPos?.h ?? node.h}px`,
-                pointerEvents: "none",
-                zIndex: 1001,
-            }}
-            {...V}
-        >
-            <section
-                className={`node-params layout-only-canvas${openCanvas ? " expanded" : ""}`}
-                {...V}
-            >
-                <button
-                    type="button"
-                    className="np-expand"
-                    aria-expanded={openCanvas}
-                    title={openCanvas ? "缩小" : "放大"}
-                    onClick={() => setOpenCanvas((v) => !v)}
-                    {...V}
-                >
-                    <span dangerouslySetInnerHTML={{ __html: EXPAND_ICON }} {...V} />
-                </button>
-                <div className="layout-dock-canvas" {...V}>
-                    <LayoutCanvas
-                        group={group}
-                        params={params}
-                        emptyText={
-                            !model.hasRows
-                                ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
-                                : !model.hasGeometry
-                                  ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
-                                  : "这组零件还没有可用几何"
-                        }
-                    />
-                </div>
-            </section>
-        </div>
-    );
-
-    return createPortal(panel, document.body);
 }
+
 
 /**
  * 零件轮廓 → 缩略图 SVG 路径（40×40 视图，自动缩放居中）。
