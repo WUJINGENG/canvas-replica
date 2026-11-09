@@ -278,6 +278,23 @@ export type NestingOutcome = {
     nestSummary?: NestSummary;
     /** 条带可用宽度（mm）= binWidth − 2×edge（solver.worker.ts:729）*/
     costproStripWidth?: number;
+    /**
+     * 不规则容器：逐容器外接框（后端 `stats.containers`，sparrowNativeService.js:1020-1021）。
+     * 后端在容器模式下**用容器 w/h 覆盖 binWidth/binLength**（:568-575），
+     * 所以画布板尺寸必须从这里取，不能用用户填的板宽板长。
+     */
+    costproContainers?: { index: number; w: number; h: number; area: number }[];
+    /**
+     * 每张板的画布 X 起点（worker 的 costproSheetOffsets，solver.worker.ts:466）。
+     * 轮廓 / 标注 / 零件**必须用同一套**，否则出现「零件画在 A 皮位置、统计写着 B 皮」
+     * （Workspace.tsx:342-347 原文）。
+     */
+    costproSheetOffsets?: number[];
+    /**
+     * 落在容器轮廓**外**的零件数（后端 `containerOverflow`，:925-938）。
+     * 引擎"改善阶段"的已知问题：零件可能被摆到轮廓外（账上算进去了、实际裁不出来）→ >0 必须提示用户。
+     */
+    containerOverflow?: number;
 };
 
 /* ═══════════════════ ③ 运行态（界面内存态）═══════════════════ */

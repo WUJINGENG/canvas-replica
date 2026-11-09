@@ -34,6 +34,46 @@ export type StripPlate = {
     h: number;
 };
 
+
+/**
+ * 容器轮廓 → SVG path（**照 Workspace.tsx:29-37 逐行**）。
+ *
+ * 坐标契约（Workspace.tsx:26-27 原文）：零件组是 `translate(x,-y) rotate(-a) scale(1,-1)`，
+ *   所以轮廓的 y 要**取负号**，否则轮廓与零件错开一张皮。
+ * 点可能上万（实测 7178）→ 按步长抽样，视觉无差别但不拖慢每帧重画。
+ */
+export function outlinePathOf(points: ReadonlyArray<readonly [number, number]>): string {
+    const stride = Math.max(1, Math.floor(points.length / 800));
+    let d = "";
+    for (let i = 0; i < points.length; i += stride) {
+        const q = points[i];
+        d += (d ? "L" : "M") + q[0].toFixed(2) + "," + (-q[1]).toFixed(2);
+    }
+    return d ? d + "Z" : "";
+}
+
+/**
+ * 容器轮廓规范化：**平移到左下角 (0,0)**（照后端 normalizeToOrigin，sparrowNativeService.js:238-242）。
+ *
+ * 为什么必须做（这是画布"零件与轮廓整体错开"的根因）：
+ *   后端把容器轮廓 normalize 到 minX=0/minY=0 之后才交给引擎，零件坐标就落在这个原点坐标系里。
+ *   前端若照原始点串（DXF 里可能是 x=1000..4000）画轮廓，就会跟零件差一个偏移量。
+ * 在**导入时**规范化并存库，画布就能直接照点串画（与源项目 Workspace 的简单画法一致）。
+ */
+export function normalizePolygonToOrigin(
+    points: ReadonlyArray<readonly [number, number]>,
+): Array<[number, number]> {
+    if (!points.length) return [];
+    let minX = Infinity;
+    let minY = Infinity;
+    for (const [x, y] of points) {
+        if (Number.isFinite(x) && x < minX) minX = x;
+        if (Number.isFinite(y) && y < minY) minY = y;
+    }
+    if (!Number.isFinite(minX) || !Number.isFinite(minY)) return [];
+    return points.map(([x, y]) => [x - minX, y - minY] as [number, number]);
+}
+
 export type VerticalStrip = {
     /** 统一后的零件坐标（虚拟条带 mm）*/
     placements: NestingPlacementOut[];
@@ -43,6 +83,8 @@ export type VerticalStrip = {
     width: number;
     /** 板高（y 方向，mm）*/
     height: number;
+    /** 每张板的 X 起点（= 官方 offsets 或兜底 `i*(宽+gap)`）——画布轮廓/标注要用同一套 */
+    offsets: number[];
 };
 
 /**
@@ -54,6 +96,8 @@ export type VerticalStrip = {
  * @param plateW     材料宽度（沿 y，mm）= 参数里的"宽"
  * @param edge       板边距（mm）—— 后端在缩圈后，前端**两种模式都 +edge** 加回
  * @param sheetCount 板数（至少 1）
+ * @param perContainerW 不规则容器：各张容器外接框宽（worker 的 perContainerW，solver.worker.ts:246）
+ * @param offsets    官方 X 起点（worker 的 offsets：NestFab refX 归一；sparrow 无 → 走兜底）
  */
 export function buildVirtualStrip(
     placements: ReadonlyArray<NestingPlacementOut>,
@@ -62,6 +106,8 @@ export function buildVirtualStrip(
     plateW: number,
     edge: number,
     sheetCount: number,
+    perContainerW?: number[] | null,
+    offsets?: number[] | null,
 ): VerticalStrip {
     const L = Math.max(1, plateL);
     const W = Math.max(1, plateW);
@@ -72,23 +118,33 @@ export function buildVirtualStrip(
     const usedMaxBin = placements.length ? Math.max(...placements.map((p) => p.bin)) : 0;
     const count = Math.max(1, sheetCount, usedMaxBin + 1);
 
-    /* 每张板的 X 起点：
-       板材模式 —— 板与板之间有视觉间隙（solver.worker.ts:221 `i*((plateL)+gap)`）
-       条带模式 —— 连续切分，只有 1 张"框"（宽=材料长度），起点 0 */
+    /**
+     * 每张板的 X 起点。**照 solver.worker.ts:219-221 逐行**：
+     *   ① 有官方 offsets（长度对得上）→ 直接用
+     *   ② 否则兜底 `i * (该张宽 + gap)`（每张皮宽度可以不同 → 用 perContainerW[i]）
+     *   ③ 都没有（矩形板材/条带）→ 同一板长 L
+     * 条带模式只有 1 个"框"，起点 0。
+     */
+    const g = SHEET_GAP_MM;
+    const srcW = (i: number): number => {
+        const w = perContainerW?.[i];
+        return Number.isFinite(Number(w)) && Number(w) > 0 ? Number(w) : L;
+    };
+    const offs: number[] = isSheets
+        ? Array.isArray(offsets) && offsets.length === count && offsets.every((v) => Number.isFinite(Number(v)))
+            ? offsets.map(Number)
+            : Array.from({ length: count }, (_, i) => i * (srcW(i) + g))
+        : [0];
+
     const plates: StripPlate[] = isSheets
-        ? Array.from({ length: count }, (_, i) => ({
-              index: i,
-              x: i * (L + SHEET_GAP_MM),
-              w: L,
-              h: W,
-          }))
+        ? Array.from({ length: count }, (_, i) => ({ index: i, x: offs[i], w: srcW(i), h: W }))
         : [{ index: 0, x: 0, w: L, h: W }];
 
     /* 零件坐标（照 solver.worker.ts:222-240）：
          板材模式：x = 板内 x + 本板 X 起点 + edge；y = 板内 y + edge（**y 不加板位移**）
          条带模式：x = 条带 x + edge；            y = 条带 y + edge */
     const out = placements.map((p) => {
-        const plateX = isSheets ? plates[Math.min(Math.max(0, p.bin), plates.length - 1)].x : 0;
+        const plateX = isSheets ? offs[Math.min(Math.max(0, p.bin), offs.length - 1)] : 0;
         return {
             ...p,
             xMm: p.xMm + plateX + e,
@@ -96,12 +152,13 @@ export function buildVirtualStrip(
         };
     });
 
-    /* 整条宽度：
-         板材模式 = (n-1)*(L+gap) + L  （export/svg.ts:31 的精确公式）
-         条带模式 = 材料长度（框宽）——由调用方通过 plateL 传入用户填的"长" */
-    const width = isSheets ? (count - 1) * (L + SHEET_GAP_MM) + L : L;
+    /* 整条宽度：覆盖**实际摆到的最右边界**（solver.worker.ts:247-249 同口径）：
+         板材 = max(offs[i] + 该张宽)；条带 = 材料长度（框宽，用户填的"长"）*/
+    const width = isSheets
+        ? Math.max(1, ...plates.map((p) => p.x + p.w), (count - 1) * (L + g) + L)
+        : L;
 
-    return { placements: out, plates, width, height: W };
+    return { placements: out, plates, width, height: W, offsets: offs };
 }
 
 /**

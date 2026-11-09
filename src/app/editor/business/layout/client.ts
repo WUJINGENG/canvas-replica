@@ -67,16 +67,45 @@ type StripContext = {
     plateW: number;
     /** 板边距 */
     edge: number;
+    /**
+     * 容器模式：各张容器外接框宽（worker 的 perContainerW，solver.worker.ts:246）。
+     * 每张皮宽度可以不同 → 摆位兜底是 i*(该张宽+gap)，必须用它，不能统一用板长。
+     */
+    perContainerW?: number[];
+    /**
+     * 官方 X 起点（worker 的 offsets，solver.worker.ts:458-466）。
+     * NestFab 有 refX → 用它；sparrow 没有 → 走兜底（不传）。
+     */
+    offsets?: number[] | null;
 };
 
 /** 从请求构造上下文（照 solver.worker.ts:363-394 的板尺寸规则）*/
 export function stripContextOf(request: NestingRequest): StripContext {
     const isSheets = request.mode === "sheets";
+    /**
+     * 容器模式：各张外接框宽（照 solver.worker.ts:246 的 perContainerW）。
+     * 只在真有 containers 时给；矩形/条带为 undefined → buildVirtualStrip 走统一板长。
+     */
+    const perContainerW = Array.isArray(request.containers) && request.containers.length
+        ? request.containers.map((poly) => {
+              let mn = Infinity;
+              let mx = -Infinity;
+              for (const q of poly) {
+                  const x = Number(Array.isArray(q) ? q[0] : 0);
+                  if (!Number.isFinite(x)) continue;
+                  if (x < mn) mn = x;
+                  if (x > mx) mx = x;
+              }
+              return Number.isFinite(mn) && mx > mn ? mx - mn : 0;
+          })
+        : undefined;
     return {
         mode: request.mode,
         plateL: isSheets ? request.binLength : (request.materialLengthMm ?? request.binLength),
         plateW: request.binWidth,
         edge: request.edgeSpacingMm,
+        ...(perContainerW ? { perContainerW } : {}),
+        /* sparrow 不返回官方 offsets（后端只有 NestFab 的 refX）→ 这里不给，走兜底 */
     };
 }
 
@@ -380,7 +409,7 @@ export function normalizePreview(
         ? Math.max(1, (layoutsRaw as unknown[]).length)
         : Math.max(1, Math.ceil((stripWidthRaw - 1e-6) / Math.max(1, ctx.plateW)));
 
-    const strip = buildVirtualStrip(withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount);
+    const strip = buildVirtualStrip(withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount, ctx.perContainerW, ctx.offsets);
 
     return {
         sequence: Number(record.sequence ?? 0),
@@ -433,7 +462,7 @@ export function normalizeOutcome(
           ? sheetCount
           : Math.max(1, Math.ceil((backendStripWidth - 1e-6) / Math.max(1, ctx.plateW)));
 
-    const strip = buildVirtualStrip(withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount);
+    const strip = buildVirtualStrip(withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount, ctx.perContainerW, ctx.offsets);
 
 
     /**
@@ -552,7 +581,29 @@ export function normalizeOutcome(
         costproGap: ctx.mode === "sheets" ? 100 : 0,
         costproStripLength: ctx.mode === "sheets" ? undefined : ctx.plateL,
         costproPlates: plates,
+        /* 每张板的 X 起点（与 buildVirtualStrip 摆零件用的是同一套）*/
+        costproSheetOffsets: strip.offsets,
         ...(nestSummary ? { nestSummary } : {}),
+        /* ── 不规则容器（后端 sparrowNativeService.js:1020-1021 / :981）──
+           · containers：逐容器外接框。后端在容器模式下**用它们覆盖了 binWidth/binLength**（:568-575），
+             所以画布尺寸必须信这个，不能信用户填的板宽板长。
+           · containerOverflow：落在轮廓外的件数（引擎改善阶段已知问题）→ >0 提示用户。*/
+        ...(Array.isArray((resultRaw.stats as Record<string, unknown> | undefined)?.containers) &&
+        ((resultRaw.stats as Record<string, unknown>).containers as unknown[]).length
+            ? {
+                  costproContainers: (
+                      (resultRaw.stats as Record<string, unknown>).containers as Record<string, unknown>[]
+                  ).map((c, i) => ({
+                      index: Number(c.index) || i,
+                      w: Number(c.w) || 0,
+                      h: Number(c.h) || 0,
+                      area: Number(c.area) || 0,
+                  })),
+              }
+            : {}),
+        ...(Number(resultRaw.containerOverflow) > 0
+            ? { containerOverflow: Math.trunc(Number(resultRaw.containerOverflow)) }
+            : {}),
         /* 条带可用宽度 = binWidth − 2×edge（solver.worker.ts:729 同式；板材模式无此概念）*/
         ...(ctx.mode === "strip"
             ? { costproStripWidth: Math.max(1, ctx.plateW - 2 * ctx.edge) }

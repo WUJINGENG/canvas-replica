@@ -1,29 +1,39 @@
 /**
- * 排版画布（= 源项目 `Workspace.tsx` 的角色：把 mm 数据画到 SVG）
+ * LayoutStage —— 排版画布的**呈现层**（只画，不改数据）。
  *
- * ══════════ 坐标契约（照 Workspace.tsx:205 / 317-319，一字不改）══════════
- *   数据层（本组件输入）：虚拟条带 mm 坐标，**y 向上为正**
- *   世界（SVG）：x = xMm，y = **−yMm**
- *   零件：`translate(xMm, −yMm) rotate(−angleDeg) scale(1, −1)`
- *   板框：`x = plate.x, y = −plate.h, width = plate.w, height = plate.h`
- *     （Workspace.tsx:379 原文 `<rect x={x0} y={-W} width={L} height={W}/>`）
+ * ══════════ 三层坐标契约（与源项目一致，逐条有出处）══════════
+ *   ① 后端原始坐标 = 缩圈坐标系（可用区 = 板 − 2×edge），角度是**度**
+ *   ② 数据层 = 虚拟条带 mm，y **向上为正**（落在节点文档里，导出/校验复用）
+ *   ③ 画布世界坐标 = `x = xMm, y = −yMm`
+ *      每个零件自己带 `translate(x, −y) rotate(−θ) scale(1, −1)`（Workspace.tsx:205），
+ *      **不做外层整组翻转**（外层翻 + 内层 translate/rotate 数学上不等价）。
  *
- *   ⚠ 每个零件自己带 `scale(1,−1)`，**不做外层整组翻转** —— 这是源项目的做法。
- *     我上一版用"外层翻转+内层 translate/rotate"，数学上不等价（旋转中心与 y 方向都不同），
- *     导致零件乱飞。这一版严格照抄。
+ * ══════════ 三种容器形态的画法（全部照 Workspace.tsx:327-522 逐行）══════════
+ *   不规则轮廓：绿框 = **轮廓本身**（`<path>`，y 取负）；
+ *                **不画余料、不画"已排长度"虚线**（两者语义是"用到条带哪个位置"，
+ *                对不规则皮张没意义，虚线还会画到轮廓外 —— Workspace.tsx:362-364 原文）
+ *   固定板材：  余料灰区 + 实线板框 + 已排长度虚线（:370-393）
+ *   条带：      实线框（宽=用户填的材料长度）+ 已排长度虚线（:396-399）
  *
- * ══════════ 三态 ══════════
- *   未排   → 零件按包围盒铺开展示
- *   排样中 → preview（中间解，可能重叠 —— 源项目文案"中间过程的排版可能有重叠"）
- *   已排   → result
+ * ══════════ 文字（:417-520）══════════
+ *   不规则：① 总览行（所有轮廓最上方）：`N outlines · 已排/需求 · ⚠未排 · ⚠越界 · 面积 m² · 利用率%`
+ *           ② 逐张标注（各张轮廓正上方）：`Nest N (x1): '皮 i' (利用率%, 长度mm)`
+ *              字号按**该张轮廓宽度**收缩，防两行叠字（:483-488）
+ *   板材：  ① 单板尺寸 + used 串 ② 逐张 Nest 标注
+ *   条带：  已排长度 × 材料宽
  */
 import { useMemo } from "react";
 import { V } from "@/shared/scopes";
-import type { BusinessLayoutParams, BusinessLayoutResult } from "../types";
+import type { BusinessLayoutParams, BusinessLayoutResult, BusinessLayoutContainer } from "../types";
 import type { LayoutGroup, LayoutPart } from "../flow/queries";
 import type { NestingPlacementOut, NestingPlateBox, NestingPreview } from "./types";
-import { platesUsedMm, viewportOf } from "./virtualStrip";
-import { nestLabelOf, plateHeaderOf } from "./metrics";
+import {
+    SHEET_GAP_MM,
+    outlinePathOf,
+    platesUsedMm,
+    viewportOf,
+} from "./virtualStrip";
+import { nestLabelOf, netAreaOf, plateHeaderOf, utilizationOf } from "./metrics";
 
 /** viewBox 内边距（mm）*/
 const PAD_MM = 12;
@@ -32,8 +42,9 @@ const LOOSE_GAP_MM = 30;
 
 type LocalShape = { d: string; w: number; h: number };
 
-/** 零件轮廓 → 归零的点集路径（后端排样时把轮廓归一化到原点，画的时候也要同口径）*/
+/** 一条轮廓 → 归零的 SVG 路径（后端排样时把轮廓归一化到原点，画的时候也要同口径）*/
 function localShapeOf(points: ReadonlyArray<readonly [number, number]>): LocalShape | null {
+    if (points.length < 3) return null;
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -46,16 +57,30 @@ function localShapeOf(points: ReadonlyArray<readonly [number, number]>): LocalSh
         if (y > maxY) maxY = y;
     }
     if (!Number.isFinite(minX)) return null;
-    const pts = points.filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
-    if (pts.length < 3) return null;
     let d = "";
-    pts.forEach(([x, y], i) => {
-        d += `${i === 0 ? "M" : "L"}${(x - minX).toFixed(2)} ${(y - minY).toFixed(2)} `;
-    });
+    for (const [x, y] of points) {
+        d += (d ? "L" : "M") + (x - minX).toFixed(2) + "," + (y - minY).toFixed(2);
+    }
     return { d: `${d}Z`, w: maxX - minX, h: maxY - minY };
 }
 
-/** 从落库结果还原板框（板材 N 个 / 条带 1 个）*/
+/** 一组点的外接框（画布算文字位置用；**直接从轮廓点算**，不看 result）*/
+function bboxOf(points: ReadonlyArray<readonly [number, number]>): { w: number; h: number } {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const [x, y] of points) {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+    }
+    return Number.isFinite(minX) ? { w: Math.max(0, maxX - minX), h: Math.max(0, maxY - minY) } : { w: 0, h: 0 };
+}
+
+/** 从落库结果还原板框（板材 N 个 / 条带 1 个 / 容器 N 个）*/
 function platesOfResult(result: BusinessLayoutResult, params: BusinessLayoutParams): NestingPlateBox[] {
     const L = Number(result.costproPlateL) || Number(params.binLength) || 1;
     const H = Number(result.costproPlateW) || Number(params.binWidth) || 1;
@@ -64,6 +89,24 @@ function platesOfResult(result: BusinessLayoutResult, params: BusinessLayoutPara
     /* 条带模式：costproGap=0 且给了 stripLength → 只 1 个框，宽 = 材料长度 */
     if (gap <= 0 && result.costproStripLength) {
         return [{ index: 0, x: 0, w: Math.max(1, result.costproStripLength), h: H }];
+    }
+    /*
+     * 不规则容器：每张皮**自己的**外接框 + **官方 X 起点**（costproSheetOffsets）。
+     * 这与 worker 的 buildVirtualStrip 用同一套 offsets，所以轮廓/零件永远对齐
+     * （Workspace.tsx:342-347 原文警告：用不同 offsets 会"零件画在 A 皮、统计写 B 皮"）。
+     * 拿不到 → 退回统一板尺寸（单容器时等价）。
+     */
+    const cs = result.costproContainers;
+    if (cs && cs.length) {
+        const offs = result.costproSheetOffsets;
+        let cursor = 0;
+        return cs.map((box, i) => {
+            const w = Math.max(1, Number(box?.w) || L);
+            const h = Math.max(1, Number(box?.h) || H);
+            const x = Array.isArray(offs) && Number.isFinite(Number(offs[i])) ? Number(offs[i]) : cursor;
+            cursor += w + gap;
+            return { index: i, x, w, h };
+        });
     }
     return Array.from({ length: n }, (_, i) => ({ index: i, x: i * (L + gap), w: L, h: H }));
 }
@@ -74,12 +117,18 @@ export function LayoutStage({
     result,
     preview,
     emptyText,
+    containers,
 }: {
     group: LayoutGroup | null;
     params: BusinessLayoutParams;
     result?: BusinessLayoutResult;
     preview?: NestingPreview | null;
     emptyText: string;
+    /**
+     * 不规则容器轮廓（皮张/板）。导入时已规范化为「左下角 = (0,0)」
+     * （与后端 normalizeToOrigin 同口径，sparrowNativeService.js:238-242）。
+     */
+    containers?: BusinessLayoutContainer[];
 }) {
     /** 零件几何索引：rid → 归零轮廓 */
     const shapes = useMemo(() => {
@@ -88,6 +137,16 @@ export function LayoutStage({
             if (!p.points || p.points.length < 3) continue;
             const shape = localShapeOf(p.points);
             if (shape) map.set(p.rid, shape);
+        }
+        return map;
+    }, [group]);
+
+    /** 零件净面积索引（总览行的"已排面积"用）*/
+    const areaByRid = useMemo(() => {
+        const map = new Map<string, number>();
+        for (const p of group?.parts ?? []) {
+            if (!p.points || p.points.length < 3) continue;
+            map.set(p.rid, netAreaOf(p.points));
         }
         return map;
     }, [group]);
@@ -105,7 +164,6 @@ export function LayoutStage({
         const plates: NestingPlateBox[] =
             preview && preview.plates.length ? preview.plates : result ? platesOfResult(result, params) : [];
 
-        /* 每板已排长度（画虚线 + 文案；platesUsedMm 纯函数，断言覆盖）*/
         const used = platesUsedMm(placements, plates);
 
         /*
@@ -150,6 +208,30 @@ export function LayoutStage({
         return { items, w: Math.max(1, maxX), h: Math.max(1, y + rowH) };
     }, [plan, group, shapes]);
 
+    /* ── 容器轮廓：各张外接框 + X 起点（照 Workspace.tsx:335-356）──
+       ⚠ 外接框**直接从轮廓点算**：Workspace.tsx:420-422 明确「不能依赖 result.costproContainers
+         —— 没排样时 result 是 undefined，会退回材料宽，总览行落进轮廓中间」*/
+    const outlinePolys = containers && containers.length ? containers : null;
+    const cBoxes = useMemo(() => (outlinePolys ? outlinePolys.map((c) => bboxOf(c.points)) : null), [outlinePolys]);
+    const cWidths = cBoxes?.map((b) => b.w) ?? null;
+    const sheetOffsets = useMemo(() => {
+        if (!outlinePolys) return null;
+        const n = outlinePolys.length;
+        /* ① 官方 X 起点优先（与 worker 摆零件同一套 → 轮廓与零件永远对齐）*/
+        const raw = result?.costproSheetOffsets;
+        if (Array.isArray(raw) && raw.length === n && raw.every((v) => Number.isFinite(Number(v)))) {
+            return raw.map(Number);
+        }
+        /* ② 兜底：按前一张宽 + gap 累计（Workspace.tsx:353-355）*/
+        const offs: number[] = [];
+        let cursor = 0;
+        for (let i = 0; i < n; i += 1) {
+            offs.push(cursor);
+            cursor += (cWidths?.[i] || 0) + SHEET_GAP_MM;
+        }
+        return offs;
+    }, [outlinePolys, cWidths, result]);
+
     if (!plan && !loose) {
         return (
             <div className="layout-stage" {...V}>
@@ -161,13 +243,21 @@ export function LayoutStage({
     }
 
     /*
-     * 世界范围（x >= 0, y <= 0）。两套尺寸必须分开算（这是我上一版的 bug）：
-     *   plateW/plateH      = 板框尺寸（画虚线框用，图纸尺寸）
-     *   contentW/contentH  = 实际内容外接（含超出板框的零件）
+     * 世界范围（x >= 0, y <= 0）。两套尺寸必须分开算：
+     *   plateW/plateH      = 材料/轮廓尺寸（画框用）
+     *   contentW/contentH  = 实际内容外接（含溢出零件，只用于撑大 viewBox）
      * 混用会让框和内容比例不一致 → 框看起来被压扁、歪。
      */
-    const plateW = plan ? Math.max(...plan.plates.map((p) => p.x + p.w), 1) : loose!.w;
-    const plateH = plan ? Math.max(...plan.plates.map((p) => p.h), 1) : loose!.h;
+    const plateW = outlinePolys
+        ? Math.max(1, ...(sheetOffsets ?? [0]).map((x, i) => x + (cWidths?.[i] ?? 0)))
+        : plan
+          ? Math.max(...plan.plates.map((p) => p.x + p.w), 1)
+          : loose!.w;
+    const plateH = outlinePolys
+        ? Math.max(1, ...(cBoxes ?? []).map((b) => b.h))
+        : plan
+          ? Math.max(...plan.plates.map((p) => p.h), 1)
+          : loose!.h;
     /* 内容外接：只用于撑大 viewBox，不改框 */
     const contentW = plan
         ? Math.max(plateW, ...plan.placements.map((p) => p.xMm + (shapes.get(p.rid)?.w ?? 0)), 1)
@@ -176,128 +266,225 @@ export function LayoutStage({
         ? Math.max(plateH, ...plan.placements.map((p) => p.yMm + (shapes.get(p.rid)?.h ?? 0)), 1)
         : loose!.h;
 
-    /* 字号只跟板尺寸挂钩（不跟溢出内容挂钩 → 字号稳定不跳）*/
+    /* 字号只跟材料尺寸挂钩（不跟溢出内容挂钩 → 字号稳定不跳）*/
     const fpx = Math.max(plateW, plateH) / 70;
-
-    /* 视口计算唯一入口（纯函数，断言见 assert-layout-strip）*/
-    const TEXT_H = fpx * 2.4;                     /* 顶部两行文字（总览 + 逐张）*/
+    /* 顶部留 2.4 行字（总览 1 行 + 逐张 1 行 + 间隙）*/
+    const TEXT_H = fpx * 2.4;
     const vp = viewportOf(plateW, plateH, contentW, contentH, PAD_MM, TEXT_H);
+
+    /* ── 容器总览行要报的数（照 Workspace.tsx:433-451）── */
+    const placed = plan?.placements.length ?? 0;
+    const demand = (group?.parts ?? []).reduce((n, p) => n + (Number(p.qty) || 0) * Math.max(1, params.sets), 0);
+    const unplaced = Math.max(0, Number(result?.unplaced ?? 0));
+    const overflow = Math.max(0, Number(result?.containerOverflow ?? 0));
+    const placedArea = (plan?.placements ?? []).reduce((n, p) => n + (areaByRid.get(p.rid) ?? 0), 0);
+    const outlineArea = (outlinePolys ?? []).reduce((n, c) => n + netAreaOf(c.points), 0);
+    const overviewText = outlinePolys
+        ? [
+              `${outlinePolys.length} outline${outlinePolys.length > 1 ? "s" : ""}`,
+              demand > 0 ? `${placed} / ${demand} 件已排` : "",
+              unplaced > 0 ? `⚠ ${unplaced} 件未排` : "",
+              overflow > 0 ? `⚠ ${overflow} 件落在轮廓外` : "",
+              `${(placedArea / 1e6).toFixed(2)} / ${(outlineArea / 1e6).toFixed(2)} m²`,
+              (() => {
+                  const u = utilizationOf(
+                      result
+                          ? {
+                                mode: result.mode,
+                                stripWidth: result.stripWidth,
+                                ...(result.nestSummary ? { nestSummary: result.nestSummary } : {}),
+                            }
+                          : null,
+                      placedArea,
+                      plateH,
+                  );
+                  return u > 0 ? `利用率 ${u.toFixed(2)}%` : "";
+              })(),
+          ]
+              .filter(Boolean)
+              .join(" · ")
+        : "";
 
     return (
         <div className="layout-stage" {...V}>
             <svg
                 className="layout-stage-svg"
-                /* 世界坐标 y 是负的 → viewBox 从 −(H+pad) 开始 */
                 viewBox={`${vp.x} ${vp.y} ${vp.w} ${vp.h}`}
                 preserveAspectRatio="xMidYMid meet"
                 {...V}
             >
-                {/* 板框（照 Workspace.tsx:379 逐字）：**实线**主题色，不是虚线！
-                    ⚠ 我之前写成 strokeDasharray="8 5" 是抄错了 —— 源项目只有"已排长度"那条
-                      竖线才是虚线（:382/:398），板框永远是实线。
-                      描边宽：源项目 2.5px（全屏画布）→ 卡片按比例取 1.5px。 */}
-                {plan?.plates.map((plate) => (
-                    <rect
-                        key={`plate-${plate.index}`}
-                        x={plate.x}
-                        y={-plate.h}
-                        width={plate.w}
-                        height={plate.h}
-                        fill="none"
-                        stroke="var(--accent)"
-                        strokeWidth={1.5}
-                        vectorEffect="non-scaling-stroke"
-                        {...V}
-                    />
-                ))}
-
-                {/* ── 余料灰区（照 Workspace.tsx:377）：从已排长度到板尾，淡灰 ── */}
-                {plan?.plates.map((plate, i) => {
-                    const u = plan.used[i] ?? 0;
-                    if (u <= 0 || u >= plate.w) return null;
-                    return (
-                        <rect
-                            key={`waste-${plate.index}`}
-                            x={plate.x + u}
-                            y={-plate.h}
-                            width={plate.w - u}
-                            height={plate.h}
-                            fill="var(--ink-faint)"
-                            opacity={0.1}
-                            pointerEvents="none"
-                            {...V}
-                        />
-                    );
-                })}
-
-                {/* ── 已排长度虚线（照 Workspace.tsx:382/398）：dash 8 6、宽 2、透明度 .35，上下探出板外 ── */}
-                {plan?.plates.map((plate, i) => {
-                    const u = plan.used[i] ?? 0;
-                    if (u <= 0) return null;
-                    return (
-                        <line
-                            key={`used-${plate.index}`}
-                            x1={plate.x + u}
-                            x2={plate.x + u}
-                            y1={-plate.h - fpx}
-                            y2={fpx}
-                            stroke="var(--accent)"
-                            strokeWidth={2}
-                            strokeDasharray="8 6"
-                            opacity={0.35}
-                            vectorEffect="non-scaling-stroke"
-                            pointerEvents="none"
-                            {...V}
-                        />
-                    );
-                })}
-
-                {/* ── 板材/条带 文字区（照 Workspace.tsx:495-520 逐行）── */}
-                {/* ① 总览行：板材 `2000 mm × 1000 mm · used 1950 / 800 mm`（L498-502）
-                      条带 `4880.00 mm × 1000 mm`（L520）*/}
-                {plan && (
-                    <text
-                        x={0}
-                        y={-plateH - fpx * 1.45}
-                        fontSize={fpx}
-                        fill="var(--ink-faint)"
-                        pointerEvents="none"
-                        {...V}
-                    >
-                        {plateHeaderOf(
-                            plan.plates[0]?.w ?? 0,
-                            plan.plates[0]?.h ?? 0,
-                            plan.used,
-                            plan.plates.length === 1,
-                        )}
-                    </text>
+                {/* ══════ 材料 / 容器（照 Workspace.tsx:361-399）══════ */}
+                {outlinePolys ? (
+                    /* 不规则轮廓：绿框 = **轮廓本身**（y 取负）；不画余料、不画已排长度虚线 */
+                    <g {...V}>
+                        {outlinePolys.map((c, i) => (
+                            <path
+                                key={`outline-${i}`}
+                                d={outlinePathOf(c.points)}
+                                transform={sheetOffsets?.[i] ? `translate(${sheetOffsets[i]} 0)` : undefined}
+                                fill="none"
+                                stroke="var(--accent)"
+                                strokeWidth={1.5}
+                                strokeLinejoin="round"
+                                vectorEffect="non-scaling-stroke"
+                                {...V}
+                            />
+                        ))}
+                    </g>
+                ) : (
+                    <>
+                        {/* 余料灰区（Workspace.tsx:377）：从已排长度到板尾，淡灰 */}
+                        {plan?.plates.map((plate, i) => {
+                            const u = plan.used[i] ?? 0;
+                            if (u <= 0 || u >= plate.w) return null;
+                            return (
+                                <rect
+                                    key={`waste-${plate.index}`}
+                                    x={plate.x + u}
+                                    y={-plate.h}
+                                    width={plate.w - u}
+                                    height={plate.h}
+                                    fill="var(--ink-faint)"
+                                    opacity={0.1}
+                                    pointerEvents="none"
+                                    {...V}
+                                />
+                            );
+                        })}
+                        {/* 板框（Workspace.tsx:379）：**实线**主题色。
+                            ⚠ 只有"已排长度"那条竖线才是虚线（:382/:398）。*/}
+                        {plan?.plates.map((plate) => (
+                            <rect
+                                key={`plate-${plate.index}`}
+                                x={plate.x}
+                                y={-plate.h}
+                                width={plate.w}
+                                height={plate.h}
+                                fill="none"
+                                stroke="var(--accent)"
+                                strokeWidth={1.5}
+                                vectorEffect="non-scaling-stroke"
+                                {...V}
+                            />
+                        ))}
+                        {/* 已排长度虚线（Workspace.tsx:382/398）：dash 8 6、宽 2、透明度 .35，上下探出 */}
+                        {plan?.plates.map((plate, i) => {
+                            const u = plan.used[i] ?? 0;
+                            if (u <= 0) return null;
+                            return (
+                                <line
+                                    key={`used-${plate.index}`}
+                                    x1={plate.x + u}
+                                    x2={plate.x + u}
+                                    y1={-plate.h - fpx}
+                                    y2={fpx}
+                                    stroke="var(--accent)"
+                                    strokeWidth={2}
+                                    strokeDasharray="8 6"
+                                    opacity={0.35}
+                                    vectorEffect="non-scaling-stroke"
+                                    pointerEvents="none"
+                                    {...V}
+                                />
+                            );
+                        })}
+                    </>
                 )}
-                {/* ② 逐张 Nest 标注（照 L506-518）：`Nest 1 (x1): 'Sheet 1' (85.09%, 1797mm)`
-                      官方位次最后一张 → `(67.44% / 83.54%, 1519mm)`（L513 判据 isLast&&fill>0）*/}
-                {plan && plan.stats
-                    ? plan.plates.map((plate, i) => (
-                          <text
-                              key={`nest-${i}`}
-                              x={plate.x + 2}
-                              y={-plate.h - fpx * 0.42}
-                              fontSize={fpx * 0.82}
-                              fill="var(--ink-faint)"
-                              opacity={0.85}
-                              pointerEvents="none"
-                              {...V}
-                          >
-                              {nestLabelOf(plan.stats?.[i], i)}
-                          </text>
-                      ))
-                    : null}
-                {/* 已排 / 排中：零件 */}
+
+                {/* ══════ 文字（照 Workspace.tsx:417-520）══════ */}
+                {outlinePolys ? (
+                    <>
+                        {/* ① 总览行：所有轮廓**最上方**（比逐张再高一行），绝不压轮廓（:439）*/}
+                        <text
+                            x={0}
+                            y={-plateH - fpx * 1.15}
+                            fontSize={fpx}
+                            fill="var(--ink-faint)"
+                            pointerEvents="none"
+                            {...V}
+                        >
+                            {overviewText}
+                        </text>
+                        {/* ② 逐张标注（:456-492）：放各自轮廓正上方；
+                              字号按**该张轮廓宽度**收缩，防两行叠字（:483-488）*/}
+                        {plan?.stats
+                            ? outlinePolys.map((_c, i) => {
+                                  const w0 = Number(sheetOffsets?.[i]) || 0;
+                                  const h = cBoxes?.[i]?.h || plateH;
+                                  const text = nestLabelOf(plan.stats?.[i], i);
+                                  /* em 宽度估算：中日韩≈1 字宽，其余≈0.55（:483 原文口径）*/
+                                  const emWidth = [...text].reduce(
+                                      (a, ch) => a + (ch.charCodeAt(0) >= 0x2e80 ? 1 : 0.55),
+                                      0,
+                                  );
+                                  const slotW = Number(cWidths?.[i]) || 0;
+                                  const baseFont = fpx * 0.82;
+                                  const fitFont =
+                                      slotW > 0 ? Math.min(baseFont, (slotW - 4) / Math.max(1, emWidth)) : baseFont;
+                                  return (
+                                      <text
+                                          key={`nest-${i}`}
+                                          x={w0 + 2}
+                                          y={-h - fpx * 0.25}
+                                          fontSize={Math.max(fpx * 0.28, fitFont)}
+                                          fill="var(--ink-faint)"
+                                          opacity={0.85}
+                                          pointerEvents="none"
+                                          {...V}
+                                      >
+                                          {text}
+                                      </text>
+                                  );
+                              })
+                            : null}
+                    </>
+                ) : (
+                    <>
+                        {/* 板材/条带 总览行（:498-502 / :520）*/}
+                        {plan && (
+                            <text
+                                x={0}
+                                y={-plateH - fpx * 1.45}
+                                fontSize={fpx}
+                                fill="var(--ink-faint)"
+                                pointerEvents="none"
+                                {...V}
+                            >
+                                {plateHeaderOf(
+                                    plan.plates[0]?.w ?? 0,
+                                    plan.plates[0]?.h ?? 0,
+                                    plan.used,
+                                    plan.plates.length === 1,
+                                )}
+                            </text>
+                        )}
+                        {/* 逐张 Nest 标注（:506-518）*/}
+                        {plan && plan.stats
+                            ? plan.plates.map((plate, i) => (
+                                  <text
+                                      key={`nest-${i}`}
+                                      x={plate.x + 2}
+                                      y={-plate.h - fpx * 0.42}
+                                      fontSize={fpx * 0.82}
+                                      fill="var(--ink-faint)"
+                                      opacity={0.85}
+                                      pointerEvents="none"
+                                      {...V}
+                                  >
+                                      {nestLabelOf(plan.stats?.[i], i)}
+                                  </text>
+                              ))
+                            : null}
+                    </>
+                )}
+
+                {/* 已排 / 排中：零件（照 Workspace.tsx:205 的变换）*/}
                 {plan?.placements.map((p) => {
                     const shape = shapes.get(p.rid);
                     if (!shape) return null;
                     return (
                         <g
                             key={`${p.rid}-${p.copyIndex}-${p.bin}`}
-                            /* 照 Workspace.tsx:205：translate(x, −y) rotate(−θ) scale(1, −1) */
                             transform={`translate(${p.xMm} ${-p.yMm}) rotate(${-p.angleDeg}) scale(1 -1)`}
                         >
                             <path
@@ -332,8 +519,6 @@ export function LayoutStage({
              *   Live search · overlapping areas shown in red.  ← 求解中
              *   Geometry checked.                             ← 有结果
              *   Preparing search…                             ← 准备中
-             * ⚠ 源项目画布没有「N 张 / 利用率%」这类角标（指标在面板 metrics 与逐张 Nest 标注里），
-             *   之前那个角标是我杜撰的，已删。
              */}
             <div className="layout-stage-hint" {...V}>
                 {plan?.isLive ? "实时搜索 · 重叠区域标红" : result ? "几何已校验" : "准备排样…"}

@@ -62,12 +62,20 @@ function buildNestingRequest(input) {
   const isOutline = params.containerKind === "outline";
   const outlineCount = isOutline ? containers?.length ?? 0 : 0;
   const isSheets = mode === "sheets";
-  let binW = Math.max(1, params.binWidth);
-  let binL = isSheets ? Math.max(1, params.binLength) : binW;
-  if (isSheets && !isOutline && binW > binL) {
-    const t = binW;
-    binW = binL;
-    binL = t;
+  let binW;
+  let binL;
+  if (isOutline) {
+    const boxes = (containers ?? []).map((c) => boundsOf(c.points));
+    binL = Math.max(1, ...boxes.map((b) => b.w));
+    binW = Math.max(1, ...boxes.map((b) => b.h));
+  } else {
+    binW = Math.max(1, params.binWidth);
+    binL = isSheets ? Math.max(1, params.binLength) : binW;
+    if (isSheets && binW > binL) {
+      const t = binW;
+      binW = binL;
+      binL = t;
+    }
   }
   if (params.engine === "nestfab" && mode === "strip") {
     return {
@@ -139,8 +147,11 @@ function buildNestingRequest(input) {
      *  但传给后端的 binLength 是 binWidth（solver.worker.ts:366）—— 两者必须分开存。 */
     materialLengthMm: Math.max(1, params.binLength),
     spacing: Math.max(0, params.spacing),
-    /* ★ 边距字段名是 edgeSpacingMm（不是 margin）—— nestfabStreamService.js:87 / sparrowNativeService.js:372 */
-    edgeSpacingMm: Math.max(0, params.margin),
+    /* ★ 边距字段名是 edgeSpacingMm（不是 margin）—— nestfabStreamService.js:87 / sparrowNativeService.js:372
+       ⚠ 不规则容器模式必须传 0：后端 sparrowNativeService.js:589-592 原文
+         「不规则容器不支持「板边距」…已按 0 处理」——
+         前端如果照传非 0，client 的 buildVirtualStrip 会 +edge，整体偏移。 */
+    edgeSpacingMm: isOutline ? 0 : Math.max(0, params.margin),
     rotations: rotationsOf(params.rotations),
     timeLimitSec: params.timeLimitSec,
     mode,
@@ -373,6 +384,55 @@ eq("hash32 \u7A33\u5B9A", hash32("abc"), hash32("abc"), "FNV-1a \u7EAF\u51FD\u65
   if (built.ok) {
     eq("\u591A\u5F20\u5BB9\u5668\u90FD\u4F20\u4E86", built.request.containers?.length, 2, "\u987A\u5E8F\u4E0D\u53D8");
     eq("\u7B2C2\u5F20\u70B9\u6570", built.request.containers?.[1]?.length, 4, "\u5404\u5F20\u72EC\u7ACB");
+  }
+}
+{
+  const poly = {
+    label: "\u76AE1",
+    path: "hide.dxf",
+    points: [
+      [100, 200],
+      [3100, 200],
+      [3100, 1700],
+      [100, 1700]
+    ]
+  };
+  const built = buildNestingRequest({
+    params: P({ engine: "nestfab", containerKind: "outline", binWidth: 1220, binLength: 2440, margin: 5 }),
+    group: group([part("r1")]),
+    containers: [poly]
+  });
+  ok("\u5BB9\u5668\u6A21\u5F0F\u6784\u9020\u6210\u529F", built.ok, "\u6709\u5BB9\u5668\u5373\u53EF");
+  if (built.ok) {
+    eq("binLength = \u5BB9\u5668\u5BBD 3000", built.request.binLength, 3e3, "sparrowNativeService.js:573 \u5BB9\u5668 w \u8986\u76D6");
+    eq("binWidth = \u5BB9\u5668\u9AD8 1500", built.request.binWidth, 1500, "sparrowNativeService.js:574 \u5BB9\u5668 h \u8986\u76D6");
+    eq("\u5BB9\u5668\u6A21\u5F0F\u8FB9\u8DDD\u5F3A\u5236 0", built.request.edgeSpacingMm, 0, "sparrowNativeService.js:589-592 \u6309 0 \u5904\u7406");
+  }
+}
+{
+  const a = { label: "\u76AE1", path: "a.dxf", points: [[0, 0], [1e3, 0], [1e3, 500], [0, 500]] };
+  const b = { label: "\u76AE2", path: "b.dxf", points: [[0, 0], [2e3, 0], [2e3, 900], [0, 900]] };
+  const built = buildNestingRequest({
+    params: P({ engine: "nestfab", containerKind: "outline" }),
+    group: group([part("r1")]),
+    containers: [a, b]
+  });
+  if (built.ok) {
+    eq("\u591A\u5F20\u53D6\u6700\u5927\u5BBD 2000", built.request.binLength, 2e3, "max(w)");
+    eq("\u591A\u5F20\u53D6\u6700\u5927\u9AD8 900", built.request.binWidth, 900, "max(h)");
+  } else {
+    ok("\u591A\u5F20\u5BB9\u5668\u5E94\u6784\u9020\u6210\u529F", false, built.error);
+  }
+}
+{
+  const built = buildNestingRequest({
+    params: P({ engine: "nestfab", containerKind: "sheet", binWidth: 1220, binLength: 2440, margin: 5 }),
+    group: group([part("r1")])
+  });
+  if (built.ok) {
+    eq("\u677F\u6750\u6A21\u5F0F \u957F=2440", built.request.binLength, 2440, "\u7528\u6237\u586B\u7684\u503C\uFF1B\u957F\u8FB9\u653E x");
+    eq("\u677F\u6750\u6A21\u5F0F \u5BBD=1220", built.request.binWidth, 1220, "\u7528\u6237\u586B\u7684\u503C");
+    eq("\u677F\u6750\u6A21\u5F0F\u8FB9\u8DDD\u7167\u4F20", built.request.edgeSpacingMm, 5, "\u975E\u5BB9\u5668\u6A21\u5F0F\u4E0D\u88AB\u6E05\u96F6");
   }
 }
 console.log(`

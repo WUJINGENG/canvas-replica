@@ -41,6 +41,7 @@ import { businessOf, withBusiness, type BusinessLayoutParams, type BusinessLayou
 import { layoutModelOf } from "../flow/queries";
 import { BOARD_PRESETS, DEFAULT_LAYOUT_PARAMS, TIME_PRESETS } from "../layout/params";
 import { LayoutStage } from "../layout/LayoutStage";
+import { normalizePolygonToOrigin } from "../layout/virtualStrip";
 /* 容器轮廓导入：复用 DXF 节点同一个解析器（不新增第二套解析）*/
 import { parseDxfBytes, sha256OfBytes } from "../dxf/parse-dxf";
 
@@ -231,7 +232,14 @@ export function LayoutNode({ node }: NodeBodyProps) {
             }
             const biggest = out.parts.reduce((a, b) => (b.areaMm2 > a.areaMm2 ? b : a));
             const label = biggest.pieceName ? `${file.name} · ${biggest.pieceName}` : file.name;
-            patchContainers([...containers, { label, path: file.name, points: biggest.points }]);
+            /* ⚠ 必须**规范化后存**：后端 sparrowNativeService.js:238-242 把容器轮廓平移到
+               「左下角 = (0,0)」才交给引擎，零件坐标就落在这个原点坐标系里。
+               DXF 里的绝对坐标（如 x=1000..4000）若原样存，画布轮廓会与零件整体错开一个偏移量
+               —— 这就是"画布整个乱了"的根因。 */
+            patchContainers([
+                ...containers,
+                { label, path: file.name, points: normalizePolygonToOrigin(biggest.points) },
+            ]);
             setContainerNotice(
                 `已导入：${biggest.points.length} 个点、面积 ${(biggest.areaMm2 / 1e6).toFixed(3)} m²（取最大轮廓）`,
             );
@@ -663,6 +671,12 @@ export function LayoutNode({ node }: NodeBodyProps) {
                               : savedResult
                                 ? `已排：${savedResult.sheets} 张` +
                                   ((savedResult.unplaced ?? 0) > 0 ? ` · 未排 ${savedResult.unplaced ?? 0} 件` : "") +
+                                  /* 容器越界（后端 sparrowNativeService.js:925-938 自检）：
+                                     引擎"改善阶段"可能把零件摆到轮廓外 —— 账上算进去了、实际裁不出来，
+                                     必须显式告警，不能当成功。 */
+                                  ((savedResult.containerOverflow ?? 0) > 0
+                                      ? ` · ⚠ ${savedResult.containerOverflow} 件落在轮廓外`
+                                      : "") +
                                   "（利用率见画布逐张标注）"
                                 : "准备就绪 · 下方是排版预览"
                 }
@@ -786,6 +800,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                     params={params}
                                     result={savedResult}
                                     preview={livePreview}
+                                    containers={containers}
                                     emptyText={
                                         !model.hasRows
                                             ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
@@ -835,6 +850,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                     params={params}
                                     result={savedResult}
                                     preview={livePreview}
+                                    containers={containers}
                                     emptyText={
                                         !model.hasRows
                                             ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"

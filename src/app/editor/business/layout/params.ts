@@ -150,19 +150,34 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
     const isSheets = mode === "sheets";
 
     /**
-     * 板尺寸规则（照 solver.worker.ts:365-370）：
+     * 板尺寸规则（照 solver.worker.ts:365-370 + 后端容器口径）：
      *   binWidth  = 材料宽度（= 一张板沿 y 的高）
      *   binLength = 板材模式 → 用户填的"长"（= 板沿 x 的宽）
      *               条带模式 → **等于 binWidth**（条带没有"板长"概念，原版拿材料宽度占位）
      *   板材模式若 binWidth > binLength 就**交换**（长边放 x 轴，否则板会变成竖条）
-     *   容器模式不交换（后端容器模式是 binLength=轮廓宽、binWidth=轮廓高）
+     *
+     * ⚠ 不规则容器模式：**尺寸一律以容器外接框为准**，忽略用户填的板宽板长 ——
+     *   后端 sparrowNativeService.js:568-575 原文：
+     *     「有轮廓时尺寸一律以「轮廓外接框」为准（忽略传入的 binWidth/binLength）：
+     *       口径唯一，避免"形状用多边形、打分却用另一套尺寸"的错配」
+     *     `binLength = max(各容器 w)`、`binWidth = max(各容器 h)`
+     *   前端必须同口径，否则画布按 2440×1220 画框、零件却在轮廓坐标里 → 整个画布错位。
+     *   多张容器取**最大值**（与后端 :573-574 完全一致，用于画布与打分）。
      */
-    let binW = Math.max(1, params.binWidth);
-    let binL = isSheets ? Math.max(1, params.binLength) : binW;
-    if (isSheets && !isOutline && binW > binL) {
-        const t = binW;
-        binW = binL;
-        binL = t;
+    let binW: number;
+    let binL: number;
+    if (isOutline) {
+        const boxes = (containers ?? []).map((c) => boundsOf(c.points));
+        binL = Math.max(1, ...boxes.map((b) => b.w));
+        binW = Math.max(1, ...boxes.map((b) => b.h));
+    } else {
+        binW = Math.max(1, params.binWidth);
+        binL = isSheets ? Math.max(1, params.binLength) : binW;
+        if (isSheets && binW > binL) {
+            const t = binW;
+            binW = binL;
+            binL = t;
+        }
     }
 
     /* ── 引擎与容器形态的兼容性（不静默降级）── */
@@ -251,8 +266,11 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
          *  但传给后端的 binLength 是 binWidth（solver.worker.ts:366）—— 两者必须分开存。 */
         materialLengthMm: Math.max(1, params.binLength),
         spacing: Math.max(0, params.spacing),
-        /* ★ 边距字段名是 edgeSpacingMm（不是 margin）—— nestfabStreamService.js:87 / sparrowNativeService.js:372 */
-        edgeSpacingMm: Math.max(0, params.margin),
+        /* ★ 边距字段名是 edgeSpacingMm（不是 margin）—— nestfabStreamService.js:87 / sparrowNativeService.js:372
+           ⚠ 不规则容器模式必须传 0：后端 sparrowNativeService.js:589-592 原文
+             「不规则容器不支持「板边距」…已按 0 处理」——
+             前端如果照传非 0，client 的 buildVirtualStrip 会 +edge，整体偏移。 */
+        edgeSpacingMm: isOutline ? 0 : Math.max(0, params.margin),
         rotations: rotationsOf(params.rotations),
         timeLimitSec: params.timeLimitSec,
         mode,

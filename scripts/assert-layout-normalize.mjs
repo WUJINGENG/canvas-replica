@@ -23,39 +23,53 @@ var FIELD_ORDER = REVIEW_COLUMNS.filter((column) => column.recognized).map((colu
 
 // src/app/editor/business/layout/virtualStrip.ts
 var SHEET_GAP_MM = 100;
-function buildVirtualStrip(placements, mode, plateL, plateW, edge, sheetCount) {
+function buildVirtualStrip(placements, mode, plateL, plateW, edge, sheetCount, perContainerW, offsets) {
   const L = Math.max(1, plateL);
   const W = Math.max(1, plateW);
   const e = Math.max(0, edge);
   const isSheets = mode === "sheets";
   const usedMaxBin = placements.length ? Math.max(...placements.map((p) => p.bin)) : 0;
   const count = Math.max(1, sheetCount, usedMaxBin + 1);
-  const plates = isSheets ? Array.from({ length: count }, (_, i) => ({
-    index: i,
-    x: i * (L + SHEET_GAP_MM),
-    w: L,
-    h: W
-  })) : [{ index: 0, x: 0, w: L, h: W }];
+  const g = SHEET_GAP_MM;
+  const srcW = (i) => {
+    const w = perContainerW?.[i];
+    return Number.isFinite(Number(w)) && Number(w) > 0 ? Number(w) : L;
+  };
+  const offs = isSheets ? Array.isArray(offsets) && offsets.length === count && offsets.every((v) => Number.isFinite(Number(v))) ? offsets.map(Number) : Array.from({ length: count }, (_, i) => i * (srcW(i) + g)) : [0];
+  const plates = isSheets ? Array.from({ length: count }, (_, i) => ({ index: i, x: offs[i], w: srcW(i), h: W })) : [{ index: 0, x: 0, w: L, h: W }];
   const out = placements.map((p) => {
-    const plateX = isSheets ? plates[Math.min(Math.max(0, p.bin), plates.length - 1)].x : 0;
+    const plateX = isSheets ? offs[Math.min(Math.max(0, p.bin), offs.length - 1)] : 0;
     return {
       ...p,
       xMm: p.xMm + plateX + e,
       yMm: p.yMm + e
     };
   });
-  const width = isSheets ? (count - 1) * (L + SHEET_GAP_MM) + L : L;
-  return { placements: out, plates, width, height: W };
+  const width = isSheets ? Math.max(1, ...plates.map((p) => p.x + p.w), (count - 1) * (L + g) + L) : L;
+  return { placements: out, plates, width, height: W, offsets: offs };
 }
 
 // src/app/editor/business/layout/client.ts
 function stripContextOf(request) {
   const isSheets = request.mode === "sheets";
+  const perContainerW = Array.isArray(request.containers) && request.containers.length ? request.containers.map((poly) => {
+    let mn = Infinity;
+    let mx = -Infinity;
+    for (const q of poly) {
+      const x = Number(Array.isArray(q) ? q[0] : 0);
+      if (!Number.isFinite(x)) continue;
+      if (x < mn) mn = x;
+      if (x > mx) mx = x;
+    }
+    return Number.isFinite(mn) && mx > mn ? mx - mn : 0;
+  }) : void 0;
   return {
     mode: request.mode,
     plateL: isSheets ? request.binLength : request.materialLengthMm ?? request.binLength,
     plateW: request.binWidth,
-    edge: request.edgeSpacingMm
+    edge: request.edgeSpacingMm,
+    ...perContainerW ? { perContainerW } : {}
+    /* sparrow 不返回官方 offsets（后端只有 NestFab 的 refX）→ 这里不给，走兜底 */
   };
 }
 function identityOf(raw, ridByIndex) {
@@ -168,7 +182,7 @@ function normalizeOutcome(resultRaw, ctx, ridByIndex) {
   const sheetCount = Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : Math.max(...withCopy.map((p) => p.bin)) + 1;
   const backendStripWidth = Number(resultRaw.stripWidth ?? resultRaw.strip_width ?? 0) || 0;
   const realSheets = Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : ctx.mode === "sheets" ? sheetCount : Math.max(1, Math.ceil((backendStripWidth - 1e-6) / Math.max(1, ctx.plateW)));
-  const strip = buildVirtualStrip(withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount);
+  const strip = buildVirtualStrip(withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount, ctx.perContainerW, ctx.offsets);
   const officialBins = Array.isArray(resultRaw.bins) ? resultRaw.bins : [];
   const rawByBin = /* @__PURE__ */ new Map();
   for (let i = 0; i < rawList.length; i += 1) {
@@ -260,7 +274,22 @@ function normalizeOutcome(resultRaw, ctx, ridByIndex) {
     costproGap: ctx.mode === "sheets" ? 100 : 0,
     costproStripLength: ctx.mode === "sheets" ? void 0 : ctx.plateL,
     costproPlates: plates,
+    /* 每张板的 X 起点（与 buildVirtualStrip 摆零件用的是同一套）*/
+    costproSheetOffsets: strip.offsets,
     ...nestSummary ? { nestSummary } : {},
+    /* ── 不规则容器（后端 sparrowNativeService.js:1020-1021 / :981）──
+       · containers：逐容器外接框。后端在容器模式下**用它们覆盖了 binWidth/binLength**（:568-575），
+         所以画布尺寸必须信这个，不能信用户填的板宽板长。
+       · containerOverflow：落在轮廓外的件数（引擎改善阶段已知问题）→ >0 提示用户。*/
+    ...Array.isArray(resultRaw.stats?.containers) && resultRaw.stats.containers.length ? {
+      costproContainers: resultRaw.stats.containers.map((c, i) => ({
+        index: Number(c.index) || i,
+        w: Number(c.w) || 0,
+        h: Number(c.h) || 0,
+        area: Number(c.area) || 0
+      }))
+    } : {},
+    ...Number(resultRaw.containerOverflow) > 0 ? { containerOverflow: Math.trunc(Number(resultRaw.containerOverflow)) } : {},
     /* 条带可用宽度 = binWidth − 2×edge（solver.worker.ts:729 同式；板材模式无此概念）*/
     ...ctx.mode === "strip" ? { costproStripWidth: Math.max(1, ctx.plateW - 2 * ctx.edge) } : {}
   };

@@ -428,6 +428,14 @@ export function EditorStage({
                                 ...(outcome.costproStripWidth !== undefined
                                     ? { costproStripWidth: outcome.costproStripWidth }
                                     : {}),
+                                /* 不规则容器：后端回报的逐容器外接框 + 越界件数（要显示"裁不出来"的警告）*/
+                                ...(outcome.costproContainers ? { costproContainers: outcome.costproContainers } : {}),
+                                ...(outcome.costproSheetOffsets
+                                    ? { costproSheetOffsets: outcome.costproSheetOffsets }
+                                    : {}),
+                                ...(outcome.containerOverflow !== undefined
+                                    ? { containerOverflow: outcome.containerOverflow }
+                                    : {}),
                                 /* 数据层虚拟条带 mm 坐标（y 向上）；画布的世界坐标在 LayoutStage 里转 */
                                 placements: outcome.placements,
                                 elapsedMs: outcome.elapsedMs,

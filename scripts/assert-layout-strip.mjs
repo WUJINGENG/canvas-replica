@@ -1,28 +1,49 @@
 // src/app/editor/business/layout/virtualStrip.ts
 var SHEET_GAP_MM = 100;
-function buildVirtualStrip(placements, mode, plateL, plateW, edge, sheetCount) {
+function outlinePathOf(points) {
+  const stride = Math.max(1, Math.floor(points.length / 800));
+  let d = "";
+  for (let i = 0; i < points.length; i += stride) {
+    const q = points[i];
+    d += (d ? "L" : "M") + q[0].toFixed(2) + "," + (-q[1]).toFixed(2);
+  }
+  return d ? d + "Z" : "";
+}
+function normalizePolygonToOrigin(points) {
+  if (!points.length) return [];
+  let minX = Infinity;
+  let minY = Infinity;
+  for (const [x, y] of points) {
+    if (Number.isFinite(x) && x < minX) minX = x;
+    if (Number.isFinite(y) && y < minY) minY = y;
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return [];
+  return points.map(([x, y]) => [x - minX, y - minY]);
+}
+function buildVirtualStrip(placements, mode, plateL, plateW, edge, sheetCount, perContainerW, offsets) {
   const L = Math.max(1, plateL);
   const W = Math.max(1, plateW);
   const e = Math.max(0, edge);
   const isSheets = mode === "sheets";
   const usedMaxBin = placements.length ? Math.max(...placements.map((p) => p.bin)) : 0;
   const count = Math.max(1, sheetCount, usedMaxBin + 1);
-  const plates = isSheets ? Array.from({ length: count }, (_, i) => ({
-    index: i,
-    x: i * (L + SHEET_GAP_MM),
-    w: L,
-    h: W
-  })) : [{ index: 0, x: 0, w: L, h: W }];
+  const g = SHEET_GAP_MM;
+  const srcW = (i) => {
+    const w = perContainerW?.[i];
+    return Number.isFinite(Number(w)) && Number(w) > 0 ? Number(w) : L;
+  };
+  const offs = isSheets ? Array.isArray(offsets) && offsets.length === count && offsets.every((v) => Number.isFinite(Number(v))) ? offsets.map(Number) : Array.from({ length: count }, (_, i) => i * (srcW(i) + g)) : [0];
+  const plates = isSheets ? Array.from({ length: count }, (_, i) => ({ index: i, x: offs[i], w: srcW(i), h: W })) : [{ index: 0, x: 0, w: L, h: W }];
   const out = placements.map((p) => {
-    const plateX = isSheets ? plates[Math.min(Math.max(0, p.bin), plates.length - 1)].x : 0;
+    const plateX = isSheets ? offs[Math.min(Math.max(0, p.bin), offs.length - 1)] : 0;
     return {
       ...p,
       xMm: p.xMm + plateX + e,
       yMm: p.yMm + e
     };
   });
-  const width = isSheets ? (count - 1) * (L + SHEET_GAP_MM) + L : L;
-  return { placements: out, plates, width, height: W };
+  const width = isSheets ? Math.max(1, ...plates.map((p) => p.x + p.w), (count - 1) * (L + g) + L) : L;
+  return { placements: out, plates, width, height: W, offsets: offs };
 }
 function platesUsedMm(placements, plates) {
   const out = plates.map(() => 0);
@@ -191,6 +212,28 @@ eq("SHEET_GAP_MM = 100", SHEET_GAP_MM, 100, "solver.worker.ts:52 \u539F\u6587\u5
   eq("\u6761\u5E26 used = 100+5", platesUsedMm(strip2.placements, strip2.plates)[0], 105, "plate.x=0");
   const strip3 = buildVirtualStrip([], "sheets", 2e3, 1e3, 5, 2);
   eq("\u7A7A \u2192 used \u5168 0", platesUsedMm(strip3.placements, strip3.plates), [0, 0], "u<=0 \u4E0D\u753B\u865A\u7EBF");
+}
+{
+  const raw = [[1e3, 500], [4e3, 500], [4e3, 2500], [1e3, 2500]];
+  const norm = normalizePolygonToOrigin(raw);
+  eq("minX \u5F52\u96F6", Math.min(...norm.map((p) => p[0])), 0, "normalizeToOrigin");
+  eq("minY \u5F52\u96F6", Math.min(...norm.map((p) => p[1])), 0, "\u540C\u4E0A");
+  eq("\u5916\u63A5\u5BBD\u4FDD\u6301 3000", Math.max(...norm.map((p) => p[0])), 3e3, "\u5F62\u72B6\u4E0D\u53D8\uFF0C\u53EA\u5E73\u79FB");
+  eq("\u5916\u63A5\u9AD8\u4FDD\u6301 2000", Math.max(...norm.map((p) => p[1])), 2e3, "\u540C\u4E0A");
+  eq("\u70B9\u6570\u4E0D\u53D8", norm.length, raw.length, "\u4E0D\u589E\u5220\u70B9");
+  eq("\u7A7A\u8F93\u5165 \u2192 \u7A7A", normalizePolygonToOrigin([]).length, 0, "\u4FDD\u62A4");
+  const d = outlinePathOf([[0, 0], [10, 0], [10, 5]]);
+  eq("y \u53D6\u8D1F", d, "M0.00,0.00L10.00,0.00L10.00,-5.00Z", "Workspace.tsx:34 -q[1]");
+  eq("\u7A7A\u70B9\u4E32 \u2192 \u7A7A", outlinePathOf([]), "", "L36 d ? d+Z : \u7A7A\u4E32");
+  const perW = [1e3, 3e3];
+  const stripC = buildVirtualStrip([], "sheets", 3e3, 2e3, 0, 2, perW);
+  eq("\u7B2C1\u5F20\u8D77\u70B9 0", stripC.offsets[0], 0, "i=0");
+  eq("\u7B2C2\u5F20\u8D77\u70B9 = 1*(3000+100)", stripC.offsets[1], 3100, "worker :221 \u7528\u7684\u662F perContainerW[i]=3000");
+  eq("\u5404\u5F20\u7528\u81EA\u5DF1\u7684\u5BBD", stripC.plates.map((p) => p.w), [1e3, 3e3], "perContainerW");
+  eq("\u603B\u5BBD\u8986\u76D6\u6700\u53F3\u8FB9\u754C", stripC.width, 6100, "3100+3000\uFF08worker :247-249 max(offs+w)\uFF09");
+  const stripD = buildVirtualStrip([], "sheets", 3e3, 2e3, 0, 2, perW, [0, 2100]);
+  eq("\u5B98\u65B9 offsets \u751F\u6548", stripD.offsets, [0, 2100], "solver.worker.ts:458-460");
+  eq("\u957F\u5EA6\u4E0D\u7B26\u5219\u5FFD\u7565", buildVirtualStrip([], "sheets", 3e3, 2e3, 0, 2, perW, [0]).offsets[1], 3100, "\u56DE\u9000\u515C\u5E95 = i*(w_i+gap)");
 }
 console.log(`
 [\u865A\u62DF\u6761\u5E26+\u4E16\u754C\u5750\u6807] \u901A\u8FC7 ${pass} \u6761`);

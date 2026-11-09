@@ -392,6 +392,16 @@ export type BusinessLayoutResult = {
     /** 条带可用宽度（mm）= binWidth − 2×edge */
     costproStripWidth?: number;
     /**
+     * 不规则容器：逐容器外接框（后端 stats.containers）。
+     * 容器模式下后端用容器 w/h 覆盖了 binWidth/binLength（sparrowNativeService.js:568-575），
+     * 画布尺寸要信这个。
+     */
+    costproContainers?: { index: number; w: number; h: number; area: number }[];
+    /** 每张板的画布 X 起点（轮廓/标注/零件共用同一套）*/
+    costproSheetOffsets?: number[];
+    /** 落在容器轮廓外的零件数（后端 containerOverflow，>0 要提示用户"裁不出来"）*/
+    containerOverflow?: number;
+    /**
      * 参数指纹（加固 2）：参与求解的参数 + 引擎 的稳定 hash。
      * 用户改了参数但没重排 → 指纹不一致 → UI 显示「参数已改，请重排」，
      * 避免把旧参数算出来的画面当成新参数的结果。

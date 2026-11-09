@@ -257,6 +257,63 @@ eq("hash32 稳定", hash32("abc"), hash32("abc"), "FNV-1a 纯函数");
     }
 }
 
+/* ══════════════ ⑧ 不规则容器：尺寸与边距口径（后端 override）══════════════ */
+{
+    const poly = {
+        label: "皮1",
+        path: "hide.dxf",
+        points: [
+            [100, 200],
+            [3100, 200],
+            [3100, 1700],
+            [100, 1700],
+        ] as [number, number][],
+    };
+    /* 用户填的板尺寸故意给错值（2440×1220），容器实际 bbox = 3000×1500
+       → 请求里的 binLength/binWidth 必须是 3000/1500（后端 :573-574 同口径）*/
+    const built = buildNestingRequest({
+        params: P({ engine: "nestfab", containerKind: "outline", binWidth: 1220, binLength: 2440, margin: 5 }),
+        group: group([part("r1")]),
+        containers: [poly],
+    });
+    ok("容器模式构造成功", built.ok, "有容器即可");
+    if (built.ok) {
+        eq("binLength = 容器宽 3000", built.request.binLength, 3000, "sparrowNativeService.js:573 容器 w 覆盖");
+        eq("binWidth = 容器高 1500", built.request.binWidth, 1500, "sparrowNativeService.js:574 容器 h 覆盖");
+        eq("容器模式边距强制 0", built.request.edgeSpacingMm, 0, "sparrowNativeService.js:589-592 按 0 处理");
+    }
+}
+
+/* 多张容器：取各容器 w/h 的**最大值**（后端 :573-574 max）*/
+{
+    const a = { label: "皮1", path: "a.dxf", points: [[0, 0], [1000, 0], [1000, 500], [0, 500]] as [number, number][] };
+    const b = { label: "皮2", path: "b.dxf", points: [[0, 0], [2000, 0], [2000, 900], [0, 900]] as [number, number][] };
+    const built = buildNestingRequest({
+        params: P({ engine: "nestfab", containerKind: "outline" }),
+        group: group([part("r1")]),
+        containers: [a, b],
+    });
+    if (built.ok) {
+        eq("多张取最大宽 2000", built.request.binLength, 2000, "max(w)");
+        eq("多张取最大高 900", built.request.binWidth, 900, "max(h)");
+    } else {
+        ok("多张容器应构造成功", false, built.error);
+    }
+}
+
+/* 板材模式仍然用用户填的尺寸（不能被容器逻辑污染）*/
+{
+    const built = buildNestingRequest({
+        params: P({ engine: "nestfab", containerKind: "sheet", binWidth: 1220, binLength: 2440, margin: 5 }),
+        group: group([part("r1")]),
+    });
+    if (built.ok) {
+        eq("板材模式 长=2440", built.request.binLength, 2440, "用户填的值；长边放 x");
+        eq("板材模式 宽=1220", built.request.binWidth, 1220, "用户填的值");
+        eq("板材模式边距照传", built.request.edgeSpacingMm, 5, "非容器模式不被清零");
+    }
+}
+
 /* ══════════════ 汇总 ══════════════ */
 console.log(`\n通过 ${pass} 条`);
 if (failures.length) {

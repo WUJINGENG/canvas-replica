@@ -9,7 +9,7 @@
  *
  * 运行：npm run assert:layout
  */
-import { SHEET_GAP_MM, buildVirtualStrip, platesUsedMm } from "../src/app/editor/business/layout/virtualStrip";
+import { SHEET_GAP_MM, buildVirtualStrip, platesUsedMm , normalizePolygonToOrigin, outlinePathOf } from "../src/app/editor/business/layout/virtualStrip";
 import type { NestingPlacementOut } from "../src/app/editor/business/layout/types";
 
 let pass = 0;
@@ -197,6 +197,37 @@ eq("SHEET_GAP_MM = 100", SHEET_GAP_MM, 100, "solver.worker.ts:52 原文值");
     /* 空摆放 → 全 0（虚线不画）*/
     const strip3 = buildVirtualStrip([], "sheets", 2000, 1000, 5, 2);
     eq("空 → used 全 0", platesUsedMm(strip3.placements, strip3.plates), [0, 0], "u<=0 不画虚线");
+}
+
+/* ══════════════ ⑨ 不规则容器（规范化 / 轮廓路径 / 逐张偏移）══════════════ */
+{
+    /* 规范化：平移到左下角 (0,0)（后端 sparrowNativeService.js:238-242 同口径）*/
+    const raw: Array<[number, number]> = [[1000, 500], [4000, 500], [4000, 2500], [1000, 2500]];
+    const norm = normalizePolygonToOrigin(raw);
+    eq("minX 归零", Math.min(...norm.map((p) => p[0])), 0, "normalizeToOrigin");
+    eq("minY 归零", Math.min(...norm.map((p) => p[1])), 0, "同上");
+    eq("外接宽保持 3000", Math.max(...norm.map((p) => p[0])), 3000, "形状不变，只平移");
+    eq("外接高保持 2000", Math.max(...norm.map((p) => p[1])), 2000, "同上");
+    eq("点数不变", norm.length, raw.length, "不增删点");
+    eq("空输入 → 空", normalizePolygonToOrigin([]).length, 0, "保护");
+
+    /* 轮廓路径：**y 取负** + 闭合 Z（Workspace.tsx:29-37）*/
+    const d = outlinePathOf([[0, 0], [10, 0], [10, 5]]);
+    eq("y 取负", d, "M0.00,0.00L10.00,0.00L10.00,-5.00Z", "Workspace.tsx:34 -q[1]");
+    eq("空点串 → 空", outlinePathOf([]), "", "L36 d ? d+Z : 空串");
+
+    /* 逐张容器偏移：兜底 = i*(该张宽+gap)（solver.worker.ts:221）*/
+    const perW = [1000, 3000];
+    const stripC = buildVirtualStrip([], "sheets", 3000, 2000, 0, 2, perW);
+    eq("第1张起点 0", stripC.offsets[0], 0, "i=0");
+    eq("第2张起点 = 1*(3000+100)", stripC.offsets[1], 3100, "worker :221 用的是 perContainerW[i]=3000");
+    eq("各张用自己的宽", stripC.plates.map((p) => p.w), [1000, 3000], "perContainerW");
+    eq("总宽覆盖最右边界", stripC.width, 6100, "3100+3000（worker :247-249 max(offs+w)）");
+
+    /* 官方 offsets 优先（NestFab refX；长度必须对得上）*/
+    const stripD = buildVirtualStrip([], "sheets", 3000, 2000, 0, 2, perW, [0, 2100]);
+    eq("官方 offsets 生效", stripD.offsets, [0, 2100], "solver.worker.ts:458-460");
+    eq("长度不符则忽略", buildVirtualStrip([], "sheets", 3000, 2000, 0, 2, perW, [0]).offsets[1], 3100, "回退兜底 = i*(w_i+gap)");
 }
 
 /* ══════════════ 汇总 ══════════════ */
