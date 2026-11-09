@@ -145,12 +145,24 @@ export function LayoutNode({ node }: NodeBodyProps) {
             {group ? (
                 <div className="layout-parts" {...V}>
                     {group.parts.slice(0, 6).map((part) => (
-                        <div key={part.rid} className="layout-part-row" title={part.rid} {...V}>
-                            <b {...V}>{part.name || "(未命名)"}</b>
-                            <small {...V}>
-                                {part.size || "—"} · ×{part.qty}
-                                {part.points ? "" : " · 缺几何"}
-                            </small>
+                        <div key={part.rid} className="layout-part-card" title={part.rid} {...V}>
+                            {/* 轮廓缩略图：用零件的真实点集画（没有几何时显示占位）*/}
+                            <span className="layout-part-thumb" {...V}>
+                                {part.points ? (
+                                    <svg viewBox="0 0 40 40" preserveAspectRatio="xMidYMid meet" {...V}>
+                                        <path d={thumbPathOf(part.points)} {...V} />
+                                    </svg>
+                                ) : (
+                                    <em {...V}>缺</em>
+                                )}
+                            </span>
+                            <span className="layout-part-text" {...V}>
+                                <b {...V}>{part.name || "(未命名)"}</b>
+                                <small {...V}>{part.size || "—"}</small>
+                            </span>
+                            <span className="layout-part-qty" {...V}>
+                                ×{part.qty}
+                            </span>
                         </div>
                     ))}
                     {group.parts.length > 6 ? (
@@ -319,9 +331,15 @@ export function LayoutNode({ node }: NodeBodyProps) {
             </div>
 
             {/* ⑨ 开始排版（蓝底胶囊，照截图 5；用户第 4 条）*/}
+            {/*
+              开始排版 —— 直接用项目**现成按钮样式**：
+                generation-card-run（基础：胶囊/高30/padding0 12/600 10px/深底）
+                + generation-card-graph-run（蓝色变体：--accent 底 + --on-accent 字）
+              数值全部来自 canvas-app.css，不自造。
+            */}
             <button
                 type="button"
-                className="layout-run-btn"
+                className="generation-card-run generation-card-graph-run layout-run-full"
                 disabled={!canRun}
                 title={
                     !editable
@@ -348,6 +366,41 @@ export function LayoutNode({ node }: NodeBodyProps) {
             </button>
         </div>
     );
+}
+
+/**
+ * 零件轮廓 → 缩略图 SVG 路径（40×40 视图，自动缩放居中）。
+ * 纯显示用途：只做包围盒归零 + 等比缩放，不改任何业务数据。
+ */
+function thumbPathOf(points: ReadonlyArray<readonly [number, number]>): string {
+    const pad = 3;
+    const box = 40 - pad * 2;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const [x, y] of points) {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+    }
+    if (!Number.isFinite(minX)) return "";
+    const spanX = Math.max(1e-6, maxX - minX);
+    const spanY = Math.max(1e-6, maxY - minY);
+    const scale = Math.min(box / spanX, box / spanY);
+    /* 居中偏移 */
+    const offX = pad + (box - spanX * scale) / 2;
+    const offY = pad + (box - spanY * scale) / 2;
+    let d = "";
+    points.forEach(([x, y], i) => {
+        const px = offX + (x - minX) * scale;
+        /* y 翻转：mm 向上 / SVG 向下 */
+        const py = offY + (box - (y - minY) * scale) + (pad - pad);
+        d += `${i === 0 ? "M" : "L"}${px.toFixed(2)} ${py.toFixed(2)} `;
+    });
+    return d ? `${d}Z` : "";
 }
 
 /** 标题图标 */

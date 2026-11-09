@@ -1730,41 +1730,6 @@
   color: var(--ink-faint);
 }
 
-/* 零部件列表（在设置上面；紧凑一行一件）*/
-.layout-parts {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-height: 0;
-}
-.layout-part-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 3px 6px;
-  border-radius: 6px;
-  background: var(--canvas-param-fill);
-}
-.layout-part-row > b {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ink);
-  font-size: 9.5px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.layout-part-row > small {
-  flex: 0 0 auto;
-  color: var(--ink-faint);
-  font-size: 8.5px;
-}
-.layout-part-more {
-  padding: 2px 6px;
-  color: var(--ink-faint);
-  font-size: 8.5px;
-}
 
 /* 标准：时间分段（蓝底选中，照截图 3）
    底座数值照 .mj-mode-tabs；选中态用 --accent（截图里就是蓝色）*/
@@ -1846,4 +1811,91 @@
   width: 13px;
   height: 13px;
   fill: currentColor;
+}
+
+/* ══════════ 零部件列表（缩略图 + 名称/尺寸 + 数量）══════════
+   对齐项目令牌：圆角 8 / 底色 --canvas-param-fill / 字色 --ink / --ink-faint
+   行高 34（同 .generation-card-run 的按钮高，视觉同一档）*/
+.layout-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 0;
+}
+.layout-part-card {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 7px 2px 2px;
+  border: 1px solid var(--canvas-input-line);
+  border-radius: 8px;
+  background: var(--canvas-param-fill);
+  box-sizing: border-box;
+}
+/* 缩略图：30×30 方框（同 .mj-input-thumb 的语言：圆角 8 + 底色）*/
+.layout-part-thumb {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: var(--canvas-empty-surface);
+  overflow: hidden;
+}
+.layout-part-thumb > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.layout-part-thumb > svg > path {
+  fill: color-mix(in srgb, var(--accent) 22%, transparent);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.layout-part-thumb > em {
+  color: var(--ink-faint);
+  font-size: 9px;
+  font-style: normal;
+}
+/* 文字列：名称在上、尺寸在下 */
+.layout-part-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.layout-part-text > b {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 9.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.layout-part-text > small {
+  overflow: hidden;
+  color: var(--ink-faint);
+  font-size: 8.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 数量：右对齐、等宽数字 */
+.layout-part-qty {
+  flex: 0 0 auto;
+  color: var(--ink-soft);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+.layout-part-more {
+  padding: 2px 6px;
+  color: var(--ink-faint);
+  font-size: 8.5px;
+}
+
+/* 开始排版：借用 .generation-card-run 的基础上占满整行 */
+.layout-card-body .layout-run-full {
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
