@@ -541,25 +541,43 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             </div>
                             {partsExpanded ? (
                                 <div className="generation-public-body" {...V}>
-                                    <div className="contour-layers" {...V}>
+                                    {/* 长列表优化（方案 B）：列表自身设高度上限 + 内部滚动（数值 180 取自标的列表惯例）*/}
+                                    <div className="contour-layers layout-parts-list" {...V}>
                                         {group.parts.map((part) => (
-                                            <div key={part.rid} className="contour-layer-row" title={part.rid} {...V}>
-                                                <span className="layout-thumb" {...V}>
+                                            <div
+                                                key={part.rid}
+                                                className="layout-part-row"
+                                                title={`${part.name || "(未命名)"} · ${part.size || "无尺寸"} · ${part.rid}`}
+                                                {...V}
+                                            >
+                                                {/* 缩略图：18×18（照 .contour-thumb）*/}
+                                                <span className="layout-part-thumb" {...V}>
                                                     {part.points ? (
-                                                        <svg viewBox="0 0 40 40" preserveAspectRatio="xMidYMid meet" {...V}>
-                                                            <path d={thumbPathOf(part.points)} {...V} />
+                                                        <svg
+                                                            viewBox="0 0 40 40"
+                                                            preserveAspectRatio="xMidYMid meet"
+                                                            aria-hidden="true"
+                                                            {...V}
+                                                        >
+                                                            <path
+                                                                d={thumbPathOf(part.points)}
+                                                                fill="none"
+                                                                strokeWidth={1}
+                                                                strokeLinejoin="round"
+                                                                vectorEffect="non-scaling-stroke"
+                                                                {...V}
+                                                            />
                                                         </svg>
                                                     ) : (
-                                                        <em {...V}>缺</em>
+                                                        <i {...V} />
                                                     )}
                                                 </span>
-                                                <span className="layout-thumb-text" {...V}>
-                                                    <b {...V}>{part.name || "(未命名)"}</b>
-                                                    <small {...V}>{part.size || "—"}</small>
-                                                </span>
-                                                <span className="layout-thumb-qty" {...V}>
-                                                    ×{part.qty}
-                                                </span>
+                                                {/* 名称：10px/500（照 .contour-layer-row > b）*/}
+                                                <b {...V}>{part.name || "(未命名)"}</b>
+                                                {/* 尺寸：9px/600 灰（照 .contour-layer-row > em）*/}
+                                                <em {...V}>{part.size || "—"}</em>
+                                                {/* 数量：9px/500 靠右（照 .contour-layer-row > span）*/}
+                                                <span {...V}>×{part.qty}</span>
                                             </div>
                                         ))}
                                     </div>

@@ -1716,56 +1716,98 @@
   text-align: center;
 }
 
-/* ③ 零件行（行容器复用 .contour-layer-row；这里只补行内三块）
-      字号/颜色照轮廓卡同一行的既有值：名称 9.5/600、副行 8、数量 8.5 */
-.contour-layer-row .layout-thumb {
-  flex: 0 0 22px;
-  width: 22px;
-  height: 22px;
+/* ======================================================================
+   排版卡 · 零件行 + 长列表（用户口径 2026-11-09）
+   排布：轮廓图 │ 部件名称 │ 尺寸 │ 数量（文字与尺寸并排，单行）
+
+   数值逐条照抄轮廓节点既有值（canvas-app.css 里的 .contour-*）：
+     .contour-layer-row   flex / align-items:center / gap:7px / height:30px / padding:0 4px / radius:7px
+     .contour-thumb       flex:0 0 18px / 18×18 / radius:4px / bg: color-mix(ink-faint 9%, transparent)
+     .contour-thumb > svg 15×15 ； .contour-thumb > i  7×7 圆点
+     > b                  font:500 10px/1（ellipsis）
+     > em                 flex:0 0 auto / ink-faint / font:600 9px/1
+     > span               margin-left:auto / font:500 9px/1
+
+   为什么不直接复用 .contour-* 类：
+     .contour-layer-row > span 的优先级(0,1,1) 高于 .contour-thumb(0,1,0)，
+     会把缩略图也加上 margin-left:auto；且这些类被轮廓卡共用，改它们会波及轮廓卡。
+     所以这里独立命名、数值照抄。
+   ====================================================================== */
+
+/* 长列表（方案 B）：列表自身限高 + 内部滚动。
+   180px ≈ 6 行（30px/行），值取自标的列表惯例：
+   .np-choice-list / .mosaic-caption-list / .viewer-related-grid 等都写 max-height:180px; overflow:auto */
+.layout-parts-list {
+  max-height: 180px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-right: 2px;
+}
+
+/* 零件行：30 高 / gap 7 / 左右 4 / 圆角 7（照 .contour-layer-row）*/
+.layout-part-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 4px;
+  border-radius: 7px;
+  color: var(--ink-soft);
+  box-sizing: border-box;
+}
+
+/* 缩略图：18×18 / 圆角 4 / 淡灰底（照 .contour-thumb）*/
+.layout-part-row > .layout-part-thumb {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
   display: grid;
   place-items: center;
-  border-radius: 5px;
-  background: var(--canvas-param-fill);
+  overflow: hidden;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ink-faint) 9%, transparent);
 }
-.contour-layer-row .layout-thumb > svg {
-  width: 100%;
-  height: 100%;
+.layout-part-row > .layout-part-thumb > svg {
+  width: 15px;
+  height: 15px;
   display: block;
 }
-.contour-layer-row .layout-thumb > svg > path {
-  fill: color-mix(in srgb, var(--accent) 20%, transparent);
+/* 描边用强调色（轮廓各自有颜色；排版这里没有颜色语义，统一 accent）*/
+.layout-part-row > .layout-part-thumb > svg > path {
   stroke: var(--accent);
-  stroke-width: 2;
 }
-.contour-layer-row .layout-thumb > em {
-  color: var(--ink-faint);
-  font-size: 8px;
-  font-style: normal;
+/* 缺几何：7×7 圆点（照 .contour-thumb > i）*/
+.layout-part-row > .layout-part-thumb > i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink-faint) 55%, transparent);
 }
-.contour-layer-row .layout-thumb-text {
-  flex: 1 1 auto;
+
+/* 部件名称：10px/500，超长省略（照 .contour-layer-row > b）*/
+.layout-part-row > b {
   min-width: 0;
-  display: grid;
-  gap: 0;
-}
-.contour-layer-row .layout-thumb-text > b {
   overflow: hidden;
-  color: var(--ink);
-  font-size: 9.5px;
-  font-weight: 600;
+  font: 500 10px/1 var(--font);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.contour-layer-row .layout-thumb-text > small {
-  overflow: hidden;
-  color: var(--ink-faint);
-  font-size: 8px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.contour-layer-row .layout-thumb-qty {
+
+/* 尺寸：紧跟名称、灰色、9px/600（照 .contour-layer-row > em）*/
+.layout-part-row > em {
   flex: 0 0 auto;
   color: var(--ink-faint);
-  font-size: 8.5px;
+  font: 600 9px/1 var(--font);
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 数量：靠右、9px/500（照 .contour-layer-row > span）*/
+.layout-part-row > span {
+  margin-left: auto;
+  flex: 0 0 auto;
+  color: var(--ink-faint);
+  font: 500 9px/1 var(--font);
   font-variant-numeric: tabular-nums;
 }
