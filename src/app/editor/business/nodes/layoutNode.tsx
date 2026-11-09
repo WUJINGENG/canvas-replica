@@ -518,8 +518,14 @@ export function LayoutNode({ node }: NodeBodyProps) {
 
               本项目等价：默认态把 anchor 作为卡片兄弟节点渲染（NodeCard 把正文放进
               article.node，因此它就是 article 的子元素）；展开态才 createPortal 到 .stage。
+
+              ⚠ 显示条件不要用 `editable`：
+                editable 来自 state/editability.ts 的 isEditable，
+                判定含 EDITABLE_SCALE_THRESHOLD = 0.72（缩放 < 0.72 时为 false）。
+                用它决定显隐会导致「缩小画布面板消失」。
+                标的只在 access === "read" 时不显示（Ee，char 852020），与缩放无关。
             */}
-            {!editable ? null : expanded && stageEl ? (
+            {expanded && stageEl ? (
                 createPortal(
                     <div className="generation-params-anchor expanded" style={{ left: "0px", top: "0px" }} {...V}>
                         <div
