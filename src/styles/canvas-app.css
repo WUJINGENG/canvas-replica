@@ -1850,7 +1850,7 @@
 }
 
 /* ══════════ 排版画布（business/layout/LayoutStage.tsx）══════════
-   三态：未排（零件铺开）/ 排样中（实时摆放）/ 已排（最终摆放 + 角标）
+   三态：未排（零件铺开）/ 排样中（实时摆放）/ 已排（最终摆放 + 逐张 Nest 标注）
    注意：这块已在 eventBoundary 登记进 POINTER_OWNERS + WHEEL_OWNERS，
    阶段 3 加交互时手势归它独占（画布内滚轮 = 缩放预览图）。 */
 .layout-stage {
@@ -1868,18 +1868,17 @@
   height: 100%;
 }
 
-/* 右下角状态角标：待排版 N 种 / 探索中 N 张 / 已排 N 张 · 利用率 */
-.layout-stage-badge {
+/* 画布底部状态提示（照 Workspace.tsx:540 的三态文案；**不是**指标角标）*/
+.layout-stage-hint {
   position: absolute;
-  right: 6px;
+  left: 6px;
   bottom: 4px;
-  padding: 1px 6px;
-  border-radius: 5px;
+  padding: 1px 0;
   font-size: 9.5px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+  font-weight: 500;
   color: var(--ink-faint);
-  background: color-mix(in srgb, var(--canvas-param-fill, #fff) 78%, transparent);
+  opacity: 0.9;
   pointer-events: none;
   user-select: none;
+  white-space: nowrap;
 }

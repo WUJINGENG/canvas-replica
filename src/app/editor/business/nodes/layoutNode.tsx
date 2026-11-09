@@ -38,7 +38,6 @@ import { BizPanelShell } from "../panel/BizPanelShell";
 import { BizBlock as Block } from "./BizBlock";
 import { CONTOUR_ICONS } from "./contourIcons";
 import { businessOf, withBusiness, type BusinessLayoutParams } from "../types";
-import { totalAreaOf, utilizationOf } from "../layout/metrics";
 import { layoutModelOf } from "../flow/queries";
 import { BOARD_PRESETS, DEFAULT_LAYOUT_PARAMS, TIME_PRESETS } from "../layout/params";
 import { LayoutStage } from "../layout/LayoutStage";
@@ -506,15 +505,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                           .join("、")}${missingNoMatch.length > 3 ? "…" : ""} 在 DXF 里找不到同名件`
                                     : `${missing} 种缺几何：${missingNoName.length} 种未填名称、${missingNoMatch.length} 种名称对不上 DXF`
                               : savedResult
-                                ? `已排：${savedResult.sheets} 张 · 利用率 ${utilizationOf(
-    {
-        mode: savedResult.mode,
-        stripWidth: savedResult.stripWidth,
-        ...(savedResult.nestSummary ? { nestSummary: savedResult.nestSummary } : {}),
-    },
-    totalAreaOf(group?.parts ?? []),
-    params.binWidth,
-).toFixed(1)}%`
+                                ? `已排：${savedResult.sheets} 张` +
+                                  ((savedResult.unplaced ?? 0) > 0 ? ` · 未排 ${savedResult.unplaced ?? 0} 件` : "") +
+                                  "（利用率见画布逐张标注）"
                                 : "准备就绪 · 下方是排版预览"
                 }
                 footerActions={

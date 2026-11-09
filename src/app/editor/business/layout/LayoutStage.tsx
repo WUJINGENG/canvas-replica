@@ -23,6 +23,7 @@ import type { BusinessLayoutParams, BusinessLayoutResult } from "../types";
 import type { LayoutGroup, LayoutPart } from "../flow/queries";
 import type { NestingPlacementOut, NestingPlateBox, NestingPreview } from "./types";
 import { platesUsedMm } from "./virtualStrip";
+import { nestLabelOf, plateHeaderOf } from "./metrics";
 
 /** viewBox 内边距（mm）*/
 const PAD_MM = 12;
@@ -242,23 +243,48 @@ export function LayoutStage({
                     );
                 })}
 
-                {/* ── 顶部文案行（照 Workspace.tsx:498/520，材料带正上方）──
-                    板材：`板长 × 板宽 mm · used 155 / 40 mm`；条带：`已排 × 材料宽 mm` */}
+                {/* ── 板材/条带 文字区（照 Workspace.tsx:495-520 逐行）── */}
+                {/* ① 总览行：板材 `2000 mm × 1000 mm · used 1950 / 800 mm`（L498-502）
+                      条带 `4880.00 mm × 1000 mm`（L520）*/}
                 {plan && (
                     <text
                         x={0}
-                        y={-(plan.plates[0]?.h ?? worldH) - fpx * 0.45}
+                        y={-(plan.plates[0]?.h ?? worldH) - fpx * (plan.plates.length > 1 ? 1.1 : 0.45)}
                         fontSize={fpx}
                         fill="var(--ink-faint)"
                         pointerEvents="none"
                         {...V}
                     >
-                        {plan.plates.length > 1
-                            ? `${(plan.plates[0]?.w ?? 0).toFixed(0)} × ${(plan.plates[0]?.h ?? 0).toFixed(0)} mm · used ${plan.used.map((u) => Math.round(u)).join(" / ")} mm`
-                            : `${Math.round(plan.used[0] ?? 0)} × ${(plan.plates[0]?.h ?? 0).toFixed(0)} mm`}
+                        {plateHeaderOf(
+                            plan.plates[0]?.w ?? 0,
+                            plan.plates[0]?.h ?? 0,
+                            plan.used,
+                            plan.plates.length === 1,
+                        )}
                     </text>
                 )}
-
+                {/* ② 逐张 Nest 标注（照 L506-518）：`Nest 1 (x1): 'Sheet 1' (85.09%, 1797mm)`
+                      官方位次最后一张 → `(67.44% / 83.54%, 1519mm)`（L513 判据 isLast&&fill>0）*/}
+                {plan && !plan.isLive && result?.costproPlates
+                    ? plan.plates.map((plate, i) => (
+                          <text
+                              key={`nest-${i}`}
+                              x={plate.x + 2}
+                              y={-plate.h - fpx * 0.25}
+                              fontSize={fpx * 0.82}
+                              fill="var(--ink-faint)"
+                              opacity={0.85}
+                              pointerEvents="none"
+                              {...V}
+                          >
+                              {nestLabelOf(
+                                  result.costproPlates?.[i],
+                                  i,
+                                  i === plan.plates.length - 1,
+                              )}
+                          </text>
+                      ))
+                    : null}
                 {/* 已排 / 排中：零件 */}
                 {plan?.placements.map((p) => {
                     const shape = shapes.get(p.rid);

@@ -28,6 +28,25 @@ function utilizationOf(result, totalAreaMm2, materialWidthMm) {
   const ratio = totalAreaMm2 / (width * used);
   return Number.isFinite(ratio) ? ratio * 100 : 0;
 }
+function nestLabelOf(stat, i, isLast) {
+  const st = stat ?? {};
+  const utilNm = Number(st.utilization) || 0;
+  const fill = Number(st.fillDensity) || 0;
+  const nl = st.nestLengthMm != null ? Math.round(Number(st.nestLengthMm)) : Math.round(Number(st.usedMm) || 0);
+  const nm = st.name || `Sheet ${i + 1}`;
+  const last = typeof st.isLast === "boolean" ? st.isLast : isLast;
+  const pct = last && fill > 0 ? `${utilNm.toFixed(2)}% / ${fill.toFixed(2)}%` : `${utilNm.toFixed(2)}%`;
+  return `Nest ${st.index ?? i + 1} (x1): '${nm}' (${pct}, ${nl}mm)`;
+}
+function plateHeaderOf(plateL, plateW, usedList, isStrip) {
+  const L = Math.round(plateL);
+  const W = Math.round(plateW);
+  if (isStrip) {
+    return `${(Number(usedList[0]) || 0).toFixed(2)} mm \xD7 ${W} mm`;
+  }
+  const us = usedList.map((u) => Math.round(Number(u) || 0));
+  return `${L} mm \xD7 ${W} mm` + (us.some((u) => u > 0) ? ` \xB7 used ${us.join(" / ")} mm` : "");
+}
 
 // scripts/assert-layout-metrics.ts
 var pass = 0;
@@ -136,6 +155,51 @@ function near(name, actual, expected, eps, evidence) {
   eq("undefined \u2192 0", utilizationOf(void 0, 500, 1e3), 0, "\u540C\u4E0A");
   eq("\u5DF2\u6392\u957F 0 \u2192 0", utilizationOf({ mode: "strip", stripWidth: 0 }, 500, 1e3), 0, "\u5206\u6BCD\u4FDD\u62A4");
   eq("\u6750\u6599\u5BBD 0 \u2192 0", utilizationOf({ mode: "strip", stripWidth: 1e3 }, 500, 0), 0, "\u5206\u6BCD\u4FDD\u62A4");
+}
+{
+  eq(
+    "\u666E\u901A\u677F\u5355\u767E\u5206\u6BD4",
+    nestLabelOf(
+      { index: 1, name: "Sheet 1", utilization: 85.09, fillDensity: 83.54, nestLengthMm: 1797, isLast: false },
+      0,
+      false
+    ),
+    `Nest 1 (x1): 'Sheet 1' (85.09%, 1797mm)`,
+    "L513 \u975E\u6700\u540E\u4E00\u5F20\u53EA\u4E00\u4E2A\u767E\u5206\u6BD4"
+  );
+  eq(
+    "\u6700\u540E\u4E00\u5F20\u53CC\u767E\u5206\u6BD4",
+    nestLabelOf(
+      { index: 2, name: "Sheet 2", utilization: 67.44, fillDensity: 83.54, nestLengthMm: 1519, isLast: true },
+      1,
+      true
+    ),
+    `Nest 2 (x1): 'Sheet 2' (67.44% / 83.54%, 1519mm)`,
+    "L513 \u539F\u6587\u793A\u4F8B\u9010\u5B57"
+  );
+  eq(
+    "\u6700\u540E\u4E00\u5F20\u65E0\u5BC6\u5EA6\u2192\u5355\u767E\u5206\u6BD4",
+    nestLabelOf({ index: 2, utilization: 67.44, fillDensity: 0, nestLengthMm: 100, isLast: true }, 1, true),
+    `Nest 2 (x1): 'Sheet 2' (67.44%, 100mm)`,
+    "L513 fill>0 \u624D\u53CC"
+  );
+  eq(
+    "isLast \u7F3A\u7701\u7528\u515C\u5E95",
+    nestLabelOf({ index: 3, utilization: 50, fillDensity: 80, nestLengthMm: 200 }, 2, true),
+    `Nest 3 (x1): 'Sheet 3' (50.00% / 80.00%, 200mm)`,
+    'typeof isLast==="boolean" \u624D\u7528\u5B83\uFF0C\u5426\u5219\u7528\u515C\u5E95'
+  );
+  eq(
+    "\u65E0 nestLengthMm \u7528 usedMm",
+    nestLabelOf({ index: 1, utilization: 10, usedMm: 123.6 }, 0, false),
+    `Nest 1 (x1): 'Sheet 1' (10.00%, 124mm)`,
+    "L510 Math.round(usedMm)"
+  );
+}
+{
+  eq("\u677F\u6750\u603B\u89C8\u542B used \u4E32\u8054", plateHeaderOf(2e3, 1e3, [1950, 800], false), "2000 mm \xD7 1000 mm \xB7 used 1950 / 800 mm", "L498-502");
+  eq("used \u5168 0 \u4E0D\u663E\u793A", plateHeaderOf(2e3, 1e3, [0, 0], false), "2000 mm \xD7 1000 mm", "L501 us.some(u>0)");
+  eq("\u6761\u5E26\u53EA\u4E24\u9879", plateHeaderOf(2440, 1e3, [4880], true), "4880.00 mm \xD7 1000 mm", "L520 \u4E24\u4F4D\u5C0F\u6570");
 }
 console.log(`
 [\u6D3E\u751F\u6307\u6807] \u901A\u8FC7 ${pass} \u6761`);

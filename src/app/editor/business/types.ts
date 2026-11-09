@@ -376,6 +376,11 @@ export type BusinessLayoutResult = {
     costproGap?: number;
     /** 条带模式绿框宽度 = 用户填的材料长度 */
     costproStripLength?: number;
+    /**
+     * 没排进去的件数（>0 时界面要明确提示）。
+     * 源项目口径（sparrowNativeService.js:983-985）：用户明确要「排了多少、还有多少没排」。
+     */
+    unplaced?: number;
     /** 逐板元数据（画布逐张标注用）*/
     costproPlates?: import("./layout/types").NestingPlateMeta[];
     /**

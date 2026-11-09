@@ -423,6 +423,7 @@ export function EditorStage({
                                     ? { costproStripLength: outcome.costproStripLength }
                                     : {}),
                                 ...(outcome.costproPlates ? { costproPlates: outcome.costproPlates } : {}),
+                                unplaced: outcome.unplaced,
                                 ...(outcome.nestSummary ? { nestSummary: outcome.nestSummary } : {}),
                                 ...(outcome.costproStripWidth !== undefined
                                     ? { costproStripWidth: outcome.costproStripWidth }

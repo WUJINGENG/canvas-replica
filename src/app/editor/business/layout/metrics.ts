@@ -88,3 +88,56 @@ export function utilizationOf(
     const ratio = totalAreaMm2 / (width * used);
     return Number.isFinite(ratio) ? ratio * 100 : 0;
 }
+
+/**
+ * 逐张 Nest 标注文案（**照 Workspace.tsx:506-518 逐行**）。
+ *
+ *   Nest N (x1): '板名' (利用率%, 长度mm)
+ *   官方位次**最后一张**且填充密度>0 → (利用率% / 填充密度%, 长度mm)
+ *
+ * 为什么只有最后一张有两个百分比（Workspace.tsx:512-513 原文）：
+ *   官方 settings.ini `[RemnantSettings] OnlyAssessLastSheetForRemnants = True`
+ *   —— 只对最后一张评估余料，所以只有它有第二个数。
+ *   ⚠ 判据是 isLast（官方位次），**不是** hasOffcut（已用区域<整板，比官方宽得多）。
+ *
+ * @param stat  该板元数据（costproPlates[i]）
+ * @param i     板下标（0 基，拼 "Nest N" 与 "Sheet n" 兜底）
+ * @param isLast 是否官方最后一张（拿不到官方编号时由调用方按入参最后一张兜底）
+ */
+export function nestLabelOf(
+    stat: { index?: number; name?: string; utilization?: number; fillDensity?: number; nestLengthMm?: number; usedMm?: number; isLast?: boolean } | undefined,
+    i: number,
+    isLast: boolean,
+): string {
+    const st = stat ?? {};
+    const utilNm = Number(st.utilization) || 0;
+    const fill = Number(st.fillDensity) || 0;
+    /* 长度：官方 nestLengthMm 优先，否则用 usedMm（Workspace.tsx:510）*/
+    const nl = st.nestLengthMm != null ? Math.round(Number(st.nestLengthMm)) : Math.round(Number(st.usedMm) || 0);
+    const nm = st.name || `Sheet ${i + 1}`;
+    const last = typeof st.isLast === "boolean" ? st.isLast : isLast;
+    /* 双百分比只在"官方最后一张 且 有密度"时出现（L513）*/
+    const pct = last && fill > 0 ? `${utilNm.toFixed(2)}% / ${fill.toFixed(2)}%` : `${utilNm.toFixed(2)}%`;
+    return `Nest ${st.index ?? i + 1} (x1): '${nm}' (${pct}, ${nl}mm)`;
+}
+
+/**
+ * 板材总览行（照 Workspace.tsx:498-502）：
+ *   `2000 mm × 1000 mm · used 1950 / 800 mm`
+ * 条带总览行（照 L520）：`4880.00 mm × 1000 mm`
+ */
+export function plateHeaderOf(
+    plateL: number,
+    plateW: number,
+    usedList: readonly number[],
+    isStrip: boolean,
+): string {
+    const L = Math.round(plateL);
+    const W = Math.round(plateW);
+    if (isStrip) {
+        /* 条带：已排长度两位小数 × 材料宽（L520）*/
+        return `${(Number(usedList[0]) || 0).toFixed(2)} mm × ${W} mm`;
+    }
+    const us = usedList.map((u) => Math.round(Number(u) || 0));
+    return `${L} mm × ${W} mm` + (us.some((u) => u > 0) ? ` · used ${us.join(" / ")} mm` : "");
+}
