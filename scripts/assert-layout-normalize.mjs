@@ -49,29 +49,7 @@ function buildVirtualStrip(placements, mode, plateL, plateW, edge, sheetCount, p
   return { placements: out, plates, width, height: W, offsets: offs };
 }
 
-// src/app/editor/business/layout/client.ts
-function stripContextOf(request) {
-  const isSheets = request.mode === "sheets";
-  const perContainerW = Array.isArray(request.containers) && request.containers.length ? request.containers.map((poly) => {
-    let mn = Infinity;
-    let mx = -Infinity;
-    for (const q of poly) {
-      const x = Number(Array.isArray(q) ? q[0] : 0);
-      if (!Number.isFinite(x)) continue;
-      if (x < mn) mn = x;
-      if (x > mx) mx = x;
-    }
-    return Number.isFinite(mn) && mx > mn ? mx - mn : 0;
-  }) : void 0;
-  return {
-    mode: request.mode,
-    plateL: isSheets ? request.binLength : request.materialLengthMm ?? request.binLength,
-    plateW: request.binWidth,
-    edge: request.edgeSpacingMm,
-    ...perContainerW ? { perContainerW } : {}
-    /* sparrow 不返回官方 offsets（后端只有 NestFab 的 refX）→ 这里不给，走兜底 */
-  };
-}
+// src/app/editor/business/layout/parse.ts
 function identityOf(raw, ridByIndex) {
   const rawName = typeof raw.name === "string" ? raw.name : "";
   if (rawName) {
@@ -172,6 +150,30 @@ function collectRaw(items, ridByIndex, bin) {
     if (one) out.push(one);
   }
   return out;
+}
+
+// src/app/editor/business/layout/place.ts
+function stripContextOf(request) {
+  const isSheets = request.mode === "sheets";
+  const perContainerW = Array.isArray(request.containers) && request.containers.length ? request.containers.map((poly) => {
+    let mn = Infinity;
+    let mx = -Infinity;
+    for (const q of poly) {
+      const x = Number(Array.isArray(q) ? q[0] : 0);
+      if (!Number.isFinite(x)) continue;
+      if (x < mn) mn = x;
+      if (x > mx) mx = x;
+    }
+    return Number.isFinite(mn) && mx > mn ? mx - mn : 0;
+  }) : void 0;
+  return {
+    mode: request.mode,
+    plateL: isSheets ? request.binLength : request.materialLengthMm ?? request.binLength,
+    plateW: request.binWidth,
+    edge: request.edgeSpacingMm,
+    ...perContainerW ? { perContainerW } : {}
+    /* sparrow 不返回官方 offsets（后端只有 NestFab 的 refX）→ 这里不给，走兜底 */
+  };
 }
 function normalizeOutcome(resultRaw, ctx, ridByIndex) {
   const rawList = Array.isArray(resultRaw.placements) ? resultRaw.placements : [];

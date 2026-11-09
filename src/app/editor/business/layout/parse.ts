@@ -1,0 +1,197 @@
+/**
+ * 排版 · 后端 JSON 解析（纯函数，无 React / 无网络）
+ *
+ * 职责：把后端返回的 placements / 中间解，翻译成**数据层 placement**（仍是后端原样坐标）。
+ *   · 不负责摆位（place.ts）、不负责通信（client.ts）
+ *   · 角度一律**度**，不换算（sparrowNativeService.js:448 / nestfabStreamService.js:69）
+ *
+ * 从 client.ts **等价抽出**（整段搬运，逻辑未改）。
+ */
+import type { NestingPlacementOut, NestingPlateMeta } from "./types";
+
+type RawEventRecord = {
+    kind?: string;
+    type?: string;
+    phase?: string;
+    sequence?: number;
+    solution?: {
+        strip_width?: number;
+        layout?: { placed_items?: unknown[] };
+        layouts?: unknown[];
+        costproSheets?: number;
+    };
+    /**
+     * 逐板官方统计 —— **只有 candidate 帧带**（sparrowNativeService.js:759）。
+     * live 帧只推 solution（:703-709），所以画布不能假设它一定存在。
+     */
+    nestStats?: Record<string, unknown>[];
+    result?: Record<string, unknown>;
+    message?: string;
+    runId?: string;
+};
+
+function identityOf(raw: Record<string, unknown>, ridByIndex: string[]): { rid: string; copyIndex: number | null } {
+    const rawName = typeof raw.name === "string" ? raw.name : "";
+    if (rawName) {
+        const hash = rawName.indexOf("#");
+        if (hash > 0) {
+            const n = Number(rawName.slice(hash + 1));
+            return { rid: rawName.slice(0, hash), copyIndex: Number.isFinite(n) ? n : null };
+        }
+        return { rid: rawName, copyIndex: null };
+    }
+    const idx = Number(raw.id ?? raw.item_id);
+    if (Number.isFinite(idx) && ridByIndex[idx]) return { rid: ridByIndex[idx], copyIndex: null };
+    return { rid: "", copyIndex: null };
+}
+
+/**
+ * 一条原始摆放 → 数据层 placement（**后端原样坐标**，还没加板位移/edge）。
+ * 角度不换算（两个引擎都是度）。
+ */
+function placementOf(
+    raw: Record<string, unknown>,
+    ridByIndex: string[],
+    fallbackCopy: number,
+    bin: number,
+): NestingPlacementOut | null {
+    const { rid, copyIndex } = identityOf(raw, ridByIndex);
+    if (!rid) return null;
+
+    const tr = raw.translation;
+    let xMm = NaN;
+    let yMm = NaN;
+    if (Array.isArray(tr) && tr.length >= 2) {
+        xMm = Number(tr[0]);
+        yMm = Number(tr[1]);
+    }
+    /* 中间解是 transformation.translation；若没有，退用 points 的包围盒左下角 */
+    if (!Number.isFinite(xMm) || !Number.isFinite(yMm)) {
+        const pts = raw.points;
+        if (!Array.isArray(pts) || !pts.length) return null;
+        const xs: number[] = [];
+        const ys: number[] = [];
+        for (const q of pts as unknown[]) {
+            if (!Array.isArray(q)) continue;
+            const x = Number(q[0]);
+            const y = Number(q[1]);
+            if (Number.isFinite(x) && Number.isFinite(y)) {
+                xs.push(x);
+                ys.push(y);
+            }
+        }
+        if (!xs.length) return null;
+        xMm = Math.min(...xs);
+        yMm = Math.min(...ys);
+    }
+
+    const angleRaw = Number(raw.rotation ?? raw.angle ?? raw.angleDeg ?? 0);
+    const rawBin = Number(raw.sheetIndex ?? raw.sheet ?? bin);
+    const reflected = (raw as { reflected?: unknown }).reflected;
+
+    return {
+        rid,
+        copyIndex: copyIndex ?? fallbackCopy,
+        xMm,
+        yMm,
+        angleDeg: Number.isFinite(angleRaw) ? Number(angleRaw.toFixed(4)) : 0,
+        ...(reflected === true ? { reflected: true } : {}),
+        bin: Number.isFinite(rawBin) ? Math.max(0, Math.trunc(rawBin)) : 0,
+    };
+}
+
+/**
+ * 一件"已摆放零件"沿 X 的最大占用（mm）。
+ * 后端结果 placement 自带 points（已旋转平移的真实顶点，sparrowNativeService.js:877-891），
+ * 直接取顶点最大 x —— 这是后端 :106-112 修正后的口径（包围盒四角近似会虚报）。
+ * 拿不到 points 的旧数据 → 返回 null（调用方退回 translation.x，不猜）。
+ */
+function maxXOfPl(raw: Record<string, unknown>): number | null {
+    const pts = raw.points;
+    if (!Array.isArray(pts) || !pts.length) return null;
+    let mx = -Infinity;
+    for (const q of pts as unknown[]) {
+        if (!Array.isArray(q)) continue;
+        const x = Number(q[0]);
+        if (Number.isFinite(x) && x > mx) mx = x;
+    }
+    return Number.isFinite(mx) ? mx : null;
+}
+
+/**
+ * 后端逐板统计 → 我们的板元数据（**live/candidate 与最终 bins 同一套公式**）。
+ *   来源：nestStats.js 的 buildNestStats 输出（nestStats.js:104-123）
+ * ⚠ 该函数**不产 isLast** —— 官方位次信息后端没透传，所以这里不填 isLast（不猜）。
+ */
+function toPlateStats(list: Record<string, unknown>[]): NestingPlateMeta[] {
+    return list.map((st, i) => {
+        const num = (v: unknown): number | undefined => {
+            const n = Number(v);
+            return Number.isFinite(n) ? n : undefined;
+        };
+        return {
+            index: num(st.index) ?? i + 1,
+            name: st.name ? String(st.name) : undefined,
+            items: num(st.partCount) ?? 0,
+            utilization: num(st.utilization),
+            fillDensity: num(st.fillDensity),
+            nestLengthMm: num(st.nestLengthMm),
+            partAreaMm2: num(st.partAreaMm2),
+            sheetAreaMm2: num(st.sheetAreaMm2),
+            hasOffcut: st.hasOffcut === true,
+            /* isLast 后端不给 → 不填（不猜；见函数注释）*/
+        };
+    });
+}
+
+/** 给同一 rid 的多件补 copyIndex（sparrow 的 name 只写 rid，多件同名）*/
+function assignCopyIndex(list: NestingPlacementOut[]): NestingPlacementOut[] {
+    const seen = new Map<string, number>();
+    return list.map((p) => {
+        const used = seen.get(p.rid) ?? -1;
+        const next = p.copyIndex != null && p.copyIndex > used ? p.copyIndex : used + 1;
+        seen.set(p.rid, next);
+        return { ...p, copyIndex: next };
+    });
+}
+
+/** 从 result/中间解的 placed_items 取原始摆放（统一处理两种容器形态）*/
+function collectRaw(
+    items: unknown[],
+    ridByIndex: string[],
+    bin: number,
+): NestingPlacementOut[] {
+    const out: NestingPlacementOut[] = [];
+    for (const raw of items) {
+        if (!raw || typeof raw !== "object") continue;
+        const r = raw as Record<string, unknown>;
+        /* 形态一：{ item_id, transformation:{translation,rotation,reflected} }（后端中间解/结果）*/
+        if (r.transformation && !r.points) {
+            const idx = Number(r.item_id);
+            const rid = ridByIndex[idx] ?? "";
+            if (!rid) continue;
+            const t = r.transformation as {
+                rotation?: number;
+                translation?: [number, number];
+                reflected?: boolean;
+            };
+            out.push({
+                rid,
+                copyIndex: 0,
+                xMm: Number(t.translation?.[0] ?? 0) || 0,
+                yMm: Number(t.translation?.[1] ?? 0) || 0,
+                angleDeg: Number(t.rotation ?? 0) || 0,
+                ...(t.reflected === true ? { reflected: true } : {}),
+                bin,
+            });
+            continue;
+        }
+        /* 形态二：后端已算好的 placement（带 name/translation/rotation）*/
+        const one = placementOf(r, ridByIndex, 0, bin);
+        if (one) out.push(one);
+    }
+    return out;
+}
+
+export { identityOf, placementOf, maxXOfPl, toPlateStats, assignCopyIndex, collectRaw };
+export type { RawEventRecord };

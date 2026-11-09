@@ -1,0 +1,308 @@
+/**
+ * 排版 · 摆位与统计（纯函数，无 React / 无网络）
+ *
+ * 职责：placement（后端原样坐标）→ **虚拟条带 mm 坐标** + 板框 + costpro* 元数据 + 整体汇总。
+ *   对应源项目 solver.worker.ts 的 buildVirtualStrip + sheetsMeta 两段。
+ *   坐标三层契约见 client.ts 顶部说明；本文件只做第 ①→② 层。
+ *
+ * 从 client.ts **等价抽出**（整段搬运，逻辑未改）。
+ */
+import { buildVirtualStrip } from "./virtualStrip";
+import { collectRaw, assignCopyIndex, toPlateStats, maxXOfPl } from "./parse";
+import type { RawEventRecord } from "./parse";
+import type {
+    NestingMode,
+    NestingOutcome,
+    NestingPlacementOut,
+    NestingPlateMeta,
+    NestingPreview,
+    NestingRequest,
+} from "./types";
+
+/** 归一化上下文：决定虚拟条带怎么算（来自请求参数）*/
+export type StripContext = {
+    mode: NestingMode;
+    /** 板长（板材模式 = 传后端的 binLength；条带模式 = 用户填的材料长度）*/
+    plateL: number;
+    /** 材料宽度（y 方向）*/
+    plateW: number;
+    /** 板边距 */
+    edge: number;
+    /**
+     * 容器模式：各张容器外接框宽（worker 的 perContainerW，solver.worker.ts:246）。
+     * 每张皮宽度可以不同 → 摆位兜底是 i*(该张宽+gap)，必须用它，不能统一用板长。
+     */
+    perContainerW?: number[];
+    /**
+     * 官方 X 起点（worker 的 offsets，solver.worker.ts:458-466）。
+     * NestFab 有 refX → 用它；sparrow 没有 → 走兜底（不传）。
+     */
+    offsets?: number[] | null;
+};
+
+/** 从请求构造上下文（照 solver.worker.ts:363-394 的板尺寸规则）*/
+export function stripContextOf(request: NestingRequest): StripContext {
+    const isSheets = request.mode === "sheets";
+    /**
+     * 容器模式：各张外接框宽（照 solver.worker.ts:246 的 perContainerW）。
+     * 只在真有 containers 时给；矩形/条带为 undefined → buildVirtualStrip 走统一板长。
+     */
+    const perContainerW = Array.isArray(request.containers) && request.containers.length
+        ? request.containers.map((poly) => {
+              let mn = Infinity;
+              let mx = -Infinity;
+              for (const q of poly) {
+                  const x = Number(Array.isArray(q) ? q[0] : 0);
+                  if (!Number.isFinite(x)) continue;
+                  if (x < mn) mn = x;
+                  if (x > mx) mx = x;
+              }
+              return Number.isFinite(mn) && mx > mn ? mx - mn : 0;
+          })
+        : undefined;
+    return {
+        mode: request.mode,
+        plateL: isSheets ? request.binLength : (request.materialLengthMm ?? request.binLength),
+        plateW: request.binWidth,
+        edge: request.edgeSpacingMm,
+        ...(perContainerW ? { perContainerW } : {}),
+        /* sparrow 不返回官方 offsets（后端只有 NestFab 的 refX）→ 这里不给，走兜底 */
+    };
+}
+
+export function normalizePreview(
+    record: RawEventRecord,
+    ctx: StripContext,
+    ridByIndex: string[],
+): NestingPreview | null {
+    const solution = record.solution;
+    if (!solution) return null;
+
+    /* 板材模式：solution.layouts = 每张板一个 layout；条带模式：单个 solution.layout */
+    const layoutsRaw = solution.layouts;
+    const isSheets = Array.isArray(layoutsRaw);
+
+    const raw: NestingPlacementOut[] = [];
+    if (isSheets) {
+        (layoutsRaw as Record<string, unknown>[]).forEach((layout, binIdx) => {
+            const items = layout && Array.isArray(layout.placed_items) ? (layout.placed_items as unknown[]) : [];
+            raw.push(...collectRaw(items, ridByIndex, binIdx));
+        });
+    } else {
+        const items = Array.isArray(solution.layout?.placed_items)
+            ? (solution.layout!.placed_items as unknown[])
+            : [];
+        raw.push(...collectRaw(items, ridByIndex, 0));
+    }
+    if (!raw.length) return null;
+
+    const withCopy = assignCopyIndex(raw);
+
+    /* 后端 strip_width（条带=总长；板材=单板宽）*/
+    const stripWidthRaw = Number(solution.strip_width ?? 0) || 0;
+    /* 板数：板材 = 实际板数；条带 = ceil(总长 / 板高)（sparrowNativeService.js:443）*/
+    const sheetCount = isSheets
+        ? Math.max(1, (layoutsRaw as unknown[]).length)
+        : Math.max(1, Math.ceil((stripWidthRaw - 1e-6) / Math.max(1, ctx.plateW)));
+
+    const strip = buildVirtualStrip(withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount, ctx.perContainerW, ctx.offsets);
+
+    return {
+        sequence: Number(record.sequence ?? 0),
+        mode: ctx.mode,
+        placements: strip.placements,
+        /* plates = **画几个框**（条带 1 个、板材 N 个）*/
+        plates: strip.plates.map((p) => ({ index: p.index, x: p.x, w: p.w, h: p.h })),
+        /* sheets = **实际用了几张板**（条带按总长切分算）*/
+        sheets: sheetCount,
+        /* 条带总长（后端口径）；板材模式下它是单板宽 */
+        stripWidth: stripWidthRaw || strip.width,
+        stripHeight: strip.height,
+        /*
+         * 逐板统计：**只有 candidate 帧有**（后端 :759），live 帧没有（:703-709）。
+         * 没有就不带这个字段 —— 呈现层据此不画 Nest 行（绝不显示 0.00%）。
+         * ⚠ isLast 后端不产（nestStats.js:104-123）→ 这里**不猜**，留空。
+         */
+        ...(Array.isArray(record.nestStats) && record.nestStats.length ? { stats: toPlateStats(record.nestStats) } : {}),
+    };
+}
+
+/** 最终结果 → 虚拟条带 + costpro 元数据 */
+export function normalizeOutcome(
+    resultRaw: Record<string, unknown>,
+    ctx: StripContext,
+    ridByIndex: string[],
+): NestingOutcome | null {
+    const rawList = Array.isArray(resultRaw.placements)
+        ? (resultRaw.placements as Record<string, unknown>[])
+        : [];
+    const raw = collectRaw(rawList, ridByIndex, 0);
+    if (!raw.length) return null;
+
+    const withCopy = assignCopyIndex(raw);
+
+    const sheetsRaw = Number(resultRaw.sheets);
+    const sheetCount = Number.isFinite(sheetsRaw) && sheetsRaw > 0
+        ? Math.trunc(sheetsRaw)
+        : Math.max(...withCopy.map((p) => p.bin)) + 1;
+
+    /**
+     * 实际板数（报表口径）：**后端结果自带 sheets 就原样用**
+     *   （sparrowNativeService.js:443 已按 ceil(总长/binLength) 算好、:493 返回；
+     *     nestfabStreamService.js 同构）。前端只在后端没给时兜底，**不许重算覆盖**。
+     */
+    const backendStripWidth = Number(resultRaw.stripWidth ?? resultRaw.strip_width ?? 0) || 0;
+    const realSheets = Number.isFinite(sheetsRaw) && sheetsRaw > 0
+        ? Math.trunc(sheetsRaw)
+        : ctx.mode === "sheets"
+          ? sheetCount
+          : Math.max(1, Math.ceil((backendStripWidth - 1e-6) / Math.max(1, ctx.plateW)));
+
+    const strip = buildVirtualStrip(withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount, ctx.perContainerW, ctx.offsets);
+
+
+    /**
+     * 逐板元数据（照源项目 costproPlates：worker 的 sheetsMeta + 后端 bins[] 同一口径）。
+     * 后端 bins[] = nestStats.js 输出：{index,name,partCount,utilization(百分数),
+     *   fillDensity(百分数),nestLengthMm,partAreaMm2,sheetAreaMm2,hasOffcut}
+     * ⚠ 字段白名单要**全带**（AGENTS §11：挑字段会静默漏新字段 —— 牛皮用量公式
+     *   就是被 fillDensity/isLast 漏掉逼着前端自己重算的，WoodPage.jsx:456-467 记着这个坑）。
+     */
+    const officialBins = (Array.isArray(resultRaw.bins) ? resultRaw.bins : []) as Record<string, unknown>[];
+
+    /* 板内已排长度：按**原始坐标**（buildVirtualStrip 之前）的真实顶点算，再 +edge
+       —— 与 solver.worker.ts:563 同口径（画布可视坐标 = 板内 + edge）*/
+    const rawByBin = new Map<number, number>();
+    for (let i = 0; i < rawList.length; i += 1) {
+        const raw = rawList[i] as Record<string, unknown>;
+        const binRaw = Number(raw.sheetIndex ?? raw.sheet ?? 0);
+        const bin = Number.isFinite(binRaw) ? Math.max(0, Math.trunc(binRaw)) : 0;
+        /* 后端 points 是**板内坐标**（未加板位移），直接可用 */
+        const mx = maxXOfPl(raw);
+        const fallback = Number((raw.translation as number[] | undefined)?.[0] ?? 0) || 0;
+        const right = mx ?? fallback;
+        if (right > (rawByBin.get(bin) ?? 0)) rawByBin.set(bin, right);
+    }
+
+    const plates: NestingPlateMeta[] = strip.plates.map((_plate, i) => {
+        const inPlate = strip.placements.filter((p) => p.bin === i);
+        const bin = officialBins[i] ?? {};
+        const num = (v: unknown): number | undefined => {
+            const n = Number(v);
+            return Number.isFinite(n) ? n : undefined;
+        };
+        /* 该板排了哪些料（照 solver.worker.ts:564：按名称聚合成 {name,qty}）*/
+        const agg = new Map<string, number>();
+        for (const p of inPlate) agg.set(p.rid, (agg.get(p.rid) ?? 0) + 1);
+
+        return {
+            index: num(bin.index) ?? i + 1,
+            name: bin.name ? String(bin.name) : undefined,
+            items: inPlate.length,
+            parts: [...agg.entries()].map(([name, qty]) => ({ name, qty })),
+            /* 板内已排 + edge（画布可视口径，solver.worker.ts:563）*/
+            usedMm: Math.round(((rawByBin.get(i) ?? 0) + ctx.edge) * 100) / 100,
+            utilization: num(bin.utilization),
+            fillDensity: num(bin.fillDensity),
+            nestLengthMm: num(bin.nestLengthMm),
+            partAreaMm2: num(bin.partAreaMm2),
+            sheetAreaMm2: num(bin.sheetAreaMm2),
+            hasOffcut: bin.hasOffcut === true,
+            /* ⚠ 兜底：官方 nestID 未透传（见 types.ts isLast 注释）→ 入参最后一张 */
+            isLast: i === strip.plates.length - 1,
+        };
+    });
+
+    /**
+     * 整体汇总（照 solver.worker.ts:568-583 **整套**算，不挑字段）：
+     *   utilisation = Σ零件面积 ÷ Σ**已用**板面积（不是除以全部板×张数）
+     * 后端 sparrow 的 nestSummary 恒为 null（sparrowNativeService.js:977），
+     * 所以这里优先用后端的、没有就从 bins（= nestStats 输出）自己汇总。
+     */
+    const backendSummary = resultRaw.nestSummary as Record<string, unknown> | null | undefined;
+    const nestSummary = (() => {
+        if (backendSummary && typeof backendSummary === "object") {
+            const nm = (v: unknown) => {
+                const n = Number(v);
+                return Number.isFinite(n) ? n : 0;
+            };
+            return {
+                sheetsUsed: nm(backendSummary.sheetsUsed),
+                nests: nm(backendSummary.nests),
+                partsNested: nm(backendSummary.partsNested),
+                totalPartAreaMm2: nm(backendSummary.totalPartAreaMm2),
+                usedSheetAreaMm2: nm(backendSummary.usedSheetAreaMm2),
+                utilization: nm(backendSummary.utilization),
+                nestLengthMm: nm(backendSummary.nestLengthMm),
+                nestEfficiency: null,
+            };
+        }
+        /* 后端没给 → 从 bins 汇总（与 worker 的算法逐行一致）*/
+        const list = officialBins.filter(Boolean);
+        if (!list.length) return undefined;
+        const usedList = list.filter((b) => (Number(b.partCount) || 0) > 0);
+        const totalPart = list.reduce((n, b) => n + (Number(b.partAreaMm2) || 0), 0);
+        const usedArea = usedList.reduce((n, b) => n + (Number(b.sheetAreaMm2) || 0), 0);
+        return {
+            sheetsUsed: usedList.length,
+            nests: strip.plates.length,
+            partsNested: list.reduce((n, b) => n + (Number(b.partCount) || 0), 0),
+            totalPartAreaMm2: Math.round(totalPart),
+            usedSheetAreaMm2: Math.round(usedArea),
+            utilization: usedArea > 0 ? (totalPart / usedArea) * 100 : 0,
+            nestLengthMm: list.reduce((n, b) => n + (Number(b.nestLengthMm) || 0), 0),
+            nestEfficiency: null,
+        };
+    })();
+
+    /* 引擎名从后端结果取（sparrowNativeService.js:490 'sparrow-native' / nestfabStreamService.js:365 'nestfab'）*/
+    const engineRaw = String(resultRaw.engine ?? "").toLowerCase();
+
+    return {
+        engine: engineRaw.includes("nestfab") ? "nestfab" : "sparrow",
+        mode: ctx.mode,
+        /* sheets = 实际板数（报表口径）*/
+        sheets: realSheets,
+        density: Number(resultRaw.density ?? 0) || 0,
+        /* stripWidth = 后端条带总长（条带模式）；板材模式下它是单板宽，画框用 costproPlateL */
+        stripWidth: backendStripWidth || strip.width,
+        stripHeight: strip.height,
+        placements: strip.placements,
+        elapsedMs: Number(resultRaw.elapsedMs ?? 0) || 0,
+        unplaced: Math.max(0, Math.trunc(Number(resultRaw.unplaced ?? 0) || 0)),
+        /* costproSheets = 画几个框（板材 N 个 / 条带 1 个）*/
+        costproSheets: strip.plates.length,
+        costproPlateL: ctx.plateL,
+        costproPlateW: ctx.plateW,
+        costproGap: ctx.mode === "sheets" ? 100 : 0,
+        costproStripLength: ctx.mode === "sheets" ? undefined : ctx.plateL,
+        costproPlates: plates,
+        /* 每张板的 X 起点（与 buildVirtualStrip 摆零件用的是同一套）*/
+        costproSheetOffsets: strip.offsets,
+        ...(nestSummary ? { nestSummary } : {}),
+        /* ── 不规则容器（后端 sparrowNativeService.js:1020-1021 / :981）──
+           · containers：逐容器外接框。后端在容器模式下**用它们覆盖了 binWidth/binLength**（:568-575），
+             所以画布尺寸必须信这个，不能信用户填的板宽板长。
+           · containerOverflow：落在轮廓外的件数（引擎改善阶段已知问题）→ >0 提示用户。*/
+        ...(Array.isArray((resultRaw.stats as Record<string, unknown> | undefined)?.containers) &&
+        ((resultRaw.stats as Record<string, unknown>).containers as unknown[]).length
+            ? {
+                  costproContainers: (
+                      (resultRaw.stats as Record<string, unknown>).containers as Record<string, unknown>[]
+                  ).map((c, i) => ({
+                      index: Number(c.index) || i,
+                      w: Number(c.w) || 0,
+                      h: Number(c.h) || 0,
+                      area: Number(c.area) || 0,
+                  })),
+              }
+            : {}),
+        ...(Number(resultRaw.containerOverflow) > 0
+            ? { containerOverflow: Math.trunc(Number(resultRaw.containerOverflow)) }
+            : {}),
+        /* 条带可用宽度 = binWidth − 2×edge（solver.worker.ts:729 同式；板材模式无此概念）*/
+        ...(ctx.mode === "strip"
+            ? { costproStripWidth: Math.max(1, ctx.plateW - 2 * ctx.edge) }
+            : {}),
+    };
+}
