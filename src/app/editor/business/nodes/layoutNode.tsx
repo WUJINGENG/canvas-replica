@@ -903,7 +903,9 @@ function thumbPathOf(points: ReadonlyArray<readonly [number, number]>): string {
     const spanX = Math.max(1e-6, maxX - minX);
     const spanY = Math.max(1e-6, maxY - minY);
     const scale = Math.min(box / spanX, box / spanY);
-    const offX = pad + (box - spanX * scale) / 2;
+    /* 用户口径 2026-11-09：缩略图**左对齐**（原来 X 方向居中 → 不同宽高比的件
+       左边缘参差不齐，看起来「飘在中间」）。垂直方向仍居中。*/
+    const offX = pad;
     const offY = pad + (box - spanY * scale) / 2;
     let d = "";
     points.forEach(([x, y], i) => {

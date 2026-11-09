@@ -1367,7 +1367,9 @@
     width: 18px;
     height: 18px;
     display: grid;
-    place-items: center;
+    /* 左对齐 + 垂直居中（排版规律：图标列左边缘对齐）*/
+    justify-items: start;
+    align-items: center;
     overflow: visible;
     background: none;
 }
@@ -1894,7 +1896,9 @@
   width: 18px;
   height: 18px;
   display: grid;
-  place-items: center;
+  /* 左对齐 + 垂直居中（与 .contour-thumb 同款）*/
+  justify-items: start;
+  align-items: center;
   overflow: visible;
   background: none;
 }

@@ -377,8 +377,10 @@ export function ContourNode({ node }: NodeBodyProps) {
                                          * 缩略图也画**描边路径**（用户 2026-11-08：「不应该是像素」，第 1 项也要）
                                          * vectorEffect=non-scaling-stroke：缩略图 viewBox 与形状尺寸差很多，
                                          * 不锁屏幕线宽的话小形状的线会粗到糊成一团。
+                                         * 用户口径 2026-11-09：preserveAspectRatio 用 **xMinYMid**（左对齐）——
+                                         * vb 是形状自身 bbox（非正方形），18px 方格内默认会居中 → 各行左边缘参差不齐。
                                          */
-                                        <svg viewBox={vb} preserveAspectRatio="xMidYMid meet" aria-hidden="true" {...V}>
+                                        <svg viewBox={vb} preserveAspectRatio="xMinYMid meet" aria-hidden="true" {...V}>
                                             <path
                                                 d={d}
                                                 fill="none"
