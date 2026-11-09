@@ -67,6 +67,12 @@ export const POINTER_OWNERS = [
     ".np-pop.np-compact-pop.generation-public-service-pop",
     ".generation-public-manual",
     ".generation-card-actions",
+    /**
+     * 排版预览画布（business/layout/LayoutStage.tsx）。
+     * 这块画布要独占指针：在它上面拖动 = 拖动零件/框选，**不能**把整张卡片拖走。
+     * 内部按钮/输入框仍由 INTERACTIVE_POINTER_SELECTOR 按标签自动豁免（本项目既有机制）。
+     */
+    ".layout-stage",
 ] as const;
 
 /**
@@ -105,6 +111,11 @@ export const WHEEL_OWNERS = [
     ".generation-input-summary",
     ".generation-table-batch-list",
     ".generation-input-card-media",
+    /**
+     * 排版预览画布：画布内滚轮 = 缩放预览图（用户口径 2026-11-09）。
+     * 不登记的话会落到外层画布 → 越滚越远，预览图完全不受控。
+     */
+    ".layout-stage",
 ] as const;
 
 /** contextmenu 由元素自己拥有 */

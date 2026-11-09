@@ -39,40 +39,8 @@ import { BizBlock as Block } from "./BizBlock";
 import { CONTOUR_ICONS } from "./contourIcons";
 import { businessOf, withBusiness, type BusinessLayoutParams } from "../types";
 import { layoutModelOf } from "../flow/queries";
+import { BOARD_PRESETS, DEFAULT_LAYOUT_PARAMS, TIME_PRESETS } from "../layout/params";
 import { LayoutCanvas } from "./LayoutCanvas";
-
-/**
- * 排版默认参数。
- * 字段口径来自源项目 `studio/src/model.ts` 的 Settings：
- *   materialWidthMm → binWidth · clearanceMm → spacing · timeLimitSeconds → timeLimitSec
- */
-export const DEFAULT_LAYOUT_PARAMS: BusinessLayoutParams = {
-    engine: "sparrow",
-    containerKind: "sheet",
-    binWidth: 1000,
-    binLength: 2000,
-    rotations: "free",
-    spacing: 0,
-    margin: 10,
-    timeLimitSec: 30,
-    sets: 1,
-};
-
-/** 常用板材规格（下拉；value 用于回显匹配） */
-const BOARD_PRESETS: ReadonlyArray<readonly [string, string]> = [
-    ["1220x2440", "1220 × 2440"],
-    ["2440x1220", "2440 × 1220"],
-    ["1000x2000", "1000 × 2000"],
-    ["1500x3000", "1500 × 3000"],
-    ["custom", "自定义"],
-];
-
-/** 时间档 → 秒（照源项目 solverPreset 的三档语义） */
-const TIME_PRESETS: ReadonlyArray<readonly [string, string, number]> = [
-    ["fast", "快速", 10],
-    ["standard", "标准", 30],
-    ["deep", "深度", 60],
-];
 
 /**
  * 标的 `yA(t, e)` 的等价实现（entry.js char 1655159，逐行照抄算式）。

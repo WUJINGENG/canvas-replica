@@ -348,11 +348,27 @@ export type BusinessLayoutResult = {
     utilization: number;
     /** 材料总长（sparrow 条带口径，mm） */
     stripWidth: number;
-    /** 每件摆放位置（rid = 核对表行身份，供画布还原与反写） */
-    placements: Array<{ rid: string; x: number; y: number; angle: number; bin: number }>;
+    /**
+     * 每件摆放位置。
+     *   rid       = 核对表行身份（还原与反写都靠它）
+     *   copyIndex = 该行的第几件（qty>1 时后端会把数量展开成多件，每件独立位置）
+     *   bin       = 第几张板（0 基）
+     */
+    placements: Array<{ rid: string; copyIndex: number; x: number; y: number; angle: number; bin: number }>;
     elapsedMs: number;
     /** 算完的时间戳（判断是否陈旧用） */
     at: number;
+    /**
+     * 参数指纹（加固 2）：参与求解的参数 + 引擎 的稳定 hash。
+     * 用户改了参数但没重排 → 指纹不一致 → UI 显示「参数已改，请重排」，
+     * 避免把旧参数算出来的画面当成新参数的结果。
+     */
+    paramsHash: string;
+    /**
+     * 零件指纹（加固 3）：参与求解的零件（rid + pieceKey + qty）的稳定 hash。
+     * 上游核对表/DXF 变更后指纹不一致 → 这些摆放已失效，标出来让用户重排。
+     */
+    partsHash: string;
 };
 
 /** 手导的容器轮廓（不规则的皮张/板） */

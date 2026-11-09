@@ -13,6 +13,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import type { NodeModel } from "./nodeModel";
 import type { Intent } from "../interaction/intents";
 import type { SkillCatalogItem } from "../../../shared/skillCatalog";
+import type { NestingUiMap } from "../business/layout/types";
 
 export type BodyDoc = {
     /**
@@ -48,6 +49,19 @@ export type BodyDoc = {
     recognizeState?: Record<string, { status: string; done: number; total: number; error?: string }>;
     /** 让某张图重新识别（用户点"重新识别"按钮 → 走这里，唯一起点）*/
     reRecognize?: (imageNodeId: string) => void;
+    /**
+     * 排样运行态（**界面内存态**，按 nodeId 查）。
+     *
+     * 和 recognizeState 同构：刷新页面自然为空、不进撤销栈、不进节点文档。
+     * 为什么不能进文档：撤销快照只含 {cards,connections} 且栈上限 10（canvasHistory.ts），
+     * 中间解每秒几十条写进去会把撤销栈 2 秒打满。
+     * 为什么不能放组件 state：面板收起会卸载画布组件，流就断了（runner.ts 里持有流）。
+     */
+    nestingUi?: NestingUiMap;
+    /** 让某个排版节点开始排样（唯一起点：参数校验 → 起流 → 落状态都在视图层）*/
+    onStartNesting?: (nodeId: string) => void;
+    /** 停止某个排版节点的排样（用户点「停止」）*/
+    onStopNesting?: (nodeId: string) => void;
     /** 当前高亮的来源行（用料表点行后置上）；模板图片卡据此把对应文字框画出来 */
     /** 当前被点中的真身行 id（一个字符串；不再需要"属于哪个节点"）*/
     highlightedRid?: string | null;
@@ -140,6 +154,9 @@ export function BodyDocProvider({
     highlightedRid,
     recognizeState,
     onReRecognize,
+    nestingUi,
+    onStartNesting,
+    onStopNesting,
     connections,
     runIntent,
     midjourneyEngines,
@@ -172,6 +189,9 @@ export function BodyDocProvider({
     onHighlightRid?: (rid: string) => void;
     recognizeState?: Record<string, { status: string; done: number; total: number; error?: string }>;
     onReRecognize?: (imageNodeId: string) => void;
+    nestingUi?: NestingUiMap;
+    onStartNesting?: (nodeId: string) => void;
+    onStopNesting?: (nodeId: string) => void;
     highlightedRid?: string | null;
     connections: () => { from: string; to: string; toPort?: string; kind?: string }[];
     runIntent: (intent: Intent) => void;
@@ -220,6 +240,9 @@ export function BodyDocProvider({
         highlightedRid,
         recognizeState,
         reRecognize: onReRecognize,
+        nestingUi,
+        onStartNesting,
+        onStopNesting,
         updateNode: onUpdateNode,
         patchNodes: onPatchNodes,
         connections,

@@ -43,6 +43,14 @@ import { BodyDocProvider } from "./nodes/BodyContext";
 import { TableFullscreenPanel } from "./view/TableFullscreenPanel";
 import { reparseDxfNode } from "./business/dxf/reparse";
 import { migrateAllBusiness } from "./business/migrate";
+import { businessOf } from "./business/types";
+import { layoutModelOf } from "./business/flow/queries";
+import {
+    DEFAULT_LAYOUT_PARAMS,
+    buildNestingRequest,
+} from "./business/layout/params";
+import { disposeAll, startRun, stopRun } from "./business/layout/runner";
+import { IDLE_STATE, type NestingUiMap } from "./business/layout/types";
 import { MediaViewer, type ViewerItem } from "./view/MediaViewer";
 import { Connections } from "./nodes/Connections";
 import { type ConnectionModel } from "./nodes/demoConnections";
@@ -329,6 +337,119 @@ export function EditorStage({
     const [recognizeUi, setRecognizeUi] = useState<
         Record<string, { status: string; done: number; total: number; error?: string }>
     >({});
+
+    /**
+     * ══════════ 排版：运行态是界面内存态，结果写节点 ══════════
+     *
+     * 与 recognizeUi 同一套口径（用户 2026-11-09 定稿）：
+     *   · 中间解（每秒几十条）**不写节点**——撤销快照只含 {cards,connections} 且栈上限 10，
+     *     写进去会把撤销栈 2 秒打满（依据 state/canvasHistory.ts:19-30）。
+     *   · 最终结果**写一次**节点（business.layout.results[分类]），可保存/可撤销/可重排。
+     *   · 流由 business/layout/runner.ts 持有 → 面板收起/展开、节点被 LOD 隐藏都不中断。
+     */
+    const [nestingUi, setNestingUi] = useState<NestingUiMap>({});
+
+    const patchNestingUi = useCallback((nodeId: string, next: NestingUiMap[string]) => {
+        setNestingUi((prev) => ({ ...prev, [nodeId]: next }));
+    }, []);
+
+    /** 开始排样：校验 → 起流 → 边跑边更新运行态 → 结束时写一次节点 */
+    const startNesting = useCallback(
+        (nodeId: string) => {
+            const node = nodes.find((n) => n.id === nodeId);
+            if (!node) return;
+            /* 已有的在跑 → runner 会拒绝（in-flight 锁），这里先给用户明确反馈 */
+            const data = businessOf(node)?.layout;
+            const params = { ...DEFAULT_LAYOUT_PARAMS, ...(data?.params ?? {}) };
+            const group = layoutModelOf(nodes, connections, nodeId).groups[0] ?? null;
+
+            const built = buildNestingRequest({ params, group, containers: data?.containers });
+            if (!built.ok) {
+                patchNestingUi(nodeId, { status: "error", message: built.error });
+                return;
+            }
+
+            const category = group?.category ?? "";
+            const startedAt = Date.now();
+            patchNestingUi(nodeId, { status: "running", phase: "准备中", preview: null, startedAt });
+
+            const started = startRun(nodeId, built.request, built.ridByIndex, {
+                onPhase: (phase) => {
+                    setNestingUi((prev) => {
+                        const cur = prev[nodeId];
+                        return {
+                            ...prev,
+                            [nodeId]: {
+                                status: "running",
+                                phase,
+                                preview: cur?.status === "running" ? cur.preview : null,
+                                startedAt: cur?.status === "running" ? cur.startedAt : startedAt,
+                            },
+                        };
+                    });
+                },
+                onPreview: (preview) => {
+                    setNestingUi((prev) => {
+                        const cur = prev[nodeId];
+                        return {
+                            ...prev,
+                            [nodeId]: {
+                                status: "running",
+                                phase: cur?.status === "running" ? cur.phase : "探索中",
+                                preview,
+                                startedAt: cur?.status === "running" ? cur.startedAt : startedAt,
+                            },
+                        };
+                    });
+                },
+                onResult: (outcome) => {
+                    /* ★ 只写一次节点（撤销粒度 = 1 次排样）*/
+                    setNodes((prev) =>
+                        prev.map((n) => {
+                            if (n.id !== nodeId) return n;
+                            const prevData = businessOf(n)?.layout ?? {};
+                            const results = { ...(prevData.results ?? {}) };
+                            results[category] = {
+                                category,
+                                sheets: outcome.sheets,
+                                utilization: outcome.utilization,
+                                stripWidth: outcome.stripWidth,
+                                placements: outcome.placements.map((p) => ({
+                                    rid: p.rid,
+                                    copyIndex: p.copyIndex,
+                                    x: p.x,
+                                    y: p.y,
+                                    angle: p.angle,
+                                    bin: p.bin,
+                                })),
+                                elapsedMs: outcome.elapsedMs,
+                                at: Date.now(),
+                                paramsHash: built.paramsHash,
+                                partsHash: built.partsHash,
+                            };
+                            return withBusiness(n, { layout: { ...prevData, results, error: undefined } });
+                        }),
+                    );
+                    patchNestingUi(nodeId, { status: "done", at: Date.now() });
+                },
+                onError: (message) => {
+                    patchNestingUi(nodeId, { status: "error", message });
+                },
+            });
+
+            if (!started.ok) patchNestingUi(nodeId, { status: "error", message: started.error });
+        },
+        [nodes, connections, patchNestingUi],
+    );
+
+    /** 停止排样（流在 runner 里，这里只是让它 abort）*/
+    const stopNesting = useCallback((nodeId: string) => {
+        stopRun(nodeId);
+        patchNestingUi(nodeId, IDLE_STATE);
+    }, [patchNestingUi]);
+
+    /** 切画布/卸载时把还在跑的流全部停掉（避免后台白算）*/
+    useEffect(() => () => disposeAll(), []);
 
     /** "别再自动发起"的节点：在跑 / 排队 / 已失败（失败等用户点重提取）*/
     const recognizeBusy = useMemo(() => {
@@ -1452,6 +1573,9 @@ export function EditorStage({
                 <BodyDocProvider
                     nodes={nodes}
                     scale={viewport.scale}
+                    nestingUi={nestingUi}
+                    onStartNesting={startNesting}
+                    onStopNesting={stopNesting}
                     editable={() => true}
                 connections={() => connections}
                 runIntent={runIntentForDoc}

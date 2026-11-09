@@ -662,6 +662,85 @@ export async function subscribeRecognitionTask(
     }
 }
 
+/**
+ * 二维排样 · 流式接口（NDJSON，POST /api/nesting-stream）。
+ *
+ * 【为什么是流】nestingStreamController.js 头注释：同步版 `/api/nesting` 要跑完才返回
+ *   （30 秒干等）；流式版边算边推，前端能把"探索过程"画出来。
+ *
+ * 【为什么 POST 不用 EventSource】源项目原文：SSE 原生只能 GET，塞不下零件数据；
+ *   所以前端必须 fetch + response.body.getReader()（与 subscribeRecognitionTask 同一套）。
+ *
+ * 【分帧】NDJSON = 每行一条 JSON（不是 SSE 的空行分帧）。同一行可能被拆在两个 chunk 里，
+ *   所以要留缓冲区，按 \n 切。
+ *
+ * @param body    排样请求体（字段见 business/layout/types.ts 的 NestingRequest）
+ * @param onRecord 每解析出一条 JSON 调用一次
+ * @param signal  中止信号（用户点「停止」或组件销毁时 abort）
+ */
+export async function streamNesting(
+    body: unknown,
+    onRecord: (record: Record<string, unknown>) => void,
+    signal?: AbortSignal,
+): Promise<void> {
+    const token = getToken();
+    if (!token) throw new CanvasApiError("未登录：请先登录", 401);
+    const res = await fetch(`${getBackendUrl()}/api/nesting-stream`, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            Accept: "application/x-ndjson",
+            Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+        ...(signal ? { signal } : {}),
+    });
+    if (!res.ok || !res.body) {
+        throw new CanvasApiError(`排样请求失败（HTTP ${res.status}）`, res.status);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    try {
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            /* 按换行切成完整行；最后一个不完整片段留在 buf 里等下一个 chunk */
+            let cut = buf.indexOf("\n");
+            while (cut >= 0) {
+                const line = buf.slice(0, cut).trim();
+                buf = buf.slice(cut + 1);
+                cut = buf.indexOf("\n");
+                if (!line) continue;
+                let record: Record<string, unknown>;
+                try {
+                    record = JSON.parse(line) as Record<string, unknown>;
+                } catch {
+                    continue; /* 单行坏掉不影响后续 */
+                }
+                onRecord(record);
+            }
+        }
+        /* 收尾：最后一行可能没有换行符 */
+        const tail = buf.trim();
+        if (tail) {
+            try {
+                onRecord(JSON.parse(tail) as Record<string, unknown>);
+            } catch {
+                /* 忽略 */
+            }
+        }
+    } finally {
+        try {
+            reader.releaseLock();
+        } catch {
+            /* 已释放 */
+        }
+    }
+}
+
 /** 带文件的上传（不能走 requestBase：那是 JSON） */
 async function requestUpload<T>(path: string, file: File, field = "file"): Promise<T> {
     const token = getToken();
