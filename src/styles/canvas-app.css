@@ -1640,3 +1640,38 @@
   line-height: 1.5;
   color: var(--ink-faint);
 }
+
+/* 排版参数区：一行一个（左标签 + 右控件）。
+   分段控件在窄卡里要占满右列并均分按钮 —— 否则 4 个选项会溢出卡片。 */
+.layout-params {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 2px 0;
+}
+.layout-params .contour-meta {
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 0 6px;
+}
+.layout-params .llm-mode-switch {
+  width: 100%;
+  justify-self: stretch;
+  box-sizing: border-box;
+}
+.layout-params .llm-mode-switch button {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
+  padding: 0 2px;
+}
+.layout-params .llm-mode-switch button > em {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 9px;
+}
+.layout-params .step-mini {
+  width: 100%;
+  box-sizing: border-box;
+}
