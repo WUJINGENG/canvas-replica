@@ -152,36 +152,37 @@ export function LayoutStage({
         );
     }
 
-    /* ── 世界坐标范围（x ≥ 0，y ≤ 0）──
-       板框/零件都在 y ∈ [−H, 0]；零件理论上不会超，但中间解可能 → 取实际最小值兜底 */
-    const worldW = plan
-        ? Math.max(
-              ...plan.plates.map((p) => p.x + p.w),
-              ...plan.placements.map((p) => p.xMm),
-              1,
-          )
+    /*
+     * 世界范围（x >= 0, y <= 0）。两套尺寸必须分开算（这是我上一版的 bug）：
+     *   plateW/plateH      = 板框尺寸（画虚线框用，图纸尺寸）
+     *   contentW/contentH  = 实际内容外接（含超出板框的零件）
+     * 混用会让框和内容比例不一致 → 框看起来被压扁、歪。
+     */
+    const plateW = plan ? Math.max(...plan.plates.map((p) => p.x + p.w), 1) : loose!.w;
+    const plateH = plan ? Math.max(...plan.plates.map((p) => p.h), 1) : loose!.h;
+    /* 内容外接：只用于撑大 viewBox，不改框 */
+    const contentW = plan
+        ? Math.max(plateW, ...plan.placements.map((p) => p.xMm + (shapes.get(p.rid)?.w ?? 0)), 1)
         : loose!.w;
-    const worldH = plan
-        ? Math.max(
-              ...plan.plates.map((p) => p.h),
-              ...plan.placements.map((p) => p.yMm + (shapes.get(p.rid)?.h ?? 0)),
-              1,
-          )
+    const contentH = plan
+        ? Math.max(plateH, ...plan.placements.map((p) => p.yMm + (shapes.get(p.rid)?.h ?? 0)), 1)
         : loose!.h;
 
-    /* 字号 = 世界宽/70（Workspace.tsx:360 同口径，随缩放自动跟随）*/
-    const fpx = Math.max(worldW, worldH) / 70;
+    /* 字号只跟板尺寸挂钩（不跟溢出内容挂钩 → 字号稳定不跳）*/
+    const fpx = Math.max(plateW, plateH) / 70;
 
-    const vbW = worldW + PAD_MM * 2;
-    /* 顶部多留两行字的高度（文案 + 虚线探出）*/
-    const vbH = worldH + PAD_MM * 2 + fpx * 2;
+    /* 顶部留 2.6 行字（总览 1 行 + 逐张 1 行 + 间隙）*/
+    const TOP_MM = fpx * 2.6;
+    const vbW = Math.max(contentW, plateW) + PAD_MM * 2;
+    const vbH = Math.max(contentH, plateH) + PAD_MM + TOP_MM; /* 底部 PAD 留一点防止描边被裁 */
+    const vbY = Math.min(-plateH, -contentH) - TOP_MM;
 
     return (
         <div className="layout-stage" {...V}>
             <svg
                 className="layout-stage-svg"
                 /* 世界坐标 y 是负的 → viewBox 从 −(H+pad) 开始 */
-                viewBox={`${-PAD_MM} ${-(worldH + PAD_MM + fpx * 2)} ${vbW} ${vbH}`}
+                viewBox={`${-PAD_MM} ${vbY} ${vbW} ${vbH}`}
                 preserveAspectRatio="xMidYMid meet"
                 {...V}
             >
@@ -249,7 +250,7 @@ export function LayoutStage({
                 {plan && (
                     <text
                         x={0}
-                        y={-(plan.plates[0]?.h ?? worldH) - fpx * (plan.plates.length > 1 ? 1.1 : 0.45)}
+                        y={-(plan.plates[0]?.h ?? plateH) - fpx * 1.5}
                         fontSize={fpx}
                         fill="var(--ink-faint)"
                         pointerEvents="none"
@@ -265,12 +266,12 @@ export function LayoutStage({
                 )}
                 {/* ② 逐张 Nest 标注（照 L506-518）：`Nest 1 (x1): 'Sheet 1' (85.09%, 1797mm)`
                       官方位次最后一张 → `(67.44% / 83.54%, 1519mm)`（L513 判据 isLast&&fill>0）*/}
-                {plan && !plan.isLive && result?.costproPlates
+                {plan && result?.costproPlates
                     ? plan.plates.map((plate, i) => (
                           <text
                               key={`nest-${i}`}
                               x={plate.x + 2}
-                              y={-plate.h - fpx * 0.25}
+                              y={-plate.h - fpx * 0.45}
                               fontSize={fpx * 0.82}
                               fill="var(--ink-faint)"
                               opacity={0.85}
