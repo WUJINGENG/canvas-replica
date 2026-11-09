@@ -95,7 +95,13 @@ function panelStyleOf(
      * 标的 viewport.scale 方向相反 → 传 1/zoom，等价于标的的 y/u。
      * 若直接传 zoom，会出现「上面卡片放大、下面面板缩小」（比例 2.64 → 1.20）。
      */
-    const u = Math.max(Number.MIN_VALUE, 1 / Math.max(Number.MIN_VALUE, zoom));
+    /**
+     * ★ 标的 `const u = Math.max(MIN_VALUE, e.scale)`（e = viewport.scale）。
+     * 面板渲染在**卡片 DOM 内**（Teleport disabled 的就地渲染）→ 会被画布 zoom 缩放，
+     * 这个 scale(w) 就是用来**补偿**它、让面板在屏幕上保持可读尺寸。
+     * 本项目 zoomAtPoint 同样是"放大时 scale 变大"（同向）→ u 直接传 zoom。
+     */
+    const u = Math.max(Number.MIN_VALUE, zoom);
     const v = Math.min(1, n / s, i / r);
     const y = Math.min(1.1, n / s, i / r); /* 1.1 = 标的 Zce 常量 */
     const w = v * Math.max(1, y / u);
@@ -139,76 +145,49 @@ export function LayoutNode({ node }: NodeBodyProps) {
     /** 面板展开态（标的 Yo）*/
     const [expanded, setExpanded] = useState(false);
 
-    /** anchor 挂载点 = `.stage`（标的 Lo）+ 视口尺寸（标的 wn）*/
+    /**
+     * 面板挂载点（**只在展开态需要**）。
+     * 默认态面板就地渲染在卡片 DOM 内（照标的 Teleport disabled），不需要任何测量。
+     */
     const [stageEl, setStageEl] = useState<HTMLElement | null>(null);
     const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
 
-    /** anchor 在 stage 内的位置（等价标的 km()；本项目跨变换层，故实测）*/
-    const [anchorRect, setAnchorRect] = useState<{ left: number; top: number; w: number; h: number } | null>(null);
-
+    /**
+     * 量 .stage 的尺寸（标的 wn，char 1106461）。
+     * 默认态也需要它：yA 的宽度 = min(720, stageW - 32)。
+     * 展开态还需要 stage 元素本身作为 portal 容器。
+     * 用 rAF 等到 .stage 出现（正文可能在 LOD 阶段挂载得比 stage 早）。
+     */
     useEffect(() => {
         let raf = 0;
         let frames = 0;
         let stopped = false;
-        const mo = new MutationObserver(() => measure());
 
         const measure = () => {
             const stage = document.querySelector(".stage") as HTMLElement | null;
-            const card = document.querySelector(`[data-card-id="${node.id}"]`) as HTMLElement | null;
-            if (!stage || !card) return false;
-            const sRect = stage.getBoundingClientRect();
-            const cRect = card.getBoundingClientRect();
+            if (!stage) return false;
             setStageEl(stage);
             setStageSize({ w: stage.clientWidth, h: stage.clientHeight });
-            setAnchorRect({
-                left: cRect.left - sRect.left,
-                top: cRect.top - sRect.top,
-                w: cRect.width,
-                h: cRect.height,
-            });
             return true;
         };
 
-        /**
-         * 等 .stage 与卡片 DOM 同时就绪再挂监听。
-         *
-         * 为什么要等：正文可能在 LOD/延迟渲染阶段被挂载，首次 effect 时
-         * document 里还查不到卡片元素；只测一次就会把面板放到 0,0。
-         * 限 300 帧（≈5s）后放弃，避免无谓的长期轮询。
-         */
         const boot = () => {
             if (stopped) return;
-            if (measure()) {
-                const stage = document.querySelector(".stage");
-                if (stage) {
-                    stageElListeners(stage);
-                }
-                return;
-            }
+            if (measure()) return;
             frames += 1;
             if (frames < 300) raf = requestAnimationFrame(boot);
         };
 
-        /** 挂监听：窗口尺寸 + 画布平移/缩放（盯 transform 变化，等价标的 w1() 重跑 km()）*/
-        const stageElListeners = (stage: Element) => {
-            const viewportLayer = stage.querySelector(".viewport-layer");
-            const world = stage.querySelector(".world");
-            if (viewportLayer) mo.observe(viewportLayer, { attributes: true, attributeFilter: ["style"] });
-            if (world) mo.observe(world, { attributes: true, attributeFilter: ["style"] });
-        };
-
-        const onResize = () => measure();
-
         boot();
+        const onResize = () => measure();
         window.addEventListener("resize", onResize);
 
         return () => {
             stopped = true;
             cancelAnimationFrame(raf);
-            mo.disconnect();
             window.removeEventListener("resize", onResize);
         };
-    }, [node.id, node.x, node.y, node.w, node.h]);
+    }, []);
 
     const group = model.groups[0] ?? null;
 
@@ -233,16 +212,6 @@ export function LayoutNode({ node }: NodeBodyProps) {
         })?.[0] ?? "custom";
 
     const canRun = editable && !!group && missing === 0;
-
-    /** anchor 定位（照 bA/km）*/
-    const anchorStyle: React.CSSProperties = expanded
-        ? { left: "0px", top: "0px" }
-        : {
-              left: `${anchorRect?.left ?? 0}px`,
-              top: `${anchorRect?.top ?? 0}px`,
-              width: `${anchorRect?.w ?? node.w}px`,
-              height: `${anchorRect?.h ?? node.h}px`,
-          };
 
     /* 参数单元格（照轮廓卡 paramCell：label > span + 控件）*/
     const cell = (label: string, control: React.ReactNode) => (
@@ -518,65 +487,100 @@ export function LayoutNode({ node }: NodeBodyProps) {
             />
 
             {/*
-              ══════ 下方面板：照标的 Teleport + anchor + node-params ══════
-              挂载点 .stage（标的 Lo）、anchor=bA+km、面板=yA、展开=expanded、只读不显示=Ee
-              内容：只有排版画布（用户口径）
+              ══════ 面板 ══════
+              标的逻辑（entry.js char 2226660）：
+                Teleport({ to: Lo || "body", disabled: Yo.value !== a.id })
+              → **默认态（disabled=true）内容就地渲染** = 留在卡片 DOM 内，
+                靠 CSS `.node.kind-generator > .node-params:not(.expanded){position:absolute;top:100%}`
+                贴卡片下方。所以它和卡片同一坐标系（含画布缩放），
+                不需要任何测量，也就不会出现"缩放后消失"。
+              → **展开态**才 Teleport 到 .stage（left/top:0 + .expanded inset:24）。
+
+              本项目等价：默认态把 anchor 作为卡片兄弟节点渲染（NodeCard 把正文放进
+              article.node，因此它就是 article 的子元素）；展开态才 createPortal 到 .stage。
             */}
-            {/* anchorRect 为空 = 还没测到卡片位置：先不渲染，避免面板跑到画布左上角 */}
-            {stageEl && anchorRect && editable
-                ? createPortal(
-                      <div
-                          className={`generation-params-anchor${expanded ? " expanded" : ""}`}
-                          style={anchorStyle}
-                          {...V}
-                      >
-                          {expanded ? (
-                              <div
-                                  className="fullscreen-composer-backdrop"
-                                  onPointerDown={(e) => e.stopPropagation()}
-                                  onClick={(e) => {
-                                      e.stopPropagation();
-                                      setExpanded(false);
-                                  }}
-                                  {...V}
-                              />
-                          ) : null}
-                          <section
-                              className={`node-params params-nesting${expanded ? " expanded" : ""}`}
-                              style={expanded ? undefined : panelStyleOf(stageSize.w, stageSize.h, doc.scale || 1)}
-                              onPointerDown={(e) => e.stopPropagation()}
-                              onClick={(e) => e.stopPropagation()}
-                              onWheel={(e) => e.stopPropagation()}
-                              {...V}
-                          >
-                              <button
-                                  type="button"
-                                  className="np-expand"
-                                  title={expanded ? "还原参数面板" : "放大参数面板"}
-                                  aria-label={expanded ? "还原参数面板" : "放大参数面板"}
-                                  onClick={() => setExpanded((v) => !v)}
-                                  {...V}
-                              >
-                                  <span dangerouslySetInnerHTML={{ __html: EXPAND_ICON }} {...V} />
-                              </button>
-                              <div className="layout-panel-canvas" {...V}>
-                                  <LayoutCanvas
-                                      group={group}
-                                      params={params}
-                                      emptyText={
-                                          !model.hasRows
-                                              ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
-                                              : !model.hasGeometry
-                                                ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
-                                                : "这组零件还没有可用几何"
-                                      }
-                                  />
-                              </div>
-                          </section>
-                      </div>,
-                      stageEl,
-                  )
-                : null}
+            {!editable ? null : expanded && stageEl ? (
+                createPortal(
+                    <div className="generation-params-anchor expanded" style={{ left: "0px", top: "0px" }} {...V}>
+                        <div
+                            className="fullscreen-composer-backdrop"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setExpanded(false);
+                            }}
+                            {...V}
+                        />
+                        <section
+                            className="node-params params-nesting expanded"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => e.stopPropagation()}
+                            onWheel={(e) => e.stopPropagation()}
+                            {...V}
+                        >
+                            <button
+                                type="button"
+                                className="np-expand"
+                                title="还原参数面板"
+                                aria-label="还原参数面板"
+                                onClick={() => setExpanded(false)}
+                                {...V}
+                            >
+                                <span dangerouslySetInnerHTML={{ __html: EXPAND_ICON }} {...V} />
+                            </button>
+                            <div className="layout-panel-canvas" {...V}>
+                                <LayoutCanvas
+                                    group={group}
+                                    params={params}
+                                    emptyText={
+                                        !model.hasRows
+                                            ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
+                                            : !model.hasGeometry
+                                              ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
+                                              : "这组零件还没有可用几何"
+                                    }
+                                />
+                            </div>
+                        </section>
+                    </div>,
+                    stageEl,
+                )
+            ) : (
+                <div className="generation-params-anchor" {...V}>
+                    <section
+                        className="node-params params-nesting"
+                        style={panelStyleOf(stageSize.w || 1632, stageSize.h || 1152, doc.scale || 1)}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                        onWheel={(e) => e.stopPropagation()}
+                        {...V}
+                    >
+                        <button
+                            type="button"
+                            className="np-expand"
+                            title="放大参数面板"
+                            aria-label="放大参数面板"
+                            onClick={() => setExpanded(true)}
+                            {...V}
+                        >
+                            <span dangerouslySetInnerHTML={{ __html: EXPAND_ICON }} {...V} />
+                        </button>
+                        <div className="layout-panel-canvas" {...V}>
+                                <LayoutCanvas
+                                    group={group}
+                                    params={params}
+                                    emptyText={
+                                        !model.hasRows
+                                            ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
+                                            : !model.hasGeometry
+                                              ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
+                                              : "这组零件还没有可用几何"
+                                    }
+                                />
+                        </div>
+                    </section>
+                </div>
+            )}
         </>
     );
 }

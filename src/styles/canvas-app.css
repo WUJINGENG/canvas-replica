@@ -1811,3 +1811,28 @@
   font: 500 9px/1 var(--font);
   font-variant-numeric: tabular-nums;
 }
+
+/* ======================================================================
+   排版卡 · 面板默认态定位
+
+   标的的做法（entry.js char 2226660）：
+     Teleport({ to: Lo, disabled: Yo.value !== a.id })
+   disabled=true 时内容**就地渲染**（留在卡片 DOM 内），由 CSS 贴到卡片下方：
+     .node.kind-generator > .node-params:not(.expanded) { position:absolute; top:100% }
+   所以标的面板与卡片同一坐标系，跟着卡片缩放，不需要任何测量。
+
+   本项目排版卡 kind = 'panel'（不是 generator），吃不到上面那条，故补等价规则；
+   anchor 用 inset:0 覆盖卡片区域（等价标的 bA 给的 width/height = 卡片宽高）。
+   ====================================================================== */
+.node.kind-panel > .generation-params-anchor {
+  position: absolute;
+  inset: 0;
+  z-index: 1001;
+  overflow: visible;
+  pointer-events: none;
+}
+.node.kind-panel > .generation-params-anchor > .node-params:not(.expanded) {
+  position: absolute;
+  top: 100%;
+  pointer-events: auto;
+}
