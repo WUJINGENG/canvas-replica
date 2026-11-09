@@ -25,6 +25,16 @@
  *   （先例：BodyContext 的 recognizeState）。
  */
 
+/* ═══════════════════ ⓪ 坐标口径 ═══════════════════ */
+
+/**
+ * 结果的坐标口径（**画布布局的唯一依据**）。
+ *   'strip'  = 条带绝对坐标：x 沿整条总长，y ∈ [0, binWidth-2*edge]（要 +edge 补回）
+ *   'sheets' = 每张板内局部坐标：板 i 要整体平移到 y = i*binWidth
+ * 判据：结果有 mode:'sheets' 就是板材，否则条带。
+ */
+export type NestingMode = "strip" | "sheets";
+
 /* ═══════════════════ ① 后端请求体 ═══════════════════ */
 
 /** 允许旋转规则（后端 resolveOrientation 接受的形状）*/
@@ -87,6 +97,13 @@ export type RawSolution = {
 export type NestingPreview = {
     /** 第几次推进（越大越新）*/
     sequence: number;
+    /**
+     * 坐标口径（决定画布怎么摆）：
+     *   'strip'  = 条带绝对坐标（x 沿总长，板只是按 binLength 切分线）
+     *   'sheets' = 每张板内局部坐标（板 i 要整体平移到 i*板高）
+     * 判据：中间解 solution 里有 layouts[] → sheets；只有单个 layout → strip
+     */
+    mode: NestingMode;
     /** 每件摆放（rid 已反查回来）*/
     placements: NestingPlacementOut[];
     /** 已用张数 */
@@ -110,6 +127,13 @@ export type NestingPlacementOut = {
 /** 归一化后的最终结果 */
 export type NestingOutcome = {
     engine: "sparrow" | "nestfab";
+    /**
+     * 坐标口径。判据（后端原文）：
+     *   sheets 分支 sparrowNativeService.js:952 `mode: 'sheets'`
+     *   NestFab       nestfabStreamService.js:366 `mode: 'sheets'`
+     *   条带分支没有 mode 字段 → 'strip'
+     */
+    mode: NestingMode;
     sheets: number;
     utilization: number;
     density: number;

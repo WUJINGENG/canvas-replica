@@ -36,7 +36,7 @@ function identityOf(raw, ridByIndex) {
   if (Number.isFinite(idx) && ridByIndex[idx]) return { rid: ridByIndex[idx], copyIndex: null };
   return { rid: "", copyIndex: null };
 }
-function placementOf(raw, engine, ridByIndex, fallbackCopy) {
+function placementOf(raw, ridByIndex, fallbackCopy) {
   const { rid, copyIndex } = identityOf(raw, ridByIndex);
   if (!rid) return null;
   const ptsRaw = raw.points;
@@ -53,8 +53,8 @@ function placementOf(raw, engine, ridByIndex, fallbackCopy) {
     x = Math.min(...points.map((p) => p[0]));
     y = Math.min(...points.map((p) => p[1]));
   }
-  const rotRaw = Number(raw.rotation ?? raw.angle ?? 0);
-  const angle = engine === "sparrow" ? rotRaw * 180 / Math.PI : rotRaw;
+  const rawAngle = Number(raw.rotation ?? raw.angle ?? raw.angleDeg ?? 0);
+  const angle = rawAngle;
   const bin = Number(raw.sheetIndex ?? raw.sheet ?? 0) || 0;
   return {
     rid,
@@ -76,7 +76,7 @@ function assignCopyIndex(list) {
 }
 function normalizeOutcome(resultRaw, engine, ridByIndex) {
   const rawList = Array.isArray(resultRaw.placements) ? resultRaw.placements : [];
-  const list = rawList.map((raw) => placementOf(raw, engine, ridByIndex, 0)).filter((p) => !!p);
+  const list = rawList.map((raw) => placementOf(raw, ridByIndex, 0)).filter((p) => !!p);
   if (!list.length) return null;
   const placements = assignCopyIndex(list);
   const sheetsRaw = Number(resultRaw.sheets);
@@ -86,8 +86,10 @@ function normalizeOutcome(resultRaw, engine, ridByIndex) {
   const densityRaw = Number(resultRaw.density ?? 0);
   const density = Number.isFinite(densityRaw) ? densityRaw : 0;
   const unplaced = Math.max(0, Math.trunc(Number(resultRaw.unplaced ?? 0) || 0));
+  const mode = resultRaw.mode === "sheets" ? "sheets" : "strip";
   return {
     engine: engine === "nestfab" ? "nestfab" : "sparrow",
+    mode,
     sheets,
     utilization,
     density,
@@ -138,8 +140,8 @@ var square = (x, y) => [
         key: "0-0",
         id: 0,
         name: "r1",
-        /* 弧度 = π/2 → 90° */
-        rotation: Math.PI / 2,
+        /* ★ rotation 是**度**（sparrowNativeService.js:448 取值，:452 后端自己转弧度）*/
+        rotation: 90,
         translation: [10, 20],
         sheetIndex: 0,
         points: square(10, 20),
@@ -165,7 +167,7 @@ var square = (x, y) => [
     eq("\u5F20\u6570\u539F\u6837", out.sheets, 2, "sparrowNativeService.js:493");
     eq("\u6761\u5E26\u603B\u957F", out.stripWidth, 4880, "sparrowNativeService.js:495");
     eq("\u4EF6\u6570", out.placements.length, 2, "\u4E24\u4EF6\u90FD\u8981\u4FDD\u7559");
-    eq("\u7B2C\u4E00\u4EF6\u89D2\u5EA6 \u5F27\u5EA6\u219290\xB0", out.placements[0].angle, 90, "\u7B2C 455-458 \u884C\u7528 cosr/sinr \u65CB\u8F6C \u2192 \u5F27\u5EA6");
+    eq("\u7B2C\u4E00\u4EF6\u89D2\u5EA6\u539F\u6837\uFF08\u5EA6\uFF0C\u4E0D\u6362\u7B97\uFF09", out.placements[0].angle, 90, "sparrowNativeService.js:448 rotation \u5373\u5EA6");
     eq("\u7B2C\u4E00\u4EF6 x", out.placements[0].x, 10, "translation[0]");
     eq("\u7B2C\u4E00\u4EF6 y", out.placements[0].y, 20, "translation[1]");
     eq("\u7B2C\u4E00\u4EF6\u677F\u53F7", out.placements[0].bin, 0, "sheetIndex");

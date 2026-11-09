@@ -414,6 +414,7 @@ export function EditorStage({
                                 sheets: outcome.sheets,
                                 utilization: outcome.utilization,
                                 stripWidth: outcome.stripWidth,
+                                mode: outcome.mode,
                                 placements: outcome.placements.map((p) => ({
                                     rid: p.rid,
                                     copyIndex: p.copyIndex,

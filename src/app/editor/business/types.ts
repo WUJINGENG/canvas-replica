@@ -349,6 +349,13 @@ export type BusinessLayoutResult = {
     /** 材料总长（sparrow 条带口径，mm） */
     stripWidth: number;
     /**
+     * 结果坐标口径（**重开画布时判布局必须靠它**）：
+     *   'strip'  = 条带绝对坐标（x 沿总长）
+     *   'sheets' = 每张板内局部坐标（板 i 要沿 X 平移 i*(板长+间隙)）
+     * 来源：后端结果字段 mode（sparrowNativeService.js:952 / nestfabStreamService.js:366）
+     */
+    mode: "strip" | "sheets";
+    /**
      * 每件摆放位置。
      *   rid       = 核对表行身份（还原与反写都靠它）
      *   copyIndex = 该行的第几件（qty>1 时后端会把数量展开成多件，每件独立位置）

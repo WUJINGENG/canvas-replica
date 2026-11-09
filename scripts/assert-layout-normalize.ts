@@ -48,8 +48,8 @@ const square = (x: number, y: number): number[][] => [
                 key: "0-0",
                 id: 0,
                 name: "r1",
-                /* 弧度 = π/2 → 90° */
-                rotation: Math.PI / 2,
+                /* ★ rotation 是**度**（sparrowNativeService.js:448 取值，:452 后端自己转弧度）*/
+                rotation: 90,
                 translation: [10, 20],
                 sheetIndex: 0,
                 points: square(10, 20),
@@ -77,7 +77,7 @@ const square = (x: number, y: number): number[][] => [
         eq("条带总长", out.stripWidth, 4880, "sparrowNativeService.js:495");
         eq("件数", out.placements.length, 2, "两件都要保留");
         /* 弧度 → 度（sparrowNativeService.js:465 rotation 是弧度，第 455-458 行用 cos/sin 证明）*/
-        eq("第一件角度 弧度→90°", out.placements[0].angle, 90, "第 455-458 行用 cosr/sinr 旋转 → 弧度");
+        eq("第一件角度原样（度，不换算）", out.placements[0].angle, 90, "sparrowNativeService.js:448 rotation 即度");
         eq("第一件 x", out.placements[0].x, 10, "translation[0]");
         eq("第一件 y", out.placements[0].y, 20, "translation[1]");
         eq("第一件板号", out.placements[0].bin, 0, "sheetIndex");

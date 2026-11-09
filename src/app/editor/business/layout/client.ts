@@ -151,7 +151,7 @@ export function startNesting(
 
                     /* ── 中间解（live / candidate）── */
                     if (record.type === "live" || record.type === "candidate") {
-                        const preview = normalizePreview(record, request.engine, ridByIndex);
+                        const preview = normalizePreview(record, ridByIndex);
                         if (preview) pushPreview(preview);
                     }
                 },
@@ -208,7 +208,6 @@ function identityOf(raw: Record<string, unknown>, ridByIndex: string[]): { rid: 
  */
 function placementOf(
     raw: Record<string, unknown>,
-    engine: NestingRequest["engine"],
     ridByIndex: string[],
     fallbackCopy: number,
 ): NestingPlacementOut | null {
@@ -235,9 +234,16 @@ function placementOf(
         y = Math.min(...points.map((p) => p[1]));
     }
 
-    /* 角度单位换算（依据见文件头）*/
-    const rotRaw = Number(raw.rotation ?? raw.angle ?? 0);
-    const angle = engine === "sparrow" ? (rotRaw * 180) / Math.PI : rotRaw;
+    /**
+     * 角度：**两个引擎都是「度」，一律不换算**。依据（全是后端原文）：
+     *   sparrowNativeService.js:448  const rot = ...transformation.rotation   ← 就是度
+     *   sparrowNativeService.js:452  const rad = (rot * Math.PI) / 180        ← 后端自己转弧度
+     *   sparrowNativeService.js:717  rotMax(itemId, deg) 里 (deg*PI)/180     ← 同样按度处理
+     * NestFab 侧 parseResultCSV 也已把弧度乘 180/PI 转成度。
+     * 上一版我在这里又给 sparrow 乘 180/PI → 90 度变 5156 度，零件朝向乱跳。
+     */
+    const rawAngle = Number(raw.rotation ?? raw.angle ?? raw.angleDeg ?? 0);
+    const angle = rawAngle;
 
     const bin = Number(raw.sheetIndex ?? raw.sheet ?? 0) || 0;
 
@@ -269,43 +275,68 @@ function assignCopyIndex(list: NestingPlacementOut[]): NestingPlacementOut[] {
 /** 中间解归一化（画布实时画）*/
 export function normalizePreview(
     record: RawEventRecord,
-    engine: NestingRequest["engine"],
     ridByIndex: string[],
 ): NestingPreview | null {
     const solution = record.solution;
     if (!solution) return null;
 
-    /* sparrow 中间解：solution.layout.placed_items（原始 item_id + transformation）*/
-    const placedItems = solution.layout?.placed_items;
-    const rawList: Record<string, unknown>[] = Array.isArray(placedItems)
-        ? (placedItems as Record<string, unknown>[])
-        : Array.isArray((solution as Record<string, unknown>).placements)
-          ? ((solution as Record<string, unknown>).placements as Record<string, unknown>[])
-          : [];
+    /**
+     * 判 mode（后端原文）：
+     *   板材分支（sparrowNativeService.js:952 / nestfabStreamService.js:366）结果带 mode:'sheets'，
+     *     中间解形态是 solution.layouts = **每张板一个 layout**
+     *   条带分支只有单个 solution.layout（一条连续条带）
+     */
+    const layoutsRaw = (solution as Record<string, unknown>).layouts;
+    const isSheets = Array.isArray(layoutsRaw);
 
-    if (!rawList.length) return null;
+    /** 统一取出「板号 + placed_items」列表 */
+    const perBin: { bin: number; items: Record<string, unknown>[] }[] = [];
+    if (isSheets) {
+        (layoutsRaw as Record<string, unknown>[]).forEach((layout, binIdx) => {
+            const items =
+                layout && Array.isArray((layout as Record<string, unknown>).placed_items)
+                    ? ((layout as Record<string, unknown>).placed_items as Record<string, unknown>[])
+                    : [];
+            if (items.length) perBin.push({ bin: binIdx, items });
+        });
+    } else {
+        const placedItems = solution.layout?.placed_items;
+        const items: Record<string, unknown>[] = Array.isArray(placedItems)
+            ? (placedItems as Record<string, unknown>[])
+            : Array.isArray((solution as Record<string, unknown>).placements)
+              ? ((solution as Record<string, unknown>).placements as Record<string, unknown>[])
+              : [];
+        if (items.length) perBin.push({ bin: 0, items });
+    }
 
-    const list = rawList
-        .map((raw) => {
-            /* 原始 item_id + transformation 的形态（sparrow 中间解）*/
+    if (!perBin.length) return null;
+
+    const list: NestingPlacementOut[] = [];
+    const rawList: Record<string, unknown>[] = [];
+    for (const { bin, items } of perBin) {
+        for (const raw of items) {
+            /* 原始形态：item_id + transformation（后端中间解 / 结果都是这个形状）*/
             if (raw.transformation && !raw.points) {
                 const idx = Number(raw.item_id);
                 const rid = ridByIndex[idx] ?? "";
-                if (!rid) return null;
+                if (!rid) continue;
                 const t = raw.transformation as { rotation?: number; translation?: [number, number] };
-                const rot = Number(t.rotation ?? 0);
-                return {
+                list.push({
                     rid,
                     copyIndex: 0,
                     x: Number(t.translation?.[0] ?? 0),
                     y: Number(t.translation?.[1] ?? 0),
-                    angle: Number((((rot * 180) / Math.PI)).toFixed(3)),
-                    bin: 0,
-                } as NestingPlacementOut;
+                    /* 角度是**度**，不换算（见 placementOf 注释）*/
+                    angle: Number((Number(t.rotation ?? 0) || 0).toFixed(3)),
+                    bin: isSheets ? bin : 0,
+                });
+                continue;
             }
-            return placementOf(raw, engine, ridByIndex, 0);
-        })
-        .filter((p): p is NestingPlacementOut => !!p);
+            const one = placementOf(raw, ridByIndex, 0);
+            if (one) list.push({ ...one, bin: isSheets ? bin : one.bin });
+        }
+    }
+    void rawList;
 
     if (!list.length) return null;
 
@@ -314,11 +345,13 @@ export function normalizePreview(
 
     return {
         sequence: Number(record.sequence ?? 0),
+        mode: isSheets ? ("sheets" as const) : ("strip" as const),
         placements: withCopy,
         sheets: Math.max(
             1,
-            Number(solution.costproSheets ?? 0) ||
-                (withCopy.length ? Math.max(...withCopy.map((p) => p.bin)) + 1 : 1),
+            perBin.length,
+            Number(solution.costproSheets ?? 0) || 0,
+            withCopy.length ? Math.max(...withCopy.map((p) => p.bin)) + 1 : 1,
         ),
         stripWidth: Number(solution.strip_width ?? 0) || 0,
     };
@@ -335,7 +368,7 @@ export function normalizeOutcome(
         : [];
 
     const list = rawList
-        .map((raw) => placementOf(raw, engine, ridByIndex, 0))
+        .map((raw) => placementOf(raw, ridByIndex, 0))
         .filter((p): p is NestingPlacementOut => !!p);
 
     if (!list.length) return null;
@@ -355,8 +388,12 @@ export function normalizeOutcome(
 
     const unplaced = Math.max(0, Math.trunc(Number(resultRaw.unplaced ?? 0) || 0));
 
+    /* 判 mode：后端结果带 mode:'sheets' 就是板材，否则条带（依据见文件头）*/
+    const mode: "sheets" | "strip" = resultRaw.mode === "sheets" ? "sheets" : "strip";
+
     return {
         engine: engine === "nestfab" ? "nestfab" : "sparrow",
+        mode,
         sheets,
         utilization,
         density,
