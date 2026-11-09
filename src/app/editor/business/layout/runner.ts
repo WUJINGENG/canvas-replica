@@ -17,10 +17,31 @@
  *   展示用的状态（NestingUiState）仍然由 EditorStage 持有并传给卡片 —— 两者职责分开。
  */
 import { startNesting, type NestingCallbacks, type NestingRun } from "./client";
+import { requestBase } from "../../../platform/backend";
 import type { NestingRequest } from "./types";
 
 /** nodeId → 正在跑的流 */
 const runs = new Map<string, NestingRun>();
+/** nodeId → 后端 runId（停止时要靠它通知后端真正停下）*/
+const runIds = new Map<string, string>();
+
+/**
+ * 通知后端停止（尽力而为）。
+ *
+ * 为什么不能只 abort 前端流：源项目 sparrowBridge.js 原文 ——
+ *   「销毁 iframe 只能掐断前端流式请求，后端那次求解会继续算到底（可能几十秒），
+ *     下一个求解会和它抢 CPU」。
+ * 失败不抛错：前端已经停了，提示意义大于阻断。
+ */
+function notifyBackendStop(runId: string): void {
+    if (!runId) return;
+    void requestBase<{ success?: boolean }>("/api", "/nesting-stop", {
+        method: "POST",
+        body: JSON.stringify({ runId }),
+    }).catch(() => {
+        /* 停不下来也不影响前端状态，忽略 */
+    });
+}
 
 export type StartRunResult = { ok: true } | { ok: false; error: string };
 
@@ -40,13 +61,18 @@ export function startRun(
     }
     const run = startNesting(request, ridByIndex, {
         ...callbacks,
+        onRunId: (rid) => {
+            runIds.set(nodeId, rid);
+        },
         onResult: (outcome) => {
             /* 先清登记再回调：回调里可能会立刻再点「重排」*/
             runs.delete(nodeId);
+            runIds.delete(nodeId);
             callbacks.onResult(outcome);
         },
         onError: (message) => {
             runs.delete(nodeId);
+            runIds.delete(nodeId);
             callbacks.onError(message);
         },
     });
@@ -58,8 +84,12 @@ export function startRun(
 export function stopRun(nodeId: string): void {
     const run = runs.get(nodeId);
     if (!run) return;
+    /* ① 先让后端停（否则它会继续算满时长，和下一次求解抢 CPU）*/
+    notifyBackendStop(runIds.get(nodeId) ?? "");
+    /* ② 再断前端流 */
     run.abort();
     runs.delete(nodeId);
+    runIds.delete(nodeId);
 }
 
 /** 该节点现在是否在跑（同步判断，不受 React 渲染影响）*/
@@ -79,8 +109,12 @@ export function disposeNode(nodeId: string): void {
 
 /** 切画布 / 关闭编辑器时调用：把所有在跑的流都停掉 */
 export function disposeAll(): void {
-    for (const [, run] of runs) run.abort();
+    for (const [nodeId, run] of runs) {
+        notifyBackendStop(runIds.get(nodeId) ?? "");
+        run.abort();
+    }
     runs.clear();
+    runIds.clear();
 }
 
 /** 当前在跑的节点数（用于全局提示，如 NestFab 排队）*/

@@ -50,6 +50,8 @@ export type NestingCallbacks = {
     onPhase?: (phase: string) => void;
     /** 中间解（已按 intervalMs 节流）*/
     onPreview?: (preview: NestingPreview) => void;
+    /** 后端给的本次运行 id（用于「停止」时通知后端；只回调一次）*/
+    onRunId?: (runId: string) => void;
     /** 最终结果 */
     onResult: (outcome: NestingOutcome) => void;
     /** 失败（后端 message 原文）*/
@@ -80,6 +82,8 @@ export function startNesting(
     const controller = new AbortController();
     let done = false;
     let lastPreviewAt = 0;
+    /** 后端 runId 只回传一次 */
+    let reportedRunId = "";
     /** 节流期间攒下的最新中间解（丢弃旧的，只画最新的）*/
     let pendingPreview: NestingPreview | null = null;
     let flushTimer: number | 0 = 0;
@@ -111,6 +115,19 @@ export function startNesting(
                 (recordRaw) => {
                     const record = recordRaw as RawEventRecord;
                     const kind = String(record.kind ?? "");
+
+                    /* 首次拿到 runId 就回传（停止时要靠它通知后端）*/
+                    if (!reportedRunId) {
+                        const rid = String(
+                            (record as { runId?: unknown }).runId ??
+                                (record.result as { runId?: unknown } | undefined)?.runId ??
+                                "",
+                        );
+                        if (rid) {
+                            reportedRunId = rid;
+                            callbacks.onRunId?.(rid);
+                        }
+                    }
 
                     if (kind === "error") {
                         callbacks.onError(String(record.message ?? "排样失败"));
@@ -250,7 +267,7 @@ function assignCopyIndex(list: NestingPlacementOut[]): NestingPlacementOut[] {
 }
 
 /** 中间解归一化（画布实时画）*/
-function normalizePreview(
+export function normalizePreview(
     record: RawEventRecord,
     engine: NestingRequest["engine"],
     ridByIndex: string[],
@@ -308,7 +325,7 @@ function normalizePreview(
 }
 
 /** 最终结果归一化 */
-function normalizeOutcome(
+export function normalizeOutcome(
     resultRaw: Record<string, unknown>,
     engine: NestingRequest["engine"],
     ridByIndex: string[],

@@ -49,7 +49,7 @@ import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
 } from "./business/layout/params";
-import { disposeAll, startRun, stopRun } from "./business/layout/runner";
+import { disposeAll, disposeNode, startRun, stopRun } from "./business/layout/runner";
 import { IDLE_STATE, type NestingUiMap } from "./business/layout/types";
 import { MediaViewer, type ViewerItem } from "./view/MediaViewer";
 import { Connections } from "./nodes/Connections";
@@ -616,6 +616,9 @@ export function EditorStage({
      * 唯一入口：快捷菜单「删除」与键盘 Delete 都走这里，不再各写一份
      */
     const deleteCards = (ids: string[]) => {
+        /* 边界 B2：被删的节点若正在排样，先把流停掉
+           （不停的话：后端继续算满时长抢 CPU；前端回调还会往已删节点写状态）*/
+        for (const id of ids) disposeNode(id);
         removeCards(ids); // 数据层删除（useCanvasDoc）
         // UI 收尾：如果删的正是"图片设置"展开的卡，面板一起关（源码 K9 里同类收尾）
         const idSet = new Set(ids);

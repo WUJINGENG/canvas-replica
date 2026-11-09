@@ -1,0 +1,238 @@
+// src/app/editor/business/reviewRows.ts
+var REVIEW_COLUMNS = [
+  // 列顺序 = **老项目（CostPro-AI）的 12 列口径**（`AIAssistant.jsx:224`）：
+  // 类别 名称 子部件名称 尺寸 数量 包板 等份 备注 利用率 单价 拆分 **工艺**
+  // 工艺必须放最后一列 —— 后面核算函数按这个顺序取值（用户口径 2026-11-02：顺序不能改，老项目就是这个）。
+  { key: "category", zh: "\u7C7B\u522B", recognized: true },
+  { key: "name", zh: "\u540D\u79F0", recognized: true },
+  { key: "subPart", zh: "\u5B50\u90E8\u4EF6\u540D\u79F0", recognized: true },
+  { key: "size", zh: "\u5C3A\u5BF8", recognized: true },
+  { key: "qty", zh: "\u6570\u91CF", recognized: true },
+  { key: "board", zh: "\u5305\u677F", recognized: false },
+  { key: "portions", zh: "\u7B49\u4EFD", recognized: false },
+  { key: "remark", zh: "\u5907\u6CE8", recognized: false },
+  { key: "utilization", zh: "\u5229\u7528\u7387", recognized: false },
+  { key: "unitPrice", zh: "\u5355\u4EF7", recognized: false },
+  { key: "split", zh: "\u62C6\u5206", recognized: false },
+  { key: "process", zh: "\u5DE5\u827A", recognized: true }
+];
+var REVIEW_COLUMN_COUNT = REVIEW_COLUMNS.length;
+var COL = Object.fromEntries(REVIEW_COLUMNS.map((column, index) => [column.key, index]));
+var REVIEW_HEADERS = REVIEW_COLUMNS.map((column) => column.zh);
+var FIELD_ORDER = REVIEW_COLUMNS.filter((column) => column.recognized).map((column) => column.key);
+
+// src/app/editor/business/layout/client.ts
+function identityOf(raw, ridByIndex) {
+  const rawName = typeof raw.name === "string" ? raw.name : "";
+  if (rawName) {
+    const hash = rawName.indexOf("#");
+    if (hash > 0) {
+      const n = Number(rawName.slice(hash + 1));
+      return { rid: rawName.slice(0, hash), copyIndex: Number.isFinite(n) ? n : null };
+    }
+    return { rid: rawName, copyIndex: null };
+  }
+  const idx = Number(raw.id ?? raw.item_id);
+  if (Number.isFinite(idx) && ridByIndex[idx]) return { rid: ridByIndex[idx], copyIndex: null };
+  return { rid: "", copyIndex: null };
+}
+function placementOf(raw, engine, ridByIndex, fallbackCopy) {
+  const { rid, copyIndex } = identityOf(raw, ridByIndex);
+  if (!rid) return null;
+  const ptsRaw = raw.points;
+  const points = Array.isArray(ptsRaw) ? ptsRaw.map((q) => Array.isArray(q) ? [Number(q[0]), Number(q[1])] : [NaN, NaN]).filter(([x2, y2]) => Number.isFinite(x2) && Number.isFinite(y2)) : [];
+  let x = NaN;
+  let y = NaN;
+  const tr = raw.translation;
+  if (Array.isArray(tr) && tr.length >= 2) {
+    x = Number(tr[0]);
+    y = Number(tr[1]);
+  }
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    if (!points.length) return null;
+    x = Math.min(...points.map((p) => p[0]));
+    y = Math.min(...points.map((p) => p[1]));
+  }
+  const rotRaw = Number(raw.rotation ?? raw.angle ?? 0);
+  const angle = engine === "sparrow" ? rotRaw * 180 / Math.PI : rotRaw;
+  const bin = Number(raw.sheetIndex ?? raw.sheet ?? 0) || 0;
+  return {
+    rid,
+    copyIndex: copyIndex ?? fallbackCopy,
+    x,
+    y,
+    angle: Number.isFinite(angle) ? Number(angle.toFixed(3)) : 0,
+    bin: Math.max(0, Math.trunc(bin))
+  };
+}
+function assignCopyIndex(list) {
+  const seen = /* @__PURE__ */ new Map();
+  return list.map((p) => {
+    const used = seen.get(p.rid) ?? -1;
+    const next = p.copyIndex != null && p.copyIndex > used ? p.copyIndex : used + 1;
+    seen.set(p.rid, next);
+    return { ...p, copyIndex: next };
+  });
+}
+function normalizeOutcome(resultRaw, engine, ridByIndex) {
+  const rawList = Array.isArray(resultRaw.placements) ? resultRaw.placements : [];
+  const list = rawList.map((raw) => placementOf(raw, engine, ridByIndex, 0)).filter((p) => !!p);
+  if (!list.length) return null;
+  const placements = assignCopyIndex(list);
+  const sheetsRaw = Number(resultRaw.sheets);
+  const sheets = Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : Math.max(...placements.map((p) => p.bin)) + 1;
+  const utilRaw = Number(resultRaw.utilization ?? 0);
+  const utilization = Number.isFinite(utilRaw) ? Math.min(1, Math.max(0, utilRaw / 100)) : 0;
+  const densityRaw = Number(resultRaw.density ?? 0);
+  const density = Number.isFinite(densityRaw) ? densityRaw : 0;
+  const unplaced = Math.max(0, Math.trunc(Number(resultRaw.unplaced ?? 0) || 0));
+  return {
+    engine: engine === "nestfab" ? "nestfab" : "sparrow",
+    sheets,
+    utilization,
+    density,
+    stripWidth: Number(resultRaw.stripWidth ?? 0) || 0,
+    placements,
+    elapsedMs: Number(resultRaw.elapsedMs ?? 0) || 0,
+    unplaced
+  };
+}
+
+// scripts/assert-layout-normalize.ts
+var pass = 0;
+var failures = [];
+function eq(name, actual, expected, evidence) {
+  const a = JSON.stringify(actual);
+  const b = JSON.stringify(expected);
+  if (a === b) pass += 1;
+  else failures.push(`${name}
+    \u5B9E\u9645=${a}
+    \u671F\u671B=${b}
+    \u4F9D\u636E=${evidence}`);
+}
+function near(name, actual, expected, eps, evidence) {
+  if (Math.abs(actual - expected) <= eps) pass += 1;
+  else failures.push(`${name}
+    \u5B9E\u9645=${actual}
+    \u671F\u671B=${expected}\xB1${eps}
+    \u4F9D\u636E=${evidence}`);
+}
+var square = (x, y) => [
+  [x, y],
+  [x + 10, y],
+  [x + 10, y + 10],
+  [x, y + 10]
+];
+{
+  const raw = {
+    engine: "sparrow-native",
+    sheets: 2,
+    density: 0.8,
+    stripWidth: 4880,
+    elapsedMs: 1234,
+    unplaced: 0,
+    /* 后端是百分数（sparrowNativeService.js:508 `* 100`）*/
+    utilization: 76.56,
+    placements: [
+      {
+        key: "0-0",
+        id: 0,
+        name: "r1",
+        /* 弧度 = π/2 → 90° */
+        rotation: Math.PI / 2,
+        translation: [10, 20],
+        sheetIndex: 0,
+        points: square(10, 20),
+        areaMm2: 100
+      },
+      {
+        key: "0-1",
+        id: 0,
+        name: "r1",
+        rotation: 0,
+        translation: [40, 20],
+        sheetIndex: 1,
+        points: square(40, 20),
+        areaMm2: 100
+      }
+    ]
+  };
+  const out = normalizeOutcome(raw, "sparrow", ["r1"]);
+  if (!out) {
+    failures.push("sparrow \u5F52\u4E00\u5316\u8FD4\u56DE null\uFF08\u4E0D\u5E94\u8BE5\uFF09");
+  } else {
+    near("\u5229\u7528\u7387 \u767E\u5206\u6570\u21920~1", out.utilization, 0.7656, 1e-9, "sparrowNativeService.js:508 \u540E\u7AEF \xD7100");
+    eq("\u5F20\u6570\u539F\u6837", out.sheets, 2, "sparrowNativeService.js:493");
+    eq("\u6761\u5E26\u603B\u957F", out.stripWidth, 4880, "sparrowNativeService.js:495");
+    eq("\u4EF6\u6570", out.placements.length, 2, "\u4E24\u4EF6\u90FD\u8981\u4FDD\u7559");
+    eq("\u7B2C\u4E00\u4EF6\u89D2\u5EA6 \u5F27\u5EA6\u219290\xB0", out.placements[0].angle, 90, "\u7B2C 455-458 \u884C\u7528 cosr/sinr \u65CB\u8F6C \u2192 \u5F27\u5EA6");
+    eq("\u7B2C\u4E00\u4EF6 x", out.placements[0].x, 10, "translation[0]");
+    eq("\u7B2C\u4E00\u4EF6 y", out.placements[0].y, 20, "translation[1]");
+    eq("\u7B2C\u4E00\u4EF6\u677F\u53F7", out.placements[0].bin, 0, "sheetIndex");
+    eq("\u7B2C\u4E8C\u4EF6\u677F\u53F7", out.placements[1].bin, 1, "sheetIndex");
+    eq(
+      "\u540C rid \u4E24\u4EF6\u7684 copyIndex",
+      out.placements.map((p) => p.copyIndex),
+      [0, 1],
+      "qty>1 \u65F6\u540E\u7AEF\u5C55\u5F00\u6210\u591A\u4EF6\uFF08\u7528\u6237\u53E3\u5F84 2026-11-09 \u786E\u8BA4\uFF09"
+    );
+  }
+}
+{
+  const raw = {
+    engine: "nestfab",
+    sheets: 1,
+    density: 0.62,
+    stripWidth: 1220,
+    elapsedMs: 2e3,
+    unplaced: 1,
+    utilization: 62.5,
+    placements: [
+      {
+        name: "r9#0",
+        rotation: 45,
+        translation: [5, 6],
+        sheetIndex: 0,
+        points: square(5, 6),
+        areaMm2: 100
+      },
+      {
+        name: "r9#1",
+        rotation: 0,
+        translation: [50, 6],
+        sheetIndex: 0,
+        points: square(50, 6),
+        areaMm2: 100
+      }
+    ]
+  };
+  const out = normalizeOutcome(raw, "nestfab", []);
+  if (!out) {
+    failures.push("nestfab \u5F52\u4E00\u5316\u8FD4\u56DE null\uFF08\u4E0D\u5E94\u8BE5\uFF09");
+  } else {
+    eq("nestfab \u89D2\u5EA6\u4E0D\u6362\u7B97\uFF08\u5DF2\u662F\u5EA6\uFF09", out.placements[0].angle, 45, "nestfabService.js parseResultCSV \u5DF2 \xD7180/\u03C0");
+    eq("nestfab rid \u4ECE name \u62C6\u51FA", out.placements[0].rid, "r9", "name \u5F62\u5982 rid#copyIndex");
+    eq(
+      "nestfab copyIndex \u53D6 #\u540E\u6570\u5B57",
+      out.placements.map((p) => p.copyIndex),
+      [0, 1],
+      "nestfabStreamService.js:100 `name = base#q`"
+    );
+    eq("unplaced \u900F\u4F20", out.unplaced, 1, "nestfabStreamService.js:383");
+    eq("\u5F15\u64CE\u540D\u5F52\u4E00\u5316", out.engine, "nestfab", "");
+  }
+}
+{
+  const out = normalizeOutcome({ placements: [] }, "sparrow", []);
+  eq("\u7A7A\u7ED3\u679C \u2192 null", out, null, "\u4E0A\u5C42\u636E\u6B64\u63D0\u793A\u300C\u96F6\u4EF6\u53EF\u80FD\u5168\u90E8\u6CA1\u6392\u8FDB\u53BB\u300D");
+}
+console.log(`
+[\u5F52\u4E00\u5316] \u901A\u8FC7 ${pass} \u6761`);
+if (failures.length) {
+  console.error(`\u5931\u8D25 ${failures.length} \u6761\uFF1A
+`);
+  for (const f of failures) console.error(`  \u2717 ${f}
+`);
+  process.exit(1);
+}
+console.log("[\u5F52\u4E00\u5316] \u5168\u90E8\u901A\u8FC7 \u2705");

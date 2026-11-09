@@ -189,8 +189,37 @@ export function LayoutNode({ node }: NodeBodyProps) {
     };
 
     const missing = group?.missingGeo ?? 0;
-    const statusText = !model.hasRows ? "等待接料" : missing > 0 ? "缺几何" : "就绪";
-    const statusTone: "ok" | "warn" | "muted" = !model.hasRows ? "muted" : missing > 0 ? "warn" : "ok";
+
+    /**
+     * 排样运行态（**界面内存态**，由 EditorStage 持有并经 BodyDoc 注入）。
+     * 卡片只读它 —— 流在 business/layout/runner.ts，所以面板收起再展开状态仍在。
+     */
+    const runState = doc.nestingUi?.[node.id];
+    const isRunningNow = runState?.status === "running";
+
+    /** 结果（按分类存，取当前组的）*/
+    const savedResult = group ? businessOf(node)?.layout?.results?.[group.category] : undefined;
+
+    const statusText = isRunningNow
+        ? runState?.phase || "排样中"
+        : runState?.status === "error"
+          ? "排样失败"
+          : !model.hasRows
+            ? "等待接料"
+            : missing > 0
+              ? "缺几何"
+              : savedResult
+                ? `${savedResult.sheets} 张`
+                : "就绪";
+    const statusTone: "ok" | "warn" | "error" | "muted" = isRunningNow
+        ? "ok"
+        : runState?.status === "error"
+          ? "error"
+          : !model.hasRows
+            ? "muted"
+            : missing > 0
+              ? "warn"
+              : "ok";
 
     const presetKey =
         BOARD_PRESETS.find(([key]) => {
@@ -199,7 +228,8 @@ export function LayoutNode({ node }: NodeBodyProps) {
             return w === params.binWidth && l === params.binLength;
         })?.[0] ?? "custom";
 
-    const canRun = editable && !!group && missing === 0;
+    /** 能开始排样：可编辑 + 有零件 + 无缺几何 + 当前没在跑 */
+    const canRun = editable && !!group && missing === 0 && !isRunningNow;
 
     /* 参数单元格（照轮廓卡 paramCell：label > span + 控件）*/
     const cell = (label: string, control: React.ReactNode) => (
@@ -435,15 +465,34 @@ export function LayoutNode({ node }: NodeBodyProps) {
                     </>
                 }
                 note={
-                    !model.hasRows
-                        ? "连核对表与 DXF/轮廓后开始排版"
-                        : missing > 0
-                          ? `${missing} 种零件缺几何`
-                          : "准备就绪 · 下方是排版预览"
+                    isRunningNow
+                        ? `正在排样：${runState?.phase || "探索中"}…（可随时停止）`
+                        : runState?.status === "error"
+                          ? `排样失败：${runState.message}`
+                          : !model.hasRows
+                            ? "连核对表与 DXF/轮廓后开始排版"
+                            : missing > 0
+                              ? `${missing} 种零件缺几何`
+                              : savedResult
+                                ? `已排：${savedResult.sheets} 张 · 利用率 ${(savedResult.utilization * 100).toFixed(1)}%`
+                                : "准备就绪 · 下方是排版预览"
                 }
                 footerActions={
                     /* 照轮廓卡：图标 + 文字，主键用 .generation-card-graph-run（蓝底）*/
                     <span className="contour-footer-actions" {...V}>
+                        {isRunningNow ? (
+                            /* 排样中：同一个位置变「停止」（流在 runner.ts，这里只是让它 abort）*/
+                            <button
+                                type="button"
+                                className="generation-card-run"
+                                title="停止当前排样（后端那次求解也会收到停止请求）"
+                                onClick={() => doc.onStopNesting?.(node.id)}
+                                {...V}
+                            >
+                                <span dangerouslySetInnerHTML={{ __html: STOP_ICON }} {...V} />
+                                <b {...V}>停止</b>
+                            </button>
+                        ) : (
                         <button
                             type="button"
                             className="generation-card-run generation-card-graph-run"
@@ -458,18 +507,15 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                         : "开始排版当前分类"
                             }
                             onClick={() => {
-                                // eslint-disable-next-line no-console
-                                console.info("[排版] 待接入后端排样：", {
-                                    category: group?.category,
-                                    parts: group?.parts.length,
-                                    params,
-                                });
+                                /* 起排样：校验 → 起流 → 落状态都在 EditorStage（流在 runner.ts 持有）*/
+                                doc.onStartNesting?.(node.id);
                             }}
                             {...V}
                         >
                             <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.GRAPH_RUN }} {...V} />
                             <b {...V}>开始排版</b>
                         </button>
+                        )}
                     </span>
                 }
             />
@@ -621,6 +667,9 @@ function thumbPathOf(points: ReadonlyArray<readonly [number, number]>): string {
     });
     return d ? `${d}Z` : "";
 }
+
+/** 停止图标（排样中按钮用；项目图标库没有 stop 键）*/
+const STOP_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200Z"/></svg>`;
 
 /** 放大/还原图标（项目图标库没有 expand 键，此处沿用四角箭头）*/
 const EXPAND_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,48V96a8,8,0,0,1-16,0V67.31L138.83,128,200,189.17A8,8,0,0,1,188.69,200.48L128,139.31,67.31,200a8,8,0,0,1-11.31-11.31L116.69,128,55.51,67.31A8,8,0,0,1,66.83,56L128,117.17,188.69,56.48A8,8,0,0,1,200,67.31L138.83,128Z"/></svg>`;
