@@ -40,7 +40,7 @@ import { CONTOUR_ICONS } from "./contourIcons";
 import { businessOf, withBusiness, type BusinessLayoutParams } from "../types";
 import { layoutModelOf } from "../flow/queries";
 import { BOARD_PRESETS, DEFAULT_LAYOUT_PARAMS, TIME_PRESETS } from "../layout/params";
-import { LayoutCanvas } from "./LayoutCanvas";
+import { LayoutStage } from "../layout/LayoutStage";
 
 /**
  * 标的 `yA(t, e)` 的等价实现（entry.js char 1655159，逐行照抄算式）。
@@ -199,6 +199,8 @@ export function LayoutNode({ node }: NodeBodyProps) {
 
     /** 结果（按分类存，取当前组的）*/
     const savedResult = group ? businessOf(node)?.layout?.results?.[group.category] : undefined;
+    /** 运行中的中间解（后端边算边推，画布据此"边排边看"）*/
+    const livePreview = runState?.status === "running" ? (runState.preview ?? null) : null;
 
     const statusText = isRunningNow
         ? runState?.phase || "排样中"
@@ -621,9 +623,11 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                 <span dangerouslySetInnerHTML={{ __html: EXPAND_ICON }} {...V} />
                             </button>
                             <div className="layout-panel-canvas" {...V}>
-                                <LayoutCanvas
+                                <LayoutStage
                                     group={group}
                                     params={params}
+                                    result={savedResult}
+                                    preview={livePreview}
                                     emptyText={
                                         !model.hasRows
                                             ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
@@ -668,9 +672,11 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             <span dangerouslySetInnerHTML={{ __html: EXPAND_ICON }} {...V} />
                         </button>
                         <div className="layout-panel-canvas" {...V}>
-                                <LayoutCanvas
+                                <LayoutStage
                                     group={group}
                                     params={params}
+                                    result={savedResult}
+                                    preview={livePreview}
                                     emptyText={
                                         !model.hasRows
                                             ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
