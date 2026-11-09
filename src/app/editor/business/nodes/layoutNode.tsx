@@ -84,7 +84,7 @@ function panelStyleOf(
     stageW: number,
     stageH: number,
     zoom: number,
-): { width: string; transform: string; transformOrigin: string; marginLeft: number; marginTop: number } {
+): React.CSSProperties {
     const n = Math.max(260, stageW - 32);
     const i = Math.max(320, stageH - 48);
     const s = Math.min(720, n);
@@ -105,12 +105,32 @@ function panelStyleOf(
     const v = Math.min(1, n / s, i / r);
     const y = Math.min(1.1, n / s, i / r); /* 1.1 = 标的 Zce 常量 */
     const w = v * Math.max(1, y / u);
+    /**
+     * 全部写成内联样式（除 !important 外优先级最高），
+     * 这样不依赖 .node-params 的任何 CSS 规则是否被覆盖：
+     *   · 位置：贴 anchor（= 卡片区域）下方 10px，水平居中
+     *   · 尺寸：宽 s、高 284（标的 .node-params 的显示高）
+     *   · 网格：单块单行（我们只放画布）
+     */
     return {
+        position: "absolute",
+        top: "100%",
+        left: "50%",
         width: `${s}px`,
+        minHeight: 284,
+        height: 284,
         transform: `translate(-50%, 10px) scale(${w})`,
         transformOrigin: "top center",
-        marginLeft: 0,
-        marginTop: 0,
+        margin: 0,
+        padding: 10,
+        display: "grid",
+        gridTemplateColumns: "minmax(0, 1fr)",
+        gridTemplateRows: "minmax(0, 1fr)",
+        gridTemplateAreas: '"prompt"',
+        alignItems: "stretch",
+        boxSizing: "border-box",
+        zIndex: 1001,
+        pointerEvents: "auto",
     };
 }
 
@@ -546,7 +566,17 @@ export function LayoutNode({ node }: NodeBodyProps) {
                     stageEl,
                 )
             ) : (
-                <div className="generation-params-anchor" {...V}>
+                <div
+                    className="generation-params-anchor"
+                    style={{
+                        position: "absolute",
+                        inset: 0,
+                        zIndex: 1001,
+                        overflow: "visible",
+                        pointerEvents: "none",
+                    }}
+                    {...V}
+                >
                     <section
                         className="node-params params-nesting"
                         style={panelStyleOf(stageSize.w || 1632, stageSize.h || 1152, doc.scale || 1)}
