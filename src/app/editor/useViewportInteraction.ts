@@ -28,6 +28,8 @@ type PanState = {
     startY: number;
     pointerScaleX: number;
     pointerScaleY: number;
+    /** 这次平移是否真的移动过（>2px）。照标的 e0：没移动 = 单击 → 清空选中 */
+    moved: boolean;
 };
 
 type MarqueeState = {
@@ -269,6 +271,7 @@ export function useViewportInteraction(
                     startY: e.clientY,
                     pointerScaleX: rect.width ? el.offsetWidth / rect.width : 1,
                     pointerScaleY: rect.height ? el.offsetHeight / rect.height : 1,
+                    moved: false,
                 };
                 trackPointer();
                 activePointer = e.pointerId;
@@ -380,6 +383,10 @@ export function useViewportInteraction(
             }
             if (activePointer !== e.pointerId) return;
             if (pan) {
+                /* 照标的：位移 >2px 才算「移动过」，否则这次手势是单击（松手时清空选中）*/
+                const mvx = (e.clientX - pan.startX) * pan.pointerScaleX;
+                const mvy = (e.clientY - pan.startY) * pan.pointerScaleY;
+                if (Math.abs(mvx) > 2 || Math.abs(mvy) > 2) pan.moved = true;
                 // 首次真正移动才加 viewport-interacting：该类的 CSS 会给 .camera-layer 设 pointer-events:none，
                 // 若在 pointerdown 就加，会把双击的第二下打到 stage，导致卡片级双击（源码 yf）收不到。
                 el.classList.add("viewport-interacting");
@@ -439,6 +446,10 @@ export function useViewportInteraction(
                 el.classList.remove("card-dragging");
                 drag = null;
             } else if (pan) {
+                /* 标的原文：[Ze.moved || (Ne.value = [])]
+                   抓手态左键单击空白（没拖动）→ 清空选中 → 卡片面板消失；
+                   拖动过则只平移，不动选中。中键平移同样按此规则（与标的一致）。*/
+                if (!pan.moved) optRef.current.onSelection([]);
                 pan = null;
                 el.classList.remove("viewport-interacting");
             } else if (marquee) {
