@@ -111,13 +111,20 @@ const TIME_PRESETS: ReadonlyArray<readonly [string, string, number]> = [
 function panelStyleOf(
     stageW: number,
     stageH: number,
-    scale: number,
+    zoom: number,
 ): { width: string; transform: string; transformOrigin: string; marginLeft: number; marginTop: number } {
     const n = Math.max(260, stageW - 32);
     const i = Math.max(320, stageH - 48);
     const s = Math.min(720, n);
     const r = 258;
-    const u = Math.max(Number.MIN_VALUE, scale);
+    /**
+     * ★ 关键：标的 `const u = Math.max(MIN_VALUE, e.scale)` 里 e = viewport，
+     * 而标的 viewport.scale 的语义与我们的 zoom 相反（本项目 useViewportInteraction 的
+     * zoomAtPoint 是 `next = scale * factor`，放大时 scale 变大）。
+     * 标的是「放大 → u 变小 → y/u 变大 → 面板也放大」，所以这里必须传 1/zoom，
+     * 否则就会出现「上面卡片放大、下面面板缩小」（实测比例 2.64 → 1.20）。
+     */
+    const u = Math.max(Number.MIN_VALUE, 1 / Math.max(Number.MIN_VALUE, zoom));
     const v = Math.min(1, n / s, i / r);
     const y = Math.min(1.1, n / s, i / r); /* 1.1 = 标的 Zce 常量 */
     const w = v * Math.max(1, y / u);
@@ -263,7 +270,14 @@ export function LayoutNode({ node }: NodeBodyProps) {
         <>
             {/* ══════ 卡片正文：结构与类名照 GeneratorNode ══════ */}
             <div className="node-visual" {...V}>
-                <div className="generation-input-summary" data-generation-input-id={node.id} {...V}>
+                {/* paddingBottom:52 —— 标的用 .node.kind-generator .generation-input-summary{padding-bottom:52px}
+                    给 absolute 定位的 .generation-card-actions 留底部空间；我们 kind 是 panel，用内联等价实现 */}
+                <div
+                    className="generation-input-summary"
+                    data-generation-input-id={node.id}
+                    style={{ paddingBottom: 52 }}
+                    {...V}
+                >
                     {/* 标题行：b 11px/650 + .generation-input-mode（9px）*/}
                     <header className="generation-input-card-head" {...V}>
                         <b {...V}>排版</b>

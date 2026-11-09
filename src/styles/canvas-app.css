@@ -1673,6 +1673,10 @@
       grid-template-areas:"head head" "thumbs thumbs" "prompt prompt" "params run"
       压成单块，画布占满。*/
 .node-params.params-nesting {
+  /* 宽度由组件内联（标的 yA 的 s = min(720, stageW-32)）；
+     高度用标的 .node-params 第一条规则的原始显示高 284px ——
+     不靠内容撑、也不靠容器分配（那样会塌成 0，之前就是这条链断了）。*/
+  min-height: 284px;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   grid-template-areas: "prompt";
@@ -1687,6 +1691,7 @@
 .node-params .layout-panel-canvas {
   grid-area: prompt;
   min-width: 0;
+  /* 行高由 .node-params 的 min-height:284 确定 → 这里 100% 才有意义 */
   min-height: 0;
   width: 100%;
   height: 100%;
