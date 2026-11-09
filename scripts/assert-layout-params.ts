@@ -107,6 +107,8 @@ eq("outline → sheets", modeOf("outline"), "sheets", "容器模式也是 sheets
         eq("边距字段名 = edgeSpacingMm", typeof req.edgeSpacingMm, "number", "nestfabStreamService.js:87");
         ok("不出现 margin 字段", !("margin" in req), "后端 stream 版没有 margin 字段");
         eq("spacing 传原值", req.spacing, 1, "用户口径 2026-11-09：间隙默认 1");
+        /* 边距值映射（UI 的「边距（mm）」= params.margin → 请求 edgeSpacingMm）*/
+        eq("边距值映射", req.edgeSpacingMm, 5, "params.margin=5 → edgeSpacingMm=5（params.ts:255）");
         eq("mode = sheets", req.mode, "sheets", "nestingStreamController.js:59");
         /* 零件按 rid 排序（后端返回入参下标，顺序必须可复现）*/
         eq(
@@ -236,6 +238,22 @@ eq("hash32 稳定", hash32("abc"), hash32("abc"), "FNV-1a 纯函数");
     if (built.ok) {
         eq("containers 已透传", built.request.containers?.length, 1, "nestfabStreamService.js:98");
         eq("容器轮廓点数", built.request.containers?.[0]?.length, 4, "点串原样传");
+    }
+}
+
+/* 多张容器（多张牛皮）：数组原样透传，顺序不变 */
+{
+    const c1 = { label: "皮1", path: "a.dxf", points: [[0, 0], [10, 0], [10, 10]] as [number, number][] };
+    const c2 = { label: "皮2", path: "b.dxf", points: [[0, 0], [20, 0], [20, 20], [0, 20]] as [number, number][] };
+    const built = buildNestingRequest({
+        params: P({ engine: "nestfab", containerKind: "outline" }),
+        group: group([part("r1")]),
+        containers: [c1, c2],
+    });
+    ok("多张容器构造成功", built.ok, "数组透传");
+    if (built.ok) {
+        eq("多张容器都传了", built.request.containers?.length, 2, "顺序不变");
+        eq("第2张点数", built.request.containers?.[1]?.length, 4, "各张独立");
     }
 }
 

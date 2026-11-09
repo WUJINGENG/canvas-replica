@@ -27,7 +27,7 @@
  *   rows ← 核对表（分类/名称/尺寸/数量/行身份）· parts ← DXF/轮廓（几何）
  *   分类/零件列表是派生（layoutModelOf 实时算），只有 params/results/containers 落库。
  */
-import { useMemo, useState, useEffect } from "react";
+import { useMemo, useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
@@ -37,10 +37,12 @@ import { GENERATOR_ICONS } from "../../nodes/generatorIcons";
 import { BizPanelShell } from "../panel/BizPanelShell";
 import { BizBlock as Block } from "./BizBlock";
 import { CONTOUR_ICONS } from "./contourIcons";
-import { businessOf, withBusiness, type BusinessLayoutParams } from "../types";
+import { businessOf, withBusiness, type BusinessLayoutParams, type BusinessLayoutContainer } from "../types";
 import { layoutModelOf } from "../flow/queries";
 import { BOARD_PRESETS, DEFAULT_LAYOUT_PARAMS, TIME_PRESETS } from "../layout/params";
 import { LayoutStage } from "../layout/LayoutStage";
+/* 容器轮廓导入：复用 DXF 节点同一个解析器（不新增第二套解析）*/
+import { parseDxfBytes, sha256OfBytes } from "../dxf/parse-dxf";
 
 /**
  * 标的 `yA(t, e)` 的等价实现（entry.js char 1655159，逐行照抄算式）。
@@ -186,6 +188,58 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 layout: { ...(businessOf(n)?.layout ?? {}), params: { ...params, ...p } },
             }),
         );
+    };
+
+    /**
+     * 容器轮廓（皮张/板）：存在 `layout.containers`，**不在 params 里**
+     * （源项目 App.tsx:479-504 也是把 containers 与 params 分开传）。
+     * 写回走与 patch 同一条 updateNode 通道，不另开路径。
+     */
+    const containers: BusinessLayoutContainer[] = data?.containers ?? [];
+    /** 容器导入的提示行（成功/失败都写这里，不弹窗）*/
+    const [containerNotice, setContainerNotice] = useState("");
+    const [containerBusy, setContainerBusy] = useState(false);
+    const containerInput = useRef<HTMLInputElement | null>(null);
+
+    const patchContainers = (next: BusinessLayoutContainer[]) => {
+        if (!editable) return;
+        doc.updateNode(node.id, (n) =>
+            withBusiness(n, {
+                layout: { ...(businessOf(n)?.layout ?? {}), containers: next },
+            }),
+        );
+    };
+
+    /**
+     * 导入一张容器轮廓（DXF）。
+     *
+     * 为什么取「面积最大的那条闭合轮廓」：
+     *   皮张/板的图纸里，外框（要排进去的那张皮）一定是最大的那条；
+     *   里面的零件都比它小。源项目也是「父页解析后下发一整个轮廓」。
+     *   取最大 + 把点数/面积回报给用户，让他能一眼看出是不是取对了。
+     */
+    const importContainer = async (file: File) => {
+        setContainerBusy(true);
+        setContainerNotice("");
+        try {
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            const fileKey = (await sha256OfBytes(bytes)).slice(0, 8);
+            const out = parseDxfBytes(bytes, file.name, fileKey);
+            if (!out.parts.length) {
+                setContainerNotice("这个 DXF 里没有解析出闭合轮廓");
+                return;
+            }
+            const biggest = out.parts.reduce((a, b) => (b.areaMm2 > a.areaMm2 ? b : a));
+            const label = biggest.pieceName ? `${file.name} · ${biggest.pieceName}` : file.name;
+            patchContainers([...containers, { label, path: file.name, points: biggest.points }]);
+            setContainerNotice(
+                `已导入：${biggest.points.length} 个点、面积 ${(biggest.areaMm2 / 1e6).toFixed(3)} m²（取最大轮廓）`,
+            );
+        } catch (e) {
+            setContainerNotice(`解析失败：${e instanceof Error ? e.message : String(e)}`);
+        } finally {
+            setContainerBusy(false);
+        }
     };
 
     const missing = group?.missingGeo ?? 0;
@@ -390,6 +444,108 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             {...V}
                                         />,
                                     )}
+                                    {/* 边缘留边（照源项目 App.tsx:1255-1261）
+                                        · 沿容器边缘额外留白（夹具、边缘缺陷）
+                                        · 它会**叠加**到「间隙」上：边缘总内缩 = 间隙 + 边距 */}
+                                    {cell(
+                                        "边距（mm）",
+                                        <input
+                                            type="number"
+                                            min={0}
+                                            step={0.1}
+                                            value={params.margin}
+                                            disabled={!editable}
+                                            onChange={(e) =>
+                                                patch({ margin: Math.max(0, Number(e.target.value) || 0) })
+                                            }
+                                            {...V}
+                                        />,
+                                    )}
+                                </div>
+                                <div className="layout-param-hint" {...V}>
+                                    边距 = 沿容器边缘额外留白（夹具、边缘缺陷）。它**叠加**在间隙上：边缘总内缩 =
+                                    间隙 + 边距。
+                                </div>
+                                {/* 不规则轮廓 + sparrow：后端不向内缩多边形，该值不生效
+                                    （源项目 App.tsx:1263 原文警告，避免用户以为设了没反应）*/}
+                                {params.containerKind === "outline" && params.engine !== "nestfab" ? (
+                                    <div className="layout-param-warn" {...V}>
+                                        sparrow 引擎不支持沿不规则轮廓向内缩边 → 边距值会被忽略。需要用边距请切 NestFab。
+                                    </div>
+                                ) : null}
+
+                                {/* ── 容器轮廓（照源项目 App.tsx:1149-1160 的导入/清空/状态）──
+                                    源项目是弹窗交给父页面选；我们直接把 DXF 读进来解析。 */}
+                                <div className="layout-containers" {...V}>
+                                    <div className="layout-containers-row" {...V}>
+                                        <button
+                                            type="button"
+                                            className="layout-containers-pick"
+                                            disabled={!editable || containerBusy}
+                                            onClick={() => containerInput.current?.click()}
+                                            title="选一个 DXF，取里面最大的那条闭合轮廓当容器（皮张/板）"
+                                            {...V}
+                                        >
+                                            {containerBusy ? "解析中…" : "导入容器…"}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="layout-containers-clear"
+                                            disabled={!editable || !containers.length}
+                                            onClick={() => {
+                                                patchContainers([]);
+                                                setContainerNotice("已清空容器轮廓");
+                                            }}
+                                            {...V}
+                                        >
+                                            清空
+                                        </button>
+                                        <span className="layout-containers-count" {...V}>
+                                            {containers.length ? `${containers.length} 张` : "无（按矩形板材排）"}
+                                        </span>
+                                    </div>
+                                    <input
+                                        ref={containerInput}
+                                        type="file"
+                                        accept=".dxf"
+                                        hidden
+                                        onChange={(e) => {
+                                            const f = e.target.files?.[0];
+                                            e.target.value = ""; /* 清掉才能重复选同一个文件 */
+                                            if (f) void importContainer(f);
+                                        }}
+                                        {...V}
+                                    />
+                                    {containers.length > 0 ? (
+                                        <div className="layout-containers-list" {...V}>
+                                            {containers.map((c, i) => (
+                                                <span
+                                                    key={`${c.label}-${i}`}
+                                                    className="layout-containers-item"
+                                                    title={`${c.points.length} 个点`}
+                                                    {...V}
+                                                >
+                                                    {c.label}
+                                                    <button
+                                                        type="button"
+                                                        disabled={!editable}
+                                                        onClick={() =>
+                                                            patchContainers(containers.filter((_, k) => k !== i))
+                                                        }
+                                                        title="移除这张容器轮廓"
+                                                        {...V}
+                                                    >
+                                                        ×
+                                                    </button>
+                                                </span>
+                                            ))}
+                                        </div>
+                                    ) : null}
+                                    {containerNotice ? (
+                                        <div className="layout-containers-notice" {...V}>
+                                            {containerNotice}
+                                        </div>
+                                    ) : null}
                                 </div>
                             </Block>
 

@@ -250,6 +250,7 @@ eq("outline \u2192 sheets", modeOf("outline"), "sheets", "\u5BB9\u5668\u6A21\u5F
     eq("\u8FB9\u8DDD\u5B57\u6BB5\u540D = edgeSpacingMm", typeof req.edgeSpacingMm, "number", "nestfabStreamService.js:87");
     ok("\u4E0D\u51FA\u73B0 margin \u5B57\u6BB5", !("margin" in req), "\u540E\u7AEF stream \u7248\u6CA1\u6709 margin \u5B57\u6BB5");
     eq("spacing \u4F20\u539F\u503C", req.spacing, 1, "\u7528\u6237\u53E3\u5F84 2026-11-09\uFF1A\u95F4\u9699\u9ED8\u8BA4 1");
+    eq("\u8FB9\u8DDD\u503C\u6620\u5C04", req.edgeSpacingMm, 5, "params.margin=5 \u2192 edgeSpacingMm=5\uFF08params.ts:255\uFF09");
     eq("mode = sheets", req.mode, "sheets", "nestingStreamController.js:59");
     eq(
       "parts \u6309 rid \u6392\u5E8F",
@@ -358,6 +359,20 @@ eq("hash32 \u7A33\u5B9A", hash32("abc"), hash32("abc"), "FNV-1a \u7EAF\u51FD\u65
   if (built.ok) {
     eq("containers \u5DF2\u900F\u4F20", built.request.containers?.length, 1, "nestfabStreamService.js:98");
     eq("\u5BB9\u5668\u8F6E\u5ED3\u70B9\u6570", built.request.containers?.[0]?.length, 4, "\u70B9\u4E32\u539F\u6837\u4F20");
+  }
+}
+{
+  const c1 = { label: "\u76AE1", path: "a.dxf", points: [[0, 0], [10, 0], [10, 10]] };
+  const c2 = { label: "\u76AE2", path: "b.dxf", points: [[0, 0], [20, 0], [20, 20], [0, 20]] };
+  const built = buildNestingRequest({
+    params: P({ engine: "nestfab", containerKind: "outline" }),
+    group: group([part("r1")]),
+    containers: [c1, c2]
+  });
+  ok("\u591A\u5F20\u5BB9\u5668\u6784\u9020\u6210\u529F", built.ok, "\u6570\u7EC4\u900F\u4F20");
+  if (built.ok) {
+    eq("\u591A\u5F20\u5BB9\u5668\u90FD\u4F20\u4E86", built.request.containers?.length, 2, "\u987A\u5E8F\u4E0D\u53D8");
+    eq("\u7B2C2\u5F20\u70B9\u6570", built.request.containers?.[1]?.length, 4, "\u5404\u5F20\u72EC\u7ACB");
   }
 }
 console.log(`
