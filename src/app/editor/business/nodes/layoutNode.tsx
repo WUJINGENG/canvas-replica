@@ -884,7 +884,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
  * 纯显示：只做包围盒归零 + 等比缩放，不改任何业务数据。
  */
 function thumbPathOf(points: ReadonlyArray<readonly [number, number]>): string {
-    const pad = 3;
+    /* pad=5（视图 40 的 12.5%）：原来 3 时形状最低点离格子底边只有 1.35px，
+       再叠 1px 描边后只剩 0.85px，视觉上就是「贴着底被切」。*/
+    const pad = 5;
     const box = 40 - pad * 2;
     let minX = Infinity;
     let minY = Infinity;

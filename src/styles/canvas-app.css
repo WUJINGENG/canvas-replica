@@ -1377,6 +1377,8 @@
     width: 18px;
     height: 18px;
     display: block;
+    /* SVG 根元素默认会裁内容；留白已够，这里再显式放开一层保险 */
+    overflow: visible;
 }
 
 .contour-thumb > i {
@@ -1900,6 +1902,7 @@
   width: 18px;
   height: 18px;
   display: block;
+  overflow: visible;
 }
 /* 描边用强调色（轮廓各自有颜色；排版这里没有颜色语义，统一 accent）*/
 .layout-part-row > .layout-part-thumb > svg > path {
