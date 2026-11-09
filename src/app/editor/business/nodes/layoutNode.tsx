@@ -21,6 +21,7 @@
  *   分类/零件列表是派生（layoutModelOf 实时算），只有 params/results/containers 落库。
  */
 import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
@@ -383,37 +384,52 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 </button>
             </div>
 
-            {/* ══════ 下方面板（复用项目已有 .node-params 真实样式）═════
-                默认：660×284 · padding 13/14/12 · radius 20 · grid 布局
-                展开：inset 24 · max 1200×800 · padding 20 · radius 18
-                内容：**只有排版预览画布**（用户口径）*/}
-            <section className={`node-params${openCanvas ? " expanded" : ""}`} {...V}>
-                <button
-                    type="button"
-                    className="np-expand"
-                    aria-expanded={openCanvas}
-                    title={openCanvas ? "缩小" : "放大"}
-                    onClick={() => setOpenCanvas((v) => !v)}
-                    {...V}
-                >
-                    <span dangerouslySetInnerHTML={{ __html: EXPAND_ICON }} {...V} />
-                </button>
-                <div className="layout-dock-canvas" {...V}>
-                    <LayoutCanvas
-                        group={group}
-                        params={params}
-                        emptyText={
-                            !model.hasRows
-                                ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
-                                : !model.hasGeometry
-                                  ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
-                                  : "这组零件还没有可用几何"
-                        }
-                    />
-                </div>
-            </section>
         </>
     );
+
+    /**
+     * 下方面板 —— **Teleport 到 body**（照标的：`to: Lo.value || "body"`）。
+     *
+     * 为什么必须传送出去：面板要浮在卡片外面、比卡片宽（660 vs 300），
+     *   塞在卡片 DOM 里会被卡片布局裁剪（实测就是这样被压进卡片里的）。
+     *
+     * 定位照标的 km()：`element.style.left = card.x; element.style.top = card.y`
+     *   —— 直接用卡片的世界坐标；画布缩放/平移由 canvas 层统一处理。
+     *   展开态 left/top 归零（标的是 `{ left:"0px", top:"0px" }`）。
+     */
+    const panel = (
+        <section
+            className={`node-params layout-only-canvas${openCanvas ? " expanded" : ""}`}
+            style={openCanvas ? { left: "0px", top: "0px" } : { left: `${node.x}px`, top: `${node.y}px` }}
+            {...V}
+        >
+            <button
+                type="button"
+                className="np-expand"
+                aria-expanded={openCanvas}
+                title={openCanvas ? "缩小" : "放大"}
+                onClick={() => setOpenCanvas((v) => !v)}
+                {...V}
+            >
+                <span dangerouslySetInnerHTML={{ __html: EXPAND_ICON }} {...V} />
+            </button>
+            <div className="layout-dock-canvas" {...V}>
+                <LayoutCanvas
+                    group={group}
+                    params={params}
+                    emptyText={
+                        !model.hasRows
+                            ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
+                            : !model.hasGeometry
+                              ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
+                              : "这组零件还没有可用几何"
+                    }
+                />
+            </div>
+        </section>
+    );
+
+    return createPortal(panel, document.body);
 }
 
 /**
