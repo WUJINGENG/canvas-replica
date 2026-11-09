@@ -1390,6 +1390,8 @@
 }
 
 .contour-layer-row > b {
+    /* 名称占满剩余宽度 → 右侧状态与按钮位置各行一致 */
+    flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
     font: 500 10px/1 var(--font);
@@ -1922,6 +1924,8 @@
 
 /* 部件名称：10px/500，超长省略（照 .contour-layer-row > b）*/
 .layout-part-row > b {
+  /* 名称占满剩余宽度 → 「尺寸 / 数量」两列才能固定成列（原来名称多宽就把后面推多远）*/
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   font: 500 10px/1 var(--font);
@@ -1931,20 +1935,25 @@
 
 /* 尺寸：紧跟名称、灰色、9px/600（照 .contour-layer-row > em）*/
 .layout-part-row > em {
-  flex: 0 0 auto;
+  /* 固定列宽 + 右对齐：各行尺寸右边缘成一条线（tabular-nums 已开）*/
+  flex: 0 0 58px;
+  text-align: right;
   color: var(--ink-faint);
   font: 600 9px/1 var(--font);
   font-style: normal;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* 数量：靠右、9px/500（照 .contour-layer-row > span）*/
 .layout-part-row > span {
-  margin-left: auto;
-  flex: 0 0 auto;
+  /* 固定列宽 + 右对齐（margin-left:auto 已去掉：位置由名称列撑开，各行一致）*/
+  flex: 0 0 24px;
+  text-align: right;
   color: var(--ink-faint);
   font: 500 9px/1 var(--font);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* ======================================================================
