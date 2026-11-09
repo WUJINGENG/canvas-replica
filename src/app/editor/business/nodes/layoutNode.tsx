@@ -116,9 +116,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
 
     return (
         <>
-            {/* 卡片正文：容器/间距/内边距全部照 .generation-input-summary（grid + gap10 + padding14）*/}
+            {/* ══════ 卡片正文（300×380）═════
+                内容顺序照生成输入卡：标题 → 徽标 → 参数块 → 零部件 → 提示 → 按钮 */}
             <div className="generation-input-summary" {...V}>
-                {/* 标题行：照 .generation-input-card-head（flex 两端 + b 11px/650）*/}
                 <header className="generation-input-card-head" {...V}>
                     <b {...V}>排版</b>
                     <div className="generation-input-mode is-inline" {...V}>
@@ -127,7 +127,6 @@ export function LayoutNode({ node }: NodeBodyProps) {
                     </div>
                 </header>
 
-                {/* 徽标行：照 .generation-input-badges（h19 pill / 8.5px / weight650）*/}
                 <div className="generation-input-badges" {...V}>
                     {group ? (
                         <>
@@ -138,13 +137,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
                     ) : (
                         <span {...V}>未接料</span>
                     )}
-                    <span {...V}>{params.engine === "nestfab" ? "NestFab" : "sparrow"}</span>
-                    <span {...V}>
-                        {params.timeLimitSec}s
-                    </span>
                 </div>
 
-                {/* 分类页签：多组时显示（复用 mj-mode-tabs 的三列分段数值）*/}
+                {/* 分类页签（多组）*/}
                 {model.groups.length > 1 ? (
                     <div className="mj-mode-tabs" {...V}>
                         {model.groups.map((g) => (
@@ -152,7 +147,6 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                 key={g.category}
                                 type="button"
                                 className={g.category === group?.category ? "on" : ""}
-                                title={`${g.category} · ${g.parts.length} 种 / ${g.totalQty} 件`}
                                 onClick={() => setActiveCat(g.category)}
                                 {...V}
                             >
@@ -162,20 +156,19 @@ export function LayoutNode({ node }: NodeBodyProps) {
                     </div>
                 ) : null}
 
-                {/* ① 素材传输面板形态：引擎 / 容器 / 尺寸 —— 用 .generation-public-panel */}
+                {/* 排版参数块（照 .generation-public-panel）*/}
                 <section className="generation-public-panel on" {...V}>
                     <div className="generation-public-head" {...V}>
                         <span dangerouslySetInnerHTML={{ __html: PARAMS_ICON }} {...V} />
                         <div {...V}>
                             <b {...V}>排版参数</b>
-                            <small {...V}>{params.containerKind === "sheet" ? "板材" : params.containerKind === "strip" ? "条带" : "不规则"}</small>
+                            <small {...V}>{params.engine === "nestfab" ? "NestFab" : "sparrow"}</small>
                         </div>
                         <button type="button" role="switch" aria-checked disabled title="常开" {...V}>
                             <em {...V} />
                         </button>
                     </div>
                     <div className="generation-public-body" {...V}>
-                        {/* 引擎：整行 */}
                         <label className="layout-field-full" {...V}>
                             <span {...V}>引擎</span>
                             <select
@@ -188,7 +181,6 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                 <option value="nestfab">NestFab</option>
                             </select>
                         </label>
-                        {/* 容器 / 旋转 / 规格 */}
                         <div className="mj-settings layout-row-3" {...V}>
                             <label {...V}>
                                 <span {...V}>容器</span>
@@ -240,7 +232,6 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                 </select>
                             </label>
                         </div>
-                        {/* 宽 / 长 / 间隙 */}
                         <div className="mj-settings layout-row-3" {...V}>
                             <label {...V}>
                                 <span {...V}>宽 mm</span>
@@ -280,22 +271,19 @@ export function LayoutNode({ node }: NodeBodyProps) {
                     </div>
                 </section>
 
-                {/* ② 标准：时间分段 + 数量（照 .generation-public-panel 形态）*/}
+                {/* 标准（时间分段）+ 数量 */}
                 <section className="generation-public-panel on" {...V}>
                     <div className="generation-public-head" {...V}>
                         <span dangerouslySetInnerHTML={{ __html: RUN_ICON }} {...V} />
                         <div {...V}>
                             <b {...V}>标准</b>
-                            <small {...V}>
-                                {TIME_PRESETS.find(([, , sec]) => sec === params.timeLimitSec)?.[1] ?? "标准"} · {params.timeLimitSec} 秒
-                            </small>
+                            <small {...V}>{params.timeLimitSec} 秒</small>
                         </div>
                         <button type="button" role="switch" aria-checked disabled title="常开" {...V}>
                             <em {...V} />
                         </button>
                     </div>
                     <div className="generation-public-body" {...V}>
-                        {/* 时间档：三格分段（mj-mode-tabs 真实数值）*/}
                         <div className="mj-mode-tabs" {...V}>
                             {TIME_PRESETS.map(([key, label, sec]) => (
                                 <button
@@ -304,14 +292,13 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                     className={params.timeLimitSec === sec ? "on" : ""}
                                     disabled={!editable}
                                     onClick={() => patch({ timeLimitSec: sec })}
-                                    title={`求解时间上限 ${sec} 秒`}
+                                    title={`${sec} 秒`}
                                     {...V}
                                 >
                                     {label}
                                 </button>
                             ))}
                         </div>
-                        {/* 数量：紧接其下 */}
                         <label className="layout-field-full" {...V}>
                             <span {...V}>数量</span>
                             <input
@@ -326,7 +313,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                     </div>
                 </section>
 
-                {/* ③ 零部件（照 .generation-public-panel + 轮廓节点列表行）*/}
+                {/* 零部件（照 generation-public-panel + 轮廓列表行）*/}
                 {group ? (
                     <section className={`generation-public-panel${partsExpanded ? " on" : ""}`} {...V}>
                         <div className="generation-public-head" {...V}>
@@ -337,13 +324,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                     {group.parts.length} 种 · {group.totalQty} 件
                                 </small>
                             </div>
-                            <button
-                                type="button"
-                                role="switch"
-                                aria-checked={partsExpanded}
-                                onClick={() => setOpenParts(!partsExpanded)}
-                                {...V}
-                            >
+                            <button type="button" role="switch" aria-checked={partsExpanded} onClick={() => setOpenParts(!partsExpanded)} {...V}>
                                 <em {...V} />
                             </button>
                         </div>
@@ -365,9 +346,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                                 <b {...V}>{part.name || "(未命名)"}</b>
                                                 <small {...V}>{part.size || "—"}</small>
                                             </span>
-                                            <span className="layout-part-qty" {...V}>
-                                                ×{part.qty}
-                                            </span>
+                                            <span className="layout-part-qty" {...V}>×{part.qty}</span>
                                         </div>
                                     ))}
                                 </div>
@@ -376,27 +355,39 @@ export function LayoutNode({ node }: NodeBodyProps) {
                     </section>
                 ) : null}
 
-                {/* ④ 底部提示（照 .generation-input-card-prompt：上边框 + 10.5px）*/}
+                {/* 底部提示 */}
                 <p className="generation-input-card-prompt" {...V}>
                     {!model.hasRows
-                        ? "连核对表（分类/数量）与 DXF/轮廓（几何）后开始排版"
+                        ? "连核对表与 DXF/轮廓后开始排版"
                         : !model.hasGeometry
-                          ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
+                          ? "有数据、缺几何"
                           : missing > 0
-                            ? `${missing} 种零件缺几何，补齐后才能排`
-                            : "准备就绪，点下方开始排版"}
+                            ? `${missing} 种缺几何`
+                            : "准备就绪"}
                 </p>
+
+                {/* 开始排版（卡片内，口径 A）*/}
+                <button
+                    type="button"
+                    className="generation-card-run generation-card-graph-run layout-run-full"
+                    disabled={!canRun}
+                    title={!editable ? "只读画布" : !group ? "没有可排零件" : missing > 0 ? "有零件缺几何" : "开始排版"}
+                    onClick={() => {
+                        // eslint-disable-next-line no-console
+                        console.info("[排版] 待接入后端排样：", { category: group?.category, parts: group?.parts.length, params });
+                    }}
+                    {...V}
+                >
+                    <span dangerouslySetInnerHTML={{ __html: RUN_ICON }} {...V} />
+                    <b {...V}>开始排版</b>
+                </button>
             </div>
 
-            {/*
-              下方 = 排版预览画布（照标的 .node-params 的真实形态与尺寸）：
-                width:660px; min-height:284px; padding:12px 13px 11px; radius:16px;
-                bg:--canvas-composer-surface; shadow:0 14px 34px -24px #00000080
-                定位：.node.kind-generator>.node-params:not(.expanded){position:absolute;top:100%}
-              ⚠ 用户口径：这里**只放画布**，不加任何其它东西（按钮在卡片里）。
-            */}
+            {/* ══════ 下方面板（复用项目已有 .node-params 真实样式）═════
+                默认：660×284 · padding 13/14/12 · radius 20 · grid 布局
+                展开：inset 24 · max 1200×800 · padding 20 · radius 18
+                内容：**只有排版预览画布**（用户口径）*/}
             <section className={`node-params${openCanvas ? " expanded" : ""}`} {...V}>
-                {/* 右上角展开按钮（照 .np-expand：26×26 / top:8 / right:8 / radius:7）*/}
                 <button
                     type="button"
                     className="np-expand"
@@ -421,46 +412,13 @@ export function LayoutNode({ node }: NodeBodyProps) {
                     />
                 </div>
             </section>
-
-
-            {/*
-              开始排版 —— 留在卡片里（用户口径 A）。
-              用项目现成按钮类：generation-card-run（胶囊 h30/padding 0 12/600 10px）
-              + generation-card-graph-run（--accent 底 + --on-accent 字）。
-            */}
-            <button
-                type="button"
-                className="generation-card-run generation-card-graph-run layout-run-full"
-                disabled={!canRun}
-                title={
-                    !editable
-                        ? "只读画布不能排版"
-                        : !group
-                            ? "还没有可排的零件"
-                            : missing > 0
-                              ? "这组有零件缺几何（上游 DXF/轮廓没连或还没解析）"
-                              : "开始排版当前分类"
-                }
-                onClick={() => {
-                    // eslint-disable-next-line no-console
-                    console.info("[排版] 待接入后端排样：", {
-                        category: group?.category,
-                        parts: group?.parts.length,
-                        params,
-                    });
-                }}
-                {...V}
-            >
-                <span dangerouslySetInnerHTML={{ __html: RUN_ICON }} {...V} />
-                <b {...V}>开始排版</b>
-            </button>
         </>
     );
 }
 
 /**
  * 零件轮廓 → 缩略图 SVG 路径（40×40 视图，自动缩放居中）。
- * 纯显示用途：只做包围盒归零 + 等比缩放，不改任何业务数据。
+ * 纯显示：只做包围盒归零 + 等比缩放，不改任何业务数据。
  */
 function thumbPathOf(points: ReadonlyArray<readonly [number, number]>): string {
     const pad = 3;
@@ -485,7 +443,6 @@ function thumbPathOf(points: ReadonlyArray<readonly [number, number]>): string {
     let d = "";
     points.forEach(([x, y], i) => {
         const px = offX + (x - minX) * scale;
-        /* y 翻转：mm 向上 / SVG 向下 */
         const py = offY + (box - (y - minY) * scale);
         d += `${i === 0 ? "M" : "L"}${px.toFixed(2)} ${py.toFixed(2)} `;
     });

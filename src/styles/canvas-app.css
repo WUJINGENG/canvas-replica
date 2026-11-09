@@ -2148,10 +2148,14 @@
   margin-top: auto;
 }
 
-/* 排版预览画布（放在 .node-params 面板里；用户口径：面板里只有它）*/
+/* ══════════ 排版预览画布（.node-params 面板里唯一的内容）══════════
+   面板是 grid，区域名：
+     "head head" / "thumbs thumbs" / "prompt prompt" / "params run"
+   我们只放画布 → 占 prompt 行（grid-area:prompt），并在展开态撑满剩余空间。 */
 .node-params .layout-dock-canvas {
-  flex: 1 1 auto;
-  min-height: 230px;
+  grid-area: prompt;
+  min-width: 0;
+  min-height: 200px;
   display: grid;
   place-items: center;
   padding: 6px;
@@ -2160,8 +2164,10 @@
   box-sizing: border-box;
   overflow: hidden;
 }
+/* 展开态：占满剩余（grid-template-rows: auto auto minmax(0,1fr) auto）*/
 .node-params.expanded .layout-dock-canvas {
-  min-height: 480px;
+  min-height: 0;
+  height: 100%;
 }
 .node-params .layout-dock-canvas svg {
   width: 100%;
@@ -2174,4 +2180,11 @@
   font-size: 10px;
   line-height: 1.55;
   color: var(--ink-faint);
+}
+
+/* 面板里只有画布时，把 grid 的其它行压掉（head/thumbs/params/run 都不用）*/
+.node-params.layout-only-canvas {
+  grid-template-areas: "prompt prompt" "prompt prompt";
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
 }
