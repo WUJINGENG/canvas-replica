@@ -1359,20 +1359,23 @@
 }
 
 /* 缩略轮廓：把小形状按自身包围盒贴进 16px 方框 */
+/* 用户口径 2026-11-09：**不要底板** —— 轮廓直接平铺在背景上。
+   原来有 background + border-radius + overflow:hidden，形成一个灰底圆角小方块，
+   视觉上把轮廓"框住/切掉"了。现在全部去掉，形状直接落在卡片背景上。*/
 .contour-thumb {
     flex: 0 0 18px;
     width: 18px;
     height: 18px;
     display: grid;
     place-items: center;
-    overflow: hidden;
-    border-radius: 4px;
-    background: color-mix(in srgb, var(--ink-faint) 9%, transparent);
+    overflow: visible;
+    background: none;
 }
 
+/* 去掉底板后占满格子（viewBox 自带内边距，不会贴边被切）*/
 .contour-thumb > svg {
-    width: 15px;
-    height: 15px;
+    width: 18px;
+    height: 18px;
     display: block;
 }
 
@@ -1883,20 +1886,19 @@
   box-sizing: border-box;
 }
 
-/* 缩略图：18×18 / 圆角 4 / 淡灰底（照 .contour-thumb）*/
+/* 缩略图：18×18，**无底板**（用户口径 2026-11-09：轮廓直接平铺；与 .contour-thumb 同款）*/
 .layout-part-row > .layout-part-thumb {
   flex: 0 0 18px;
   width: 18px;
   height: 18px;
   display: grid;
   place-items: center;
-  overflow: hidden;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--ink-faint) 9%, transparent);
+  overflow: visible;
+  background: none;
 }
 .layout-part-row > .layout-part-thumb > svg {
-  width: 15px;
-  height: 15px;
+  width: 18px;
+  height: 18px;
   display: block;
 }
 /* 描边用强调色（轮廓各自有颜色；排版这里没有颜色语义，统一 accent）*/
