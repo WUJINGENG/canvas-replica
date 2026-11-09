@@ -97,10 +97,10 @@ export function LayoutNode({ node }: NodeBodyProps) {
     };
 
     const missing = group?.missingGeo ?? 0;
-    const statusText = !model.hasRows ? "等待接料" : !model.hasGeometry ? "缺几何" : missing > 0 ? "缺几何" : "就绪";
+    const statusText = !model.hasRows ? "等待接料" : !model.hasGeometry || missing > 0 ? "缺几何" : "就绪";
     const stateClass = !model.hasRows ? "idle" : !model.hasGeometry || missing > 0 ? "warn" : "ok";
 
-    /** 板材规格回显：当前宽/长匹配哪一项 */
+    /** 板材规格回显 */
     const presetKey =
         BOARD_PRESETS.find(([key]) => {
             if (key === "custom") return false;
@@ -108,9 +108,11 @@ export function LayoutNode({ node }: NodeBodyProps) {
             return w === params.binWidth && l === params.binLength;
         })?.[0] ?? "custom";
 
+    const canRun = editable && !!group && missing === 0;
+
     return (
         <div className="layout-card-body" {...V}>
-            {/* ① 标题栏（照 mj-head：图标 + 标题 + 状态胶囊）*/}
+            {/* ① 标题栏（照 mj-head）*/}
             <header className="mj-head" title="拖动排版卡片" {...V}>
                 <span dangerouslySetInnerHTML={{ __html: LAYOUT_ICON }} {...V} />
                 <div {...V}>
@@ -124,7 +126,42 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 </i>
             </header>
 
-            {/* ② 分类页签（照 mj-mode-tabs；多组才显示）*/}
+            {/* ② 画布（容器框 + 零件）*/}
+            <div className="layout-canvas-box" {...V}>
+                <LayoutCanvas
+                    group={group}
+                    params={params}
+                    emptyText={
+                        !model.hasRows
+                            ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
+                            : !model.hasGeometry
+                              ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
+                              : "这组零件还没有可用几何"
+                    }
+                />
+            </div>
+
+            {/* ③ 零部件列表 —— 放在排版设置**上面**（用户第 1 条）*/}
+            {group ? (
+                <div className="layout-parts" {...V}>
+                    {group.parts.slice(0, 6).map((part) => (
+                        <div key={part.rid} className="layout-part-row" title={part.rid} {...V}>
+                            <b {...V}>{part.name || "(未命名)"}</b>
+                            <small {...V}>
+                                {part.size || "—"} · ×{part.qty}
+                                {part.points ? "" : " · 缺几何"}
+                            </small>
+                        </div>
+                    ))}
+                    {group.parts.length > 6 ? (
+                        <div className="layout-part-more" {...V}>
+                            还有 {group.parts.length - 6} 种…
+                        </div>
+                    ) : null}
+                </div>
+            ) : null}
+
+            {/* ④ 分类页签（多组才显示；照 mj-mode-tabs）*/}
             {model.groups.length > 1 ? (
                 <div className="mj-mode-tabs layout-cat-tabs" {...V}>
                     {model.groups.map((g) => (
@@ -142,35 +179,22 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 </div>
             ) : null}
 
-            {/* ③ 画布：容器框 + 零件轮廓（固定高度，不参与卡内滚动）*/}
-            <div className="layout-canvas-box" {...V}>
-                <LayoutCanvas
-                    group={group}
-                    params={params}
-                    emptyText={
-                        !model.hasRows
-                            ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
-                            : !model.hasGeometry
-                              ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
-                              : "这组零件还没有可用几何"
-                    }
-                />
-            </div>
+            {/* ⑤ 引擎：下拉，占一整行（用户第 2 条）*/}
+            <label className="layout-field-full" {...V}>
+                <span {...V}>引擎</span>
+                <select
+                    value={params.engine}
+                    disabled={!editable}
+                    onChange={(e) => patch({ engine: e.target.value as BusinessLayoutParams["engine"] })}
+                    {...V}
+                >
+                    <option value="sparrow">sparrow</option>
+                    <option value="nestfab">NestFab</option>
+                </select>
+            </label>
 
-            {/* ④ 设置（照 mj-settings：三列，标签在上）*/}
-            <div className="mj-row layout-row-2" {...V}>
-                <label {...V}>
-                    <span {...V}>引擎</span>
-                    <select
-                        value={params.engine}
-                        disabled={!editable}
-                        onChange={(e) => patch({ engine: e.target.value as BusinessLayoutParams["engine"] })}
-                        {...V}
-                    >
-                        <option value="sparrow">sparrow</option>
-                        <option value="nestfab">NestFab</option>
-                    </select>
-                </label>
+            {/* ⑥ 容器 / 旋转 / 规格（三列，照 mj-settings）*/}
+            <div className="mj-settings layout-row-3" {...V}>
                 <label {...V}>
                     <span {...V}>容器</span>
                     <select
@@ -186,9 +210,6 @@ export function LayoutNode({ node }: NodeBodyProps) {
                         <option value="outline">不规则</option>
                     </select>
                 </label>
-            </div>
-
-            <div className="mj-settings layout-row-3" {...V}>
                 <label {...V}>
                     <span {...V}>旋转</span>
                     <select
@@ -223,20 +244,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
                         ))}
                     </select>
                 </label>
-                <label {...V}>
-                    <span {...V}>套数</span>
-                    <input
-                        type="number"
-                        min={1}
-                        value={params.sets}
-                        disabled={!editable}
-                        onChange={(e) => patch({ sets: Math.max(1, Number(e.target.value) || 1) })}
-                        {...V}
-                    />
-                </label>
             </div>
 
-            {/* ⑤ 尺寸与公差（三列；不规则容器时宽/长由轮廓决定，仍可手填参考值）*/}
+            {/* ⑦ 宽 / 长 / 间隙（三列）*/}
             <div className="mj-settings layout-row-3" {...V}>
                 <label {...V}>
                     <span {...V}>宽 mm</span>
@@ -274,28 +284,45 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 </label>
             </div>
 
-            {/* ⑥ 时间档（分段，照 mj-mode-tabs）*/}
-            <div className="mj-mode-tabs layout-time-tabs" {...V}>
-                {TIME_PRESETS.map(([key, label, sec]) => (
-                    <button
-                        key={key}
-                        type="button"
-                        className={params.timeLimitSec === sec ? "on" : ""}
+            {/* ⑧ 标准（时间分段，蓝底选中）+ 数量写在它下面（用户第 3 条）*/}
+            <div className="layout-field-full" {...V}>
+                <span className="layout-field-label" {...V}>
+                    标准
+                </span>
+                <div className="layout-time-tabs" {...V}>
+                    {TIME_PRESETS.map(([key, label, sec]) => (
+                        <button
+                            key={key}
+                            type="button"
+                            className={params.timeLimitSec === sec ? "on" : ""}
+                            disabled={!editable}
+                            onClick={() => patch({ timeLimitSec: sec })}
+                            title={`求解时间上限 ${sec} 秒`}
+                            {...V}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </div>
+                {/* 数量（套数）紧跟标准之下 */}
+                <label className="layout-qty-row" {...V}>
+                    <span {...V}>数量</span>
+                    <input
+                        type="number"
+                        min={1}
+                        value={params.sets}
                         disabled={!editable}
-                        onClick={() => patch({ timeLimitSec: sec })}
-                        title={`求解时间上限 ${sec} 秒`}
+                        onChange={(e) => patch({ sets: Math.max(1, Number(e.target.value) || 1) })}
                         {...V}
-                    >
-                        {label}
-                    </button>
-                ))}
+                    />
+                </label>
             </div>
 
-            {/* ⑦ 主按钮（照 mj-generate：整宽、深底、带图标）*/}
+            {/* ⑨ 开始排版（蓝底胶囊，照截图 5；用户第 4 条）*/}
             <button
                 type="button"
-                className="mj-generate"
-                disabled={!editable || !group || missing > 0}
+                className="layout-run-btn"
+                disabled={!canRun}
                 title={
                     !editable
                         ? "只读画布不能排版"
@@ -317,34 +344,14 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 {...V}
             >
                 <span dangerouslySetInnerHTML={{ __html: RUN_ICON }} {...V} />
-                开始排版
+                <b {...V}>开始排版</b>
             </button>
-
-            {/* ⑧ 零件列表（紧凑：一行一件，不占大块）*/}
-            {group ? (
-                <div className="layout-parts" {...V}>
-                    {group.parts.slice(0, 8).map((part) => (
-                        <div key={part.rid} className="layout-part-row" title={part.rid} {...V}>
-                            <b {...V}>{part.name || "(未命名)"}</b>
-                            <small {...V}>
-                                {part.size || "—"} · ×{part.qty}
-                                {part.points ? "" : " · 缺几何"}
-                            </small>
-                        </div>
-                    ))}
-                    {group.parts.length > 8 ? (
-                        <div className="layout-part-more" {...V}>
-                            还有 {group.parts.length - 8} 种…
-                        </div>
-                    ) : null}
-                </div>
-            ) : null}
         </div>
     );
 }
 
-/** 标题图标（斜向网格 = 排版语义；fill=currentColor，随主题变色） */
+/** 标题图标 */
 const LAYOUT_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H40A16,16 0,0 0,24,56V200a16,16 0,0 0,16,16H216a16,16 0,0 0,16-16V56A16,16 0,0 0,216,40ZM40,56H88V96H40Zm0,56H88v48H40Zm0,104V160H88v56Zm176,0H104V160h112Zm0-72H104V96h112Z"/></svg>`;
 
-/** 运行图标（与生成卡同一套运行键，不自绘） */
+/** 运行图标 */
 const RUN_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M232.49,80.49l-128,128a12,12 0,0,1-17,0l-56-56a12,12 0,1,1,17-17L96,183l119.51-119.52a12,12 0,0 1,17,17Z"/></svg>`;
