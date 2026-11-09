@@ -24,6 +24,7 @@
  */
 import type { NodeModel } from "../nodes/nodeModel";
 import { businessRoleOfType } from "./businessFlow";
+import { BUSINESS_NODE_TYPES } from "./plugin";
 import { frameIdOf } from "./contour/frames";
 import { LEGACY_BUSINESS_KEYS, assertNoLegacyBusinessKeys, type BusinessData } from "./types";
 
@@ -191,6 +192,35 @@ export function migrateContourFrames(nodes: NodeModel[]): NodeModel[] | null {
  * 于是同一种老数据在两条加载路径上表现不同（一边正常一边空白）。
  * 这里按固定顺序串起来，每一步都是幂等的（已迁移的数据原样返回 null）。
  */
+/**
+ * 排版节点尺寸对齐轮廓节点（360×520）。
+ *
+ * 历史默认值（只迁移这些，不动用户手动调整过的尺寸）：
+ *   300×380 —— 2026-11-09 之前按「生成输入卡」设的
+ *   360×560 / 360×375 —— 更早两版
+ *
+ * 为什么要迁：卡片高度读的是节点数据里的 h（visualHeight.ts 分支 7 返回 node.h），
+ *   改 defaultSize 只影响新建卡，老卡不迁就永远和轮廓卡不一样高。
+ */
+const LEGACY_LAYOUT_SIZES: ReadonlyArray<readonly [number, number]> = [
+    [300, 380],
+    [360, 560],
+    [360, 375],
+];
+const LAYOUT_SIZE = { w: 360, h: 520 };
+
+function migrateLayoutSize(nodes: NodeModel[]): NodeModel[] | null {
+    let changed = false;
+    const next = nodes.map((node) => {
+        if (node.nodeType !== BUSINESS_NODE_TYPES.nesting) return node;
+        const isLegacy = LEGACY_LAYOUT_SIZES.some(([w, h]) => node.w === w && node.h === h);
+        if (!isLegacy) return node;
+        changed = true;
+        return { ...node, w: LAYOUT_SIZE.w, h: LAYOUT_SIZE.h };
+    });
+    return changed ? next : null;
+}
+
 export function migrateAllBusiness(nodes: NodeModel[]): NodeModel[] | null {
     let current = nodes;
     let changed = false;
@@ -202,6 +232,11 @@ export function migrateAllBusiness(nodes: NodeModel[]): NodeModel[] | null {
     const second = migrateContourFrames(current);
     if (second) {
         current = second;
+        changed = true;
+    }
+    const third = migrateLayoutSize(current);
+    if (third) {
+        current = third;
         changed = true;
     }
     return changed ? current : null;
