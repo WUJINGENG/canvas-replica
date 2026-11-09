@@ -22,6 +22,7 @@ import { V } from "@/shared/scopes";
 import type { BusinessLayoutParams, BusinessLayoutResult } from "../types";
 import type { LayoutGroup, LayoutPart } from "../flow/queries";
 import type { NestingPlacementOut, NestingPlateBox, NestingPreview } from "./types";
+import { platesUsedMm } from "./virtualStrip";
 
 /** viewBox 内边距（mm）*/
 const PAD_MM = 12;
@@ -103,7 +104,10 @@ export function LayoutStage({
         const plates: NestingPlateBox[] =
             preview && preview.plates.length ? preview.plates : result ? platesOfResult(result, params) : [];
 
-        return { placements, plates, isLive: !!preview };
+        /* 每板已排长度（画虚线 + 文案；platesUsedMm 纯函数，断言覆盖）*/
+        const used = platesUsedMm(placements, plates);
+
+        return { placements, plates, used, isLive: !!preview };
     }, [preview, result, params]);
 
     /* 未排：把零件铺开（世界坐标，y 取负后由外层 viewBox 处理）*/
@@ -164,15 +168,19 @@ export function LayoutStage({
           )
         : loose!.h;
 
+    /* 字号 = 世界宽/70（Workspace.tsx:360 同口径，随缩放自动跟随）*/
+    const fpx = Math.max(worldW, worldH) / 70;
+
     const vbW = worldW + PAD_MM * 2;
-    const vbH = worldH + PAD_MM * 2;
+    /* 顶部多留两行字的高度（文案 + 虚线探出）*/
+    const vbH = worldH + PAD_MM * 2 + fpx * 2;
 
     return (
         <div className="layout-stage" {...V}>
             <svg
                 className="layout-stage-svg"
                 /* 世界坐标 y 是负的 → viewBox 从 −(H+pad) 开始 */
-                viewBox={`${-PAD_MM} ${-(worldH + PAD_MM)} ${vbW} ${vbH}`}
+                viewBox={`${-PAD_MM} ${-(worldH + PAD_MM + fpx * 2)} ${vbW} ${vbH}`}
                 preserveAspectRatio="xMidYMid meet"
                 {...V}
             >
@@ -192,6 +200,64 @@ export function LayoutStage({
                         {...V}
                     />
                 ))}
+
+                {/* ── 余料灰区（照 Workspace.tsx:377）：从已排长度到板尾，淡灰 ── */}
+                {plan?.plates.map((plate, i) => {
+                    const u = plan.used[i] ?? 0;
+                    if (u <= 0 || u >= plate.w) return null;
+                    return (
+                        <rect
+                            key={`waste-${plate.index}`}
+                            x={plate.x + u}
+                            y={-plate.h}
+                            width={plate.w - u}
+                            height={plate.h}
+                            fill="var(--ink-faint)"
+                            opacity={0.1}
+                            pointerEvents="none"
+                            {...V}
+                        />
+                    );
+                })}
+
+                {/* ── 已排长度虚线（照 Workspace.tsx:382/398）：dash 8 6、宽 2、透明度 .35，上下探出板外 ── */}
+                {plan?.plates.map((plate, i) => {
+                    const u = plan.used[i] ?? 0;
+                    if (u <= 0) return null;
+                    return (
+                        <line
+                            key={`used-${plate.index}`}
+                            x1={plate.x + u}
+                            x2={plate.x + u}
+                            y1={-plate.h - fpx}
+                            y2={fpx}
+                            stroke="var(--accent)"
+                            strokeWidth={2}
+                            strokeDasharray="8 6"
+                            opacity={0.35}
+                            vectorEffect="non-scaling-stroke"
+                            pointerEvents="none"
+                            {...V}
+                        />
+                    );
+                })}
+
+                {/* ── 顶部文案行（照 Workspace.tsx:498/520，材料带正上方）──
+                    板材：`板长 × 板宽 mm · used 155 / 40 mm`；条带：`已排 × 材料宽 mm` */}
+                {plan && (
+                    <text
+                        x={0}
+                        y={-(plan.plates[0]?.h ?? worldH) - fpx * 0.45}
+                        fontSize={fpx}
+                        fill="var(--ink-faint)"
+                        pointerEvents="none"
+                        {...V}
+                    >
+                        {plan.plates.length > 1
+                            ? `${(plan.plates[0]?.w ?? 0).toFixed(0)} × ${(plan.plates[0]?.h ?? 0).toFixed(0)} mm · used ${plan.used.map((u) => Math.round(u)).join(" / ")} mm`
+                            : `${Math.round(plan.used[0] ?? 0)} × ${(plan.plates[0]?.h ?? 0).toFixed(0)} mm`}
+                    </text>
+                )}
 
                 {/* 已排 / 排中：零件 */}
                 {plan?.placements.map((p) => {

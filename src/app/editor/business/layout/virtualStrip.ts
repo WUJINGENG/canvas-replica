@@ -103,3 +103,27 @@ export function buildVirtualStrip(
 
     return { placements: out, plates, width, height: W };
 }
+
+/**
+ * 每张板的"已排长度"（**画布可视口径** = 板内零件最右缘，含 edge）。
+ *
+ * 输入是 buildVirtualStrip **之后**的坐标：
+ *   板材模式 xMm = 板内 x + plate.x + edge → xMm − plate.x = 板内 + edge ✓
+ *   （与 solver.worker.ts:563 `usedMm = 板内已排 + EDGE` 同口径）
+ * 条带模式只有 1 个框（plate.x=0），返回 [条带上最右缘]；
+ *   ⚠ 源项目条带虚线画在 usedLengthMm（后端 strip_width 原值，useSolver.ts:21），
+ *     零件右缘会比它多一个 edge —— 这是源项目的既有行为，照抄不"修"。
+ * @returns 每板一个数（mm，保留 2 位）
+ */
+export function platesUsedMm(
+    placements: ReadonlyArray<{ xMm: number; bin: number }>,
+    plates: ReadonlyArray<{ index: number; x: number }>,
+): number[] {
+    const out = plates.map(() => 0);
+    for (const p of placements) {
+        const i = Math.min(Math.max(0, p.bin), plates.length - 1);
+        const right = p.xMm - plates[i].x;
+        if (right > out[i]) out[i] = right;
+    }
+    return out.map((v) => Math.round(v * 100) / 100);
+}

@@ -24,6 +24,15 @@ function buildVirtualStrip(placements, mode, plateL, plateW, edge, sheetCount) {
   const width = isSheets ? (count - 1) * (L + SHEET_GAP_MM) + L : L;
   return { placements: out, plates, width, height: W };
 }
+function platesUsedMm(placements, plates) {
+  const out = plates.map(() => 0);
+  for (const p of placements) {
+    const i = Math.min(Math.max(0, p.bin), plates.length - 1);
+    const right = p.xMm - plates[i].x;
+    if (right > out[i]) out[i] = right;
+  }
+  return out.map((v) => Math.round(v * 100) / 100);
+}
 
 // scripts/assert-layout-strip.ts
 var pass = 0;
@@ -157,6 +166,31 @@ eq("SHEET_GAP_MM = 100", SHEET_GAP_MM, 100, "solver.worker.ts:52 \u539F\u6587\u5
     1
   );
   eq("\u677F\u53F7 3 \u2192 \u81F3\u5C11 4 \u5F20", s2.plates.length, 4, "\u5426\u5219\u96F6\u4EF6\u753B\u5230\u677F\u5916");
+}
+{
+  const pl = (bin, x) => ({
+    rid: "r1",
+    copyIndex: 0,
+    xMm: x,
+    yMm: 0,
+    angleDeg: 0,
+    bin
+  });
+  const strip = buildVirtualStrip(
+    [pl(0, 150), pl(0, 20), pl(1, 35)],
+    "sheets",
+    2e3,
+    1e3,
+    5,
+    2
+  );
+  const used = platesUsedMm(strip.placements, strip.plates);
+  eq("\u677F0 used = 150+5", used[0], 155, "solver.worker.ts:563 usedMm+EDGE");
+  eq("\u677F1 used = 35+5", used[1], 40, "\u540C\u4E0A");
+  const strip2 = buildVirtualStrip([pl(0, 100)], "strip", 2440, 1e3, 5, 1);
+  eq("\u6761\u5E26 used = 100+5", platesUsedMm(strip2.placements, strip2.plates)[0], 105, "plate.x=0");
+  const strip3 = buildVirtualStrip([], "sheets", 2e3, 1e3, 5, 2);
+  eq("\u7A7A \u2192 used \u5168 0", platesUsedMm(strip3.placements, strip3.plates), [0, 0], "u<=0 \u4E0D\u753B\u865A\u7EBF");
 }
 console.log(`
 [\u865A\u62DF\u6761\u5E26+\u4E16\u754C\u5750\u6807] \u901A\u8FC7 ${pass} \u6761`);

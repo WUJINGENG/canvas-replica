@@ -9,7 +9,7 @@
  *
  * 运行：npm run assert:layout
  */
-import { SHEET_GAP_MM, buildVirtualStrip } from "../src/app/editor/business/layout/virtualStrip";
+import { SHEET_GAP_MM, buildVirtualStrip, platesUsedMm } from "../src/app/editor/business/layout/virtualStrip";
 import type { NestingPlacementOut } from "../src/app/editor/business/layout/types";
 
 let pass = 0;
@@ -167,6 +167,36 @@ eq("SHEET_GAP_MM = 100", SHEET_GAP_MM, 100, "solver.worker.ts:52 原文值");
         1,
     );
     eq("板号 3 → 至少 4 张", s2.plates.length, 4, "否则零件画到板外");
+}
+
+/* ══════════════ ⑧ platesUsedMm（画布虚线/文案的数据源）══════════════ */
+{
+    const pl = (bin: number, x: number): NestingPlacementOut => ({
+        rid: "r1",
+        copyIndex: 0,
+        xMm: x,
+        yMm: 0,
+        angleDeg: 0,
+        bin,
+    });
+    /* 板材两板：板0 最右缘 155（=150板内+5edge）；板1 最右缘 40 */
+    const strip = buildVirtualStrip(
+        [pl(0, 150), pl(0, 20), pl(1, 35)],
+        "sheets",
+        2000,
+        1000,
+        5,
+        2,
+    );
+    const used = platesUsedMm(strip.placements, strip.plates);
+    eq("板0 used = 150+5", used[0], 155, "solver.worker.ts:563 usedMm+EDGE");
+    eq("板1 used = 35+5", used[1], 40, "同上");
+    /* 条带：1 个框，used = 条带最右缘（含 edge）*/
+    const strip2 = buildVirtualStrip([pl(0, 100)], "strip", 2440, 1000, 5, 1);
+    eq("条带 used = 100+5", platesUsedMm(strip2.placements, strip2.plates)[0], 105, "plate.x=0");
+    /* 空摆放 → 全 0（虚线不画）*/
+    const strip3 = buildVirtualStrip([], "sheets", 2000, 1000, 5, 2);
+    eq("空 → used 全 0", platesUsedMm(strip3.placements, strip3.plates), [0, 0], "u<=0 不画虚线");
 }
 
 /* ══════════════ 汇总 ══════════════ */
