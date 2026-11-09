@@ -1980,94 +1980,6 @@
   box-sizing: border-box;
 }
 
-/* ══════════ 排版画布面板（卡片下方）══════════
-   数值照标的 .agent-composer：
-     margin:0 11px 11px; padding:8px; border:1px solid var(--line);
-     border-radius:15px; background:var(--canvas-composer-surface); box-shadow:0 8px 28px #0f172a14 */
-.layout-canvas-dock {
-  flex: 0 0 auto;
-  margin: 0 11px 11px;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 15px;
-  background: var(--canvas-composer-surface);
-  box-shadow: 0 8px 28px #0f172a14;
-  box-sizing: border-box;
-}
-.layout-canvas-dock-head {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 22px;
-  margin-bottom: 6px;
-}
-.layout-canvas-dock-head > span {
-  color: var(--ink);
-  font-size: 9.5px;
-  font-weight: 650;
-}
-.layout-canvas-dock-head > small {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ink-faint);
-  font-size: 8px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* 折叠开关（照 .contour-block-head>button 的 27×16 开关）*/
-.layout-canvas-dock-toggle {
-  position: relative;
-  margin-left: auto;
-  width: 27px;
-  height: 16px;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ink-faint) 18%, transparent);
-  cursor: pointer;
-  transition: background 0.1s;
-}
-.layout-canvas-dock-toggle > em {
-  position: absolute;
-  left: 2px;
-  top: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--solid);
-  box-shadow: 0 1px 3px #0003;
-  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.layout-canvas-dock.on .layout-canvas-dock-toggle {
-  background: var(--accent);
-}
-.layout-canvas-dock.on .layout-canvas-dock-toggle > em {
-  transform: translate(11px);
-}
-/* 面板里的画布：高度略高（这是主视图），圆角与面板内缘协调 */
-.layout-canvas-dock .layout-canvas {
-  width: 100%;
-  height: 200px;
-  display: grid;
-  place-items: center;
-  padding: 4px;
-  border-radius: 11px;
-  background: var(--canvas-param-fill);
-  box-sizing: border-box;
-}
-.layout-canvas-dock .layout-canvas svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-.layout-canvas-dock .layout-canvas-empty {
-  padding: 0 14px;
-  text-align: center;
-  font-size: 9.5px;
-  line-height: 1.5;
-  color: var(--ink-faint);
-}
-
 /* 零件行内的缩略图（放进轮廓节点的 .contour-layer-row 里，尺寸压到 22）*/
 .contour-layer-row .layout-part-thumb {
   width: 22px;
@@ -2125,4 +2037,121 @@
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   排版画布面板 —— 照标的 .node-params（卡片下方的大面板）
+   真实数值：width:660px; min-height:284px; padding:12px 13px 11px;
+             border-radius:16px; background:var(--canvas-composer-surface);
+             box-shadow:0 14px 34px -24px #00000080; flex-column; margin-top:8px
+   ─────────────────────────────────────────────────────────────── */
+.layout-dock {
+  position: relative;
+  margin-top: 8px;
+  width: min(660px, calc(100% + 2 * 11px));
+  min-height: 284px;
+  box-sizing: border-box;
+  padding: 12px 13px 11px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--canvas-composer-surface);
+  box-shadow: 0 14px 34px -24px #00000080;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 标题行（照 .np-head：min-height 28，右侧留 30 给展开按钮）*/
+.layout-dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  min-height: 28px;
+  padding-right: 30px;
+  background: transparent;
+}
+.layout-dock-head > b {
+  font-size: 11px;
+  font-weight: 650;
+}
+.layout-dock-head > small {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-faint);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 右上角展开按钮（照 .node-params>.np-expand：26×26 radius 7）*/
+.layout-dock-expand {
+  position: absolute;
+  z-index: 12;
+  top: 8px;
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: var(--canvas-param-fill);
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.layout-dock-expand:hover {
+  background: var(--canvas-param-hover);
+  color: var(--ink);
+}
+.layout-dock-expand > span,
+.layout-dock-expand > span svg {
+  display: grid;
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+}
+
+/* 画布本体：占满面板剩余空间（照 .np-prompt 的弹性 + 最小高度语义）*/
+.layout-dock-canvas {
+  flex: 1 1 auto;
+  min-height: 230px;
+  display: grid;
+  place-items: center;
+  padding: 6px;
+  border-radius: 11px;
+  background: var(--canvas-param-fill);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.layout-dock-canvas svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.layout-dock-canvas .layout-canvas-empty {
+  padding: 0 16px;
+  text-align: center;
+  font-size: 10px;
+  line-height: 1.55;
+  color: var(--ink-faint);
+}
+
+/* 底部工具条（照 .np-bar：min-height 34）*/
+.layout-dock-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  margin-top: auto;
+}
+
+/* 面板比卡片宽（660 vs 360）—— 照标的 .node-params 的做法：
+   标的是 left:50% 且靠 transform-origin 处理，我们显式用 translateX(-50%) 居中；
+   父容器（卡片）不加 overflow:hidden，否则会被裁掉。 */
+.layout-dock {
+  left: 50%;
+  transform: translateX(-50%);
 }

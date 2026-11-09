@@ -388,68 +388,74 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 </p>
             </div>
 
-            {/* 下方：排版画布面板（照 .agent-composer：圆角15/边框/阴影）+ 按钮条（照 .generation-card-actions）*/}
-            <section className={`layout-canvas-dock${openCanvas ? " on" : ""}`} {...V}>
-                <div className="generation-public-head layout-canvas-dock-head" {...V}>
-                    <span dangerouslySetInnerHTML={{ __html: LAYOUT_ICON }} {...V} />
-                    <div {...V}>
-                        <b {...V}>排版画布</b>
-                        <small {...V}>{group ? `${group.parts.length} 种 · ${group.totalQty} 件` : "未接料"}</small>
-                    </div>
-                    <button
-                        type="button"
-                        role="switch"
-                        aria-checked={openCanvas}
-                        onClick={() => setOpenCanvas((v) => !v)}
-                        {...V}
-                    >
-                        <em {...V} />
-                    </button>
+            {/*
+              下方排版画布面板 —— 照标的 .node-params 的真实形态：
+                width:660px; min-height:284px; padding:12px 13px 11px; radius:16px;
+                bg:--canvas-composer-surface; shadow:0 14px 34px -24px #00000080
+              右上角 26×26 展开按钮（照 .np-expand）。
+            */}
+            <section className="layout-dock" {...V}>
+                <div className="layout-dock-head" {...V}>
+                    <b {...V}>排版画布</b>
+                    <small {...V}>{group ? `${group.parts.length} 种 · ${group.totalQty} 件` : "未接料"}</small>
                 </div>
-                {openCanvas ? (
-                    <LayoutCanvas
-                        group={group}
-                        params={params}
-                        emptyText={
-                            !model.hasRows
-                                ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
-                                : !model.hasGeometry
-                                  ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
-                                  : "这组零件还没有可用几何"
-                        }
-                    />
-                ) : null}
-            </section>
-
-            {/* 按钮条：照 .generation-card-actions（右下角并排）*/}
-            <div className="generation-card-actions" {...V}>
                 <button
                     type="button"
-                    className="generation-card-run generation-card-graph-run"
-                    disabled={!canRun}
-                    title={
-                        !editable
-                            ? "只读画布不能排版"
-                            : !group
-                                ? "还没有可排的零件"
-                                : missing > 0
-                                  ? "这组有零件缺几何（上游 DXF/轮廓没连或还没解析）"
-                                  : "开始排版当前分类"
-                    }
-                    onClick={() => {
-                        // eslint-disable-next-line no-console
-                        console.info("[排版] 待接入后端排样：", {
-                            category: group?.category,
-                            parts: group?.parts.length,
-                            params,
-                        });
-                    }}
+                    className="layout-dock-expand"
+                    aria-expanded={openCanvas}
+                    title={openCanvas ? "收起画布" : "展开画布"}
+                    onClick={() => setOpenCanvas((v) => !v)}
                     {...V}
                 >
-                    <span dangerouslySetInnerHTML={{ __html: RUN_ICON }} {...V} />
-                    <b {...V}>开始排版</b>
+                    <span dangerouslySetInnerHTML={{ __html: EXPAND_ICON }} {...V} />
                 </button>
-            </div>
+                {openCanvas ? (
+                    <div className="layout-dock-canvas" {...V}>
+                        <LayoutCanvas
+                            group={group}
+                            params={params}
+                            emptyText={
+                                !model.hasRows
+                                    ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
+                                    : !model.hasGeometry
+                                      ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
+                                      : "这组零件还没有可用几何"
+                            }
+                        />
+                    </div>
+                ) : null}
+                {/* 底部工具条（照 .np-bar min-height 34）*/}
+                <div className="layout-dock-bar" {...V}>
+                    <button
+                        type="button"
+                        className="generation-card-run generation-card-graph-run"
+                        disabled={!canRun}
+                        title={
+                            !editable
+                                ? "只读画布不能排版"
+                                : !group
+                                    ? "还没有可排的零件"
+                                    : missing > 0
+                                      ? "这组有零件缺几何（上游 DXF/轮廓没连或还没解析）"
+                                      : "开始排版当前分类"
+                        }
+                        onClick={() => {
+                            // eslint-disable-next-line no-console
+                            console.info("[排版] 待接入后端排样：", {
+                                category: group?.category,
+                                parts: group?.parts.length,
+                                params,
+                            });
+                        }}
+                        {...V}
+                    >
+                        <span dangerouslySetInnerHTML={{ __html: RUN_ICON }} {...V} />
+                        <b {...V}>开始排版</b>
+                    </button>
+                </div>
+            </section>
+
+
         </>
     );
 }
@@ -487,6 +493,9 @@ function thumbPathOf(points: ReadonlyArray<readonly [number, number]>): string {
     });
     return d ? `${d}Z` : "";
 }
+
+/** 展开/收起图标（四角箭头，照 .np-expand 语义） */
+const EXPAND_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,48V96a8,8,0,0,1-16,0V67.31L138.83,128,200,189.17A8,8,0,0,1,188.69,200.48L128,139.31,67.31,200a8,8,0,0,1-11.31-11.31L116.69,128,55.51,67.31A8,8,0,0,1,66.83,56L128,117.17,188.69,56.48A8,8,0,0,1,200,67.31L138.83,128Z"/></svg>`;
 
 /** 参数图标（滑杆语义，与轮廓节点「参数」块同义） */
 const PARAMS_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M72,104H24a8,8,0,0,1,0-16H72a8,8,0,0,1,0,16Zm0,32a8,8,0,0,0,0,16h48a8,8,0,0,0,0-16Zm0-64a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16ZM96,216H24a8,8,0,0,1,0-16H96a8,8,0,0,1,0,16Zm136-8H168a8,8,0,0,1,0-16h64a8,8,0,0,1,0,16ZM232,96a8,8,0,0,1-8,8H152a8,8,0,0,1,0-16h72A8,8,0,0,1,232,96Z"/></svg>`;
