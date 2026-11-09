@@ -11,6 +11,7 @@
  */
 import type { BusinessLayoutParams, BusinessLayoutContainer } from "../types";
 import type { LayoutGroup } from "../flow/queries";
+import { normalizePolygonToOrigin } from "./virtualStrip";
 import type { NestingPartInput, NestingRequest, NestingRotations } from "./types";
 
 /* ══════════════ 旋转档 → 后端规则（照 sparrowNativeService.js:325-334 的形状）══════════════ */
@@ -265,9 +266,20 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
     /* ── 拼 parts（**按 rid 稳定排序**：后端返回的是入参下标，顺序必须可复现）── */
     const ordered = usable.slice().sort((a, b) => (a.rid < b.rid ? -1 : a.rid > b.rid ? 1 : 0));
     const ridByIndex = ordered.map((p) => p.rid);
+    /*
+     * ⚠ 零件点必须**归零到 (0,0)**，与容器同一坐标框。
+     * 依据 nestfabNfbService.js:51-54 原文：
+     *   「几何**保留原始坐标**（与模板一致：零件在皮张坐标系内有真实位置，
+     *     早期版本归一化到原点导致零件跑出皮张范围，CLI 加载后卡死无输出）」
+     * 含义：NFB 里零件与皮**必须落在同一坐标框**。
+     *   容器已被归零到 (0,0)（App.tsx:135 同口径），零件若保持 DXF 绝对坐标，
+     *   两者就错开一个偏移 → NestFab 认为零件在皮外 → 返回 ±几千的垃圾坐标。
+     *   sparrow 不受影响（后端 sparrowNativeService.js:384 自己会 normalizeToOrigin），
+     *   所以这条只在 NestFab 上表现为「画布全乱」。
+     */
     const parts: NestingPartInput[] = ordered.map((p) => ({
         name: p.rid, /* nestfab 会生成 `${rid}#${copyIndex}`，回来能 split('#') 反查 */
-        points: (p.points ?? []).map(([x, y]) => [x, y]),
+        points: normalizePolygonToOrigin(p.points ?? []),
         qty: Math.max(1, Math.round(p.qty)) * sets,
     }));
 
@@ -291,7 +303,12 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
         engine: params.engine,
         ...(sheetStock !== undefined ? { sheetStock } : {}),
         ...(hasContainers
-            ? { containers: containers!.map((c) => c.points.map(([x, y]) => [x, y])) }
+            ? {
+                  /* ⚠ 发请求前**必须归零**（幂等）：后端 sparrowNativeService.js:238-242 会
+                     把容器平移到左下角 (0,0) 再排；前端若发未归零的旧数据（中心坐标 -906..905），
+                     零件的坐标系与画布画的轮廓就会整体错开一个偏移量。 */
+                  containers: containers!.map((c) => normalizePolygonToOrigin(c.points)),
+              }
             : {}),
     };
 

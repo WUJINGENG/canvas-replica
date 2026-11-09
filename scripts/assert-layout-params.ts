@@ -339,6 +339,38 @@ eq("hash32 稳定", hash32("abc"), hash32("abc"), "FNV-1a 纯函数");
     }
 }
 
+/* ══════════════ ⑨ 坐标框统一：零件与容器都必须归零（NestFab NFB 要求）══════════════ */
+{
+    /* 零件故意给 DXF 绝对坐标（1200..1400），容器给中心坐标（-900..900）*/
+    const absPart = {
+        rid: "r1",
+        qty: 1,
+        points: [[1200, 800], [1400, 800], [1400, 950], [1200, 950]] as [number, number][],
+    };
+    const centered = {
+        label: "皮1",
+        path: "hide.dxf",
+        points: [[-900, -1300], [900, -1300], [900, 1300], [-900, 1300]] as [number, number][],
+    };
+    const built = buildNestingRequest({
+        params: P({ engine: "nestfab", containerKind: "outline" }),
+        group: group([absPart]),
+        containers: [centered],
+    });
+    ok("构造成功", built.ok, built.ok ? "" : "应成功");
+    if (built.ok) {
+        const pp = built.request.parts[0].points;
+        eq("零件点已归零 minX", Math.min(...pp.map((q) => q[0])), 0, "nestfabNfbService.js:51-54 同一坐标框");
+        eq("零件点已归零 minY", Math.min(...pp.map((q) => q[1])), 0, "同上");
+        const cp = built.request.containers![0];
+        eq("容器点已归零 minX", Math.min(...cp.map((q) => q[0])), 0, "App.tsx:135 同口径");
+        eq("容器点已归零 minY", Math.min(...cp.map((q) => q[1])), 0, "同上");
+        eq("容器 bbox 宽 1800", Math.max(...cp.map((q) => q[0])), 1800, "平移不改形状");
+        eq("binLength = 1800", built.request.binLength, 1800, "worker:573");
+        eq("binWidth = 2600", built.request.binWidth, 2600, "worker:574");
+    }
+}
+
 /* ══════════════ 汇总 ══════════════ */
 console.log(`\n通过 ${pass} 条`);
 if (failures.length) {

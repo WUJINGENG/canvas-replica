@@ -29,6 +29,7 @@ import type { LayoutGroup, LayoutPart } from "../flow/queries";
 import type { NestingPlacementOut, NestingPlateBox, NestingPreview } from "./types";
 import {
     SHEET_GAP_MM,
+    normalizePolygonToOrigin,
     outlinePathOf,
     platesUsedMm,
     viewportOf,
@@ -211,7 +212,15 @@ export function LayoutStage({
     /* ── 容器轮廓：各张外接框 + X 起点（照 Workspace.tsx:335-356）──
        ⚠ 外接框**直接从轮廓点算**：Workspace.tsx:420-422 明确「不能依赖 result.costproContainers
          —— 没排样时 result 是 undefined，会退回材料宽，总览行落进轮廓中间」*/
-    const outlinePolys = containers && containers.length ? containers : null;
+    /* ⚠ 画之前也归零（幂等）：后端排版时把容器平移到左下角 (0,0)，
+       旧数据（中心坐标）若原样画，轮廓会与零件整体错开一个偏移量。*/
+    const outlinePolys = useMemo(
+        () =>
+            containers && containers.length
+                ? containers.map((c) => ({ ...c, points: normalizePolygonToOrigin(c.points) }))
+                : null,
+        [containers],
+    );
     const cBoxes = useMemo(() => (outlinePolys ? outlinePolys.map((c) => bboxOf(c.points)) : null), [outlinePolys]);
     const cWidths = cBoxes?.map((b) => b.w) ?? null;
     const sheetOffsets = useMemo(() => {

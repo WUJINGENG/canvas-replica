@@ -1,3 +1,16 @@
+// src/app/editor/business/layout/virtualStrip.ts
+function normalizePolygonToOrigin(points) {
+  if (!points.length) return [];
+  let minX = Infinity;
+  let minY = Infinity;
+  for (const [x, y] of points) {
+    if (Number.isFinite(x) && x < minX) minX = x;
+    if (Number.isFinite(y) && y < minY) minY = y;
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return [];
+  return points.map(([x, y]) => [x - minX, y - minY]);
+}
+
 // src/app/editor/business/layout/params.ts
 function rotationsOf(kind) {
   switch (kind) {
@@ -138,7 +151,7 @@ function buildNestingRequest(input) {
   const parts = ordered.map((p) => ({
     name: p.rid,
     /* nestfab 会生成 `${rid}#${copyIndex}`，回来能 split('#') 反查 */
-    points: (p.points ?? []).map(([x, y]) => [x, y]),
+    points: normalizePolygonToOrigin(p.points ?? []),
     qty: Math.max(1, Math.round(p.qty)) * sets
   }));
   const request = {
@@ -160,7 +173,12 @@ function buildNestingRequest(input) {
     mode,
     engine: params.engine,
     ...sheetStock !== void 0 ? { sheetStock } : {},
-    ...hasContainers ? { containers: containers.map((c) => c.points.map(([x, y]) => [x, y])) } : {}
+    ...hasContainers ? {
+      /* ⚠ 发请求前**必须归零**（幂等）：后端 sparrowNativeService.js:238-242 会
+         把容器平移到左下角 (0,0) 再排；前端若发未归零的旧数据（中心坐标 -906..905），
+         零件的坐标系与画布画的轮廓就会整体错开一个偏移量。 */
+      containers: containers.map((c) => normalizePolygonToOrigin(c.points))
+    } : {}
   };
   return {
     ok: true,
@@ -456,6 +474,35 @@ eq("hash32 \u7A33\u5B9A", hash32("abc"), hash32("abc"), "FNV-1a \u7EAF\u51FD\u65
     eq("\u5C3A\u5BF8\u53D6\u5BB9\u5668 bbox \u5BBD", built.request.binLength, 3e3, "worker:573 \u540C\u53E3\u5F84");
     eq("\u5C3A\u5BF8\u53D6\u5BB9\u5668 bbox \u9AD8", built.request.binWidth, 1500, "worker:574 \u540C\u53E3\u5F84");
     eq("\u8FB9\u8DDD\u7167\u4F20\uFF08A \u65B9\u6848\uFF09", built.request.edgeSpacingMm, 5, "\u7528\u6237 2026-11-09 \u9009 A\uFF1A\u4E0E\u6E90\u9879\u76EE\u7B49\u4EF7");
+  }
+}
+{
+  const absPart = {
+    rid: "r1",
+    qty: 1,
+    points: [[1200, 800], [1400, 800], [1400, 950], [1200, 950]]
+  };
+  const centered = {
+    label: "\u76AE1",
+    path: "hide.dxf",
+    points: [[-900, -1300], [900, -1300], [900, 1300], [-900, 1300]]
+  };
+  const built = buildNestingRequest({
+    params: P({ engine: "nestfab", containerKind: "outline" }),
+    group: group([absPart]),
+    containers: [centered]
+  });
+  ok("\u6784\u9020\u6210\u529F", built.ok, built.ok ? "" : "\u5E94\u6210\u529F");
+  if (built.ok) {
+    const pp = built.request.parts[0].points;
+    eq("\u96F6\u4EF6\u70B9\u5DF2\u5F52\u96F6 minX", Math.min(...pp.map((q) => q[0])), 0, "nestfabNfbService.js:51-54 \u540C\u4E00\u5750\u6807\u6846");
+    eq("\u96F6\u4EF6\u70B9\u5DF2\u5F52\u96F6 minY", Math.min(...pp.map((q) => q[1])), 0, "\u540C\u4E0A");
+    const cp = built.request.containers[0];
+    eq("\u5BB9\u5668\u70B9\u5DF2\u5F52\u96F6 minX", Math.min(...cp.map((q) => q[0])), 0, "App.tsx:135 \u540C\u53E3\u5F84");
+    eq("\u5BB9\u5668\u70B9\u5DF2\u5F52\u96F6 minY", Math.min(...cp.map((q) => q[1])), 0, "\u540C\u4E0A");
+    eq("\u5BB9\u5668 bbox \u5BBD 1800", Math.max(...cp.map((q) => q[0])), 1800, "\u5E73\u79FB\u4E0D\u6539\u5F62\u72B6");
+    eq("binLength = 1800", built.request.binLength, 1800, "worker:573");
+    eq("binWidth = 2600", built.request.binWidth, 2600, "worker:574");
   }
 }
 console.log(`
