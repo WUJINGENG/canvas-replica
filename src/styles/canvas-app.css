@@ -1612,69 +1612,7 @@
   min-height: 0;
 }
 
-/* 排版卡的画布区（对照轮廓卡的预览区：固定高度、不参与滚动）*/
-.layout-canvas-box {
-  flex: 0 0 auto;
-  min-height: 0;
-  overflow: hidden;
-  border-bottom: 1px solid var(--line-soft);
-  background: var(--canvas-param-fill);
-}
-.layout-canvas {
-  width: 100%;
-  height: 170px;
-  display: grid;
-  place-items: center;
-  padding: 4px;
-  box-sizing: border-box;
-}
-.layout-canvas svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-.layout-canvas-empty {
-  padding: 0 12px;
-  text-align: center;
-  font-size: 10px;
-  line-height: 1.5;
-  color: var(--ink-faint);
-}
 
-/* 排版参数区：一行一个（左标签 + 右控件）。
-   分段控件在窄卡里要占满右列并均分按钮 —— 否则 4 个选项会溢出卡片。 */
-.layout-params {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 2px 0;
-}
-.layout-params .contour-meta {
-  grid-template-columns: 44px minmax(0, 1fr);
-  align-items: center;
-  gap: 0 6px;
-}
-.layout-params .llm-mode-switch {
-  width: 100%;
-  justify-self: stretch;
-  box-sizing: border-box;
-}
-.layout-params .llm-mode-switch button {
-  flex: 1 1 0;
-  min-width: 0;
-  justify-content: center;
-  padding: 0 2px;
-}
-.layout-params .llm-mode-switch button > em {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 9px;
-}
-.layout-params .step-mini {
-  width: 100%;
-  box-sizing: border-box;
-}
 
 /* 通用下拉（业务卡用）。数值照 .llm-engine-row select：高 29 / 圆角 8 / 灰底 / 10px 字。
    原样式带 [data-v-…] 作用域属性，只对 Vue 侧生���，所以这里给一份通用的。 */
@@ -1700,4 +1638,119 @@
 .biz-select:disabled {
   opacity: 0.6;
   cursor: default;
+}
+
+/* ══════════ 排版卡（照 .midjourney-card-body 的做法）══════════
+   容器：flex 纵向 + gap 10 + padding 14（数值同 .midjourney-card-body）*/
+.layout-card-body {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: inherit;
+  background: var(--canvas-empty-surface);
+  box-shadow: var(--canvas-card-shadow);
+  color: var(--ink);
+  box-sizing: border-box;
+  contain: layout paint;
+}
+
+/* 状态胶囊（照 .mj-head>i）：与 mj-head 同一位置语言 */
+.layout-card-body .layout-state {
+  margin-left: auto;
+  padding: 4px 7px;
+  border-radius: 999px;
+  background: var(--canvas-param-fill);
+  color: var(--ink-faint);
+  font-size: 8px;
+  font-style: normal;
+}
+.layout-card-body .layout-state.state-ok {
+  color: var(--accent);
+}
+.layout-card-body .layout-state.state-warn {
+  color: #d97706;
+}
+
+/* 两列/三列覆盖（.mj-row 默认三列）*/
+.layout-card-body .layout-row-2 {
+  grid-template-columns: 1fr 1fr;
+}
+.layout-card-body .layout-row-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* 画布区：固定高度、不压缩（照 .mj-input-strip 的"固定件"语义）*/
+.layout-canvas-box {
+  flex: 0 0 auto;
+  height: 150px;
+  overflow: hidden;
+  border: 1px solid var(--canvas-input-line);
+  border-radius: 9px;
+  background: var(--canvas-param-fill);
+}
+.layout-canvas-box .layout-canvas {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 6px;
+  box-sizing: border-box;
+}
+.layout-canvas-box .layout-canvas svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.layout-canvas-box .layout-canvas-empty {
+  padding: 0 12px;
+  text-align: center;
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--ink-faint);
+}
+
+/* 时间档三段（.mj-mode-tabs 已是 grid 三列，这里只保证不挤压）*/
+.layout-time-tabs button {
+  min-height: 28px;
+}
+
+/* 零件列表：紧凑一行一件（不占大块，减小平铺感）*/
+.layout-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+}
+.layout-part-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: var(--canvas-param-fill);
+}
+.layout-part-row > b {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 9.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.layout-part-row > small {
+  flex: 0 0 auto;
+  color: var(--ink-faint);
+  font-size: 8.5px;
+}
+.layout-part-more {
+  padding: 2px 6px;
+  color: var(--ink-faint);
+  font-size: 8.5px;
 }
