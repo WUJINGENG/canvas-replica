@@ -144,8 +144,21 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
         return { ok: false, error: "没有可用轮廓：零件点不足 3 个，检查 DXF/轮廓是否解析成功" };
     }
 
-    const mode = modeOf(params.containerKind);
-    const isOutline = params.containerKind === "outline";
+    /*
+     * ══════════ 容器决定模式（照 solver.worker.ts:363-364 原文）══════════
+     * 源项目原文：「★ 有皮张轮廓时**强制走固定板材引擎**（皮张轮廓本来就不是条带）」
+     *   `const useContainer = CONTAINER_POLYS.length > 0;`
+     *   `const isSheets = NESTING_MODE === 'sheets' || useContainer;`
+     *
+     * 为什么必须"容器存在"就生效、而不是只看下拉：源项目 bridge.ts:106-111 记过这个坑 ——
+     *   「轮廓只进了画面状态，没进配置 ⇒ 后端按矩形排，而画布上画着皮张轮廓
+     *     —— 现象就是**零件不聚在容器里、飘在画布中**」
+     * 我方必须让「画布画轮廓」与「后端用轮廓」由**同一个判据**决定，否则就是这个现象。
+     */
+    const hasContainers = (containers?.length ?? 0) > 0;
+    const wantOutline = params.containerKind === "outline";
+    const isOutline = wantOutline || hasContainers;
+    const mode: "sheets" | "strip" = isOutline ? "sheets" : modeOf(params.containerKind);
     const outlineCount = isOutline ? (containers?.length ?? 0) : 0;
     const isSheets = mode === "sheets";
 
@@ -267,17 +280,18 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
         materialLengthMm: Math.max(1, params.binLength),
         spacing: Math.max(0, params.spacing),
         /* ★ 边距字段名是 edgeSpacingMm（不是 margin）—— nestfabStreamService.js:87 / sparrowNativeService.js:372
-           ⚠ 不规则容器模式必须传 0：后端 sparrowNativeService.js:589-592 原文
-             「不规则容器不支持「板边距」…已按 0 处理」——
-             前端如果照传非 0，client 的 buildVirtualStrip 会 +edge，整体偏移。 */
-        edgeSpacingMm: isOutline ? 0 : Math.max(0, params.margin),
+           ★ 用户拍板（2026-11-09 选 A「跟源项目等价」）：
+             源项目容器模式**照传用户边距**（solver.worker.ts:626 `edgeSpacingMm: EDGE_SPACING_MM`），
+             后端 sparrowNativeService.js:589-592 会把它按 0 处理并在 buildVirtualStrip 里加回去。
+             所以这里也照传原值 —— 与源项目行为逐位一致（含那个 edge 偏移）。 */
+        edgeSpacingMm: Math.max(0, params.margin),
         rotations: rotationsOf(params.rotations),
         timeLimitSec: params.timeLimitSec,
         mode,
         engine: params.engine,
         ...(sheetStock !== undefined ? { sheetStock } : {}),
-        ...(isOutline && containers?.length
-            ? { containers: containers.map((c) => c.points.map(([x, y]) => [x, y])) }
+        ...(hasContainers
+            ? { containers: containers!.map((c) => c.points.map(([x, y]) => [x, y])) }
             : {}),
     };
 

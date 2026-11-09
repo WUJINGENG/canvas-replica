@@ -58,8 +58,10 @@ function buildNestingRequest(input) {
   if (usable.length === 0) {
     return { ok: false, error: "\u6CA1\u6709\u53EF\u7528\u8F6E\u5ED3\uFF1A\u96F6\u4EF6\u70B9\u4E0D\u8DB3 3 \u4E2A\uFF0C\u68C0\u67E5 DXF/\u8F6E\u5ED3\u662F\u5426\u89E3\u6790\u6210\u529F" };
   }
-  const mode = modeOf(params.containerKind);
-  const isOutline = params.containerKind === "outline";
+  const hasContainers = (containers?.length ?? 0) > 0;
+  const wantOutline = params.containerKind === "outline";
+  const isOutline = wantOutline || hasContainers;
+  const mode = isOutline ? "sheets" : modeOf(params.containerKind);
   const outlineCount = isOutline ? containers?.length ?? 0 : 0;
   const isSheets = mode === "sheets";
   let binW;
@@ -148,16 +150,17 @@ function buildNestingRequest(input) {
     materialLengthMm: Math.max(1, params.binLength),
     spacing: Math.max(0, params.spacing),
     /* ★ 边距字段名是 edgeSpacingMm（不是 margin）—— nestfabStreamService.js:87 / sparrowNativeService.js:372
-       ⚠ 不规则容器模式必须传 0：后端 sparrowNativeService.js:589-592 原文
-         「不规则容器不支持「板边距」…已按 0 处理」——
-         前端如果照传非 0，client 的 buildVirtualStrip 会 +edge，整体偏移。 */
-    edgeSpacingMm: isOutline ? 0 : Math.max(0, params.margin),
+       ★ 用户拍板（2026-11-09 选 A「跟源项目等价」）：
+         源项目容器模式**照传用户边距**（solver.worker.ts:626 `edgeSpacingMm: EDGE_SPACING_MM`），
+         后端 sparrowNativeService.js:589-592 会把它按 0 处理并在 buildVirtualStrip 里加回去。
+         所以这里也照传原值 —— 与源项目行为逐位一致（含那个 edge 偏移）。 */
+    edgeSpacingMm: Math.max(0, params.margin),
     rotations: rotationsOf(params.rotations),
     timeLimitSec: params.timeLimitSec,
     mode,
     engine: params.engine,
     ...sheetStock !== void 0 ? { sheetStock } : {},
-    ...isOutline && containers?.length ? { containers: containers.map((c) => c.points.map(([x, y]) => [x, y])) } : {}
+    ...hasContainers ? { containers: containers.map((c) => c.points.map(([x, y]) => [x, y])) } : {}
   };
   return {
     ok: true,
@@ -406,7 +409,7 @@ eq("hash32 \u7A33\u5B9A", hash32("abc"), hash32("abc"), "FNV-1a \u7EAF\u51FD\u65
   if (built.ok) {
     eq("binLength = \u5BB9\u5668\u5BBD 3000", built.request.binLength, 3e3, "sparrowNativeService.js:573 \u5BB9\u5668 w \u8986\u76D6");
     eq("binWidth = \u5BB9\u5668\u9AD8 1500", built.request.binWidth, 1500, "sparrowNativeService.js:574 \u5BB9\u5668 h \u8986\u76D6");
-    eq("\u5BB9\u5668\u6A21\u5F0F\u8FB9\u8DDD\u5F3A\u5236 0", built.request.edgeSpacingMm, 0, "sparrowNativeService.js:589-592 \u6309 0 \u5904\u7406");
+    eq("\u5BB9\u5668\u6A21\u5F0F\u8FB9\u8DDD\u7167\u4F20\uFF08A \u65B9\u6848\uFF09", built.request.edgeSpacingMm, 5, "\u7528\u6237 2026-11-09 \u9009 A\uFF1A\u4E0E\u6E90\u9879\u76EE worker:626 \u4E00\u81F4");
   }
 }
 {
@@ -433,6 +436,26 @@ eq("hash32 \u7A33\u5B9A", hash32("abc"), hash32("abc"), "FNV-1a \u7EAF\u51FD\u65
     eq("\u677F\u6750\u6A21\u5F0F \u957F=2440", built.request.binLength, 2440, "\u7528\u6237\u586B\u7684\u503C\uFF1B\u957F\u8FB9\u653E x");
     eq("\u677F\u6750\u6A21\u5F0F \u5BBD=1220", built.request.binWidth, 1220, "\u7528\u6237\u586B\u7684\u503C");
     eq("\u677F\u6750\u6A21\u5F0F\u8FB9\u8DDD\u7167\u4F20", built.request.edgeSpacingMm, 5, "\u975E\u5BB9\u5668\u6A21\u5F0F\u4E0D\u88AB\u6E05\u96F6");
+  }
+}
+{
+  const poly = {
+    label: "\u76AE1",
+    path: "hide.dxf",
+    points: [[0, 0], [3e3, 0], [3e3, 1500], [0, 1500]]
+  };
+  const built = buildNestingRequest({
+    params: P({ containerKind: "sheet", binWidth: 1e3, binLength: 2e3, margin: 5 }),
+    group: group([part("r1")]),
+    containers: [poly]
+  });
+  ok("\u5BB9\u5668\u5B58\u5728\u5C31\u5F3A\u5236\uFF08\u4E0D\u62A5\u9519\uFF09", built.ok, "\u62BD\u5C49\u9009\u677F\u6750\u4E5F\u8D70\u5BB9\u5668");
+  if (built.ok) {
+    eq("mode \u5F3A\u5236 sheets", built.request.mode, "sheets", "worker:364");
+    eq("containers \u5FC5\u53D1", built.request.containers?.length, 1, "worker:650");
+    eq("\u5C3A\u5BF8\u53D6\u5BB9\u5668 bbox \u5BBD", built.request.binLength, 3e3, "worker:573 \u540C\u53E3\u5F84");
+    eq("\u5C3A\u5BF8\u53D6\u5BB9\u5668 bbox \u9AD8", built.request.binWidth, 1500, "worker:574 \u540C\u53E3\u5F84");
+    eq("\u8FB9\u8DDD\u7167\u4F20\uFF08A \u65B9\u6848\uFF09", built.request.edgeSpacingMm, 5, "\u7528\u6237 2026-11-09 \u9009 A\uFF1A\u4E0E\u6E90\u9879\u76EE\u7B49\u4EF7");
   }
 }
 console.log(`

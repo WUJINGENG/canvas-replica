@@ -1766,6 +1766,21 @@
 }
 
 /* 容器轮廓区（导入 / 清空 / 列表 / 提示）*/
+/* 有容器轮廓时「容器」格子显示的锁定文本（形状即模式，不可改）*/
+.layout-locked-note {
+    display: flex;
+    align-items: center;
+    height: 29px;
+    padding: 0 7px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--accent) 10%, var(--canvas-param-fill));
+    color: var(--accent);
+    font: 600 11px/1 var(--font);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .layout-containers {
     margin-top: 8px;
     padding-top: 8px;

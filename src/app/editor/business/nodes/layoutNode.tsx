@@ -356,24 +356,36 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             <option value="nestfab">NestFab</option>
                                         </select>,
                                     )}
-                                    {cell(
-                                        "容器",
-                                        <select
-                                            value={params.containerKind}
-                                            disabled={!editable}
-                                            onChange={(e) =>
-                                                patch({
-                                                    containerKind: e.target
-                                                        .value as BusinessLayoutParams["containerKind"],
-                                                })
-                                            }
-                                            {...V}
-                                        >
-                                            <option value="sheet">板材</option>
-                                            <option value="strip">条带</option>
-                                            <option value="outline">不规则</option>
-                                        </select>,
-                                    )}
+                                    {/* 容器形态（照源项目 App.tsx:1202「有轮廓时隐藏模式选择器」）：
+                                        · 没轮廓 → 让用户选 板材/条带/不规则
+                                        · 有轮廓 → **锁成不规则**（形状就是模式），要回矩形只能「清空」
+                                        源项目靠 worker 的 isSheets = ... || useContainer 强制一致；
+                                        我方在 params.ts 用同一个判据，这里同步把 UI 锁住，避免两处判据打架。*/}
+                                    {containers.length > 0
+                                        ? cell(
+                                              "容器",
+                                              <span className="layout-locked-note" {...V}>
+                                                  不规则 · {containers.length} 张
+                                              </span>,
+                                          )
+                                        : cell(
+                                              "容器",
+                                              <select
+                                                  value={params.containerKind}
+                                                  disabled={!editable}
+                                                  onChange={(e) =>
+                                                      patch({
+                                                          containerKind: e.target
+                                                              .value as BusinessLayoutParams["containerKind"],
+                                                      })
+                                                  }
+                                                  {...V}
+                                              >
+                                                  <option value="sheet">板材</option>
+                                                  <option value="strip">条带</option>
+                                                  <option value="outline">不规则</option>
+                                              </select>,
+                                          )}
                                     {cell(
                                         "旋转",
                                         <select
@@ -405,14 +417,14 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             }}
                                             {...V}
                                         >
-                                            {BOARD_PRESETS.map(([key, label]) => (
+                                            {containers.length === 0 && BOARD_PRESETS.map(([key, label]) => (
                                                 <option key={key} value={key}>
                                                     {label}
                                                 </option>
                                             ))}
                                         </select>,
                                     )}
-                                    {cell(
+                                    {containers.length === 0 && cell(
                                         "宽（mm）",
                                         <input
                                             type="number"
@@ -425,7 +437,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             {...V}
                                         />,
                                     )}
-                                    {cell(
+                                    {containers.length === 0 && cell(
                                         "长（mm）",
                                         <input
                                             type="number"

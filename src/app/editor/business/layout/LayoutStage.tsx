@@ -33,7 +33,7 @@ import {
     platesUsedMm,
     viewportOf,
 } from "./virtualStrip";
-import { nestLabelOf, netAreaOf, plateHeaderOf, utilizationOf } from "./metrics";
+import { nestLabelOf, netAreaOf, plateHeaderOf } from "./metrics";
 
 /** viewBox 内边距（mm）*/
 const PAD_MM = 12;
@@ -287,18 +287,17 @@ export function LayoutStage({
               overflow > 0 ? `⚠ ${overflow} 件落在轮廓外` : "",
               `${(placedArea / 1e6).toFixed(2)} / ${(outlineArea / 1e6).toFixed(2)} m²`,
               (() => {
-                  const u = utilizationOf(
-                      result
-                          ? {
-                                mode: result.mode,
-                                stripWidth: result.stripWidth,
-                                ...(result.nestSummary ? { nestSummary: result.nestSummary } : {}),
-                            }
-                          : null,
-                      placedArea,
-                      plateH,
-                  );
-                  return u > 0 ? `利用率 ${u.toFixed(2)}%` : "";
+                  /*
+                   * 总览行利用率 = **官方优先，兜底 pa/oa**（Workspace.tsx:448-450 逐行）：
+                   *   `(result?.nestSummary && utilization > 0) ? toFixed(2)
+                   *      : (oa > 0 ? (pa/oa*100).toFixed(1) : '')`
+                   * ⚠ 兜底**不是** metrics.utilizationOf 那条（totalArea ÷ 宽×已排长）——
+                   *   那是面板指标口径（App.tsx:868-872）。两者分母语义不同：
+                   *     面板 = 需求面积 ÷ 已用板面积；总览行 = **已排实例面积 ÷ 轮廓总面积**。
+                   */
+                  const official = Number(result?.nestSummary?.utilization) || 0;
+                  if (official > 0) return `利用率 ${official.toFixed(2)}%`;
+                  return outlineArea > 0 ? `利用率 ${((placedArea / outlineArea) * 100).toFixed(1)}%` : "";
               })(),
           ]
               .filter(Boolean)

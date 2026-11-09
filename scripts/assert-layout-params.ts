@@ -280,7 +280,7 @@ eq("hash32 稳定", hash32("abc"), hash32("abc"), "FNV-1a 纯函数");
     if (built.ok) {
         eq("binLength = 容器宽 3000", built.request.binLength, 3000, "sparrowNativeService.js:573 容器 w 覆盖");
         eq("binWidth = 容器高 1500", built.request.binWidth, 1500, "sparrowNativeService.js:574 容器 h 覆盖");
-        eq("容器模式边距强制 0", built.request.edgeSpacingMm, 0, "sparrowNativeService.js:589-592 按 0 处理");
+        eq("容器模式边距照传（A 方案）", built.request.edgeSpacingMm, 5, "用户 2026-11-09 选 A：与源项目 worker:626 一致");
     }
 }
 
@@ -311,6 +311,31 @@ eq("hash32 稳定", hash32("abc"), hash32("abc"), "FNV-1a 纯函数");
         eq("板材模式 长=2440", built.request.binLength, 2440, "用户填的值；长边放 x");
         eq("板材模式 宽=1220", built.request.binWidth, 1220, "用户填的值");
         eq("板材模式边距照传", built.request.edgeSpacingMm, 5, "非容器模式不被清零");
+    }
+}
+
+/* ══════════════ ⑧ 容器存在 → 强制走容器（源项目 solver.worker.ts:363-364）══════════════ */
+{
+    const poly = {
+        label: "皮1",
+        path: "hide.dxf",
+        points: [[0, 0], [3000, 0], [3000, 1500], [0, 1500]] as [number, number][],
+    };
+    /* 关键：下拉还是「板材」（containerKind="sheet"），但已经导入了容器
+       → 必须照源项目 `isSheets = NESTING_MODE==='sheets' || useContainer` 强制成容器口径。
+       不这样做就是源项目 bridge.ts:106-111 记过的现象：后端按矩形排、画布画轮廓 → 零件飘在轮廓外。*/
+    const built = buildNestingRequest({
+        params: P({ containerKind: "sheet", binWidth: 1000, binLength: 2000, margin: 5 }),
+        group: group([part("r1")]),
+        containers: [poly],
+    });
+    ok("容器存在就强制（不报错）", built.ok, "抽屉选板材也走容器");
+    if (built.ok) {
+        eq("mode 强制 sheets", built.request.mode, "sheets", "worker:364");
+        eq("containers 必发", built.request.containers?.length, 1, "worker:650");
+        eq("尺寸取容器 bbox 宽", built.request.binLength, 3000, "worker:573 同口径");
+        eq("尺寸取容器 bbox 高", built.request.binWidth, 1500, "worker:574 同口径");
+        eq("边距照传（A 方案）", built.request.edgeSpacingMm, 5, "用户 2026-11-09 选 A：与源项目等价");
     }
 }
 
