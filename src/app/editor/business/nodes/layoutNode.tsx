@@ -47,6 +47,40 @@ export const DEFAULT_LAYOUT_PARAMS: BusinessLayoutParams = {
     sets: 1,
 };
 
+/**
+ * 分段选择器：固定少选项用它（不是下拉）。
+ * 样式复用项目已有的 `.llm-mode-switch`（灰底 + 亮底选中 + 圆角），与目标站截图同款。
+ * 只做"值 + 选项 + 回调"，不持有状态（值由节点参数管）。
+ */
+function Seg<T extends string>({
+    value,
+    options,
+    disabled,
+    onChange,
+}: {
+    value: T;
+    options: ReadonlyArray<readonly [T, string]>;
+    disabled?: boolean;
+    onChange: (next: T) => void;
+}) {
+    return (
+        <div className="llm-mode-switch" {...V}>
+            {options.map(([key, label]) => (
+                <button
+                    key={key}
+                    type="button"
+                    className={key === value ? "on" : ""}
+                    disabled={disabled}
+                    onClick={() => onChange(key)}
+                    {...V}
+                >
+                    <em {...V}>{label}</em>
+                </button>
+            ))}
+        </div>
+    );
+}
+
 export function LayoutNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
     const editable = doc.editable(node.id);
@@ -108,9 +142,10 @@ export function LayoutNode({ node }: NodeBodyProps) {
           : "ok";
 
     /** 一个参数格（标签 + 控件） */
+    /** 一行参数：左标签 + 右控件（.contour-meta 是 grid: auto 1fr）*/
     const cell = (label: string, control: React.ReactNode) => (
         <label className="contour-meta" key={label}>
-            <span>{label}</span>
+            <b>{label}</b>
             {control}
         </label>
     );
@@ -195,54 +230,51 @@ export function LayoutNode({ node }: NodeBodyProps) {
                         open={openParams}
                         onToggle={() => setOpenParams((v) => !v)}
                     >
-                        <div className="contour-grid" {...V}>
+                        {/* 参数：左标签 + 右控件（照目标站：固定少选项用分段，数字用输入框）*/}
+                        <div className="layout-params" {...V}>
                             {cell(
                                 "引擎",
-                                <select
+                                <Seg
                                     value={params.engine}
                                     disabled={!editable}
-                                    onChange={(e) =>
-                                        patchParams({ engine: e.target.value as BusinessLayoutParams["engine"] })
-                                    }
-                                >
-                                    <option value="sparrow">sparrow</option>
-                                    <option value="nestfab">NestFab</option>
-                                </select>,
+                                    options={[
+                                        ["sparrow", "sparrow"],
+                                        ["nestfab", "NestFab"],
+                                    ] as const}
+                                    onChange={(engine) => patchParams({ engine })}
+                                />,
                             )}
                             {cell(
                                 "容器",
-                                <select
+                                <Seg
                                     value={params.containerKind}
                                     disabled={!editable}
-                                    onChange={(e) =>
-                                        patchParams({
-                                            containerKind: e.target.value as BusinessLayoutParams["containerKind"],
-                                        })
-                                    }
-                                >
-                                    <option value="sheet">板材</option>
-                                    <option value="strip">条带</option>
-                                    <option value="outline">不规则</option>
-                                </select>,
+                                    options={[
+                                        ["sheet", "板材"],
+                                        ["strip", "条带"],
+                                        ["outline", "不规则"],
+                                    ] as const}
+                                    onChange={(containerKind) => patchParams({ containerKind })}
+                                />,
                             )}
                             {cell(
                                 "旋转",
-                                <select
+                                <Seg
                                     value={params.rotations}
                                     disabled={!editable}
-                                    onChange={(e) =>
-                                        patchParams({ rotations: e.target.value as BusinessLayoutParams["rotations"] })
-                                    }
-                                >
-                                    <option value="free">自由</option>
-                                    <option value="quarter">90°</option>
-                                    <option value="half">半圈</option>
-                                    <option value="none">固定</option>
-                                </select>,
+                                    options={[
+                                        ["free", "自由"],
+                                        ["quarter", "90°"],
+                                        ["half", "半圈"],
+                                        ["none", "固定"],
+                                    ] as const}
+                                    onChange={(rotations) => patchParams({ rotations })}
+                                />,
                             )}
                             {cell(
-                                "时间(秒)",
+                                "时间",
                                 <input
+                                    className="step-mini"
                                     type="number"
                                     min={1}
                                     value={params.timeLimitSec}
@@ -255,6 +287,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             {cell(
                                 "宽 mm",
                                 <input
+                                    className="step-mini"
                                     type="number"
                                     min={1}
                                     value={params.binWidth}
@@ -265,6 +298,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             {cell(
                                 "长 mm",
                                 <input
+                                    className="step-mini"
                                     type="number"
                                     min={1}
                                     value={params.binLength}
@@ -273,8 +307,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                 />,
                             )}
                             {cell(
-                                "间隙 mm",
+                                "间隙",
                                 <input
+                                    className="step-mini"
                                     type="number"
                                     min={0}
                                     step={0.1}
@@ -286,6 +321,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             {cell(
                                 "套数",
                                 <input
+                                    className="step-mini"
                                     type="number"
                                     min={1}
                                     value={params.sets}
