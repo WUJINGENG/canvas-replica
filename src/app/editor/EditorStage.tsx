@@ -415,14 +415,17 @@ export function EditorStage({
                                 utilization: outcome.utilization,
                                 stripWidth: outcome.stripWidth,
                                 mode: outcome.mode,
-                                placements: outcome.placements.map((p) => ({
-                                    rid: p.rid,
-                                    copyIndex: p.copyIndex,
-                                    x: p.x,
-                                    y: p.y,
-                                    angle: p.angle,
-                                    bin: p.bin,
-                                })),
+                                /* 板框元数据（画布/导出共用；含长边交换后的实际尺寸）*/
+                                ...(outcome.costproSheets !== undefined ? { costproSheets: outcome.costproSheets } : {}),
+                                ...(outcome.costproPlateL !== undefined ? { costproPlateL: outcome.costproPlateL } : {}),
+                                ...(outcome.costproPlateW !== undefined ? { costproPlateW: outcome.costproPlateW } : {}),
+                                ...(outcome.costproGap !== undefined ? { costproGap: outcome.costproGap } : {}),
+                                ...(outcome.costproStripLength !== undefined
+                                    ? { costproStripLength: outcome.costproStripLength }
+                                    : {}),
+                                ...(outcome.costproPlates ? { costproPlates: outcome.costproPlates } : {}),
+                                /* 数据层虚拟条带 mm 坐标（y 向上）；画布的世界坐标在 LayoutStage 里转 */
+                                placements: outcome.placements,
                                 elapsedMs: outcome.elapsedMs,
                                 at: Date.now(),
                                 paramsHash: built.paramsHash,

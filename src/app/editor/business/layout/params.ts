@@ -147,6 +147,23 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
     const mode = modeOf(params.containerKind);
     const isOutline = params.containerKind === "outline";
     const outlineCount = isOutline ? (containers?.length ?? 0) : 0;
+    const isSheets = mode === "sheets";
+
+    /**
+     * 板尺寸规则（照 solver.worker.ts:365-370）：
+     *   binWidth  = 材料宽度（= 一张板沿 y 的高）
+     *   binLength = 板材模式 → 用户填的"长"（= 板沿 x 的宽）
+     *               条带模式 → **等于 binWidth**（条带没有"板长"概念，原版拿材料宽度占位）
+     *   板材模式若 binWidth > binLength 就**交换**（长边放 x 轴，否则板会变成竖条）
+     *   容器模式不交换（后端容器模式是 binLength=轮廓宽、binWidth=轮廓高）
+     */
+    let binW = Math.max(1, params.binWidth);
+    let binL = isSheets ? Math.max(1, params.binLength) : binW;
+    if (isSheets && !isOutline && binW > binL) {
+        const t = binW;
+        binW = binL;
+        binL = t;
+    }
 
     /* ── 引擎与容器形态的兼容性（不静默降级）── */
     if (params.engine === "nestfab" && mode === "strip") {
@@ -164,7 +181,7 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
 
     /* ── A3：板材尺寸（不规则容器模式由轮廓决定，跳过）── */
     if (!isOutline) {
-        if (!(params.binWidth > 0) || !(params.binLength > 0)) {
+        if (!(binW > 0) || !(binL > 0)) {
             return { ok: false, error: "板材尺寸无效：宽和长都要大于 0" };
         }
     }
@@ -172,16 +189,16 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
     /* ── A1/A2：边距 + 间距 不能把可用区吃光 ── */
     if (!isOutline) {
         const edge = Math.max(0, params.margin);
-        if (!(params.binWidth - 2 * edge > 0)) {
+        if (!(binW - 2 * edge > 0)) {
             return {
                 ok: false,
-                error: `边距过大（${edge}mm）：材料宽 ${params.binWidth}mm 减去两侧边距后已无可用区域`,
+                error: `边距过大（${edge}mm）：材料宽 ${binW}mm 减去两侧边距后已无可用区域`,
             };
         }
-        if (!(params.binWidth - 2 * params.spacing > 0)) {
+        if (!(binW - 2 * params.spacing > 0)) {
             return {
                 ok: false,
-                error: `间隙过大（${params.spacing}mm）：材料宽 ${params.binWidth}mm 减去两侧间隙后已无可用区域`,
+                error: `间隙过大（${params.spacing}mm）：材料宽 ${binW}mm 减去两侧间隙后已无可用区域`,
             };
         }
     }
@@ -228,8 +245,11 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
 
     const request: NestingRequest = {
         parts,
-        binWidth: params.binWidth,
-        binLength: params.binLength,
+        binWidth: binW,
+        binLength: binL,
+        /** 用户填的"长"（材料长度）。条带模式画绿框用它（Workspace.tsx:396-399），
+         *  但传给后端的 binLength 是 binWidth（solver.worker.ts:366）—— 两者必须分开存。 */
+        materialLengthMm: Math.max(1, params.binLength),
         spacing: Math.max(0, params.spacing),
         /* ★ 边距字段名是 edgeSpacingMm（不是 margin）—— nestfabStreamService.js:87 / sparrowNativeService.js:372 */
         edgeSpacingMm: Math.max(0, params.margin),

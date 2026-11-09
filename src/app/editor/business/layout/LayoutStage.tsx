@@ -1,213 +1,37 @@
 /**
- * 排版画布（**只认一种形态：虚拟条带**）
+ * 排版画布（= 源项目 `Workspace.tsx` 的角色：把 mm 数据画到 SVG）
  *
- * ══════════ 架构（照源项目 studio/src/workers/solver.worker.ts）══════════
- *   后端有两种坐标口径（条带绝对 / 板材板内），但画布**不做 if/else 分支**：
- *   布局换算全部在 business/layout/virtualStrip.ts（纯函数、可断言），
- *   这里只消费它的结果：
+ * ══════════ 坐标契约（照 Workspace.tsx:205 / 317-319，一字不改）══════════
+ *   数据层（本组件输入）：虚拟条带 mm 坐标，**y 向上为正**
+ *   世界（SVG）：x = xMm，y = **−yMm**
+ *   零件：`translate(xMm, −yMm) rotate(−angleDeg) scale(1, −1)`
+ *   板框：`x = plate.x, y = −plate.h, width = plate.w, height = plate.h`
+ *     （Workspace.tsx:379 原文 `<rect x={x0} y={-W} width={L} height={W}/>`）
  *
- *     VirtualStrip { stripWidth, stripHeight, plates[], items[] }
- *       · stripWidth / stripHeight → viewBox
- *       · plates[]  → 板边界虚线（多张板沿 **X 横向并排**，不是上下排）
- *       · items[]   → 零件（坐标已含板位移与边距）
+ *   ⚠ 每个零件自己带 `scale(1,−1)`，**不做外层整组翻转** —— 这是源项目的做法。
+ *     我上一版用"外层翻转+内层 translate/rotate"，数学上不等价（旋转中心与 y 方向都不同），
+ *     导致零件乱飞。这一版严格照抄。
  *
  * ══════════ 三态 ══════════
- *   未排   → strip 为 null，把零件按包围盒铺开展示
- *   排样中 → 用中间解（preview）构条带，实时摆放
- *   已排   → 用最终结果（result）构条带
+ *   未排   → 零件按包围盒铺开展示
+ *   排样中 → preview（中间解，可能重叠 —— 源项目文案"中间过程的排版可能有重叠"）
+ *   已排   → result
  */
 import { useMemo } from "react";
 import { V } from "@/shared/scopes";
 import type { BusinessLayoutParams, BusinessLayoutResult } from "../types";
 import type { LayoutGroup, LayoutPart } from "../flow/queries";
-import type { NestingPlacementOut, NestingPreview } from "./types";
-import { buildVirtualStrip, type VirtualStrip } from "./virtualStrip";
+import type { NestingPlacementOut, NestingPlateBox, NestingPreview } from "./types";
 
 /** viewBox 内边距（mm）*/
 const PAD_MM = 12;
-/** 未排态零件铺开时的间距（mm）*/
+/** 未排态零件铺开间距（mm）*/
 const LOOSE_GAP_MM = 30;
 
-/** 零件轮廓（已平移到自身包围盒左下角）*/
 type LocalShape = { d: string; w: number; h: number };
 
-export function LayoutStage({
-    group,
-    params,
-    result,
-    preview,
-    emptyText,
-}: {
-    group: LayoutGroup | null;
-    params: BusinessLayoutParams;
-    /** 已落库的最终结果（按分类取）*/
-    result?: BusinessLayoutResult;
-    /** 运行中的中间解（有它就用它 → 边排边看）*/
-    preview?: NestingPreview | null;
-    emptyText: string;
-}) {
-    /** 零件几何索引：rid → 归零后的轮廓 */
-    const shapes = useMemo(() => {
-        const map = new Map<string, LocalShape>();
-        for (const p of group?.parts ?? []) {
-            if (!p.points || p.points.length < 3) continue;
-            const local = normalizeToOrigin(p.points);
-            if (local.points.length < 3) continue;
-            map.set(p.rid, { d: pathOf(local.points), w: local.w, h: local.h });
-        }
-        return map;
-    }, [group]);
-
-    /**
-     * 虚拟条带（有结果/中间解才有）。
-     *
-     * mode 取值顺序：中间解 → 最终结果 → 按容器形态推断
-     * （容器"条带"→ strip；板材/不规则 → sheets）
-     */
-    const strip: VirtualStrip | null = useMemo(() => {
-        const placements: ReadonlyArray<NestingPlacementOut> | null =
-            preview && preview.placements.length
-                ? preview.placements
-                : result && result.placements.length
-                  ? result.placements
-                  : null;
-        if (!placements) return null;
-
-        const mode = preview?.mode ?? result?.mode ?? (params.containerKind === "strip" ? "strip" : "sheets");
-        const sheets = preview?.sheets ?? result?.sheets ?? 1;
-
-        return buildVirtualStrip(placements, mode, params.binLength, params.binWidth, params.margin, sheets);
-    }, [preview, result, params.binLength, params.binWidth, params.margin, params.containerKind]);
-
-    /* ── 未排：把零件铺开 ── */
-    const loose = useMemo(() => {
-        if (strip) return null;
-        const parts: LayoutPart[] = (group?.parts ?? []).filter((p) => p.points && p.points.length >= 3);
-        if (!parts.length) return null;
-
-        /* 按行铺开（列数取 √(n*1.8)，避免一行太长）*/
-        const perRow = Math.max(1, Math.round(Math.sqrt(parts.length * 1.8)));
-        let x = 0;
-        let y = 0;
-        let rowH = 0;
-        let col = 0;
-        const items: { key: string; x: number; y: number; d: string }[] = [];
-        let totalW = 0;
-
-        for (const p of parts) {
-            const shape = shapes.get(p.rid);
-            if (!shape) continue;
-            if (col >= perRow) {
-                x = 0;
-                y += rowH + LOOSE_GAP_MM;
-                rowH = 0;
-                col = 0;
-            }
-            items.push({ key: p.rid, x, y, d: shape.d });
-            x += shape.w + LOOSE_GAP_MM;
-            if (x > totalW) totalW = x;
-            rowH = Math.max(rowH, shape.h);
-            col += 1;
-        }
-        if (!items.length) return null;
-        return { items, w: Math.max(1, totalW), h: Math.max(1, y + rowH) };
-    }, [strip, group, shapes]);
-
-    /* ── 什么都没有 → 空态 ── */
-    if (!strip && !loose) {
-        return (
-            <div className="layout-stage" {...V}>
-                <div className="layout-canvas-empty" {...V}>
-                    {emptyText}
-                </div>
-            </div>
-        );
-    }
-
-    const worldW = strip ? strip.stripWidth : loose!.w;
-    const worldH = strip ? strip.stripHeight : loose!.h;
-    const vbW = worldW + PAD_MM * 2;
-    const vbH = worldH + PAD_MM * 2;
-
-    return (
-        <div className="layout-stage" {...V}>
-            <svg className="layout-stage-svg" viewBox={`0 0 ${vbW} ${vbH}`} preserveAspectRatio="xMidYMid meet" {...V}>
-                {/* 整组翻转：mm 的 y 向上 → SVG 的 y 向下；并把原点移到左上留出边距 */}
-                <g transform={`translate(${PAD_MM}, ${vbH - PAD_MM}) scale(1, -1)`}>
-                    {/* 板边界（多张板沿 X 横向并排）*/}
-                    {strip?.plates.map((plate) => (
-                        <rect
-                            key={`plate-${plate.index}`}
-                            x={plate.x}
-                            y={0}
-                            width={plate.w}
-                            height={plate.h}
-                            fill="none"
-                            stroke="var(--ink-faint)"
-                            strokeDasharray="8 5"
-                            strokeWidth={1}
-                            vectorEffect="non-scaling-stroke"
-                            {...V}
-                        />
-                    ))}
-
-                    {/* 已排/排中：零件 */}
-                    {strip?.items.map((it) => {
-                        const shape = shapes.get(it.rid);
-                        if (!shape) return null;
-                        return (
-                            <g
-                                key={`${it.rid}-${it.copyIndex}`}
-                                transform={`translate(${it.x}, ${it.y}) rotate(${-it.angle})`}
-                            >
-                                <path
-                                    d={shape.d}
-                                    fill="var(--canvas-param-fill)"
-                                    stroke="var(--accent)"
-                                    strokeWidth={1}
-                                    vectorEffect="non-scaling-stroke"
-                                    {...V}
-                                />
-                            </g>
-                        );
-                    })}
-
-                    {/* 未排：零件铺开 */}
-                    {loose?.items.map((it) => (
-                        <path
-                            key={it.key}
-                            d={it.d}
-                            transform={`translate(${it.x}, ${it.y})`}
-                            fill="var(--canvas-param-fill)"
-                            stroke="var(--accent)"
-                            strokeWidth={1}
-                            vectorEffect="non-scaling-stroke"
-                            {...V}
-                        />
-                    ))}
-                </g>
-            </svg>
-
-            {/* 右下角状态角标 */}
-            <div className="layout-stage-badge" {...V}>
-                {!strip
-                    ? `待排版 · ${loose!.items.length} 种`
-                    : preview
-                      ? `探索中 · ${strip.plates.length} 张 · ${strip.items.length} 件`
-                      : `已排 · ${strip.plates.length} 张 · ${((result?.utilization ?? 0) * 100).toFixed(1)}%`}
-            </div>
-        </div>
-    );
-}
-
-/* ══════════════ 几何小工具 ══════════════ */
-
-/** 把轮廓平移到自身包围盒左下角，并返回宽高 */
-function normalizeToOrigin(points: ReadonlyArray<readonly [number, number]>): {
-    points: Array<[number, number]>;
-    w: number;
-    h: number;
-} {
+/** 零件轮廓 → 归零的点集路径（后端排样时把轮廓归一化到原点，画的时候也要同口径）*/
+function localShapeOf(points: ReadonlyArray<readonly [number, number]>): LocalShape | null {
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -219,20 +43,200 @@ function normalizeToOrigin(points: ReadonlyArray<readonly [number, number]>): {
         if (x > maxX) maxX = x;
         if (y > maxY) maxY = y;
     }
-    if (!Number.isFinite(minX)) return { points: [], w: 0, h: 0 };
-    const out = points
-        .filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y))
-        .map(([x, y]) => [x - minX, y - minY] as [number, number]);
-    return { points: out, w: maxX - minX, h: maxY - minY };
+    if (!Number.isFinite(minX)) return null;
+    const pts = points.filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
+    if (pts.length < 3) return null;
+    let d = "";
+    pts.forEach(([x, y], i) => {
+        d += `${i === 0 ? "M" : "L"}${(x - minX).toFixed(2)} ${(y - minY).toFixed(2)} `;
+    });
+    return { d: `${d}Z`, w: maxX - minX, h: maxY - minY };
 }
 
-/** 点集 → SVG path */
-function pathOf(points: Array<[number, number]>): string {
-    if (points.length < 3) return "";
-    let d = "";
-    for (let i = 0; i < points.length; i += 1) {
-        const [x, y] = points[i];
-        d += `${i === 0 ? "M" : "L"}${x.toFixed(2)} ${y.toFixed(2)} `;
+/** 从落库结果还原板框（板材 N 个 / 条带 1 个）*/
+function platesOfResult(result: BusinessLayoutResult, params: BusinessLayoutParams): NestingPlateBox[] {
+    const L = Number(result.costproPlateL) || Number(params.binLength) || 1;
+    const H = Number(result.costproPlateW) || Number(params.binWidth) || 1;
+    const gap = Number(result.costproGap) || 0;
+    const n = Math.max(1, Number(result.costproSheets) || 1);
+    /* 条带模式：costproGap=0 且给了 stripLength → 只 1 个框，宽 = 材料长度 */
+    if (gap <= 0 && result.costproStripLength) {
+        return [{ index: 0, x: 0, w: Math.max(1, result.costproStripLength), h: H }];
     }
-    return `${d}Z`;
+    return Array.from({ length: n }, (_, i) => ({ index: i, x: i * (L + gap), w: L, h: H }));
+}
+
+export function LayoutStage({
+    group,
+    params,
+    result,
+    preview,
+    emptyText,
+}: {
+    group: LayoutGroup | null;
+    params: BusinessLayoutParams;
+    result?: BusinessLayoutResult;
+    preview?: NestingPreview | null;
+    emptyText: string;
+}) {
+    /** 零件几何索引：rid → 归零轮廓 */
+    const shapes = useMemo(() => {
+        const map = new Map<string, LocalShape>();
+        for (const p of group?.parts ?? []) {
+            if (!p.points || p.points.length < 3) continue;
+            const shape = localShapeOf(p.points);
+            if (shape) map.set(p.rid, shape);
+        }
+        return map;
+    }, [group]);
+
+    /* 当前要画的摆放与板框（排样中优先）*/
+    const plan = useMemo(() => {
+        const placements: ReadonlyArray<NestingPlacementOut> | null =
+            preview && preview.placements.length
+                ? preview.placements
+                : result && result.placements.length
+                  ? result.placements
+                  : null;
+        if (!placements) return null;
+
+        const plates: NestingPlateBox[] =
+            preview && preview.plates.length ? preview.plates : result ? platesOfResult(result, params) : [];
+
+        return { placements, plates, isLive: !!preview };
+    }, [preview, result, params]);
+
+    /* 未排：把零件铺开（世界坐标，y 取负后由外层 viewBox 处理）*/
+    const loose = useMemo(() => {
+        if (plan) return null;
+        const parts: LayoutPart[] = (group?.parts ?? []).filter((p) => p.points && p.points.length >= 3);
+        if (!parts.length) return null;
+        const perRow = Math.max(1, Math.round(Math.sqrt(parts.length * 1.8)));
+        const items: { key: string; x: number; y: number; d: string }[] = [];
+        let x = 0;
+        let y = 0;
+        let rowH = 0;
+        let col = 0;
+        let maxX = 0;
+        for (const p of parts) {
+            const shape = shapes.get(p.rid);
+            if (!shape) continue;
+            if (col >= perRow) {
+                x = 0;
+                y += rowH + LOOSE_GAP_MM;
+                rowH = 0;
+                col = 0;
+            }
+            items.push({ key: p.rid, x, y, d: shape.d });
+            x += shape.w + LOOSE_GAP_MM;
+            if (x > maxX) maxX = x;
+            rowH = Math.max(rowH, shape.h);
+            col += 1;
+        }
+        if (!items.length) return null;
+        return { items, w: Math.max(1, maxX), h: Math.max(1, y + rowH) };
+    }, [plan, group, shapes]);
+
+    if (!plan && !loose) {
+        return (
+            <div className="layout-stage" {...V}>
+                <div className="layout-canvas-empty" {...V}>
+                    {emptyText}
+                </div>
+            </div>
+        );
+    }
+
+    /* ── 世界坐标范围（x ≥ 0，y ≤ 0）──
+       板框/零件都在 y ∈ [−H, 0]；零件理论上不会超，但中间解可能 → 取实际最小值兜底 */
+    const worldW = plan
+        ? Math.max(
+              ...plan.plates.map((p) => p.x + p.w),
+              ...plan.placements.map((p) => p.xMm),
+              1,
+          )
+        : loose!.w;
+    const worldH = plan
+        ? Math.max(
+              ...plan.plates.map((p) => p.h),
+              ...plan.placements.map((p) => p.yMm + (shapes.get(p.rid)?.h ?? 0)),
+              1,
+          )
+        : loose!.h;
+
+    const vbW = worldW + PAD_MM * 2;
+    const vbH = worldH + PAD_MM * 2;
+
+    return (
+        <div className="layout-stage" {...V}>
+            <svg
+                className="layout-stage-svg"
+                /* 世界坐标 y 是负的 → viewBox 从 −(H+pad) 开始 */
+                viewBox={`${-PAD_MM} ${-(worldH + PAD_MM)} ${vbW} ${vbH}`}
+                preserveAspectRatio="xMidYMid meet"
+                {...V}
+            >
+                {/* 板框（照 Workspace.tsx:379：y = −W，height = W）*/}
+                {plan?.plates.map((plate) => (
+                    <rect
+                        key={`plate-${plate.index}`}
+                        x={plate.x}
+                        y={-plate.h}
+                        width={plate.w}
+                        height={plate.h}
+                        fill="none"
+                        stroke="var(--ink-faint)"
+                        strokeDasharray="8 5"
+                        strokeWidth={1}
+                        vectorEffect="non-scaling-stroke"
+                        {...V}
+                    />
+                ))}
+
+                {/* 已排 / 排中：零件 */}
+                {plan?.placements.map((p) => {
+                    const shape = shapes.get(p.rid);
+                    if (!shape) return null;
+                    return (
+                        <g
+                            key={`${p.rid}-${p.copyIndex}-${p.bin}`}
+                            /* 照 Workspace.tsx:205：translate(x, −y) rotate(−θ) scale(1, −1) */
+                            transform={`translate(${p.xMm} ${-p.yMm}) rotate(${-p.angleDeg}) scale(1 -1)`}
+                        >
+                            <path
+                                d={shape.d}
+                                fill="var(--canvas-param-fill)"
+                                stroke="var(--accent)"
+                                strokeWidth={1}
+                                vectorEffect="non-scaling-stroke"
+                                {...V}
+                            />
+                        </g>
+                    );
+                })}
+
+                {/* 未排：铺开（同样每个零件自带翻转，保证形状不变形）*/}
+                {loose?.items.map((it) => (
+                    <g key={it.key} transform={`translate(${it.x} ${-it.y}) scale(1 -1)`}>
+                        <path
+                            d={it.d}
+                            fill="var(--canvas-param-fill)"
+                            stroke="var(--accent)"
+                            strokeWidth={1}
+                            vectorEffect="non-scaling-stroke"
+                            {...V}
+                        />
+                    </g>
+                ))}
+            </svg>
+
+            <div className="layout-stage-badge" {...V}>
+                {!plan
+                    ? `待排版 · ${loose!.items.length} 种`
+                    : plan.isLive
+                      ? `探索中 · ${plan.plates.length} 张 · ${plan.placements.length} 件`
+                      : `已排 · ${plan.plates.length} 张 · ${((result?.utilization ?? 0) * 100).toFixed(1)}%`}
+            </div>
+        </div>
+    );
 }

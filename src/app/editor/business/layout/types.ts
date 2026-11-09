@@ -61,6 +61,13 @@ export type NestingRequest = {
     parts: NestingPartInput[];
     binWidth: number;
     binLength: number;
+    /**
+     * 用户填的"材料长度"(mm)。
+     * 条带模式：画绿框用它（Workspace.tsx:396-399 原文"绿框要按用户填写的材料长度画"），
+     *          但传给后端的 binLength 是 binWidth（solver.worker.ts:366）—— 两者必须分开。
+     * 板材模式：等于 binLength，不额外使用。
+     */
+    materialLengthMm?: number;
     /** 件间距（mm） */
     spacing: number;
     /** 板边距（mm）—— 两个引擎都吃这个字段 */
@@ -93,6 +100,18 @@ export type RawSolution = {
     [k: string]: unknown;
 };
 
+/** 一张板在虚拟条带上的位置（画布画框用；mm，y 向上）*/
+export type NestingPlateBox = {
+    /** 板序号（0 基）*/
+    index: number;
+    /** X 起点（mm）*/
+    x: number;
+    /** 板宽（沿 x，mm）*/
+    w: number;
+    /** 板高（沿 y，mm）*/
+    h: number;
+};
+
 /** 已归一化的中间解（供画布直接画）*/
 export type NestingPreview = {
     /** 第几次推进（越大越新）*/
@@ -108,23 +127,56 @@ export type NestingPreview = {
     placements: NestingPlacementOut[];
     /** 已用张数 */
     sheets: number;
-    /** 条带总长（sparrow 口径，mm）*/
+    /** 条带总长 / 板材总宽（mm）*/
     stripWidth: number;
+    /** 板高（材料宽度，mm）*/
+    stripHeight: number;
+    /** 每张板的位置（板材 N 个；条带 1 个）*/
+    plates: NestingPlateBox[];
 };
 
-/** 归一化后的摆放 */
+/**
+ * 归一化后的摆放 —— 字段对齐源项目 `Placement`（model.ts:21）：
+ *   `{ partId, copyIndex, xMm, yMm, angleDeg, reflected? }`
+ *
+ * 我们只把 partId 换成 rid（= 核对表行身份，反写用料表要用它），其余一字不改。
+ * ⚠ 这些是**数据层 mm 坐标**（虚拟条带坐标系，y 向上），不是画布坐标。
+ *   画布的"世界坐标"（y 取负）在 LayoutStage 里算，不许污染数据层。
+ */
 export type NestingPlacementOut = {
+    /** 行身份（= 源项目 partId 的角色）*/
     rid: string;
     copyIndex: number;
-    x: number;
-    y: number;
-    /** 角度（度）*/
-    angle: number;
-    /** 第几张板（0 基）*/
+    /** mm，虚拟条带坐标（x 沿材料长度方向）*/
+    xMm: number;
+    /** mm，虚拟条带坐标（y 沿材料宽度方向，**向上为正**）*/
+    yMm: number;
+    /** 角度（**度**，逆时针为正）*/
+    angleDeg: number;
+    /** 镜像标记（后端中间解才有；最终结果没有 → 取 false）*/
+    reflected?: boolean;
+    /** 第几张板（0 基；仅用于分组统计，不参与坐标）*/
     bin: number;
 };
 
-/** 归一化后的最终结果 */
+/**
+ * 一张板的元数据（照源项目 `Result.costproPlates[]`，画布/导出共用）。
+ * 只保留画布与后续导出真正需要的字段，字段名与源项目一致。
+ */
+export type NestingPlateMeta = {
+    /** 官方编号（1 起）*/
+    index: number;
+    /** 板名（'Sheet 1' / '皮 1'）*/
+    name?: string;
+    /** 该板件数 */
+    items: number;
+    /** 该板已排长度（mm，板内坐标）*/
+    usedMm?: number;
+    /** 该板利用率（百分数）*/
+    utilization?: number;
+};
+
+/** 归一化后的最终结果（数据层 mm，可直接落库/导出）*/
 export type NestingOutcome = {
     engine: "sparrow" | "nestfab";
     /**
@@ -138,10 +190,27 @@ export type NestingOutcome = {
     utilization: number;
     density: number;
     stripWidth: number;
+    /** 板高（材料宽度，mm）*/
+    stripHeight: number;
     placements: NestingPlacementOut[];
     elapsedMs: number;
     /** 未排进去的件数（>0 时提示）*/
     unplaced: number;
+
+    /* ───── 以下字段照源项目 Result 的 costpro*（画布画板框 + 导出用）───── */
+
+    /** 用板张数（画板框个数）*/
+    costproSheets?: number;
+    /** 板长（mm）= 一张板沿 x 方向的宽度 */
+    costproPlateL?: number;
+    /** 板宽（mm）= 一张板沿 y 方向的高度 */
+    costproPlateW?: number;
+    /** 板间视觉间隙（mm）*/
+    costproGap?: number;
+    /** 条带模式：绿框宽度 = **用户填写的材料长度**（不是已排长度）*/
+    costproStripLength?: number;
+    /** 逐板元数据 */
+    costproPlates?: NestingPlateMeta[];
 };
 
 /* ═══════════════════ ③ 运行态（界面内存态）═══════════════════ */

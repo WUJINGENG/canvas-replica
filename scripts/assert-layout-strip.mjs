@@ -1,34 +1,28 @@
 // src/app/editor/business/layout/virtualStrip.ts
 var SHEET_GAP_MM = 100;
-function buildVirtualStrip(placements, mode, binLength, binWidth, edge, sheetCount) {
-  const plateW = Math.max(1, binLength);
-  const plateH = Math.max(1, binWidth);
+function buildVirtualStrip(placements, mode, plateL, plateW, edge, sheetCount) {
+  const L = Math.max(1, plateL);
+  const W = Math.max(1, plateW);
   const e = Math.max(0, edge);
   const isSheets = mode === "sheets";
   const usedMaxBin = placements.length ? Math.max(...placements.map((p) => p.bin)) : 0;
   const count = Math.max(1, sheetCount, usedMaxBin + 1);
-  const plates = Array.from({ length: count }, (_, i) => ({
+  const plates = isSheets ? Array.from({ length: count }, (_, i) => ({
     index: i,
-    x: isSheets ? i * (plateW + SHEET_GAP_MM) : i * plateW,
-    w: plateW,
-    h: plateH
-  }));
-  const items = placements.map((p) => {
-    const plate = plates[Math.min(Math.max(0, p.bin), plates.length - 1)];
+    x: i * (L + SHEET_GAP_MM),
+    w: L,
+    h: W
+  })) : [{ index: 0, x: 0, w: L, h: W }];
+  const out = placements.map((p) => {
+    const plateX = isSheets ? plates[Math.min(Math.max(0, p.bin), plates.length - 1)].x : 0;
     return {
-      rid: p.rid,
-      copyIndex: p.copyIndex,
-      x: isSheets ? p.x + plate.x + e : p.x + e,
-      y: p.y + e,
-      angle: p.angle
+      ...p,
+      xMm: p.xMm + plateX + e,
+      yMm: p.yMm + e
     };
   });
-  const platesRight = count * plateW + (isSheets ? (count - 1) * SHEET_GAP_MM : 0);
-  const itemsRight = items.length ? Math.max(...items.map((it) => it.x)) : 0;
-  const stripWidth = Math.max(platesRight, itemsRight) + e;
-  const itemsTop = items.length ? Math.max(...items.map((it) => it.y)) : 0;
-  const stripHeight = Math.max(plateH + 2 * e, itemsTop + e);
-  return { stripWidth, stripHeight, plates, items };
+  const width = isSheets ? (count - 1) * (L + SHEET_GAP_MM) + L : L;
+  return { placements: out, plates, width, height: W };
 }
 
 // scripts/assert-layout-strip.ts
@@ -50,80 +44,122 @@ function near(name, actual, expected, eps, evidence) {
     \u671F\u671B=${expected}\xB1${eps}
     \u4F9D\u636E=${evidence}`);
 }
-function pl(bin, x, y, angle = 0, rid = "r1", copyIndex = 0) {
-  return { rid, copyIndex, x, y, angle, bin };
+var mul = (m, n) => [
+  m[0] * n[0] + m[2] * n[1],
+  m[1] * n[0] + m[3] * n[1],
+  m[0] * n[2] + m[2] * n[3],
+  m[1] * n[2] + m[3] * n[3],
+  m[0] * n[4] + m[2] * n[5] + m[4],
+  m[1] * n[4] + m[3] * n[5] + m[5]
+];
+var apply = (m, p) => [
+  m[0] * p[0] + m[2] * p[1] + m[4],
+  m[1] * p[0] + m[3] * p[1] + m[5]
+];
+var T = (x, y) => [1, 0, 0, 1, x, y];
+var R = (deg) => {
+  const r = deg * Math.PI / 180;
+  return [Math.cos(r), Math.sin(r), -Math.sin(r), Math.cos(r), 0, 0];
+};
+var S = (sx, sy) => [sx, 0, 0, sy, 0, 0];
+var canvasMatrix = (xMm, yMm, angleDeg) => mul(mul(T(xMm, -yMm), R(-angleDeg)), S(1, -1));
+var modelMatrix = (xMm, yMm, angleDeg) => mul(T(xMm, yMm), R(angleDeg));
+{
+  const pts = [
+    [0, 0],
+    [10, 0],
+    [10, 10],
+    [0, 10]
+  ];
+  const xMm = 50;
+  const yMm = 20;
+  const angle = 90;
+  const cm = canvasMatrix(xMm, yMm, angle);
+  const mm = modelMatrix(xMm, yMm, angle);
+  for (const p of pts) {
+    const svgPt = apply(cm, p);
+    const mmPt = apply(mm, p);
+    near(`SVG x == mm x\uFF08\u70B9 ${p}\uFF09`, svgPt[0], mmPt[0], 1e-9, "Workspace.tsx:205 vs validate.ts:5-8");
+    near(`SVG y == \u2212mm y\uFF08\u70B9 ${p}\uFF09`, svgPt[1], -mmPt[1], 1e-9, "Workspace.tsx:317-319\u300C\u96F6\u4EF6\u843D\u5728 y \u2208 [-W,0]\u300D");
+  }
+  const corner1 = apply(cm, [10, 0]);
+  near("\u624B\u7B97\uFF1A\u89D2 (10,0) \u2192 SVG x = 50", corner1[0], 50, 1e-9, "R(90)\xB7(10,0)=(0,10)\uFF0C+t=(50,30)");
+  near("\u624B\u7B97\uFF1A\u89D2 (10,0) \u2192 SVG y = \u221230", corner1[1], -30, 1e-9, "\u540C\u4E0A\uFF0Cy \u53D6\u8D1F");
+  const corner2 = apply(cm, [0, 10]);
+  near("\u624B\u7B97\uFF1A\u89D2 (0,10) \u2192 SVG x = 40", corner2[0], 40, 1e-9, "R(90)\xB7(0,10)=(\u221210,0)\uFF0C+t=(40,20)");
+  near("\u624B\u7B97\uFF1A\u89D2 (0,10) \u2192 SVG y = \u221220", corner2[1], -20, 1e-9, "\u540C\u4E0A\uFF0Cy \u53D6\u8D1F");
 }
-var BIN_L = 2e3;
-var BIN_W = 1e3;
-var EDGE = 5;
+{
+  const cm = canvasMatrix(30, 40, 0);
+  const p = apply(cm, [10, 5]);
+  near("0\xB0\uFF1ASVG x = xMm + px", p[0], 40, 1e-9, "\u65E0\u65CB\u8F6C\u65F6\u76F4\u63A5\u5E73\u79FB");
+  near("0\xB0\uFF1ASVG y = \u2212(yMm + py)", p[1], -45, 1e-9, "y \u53D6\u8D1F");
+}
 eq("SHEET_GAP_MM = 100", SHEET_GAP_MM, 100, "solver.worker.ts:52 \u539F\u6587\u503C");
 {
-  const strip = buildVirtualStrip([pl(0, 0, 0), pl(1, 2e3 + 10, 20)], "strip", BIN_L, BIN_W, EDGE, 2);
-  eq("\u6761\u5E26 x +edge", strip.items[0].x, 0 + EDGE, "solver.worker.ts:276 x + e");
-  eq("\u6761\u5E26 y +edge", strip.items[0].y, 0 + EDGE, "solver.worker.ts:277 y + e");
-  eq(
-    "\u6761\u5E26\u677F\u8D77\u70B9\u8FDE\u7EED\uFF08\u65E0\u95F4\u9699\uFF09",
-    strip.plates.map((p) => p.x),
-    [0, BIN_L],
-    "sparrowNativeService.js:460 sheetIndex=floor(cx/binLength) \u2192 \u677F\u662F\u5207\u5206\u4E0D\u662F\u5E76\u6392"
-  );
-  near("\u6761\u5E26\u603B\u957F = \u677F\u6570\xD7\u677F\u5BBD", strip.stripWidth, 2 * BIN_L + EDGE, 1e-6, "\u677F\u8986\u76D6\u8303\u56F4 + edge");
+  const pl = (bin, x, y) => ({
+    rid: "r1",
+    copyIndex: 0,
+    xMm: x,
+    yMm: y,
+    angleDeg: 0,
+    bin
+  });
+  const strip = buildVirtualStrip([pl(0, 10, 20)], "strip", 2e3, 1e3, 5, 1);
+  near("\u6761\u5E26 x + edge", strip.placements[0].xMm, 15, 1e-9, "solver.worker.ts:717 offsetSolution");
+  near("\u6761\u5E26 y + edge", strip.placements[0].yMm, 25, 1e-9, "\u540C\u4E0A\uFF08x/y \u90FD\u52A0\uFF09");
+  eq("\u6761\u5E26\u53EA 1 \u4E2A\u6846", strip.plates.length, 1, "Workspace.tsx:396-399 \u6761\u5E26\u53EA\u753B 1 \u4E2A\u7EFF\u6846");
+  near("\u6761\u5E26\u6846\u5BBD = \u6750\u6599\u957F\u5EA6", strip.plates[0].w, 2e3, 1e-9, "\u7EFF\u6846\u6309\u7528\u6237\u586B\u7684\u6750\u6599\u957F\u5EA6\u753B");
 }
 {
-  const strip = buildVirtualStrip([pl(0, 10, 20), pl(1, 30, 40)], "sheets", BIN_L, BIN_W, EDGE, 2);
-  const gap = SHEET_GAP_MM;
-  near("\u677F\u6750\u7B2C0\u5F20 x", strip.items[0].x, 10 + 0 + EDGE, 1e-6, "solver.worker.ts:231 \u677F\u8D77\u70B9+\u6BB5\u5185\u504F\u79FB+edge");
-  near("\u677F\u6750\u7B2C0\u5F20 y", strip.items[0].y, 20 + EDGE, 1e-6, "solver.worker.ts:232 y \u53EA\u52A0 edge");
-  near("\u677F\u6750\u7B2C1\u5F20 x", strip.items[1].x, 30 + (BIN_L + gap) + EDGE, 1e-6, "\u677F 1 \u8D77\u70B9 = \u677F\u5BBD+\u95F4\u9699");
+  const pl = (bin, x, y) => ({
+    rid: "r1",
+    copyIndex: 0,
+    xMm: x,
+    yMm: y,
+    angleDeg: 0,
+    bin
+  });
+  const strip = buildVirtualStrip([pl(0, 10, 20), pl(1, 30, 40)], "sheets", 2e3, 1e3, 5, 2);
+  near("\u677F\u6750\u7B2C0\u5F20 x", strip.placements[0].xMm, 10 + 0 + 5, 1e-9, "\u677F\u8D77\u70B90 + edge");
+  near("\u677F\u6750\u7B2C0\u5F20 y", strip.placements[0].yMm, 20 + 5, 1e-9, "y \u53EA\u52A0 edge");
+  near(
+    "\u677F\u6750\u7B2C1\u5F20 x",
+    strip.placements[1].xMm,
+    30 + (2e3 + 100) + 5,
+    1e-9,
+    "solver.worker.ts:221 `i*(plateL+gap)`"
+  );
   near(
     "\u677F\u6750\u7B2C1\u5F20 y\uFF08\u4E0D\u52A0\u677F\u4F4D\u79FB\uFF09",
-    strip.items[1].y,
-    40 + EDGE,
-    1e-6,
-    "solver.worker.ts:218 \u539F\u6587\u300Cy \u4E0D\u52A0\u4F4D\u79FB\uFF08\u8BC1\u636E\uFF1A\u5B98\u65B9 refY \u4E0D\u53C2\u4E0E\u96F6\u4EF6\u5B9A\u4F4D\uFF09\u300D"
+    strip.placements[1].yMm,
+    40 + 5,
+    1e-9,
+    "solver.worker.ts:218\u300Cy \u4E0D\u52A0\u4F4D\u79FB\uFF08\u5B98\u65B9 refY \u4E0D\u53C2\u4E0E\u96F6\u4EF6\u5B9A\u4F4D\uFF09\u300D"
   );
   eq(
     "\u677F\u6CBF X \u5E76\u6392",
     strip.plates.map((p) => p.x),
-    [0, BIN_L + gap],
-    "\u7528\u6237\u53E3\u5F84 2026-11-09\uFF1AX \u6A2A\u5411\u6392\u5F00\uFF0C\u4E0D\u8981\u4E0A\u4E0B\u63A5\u4E00\u8D77"
+    [0, 2e3 + 100],
+    "export/svg.ts:31 `(n-1)*(L+gap)+L` \u540C\u6E90"
   );
-  near(
-    "\u677F\u6750\u603B\u957F = 2*\u677F\u5BBD + 1*\u95F4\u9699",
-    strip.stripWidth,
-    2 * BIN_L + gap + EDGE,
-    1e-6,
-    "\u677F\u8986\u76D6\u8303\u56F4\uFF08\u542B\u95F4\u9699\uFF09+ edge"
+  near("\u6574\u6761\u5BBD\u5EA6 = (n-1)*(L+gap)+L", strip.width, 2e3 + 100 + 2e3, 1e-9, "export/svg.ts:31");
+}
+{
+  const strip = buildVirtualStrip([], "sheets", 2e3, 1e3, 0, 0);
+  eq("\u7A7A\u6446\u653E\u4E5F\u6709 1 \u5F20\u677F", strip.plates.length, 1, "Math.max(1, ...)");
+  const s2 = buildVirtualStrip(
+    [{ rid: "r", copyIndex: 0, xMm: 0, yMm: 0, angleDeg: 0, bin: 3 }],
+    "sheets",
+    2e3,
+    1e3,
+    0,
+    1
   );
-  near("\u677F\u6750\u603B\u9AD8 = \u677F\u5BBD\u65B9\u5411\u5C3A\u5BF8", strip.stripHeight, BIN_W + 2 * EDGE, 1e-6, "\u591A\u5F20\u677F\u4E0D\u53E0\u9AD8");
-}
-{
-  const strip = buildVirtualStrip([pl(0, 0, 0), pl(1, 3e3, 0)], "sheets", BIN_L, BIN_W, EDGE, 2);
-  near(
-    "\u603B\u957F\u8986\u76D6\u6700\u53F3\u96F6\u4EF6",
-    strip.stripWidth,
-    3e3 + (BIN_L + SHEET_GAP_MM) + EDGE + EDGE,
-    1e-6,
-    "solver.worker.ts:246-250 maxRight \u5FC5\u987B\u8986\u76D6\u5B9E\u9645\u6446\u4F4D"
-  );
-}
-{
-  const s1 = buildVirtualStrip([], "strip", BIN_L, BIN_W, EDGE, 0);
-  eq("\u7A7A\u6446\u653E\u4E5F\u6709 1 \u5F20\u677F", s1.plates.length, 1, "Math.max(1, ...)");
-  const s2 = buildVirtualStrip([pl(3, 0, 0)], "sheets", BIN_L, BIN_W, EDGE, 1);
-  eq("\u677F\u53F7 3 \u2192 \u81F3\u5C11 4 \u5F20\u677F", s2.plates.length, 4, "usedMaxBin+1\uFF0C\u5426\u5219\u96F6\u4EF6\u4F1A\u753B\u5230\u677F\u5916");
-}
-{
-  const strip = buildVirtualStrip([pl(0, 0, 0)], "strip", BIN_L, BIN_W, 0, 1);
-  eq("edge=0 \u65F6 x \u4E0D\u504F\u79FB", strip.items[0].x, 0, "offsetSolution \u91CC e=0");
-  near("edge=0 \u65F6\u603B\u957F = \u677F\u5BBD", strip.stripWidth, BIN_L, 1e-6, "\u65E0\u989D\u5916\u8FB9\u8DDD");
-}
-{
-  const strip = buildVirtualStrip([pl(0, 0, 0, 90)], "strip", BIN_L, BIN_W, EDGE, 1);
-  eq("\u89D2\u5EA6\u539F\u6837\uFF0890 \u5EA6\u4E0D\u6362\u7B97\uFF09", strip.items[0].angle, 90, "sparrowNativeService.js:448/452");
+  eq("\u677F\u53F7 3 \u2192 \u81F3\u5C11 4 \u5F20", s2.plates.length, 4, "\u5426\u5219\u96F6\u4EF6\u753B\u5230\u677F\u5916");
 }
 console.log(`
-[\u865A\u62DF\u6761\u5E26] \u901A\u8FC7 ${pass} \u6761`);
+[\u865A\u62DF\u6761\u5E26+\u4E16\u754C\u5750\u6807] \u901A\u8FC7 ${pass} \u6761`);
 if (failures.length) {
   console.error(`\u5931\u8D25 ${failures.length} \u6761\uFF1A
 `);
@@ -131,4 +167,4 @@ if (failures.length) {
 `);
   process.exit(1);
 }
-console.log("[\u865A\u62DF\u6761\u5E26] \u5168\u90E8\u901A\u8FC7 \u2705");
+console.log("[\u865A\u62DF\u6761\u5E26+\u4E16\u754C\u5750\u6807] \u5168\u90E8\u901A\u8FC7 \u2705");

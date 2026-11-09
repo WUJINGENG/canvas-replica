@@ -21,7 +21,43 @@ var COL = Object.fromEntries(REVIEW_COLUMNS.map((column, index) => [column.key, 
 var REVIEW_HEADERS = REVIEW_COLUMNS.map((column) => column.zh);
 var FIELD_ORDER = REVIEW_COLUMNS.filter((column) => column.recognized).map((column) => column.key);
 
+// src/app/editor/business/layout/virtualStrip.ts
+var SHEET_GAP_MM = 100;
+function buildVirtualStrip(placements, mode, plateL, plateW, edge, sheetCount) {
+  const L = Math.max(1, plateL);
+  const W = Math.max(1, plateW);
+  const e = Math.max(0, edge);
+  const isSheets = mode === "sheets";
+  const usedMaxBin = placements.length ? Math.max(...placements.map((p) => p.bin)) : 0;
+  const count = Math.max(1, sheetCount, usedMaxBin + 1);
+  const plates = isSheets ? Array.from({ length: count }, (_, i) => ({
+    index: i,
+    x: i * (L + SHEET_GAP_MM),
+    w: L,
+    h: W
+  })) : [{ index: 0, x: 0, w: L, h: W }];
+  const out = placements.map((p) => {
+    const plateX = isSheets ? plates[Math.min(Math.max(0, p.bin), plates.length - 1)].x : 0;
+    return {
+      ...p,
+      xMm: p.xMm + plateX + e,
+      yMm: p.yMm + e
+    };
+  });
+  const width = isSheets ? (count - 1) * (L + SHEET_GAP_MM) + L : L;
+  return { placements: out, plates, width, height: W };
+}
+
 // src/app/editor/business/layout/client.ts
+function stripContextOf(request) {
+  const isSheets = request.mode === "sheets";
+  return {
+    mode: request.mode,
+    plateL: isSheets ? request.binLength : request.materialLengthMm ?? request.binLength,
+    plateW: request.binWidth,
+    edge: request.edgeSpacingMm
+  };
+}
 function identityOf(raw, ridByIndex) {
   const rawName = typeof raw.name === "string" ? raw.name : "";
   if (rawName) {
@@ -36,33 +72,45 @@ function identityOf(raw, ridByIndex) {
   if (Number.isFinite(idx) && ridByIndex[idx]) return { rid: ridByIndex[idx], copyIndex: null };
   return { rid: "", copyIndex: null };
 }
-function placementOf(raw, ridByIndex, fallbackCopy) {
+function placementOf(raw, ridByIndex, fallbackCopy, bin) {
   const { rid, copyIndex } = identityOf(raw, ridByIndex);
   if (!rid) return null;
-  const ptsRaw = raw.points;
-  const points = Array.isArray(ptsRaw) ? ptsRaw.map((q) => Array.isArray(q) ? [Number(q[0]), Number(q[1])] : [NaN, NaN]).filter(([x2, y2]) => Number.isFinite(x2) && Number.isFinite(y2)) : [];
-  let x = NaN;
-  let y = NaN;
   const tr = raw.translation;
+  let xMm = NaN;
+  let yMm = NaN;
   if (Array.isArray(tr) && tr.length >= 2) {
-    x = Number(tr[0]);
-    y = Number(tr[1]);
+    xMm = Number(tr[0]);
+    yMm = Number(tr[1]);
   }
-  if (!Number.isFinite(x) || !Number.isFinite(y)) {
-    if (!points.length) return null;
-    x = Math.min(...points.map((p) => p[0]));
-    y = Math.min(...points.map((p) => p[1]));
+  if (!Number.isFinite(xMm) || !Number.isFinite(yMm)) {
+    const pts = raw.points;
+    if (!Array.isArray(pts) || !pts.length) return null;
+    const xs = [];
+    const ys = [];
+    for (const q of pts) {
+      if (!Array.isArray(q)) continue;
+      const x = Number(q[0]);
+      const y = Number(q[1]);
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        xs.push(x);
+        ys.push(y);
+      }
+    }
+    if (!xs.length) return null;
+    xMm = Math.min(...xs);
+    yMm = Math.min(...ys);
   }
-  const rawAngle = Number(raw.rotation ?? raw.angle ?? raw.angleDeg ?? 0);
-  const angle = rawAngle;
-  const bin = Number(raw.sheetIndex ?? raw.sheet ?? 0) || 0;
+  const angleRaw = Number(raw.rotation ?? raw.angle ?? raw.angleDeg ?? 0);
+  const rawBin = Number(raw.sheetIndex ?? raw.sheet ?? bin);
+  const reflected = raw.reflected;
   return {
     rid,
     copyIndex: copyIndex ?? fallbackCopy,
-    x,
-    y,
-    angle: Number.isFinite(angle) ? Number(angle.toFixed(3)) : 0,
-    bin: Math.max(0, Math.trunc(bin))
+    xMm,
+    yMm,
+    angleDeg: Number.isFinite(angleRaw) ? Number(angleRaw.toFixed(4)) : 0,
+    ...reflected === true ? { reflected: true } : {},
+    bin: Number.isFinite(rawBin) ? Math.max(0, Math.trunc(rawBin)) : 0
   };
 }
 function assignCopyIndex(list) {
@@ -74,29 +122,76 @@ function assignCopyIndex(list) {
     return { ...p, copyIndex: next };
   });
 }
-function normalizeOutcome(resultRaw, engine, ridByIndex) {
+function collectRaw(items, ridByIndex, bin) {
+  const out = [];
+  for (const raw of items) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw;
+    if (r.transformation && !r.points) {
+      const idx = Number(r.item_id);
+      const rid = ridByIndex[idx] ?? "";
+      if (!rid) continue;
+      const t = r.transformation;
+      out.push({
+        rid,
+        copyIndex: 0,
+        xMm: Number(t.translation?.[0] ?? 0) || 0,
+        yMm: Number(t.translation?.[1] ?? 0) || 0,
+        angleDeg: Number(t.rotation ?? 0) || 0,
+        ...t.reflected === true ? { reflected: true } : {},
+        bin
+      });
+      continue;
+    }
+    const one = placementOf(r, ridByIndex, 0, bin);
+    if (one) out.push(one);
+  }
+  return out;
+}
+function normalizeOutcome(resultRaw, ctx, ridByIndex) {
   const rawList = Array.isArray(resultRaw.placements) ? resultRaw.placements : [];
-  const list = rawList.map((raw) => placementOf(raw, ridByIndex, 0)).filter((p) => !!p);
-  if (!list.length) return null;
-  const placements = assignCopyIndex(list);
+  const raw = collectRaw(rawList, ridByIndex, 0);
+  if (!raw.length) return null;
+  const withCopy = assignCopyIndex(raw);
   const sheetsRaw = Number(resultRaw.sheets);
-  const sheets = Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : Math.max(...placements.map((p) => p.bin)) + 1;
+  const sheetCount = Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : Math.max(...withCopy.map((p) => p.bin)) + 1;
+  const backendStripWidth = Number(resultRaw.stripWidth ?? resultRaw.strip_width ?? 0) || 0;
+  const realSheets = Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : ctx.mode === "sheets" ? sheetCount : Math.max(1, Math.ceil((backendStripWidth - 1e-6) / Math.max(1, ctx.plateW)));
+  const strip = buildVirtualStrip(withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount);
   const utilRaw = Number(resultRaw.utilization ?? 0);
   const utilization = Number.isFinite(utilRaw) ? Math.min(1, Math.max(0, utilRaw / 100)) : 0;
-  const densityRaw = Number(resultRaw.density ?? 0);
-  const density = Number.isFinite(densityRaw) ? densityRaw : 0;
-  const unplaced = Math.max(0, Math.trunc(Number(resultRaw.unplaced ?? 0) || 0));
-  const mode = resultRaw.mode === "sheets" ? "sheets" : "strip";
+  const plates = strip.plates.map((_plate, i) => {
+    const inPlate = strip.placements.filter((p) => p.bin === i);
+    const official = Array.isArray(resultRaw.bins) ? resultRaw.bins : [];
+    const bin = official[i];
+    return {
+      index: Number(bin?.index) || i + 1,
+      name: bin?.name ? String(bin.name) : void 0,
+      items: inPlate.length,
+      utilization: Number.isFinite(Number(bin?.utilization)) ? Number(bin.utilization) : void 0
+    };
+  });
+  const engineRaw = String(resultRaw.engine ?? "").toLowerCase();
   return {
-    engine: engine === "nestfab" ? "nestfab" : "sparrow",
-    mode,
-    sheets,
+    engine: engineRaw.includes("nestfab") ? "nestfab" : "sparrow",
+    mode: ctx.mode,
+    /* sheets = 实际板数（报表口径）*/
+    sheets: realSheets,
     utilization,
-    density,
-    stripWidth: Number(resultRaw.stripWidth ?? 0) || 0,
-    placements,
+    density: Number(resultRaw.density ?? 0) || 0,
+    /* stripWidth = 后端条带总长（条带模式）；板材模式下它是单板宽，画框用 costproPlateL */
+    stripWidth: backendStripWidth || strip.width,
+    stripHeight: strip.height,
+    placements: strip.placements,
     elapsedMs: Number(resultRaw.elapsedMs ?? 0) || 0,
-    unplaced
+    unplaced: Math.max(0, Math.trunc(Number(resultRaw.unplaced ?? 0) || 0)),
+    /* costproSheets = 画几个框（板材 N 个 / 条带 1 个）*/
+    costproSheets: strip.plates.length,
+    costproPlateL: ctx.plateL,
+    costproPlateW: ctx.plateW,
+    costproGap: ctx.mode === "sheets" ? 100 : 0,
+    costproStripLength: ctx.mode === "sheets" ? void 0 : ctx.plateL,
+    costproPlates: plates
   };
 }
 
@@ -159,7 +254,8 @@ var square = (x, y) => [
       }
     ]
   };
-  const out = normalizeOutcome(raw, "sparrow", ["r1"]);
+  const ctx = stripContextOf({ mode: "strip", binWidth: 1e3, binLength: 1e3, materialLengthMm: 2e3, edgeSpacingMm: 0 });
+  const out = normalizeOutcome(raw, ctx, ["r1"]);
   if (!out) {
     failures.push("sparrow \u5F52\u4E00\u5316\u8FD4\u56DE null\uFF08\u4E0D\u5E94\u8BE5\uFF09");
   } else {
@@ -167,9 +263,9 @@ var square = (x, y) => [
     eq("\u5F20\u6570\u539F\u6837", out.sheets, 2, "sparrowNativeService.js:493");
     eq("\u6761\u5E26\u603B\u957F", out.stripWidth, 4880, "sparrowNativeService.js:495");
     eq("\u4EF6\u6570", out.placements.length, 2, "\u4E24\u4EF6\u90FD\u8981\u4FDD\u7559");
-    eq("\u7B2C\u4E00\u4EF6\u89D2\u5EA6\u539F\u6837\uFF08\u5EA6\uFF0C\u4E0D\u6362\u7B97\uFF09", out.placements[0].angle, 90, "sparrowNativeService.js:448 rotation \u5373\u5EA6");
-    eq("\u7B2C\u4E00\u4EF6 x", out.placements[0].x, 10, "translation[0]");
-    eq("\u7B2C\u4E00\u4EF6 y", out.placements[0].y, 20, "translation[1]");
+    eq("\u7B2C\u4E00\u4EF6\u89D2\u5EA6\u539F\u6837\uFF08\u5EA6\uFF0C\u4E0D\u6362\u7B97\uFF09", out.placements[0].angleDeg, 90, "sparrowNativeService.js:448 rotation \u5373\u5EA6");
+    eq("\u7B2C\u4E00\u4EF6 x", out.placements[0].xMm, 10, "translation[0]");
+    eq("\u7B2C\u4E00\u4EF6 y", out.placements[0].yMm, 20, "translation[1]");
     eq("\u7B2C\u4E00\u4EF6\u677F\u53F7", out.placements[0].bin, 0, "sheetIndex");
     eq("\u7B2C\u4E8C\u4EF6\u677F\u53F7", out.placements[1].bin, 1, "sheetIndex");
     eq(
@@ -208,11 +304,12 @@ var square = (x, y) => [
       }
     ]
   };
-  const out = normalizeOutcome(raw, "nestfab", []);
+  const ctx = stripContextOf({ mode: "strip", binWidth: 1e3, binLength: 1e3, materialLengthMm: 2e3, edgeSpacingMm: 0 });
+  const out = normalizeOutcome(raw, ctx, []);
   if (!out) {
     failures.push("nestfab \u5F52\u4E00\u5316\u8FD4\u56DE null\uFF08\u4E0D\u5E94\u8BE5\uFF09");
   } else {
-    eq("nestfab \u89D2\u5EA6\u4E0D\u6362\u7B97\uFF08\u5DF2\u662F\u5EA6\uFF09", out.placements[0].angle, 45, "nestfabService.js parseResultCSV \u5DF2 \xD7180/\u03C0");
+    eq("nestfab \u89D2\u5EA6\u4E0D\u6362\u7B97\uFF08\u5DF2\u662F\u5EA6\uFF09", out.placements[0].angleDeg, 45, "nestfabService.js parseResultCSV \u5DF2 \xD7180/\u03C0");
     eq("nestfab rid \u4ECE name \u62C6\u51FA", out.placements[0].rid, "r9", "name \u5F62\u5982 rid#copyIndex");
     eq(
       "nestfab copyIndex \u53D6 #\u540E\u6570\u5B57",
@@ -225,7 +322,8 @@ var square = (x, y) => [
   }
 }
 {
-  const out = normalizeOutcome({ placements: [] }, "sparrow", []);
+  const ctx = stripContextOf({ mode: "strip", binWidth: 1e3, binLength: 1e3, materialLengthMm: 2e3, edgeSpacingMm: 0 });
+  const out = normalizeOutcome({ placements: [] }, ctx, []);
   eq("\u7A7A\u7ED3\u679C \u2192 null", out, null, "\u4E0A\u5C42\u636E\u6B64\u63D0\u793A\u300C\u96F6\u4EF6\u53EF\u80FD\u5168\u90E8\u6CA1\u6392\u8FDB\u53BB\u300D");
 }
 console.log(`

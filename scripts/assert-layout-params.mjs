@@ -61,6 +61,14 @@ function buildNestingRequest(input) {
   const mode = modeOf(params.containerKind);
   const isOutline = params.containerKind === "outline";
   const outlineCount = isOutline ? containers?.length ?? 0 : 0;
+  const isSheets = mode === "sheets";
+  let binW = Math.max(1, params.binWidth);
+  let binL = isSheets ? Math.max(1, params.binLength) : binW;
+  if (isSheets && !isOutline && binW > binL) {
+    const t = binW;
+    binW = binL;
+    binL = t;
+  }
   if (params.engine === "nestfab" && mode === "strip") {
     return {
       ok: false,
@@ -73,22 +81,22 @@ function buildNestingRequest(input) {
   if (isOutline && params.engine === "sparrow") {
   }
   if (!isOutline) {
-    if (!(params.binWidth > 0) || !(params.binLength > 0)) {
+    if (!(binW > 0) || !(binL > 0)) {
       return { ok: false, error: "\u677F\u6750\u5C3A\u5BF8\u65E0\u6548\uFF1A\u5BBD\u548C\u957F\u90FD\u8981\u5927\u4E8E 0" };
     }
   }
   if (!isOutline) {
     const edge = Math.max(0, params.margin);
-    if (!(params.binWidth - 2 * edge > 0)) {
+    if (!(binW - 2 * edge > 0)) {
       return {
         ok: false,
-        error: `\u8FB9\u8DDD\u8FC7\u5927\uFF08${edge}mm\uFF09\uFF1A\u6750\u6599\u5BBD ${params.binWidth}mm \u51CF\u53BB\u4E24\u4FA7\u8FB9\u8DDD\u540E\u5DF2\u65E0\u53EF\u7528\u533A\u57DF`
+        error: `\u8FB9\u8DDD\u8FC7\u5927\uFF08${edge}mm\uFF09\uFF1A\u6750\u6599\u5BBD ${binW}mm \u51CF\u53BB\u4E24\u4FA7\u8FB9\u8DDD\u540E\u5DF2\u65E0\u53EF\u7528\u533A\u57DF`
       };
     }
-    if (!(params.binWidth - 2 * params.spacing > 0)) {
+    if (!(binW - 2 * params.spacing > 0)) {
       return {
         ok: false,
-        error: `\u95F4\u9699\u8FC7\u5927\uFF08${params.spacing}mm\uFF09\uFF1A\u6750\u6599\u5BBD ${params.binWidth}mm \u51CF\u53BB\u4E24\u4FA7\u95F4\u9699\u540E\u5DF2\u65E0\u53EF\u7528\u533A\u57DF`
+        error: `\u95F4\u9699\u8FC7\u5927\uFF08${params.spacing}mm\uFF09\uFF1A\u6750\u6599\u5BBD ${binW}mm \u51CF\u53BB\u4E24\u4FA7\u95F4\u9699\u540E\u5DF2\u65E0\u53EF\u7528\u533A\u57DF`
       };
     }
   }
@@ -125,8 +133,11 @@ function buildNestingRequest(input) {
   }));
   const request = {
     parts,
-    binWidth: params.binWidth,
-    binLength: params.binLength,
+    binWidth: binW,
+    binLength: binL,
+    /** 用户填的"长"（材料长度）。条带模式画绿框用它（Workspace.tsx:396-399），
+     *  但传给后端的 binLength 是 binWidth（solver.worker.ts:366）—— 两者必须分开存。 */
+    materialLengthMm: Math.max(1, params.binLength),
     spacing: Math.max(0, params.spacing),
     /* ★ 边距字段名是 edgeSpacingMm（不是 margin）—— nestfabStreamService.js:87 / sparrowNativeService.js:372 */
     edgeSpacingMm: Math.max(0, params.margin),

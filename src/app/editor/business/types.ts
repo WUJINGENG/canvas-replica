@@ -356,15 +356,29 @@ export type BusinessLayoutResult = {
      */
     mode: "strip" | "sheets";
     /**
-     * 每件摆放位置。
-     *   rid       = 核对表行身份（还原与反写都靠它）
-     *   copyIndex = 该行的第几件（qty>1 时后端会把数量展开成多件，每件独立位置）
-     *   bin       = 第几张板（0 基）
+     * 每件摆放位置（**数据层虚拟条带 mm 坐标**，y 向上为正）。
+     * 字段与源项目 Placement 对齐：xMm / yMm / angleDeg；身份用 rid（= 源项目 partId 的角色）。
+     * ⚠ 画布的"世界坐标"（y 取负）在 LayoutStage 里算，不存这里、不污染数据。
      */
-    placements: Array<{ rid: string; copyIndex: number; x: number; y: number; angle: number; bin: number }>;
+    placements: import("./layout/types").NestingPlacementOut[];
     elapsedMs: number;
     /** 算完的时间戳（判断是否陈旧用） */
     at: number;
+
+    /* ───── 画板框 / 导出用的板元数据（字段名照源项目 Result 的 costpro*）───── */
+
+    /** 用板张数 */
+    costproSheets?: number;
+    /** 板长（实际用的，已考虑长边交换）*/
+    costproPlateL?: number;
+    /** 板高（材料宽度）*/
+    costproPlateW?: number;
+    /** 板间视觉间隙（板材模式 100，条带 0）*/
+    costproGap?: number;
+    /** 条带模式绿框宽度 = 用户填的材料长度 */
+    costproStripLength?: number;
+    /** 逐板元数据（画布逐张标注用）*/
+    costproPlates?: import("./layout/types").NestingPlateMeta[];
     /**
      * 参数指纹（加固 2）：参与求解的参数 + 引擎 的稳定 hash。
      * 用户改了参数但没重排 → 指纹不一致 → UI 显示「参数已改，请重排」，
