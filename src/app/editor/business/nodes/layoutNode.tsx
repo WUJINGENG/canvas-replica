@@ -1,20 +1,59 @@
 /**
- * 排版节点（卡片正文）—— 照 **Midjourney 卡（mj-\*）** 的排版方式重做。
+ * 排版节点（卡片正文）—— **完全照标的「生成输入卡」的结构与类名**。
  *
- * 为什么照它（用户 2026-11-09）：MJ 卡把设置做成「标签在上 + 控件在下 + 三列成组」，
- *   信息密度高、层次清楚，不是一格一格平铺。排版卡要同样的做法。
+ * ══════════ 结构依据（标的源码逐行对应）══════════
+ *   本项目 `src/app/editor/nodes/GeneratorNode.tsx` 就是标的发生成卡的复刻，
+ *   它的 DOM（标的 `div.node-visual` 链）：
  *
- * 数值全部照抄 `canvas-app.css` 里 `.mj-*` 的真实值（不是估的）：
- *   .mj-row/.mj-settings  grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px
- *   label                 display:grid; gap:4px
- *   label>span            color:--ink-faint; font-size:8.5px
- *   select/input          height:28px; padding:0 8px; border:1px solid --canvas-input-line;
- *                         border-radius:8px; background:--canvas-param-fill; font-size:9.5px
- *   .mj-engine-row        grid-template-columns:1fr 1.35fr
- *   .mj-mode-tabs         grid; repeat(3,1fr); gap:4px; padding:3px; radius:10px; bg:--canvas-param-fill
- *   .mj-mode-tabs button  min-height:28px; radius:7px; font-size:9px
- *   button.on             bg:--canvas-param-active; color:--canvas-param-active-text; font-weight:700
- *   .midjourney-card-body flex column; gap:10px; padding:14px
+ *     div.node-visual
+ *       div.generation-input-summary[data-generation-input-id]
+ *         header.generation-input-card-head        ← b「生成输入」+ .generation-input-mode
+ *         div.generation-input-badges              ← 小胶囊行
+ *         div.generation-input-card-empty          ← 空态框
+ *         section.generation-public-panel          ← 「素材传输」块（标题行 + 开关）
+ *         section.generation-public-panel          ← 「图片压缩」块
+ *         p.generation-input-card-prompt           ← 底部提示
+ *       div.generation-card-actions                ← 右下角按钮组（运行 / 一键运行）
+ *
+ *   排版卡照此逐项填：
+ *     标题「排版」· 徽标（分类/种/件/引擎/时间）· 参数块 · 标准块 · 零部件块 · 提示 · 「开始排版」
+ *
+ * ══════════ 面板依据（标的 entry.js 实证位置）══════════
+ *   char 2226660  anchor 渲染块：
+ *       Teleport({ to: Lo.value || "body", disabled: Yo.value !== a.id })
+ *         div.generation-params-anchor   class={expanded}  style=bA(card)
+ *           div.fullscreen-composer-backdrop            （仅展开时）
+ *           div.node-params[params-<kind>]              style=hA(card)
+ *             button.np-expand
+ *             …内容
+ *
+ *   char 1655159  yA(t, e)（e = viewport {x,y,scale}；wn = Lo.clientWidth/Height）：
+ *       n = max(260, wn.w - 32);  i = max(320, wn.h - 48)
+ *       s = min(720, n);          r = 258
+ *       u = max(MIN_VALUE, e.scale)
+ *       v = min(1, n/s, i/r);     y = min(1.1, n/s, i/r)      ← Zce = 1.1
+ *       w = v * max(1, y / u)
+ *       → { width: `${s}px`, transform: `translate(-50%, 10px) scale(${w})`,
+ *           transformOrigin: "top center", marginLeft: 0, marginTop: 0 }
+ *
+ *   char 1656049  bA(t)：
+ *       Yo === t.id ? { left: "0px", top: "0px" } : { width: `${t.w}px`, height: `${Yt(t)}px` }
+ *
+ *   char 1656430  km()：anchor.style.left = card.x; anchor.style.top = card.y
+ *   char 872862   Lo = r(null)，char 1881366 里 ref: Lo 挂在 div.stage → **Teleport 目标是 .stage**
+ *   char 852020   Ee = I.value?.access !== "read"  → 只读画布不显示面板
+ *   char 1046796  rw：只有"当前唯一选中的那张生成卡"才渲染面板
+ *   char 1658972  J8 / qr：点 np-expand 切换展开，再点还原
+ *
+ * ══════════ 本项目的等价实现 ══════════
+ *   · .stage 元素：本项目的 `<div className="stage">`（EditorStage 里），
+ *     clientWidth/Height 就是可用视口 → 对应标的的 wn
+ *   · anchor 位置：标的用卡片**世界坐标**（因为它的 anchor 与卡片同处画布层）；
+ *     本项目 .stage 内层还有 .viewport-layer(translate) + .world(scale)，
+ *     anchor 挂在 .stage 下、与卡片不在同一变换层，所以这里换算成
+ *     **stage 内坐标**：x*scale + viewport.x（Executed by localToStage）
+ *   · 面板样式：完全用既有 `.node-params` / `.np-expand` / `.generation-params-anchor`（不新造）
+ *   · 面板内容：只有排版画布（用户口径 2026-11-09）
  *
  * ══════════ 数据口径（不变）══════════
  *   rows ← 核对表（分类/名称/尺寸/数量/行身份）· parts ← DXF/轮廓（几何）
@@ -62,6 +101,35 @@ const TIME_PRESETS: ReadonlyArray<readonly [string, string, number]> = [
     ["deep", "深度", 60],
 ];
 
+/**
+ * 标的 `yA(t, e)` 的等价实现（char 1655159，逐行照抄算式）。
+ *
+ * @param stageW / stageH  `.stage` 的 clientWidth/Height（标的 wn）
+ * @param scale            画布缩放（标的 e.scale）
+ * @returns 面板的内联样式（width + transform 缩放补偿）
+ */
+function panelStyleOf(
+    stageW: number,
+    stageH: number,
+    scale: number,
+): { width: string; transform: string; transformOrigin: string; marginLeft: number; marginTop: number } {
+    const n = Math.max(260, stageW - 32);
+    const i = Math.max(320, stageH - 48);
+    const s = Math.min(720, n);
+    const r = 258;
+    const u = Math.max(Number.MIN_VALUE, scale);
+    const v = Math.min(1, n / s, i / r);
+    const y = Math.min(1.1, n / s, i / r); /* 1.1 = 标的 Zce 常量 */
+    const w = v * Math.max(1, y / u);
+    return {
+        width: `${s}px`,
+        transform: `translate(-50%, 10px) scale(${w})`,
+        transformOrigin: "top center",
+        marginLeft: 0,
+        marginTop: 0,
+    };
+}
+
 export function LayoutNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
     const editable = doc.editable(node.id);
@@ -85,63 +153,75 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const data = businessOf(node)?.layout;
     const params: BusinessLayoutParams = { ...DEFAULT_LAYOUT_PARAMS, ...(data?.params ?? {}) };
 
-    const [activeCat, setActiveCat] = useState<string | null>(null);
-    /** 零部件折叠（照 .generation-public-panel.on 的开关语义）*/
+    /** 零部件块展开（照 .generation-public-panel.on 的开关语义） */
     const [openParts, setOpenParts] = useState<boolean | null>(null);
-    /** 下方排版画布面板显隐 */
-    const [openCanvas, setOpenCanvas] = useState(true);
+    /** 参数块展开（默认收起，同标的「素材传输」默认关） */
+    const [openParams, setOpenParams] = useState(false);
+    /** 标准块展开 */
+    const [openStandard, setOpenStandard] = useState(false);
+
     /**
-     * 画布层（.world）—— 面板的挂载点。
-     *
-     * ★ 为什么必须挂这里而不是 body（我前几版搞错的关键）：
-     *   标的 `to: Lo.value || "body"` 里的 Lo 是**画布层元素**（wn 就是读它的 clientWidth），
-     *   anchor 的 left/top 直接写卡片**世界坐标**才成立 —— 因为画布层自带 translate+scale。
-     *   挂 body 就得自己做屏幕换算，且面板不会跟画布缩放（错）。
+     * 面板的展开态（标的 Yo：哪张卡处于放大态）。
+     * 本项目一个画布只有一张排版卡，所以布尔即可。
      */
-    const [worldEl, setWorldEl] = useState<HTMLElement | null>(null);
-    /** 画布视口尺寸（标的的 wn：Lo.clientWidth/Height，未缩放的布局尺寸）*/
+    const [expanded, setExpanded] = useState(false);
+
+    /**
+     * anchor 的挂载点 = `.stage`（标的 Lo，char 872862 / 1881366）。
+     * 同时读它的 clientWidth/Height 当作标的的 wn（char 1106461）。
+     */
+    const [stageEl, setStageEl] = useState<HTMLElement | null>(null);
     const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
 
+    /**
+     * anchor 在 `.stage` 里的位置（等价于标的 km() 写 left/top）。
+     *
+     * 为什么不用 node.x/node.y 直接算：标的 anchor 与卡片同处画布变换层，
+     *   所以世界坐标可直接用；本项目的 anchor 挂在 `.stage` 下（在
+     *   .viewport-layer(translate) → .world(scale) 之外），坐标系不同，
+     *   因此改成**实测**：卡片 DOM 矩形 − stage 矩形，得到的正是 stage 内坐标。
+     *   画布平移/缩放会改变这两个矩形 → 用 MutationObserver 盯 transform 变化后重测
+     *   （等价于标的每次变换后重跑 km() 的 w1()）。
+     */
+    const [anchorRect, setAnchorRect] = useState<{ left: number; top: number; w: number; h: number } | null>(null);
+
     useEffect(() => {
-        const el = document.querySelector(".world") as HTMLElement | null;
         const stage = document.querySelector(".stage") as HTMLElement | null;
-        setWorldEl(el);
+        setStageEl(stage);
+        if (!stage) return;
+
         const measure = () => {
-            if (stage) setStageSize({ w: stage.clientWidth, h: stage.clientHeight });
+            const card = document.querySelector(`[data-card-id="${node.id}"]`) as HTMLElement | null;
+            if (!card) return;
+            const sRect = stage.getBoundingClientRect();
+            const cRect = card.getBoundingClientRect();
+            setStageSize({ w: stage.clientWidth, h: stage.clientHeight });
+            setAnchorRect({
+                left: cRect.left - sRect.left,
+                top: cRect.top - sRect.top,
+                w: cRect.width,
+                h: cRect.height,
+            });
         };
+
         measure();
         window.addEventListener("resize", measure);
-        return () => window.removeEventListener("resize", measure);
-    }, [node.id]);
 
-    /**
-     * 面板尺寸与缩放补偿 —— 逐行照标的 yA(t, e)（char 1655159）：
-     *   n = max(260, stageW-32) · i = max(320, stageH-48)
-     *   s = min(720, n)（面板宽）· r = 258（面板高基准）
-     *   v = min(1, n/s, i/r) · y = min(1.1, n/s, i/r)
-     *   w = v * max(1, y/scale)   ← 缩放补偿：面板在 scale 层内，靠这项抵消画布缩放
-     *   transform: translate(-50%, 10px) scale(w)，origin top center
-     */
-    const panelStyle = useMemo<React.CSSProperties>(() => {
-        if (openCanvas) return {}; /* 展开态：标的 Yo===id 时 yA 返回 {} */
-        const n = Math.max(260, stageSize.w - 32);
-        const i = Math.max(320, stageSize.h - 48);
-        const width = Math.min(720, n);
-        const r = 258;
-        const u = Math.max(Number.MIN_VALUE, doc.scale || 1);
-        const v = Math.min(1, n / width, i / r);
-        const y = Math.min(1.1, n / width, i / r);
-        const k = v * Math.max(1, y / u);
-        return {
-            width: `${width}px`,
-            transform: `translate(-50%, 10px) scale(${k})`,
-            transformOrigin: "top center",
-            marginLeft: 0,
-            marginTop: 0,
+        /* 画布平移改 .viewport-layer 的 transform、缩放改 .world 的 transform，
+           盯这两个元素的 style 变化即可（不轮询）。 */
+        const viewportLayer = stage.querySelector(".viewport-layer");
+        const world = stage.querySelector(".world");
+        const mo = new MutationObserver(measure);
+        if (viewportLayer) mo.observe(viewportLayer, { attributes: true, attributeFilter: ["style"] });
+        if (world) mo.observe(world, { attributes: true, attributeFilter: ["style"] });
+
+        return () => {
+            window.removeEventListener("resize", measure);
+            mo.disconnect();
         };
-    }, [openCanvas, stageSize, doc.scale]);
+    }, [node.id, node.x, node.y, node.w, node.h]);
 
-    const group = model.groups.find((g) => g.category === activeCat) ?? model.groups[0] ?? null;
+    const group = model.groups[0] ?? null;
     const partsExpanded = openParts ?? (group ? group.parts.length <= 3 : false);
 
     const patch = (p: Partial<BusinessLayoutParams>) => {
@@ -165,348 +245,425 @@ export function LayoutNode({ node }: NodeBodyProps) {
 
     const canRun = editable && !!group && missing === 0;
 
+    /**
+     * anchor 的定位（照标的 bA/km，char 1656049 / 1656430）：
+     *   展开态 → left:0 top:0（标的 bA 的 `Yo === t.id` 分支）
+     *   默认态 → left/top = 卡片在 stage 内的位置，宽高 = 卡片宽高
+     */
+    const anchorStyle: React.CSSProperties = expanded
+        ? { left: "0px", top: "0px" }
+        : {
+              left: `${anchorRect?.left ?? 0}px`,
+              top: `${anchorRect?.top ?? 0}px`,
+              width: `${anchorRect?.w ?? node.w}px`,
+              height: `${anchorRect?.h ?? node.h}px`,
+          };
+
     return (
         <>
-            {/* ══════ 卡片正文（300×380）═════
-                内容顺序照生成输入卡：标题 → 徽标 → 参数块 → 零部件 → 提示 → 按钮 */}
-            <div className="generation-input-summary" {...V}>
-                <header className="generation-input-card-head" {...V}>
-                    <b {...V}>排版</b>
-                    <div className="generation-input-mode is-inline" {...V}>
-                        <span dangerouslySetInnerHTML={{ __html: LAYOUT_ICON }} {...V} />
-                        <b {...V}>{statusText}</b>
-                    </div>
-                </header>
-
-                <div className="generation-input-badges" {...V}>
-                    {group ? (
-                        <>
-                            <span {...V}>{group.category}</span>
-                            <span {...V}>{group.parts.length} 种</span>
-                            <span {...V}>{group.totalQty} 件</span>
-                        </>
-                    ) : (
-                        <span {...V}>未接料</span>
-                    )}
-                </div>
-
-                {/* 分类页签（多组）*/}
-                {model.groups.length > 1 ? (
-                    <div className="mj-mode-tabs" {...V}>
-                        {model.groups.map((g) => (
-                            <button
-                                key={g.category}
-                                type="button"
-                                className={g.category === group?.category ? "on" : ""}
-                                onClick={() => setActiveCat(g.category)}
-                                {...V}
-                            >
-                                {g.category}
-                            </button>
-                        ))}
-                    </div>
-                ) : null}
-
-                {/* 排版参数块（照 .generation-public-panel）*/}
-                <section className="generation-public-panel on" {...V}>
-                    <div className="generation-public-head" {...V}>
-                        <span dangerouslySetInnerHTML={{ __html: PARAMS_ICON }} {...V} />
-                        <div {...V}>
-                            <b {...V}>排版参数</b>
-                            <small {...V}>{params.engine === "nestfab" ? "NestFab" : "sparrow"}</small>
+            {/* ══════ 卡片正文：结构与类名照 GeneratorNode ══════ */}
+            <div className="node-visual" {...V}>
+                <div className="generation-input-summary" data-generation-input-id={node.id} {...V}>
+                    {/* 标题行：b 11px/650 + .generation-input-mode（9px）*/}
+                    <header className="generation-input-card-head" {...V}>
+                        <b {...V}>排版</b>
+                        <div className="generation-input-mode is-inline" {...V}>
+                            <span dangerouslySetInnerHTML={{ __html: LAYOUT_ICON }} {...V} />
+                            <b {...V}>{statusText}</b>
                         </div>
-                        <button type="button" role="switch" aria-checked disabled title="常开" {...V}>
-                            <em {...V} />
-                        </button>
-                    </div>
-                    <div className="generation-public-body" {...V}>
-                        <label className="layout-field-full" {...V}>
-                            <span {...V}>引擎</span>
-                            <select
-                                value={params.engine}
-                                disabled={!editable}
-                                onChange={(e) => patch({ engine: e.target.value as BusinessLayoutParams["engine"] })}
-                                {...V}
-                            >
-                                <option value="sparrow">sparrow</option>
-                                <option value="nestfab">NestFab</option>
-                            </select>
-                        </label>
-                        <div className="mj-settings layout-row-3" {...V}>
-                            <label {...V}>
-                                <span {...V}>容器</span>
-                                <select
-                                    value={params.containerKind}
-                                    disabled={!editable}
-                                    onChange={(e) =>
-                                        patch({ containerKind: e.target.value as BusinessLayoutParams["containerKind"] })
-                                    }
-                                    {...V}
-                                >
-                                    <option value="sheet">板材</option>
-                                    <option value="strip">条带</option>
-                                    <option value="outline">不规则</option>
-                                </select>
-                            </label>
-                            <label {...V}>
-                                <span {...V}>旋转</span>
-                                <select
-                                    value={params.rotations}
-                                    disabled={!editable}
-                                    onChange={(e) => patch({ rotations: e.target.value as BusinessLayoutParams["rotations"] })}
-                                    {...V}
-                                >
-                                    <option value="free">自由</option>
-                                    <option value="quarter">90°</option>
-                                    <option value="half">半圈</option>
-                                    <option value="none">固定</option>
-                                </select>
-                            </label>
-                            <label {...V}>
-                                <span {...V}>规格</span>
-                                <select
-                                    value={presetKey}
-                                    disabled={!editable}
-                                    onChange={(e) => {
-                                        const key = e.target.value;
-                                        if (key === "custom") return;
-                                        const [w, l] = key.split("x").map(Number);
-                                        patch({ binWidth: w, binLength: l });
-                                    }}
-                                    {...V}
-                                >
-                                    {BOARD_PRESETS.map(([key, label]) => (
-                                        <option key={key} value={key}>
-                                            {label}
-                                        </option>
-                                    ))}
-                                </select>
-                            </label>
-                        </div>
-                        <div className="mj-settings layout-row-3" {...V}>
-                            <label {...V}>
-                                <span {...V}>宽 mm</span>
-                                <input
-                                    type="number"
-                                    min={1}
-                                    value={params.binWidth}
-                                    disabled={!editable}
-                                    onChange={(e) => patch({ binWidth: Math.max(1, Number(e.target.value) || 1) })}
-                                    {...V}
-                                />
-                            </label>
-                            <label {...V}>
-                                <span {...V}>长 mm</span>
-                                <input
-                                    type="number"
-                                    min={1}
-                                    value={params.binLength}
-                                    disabled={!editable}
-                                    onChange={(e) => patch({ binLength: Math.max(1, Number(e.target.value) || 1) })}
-                                    {...V}
-                                />
-                            </label>
-                            <label {...V}>
-                                <span {...V}>间隙 mm</span>
-                                <input
-                                    type="number"
-                                    min={0}
-                                    step={0.1}
-                                    value={params.spacing}
-                                    disabled={!editable}
-                                    onChange={(e) => patch({ spacing: Math.max(0, Number(e.target.value) || 0) })}
-                                    {...V}
-                                />
-                            </label>
-                        </div>
-                    </div>
-                </section>
+                    </header>
 
-                {/* 标准（时间分段）+ 数量 */}
-                <section className="generation-public-panel on" {...V}>
-                    <div className="generation-public-head" {...V}>
-                        <span dangerouslySetInnerHTML={{ __html: RUN_ICON }} {...V} />
-                        <div {...V}>
-                            <b {...V}>标准</b>
-                            <small {...V}>{params.timeLimitSec} 秒</small>
-                        </div>
-                        <button type="button" role="switch" aria-checked disabled title="常开" {...V}>
-                            <em {...V} />
-                        </button>
+                    {/* 徽标行：h19 小胶囊 / 8.5px / weight650 */}
+                    <div className="generation-input-badges" {...V}>
+                        {group ? (
+                            <>
+                                <span {...V}>{group.category}</span>
+                                <span {...V}>{group.parts.length} 种</span>
+                                <span {...V}>{group.totalQty} 件</span>
+                            </>
+                        ) : (
+                            <span {...V}>未接料</span>
+                        )}
+                        <span {...V}>{params.engine === "nestfab" ? "NestFab" : "sparrow"}</span>
+                        <span {...V}>{params.timeLimitSec}s</span>
                     </div>
-                    <div className="generation-public-body" {...V}>
-                        <div className="mj-mode-tabs" {...V}>
-                            {TIME_PRESETS.map(([key, label, sec]) => (
-                                <button
-                                    key={key}
-                                    type="button"
-                                    className={params.timeLimitSec === sec ? "on" : ""}
-                                    disabled={!editable}
-                                    onClick={() => patch({ timeLimitSec: sec })}
-                                    title={`${sec} 秒`}
-                                    {...V}
-                                >
-                                    {label}
-                                </button>
-                            ))}
-                        </div>
-                        <label className="layout-field-full" {...V}>
-                            <span {...V}>数量</span>
-                            <input
-                                type="number"
-                                min={1}
-                                value={params.sets}
-                                disabled={!editable}
-                                onChange={(e) => patch({ sets: Math.max(1, Number(e.target.value) || 1) })}
-                                {...V}
-                            />
-                        </label>
-                    </div>
-                </section>
 
-                {/* 零部件（照 generation-public-panel + 轮廓列表行）*/}
-                {group ? (
-                    <section className={`generation-public-panel${partsExpanded ? " on" : ""}`} {...V}>
+                    {/* 空态框：照 .generation-input-card-empty（虚线框 min-height 72）*/}
+                    {!group ? (
+                        <div className="generation-input-card-empty" {...V}>
+                            暂无排版数据
+                        </div>
+                    ) : null}
+
+                    {/* 参数块：照 .generation-public-panel（标题行 h30 + 27×16 开关）*/}
+                    <section className={`generation-public-panel${openParams ? " on" : ""}`} {...V}>
                         <div className="generation-public-head" {...V}>
-                            <span dangerouslySetInnerHTML={{ __html: PARTS_ICON }} {...V} />
+                            <span dangerouslySetInnerHTML={{ __html: PARAMS_ICON }} {...V} />
                             <div {...V}>
-                                <b {...V}>零部件</b>
+                                <b {...V}>排版参数</b>
                                 <small {...V}>
-                                    {group.parts.length} 种 · {group.totalQty} 件
+                                    {params.containerKind === "sheet"
+                                        ? "板材"
+                                        : params.containerKind === "strip"
+                                          ? "条带"
+                                          : "不规则"}
                                 </small>
                             </div>
-                            <button type="button" role="switch" aria-checked={partsExpanded} onClick={() => setOpenParts(!partsExpanded)} {...V}>
+                            <button
+                                type="button"
+                                role="switch"
+                                aria-checked={openParams}
+                                title="打开排版参数设置"
+                                onClick={() => setOpenParams((v) => !v)}
+                                {...V}
+                            >
                                 <em {...V} />
                             </button>
                         </div>
-                        {partsExpanded ? (
+                        {openParams ? (
                             <div className="generation-public-body" {...V}>
-                                <div className="contour-layers" {...V}>
-                                    {group.parts.map((part) => (
-                                        <div key={part.rid} className="contour-layer-row" title={part.rid} {...V}>
-                                            <span className="layout-part-thumb" {...V}>
-                                                {part.points ? (
-                                                    <svg viewBox="0 0 40 40" preserveAspectRatio="xMidYMid meet" {...V}>
-                                                        <path d={thumbPathOf(part.points)} {...V} />
-                                                    </svg>
-                                                ) : (
-                                                    <em {...V}>缺</em>
-                                                )}
-                                            </span>
-                                            <span className="layout-part-text" {...V}>
-                                                <b {...V}>{part.name || "(未命名)"}</b>
-                                                <small {...V}>{part.size || "—"}</small>
-                                            </span>
-                                            <span className="layout-part-qty" {...V}>×{part.qty}</span>
-                                        </div>
-                                    ))}
+                                {/* 引擎：整行。用 .mj-settings 单列（复用它的 label/select 真实样式）*/}
+                                <div className="mj-settings" style={{ gridTemplateColumns: "1fr" }} {...V}>
+                                    <label {...V}>
+                                        <span {...V}>引擎</span>
+                                        <select
+                                            value={params.engine}
+                                            disabled={!editable}
+                                            onChange={(e) =>
+                                                patch({ engine: e.target.value as BusinessLayoutParams["engine"] })
+                                            }
+                                            {...V}
+                                        >
+                                            <option value="sparrow">sparrow</option>
+                                            <option value="nestfab">NestFab</option>
+                                        </select>
+                                    </label>
+                                </div>
+                                {/* 容器 / 旋转 / 规格：三列（.mj-settings 既有样式）*/}
+                                <div className="mj-settings" {...V}>
+                                    <label {...V}>
+                                        <span {...V}>容器</span>
+                                        <select
+                                            value={params.containerKind}
+                                            disabled={!editable}
+                                            onChange={(e) =>
+                                                patch({
+                                                    containerKind: e.target
+                                                        .value as BusinessLayoutParams["containerKind"],
+                                                })
+                                            }
+                                            {...V}
+                                        >
+                                            <option value="sheet">板材</option>
+                                            <option value="strip">条带</option>
+                                            <option value="outline">不规则</option>
+                                        </select>
+                                    </label>
+                                    <label {...V}>
+                                        <span {...V}>旋转</span>
+                                        <select
+                                            value={params.rotations}
+                                            disabled={!editable}
+                                            onChange={(e) =>
+                                                patch({
+                                                    rotations: e.target.value as BusinessLayoutParams["rotations"],
+                                                })
+                                            }
+                                            {...V}
+                                        >
+                                            <option value="free">自由</option>
+                                            <option value="quarter">90°</option>
+                                            <option value="half">半圈</option>
+                                            <option value="none">固定</option>
+                                        </select>
+                                    </label>
+                                    <label {...V}>
+                                        <span {...V}>规格</span>
+                                        <select
+                                            value={presetKey}
+                                            disabled={!editable}
+                                            onChange={(e) => {
+                                                const key = e.target.value;
+                                                if (key === "custom") return;
+                                                const [w, l] = key.split("x").map(Number);
+                                                patch({ binWidth: w, binLength: l });
+                                            }}
+                                            {...V}
+                                        >
+                                            {BOARD_PRESETS.map(([key, label]) => (
+                                                <option key={key} value={key}>
+                                                    {label}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </label>
+                                </div>
+                                {/* 宽 / 长 / 间隙：三列 */}
+                                <div className="mj-settings" {...V}>
+                                    <label {...V}>
+                                        <span {...V}>宽 mm</span>
+                                        <input
+                                            type="number"
+                                            min={1}
+                                            value={params.binWidth}
+                                            disabled={!editable}
+                                            onChange={(e) =>
+                                                patch({ binWidth: Math.max(1, Number(e.target.value) || 1) })
+                                            }
+                                            {...V}
+                                        />
+                                    </label>
+                                    <label {...V}>
+                                        <span {...V}>长 mm</span>
+                                        <input
+                                            type="number"
+                                            min={1}
+                                            value={params.binLength}
+                                            disabled={!editable}
+                                            onChange={(e) =>
+                                                patch({ binLength: Math.max(1, Number(e.target.value) || 1) })
+                                            }
+                                            {...V}
+                                        />
+                                    </label>
+                                    <label {...V}>
+                                        <span {...V}>间隙 mm</span>
+                                        <input
+                                            type="number"
+                                            min={0}
+                                            step={0.1}
+                                            value={params.spacing}
+                                            disabled={!editable}
+                                            onChange={(e) =>
+                                                patch({ spacing: Math.max(0, Number(e.target.value) || 0) })
+                                            }
+                                            {...V}
+                                        />
+                                    </label>
                                 </div>
                             </div>
                         ) : null}
                     </section>
-                ) : null}
 
-                {/* 底部提示 */}
-                <p className="generation-input-card-prompt" {...V}>
-                    {!model.hasRows
-                        ? "连核对表与 DXF/轮廓后开始排版"
-                        : !model.hasGeometry
-                          ? "有数据、缺几何"
-                          : missing > 0
-                            ? `${missing} 种缺几何`
-                            : "准备就绪"}
-                </p>
+                    {/* 标准块：时间分段 + 数量 */}
+                    <section className={`generation-public-panel${openStandard ? " on" : ""}`} {...V}>
+                        <div className="generation-public-head" {...V}>
+                            <span dangerouslySetInnerHTML={{ __html: STANDARD_ICON }} {...V} />
+                            <div {...V}>
+                                <b {...V}>标准</b>
+                                <small {...V}>
+                                    {TIME_PRESETS.find(([, , sec]) => sec === params.timeLimitSec)?.[1] ?? "标准"} ·{" "}
+                                    {params.timeLimitSec} 秒 · {params.sets} 次
+                                </small>
+                            </div>
+                            <button
+                                type="button"
+                                role="switch"
+                                aria-checked={openStandard}
+                                title="打开标准设置"
+                                onClick={() => setOpenStandard((v) => !v)}
+                                {...V}
+                            >
+                                <em {...V} />
+                            </button>
+                        </div>
+                        {openStandard ? (
+                            <div className="generation-public-body" {...V}>
+                                {/* 时间分段：.mj-mode-tabs（三格 / 28 高 / 蓝底选中）*/}
+                                <div className="mj-mode-tabs" {...V}>
+                                    {TIME_PRESETS.map(([key, label, sec]) => (
+                                        <button
+                                            key={key}
+                                            type="button"
+                                            className={params.timeLimitSec === sec ? "on" : ""}
+                                            disabled={!editable}
+                                            onClick={() => patch({ timeLimitSec: sec })}
+                                            title={`求解时间上限 ${sec} 秒`}
+                                            {...V}
+                                        >
+                                            {label}
+                                        </button>
+                                    ))}
+                                </div>
+                                {/* 数量：写在分段下面 */}
+                                <div className="mj-settings" {...V}>
+                                    <label {...V}>
+                                        <span {...V}>数量</span>
+                                        <input
+                                            type="number"
+                                            min={1}
+                                            value={params.sets}
+                                            disabled={!editable}
+                                            onChange={(e) => patch({ sets: Math.max(1, Number(e.target.value) || 1) })}
+                                            {...V}
+                                        />
+                                    </label>
+                                </div>
+                            </div>
+                        ) : null}
+                    </section>
 
-                {/* 开始排版（卡片内，口径 A）*/}
-                <button
-                    type="button"
-                    className="generation-card-run generation-card-graph-run layout-run-full"
-                    disabled={!canRun}
-                    title={!editable ? "只读画布" : !group ? "没有可排零件" : missing > 0 ? "有零件缺几何" : "开始排版"}
-                    onClick={() => {
-                        // eslint-disable-next-line no-console
-                        console.info("[排版] 待接入后端排样：", { category: group?.category, parts: group?.parts.length, params });
-                    }}
-                    {...V}
-                >
-                    <span dangerouslySetInnerHTML={{ __html: RUN_ICON }} {...V} />
-                    <b {...V}>开始排版</b>
-                </button>
-            </div>
+                    {/* 零部件块：标题行 + 开关 + 列表（复用轮廓卡的行样式 .contour-layer-row）*/}
+                    {group ? (
+                        <section className={`generation-public-panel${partsExpanded ? " on" : ""}`} {...V}>
+                            <div className="generation-public-head" {...V}>
+                                <span dangerouslySetInnerHTML={{ __html: PARTS_ICON }} {...V} />
+                                <div {...V}>
+                                    <b {...V}>零部件</b>
+                                    <small {...V}>
+                                        {group.parts.length} 种 · {group.totalQty} 件
+                                    </small>
+                                </div>
+                                <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={partsExpanded}
+                                    title="打开零部件列表"
+                                    onClick={() => setOpenParts(!partsExpanded)}
+                                    {...V}
+                                >
+                                    <em {...V} />
+                                </button>
+                            </div>
+                            {partsExpanded ? (
+                                <div className="generation-public-body" {...V}>
+                                    <div className="contour-layers" {...V}>
+                                        {group.parts.map((part) => (
+                                            <div key={part.rid} className="contour-layer-row" title={part.rid} {...V}>
+                                                <span className="layout-thumb" {...V}>
+                                                    {part.points ? (
+                                                        <svg viewBox="0 0 40 40" preserveAspectRatio="xMidYMid meet" {...V}>
+                                                            <path d={thumbPathOf(part.points)} {...V} />
+                                                        </svg>
+                                                    ) : (
+                                                        <em {...V}>缺</em>
+                                                    )}
+                                                </span>
+                                                <span className="layout-thumb-text" {...V}>
+                                                    <b {...V}>{part.name || "(未命名)"}</b>
+                                                    <small {...V}>{part.size || "—"}</small>
+                                                </span>
+                                                <span className="layout-thumb-qty" {...V}>
+                                                    ×{part.qty}
+                                                </span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            ) : null}
+                        </section>
+                    ) : null}
 
-            {/*
-              下方面板 —— 结构逐层照标的：
+                    {/* 底部提示：照 .generation-input-card-prompt（上边框 + 10.5px）*/}
+                    <p className="generation-input-card-prompt" {...V}>
+                        {!model.hasRows
+                            ? "连核对表与 DXF/轮廓后开始排版"
+                            : !model.hasGeometry
+                              ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
+                              : missing > 0
+                                ? `${missing} 种零件缺几何`
+                                : "准备就绪"}
+                    </p>
+                </div>
 
-                Teleport → 画布层（标的 to: Lo.value）
-                  .generation-params-anchor   left/top = 卡片世界坐标（km()）
-                                              width/height = 卡片宽高（bA()）
-                                              CSS: position:absolute; z-index:1001; pointer-events:none
-                    .node-params              width/transform = yA() 算出来的（含缩放补偿）
-                                              CSS: min-height:284px; radius:20; grid
-                        .np-expand            26×26 右上角（放大/还原）
-                        内容                   只有排版画布（用户口径）
-
-              显示条件照标的 Ee = access !== "read"：只读画布不出现面板。
-            */}
-            {worldEl && editable
-                ? createPortal(
-                    <div
-                        className={`generation-params-anchor${openCanvas ? " expanded" : ""}`}
-                        style={{
-                            left: `${node.x}px`,
-                            top: `${node.y}px`,
-                            width: `${node.w}px`,
-                            height: `${node.h}px`,
+                {/* 按钮组：照 .generation-card-actions（右下角并排）*/}
+                <div className="generation-card-actions" {...V}>
+                    <button
+                        type="button"
+                        className="generation-card-run generation-card-graph-run"
+                        disabled={!canRun}
+                        title={
+                            !editable
+                                ? "只读画布不能排版"
+                                : !group
+                                  ? "还没有可排的零件"
+                                  : missing > 0
+                                    ? "这组有零件缺几何（上游 DXF/轮廓没连或还没解析）"
+                                    : "开始排版当前分类"
+                        }
+                        onClick={() => {
+                            // eslint-disable-next-line no-console
+                            console.info("[排版] 待接入后端排样：", {
+                                category: group?.category,
+                                parts: group?.parts.length,
+                                params,
+                            });
                         }}
                         {...V}
                     >
-                        {openCanvas ? (
-                            <div
-                                className="fullscreen-composer-backdrop"
-                                onPointerDown={(e) => e.stopPropagation()}
-                                {...V}
-                            />
-                        ) : null}
-                        <section
-                            className={`node-params layout-only-canvas params-nesting${openCanvas ? " expanded" : ""}`}
-                            style={panelStyle}
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => e.stopPropagation()}
-                            onWheel={(e) => e.stopPropagation()}
-                            {...V}
-                        >
-                            <button
-                                type="button"
-                                className="np-expand"
-                                title={openCanvas ? "还原参数面板" : "放大参数面板"}
-                                aria-label={openCanvas ? "还原参数面板" : "放大参数面板"}
-                                onClick={() => setOpenCanvas((v) => !v)}
-                                {...V}
-                            >
-                                <span dangerouslySetInnerHTML={{ __html: EXPAND_ICON }} {...V} />
-                            </button>
-                            <div className="layout-dock-canvas" {...V}>
-                                <LayoutCanvas
-                                    group={group}
-                                    params={params}
-                                    emptyText={
-                                        !model.hasRows
-                                            ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
-                                            : !model.hasGeometry
-                                              ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
-                                              : "这组零件还没有可用几何"
-                                    }
-                                />
-                            </div>
-                        </section>
-                    </div>,
-                    worldEl,
-                )
+                        <span dangerouslySetInnerHTML={{ __html: RUN_ICON }} {...V} />
+                        <b {...V}>开始排版</b>
+                    </button>
+                </div>
+            </div>
+
+            {/*
+              ══════ 下方面板：照标的 Teleport + anchor + node-params ══════
+              挂载点 .stage（标的 Lo）、anchor 定位/尺寸照 bA+km、
+              面板尺寸与缩放补偿照 yA、展开态照 .node-params.expanded、
+              显示条件照标的 Ee（只读不显示）。
+              面板内容：只有排版画布（用户口径）。
+            */}
+            {stageEl && editable
+                ? createPortal(
+                      <div
+                          className={`generation-params-anchor${expanded ? " expanded" : ""}`}
+                          style={anchorStyle}
+                          {...V}
+                      >
+                          {expanded ? (
+                              /* 照标的：展开时的遮罩，点它还原 */
+                              <div
+                                  className="fullscreen-composer-backdrop"
+                                  onPointerDown={(e) => e.stopPropagation()}
+                                  onClick={(e) => {
+                                      e.stopPropagation();
+                                      setExpanded(false);
+                                  }}
+                                  {...V}
+                              />
+                          ) : null}
+                          <section
+                              className={`node-params params-nesting${expanded ? " expanded" : ""}`}
+                              style={expanded ? undefined : panelStyleOf(stageSize.w, stageSize.h, doc.scale || 1)}
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => e.stopPropagation()}
+                              onWheel={(e) => e.stopPropagation()}
+                              {...V}
+                          >
+                              {/* 放大/还原按钮：照 .np-expand（26×26 / 右上 8/8）*/}
+                              <button
+                                  type="button"
+                                  className="np-expand"
+                                  title={expanded ? "还原参数面板" : "放大参数面板"}
+                                  aria-label={expanded ? "还原参数面板" : "放大参数面板"}
+                                  onClick={() => setExpanded((v) => !v)}
+                                  {...V}
+                              >
+                                  <span dangerouslySetInnerHTML={{ __html: EXPAND_ICON }} {...V} />
+                              </button>
+                              {/* 唯一内容：排版画布 */}
+                              <div className="layout-panel-canvas" {...V}>
+                                  <LayoutCanvas
+                                      group={group}
+                                      params={params}
+                                      emptyText={
+                                          !model.hasRows
+                                              ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
+                                              : !model.hasGeometry
+                                                ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
+                                                : "这组零件还没有可用几何"
+                                      }
+                                  />
+                              </div>
+                          </section>
+                      </div>,
+                      stageEl,
+                  )
                 : null}
         </>
     );
 }
-
 
 /**
  * 零件轮廓 → 缩略图 SVG 路径（40×40 视图，自动缩放居中）。
@@ -541,17 +698,20 @@ function thumbPathOf(points: ReadonlyArray<readonly [number, number]>): string {
     return d ? `${d}Z` : "";
 }
 
-/** 展开/收起图标（四角箭头，照 .np-expand 语义） */
-const EXPAND_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,48V96a8,8,0,0,1-16,0V67.31L138.83,128,200,189.17A8,8,0,0,1,188.69,200.48L128,139.31,67.31,200a8,8,0,0,1-11.31-11.31L116.69,128,55.51,67.31A8,8,0,0,1,66.83,56L128,117.17,188.69,56.48A8,8,0,0,1,200,67.31L138.83,128Z"/></svg>`;
+/** 标题图标（排版/层叠语义） */
+const LAYOUT_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M200,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V40A16,16,0,0,0,200,24Zm0,192H56V40H200Z"/><path d="M168,72H88a8,8,0,0,0-8,8v96a8,8,0,0,0,8,8h80a8,8,0,0,0,8-8V80A8,8,0,0,0,168,72Zm-8,96H96V88h64Z"/></svg>`;
 
-/** 参数图标（滑杆语义，与轮廓节点「参数」块同义） */
+/** 参数图标（滑杆语义） */
 const PARAMS_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M72,104H24a8,8,0,0,1,0-16H72a8,8,0,0,1,0,16Zm0,32a8,8,0,0,0,0,16h48a8,8,0,0,0,0-16Zm0-64a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16ZM96,216H24a8,8,0,0,1,0-16H96a8,8,0,0,1,0,16Zm136-8H168a8,8,0,0,1,0-16h64a8,8,0,0,1,0,16ZM232,96a8,8,0,0,1-8,8H152a8,8,0,0,1,0-16h72A8,8,0,0,1,232,96Z"/></svg>`;
 
-/** 零部件图标（列表语义） */
-const PARTS_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H40A16,16 0,0 0,24,56V200a16,16 0,0 0,16,16H216a16,16 0,0 0,16-16V56A16,16 0,0 0,216,40ZM40,72H88v40H40Zm0,56H88v40H40Zm0,56V184H88v-16Zm176,0H104V184h112Zm0-56H104V128h112Zm0-56H104V72h112Z"/></svg>`;
+/** 标准/计时图标 */
+const STANDARD_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M128,40a96,96,0,1,0,96,96A96.11,96.11,0,0,0,128,40Zm0,176a80,80,0,1,1,80-80A80.09,80.09,0,0,1,128,216Zm64-88a8,8,0,0,1-8,8H128a8,8,0,0,1-8-8V72a8,8,0,0,1,16,0v48h48A8,8,0,0,1,192,128Z"/></svg>`;
 
-/** 标题图标 */
-const LAYOUT_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H40A16,16 0,0 0,24,56V200a16,16 0,0 0,16,16H216a16,16 0,0 0,16-16V56A16,16 0,0 0,216,40ZM40,56H88V96H40Zm0,56H88v48H40Zm0,104V160H88v56Zm176,0H104V160h112Zm0-72H104V96h112Z"/></svg>`;
+/** 零部件图标（列表语义） */
+const PARTS_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,72H88v40H40Zm0,56H88v40H40Zm0,56V184H88v-16Zm176,0H104V184h112Zm0-56H104V128h112Zm0-56H104V72h112Z"/></svg>`;
 
 /** 运行图标 */
-const RUN_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M232.49,80.49l-128,128a12,12 0,0,1-17,0l-56-56a12,12 0,1,1,17-17L96,183l119.51-119.52a12,12 0,0 1,17,17Z"/></svg>`;
+const RUN_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M240,128a15.79,15.79,0,0,1-7.94,13.64l-144,88A16,16,0,0,1,64,216V40a16,16,0,0,1,24.06-13.64l144,88A15.79,15.79,0,0,1,240,128Z"/></svg>`;
+
+/** 放大/还原图标（四角箭头） */
+const EXPAND_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,48V96a8,8,0,0,1-16,0V67.31L138.83,128,200,189.17A8,8,0,0,1,188.69,200.48L128,139.31,67.31,200a8,8,0,0,1-11.31-11.31L116.69,128,55.51,67.31A8,8,0,0,1,66.83,56L128,117.17,188.69,56.48A8,8,0,0,1,200,67.31L138.83,128Z"/></svg>`;

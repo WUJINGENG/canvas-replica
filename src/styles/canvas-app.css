@@ -1640,547 +1640,27 @@
   cursor: default;
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   排版卡（用户 2026-11-09 四条要求）
-   容器：flex 纵向 + gap10 + padding14（数值同 .midjourney-card-body）
-   ─────────────────────────────────────────────────────────────── */
-.layout-card-body {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: inherit;
-  background: var(--canvas-empty-surface);
-  box-shadow: var(--canvas-card-shadow);
-  color: var(--ink);
-  box-sizing: border-box;
-  contain: layout paint;
-}
-
-/* 状态胶囊（同 .mj-head>i）*/
-.layout-card-body .layout-state {
-  margin-left: auto;
-  padding: 4px 7px;
-  border-radius: 999px;
-  background: var(--canvas-param-fill);
-  color: var(--ink-faint);
-  font-size: 8px;
-  font-style: normal;
-}
-.layout-card-body .layout-state.state-ok { color: var(--accent); }
-.layout-card-body .layout-state.state-warn { color: #d97706; }
-
-/* 两列/三列覆盖 */
-.layout-card-body .layout-row-2 { grid-template-columns: 1fr 1fr; }
-.layout-card-body .layout-row-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-
-/* 占整行的带标签字段（引擎 / 标准）
-   数值照 .mj-row label：display:grid; gap:4px；标签 8.5px --ink-faint */
-.layout-field-full {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-.layout-field-full > span,
-.layout-field-label {
-  color: var(--ink-faint);
-  font-size: 8.5px;
-}
-.layout-field-full :is(select, input) {
-  width: 100%;
-  min-width: 0;
-  height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--canvas-input-line);
-  border-radius: 8px;
-  background: var(--canvas-param-fill);
-  color: var(--ink);
-  font: inherit;
-  font-size: 9.5px;
-  box-sizing: border-box;
-}
-
-/* 画布区：固定高度、不压缩 */
-.layout-canvas-box {
-  flex: 0 0 auto;
-  height: 150px;
-  overflow: hidden;
-  border: 1px solid var(--canvas-input-line);
-  border-radius: 9px;
-  background: var(--canvas-param-fill);
-}
-.layout-canvas-box .layout-canvas {
-  width: 100%;
-  height: 100%;
-  display: grid;
-  place-items: center;
-  padding: 6px;
-  box-sizing: border-box;
-}
-.layout-canvas-box .layout-canvas svg { width: 100%; height: 100%; display: block; }
-.layout-canvas-box .layout-canvas-empty {
-  padding: 0 12px;
-  text-align: center;
-  font-size: 9.5px;
-  line-height: 1.5;
-  color: var(--ink-faint);
-}
 
 
-/* 标准：时间分段（蓝底选中，照截图 3）
-   底座数值照 .mj-mode-tabs；选中态用 --accent（截图里就是蓝色）*/
-.layout-time-tabs {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--canvas-param-fill);
-}
-.layout-time-tabs button {
-  min-height: 28px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--ink-soft);
-  font: inherit;
-  font-size: 9px;
-  cursor: pointer;
-}
-.layout-time-tabs button.on {
-  background: var(--accent);
-  color: #fff;
-  font-weight: 700;
-}
-.layout-time-tabs button:disabled { opacity: 0.5; cursor: default; }
 
-/* 数量（套数）—— 紧接在标准下面 */
-.layout-qty-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 4px 8px;
-  margin-top: 6px;
-  color: var(--ink-faint);
-  font-size: 8.5px;
-}
-.layout-qty-row > input {
-  width: 100%;
-  min-width: 0;
-  height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--canvas-input-line);
-  border-radius: 8px;
-  background: var(--canvas-param-fill);
-  color: var(--ink);
-  font: inherit;
-  font-size: 9.5px;
-  box-sizing: border-box;
-}
 
-/* 开始排版：蓝底胶囊（照截图 5）*/
-.layout-run-btn {
-  flex: 0 0 auto;
-  height: 34px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--accent);
-  color: #fff;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 32%, transparent);
-}
-.layout-run-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-  box-shadow: none;
-}
-.layout-run-btn > span,
-.layout-run-btn > span svg {
-  display: grid;
-  width: 13px;
-  height: 13px;
-  fill: currentColor;
-}
 
-/* ══════════ 零部件列表（缩略图 + 名称/尺寸 + 数量）══════════
-   对齐项目令牌：圆角 8 / 底色 --canvas-param-fill / 字色 --ink / --ink-faint
-   行高 34（同 .generation-card-run 的按钮高，视觉同一档）*/
-.layout-parts {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-height: 0;
-}
-.layout-part-card {
-  display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 7px;
-  padding: 2px 7px 2px 2px;
-  border: 1px solid var(--canvas-input-line);
-  border-radius: 8px;
-  background: var(--canvas-param-fill);
-  box-sizing: border-box;
-}
-/* 缩略图：30×30 方框（同 .mj-input-thumb 的语言：圆角 8 + 底色）*/
-.layout-part-thumb {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 7px;
-  background: var(--canvas-empty-surface);
-  overflow: hidden;
-}
-.layout-part-thumb > svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-.layout-part-thumb > svg > path {
-  fill: color-mix(in srgb, var(--accent) 22%, transparent);
-  stroke: var(--accent);
-  stroke-width: 1.5;
-}
-.layout-part-thumb > em {
-  color: var(--ink-faint);
-  font-size: 9px;
-  font-style: normal;
-}
-/* 文字列：名称在上、尺寸在下 */
-.layout-part-text {
-  display: grid;
-  gap: 1px;
-  min-width: 0;
-}
-.layout-part-text > b {
-  overflow: hidden;
-  color: var(--ink);
-  font-size: 9.5px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.layout-part-text > small {
-  overflow: hidden;
-  color: var(--ink-faint);
-  font-size: 8.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* 数量：右对齐、等宽数字 */
-.layout-part-qty {
-  flex: 0 0 auto;
-  color: var(--ink-soft);
-  font-size: 9px;
-  font-variant-numeric: tabular-nums;
-}
-.layout-part-more {
-  padding: 2px 6px;
-  color: var(--ink-faint);
-  font-size: 8.5px;
-}
 
-/* 开始排版：借用 .generation-card-run 的基础上占满整行 */
-.layout-card-body .layout-run-full {
-  flex: 0 0 auto;
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-}
 
-/* ══════════ 零部件下拉 ══════════
-   折叠头：一条 30 高的按钮（数值同 .generation-card-run 高度档）；
-   展开后列表最大 132px（约 3.5 行）内部滚动 —— 绝不遮盖下面的设置项。 */
-.layout-parts-wrap {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-height: 0;
-}
-.layout-parts-toggle {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) 12px;
-  align-items: center;
-  gap: 7px;
-  height: 30px;
-  padding: 0 8px;
-  border: 1px solid var(--canvas-input-line);
-  border-radius: 8px;
-  background: var(--canvas-param-fill);
-  color: var(--ink);
-  font: inherit;
-  font-size: 9.5px;
-  text-align: left;
-  cursor: pointer;
-  box-sizing: border-box;
-}
-.layout-parts-toggle > span {
-  color: var(--ink-soft);
-  font-size: 9px;
-  font-weight: 600;
-}
-.layout-parts-toggle > small {
-  overflow: hidden;
-  color: var(--ink-faint);
-  font-size: 8.5px;
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* 右侧箭头（展开时朝上）*/
-.layout-parts-toggle > em {
-  width: 0;
-  height: 0;
-  border-left: 4px solid transparent;
-  border-right: 4px solid transparent;
-  border-top: 5px solid var(--ink-faint);
-  transition: transform 0.15s;
-  justify-self: center;
-}
-.layout-parts-toggle.on > em {
-  transform: rotate(180deg);
-}
 
-/* 展开的列表：高度上限 + 内部滚动 */
-.layout-parts {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  max-height: 132px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  padding-right: 1px;
-}
 
-/* 卡片行：不许被压缩（flex 子项默认 min-height:auto 会被压扁 → 互相重叠）*/
-.layout-part-card {
-  flex: 0 0 auto;
-  display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 7px;
-  padding: 2px 7px 2px 2px;
-  border: 1px solid var(--canvas-input-line);
-  border-radius: 8px;
-  background: var(--canvas-param-fill);
-  box-sizing: border-box;
-}
 
-/* 零件行内的缩略图（放进轮廓节点的 .contour-layer-row 里，尺寸压到 22）*/
-.contour-layer-row .layout-part-thumb {
-  width: 22px;
-  height: 22px;
-  flex: 0 0 22px;
-  border-radius: 5px;
-  background: var(--canvas-param-fill);
-}
-.contour-layer-row .layout-part-thumb > svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-.contour-layer-row .layout-part-thumb > svg > path {
-  fill: color-mix(in srgb, var(--accent) 20%, transparent);
-  stroke: var(--accent);
-  stroke-width: 2;
-}
-.contour-layer-row .layout-part-thumb > em {
-  color: var(--ink-faint);
-  font-size: 8px;
-  font-style: normal;
-}
-.contour-layer-row .layout-part-text {
-  display: grid;
-  gap: 0;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.contour-layer-row .layout-part-text > b {
-  overflow: hidden;
-  color: var(--ink);
-  font-size: 9.5px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.contour-layer-row .layout-part-text > small {
-  overflow: hidden;
-  color: var(--ink-faint);
-  font-size: 8px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.contour-layer-row .layout-part-qty {
-  flex: 0 0 auto;
-  color: var(--ink-faint);
-  font-size: 8.5px;
-  font-variant-numeric: tabular-nums;
-}
 
-/* 开始排版按钮占满整行 */
-.layout-card-body .layout-run-full {
-  flex: 0 0 auto;
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-}
 
-/* ═══════════════════════════════════════════════════════════════
-   排版画布面板 —— 照标的 .node-params（卡片下方的大面板）
-   真实数值：width:660px; min-height:284px; padding:12px 13px 11px;
-             border-radius:16px; background:var(--canvas-composer-surface);
-             box-shadow:0 14px 34px -24px #00000080; flex-column; margin-top:8px
-   ─────────────────────────────────────────────────────────────── */
-.layout-dock {
-  position: relative;
-  margin-top: 8px;
-  width: min(660px, calc(100% + 2 * 11px));
-  min-height: 284px;
-  box-sizing: border-box;
-  padding: 12px 13px 11px;
-  border: 0;
-  border-radius: 16px;
-  background: var(--canvas-composer-surface);
-  box-shadow: 0 14px 34px -24px #00000080;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
 
-/* 标题行（照 .np-head：min-height 28，右侧留 30 给展开按钮）*/
-.layout-dock-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 0;
-  min-height: 28px;
-  padding-right: 30px;
-  background: transparent;
-}
-.layout-dock-head > b {
-  font-size: 11px;
-  font-weight: 650;
-}
-.layout-dock-head > small {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ink-faint);
-  font-size: 9px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
-/* 右上角展开按钮（照 .node-params>.np-expand：26×26 radius 7）*/
-.layout-dock-expand {
-  position: absolute;
-  z-index: 12;
-  top: 8px;
-  right: 8px;
-  width: 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 7px;
-  background: var(--canvas-param-fill);
-  color: var(--ink-soft);
-  cursor: pointer;
-}
-.layout-dock-expand:hover {
-  background: var(--canvas-param-hover);
-  color: var(--ink);
-}
-.layout-dock-expand > span,
-.layout-dock-expand > span svg {
-  display: grid;
-  width: 13px;
-  height: 13px;
-  fill: currentColor;
-}
 
-/* 画布本体：占满面板剩余空间（照 .np-prompt 的弹性 + 最小高度语义）*/
-.layout-dock-canvas {
-  flex: 1 1 auto;
-  min-height: 230px;
-  display: grid;
-  place-items: center;
-  padding: 6px;
-  border-radius: 11px;
-  background: var(--canvas-param-fill);
-  box-sizing: border-box;
-  overflow: hidden;
-}
-.layout-dock-canvas svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-.layout-dock-canvas .layout-canvas-empty {
-  padding: 0 16px;
-  text-align: center;
-  font-size: 10px;
-  line-height: 1.55;
-  color: var(--ink-faint);
-}
 
-/* 底部工具条（照 .np-bar：min-height 34）*/
-.layout-dock-bar {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 34px;
-  margin-top: auto;
-}
 
-/* ══════════ 排版预览画布（.node-params 面板里唯一的内容）══════════
-   面板是 grid，区域名：
-     "head head" / "thumbs thumbs" / "prompt prompt" / "params run"
-   我们只放画布 → 占 prompt 行（grid-area:prompt），并在展开态撑满剩余空间。 */
-.node-params .layout-dock-canvas {
-  grid-area: prompt;
-  min-width: 0;
-  min-height: 200px;
-  display: grid;
-  place-items: center;
-  padding: 6px;
-  border-radius: 11px;
-  background: var(--canvas-param-fill);
-  box-sizing: border-box;
-  overflow: hidden;
-}
-/* 展开态：占满剩余（grid-template-rows: auto auto minmax(0,1fr) auto）*/
-.node-params.expanded .layout-dock-canvas {
-  min-height: 0;
-  height: 100%;
-}
-.node-params .layout-dock-canvas svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-.node-params .layout-dock-canvas .layout-canvas-empty {
-  padding: 0 18px;
-  text-align: center;
-  font-size: 10px;
-  line-height: 1.55;
-  color: var(--ink-faint);
-}
+
+
+
+
 
 /* 面板里只有画布时，把 grid 的其它行压掉（head/thumbs/params/run 都不用）*/
 .node-params.layout-only-canvas {
@@ -2195,12 +1675,28 @@
      ① 把 grid 区域压成一块（因为我们只放画布，不用 head/thumbs/params/run 四行）
      ② 画布撑满 */
 .node-params.layout-only-canvas {
+
+/* ══════════════════════════════════════════════════════════════════════
+   排版卡的独有内容（标的没有这两块，因为标的那个面板装的是提示词输入框；
+   我们的面板装的是排版画布 —— 内容不同，所以补这两组，其余全部复用既有类）
+   ────────────────────────────────────────────────────────────────────── */
+
+/* ① 面板只放画布：把 .node-params 的
+      grid-template-areas:"head head" "thumbs thumbs" "prompt prompt" "params run"
+      压成单块，画布占满。*/
+.node-params.params-nesting {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "prompt";
   grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "prompt";
   align-items: stretch;
 }
-.node-params.layout-only-canvas .layout-dock-canvas {
+/* 展开态同样单块（覆盖 .node-params.expanded 的四行模板）*/
+.node-params.params-nesting.expanded {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+/* ② 画布容器：填满所在格子；底板用既有参数填充色 */
+.node-params .layout-panel-canvas {
   grid-area: prompt;
   min-width: 0;
   min-height: 0;
@@ -2214,15 +1710,69 @@
   box-sizing: border-box;
   overflow: hidden;
 }
-.node-params.layout-only-canvas .layout-dock-canvas svg {
+.node-params .layout-panel-canvas > svg {
   width: 100%;
   height: 100%;
   display: block;
 }
-.node-params.layout-only-canvas .layout-dock-canvas .layout-canvas-empty {
+.node-params .layout-panel-canvas .layout-canvas-empty {
   padding: 0 18px;
-  text-align: center;
+  color: var(--ink-faint);
   font-size: 10px;
   line-height: 1.55;
+  text-align: center;
+}
+
+/* ③ 零件行（行容器复用 .contour-layer-row；这里只补行内三块）
+      字号/颜色照轮廓卡同一行的既有值：名称 9.5/600、副行 8、数量 8.5 */
+.contour-layer-row .layout-thumb {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  background: var(--canvas-param-fill);
+}
+.contour-layer-row .layout-thumb > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.contour-layer-row .layout-thumb > svg > path {
+  fill: color-mix(in srgb, var(--accent) 20%, transparent);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.contour-layer-row .layout-thumb > em {
   color: var(--ink-faint);
+  font-size: 8px;
+  font-style: normal;
+}
+.contour-layer-row .layout-thumb-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 0;
+}
+.contour-layer-row .layout-thumb-text > b {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 9.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.contour-layer-row .layout-thumb-text > small {
+  overflow: hidden;
+  color: var(--ink-faint);
+  font-size: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.contour-layer-row .layout-thumb-qty {
+  flex: 0 0 auto;
+  color: var(--ink-faint);
+  font-size: 8.5px;
+  font-variant-numeric: tabular-nums;
 }
