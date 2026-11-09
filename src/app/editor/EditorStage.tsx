@@ -1246,6 +1246,9 @@ export function EditorStage({
                     onPatchNodes={(fn) => setNodes((prev) => fn(prev))}
                     recognizeState={recognizeUi}
                     onReRecognize={reRecognize}
+                    nestingUi={nestingUi}
+                    onStartNesting={startNesting}
+                    onStopNesting={stopNesting}
                 connections={() => connections}
                 runIntent={runIntentForDoc}
                 /** 源码 cs(id, additive) L64435：正文点上游文本卡按钮 → 选中它 */
@@ -1576,9 +1579,6 @@ export function EditorStage({
                 <BodyDocProvider
                     nodes={nodes}
                     scale={viewport.scale}
-                    nestingUi={nestingUi}
-                    onStartNesting={startNesting}
-                    onStopNesting={stopNesting}
                     editable={() => true}
                 connections={() => connections}
                 runIntent={runIntentForDoc}
