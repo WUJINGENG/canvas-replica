@@ -265,7 +265,12 @@ export type TransformOp =
     | { type: "adjustSize" | "adjustSizeBySpec"; delta: number; spec?: string }
     | { type: "filterPart"; part: string }
     | { type: "setPrice"; category: string; name?: string; price: number }
-    | { type: "setUtil"; category: string; util: number };
+    /**
+     * 统一改利用率。
+     * fromLayout=true 表示这条是**排版算出来的**（用户 2026-11-10 定稿的自动接入），
+     * 不是用户手工填的 —— 排版重跑时只刷新这类，手工的一根不动。
+     */
+    | { type: "setUtil"; category: string; util: number; fromLayout?: boolean };
 
 /**
  * 按序执行变换列表（源文件 L474-487）。

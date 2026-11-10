@@ -159,6 +159,49 @@ const rowsProducer: SourceProducer = (node) => {
 };
 
 /** 全项目唯一的源头注册表：节点类型短名 → 产出实现 */
+/**
+ * 排版节点：产出「每个物料类别的材料利用率」。
+ *
+ * 为什么排版要变成数据源（用户 2026-11-10 定稿）：
+ *   原本"排版反写利用率到用料表"是排版直接去改用料表节点的数据 —— 那是**跨节点写**，
+ *   断线不会撤销、上游被污染、也没法撤销某一类。
+ *   改成「排版产出利用率 → 变换把它转成 setUtil 操作」后：
+ *     · 上游用料表保持原样（变换是纯函数，不改入参）
+ *     · 断线即失效（派生数据不写节点，与项目既有原则一致）
+ *     · 每一类都能单独撤销（胶囊上一条一条看得见）
+ *
+ * ⚠ 利用率**不自己算**：调 layout/metrics.ts 的 utilizationOf（唯一 owner）。
+ *   只取它的"官方口径优先"分支（nestSummary.utilization）—— 那条不依赖需求面积；
+ *   拿不到官方值（=0）就**不产出这一类**，绝不拿 0 顶替（0% 会把用量算成 0）。
+ */
+const nestingProducer: SourceProducer = (node) => {
+    const biz = businessOf(node) as { layout?: { results?: Record<string, unknown> } } | undefined;
+    const results = biz?.layout?.results;
+    if (!results) return [];
+
+    const out: FlowSource[] = [];
+    for (const [category, raw] of Object.entries(results)) {
+        const name = String(category ?? "").trim();
+        if (!name) continue;
+        /* 官方口径优先：nestSummary.utilization 是百分数（0~100）*/
+        const official = Number((raw as { nestSummary?: { utilization?: number } })?.nestSummary?.utilization) || 0;
+        /* 兜底同 utilizationOf 的分支②：需求面积 ÷ (材料宽 × 已排长)。
+           这里拿不到"需求面积"（那是面板侧派生的），所以只认真官方值 —— 宁可这一类不出利用率，
+           也不产出一个错的数（错的利用率会直接算错成本）。*/
+        const util = official > 0 ? official / 100 : 0;
+        if (!(util > 0)) continue;
+        out.push({
+            fromNodeId: node.id,
+            fromPort: "",
+            sourceKind: "layoutUtil",
+            /* 身份 = 类别：同一类别只有一份利用率，下游按类别对齐 */
+            identity: name,
+            payload: { category: name, util },
+        });
+    }
+    return out;
+};
+
 export const SOURCE_PRODUCERS: ReadonlyMap<string, SourceProducer> = new Map<string, SourceProducer>([
     ["product-image", imageProducer],
     ["template-image", imageProducer],
@@ -166,6 +209,8 @@ export const SOURCE_PRODUCERS: ReadonlyMap<string, SourceProducer> = new Map<str
     ["review", rowsProducer],
     ["sheet", rowsProducer],
     ["contour", contourProducer],
+    /* 排版：产出每类物料的利用率（用户 2026-11-10 定稿，接入变换）*/
+    ["nesting", nestingProducer],
 ]);
 
 /** 这个节点会不会产出原始数据（= 能不能当上游）*/

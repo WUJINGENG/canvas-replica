@@ -25,6 +25,7 @@ import { table1Of } from "../bom/table1";
 import { applyTransforms, applyReviewTransforms, type TransformOp } from "../transform/transformModel";
 import { transformOpsOf } from "../transform/transformParams";
 import { transformLabel } from "../transform/transformOps";
+import { layoutUtilOpsOf, mergeLayoutUtils } from "../transform/transformLayoutUtil";
 
 export function TransformNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
@@ -59,8 +60,29 @@ export function TransformNode({ node }: NodeBodyProps) {
             });
     }, [doc, conns, node.id]);
 
-    /** 已保存的变换操作（节点参数，顺序即执行顺序）*/
-    const ops = useMemo<TransformOp[]>(() => transformOpsOf(node), [node]);
+    /**
+     * 排版算出的材料利用率（来自上游排版节点的 layoutUtil 源）。
+     * 它是**派生数据**：节点里不存，断线就自然没有 —— 与项目既有原则一致。
+     */
+    const layoutUtils = useMemo(() => {
+        const sources = sourcesOfNode(doc.allNodes(), conns, node.id);
+        return layoutUtilOpsOf(sources);
+    }, [doc, conns, node.id]);
+
+    /**
+     * 已保存的变换操作（节点参数，顺序即执行顺序）
+     * + **自动合并**排版利用率。
+     *
+     * ⚠ 合并结果只用于「显示与计算」，**不写回节点**：
+     *   渲染期间写节点会触发重渲染 → 可能死循环。
+     *   写回由阶段 4 的用户交互触发（那时才有"应用"这个动作）。
+     *   规则见 transformLayoutUtil.mergeLayoutUtils：排版重跑只刷新自动那几条，
+     *   手工设过的类别以手工为准。
+     */
+    const ops = useMemo<TransformOp[]>(
+        () => mergeLayoutUtils(transformOpsOf(node), layoutUtils),
+        [node, layoutUtils],
+    );
 
     /** 变换结果（派生，不落库：同一输入 + 同一 ops 必然同一结果）*/
     const transformed = useMemo(() => {

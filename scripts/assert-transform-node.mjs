@@ -1837,12 +1837,17 @@ var BUSINESS_FLOW = {
    */
   [FUTURE_NODE_TYPES.contour]: [FUTURE_NODE_TYPES.nesting],
   /**
-   * 排版的下游 = BOM（本批先这么接）。
-   * ⚠ 定稿形态是「排版 → 变换（利用率注入链首） → BOM」；
-   *   等「变换」节点建好，这一条改成指向变换，**利用率注入的唯一入口是变换节点**（甲方案）。
-   *   现在直连 BOM 是中间状态：此时 BOM 拿不到排版利用率，功能上等价于"还没反写"。
+   * ★ 2026-11-10 用户定稿：排版 → 变换（**利用率注入链首**）。
+   *
+   * 这里原本是"排版直连 BOM 的中间状态"，注释写着"等变换节点建好就改成指向变换，
+   * 利用率注入的唯一入口是变换节点（甲方案）" —— 变换节点已建好，按定稿落地。
+   *
+   * 数据怎么走（用户 2026-11-10 第二轮确认「反写利用率属于变换一种」）：
+   *   排版产出「每类物料的材料利用率」→（见 flow/producers.ts 的 nestingProducer）
+   *   → 变换自动变成 setUtil 操作 → BOM。
+   *   不再跨节点改用料表：断线即失效、每一类可单独撤销、上游不被污染。
    */
-  [FUTURE_NODE_TYPES.nesting]: [FUTURE_NODE_TYPES.bom],
+  [FUTURE_NODE_TYPES.nesting]: [BUSINESS_NODE_TYPES.transform],
   [FUTURE_NODE_TYPES.bom]: []
 };
 
@@ -2164,13 +2169,37 @@ var rowsProducer = (node) => {
     payload: { rid: String(card.rid ?? ""), c: card.c.slice(), ...card.box ? { box: card.box } : {} }
   }));
 };
+var nestingProducer = (node) => {
+  const biz = businessOf(node);
+  const results = biz?.layout?.results;
+  if (!results) return [];
+  const out = [];
+  for (const [category, raw] of Object.entries(results)) {
+    const name = String(category ?? "").trim();
+    if (!name) continue;
+    const official = Number(raw?.nestSummary?.utilization) || 0;
+    const util = official > 0 ? official / 100 : 0;
+    if (!(util > 0)) continue;
+    out.push({
+      fromNodeId: node.id,
+      fromPort: "",
+      sourceKind: "layoutUtil",
+      /* 身份 = 类别：同一类别只有一份利用率，下游按类别对齐 */
+      identity: name,
+      payload: { category: name, util }
+    });
+  }
+  return out;
+};
 var SOURCE_PRODUCERS = /* @__PURE__ */ new Map([
   ["product-image", imageProducer],
   ["template-image", imageProducer],
   ["dxf", dxfProducer],
   ["review", rowsProducer],
   ["sheet", rowsProducer],
-  ["contour", contourProducer]
+  ["contour", contourProducer],
+  /* 排版：产出每类物料的利用率（用户 2026-11-10 定稿，接入变换）*/
+  ["nesting", nestingProducer]
 ]);
 
 // src/app/editor/business/flow/queries.ts
@@ -2521,10 +2550,47 @@ function transformLabel(t) {
     case "setPrice":
       return `\u4EF7 ${t.category}${t.name ? "/" + t.name : ""} = ${t.price}`;
     case "setUtil":
-      return `\u5229\u7528\u7387 ${t.category} = ${Math.round((Number(t.util) || 0) * 100)}%`;
+      return `\u5229\u7528\u7387 ${t.category} = ${Math.round((Number(t.util) || 0) * 100)}%${t.fromLayout === true ? "\uFF08\u6392\u7248\uFF09" : ""}`;
     default:
       return String(t.type ?? "");
   }
+}
+
+// src/app/editor/business/transform/transformLayoutUtil.ts
+function layoutUtilsOf(sources) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const s of sources) {
+    if (s.sourceKind !== "layoutUtil") continue;
+    const p = s.payload;
+    const category = String(p?.category ?? s.identity ?? "").trim();
+    const util = Number(p?.util);
+    if (!category || !(util > 0)) continue;
+    if (util >= 1) continue;
+    if (seen.has(category)) continue;
+    seen.add(category);
+    out.push({ category, util });
+  }
+  return out;
+}
+function layoutUtilOpsOf(sources) {
+  return layoutUtilsOf(sources).map((u) => ({ type: "setUtil", category: u.category, util: u.util, fromLayout: true }));
+}
+function isFromLayout(op) {
+  return op.type === "setUtil" && op.fromLayout === true;
+}
+function mergeLayoutUtils(current, layoutUtils) {
+  const manual = current.filter((t) => !isFromLayout(t));
+  const manualCats = new Set(
+    manual.filter((t) => t.type === "setUtil").map((t) => t.category)
+  );
+  const fresh = [];
+  for (const u of layoutUtils) {
+    if (!u.category || !(u.util > 0) || u.util >= 1) continue;
+    if (manualCats.has(u.category)) continue;
+    fresh.push({ type: "setUtil", category: u.category, util: u.util, fromLayout: true });
+  }
+  return [...manual, ...fresh];
 }
 
 // src/app/editor/business/nodes/transformNode.tsx
@@ -2551,7 +2617,14 @@ function TransformNode({ node }) {
       return { rid: String(payload.rid ?? s.identity), c: (payload.c ?? []).slice() };
     });
   }, [doc, conns, node.id]);
-  const ops = (0, import_react3.useMemo)(() => transformOpsOf(node), [node]);
+  const layoutUtils = (0, import_react3.useMemo)(() => {
+    const sources = sourcesOfNode(doc.allNodes(), conns, node.id);
+    return layoutUtilOpsOf(sources);
+  }, [doc, conns, node.id]);
+  const ops = (0, import_react3.useMemo)(
+    () => mergeLayoutUtils(transformOpsOf(node), layoutUtils),
+    [node, layoutUtils]
+  );
   const transformed = (0, import_react3.useMemo)(() => {
     if (!upstream.length) return null;
     return applyTransforms(table1Of(upstream), ops);
@@ -2615,7 +2688,11 @@ var TRANSFORM_BUSINESS_NODES = [
       title: "\u53D8\u6362",
       category: "data",
       defaultSize: { width: 760, height: 420 },
-      inputs: [{ id: "rows", title: "\u6570\u636E", type: "table" }],
+      inputs: [
+        { id: "rows", title: "\u6570\u636E", type: "table" },
+        /* 第二个输入：排版算出的材料利用率（可选；不接就用上游行里的原值）*/
+        { id: "util", title: "\u5229\u7528\u7387", type: "table" }
+      ],
       /** 输出与输入同构（12 列行）→ BOM 直接吃 */
       outputs: [{ id: "rows", title: "\u6570\u636E", type: "table" }]
     },

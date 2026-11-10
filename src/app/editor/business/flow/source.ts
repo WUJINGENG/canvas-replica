@@ -34,6 +34,9 @@ import type { ConnectionModel } from "../../nodes/demoConnections";
  *   · "rows"   → { rid: string; c: readonly string[]; box?: number[] }
  *   · "parts"  → { path: string; imageWidth?: number; imageHeight?: number; contours?: unknown[] }
  *                （轮廓节点提出来的一帧几何；像素坐标，下游按帧尺寸换 mm）
+ *   · "layoutUtil" → { category: string; util: number }
+ *                （排版节点算出的某一类物料的**材料利用率**，小数 0.82 = 82%；
+ *                  identity = "类别" —— 同一类别只有一份利用率，下游按类别对齐）
  */
 export type FlowSource = {
     /** 产出这份数据的节点 id（撤销/回溯/高亮都用它）*/
@@ -41,7 +44,7 @@ export type FlowSource = {
     /** 从哪个端口出来的（同节点不同端口是不同语义）*/
     fromPort: string;
     /** 数据形态（接收方据此解释 payload）*/
-    sourceKind: "image" | "dxf" | "rows" | "parts";
+    sourceKind: "image" | "dxf" | "rows" | "parts" | "layoutUtil";
     /**
      * 原始数据的身份 —— 由源头定义，全链路不变。
      * 这是"数据唯一性"的落点：身份相同 = 同一份原始数据。

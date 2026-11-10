@@ -128,12 +128,17 @@ export const BUSINESS_FLOW: Record<string, readonly string[]> = {
      */
     [FUTURE_NODE_TYPES.contour]: [FUTURE_NODE_TYPES.nesting],
     /**
-     * 排版的下游 = BOM（本批先这么接）。
-     * ⚠ 定稿形态是「排版 → 变换（利用率注入链首） → BOM」；
-     *   等「变换」节点建好，这一条改成指向变换，**利用率注入的唯一入口是变换节点**（甲方案）。
-     *   现在直连 BOM 是中间状态：此时 BOM 拿不到排版利用率，功能上等价于"还没反写"。
+     * ★ 2026-11-10 用户定稿：排版 → 变换（**利用率注入链首**）。
+     *
+     * 这里原本是"排版直连 BOM 的中间状态"，注释写着"等变换节点建好就改成指向变换，
+     * 利用率注入的唯一入口是变换节点（甲方案）" —— 变换节点已建好，按定稿落地。
+     *
+     * 数据怎么走（用户 2026-11-10 第二轮确认「反写利用率属于变换一种」）：
+     *   排版产出「每类物料的材料利用率」→（见 flow/producers.ts 的 nestingProducer）
+     *   → 变换自动变成 setUtil 操作 → BOM。
+     *   不再跨节点改用料表：断线即失效、每一类可单独撤销、上游不被污染。
      */
-    [FUTURE_NODE_TYPES.nesting]: [FUTURE_NODE_TYPES.bom],
+    [FUTURE_NODE_TYPES.nesting]: [BUSINESS_NODE_TYPES.transform],
     [FUTURE_NODE_TYPES.bom]: [],
 };
 
