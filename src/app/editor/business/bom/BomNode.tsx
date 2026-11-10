@@ -36,16 +36,16 @@ import { SCHEME_LABELS, anomaliesSorted, errorTargetsOf, filterGroupsBySystem, g
 
 /** 表头中英双语（逐字照抄 ResultPage.jsx:23-34）+ 列宽契约：窄列 px、描述列弹性 */
 const BOM_HEADERS = [
-    { cn: "序号", en: "No.", w: "54px" },
-    { cn: "工序", en: "Process", w: "84px" },
-    { cn: "物料类别", en: "Category", w: "104px" },
-    { cn: "物料名称", en: "Material Name", w: "128px" },
+    { cn: "序号", en: "No.", w: "44px" },
+    { cn: "工序", en: "Process", w: "64px" },
+    { cn: "物料类别", en: "Category", w: "80px" },
+    { cn: "物料名称", en: "Material Name", w: "96px" },
     { cn: "物料描述", en: "Description", w: "auto" },
-    { cn: "单位", en: "Unit", w: "54px" },
-    { cn: "数量", en: "Qty", w: "72px" },
-    { cn: "单价", en: "Unit Cost", w: "88px" },
-    { cn: "金额", en: "Amount", w: "100px" },
-    { cn: "备注", en: "Remarks", w: "96px" },
+    { cn: "单位", en: "Unit", w: "40px" },
+    { cn: "数量", en: "Qty", w: "56px" },
+    { cn: "单价", en: "Unit Cost", w: "70px" },
+    { cn: "金额", en: "Amount", w: "78px" },
+    { cn: "备注", en: "Remarks", w: "72px" },
 ];
 
 export function BomNode({ node }: NodeBodyProps) {
@@ -211,8 +211,8 @@ export function BomNode({ node }: NodeBodyProps) {
                                                 return (
                                                     <Fragment key={g.sys}>
                                                         {!isCollapsed
-                                                            ? g.items.map((it: BomGroupItem, i: number) => (
-                                                                  <tr key={it.__seq} className={i % 2 === 1 ? "alt" : ""} {...V}>
+                                                            ? g.items.map((it: BomGroupItem) => (
+                                                                  <tr key={it.__seq} {...V}>
                                                                       <td {...V}>{it.__seq}</td>
                                                                       <td {...V}>{it.process}</td>
                                                                       <td {...V}>{it.category}</td>

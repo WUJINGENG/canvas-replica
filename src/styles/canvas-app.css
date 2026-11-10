@@ -2616,29 +2616,40 @@
     overflow: auto;
 }
 
+/* ── BOM 表格：令牌与边框全部对齐项目既有表格 ──
+   参照 .table-node-grid（核对表）：
+     表头底 = color-mix(in srgb, var(--ink) 4.5%, var(--canvas-empty-surface))  ← 墨色微调，跟卡片面同源，不会像贴一块实心板
+     网格线 = color-mix(in srgb, var(--ink) 10%, transparent)                    ← 横竖都有，才有"表格"感
+     字号   = 9.5px
+   不再使用：var(--solid) 当表头底 / .alt 斑马纹（项目表格里都没有这两种语言）*/
 .bom-ftable {
     width: 100%;
-    min-width: 860px;
+    min-width: 780px;
     border-collapse: collapse;
     table-layout: fixed;
-    font-size: 10px;
+    font-size: 9.5px;
 }
 
 .bom-ftable th {
     position: sticky;
     top: 0;
     z-index: 1;
-    padding: 6px 8px;
-    border-bottom: 1px solid var(--line);
-    background: var(--solid);
+    padding: 5px 8px;
+    border-right: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
+    background: color-mix(in srgb, var(--ink) 4.5%, var(--canvas-empty-surface));
     text-align: left;
     vertical-align: bottom;
     white-space: nowrap;
 }
 
+.bom-ftable th:last-child {
+    border-right: 0;
+}
+
 .bom-ftable th .th-cn {
     display: block;
-    font-size: 10px;
+    font-size: 9.5px;
     font-weight: 650;
     color: var(--ink);
 }
@@ -2652,17 +2663,24 @@
 }
 
 .bom-ftable td {
-    height: 24px;
+    height: 26px;
     padding: 0 8px;
     color: var(--ink);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    border-bottom: 1px solid color-mix(in srgb, var(--line-soft) 55%, transparent);
+    border-right: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
 }
 
-.bom-ftable tr.alt td {
-    background: color-mix(in srgb, var(--canvas-param-fill) 55%, transparent);
+.bom-ftable td:last-child {
+    border-right: 0;
+}
+
+/* 行悬停：沿用结果表 .rp-group-sub:hover 的口径（--canvas-param-hover），
+   取代原来的斑马纹 —— 项目表格只用"墨色微调"表达层次，不用条纹。*/
+.bom-ftable tbody tr:hover td {
+    background: var(--canvas-param-hover);
 }
 
 .bom-ftable td.num {
