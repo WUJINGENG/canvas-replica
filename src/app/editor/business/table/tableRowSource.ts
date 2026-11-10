@@ -41,14 +41,34 @@ export type TableRowSource = {
 };
 
 /**
+ * 表格卡的**类型**（三态）—— 全项目唯一判据。
+ *
+ * 为什么单独抽出来：标题（核对表/用料表/多维表格）、按钮（能不能加行/加列）、
+ * 空态文案都要按类型分支。以前这些分支散在各处、且有的地方只有两态，
+ * 于是「用料表」在全屏里被叫成「多维表格」（用户 2026-11-10 实测反馈）。
+ *
+ * · review = 核对表（12 列固定）
+ * · sheet  = 用料表（12 列固定）
+ * · plain  = 普通多维表格（列可增减）
+ */
+export type TableKind = "review" | "sheet" | "plain";
+
+export function tableKindOf(node: Pick<NodeModel, "nodeType"> | null | undefined): TableKind {
+    const nodeType = String(node?.nodeType || "");
+    // 用 nodeType 后缀判定（不 import 常量，避免无关模块被拉进依赖图）
+    if (nodeType.endsWith(".review")) return "review";
+    if (nodeType.endsWith(".sheet")) return "sheet";
+    return "plain";
+}
+
+/**
  * 按节点类型选出数据源。
  * 新增表格类业务节点（用料表 / 核算表 / BOM）时**只改这里一处** ——
  * 内核与卡片正文都不用知道有哪些类型。
  */
 export function tableRowSourceOf(node: NodeModel): TableRowSource | null {
-    const nodeType = String(node.nodeType || "");
-    // 用 nodeType 后缀判定（不 import 常量，避免无关模块被拉进依赖图）
-    if (nodeType.endsWith(".review")) return reviewRowSource;
-    if (nodeType.endsWith(".sheet")) return sheetRowSource;
+    const kind = tableKindOf(node);
+    if (kind === "review") return reviewRowSource;
+    if (kind === "sheet") return sheetRowSource;
     return null;
 }

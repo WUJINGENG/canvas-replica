@@ -10,7 +10,7 @@
  * 与核对表共用同一个编辑内核（TableEditorCore）—— 只是数据源不同（sheetRowSource），
  * 所以选区/粘贴/撤销/填充/锁定/候选词/材料补全**手感天然一致**。
  */
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
@@ -24,12 +24,32 @@ import { pickFiles } from "../upload";
 import { getBackend } from "../../../platform/backend";
 
 import { TABLE_ICONS } from "../../nodes/tableIcons";
+import { tableConfigOf } from "../../nodes/table/tableModel";
+import { hasReviewColumns, seedReviewTable } from "../reviewTable";
 
 
 export function SheetBizNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
     const editable = doc.editable(node.id);
     const rows = sheetRowSource.rowsOf(node);
+    const cfg = tableConfigOf(node);
+
+    /**
+     * 挂载/数据变化时把节点"种"成标准 12 列表（幂等）—— 与核对表 ReviewNode:76-83 对称。
+     *
+     * 为什么用料表也要种：用料表的 12 列是**数据源常量**（REVIEW_COLUMNS），
+     * 但节点里若没有列定义（新建节点时就是空的），
+     *   · 全屏面板摘要会显示「0 行 × 0 列」（用户 2026-11-10 实测截图）
+     *   · 任何写回都会走"列缺失"的兜底路径，行内容可能被裁成空
+     * seedReviewTable 就是同一份 12 列 + 列宽定义（幂等，已是 12 列就原样返回，不会自激）。
+     */
+    useEffect(() => {
+        if (hasReviewColumns(cfg.columns)) return;
+        doc.updateNode(node.id, (cur) => {
+            const seeded = seedReviewTable(cur);
+            return seeded === cur ? cur : seeded;
+        });
+    }, [cfg.columns, doc, node.id]);
     /** 来源核对表数量（origin 去重；人工行不计） */
     const sourceCount = new Set(rows.map((r) => r.origin?.reviewNodeId).filter(Boolean)).size;
     const summary = `${sourceCount} 张核对表 · ${rows.length} 行`;

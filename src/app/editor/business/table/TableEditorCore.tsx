@@ -48,7 +48,7 @@ import { columnWidth, protocolParamsOf } from "../../nodes/table/tableModel";
 import { beginResizeDrag } from "../../interaction/tableResize";
 import type { ReviewRow } from "../reviewRows";
 import { businessOf, withBusiness } from "../types";
-import { ridOfUserRow } from "../../nodes/table/tableModel";
+import { ridOfUserRow, newUserRow } from "../../nodes/table/tableModel";
 import { tableRowSourceOf, type TableRowSource } from "./tableRowSource";
 import { resolveSelectionRect, type CellPosition, type SelectionRect } from "./selection-rect";
 import { VERIFIED_ROW_COLOR, isRowVerified, toggleRowsVerified } from "./verified-rows";
@@ -162,6 +162,20 @@ export function TableEditorCore({
         },
         [commitRows, rows],
     );
+    /**
+     * 追加一行空行（用户口径 2026-11-10：新建的表没有上游时也要能人工编辑）。
+     * 照标的 w8(t)：rows.push(columns.map(()=>""))。
+     * · 号由 newUserRow 在**出生地**发（tableModel 纪律：别处不许自己拼 {rid,c}）
+     * · 走 commitWithHistory → 自动进撤销栈、自动触发 onCommitRows（用料表回写核对表、
+     *   连体同步都靠它），不需要额外接线
+     */
+    const appendEmptyRow = useCallback(() => {
+        if (readOnly) return;
+        const used = new Set(rows.map((r) => r.rid));
+        const card = newUserRow(columns.map((c) => c.zh), used);
+        commitWithHistory([...rows, { rid: card.rid, c: card.c.slice() }]);
+    }, [columns, commitWithHistory, readOnly, rows]);
+
     const undoRows = useCallback(() => {
         const stack = historyRef.current;
         if (!stack.length) return;
@@ -1059,6 +1073,26 @@ export function TableEditorCore({
             }}
             {...V}
         >
+            {/* 卡片视图的悬浮「＋」= 添加行（照标的 button.table-add-row）。
+                全屏已有工具栏「+ 添加行」，这里不重复。
+                为什么卡片也需要：新建的表没有上游 → 0 行 → 网格里没有可点单元格，
+                没有这个入口就永远无法人工录入第一行（用户 2026-11-10 实测）。*/}
+            {variant !== "fullscreen" && editable ? (
+                <button
+                    type="button"
+                    className="table-add-row-floating"
+                    title="添加行"
+                    aria-label="添加行"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        appendEmptyRow();
+                    }}
+                    {...V}
+                >
+                    ＋
+                </button>
+            ) : null}
             <table className="review-table" style={{ width: "100%" }} {...V}>
                 <colgroup {...V}>
                     <col style={{ width: pct(ROW_HEAD_W) }} {...V} />
@@ -1117,7 +1151,11 @@ export function TableEditorCore({
                         <tr {...V}>
                             <td colSpan={columns.length + 2} className="review-empty-cell" {...V}>
                                 <div className="biz-review-empty" {...V}>
-                                    核对表还没有行 —— 连一张 DXF 图纸（自动解析），或从图片识别后同步过来。
+                                    {/* 文案按表类型分支（原来写死"核对表"，用料表上也显示核对表，是错的）
+                                        可编辑时给出明确入口，否则用户没有"产生第一行"的办法 */}
+                                    {rowSource.role === "sheet"
+                                        ? "用料表还没有行 —— 点右下角「＋」新增一行，或导入表格、连核对表自动汇总。"
+                                        : "核对表还没有行 —— 点右下角「＋」新增一行，或连一张 DXF 图纸（自动解析）、从图片识别后同步。"}
                                 </div>
                             </td>
                         </tr>

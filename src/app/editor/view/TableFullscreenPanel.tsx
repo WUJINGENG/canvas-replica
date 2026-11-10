@@ -22,7 +22,8 @@ import { TableEditorCore } from "../business/table/TableEditorCore";
 import { autoRowHeightLimits, tableConfigOf } from "../nodes/table/tableModel";
 import { dispatchIntent } from "../interaction/intents";
 import { useBodyDoc } from "../nodes/BodyContext";
-import { isReviewTable } from "../business/reviewTable";
+import { tableKindOf, tableRowSourceOf } from "../business/table/tableRowSource";
+import { TableGrid } from "../nodes/table/TableGrid";
 
 export function TableFullscreenPanel({ node, onClose }: { node: NodeModel; onClose: () => void }) {
     const doc = useBodyDoc();
@@ -33,8 +34,15 @@ export function TableFullscreenPanel({ node, onClose }: { node: NodeModel; onClo
         void dispatchIntent({ getNode: (id) => (id === node.id ? node : undefined), updateNode: doc.updateNode }, intent);
     };
     const limits = autoRowHeightLimits(node);
-    /** 核对表：12 列固定 → 全屏也不给增删列/行（与卡内一致的纪律） */
-    const isReview = isReviewTable(node);
+    /**
+     * 类型与数据源：标题、列数、按钮全部按它分支（唯一判据 tableKindOf）。
+     * 列数必须取**数据源**的列数：用料表/核对表的 12 列来自数据源常量，
+     * 节点里没种表时 cfg.columns 是 0 → 以前摘要显示「0 行 × 0 列」（用户实测）。
+     */
+    const kind = tableKindOf(node);
+    const rowSource = tableRowSourceOf(node);
+    const colCount = rowSource ? rowSource.columns.length : cfg.columns.length;
+    const titleOfKind = kind === "review" ? "核对表" : kind === "sheet" ? "用料表" : "多维表格";
 
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
@@ -60,8 +68,8 @@ export function TableFullscreenPanel({ node, onClose }: { node: NodeModel; onClo
                             <path d="M224,48H32a8,8,0,0,0-8,8V192a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A8,8,0,0,0,224,48ZM40,112H80v32H40Zm56,0H216v32H96ZM216,64V96H40V64ZM40,160H80v32H40Zm176,32H96V160H216v32Z" />
                         </svg>
                     </span>
-                    <b {...V}>{isReview ? "核对表" : "多维表格"}</b>
-                    <small {...V}>{`${cfg.rows.length} 行 × ${cfg.columns.length} 列`}</small>
+                    <b {...V}>{titleOfKind}</b>
+                    <small {...V}>{`${cfg.rows.length} 行 × ${colCount} 列`}</small>
                     <details
                         className="table-height-settings"
                         onPointerDown={(e) => e.stopPropagation()}
@@ -104,12 +112,16 @@ export function TableFullscreenPanel({ node, onClose }: { node: NodeModel; onClo
                         </div>
                     </details>
                     <nav {...V}>
-                        {editable && !isReview ? (
+                        {/* 用户口径 2026-11-10：
+                            · 用料表 / 核对表 = **12 列固定** → 只给「添加行」，不给「添加列」
+                              （加第 13 列时网格按数据源的 12 列画 → 那一列永远看不见，表头与数据错位）
+                            · 普通多维表格 = 列可增减 → 两个都给 */}
+                        {editable && kind === "plain" ? (
                             <button type="button" onClick={() => runIntent({ type: "table.addColumn", id: node.id })} {...V}>
                                 + 添加列
                             </button>
                         ) : null}
-                        {editable && !isReview ? (
+                        {editable ? (
                             <button type="button" onClick={() => runIntent({ type: "table.addRow", id: node.id })} {...V}>
                                 + 添加行
                             </button>
@@ -122,7 +134,15 @@ export function TableFullscreenPanel({ node, onClose }: { node: NodeModel; onClo
                   以前按节点类型分了两个组件（核对表 TableEditorCore / 用料表 TableGrid），
                   于是列宽、行号列、输入列全都不同 —— 现在统一。
                 */}
-                <TableEditorCore node={node} variant="fullscreen" rootClassName="table-fullscreen-scroll" />
+                {/* 普通多维表格没有 TableEditorCore 的数据源（tableRowSourceOf 返回 null，
+                    内核会 throw）→ 改用多维表格自己的网格 TableGrid。*/}
+                {rowSource ? (
+                    <TableEditorCore node={node} variant="fullscreen" rootClassName="table-fullscreen-scroll" />
+                ) : (
+                    <div className="table-fullscreen-scroll table-node-grid" {...V}>
+                        <TableGrid node={node} />
+                    </div>
+                )}
             </div>
         </div>
     );
