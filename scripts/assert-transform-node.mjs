@@ -1869,7 +1869,7 @@ var QUICK_MENU_ICONS = {
 };
 
 // src/app/editor/business/nodes/transformNode.tsx
-var import_react3 = __toESM(require_react(), 1);
+var import_react4 = __toESM(require_react(), 1);
 
 // src/shared/scopes.ts
 var V = { "data-v-11564ed9": "" };
@@ -2660,6 +2660,269 @@ function rowsFromTable1(table1Data, prefix = "transform") {
   });
 }
 
+// src/app/editor/business/transform/transformControls.tsx
+var import_react3 = __toESM(require_react(), 1);
+var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
+function optionsOf(rows, col, skipEmpty = true) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (let i = 1; i < rows.length; i += 1) {
+    const v = String(rows[i]?.[col] ?? "").trim();
+    if (!v) continue;
+    if (skipEmpty && (v === "G" || v === "g")) continue;
+    if (seen.has(v)) continue;
+    seen.add(v);
+    out.push(v);
+  }
+  return out;
+}
+function specOptions(rows) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (let i = 1; i < rows.length; i += 1) {
+    for (const s of splitSpecs(String(rows[i]?.[10] ?? ""))) {
+      const t = s.trim();
+      if (!t || seen.has(t)) continue;
+      seen.add(t);
+      out.push(t);
+    }
+  }
+  return out;
+}
+function partOptions(rows) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (let i = 1; i < rows.length; i += 1) {
+    const p = classifyPart(rows[i]?.[2]);
+    if (!p || seen.has(p)) continue;
+    seen.add(p);
+    out.push(p);
+  }
+  return out;
+}
+function Select(props) {
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+    "select",
+    {
+      className: "transform-select",
+      value: props.value,
+      disabled: props.disabled,
+      onChange: (e) => props.onChange(e.target.value),
+      onPointerDown: (e) => e.stopPropagation(),
+      ...V,
+      children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("option", { value: "", children: props.placeholder }),
+        props.options.map((o) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("option", { value: o, children: o }, o))
+      ]
+    }
+  );
+}
+function TransformControls({ node, rows, onAdd, editable }) {
+  const specs = (0, import_react3.useMemo)(() => specOptions(rows), [rows]);
+  const parts = (0, import_react3.useMemo)(() => partOptions(rows), [rows]);
+  const categories = (0, import_react3.useMemo)(() => optionsOf(rows, 0), [rows]);
+  const names = (0, import_react3.useMemo)(() => optionsOf(rows, 1), [rows]);
+  const [spec2, setSpec] = (0, import_react3.useState)("");
+  const [factor, setFactor] = (0, import_react3.useState)("2");
+  const [part, setPart] = (0, import_react3.useState)("");
+  const [category, setCategory] = (0, import_react3.useState)("");
+  const [name, setName] = (0, import_react3.useState)("");
+  const [price, setPrice2] = (0, import_react3.useState)("");
+  const [util, setUtil] = (0, import_react3.useState)("");
+  const sizeDelta = (0, import_react3.useMemo)(() => {
+    let sum = 0;
+    for (const op of transformOpsOf(node)) {
+      if (op.type === "adjustSize" || op.type === "adjustSizeBySpec") sum += Number(op.delta) || 0;
+    }
+    return sum;
+  }, [node]);
+  const disabled = !editable || rows.length <= 1;
+  const noSpec = !spec2;
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-controls", ...V, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-row", ...V, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-group", ...V, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Select, { value: spec2, onChange: setSpec, placeholder: "\u9009\u89C4\u683C", options: specs, disabled }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "transform-btn danger",
+            title: noSpec ? "\u5148\u9009\u8981\u5220\u9664\u7684\u89C4\u683C" : `\u5220\u9664\u300C${spec2}\u300D\u8FD9\u4E2A\u89C4\u683C\uFF08\u6574\u884C\u53EA\u4E3A\u5B83\u670D\u52A1\u65F6\u6574\u884C\u5220\u6389\uFF09`,
+            disabled: disabled || noSpec,
+            onPointerDown: (e) => e.stopPropagation(),
+            onClick: () => {
+              if (noSpec) return;
+              onAdd({ type: "deleteSpec", spec: spec2 });
+            },
+            ...V,
+            children: "\u5220\u89C4\u683C"
+          }
+        )
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-group", ...V, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          "input",
+          {
+            className: "transform-input num",
+            type: "number",
+            min: 2,
+            max: 9,
+            value: factor,
+            disabled,
+            onChange: (e) => setFactor(e.target.value),
+            onPointerDown: (e) => e.stopPropagation(),
+            ...V
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+          "button",
+          {
+            type: "button",
+            className: "transform-btn accent",
+            title: noSpec ? "\u5148\u9009\u8981\u590D\u5236\u7684\u89C4\u683C" : `\u628A\u300C${spec2}\u300D\u590D\u5236\u6210 ${factor} \u4EFD`,
+            disabled: disabled || noSpec,
+            onPointerDown: (e) => e.stopPropagation(),
+            onClick: () => {
+              const f = Math.max(2, Math.min(9, Math.round(Number(factor) || 2)));
+              if (noSpec) return;
+              onAdd({ type: "multiplySpec", spec: spec2, factor: f });
+            },
+            ...V,
+            children: [
+              "\xD7",
+              factor
+            ]
+          }
+        )
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-group", ...V, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Select, { value: part, onChange: setPart, placeholder: "\u9009\u90E8\u4EF6", options: parts, disabled }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "transform-btn warn",
+            title: part ? `\u53EA\u4FDD\u7559\u300C${part}\u300D\u7C7B\u90E8\u4EF6\uFF0C\u5176\u4F59\u884C\u5220\u9664` : "\u5148\u9009\u8981\u4FDD\u7559\u7684\u90E8\u4EF6",
+            disabled: disabled || !part,
+            onPointerDown: (e) => e.stopPropagation(),
+            onClick: () => {
+              if (part) onAdd({ type: "filterPart", part });
+            },
+            ...V,
+            children: "\u53EA\u7559"
+          }
+        )
+      ] })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "transform-row", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-group size", ...V, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "transform-label", ...V, children: "\u5C3A\u5BF8" }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+        "button",
+        {
+          type: "button",
+          className: "transform-btn danger sq",
+          title: "\u6240\u6709\u5305\u677F\u975E G \u7684\u884C\uFF0C\u957F\u5EA6\u51CF 10",
+          disabled,
+          onPointerDown: (e) => e.stopPropagation(),
+          onClick: () => onAdd({ type: "adjustSize", delta: -10 }),
+          ...V,
+          children: "\u2212"
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: `transform-delta${sizeDelta === 0 ? "" : sizeDelta > 0 ? " up" : " down"}`, ...V, children: sizeDelta === 0 ? "0" : `${sizeDelta > 0 ? "+" : ""}${sizeDelta}` }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+        "button",
+        {
+          type: "button",
+          className: "transform-btn accent sq",
+          title: "\u6240\u6709\u5305\u677F\u975E G \u7684\u884C\uFF0C\u957F\u5EA6\u52A0 10",
+          disabled,
+          onPointerDown: (e) => e.stopPropagation(),
+          onClick: () => onAdd({ type: "adjustSize", delta: 10 }),
+          ...V,
+          children: "+"
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "transform-unit", ...V, children: "\u6BCF\u6B65 10" })
+    ] }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-row", ...V, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-group", ...V, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Select, { value: category, onChange: setCategory, placeholder: "\u9009\u7C7B\u522B", options: categories, disabled }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Select, { value: name, onChange: setName, placeholder: "\u5168\u90E8\u540D\u79F0", options: names, disabled }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          "input",
+          {
+            className: "transform-input",
+            type: "number",
+            min: 0,
+            step: "0.01",
+            placeholder: "\u5355\u4EF7",
+            value: price,
+            disabled,
+            onChange: (e) => setPrice2(e.target.value),
+            onPointerDown: (e) => e.stopPropagation(),
+            ...V
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "transform-btn",
+            title: category ? `\u628A\u300C${category}${name ? " / " + name : ""}\u300D\u7684\u5355\u4EF7\u6539\u6210 ${price || "?"}` : "\u5148\u9009\u7C7B\u522B",
+            disabled: disabled || !category || price === "",
+            onPointerDown: (e) => e.stopPropagation(),
+            onClick: () => {
+              const p = Number(price);
+              if (!category || !Number.isFinite(p)) return;
+              onAdd({ type: "setPrice", category, ...name ? { name } : {}, price: p });
+              setPrice2("");
+            },
+            ...V,
+            children: "\u6539\u4EF7"
+          }
+        )
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-group", ...V, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          "input",
+          {
+            className: "transform-input",
+            type: "number",
+            min: 1,
+            max: 100,
+            step: "1",
+            placeholder: "\u5229\u7528\u7387%",
+            value: util,
+            disabled,
+            onChange: (e) => setUtil(e.target.value),
+            onPointerDown: (e) => e.stopPropagation(),
+            ...V
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "transform-btn",
+            title: category ? `\u628A\u300C${category}\u300D\u7684\u5229\u7528\u7387\u6539\u6210 ${util || "?"}%` : "\u5148\u9009\u7C7B\u522B",
+            disabled: disabled || !category || util === "",
+            onPointerDown: (e) => e.stopPropagation(),
+            onClick: () => {
+              const u = Number(util);
+              if (!category || !Number.isFinite(u) || u <= 0) return;
+              onAdd({ type: "setUtil", category, util: u / 100 });
+              setUtil("");
+            },
+            ...V,
+            children: "\u6539\u7387"
+          }
+        )
+      ] })
+    ] })
+  ] });
+}
+
 // src/app/editor/business/transform/transformOps.ts
 function transformLabel(t) {
   switch (t.type) {
@@ -2682,10 +2945,10 @@ function transformLabel(t) {
 }
 
 // src/app/editor/business/nodes/transformNode.tsx
-var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
 function TransformNode({ node }) {
   const doc = useBodyDoc();
-  const conns = (0, import_react3.useMemo)(
+  const conns = (0, import_react4.useMemo)(
     () => doc.connections().map((c, i) => ({
       id: `c-${i}`,
       from: c.from,
@@ -2696,7 +2959,7 @@ function TransformNode({ node }) {
     })),
     [doc]
   );
-  const upstream = (0, import_react3.useMemo)(() => {
+  const upstream = (0, import_react4.useMemo)(() => {
     const sources = sourcesOfNode(doc.allNodes(), conns, node.id);
     const first = sources.find((s) => s.sourceKind === "rows");
     if (!first) return [];
@@ -2705,19 +2968,36 @@ function TransformNode({ node }) {
       return { rid: String(payload.rid ?? s.identity), c: (payload.c ?? []).slice() };
     });
   }, [doc, conns, node.id]);
-  const layoutUtils = (0, import_react3.useMemo)(() => {
+  const layoutUtils = (0, import_react4.useMemo)(() => {
     const sources = sourcesOfNode(doc.allNodes(), conns, node.id);
     return layoutUtilOpsOf(sources);
   }, [doc, conns, node.id]);
-  const ops = (0, import_react3.useMemo)(
+  const ops = (0, import_react4.useMemo)(
     () => mergeLayoutUtils(transformOpsOf(node), layoutUtils),
     [node, layoutUtils]
   );
-  const transformed = (0, import_react3.useMemo)(() => {
+  const addOp = (0, import_react4.useCallback)(
+    (op) => {
+      doc.updateNode(node.id, (cur) => setTransformOps(cur, [...transformOpsOf(cur), op]));
+    },
+    [doc, node.id]
+  );
+  const removeOp = (0, import_react4.useCallback)(
+    (index) => {
+      doc.updateNode(node.id, (cur) => {
+        const list = [...transformOpsOf(cur)];
+        if (index < 0 || index >= list.length) return cur;
+        list.splice(index, 1);
+        return setTransformOps(cur, list);
+      });
+    },
+    [doc, node.id]
+  );
+  const transformed = (0, import_react4.useMemo)(() => {
     if (!upstream.length) return null;
     return applyTransforms(table1Of(upstream), ops);
   }, [upstream, ops]);
-  const review = (0, import_react3.useMemo)(() => {
+  const review = (0, import_react4.useMemo)(() => {
     const id = doc.canvasIdentity;
     return applyReviewTransforms(
       { productSpec: id?.productSpec ?? "", productSize: id?.productSize ?? "" },
@@ -2732,30 +3012,59 @@ function TransformNode({ node }) {
   const connected = hasRows || utilCount > 0;
   const status = !connected ? "\u672A\u63A5\u4E0A\u6E38" : !hasRows ? `\u5DF2\u63A5\u6392\u7248 \xB7 ${utilCount} \u7C7B\u5229\u7528\u7387` : hasOps ? `${srcCount} \u2192 ${outCount} \u884C` : `${srcCount} \u884C \xB7 \u672A\u53D8\u6362`;
   const statusTone = !connected ? "warn" : hasRows && hasOps ? "ok" : "muted";
-  const summary = /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-summary", ...V, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-stat", ...V, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("b", { ...V, children: srcCount }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("small", { ...V, children: "\u4E0A\u6E38\u884C" })
+  const summary = /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "transform-summary", ...V, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "transform-stat", ...V, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("b", { ...V, children: srcCount }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("small", { ...V, children: "\u4E0A\u6E38\u884C" })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-stat", ...V, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("b", { ...V, children: outCount }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("small", { ...V, children: "\u53D8\u6362\u540E" })
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "transform-stat", ...V, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("b", { ...V, children: outCount }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("small", { ...V, children: "\u53D8\u6362\u540E" })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-stat", ...V, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("b", { ...V, children: ops.length }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("small", { ...V, children: "\u64CD\u4F5C" })
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "transform-stat", ...V, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("b", { ...V, children: ops.length }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("small", { ...V, children: "\u64CD\u4F5C" })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-stat", ...V, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("b", { ...V, children: layoutUtils.length }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("small", { ...V, children: layoutUtils.length ? "\u6392\u7248\u5229\u7528\u7387" : "\u65E0\u6392\u7248\u5229\u7528\u7387" })
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "transform-stat", ...V, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("b", { ...V, children: layoutUtils.length }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("small", { ...V, children: layoutUtils.length ? "\u6392\u7248\u5229\u7528\u7387" : "\u65E0\u6392\u7248\u5229\u7528\u7387" })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-stat wide", ...V, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("b", { ...V, children: String(review?.productSpec || "\u2014") }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("small", { ...V, children: String(review?.productSize || "\u89C4\u683C / \u5C3A\u5BF8") })
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "transform-stat wide", ...V, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("b", { ...V, children: String(review?.productSpec || "\u2014") }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("small", { ...V, children: String(review?.productSize || "\u89C4\u683C / \u5C3A\u5BF8") })
     ] })
   ] });
-  const chips = hasOps ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "transform-chips", ...V, children: ops.map((t, i) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "transform-chip", ...V, children: transformLabel(t) }, `${t.type}-${i}`)) }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "transform-note", ...V, children: "\u8FD8\u6CA1\u6709\u53D8\u6362\u64CD\u4F5C\u3002" });
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+  const chips = hasOps ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "transform-chips", ...V, children: ops.map((t, i) => {
+    const fromLayout = t.type === "setUtil" && t.fromLayout === true;
+    return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+      "span",
+      {
+        className: `transform-chip${fromLayout ? " auto" : ""}`,
+        title: fromLayout ? "\u6765\u81EA\u6392\u7248\u8282\u70B9\uFF08\u5728\u6392\u7248\u90A3\u8FB9\u91CD\u6392\u5373\u53EF\u66F4\u65B0\uFF09" : "\u70B9 \xD7 \u64A4\u9500\u8FD9\u6761\u64CD\u4F5C",
+        ...V,
+        children: [
+          transformLabel(t),
+          fromLayout ? null : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "transform-chip-x",
+              title: "\u5220\u9664\u8FD9\u6761\u64CD\u4F5C",
+              onPointerDown: (e) => e.stopPropagation(),
+              onClick: (e) => {
+                e.stopPropagation();
+                removeOp(i);
+              },
+              ...V,
+              children: "\xD7"
+            }
+          )
+        ]
+      },
+      `${t.type}-${i}`
+    );
+  }) }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "transform-note", ...V, children: "\u8FD8\u6CA1\u6709\u53D8\u6362\u64CD\u4F5C\u3002" });
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
     BizPanelShell,
     {
       className: "transform-card",
@@ -2763,15 +3072,24 @@ function TransformNode({ node }) {
       title: "\u53D8\u6362",
       status,
       statusTone,
-      media: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "transform-panel", ...V, children: connected ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
+      media: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "transform-panel", ...V, children: connected ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
         summary,
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+          TransformControls,
+          {
+            node,
+            rows: upstream.map((r) => r.c),
+            onAdd: addOp,
+            editable: doc.editable(node.id)
+          }
+        ),
         chips,
-        !hasRows ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-note", ...V, children: [
+        !hasRows ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "transform-note", ...V, children: [
           "\u5DF2\u6536\u5230\u6392\u7248\u5229\u7528\u7387 ",
           utilCount,
           " \u7C7B\uFF08\u89C1\u4E0A\u65B9\u80F6\u56CA\uFF09\u3002\u8FD8\u8981\u628A\u300C\u7528\u6599\u8868\u300D\u6216\u300C\u6838\u5BF9\u8868\u300D\u8FDE\u5230\u5DE6\u8FB9\u300C\u6570\u636E\u300D\u8F93\u5165\u53E3\uFF0C\u624D\u80FD\u6539\u8FD9\u4E9B\u884C\u3002"
-        ] }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "transform-note", ...V, children: "\u64CD\u4F5C\u63A7\u4EF6\u5C06\u5728\u4E0B\u4E00\u9636\u6BB5\u63A5\u5165\uFF08\u52A0\u51CF\u5C3A\u5BF8 / \u5220\u89C4\u683C / \xD7N / \u53EA\u7B97\u90E8\u4EF6 / \u7EDF\u4E00\u6539\u4EF7 / \u7EDF\u4E00\u6539\u5229\u7528\u7387\uFF09\u3002" })
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "transform-note", ...V, children: "\u628A\u300C\u7528\u6599\u8868\u300D\u6216\u300C\u6838\u5BF9\u8868\u300D\u8FDE\u5230\u5DE6\u8FB9\u300C\u6570\u636E\u300D\u8F93\u5165\u53E3\uFF08\u6539\u884C\u6570\u636E\uFF09\uFF0C\u628A\u300C\u6392\u7248\u300D\u8FDE\u5230\u300C\u5229\u7528\u7387\u300D\u8F93\u5165\u53E3\uFF08\u5E26\u6750\u6599\u5229\u7528\u7387\uFF09\u3002" }) })
+        ] }) : null
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "transform-note", ...V, children: "\u628A\u300C\u7528\u6599\u8868\u300D\u6216\u300C\u6838\u5BF9\u8868\u300D\u8FDE\u5230\u5DE6\u8FB9\u300C\u6570\u636E\u300D\u8F93\u5165\u53E3\uFF08\u6539\u884C\u6570\u636E\uFF09\uFF0C\u628A\u300C\u6392\u7248\u300D\u8FDE\u5230\u300C\u5229\u7528\u7387\u300D\u8F93\u5165\u53E3\uFF08\u5E26\u6750\u6599\u5229\u7528\u7387\uFF09\u3002" }) })
     }
   );
 }
@@ -2786,7 +3104,8 @@ var TRANSFORM_BUSINESS_NODES = [
       stateVersion: 1,
       title: "\u53D8\u6362",
       category: "data",
-      defaultSize: { width: 760, height: 420 },
+      /* 阶段 4：加入 6 组操作控件，需要更多纵向空间（原 420 放不下）*/
+      defaultSize: { width: 820, height: 560 },
       inputs: [
         { id: "rows", title: "\u6570\u636E", type: "table" },
         /* 第二个输入：排版算出的材料利用率（可选；不接就用上游行里的原值）*/
@@ -2829,7 +3148,7 @@ ok("B2 type \u7528\u5E38\u91CF", spec?.definition.type === BUSINESS_NODE_TYPES.t
 ok("B3 kind=panel", spec?.definition.kind === "panel");
 ok("B4 \u6709\u8F93\u5165 rows", spec?.definition.inputs?.[0]?.id === "rows");
 ok("B5 \u6709\u8F93\u51FA rows\uFF08\u4E0E\u8F93\u5165\u540C\u6784\uFF09", spec?.definition.outputs?.[0]?.id === "rows");
-ok("B6 \u5C3A\u5BF8 760\xD7420", spec?.definition.defaultSize?.width === 760 && spec?.definition.defaultSize?.height === 420);
+ok("B6 \u5C3A\u5BF8 820\xD7560\uFF08\u63A7\u4EF6\u9700\u8981\u7A7A\u95F4\uFF09", spec?.definition.defaultSize?.width === 820 && spec?.definition.defaultSize?.height === 560);
 ok("B7 \u6709\u6B63\u6587\u7EC4\u4EF6", typeof spec?.body === "function");
 ok("B8 \u5DF2\u5E76\u5165\u603B\u6E05\u5355\uFF08\u6E90\u7801\u542B\u6CE8\u518C\uFF09", /TRANSFORM_BUSINESS_NODES/.test(INDEX_SRC) && /import \{ TRANSFORM_BUSINESS_NODES \}/.test(INDEX_SRC));
 {

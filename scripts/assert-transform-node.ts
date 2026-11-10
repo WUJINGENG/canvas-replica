@@ -29,7 +29,8 @@ ok("B2 type 用常量", spec?.definition.type === BUSINESS_NODE_TYPES.transform)
 ok("B3 kind=panel", spec?.definition.kind === "panel");
 ok("B4 有输入 rows", spec?.definition.inputs?.[0]?.id === "rows");
 ok("B5 有输出 rows（与输入同构）", spec?.definition.outputs?.[0]?.id === "rows");
-ok("B6 尺寸 760×420", spec?.definition.defaultSize?.width === 760 && spec?.definition.defaultSize?.height === 420);
+/* 阶段 4 加入 6 组操作控件后放宽加高（原 760×420 放不下控件）*/
+ok("B6 尺寸 820×560（控件需要空间）", spec?.definition.defaultSize?.width === 820 && spec?.definition.defaultSize?.height === 560);
 ok("B7 有正文组件", typeof spec?.body === "function");
 ok("B8 已并入总清单（源码含注册）", /TRANSFORM_BUSINESS_NODES/.test(INDEX_SRC) && /import \{ TRANSFORM_BUSINESS_NODES \}/.test(INDEX_SRC));
 

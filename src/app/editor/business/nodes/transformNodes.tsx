@@ -22,7 +22,8 @@ export const TRANSFORM_BUSINESS_NODES: BusinessNodeSpec[] = [
             stateVersion: 1,
             title: "变换",
             category: "data",
-            defaultSize: { width: 760, height: 420 },
+            /* 阶段 4：加入 6 组操作控件，需要更多纵向空间（原 420 放不下）*/
+        defaultSize: { width: 820, height: 560 },
             inputs: [
                 { id: "rows", title: "数据", type: "table" },
                 /* 第二个输入：排版算出的材料利用率（可选；不接就用上游行里的原值）*/

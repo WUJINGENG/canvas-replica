@@ -12,7 +12,7 @@
  *
  * 尺寸 760×420：中间工序卡，比 BOM 卡（760×560）矮一档。
  */
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
@@ -23,7 +23,8 @@ import { sourcesOfNode } from "../flow/queries";
 import type { ReviewRow } from "../reviewRows";
 import { table1Of } from "../bom/table1";
 import { applyTransforms, applyReviewTransforms, type TransformOp } from "../transform/transformModel";
-import { transformOpsOf } from "../transform/transformParams";
+import { transformOpsOf, setTransformOps } from "../transform/transformParams";
+import { TransformControls } from "../transform/transformControls";
 import { transformLabel } from "../transform/transformOps";
 import { layoutUtilOpsOf, mergeLayoutUtils } from "../transform/transformLayoutUtil";
 
@@ -82,6 +83,33 @@ export function TransformNode({ node }: NodeBodyProps) {
     const ops = useMemo<TransformOp[]>(
         () => mergeLayoutUtils(transformOpsOf(node), layoutUtils),
         [node, layoutUtils],
+    );
+
+    /**
+     * 追加一个操作（控件的唯一写入口）。
+     *
+     * 为什么写进节点而不是只存内存：ops 是**用户参数**，要存盘、要能撤销、要能被下游读到。
+     * 为什么不清排版自动合并的那几条：它们本来就不在节点里（是派生的），
+     *   写节点时只写手工操作，派生部分下次渲染再合并上来 —— 结构上不会互相冲掉。
+     */
+    const addOp = useCallback(
+        (op: TransformOp) => {
+            doc.updateNode(node.id, (cur) => setTransformOps(cur, [...transformOpsOf(cur), op]));
+        },
+        [doc, node.id],
+    );
+
+    /** 删掉第 i 条手工操作（胶囊上的 ×）。索引基于"节点里存的"，不是合并后的视图。*/
+    const removeOp = useCallback(
+        (index: number) => {
+            doc.updateNode(node.id, (cur) => {
+                const list = [...transformOpsOf(cur)];
+                if (index < 0 || index >= list.length) return cur;
+                list.splice(index, 1);
+                return setTransformOps(cur, list);
+            });
+        },
+        [doc, node.id],
     );
 
     /** 变换结果（派生，不落库：同一输入 + 同一 ops 必然同一结果）*/
@@ -148,13 +176,41 @@ export function TransformNode({ node }: NodeBodyProps) {
         </div>
     );
 
+    /*
+     * 胶囊：手工操作可删（×），排版自动的不给 ×。
+     * 为什么要区分：自动那几条是「排版算出利用率」派生的，删了也没用
+     * （下次渲染又合并回来），应当去排版那边重排 —— 所以不给删除键，避免误导。
+     */
     const chips = hasOps ? (
         <div className="transform-chips" {...V}>
-            {ops.map((t, i) => (
-                <span className="transform-chip" key={`${t.type}-${i}`} {...V}>
-                    {transformLabel(t)}
-                </span>
-            ))}
+            {ops.map((t, i) => {
+                const fromLayout = t.type === "setUtil" && t.fromLayout === true;
+                return (
+                    <span
+                        className={`transform-chip${fromLayout ? " auto" : ""}`}
+                        key={`${t.type}-${i}`}
+                        title={fromLayout ? "来自排版节点（在排版那边重排即可更新）" : "点 × 撤销这条操作"}
+                        {...V}
+                    >
+                        {transformLabel(t)}
+                        {fromLayout ? null : (
+                            <button
+                                type="button"
+                                className="transform-chip-x"
+                                title="删除这条操作"
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    removeOp(i);
+                                }}
+                                {...V}
+                            >
+                                ×
+                            </button>
+                        )}
+                    </span>
+                );
+            })}
         </div>
     ) : (
         <div className="transform-note" {...V}>还没有变换操作。</div>
@@ -172,17 +228,19 @@ export function TransformNode({ node }: NodeBodyProps) {
                     {connected ? (
                         <>
                             {summary}
+                            <TransformControls
+                                node={node}
+                                rows={upstream.map((r) => r.c)}
+                                onAdd={addOp}
+                                editable={doc.editable(node.id)}
+                            />
                             {chips}
                             {/* 有利用率但没行数据 → 说清还差什么，别让人以为"没生效" */}
                             {!hasRows ? (
                                 <div className="transform-note" {...V}>
                                     已收到排版利用率 {utilCount} 类（见上方胶囊）。还要把「用料表」或「核对表」连到左边「数据」输入口，才能改这些行。
                                 </div>
-                            ) : (
-                                <div className="transform-note" {...V}>
-                                    操作控件将在下一阶段接入（加减尺寸 / 删规格 / ×N / 只算部件 / 统一改价 / 统一改利用率）。
-                                </div>
-                            )}
+                            ) : null}
                         </>
                     ) : (
                         <div className="transform-note" {...V}>

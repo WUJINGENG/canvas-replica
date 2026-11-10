@@ -2771,3 +2771,233 @@ button.bom-alert:disabled {
     color: var(--ink-faint);
     font: 400 10px/1.7 var(--font);
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+   变换 · 操作控件（阶段 4）
+   ──────────────────────────────────────────────────────────────────────
+   设计口径（用户 2026-11-11）：控件颜色对齐项目既有样式，
+   **按语义内在逻辑配色**，形式可以多种、不强行统一。
+
+   语义 → 令牌（不写死任何色值）：
+     · 增（×N / +尺寸）        → var(--accent)    前进、增加
+     · 减（删规格 / −尺寸）    → var(--danger)    移除、需谨慎
+     · 收窄（只留部件）        → var(--warn)      缩小范围、有丢失风险
+     · 覆盖（改价 / 改率）     → var(--ink)       改值、中性
+
+   形式按语义分三种（不是一种套所有）：
+     · 增 / 减 → 成对圆按钮 + 中间显示累计量（能看见"改了多少"）
+     · 删 / 只留 → 描边按钮（视觉上"停一下再点"）
+     · 改值     → 输入框 + 提交键（数值型唯一合理形式）
+   ══════════════════════════════════════════════════════════════════════ */
+
+.transform-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 2px;
+}
+
+/* 一行里放 3 组（窄屏自动换行，不硬挤） */
+.transform-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+/* 一组 = 下拉/输入 + 按钮，整体像一个"小操作单元" */
+.transform-group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+/* ── 下拉：跟随项目 input 口径（param-fill 底 + line-soft 边）── */
+.transform-select {
+    min-width: 0;
+    flex: 1 1 64px;
+    height: 22px;
+    padding: 0 4px;
+    border: 1px solid var(--line-soft);
+    border-radius: 7px;
+    background: var(--canvas-param-fill);
+    color: var(--ink);
+    font: 500 9.5px/1 var(--font);
+    cursor: pointer;
+    appearance: auto;
+}
+
+.transform-select:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+/* ── 输入：数值型（单价/利用率/份数）── */
+.transform-input {
+    width: 58px;
+    flex: 0 0 auto;
+    height: 22px;
+    padding: 0 5px;
+    border: 1px solid var(--line-soft);
+    border-radius: 7px;
+    background: var(--canvas-param-fill);
+    color: var(--ink);
+    font: 500 9.5px/1 var(--font);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.transform-input.num {
+    width: 38px;
+    text-align: center;
+}
+
+.transform-input::placeholder {
+    color: var(--ink-faint);
+    text-align: center;
+}
+
+.transform-input:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+/* ── 按钮基形（中性 = ink 系，覆盖语义）── */
+.transform-btn {
+    flex: 0 0 auto;
+    height: 22px;
+    padding: 0 8px;
+    border: 1px solid var(--line-soft);
+    border-radius: 7px;
+    background: var(--canvas-param-fill);
+    color: var(--ink-soft);
+    font: 600 9.5px/1 var(--font);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color 0.12s, border-color 0.12s, background 0.12s;
+}
+
+.transform-btn:hover:not(:disabled) {
+    color: var(--ink);
+    border-color: var(--line);
+    background: var(--canvas-param-hover);
+}
+
+.transform-btn:disabled {
+    opacity: 0.42;
+    cursor: default;
+}
+
+/* ── 语义：增（accent）── */
+.transform-btn.accent {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 32%, var(--line-soft));
+}
+
+.transform-btn.accent:hover:not(:disabled) {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--line-soft));
+    background: color-mix(in srgb, var(--accent) 9%, var(--canvas-param-fill));
+}
+
+/* ── 语义：减（danger）── */
+.transform-btn.danger {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 30%, var(--line-soft));
+}
+
+.transform-btn.danger:hover:not(:disabled) {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 52%, var(--line-soft));
+    background: color-mix(in srgb, var(--danger) 9%, var(--canvas-param-fill));
+}
+
+/* ── 语义：收窄（warn）── */
+.transform-btn.warn {
+    color: var(--warn);
+    border-color: color-mix(in srgb, var(--warn) 32%, var(--line-soft));
+}
+
+.transform-btn.warn:hover:not(:disabled) {
+    color: var(--warn);
+    border-color: color-mix(in srgb, var(--warn) 55%, var(--line-soft));
+    background: color-mix(in srgb, var(--warn) 10%, var(--canvas-param-fill));
+}
+
+/* ── 方形小按钮（±尺寸用，成对出现）── */
+.transform-btn.sq {
+    width: 24px;
+    padding: 0;
+    font: 700 12px/1 var(--font);
+}
+
+/* ── 尺寸组的累计值（0 灰、增 accent、减 danger —— 与按钮同语义）── */
+.transform-delta {
+    min-width: 34px;
+    text-align: center;
+    color: var(--ink-faint);
+    font: 700 10.5px/1 var(--font);
+    font-variant-numeric: tabular-nums;
+}
+
+.transform-delta.up {
+    color: var(--accent);
+}
+
+.transform-delta.down {
+    color: var(--danger);
+}
+
+/* ── 组内小标签（"尺寸" / "每步 10"）── */
+.transform-label {
+    flex: 0 0 auto;
+    color: var(--ink-soft);
+    font: 500 9.5px/1 var(--font);
+    white-space: nowrap;
+}
+
+.transform-unit {
+    flex: 0 0 auto;
+    color: var(--ink-faint);
+    font: 400 9px/1 var(--font);
+    white-space: nowrap;
+}
+
+/* 尺寸组整行独占（它需要横向空间放 ± 与累计值）*/
+.transform-group.size {
+    flex: 1 1 100%;
+}
+
+/* 胶囊上的删除键（手工操作才有；排版自动的不给，见 transformNode 注释）*/
+.transform-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.transform-chip-x {
+    display: grid;
+    place-items: center;
+    width: 13px;
+    height: 13px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--ink-faint);
+    font: 600 11px/1 var(--font);
+    cursor: pointer;
+}
+
+.transform-chip-x:hover {
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+/* 排版自动来的胶囊：虚线边 = 非用户手工添加 */
+.transform-chip.auto {
+    border-style: dashed;
+    color: var(--ink-faint);
+}
