@@ -25,6 +25,7 @@ import { BizPanelShell } from "../panel/BizPanelShell";
 import { DropPanel } from "../panel/DropPanel";
 import { useStageMetrics } from "../panel/useStageMetrics";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
+import { GENERATOR_ICONS } from "../../nodes/generatorIcons";
 import { businessOf } from "../types";
 import { withBom } from "./bomBusiness";
 import { sourcesOfNode } from "../flow/queries";
@@ -262,20 +263,6 @@ export function BomNode({ node }: NodeBodyProps) {
                 title={node.title || "BOM 预览"}
                 status={statusText}
                 statusTone={failed ? "error" : busy ? "muted" : bom ? "ok" : "muted"}
-                headerAction={
-                    /* 核算键：卡头右上角圆钮（← 天气页右上角刷新键位）*/
-                    <button
-                        type="button"
-                        className="bom-run-btn"
-                        disabled={!editable || busy || !rows.length}
-                        title={blockedReason || "用方案 " + scheme + " 核算（" + rows.length + " 行）"}
-                        aria-label="核算"
-                        onClick={() => void run()}
-                        {...V}
-                    >
-                        <span dangerouslySetInnerHTML={{ __html: QUICK_MENU_ICONS.TABLE }} {...V} />
-                    </button>
-                }
                 settings={
                     <div className="biz-panel-seg" role="group" aria-label="核算方案" {...V}>
                         {(["B", "A"] as CostingScheme[]).map((s) => (
@@ -288,7 +275,7 @@ export function BomNode({ node }: NodeBodyProps) {
                                 onClick={() => pickScheme(s)}
                                 {...V}
                             >
-                                <em {...V}>{s === "A" ? "A 精细工时" : "B 快速估算"}</em>
+                                <em {...V}>{s === "A" ? "精细工时" : "快速估算"}</em>
                             </button>
                         ))}
                     </div>
@@ -413,6 +400,25 @@ export function BomNode({ node }: NodeBodyProps) {
                             </div>
                         ) : null}
                     </div>
+                }
+                footerActions={
+                    /* 主操作放底栏右侧（与排版卡「开始排样」、轮廓卡「重新提取」同一位置同一形态）*/
+                    <span className="contour-footer-actions" {...V}>
+                        <button
+                            type="button"
+                            className="generation-card-run"
+                            disabled={!editable || busy || !rows.length}
+                            title={blockedReason || "用方案 " + scheme + " 核算（" + rows.length + " 行）"}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                void run();
+                            }}
+                            {...V}
+                        >
+                            <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.RUN }} {...V} />
+                            <b {...V}>{busy ? "核算中…" : "核算"}</b>
+                        </button>
+                    </span>
                 }
                 note={
                     bom
