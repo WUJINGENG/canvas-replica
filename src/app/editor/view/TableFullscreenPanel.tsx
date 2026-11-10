@@ -140,7 +140,7 @@ export function TableFullscreenPanel({ node, onClose }: { node: NodeModel; onClo
                     <TableEditorCore node={node} variant="fullscreen" rootClassName="table-fullscreen-scroll" />
                 ) : (
                     <div className="table-fullscreen-scroll table-node-grid" {...V}>
-                        <TableGrid node={node} />
+                        <TableGrid node={node} variant="fullscreen" />
                     </div>
                 )}
             </div>

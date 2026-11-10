@@ -64,6 +64,39 @@ export function TableGrid({
     const ACTIONS_WIDTH = 44;
 
     return (
+        <>
+            {/* 添加行：源码 L70224（锁结构时不渲染：核对表的行来自解析，不是手点出来的） */}
+            {structureLocked || variant === "fullscreen" ? null : (
+            <button
+                type="button"
+                className="table-add-row"
+                title="添加行"
+                aria-label="添加行"
+                onClick={(e) => {
+                    e.stopPropagation();
+                    runIntent({ type: "table.addRow", id: node.id });
+                }}
+                {...V}
+            >
+                +
+            </button>
+            )}
+            {/* 添加列：源码 L70213（锁结构时不渲染） */}
+            {structureLocked || variant === "fullscreen" ? null : (
+            <button
+                type="button"
+                className="table-add-column-floating"
+                title="添加列"
+                aria-label="添加列"
+                onClick={(e) => {
+                    e.stopPropagation();
+                    runIntent({ type: "table.addColumn", id: node.id });
+                }}
+                {...V}
+            >
+                +
+            </button>
+            )}
         <div
             className={["table-node-grid", scrollable ? "scrollable" : "", rootClassName ?? ""].filter(Boolean).join(" ")}
             {...V}
@@ -274,38 +307,7 @@ export function TableGrid({
                 </tbody>
             </table>
 
-            {/* 添加行：源码 L70224（锁结构时不渲染：核对表的行来自解析，不是手点出来的） */}
-            {structureLocked ? null : (
-            <button
-                type="button"
-                className="table-add-row"
-                title="添加行"
-                aria-label="添加行"
-                onClick={(e) => {
-                    e.stopPropagation();
-                    runIntent({ type: "table.addRow", id: node.id });
-                }}
-                {...V}
-            >
-                +
-            </button>
-            )}
-            {/* 添加列：源码 L70213（锁结构时不渲染） */}
-            {structureLocked ? null : (
-            <button
-                type="button"
-                className="table-add-column-floating"
-                title="添加列"
-                aria-label="添加列"
-                onClick={(e) => {
-                    e.stopPropagation();
-                    runIntent({ type: "table.addColumn", id: node.id });
-                }}
-                {...V}
-            >
-                +
-            </button>
-            )}
         </div>
+        </>
     );
 }

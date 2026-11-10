@@ -1039,6 +1039,28 @@ export function TableEditorCore({
 
     // ══════════ 渲染 ══════════
     return (
+        <>
+            {/* 卡片视图的悬浮「＋」= 添加行。
+                ⚠ 必须放在 .table-node-grid **外面**（与网格同级）—— 结构照标的：
+                  网格是 absolute inset:0 + 可滚动的 overflow 容器，
+                  按钮放里面时 bottom:-15px 会被滚动容器裁掉（用户实测：看着"压在底下"）。
+                全屏已有工具栏「+ 添加行」，这里不重复。*/}
+            {variant !== "fullscreen" && editable ? (
+                <button
+                    type="button"
+                    className="table-add-row"
+                    title="添加行"
+                    aria-label="添加行"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        appendEmptyRow();
+                    }}
+                    {...V}
+                >
+                    +
+                </button>
+            ) : null}
         <div
             ref={tableWrapRef}
             className={["table-node-grid", "scrollable", "review-table-editor", variant === "fullscreen" ? "review-table-fullscreen" : "", rootClassName ?? ""].filter(Boolean).join(" ")}
@@ -1073,26 +1095,6 @@ export function TableEditorCore({
             }}
             {...V}
         >
-            {/* 卡片视图的悬浮「＋」= 添加行（照标的 button.table-add-row）。
-                全屏已有工具栏「+ 添加行」，这里不重复。
-                为什么卡片也需要：新建的表没有上游 → 0 行 → 网格里没有可点单元格，
-                没有这个入口就永远无法人工录入第一行（用户 2026-11-10 实测）。*/}
-            {variant !== "fullscreen" && editable ? (
-                <button
-                    type="button"
-                    className="table-add-row"
-                    title="添加行"
-                    aria-label="添加行"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        appendEmptyRow();
-                    }}
-                    {...V}
-                >
-                    +
-                </button>
-            ) : null}
             <table className="review-table" style={{ width: "100%" }} {...V}>
                 <colgroup {...V}>
                     <col style={{ width: pct(ROW_HEAD_W) }} {...V} />
@@ -1512,6 +1514,7 @@ export function TableEditorCore({
                   )
                 : null}
         </div>
+        </>
     );
 }
 
