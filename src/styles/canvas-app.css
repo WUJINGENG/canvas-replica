@@ -2183,19 +2183,6 @@
 
 
 /* 核算键：卡头右上角圆钮（← 天气页刷新键位）*/
-.bom-run-btn {
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    border: 1px solid var(--line-soft);
-    border-radius: 50%;
-    background: var(--solid);
-    color: var(--ink-soft);
-    cursor: pointer;
-    transition: background .14s ease, color .14s ease, border-color .14s ease;
-}
 
 .bom-body {
     display: grid;
@@ -2441,7 +2428,9 @@
     padding: 9px 11px;
     border: 1px solid var(--line-soft);
     border-radius: 14px;
-    background: var(--solid);
+    /* 卡内小方块的底走 --canvas-param-fill（项目里 45 条规则用它的同一惯例）；
+       不用 --solid：那是实心面，玻璃卡里会像贴一块板。*/
+    background: var(--canvas-param-fill);
     box-shadow: var(--shadow-sm);
     transition: transform .16s ease, border-color .16s ease;
 }
@@ -2618,7 +2607,9 @@
     border: 1px solid var(--line-soft);
     border-left: 3px solid var(--line);
     border-radius: 9px;
-    background: var(--solid);
+    /* 与 .bom-tile 同一个卡内小块底（--canvas-param-fill）；
+       严重度仍由 border-left-color 表达（high=danger / medium=warn / low=line）。*/
+    background: var(--canvas-param-fill);
     font-size: 9.5px;
     color: var(--ink);
     text-align: left;
@@ -2666,7 +2657,7 @@ button.bom-alert:disabled {
 }
 
 .bom-alert.sev-medium {
-    border-left-color: #e0a336;
+    border-left-color: var(--warn); /* 原为写死的橙色，改用项目 --warn（#ff9f0a）*/
 }
 
 .bom-alert.sev-low {
