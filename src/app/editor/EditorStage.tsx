@@ -49,6 +49,7 @@ import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
 } from "./business/layout/params";
+import { mergeOutcomeStats } from "./business/layout/mergeOutcome";
 import { bestOf, disposeAll, disposeNode, startRun, stopRun } from "./business/layout/runner";
 import { IDLE_STATE, type NestingOutcome, type NestingUiMap, type NestingUiState } from "./business/layout/types";
 import { MediaViewer, type ViewerItem } from "./view/MediaViewer";
@@ -481,9 +482,15 @@ export function EditorStage({
                     patchRunning(nodeId, { preview });
                 },
                 onResult: (outcome) => {
+                    /*
+                     * 最终 result **不带统计**（后端 sparrow 的 nestSummary 恒为 null，
+                     * 逐板 nestStats 只有 candidate 帧带）→ 直接落库会丢掉利用率，
+                     * 变换因此拿不到 layoutUtil（实测数据库里 nestSummary 为 undefined）。
+                     * 用 best（candidate 帧的完整 outcome）补齐缺的字段，已有的一律不覆盖。
+                     */
+                    const merged = mergeOutcomeStats(outcome, bestOf(nodeId));
                     /* ★ 走唯一落库入口 */
-                    persistOutcome(nodeId, outcome);
-
+                    persistOutcome(nodeId, merged);
                 },
                 onError: (message) => {
                     patchNestingUi(nodeId, { status: "error", message });
