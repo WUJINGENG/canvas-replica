@@ -200,7 +200,6 @@ export function BomNode({ node }: NodeBodyProps) {
                                                 {BOM_HEADERS.map((h) => (
                                                     <th key={h.en} {...V}>
                                                         <span className="th-cn" {...V}>{h.cn}</span>
-                                                        <span className="th-en" {...V}>{h.en}</span>
                                                     </th>
                                                 ))}
                                             </tr>
@@ -243,7 +242,7 @@ export function BomNode({ node }: NodeBodyProps) {
                                                             {...V}
                                                         >
                                                             <td colSpan={4} className="sub-lb" {...V}>
-                                                                <span className="rp-caret" aria-hidden="true" {...V}>{isCollapsed ? "▸" : "▾"}</span>
+
                                                                 <span className="cn" {...V}>{g.sys}</span>
                                                                 <span className="en" {...V}>{" · " + g.items.length + " 行"}</span>
                                                             </td>
@@ -251,7 +250,7 @@ export function BomNode({ node }: NodeBodyProps) {
                                                             <td colSpan={2} {...V} />
                                                             <td className="sub-lb num" {...V}>
                                                                 <span className="cn" {...V}>总计</span>
-                                                                <span className="en" {...V}>Total</span>
+
                                                             </td>
                                                             <td className="num sub-val" {...V}>{num(g.total)}</td>
                                                             <td className="num sub-pct" {...V}>{g.pct.toFixed(1) + "%"}</td>
