@@ -2216,19 +2216,41 @@
    颜色全部走令牌：--accent（:root #0a84ff / .theme-dark 同名有值）+ --on-accent（#fff）。
    这两个令牌在两套主题下语义一致（主色底 / 主色上的字），
    所以浅色深色都对，不需要固定色值、也不需要深色例外。*/
-.bom-run-primary {
+/* ⚠ 特异性必须 ≥ 标的的 .generation-card-run[data-v-…]（0,2,0），
+   否则标的那条 background:var(--ink) 会赢，蓝底根本不显示（已实测踩过）。
+   这里用 .contour-footer-actions 前缀（0,2,0）+ 位于标的规则之后 → 同级后者胜。
+   不用 !important（那会掩盖层级问题）。*/
+.contour-footer-actions .bom-run-primary {
     background: var(--accent);
     color: var(--on-accent);
     border-color: var(--accent);
     box-shadow: 0 6px 16px color-mix(in srgb, var(--accent) 34%, transparent);
 }
 
-.bom-run-primary:hover:not(:disabled) {
+.contour-footer-actions .bom-run-primary:hover:not(:disabled) {
     background: var(--accent);
     color: var(--on-accent);
     border-color: var(--accent);
     filter: brightness(1.07);
     box-shadow: 0 9px 20px color-mix(in srgb, var(--accent) 44%, transparent);
+}
+
+.contour-footer-actions .bom-run-primary:active:not(:disabled) {
+    transform: scale(0.97);
+}
+
+.contour-footer-actions .bom-run-primary:disabled {
+    opacity: 0.45;
+}
+
+/* 图标：魔法棒的斜杆+星点在 12px 下会糊成剪刀形状，
+   放大到 14px 并用 round 端点，形状才认得出。*/
+.contour-footer-actions .bom-run-primary > span,
+.contour-footer-actions .bom-run-primary > span svg {
+    display: grid;
+    width: 14px;
+    height: 14px;
+    fill: currentColor;
 }
 
 .bom-run-primary:active:not(:disabled) {
