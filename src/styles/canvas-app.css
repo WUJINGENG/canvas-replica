@@ -2212,22 +2212,23 @@
    形状沿用 .generation-card-run（999 胶囊 / 30px / 12px 图标），
    颜色走项目主操作惯例：background: var(--accent) + color: var(--on-accent)。
    这样浅/深两色主题都自动正确（--accent 两套都有定义），不再出现"深色下反相"。*/
-/* ⚠ 本项目唯一一处"固定深色"：截图要求黑底白字胶囊。
-   不能用 --ink / --strong —— 这两个令牌在深色主题下会翻转成近白（--ink:#e8eaee / --strong:#d7dae0），
-   按钮会变成白底，与截图不符。这里固定 #2b2d31（--ink 亮色 #303238 的同族更深一档）+ #fff。
-   要调整只改这一处。*/
+/* 核算主键 = 蓝底胶囊（用户口径）。
+   颜色全部走令牌：--accent（:root #0a84ff / .theme-dark 同名有值）+ --on-accent（#fff）。
+   这两个令牌在两套主题下语义一致（主色底 / 主色上的字），
+   所以浅色深色都对，不需要固定色值、也不需要深色例外。*/
 .bom-run-primary {
-    background: #2b2d31;
-    color: #fff;
-    border-color: #2b2d31;
-    box-shadow: 0 6px 16px #0f172a33;
+    background: var(--accent);
+    color: var(--on-accent);
+    border-color: var(--accent);
+    box-shadow: 0 6px 16px color-mix(in srgb, var(--accent) 34%, transparent);
 }
 
 .bom-run-primary:hover:not(:disabled) {
-    background: #34363b;
-    color: #fff;
-    border-color: #34363b;
-    box-shadow: 0 9px 20px #0f172a45;
+    background: var(--accent);
+    color: var(--on-accent);
+    border-color: var(--accent);
+    filter: brightness(1.07);
+    box-shadow: 0 9px 20px color-mix(in srgb, var(--accent) 44%, transparent);
 }
 
 .bom-run-primary:active:not(:disabled) {
