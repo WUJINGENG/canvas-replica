@@ -299,6 +299,9 @@ export function LayoutStage({
     const [selected, setSelected] = useState<Set<string>>(() => new Set());
     const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
     const [drag, setDrag] = useState<{ keys: string[]; dx: number; dy: number } | null>(null);
+    /* 平移中光标：必须是 state —— 原先读 gesture.current（ref）不会触发重渲染，
+       "grabbing" 光标永远不出现（自查发现的第二处假生效）。*/
+    const [panning, setPanning] = useState(false);
     const gesture = useRef<
         | { kind: "pan"; pointer: number; sx: number; sy: number; cx: number; cy: number; moved: number }
         | { kind: "marquee"; pointer: number; sx: number; sy: number; moved: number }
@@ -306,15 +309,23 @@ export function LayoutStage({
         | null
     >(null);
 
-    /** 新结果/新参数 → 相机回到"适应窗口"并清空选中 */
+    /**
+     * 相机复位判据 = **结果身份**（result.at：新一次排样落库的时间戳），
+     * ⚠ 不能挂 vp 的数值：vp 由 contentW/contentH 撑出来（含零件外接范围），
+     *   挂它会导致「用户把零件往右拖 → 内容变宽 → vp 变 → 视角被强制复位、选中被清空」，
+     *   表现就是"一拖就跳回原位"（自查发现，2026-11-10）。
+     * live 帧同样不自动复位：用户可能正放大盯着过程，内容长出来交给「适应窗口」按钮。
+     */
+    const resultStamp = result?.at ?? 0;
+    const vpRef = useRef(vp);
+    vpRef.current = vp;
     useEffect(() => {
-        setCamera(vp);
+        setCamera(vpRef.current);
         setSelected(new Set());
         setMarquee(null);
         setDrag(null);
         gesture.current = null;
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [vp.x, vp.y, vp.w, vp.h]);
+    }, [resultStamp]);
 
     /** 屏幕坐标 → 世界坐标（走 CTM，自动吃掉 preserveAspectRatio 的留白 —— 标的同法）*/
     const toWorld = useCallback((clientX: number, clientY: number): [number, number] => {
@@ -392,6 +403,7 @@ export function LayoutStage({
                 cy: camera.y,
                 moved: 0,
             };
+            setPanning(true);
             el.setPointerCapture(event.pointerId);
             return;
         }
@@ -457,6 +469,7 @@ export function LayoutStage({
         gesture.current = null;
 
         if (g.kind === "pan") {
+            setPanning(false);
             /* 空白"单击"（位移 <3px）→ 清空选中（标的 Workspace.tsx:306 同判据）*/
             if (g.moved < 3) setSelected(new Set());
             return;
@@ -499,6 +512,7 @@ export function LayoutStage({
     };
 
     const onPointerCancel = () => {
+        setPanning(false);
         gesture.current = null;
         setMarquee(null);
         setDrag(null);
@@ -546,7 +560,7 @@ export function LayoutStage({
                 className="layout-stage-svg"
                 viewBox={`${camera.x} ${camera.y} ${camera.w} ${camera.h}`}
                 preserveAspectRatio="xMidYMid meet"
-                style={{ touchAction: "none", cursor: gesture.current?.kind === "pan" ? "grabbing" : "default" }}
+                style={{ touchAction: "none", cursor: panning ? "grabbing" : "default" }}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
@@ -799,10 +813,12 @@ export function LayoutStage({
             </svg>
 
             {/*
-             * 画布底部状态提示 —— 照 Workspace.tsx:540 的三态原文（文案中文化）：
-             *   Live search · overlapping areas shown in red.  ← 求解中
-             *   Geometry checked.                             ← 有结果
-             *   Preparing search…                             ← 准备中
+             * 画布底部状态提示 —— 三态照 Workspace.tsx:540，但**文案必须说我们能做到的事**：
+             *   标的原文 "Live search · overlapping areas shown in red." 背后是
+             *     geometry/live.ts:13 用 polygon-clipping **两两求交**算出 overlaps 再画红区。
+             *   我们**没有这个依赖、也没算重叠** → 原先照抄"重叠区域标红"是句假话（用户看不见红区）。
+             *   现在改成如实描述 live 帧的语义（依据 sparrowNativeService.js:13-14：
+             *   live = 过程快照、非可行解，可能重叠）。真要红区，得单独决策引依赖。
              */}
             {/* 工具条（照 Workspace.tsx:229）：适应窗口 / 放大 / 缩小。
                 放在提示行上方右侧，不遮零件。*/}
@@ -819,7 +835,11 @@ export function LayoutStage({
             </div>
 
             <div className="layout-stage-hint" {...V}>
-                {plan?.isLive ? "实时搜索 · 重叠区域标红" : result ? "几何已校验" : "准备排样…"}
+                {plan?.isLive
+                    ? "实时搜索中 · 过程快照（可能重叠）"
+                    : result
+                      ? "几何已校验"
+                      : "准备排样…"}
             </div>
         </div>
     );
