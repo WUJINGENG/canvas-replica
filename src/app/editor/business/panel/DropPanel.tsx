@@ -90,16 +90,18 @@ export function DropPanel({
         if (!el) return;
         const stop = (e: Event) => e.stopPropagation();
         const opts: AddEventListenerOptions = { passive: true };
+        /* ⚠ 这里**不能拦 click**（踩过：拦了以后放大键与遮罩都点不动）。
+           React 18+ 的事件委托挂在 root 容器，中途 stopPropagation 会把整棵子树的
+           React onClick 全部掐断；标的用 Vue 元素级监听才允许拦 click。
+           好消息：舞台只绑了 pointerdown/move/up，没有 click 监听，click 放行无害。*/
         el.addEventListener("pointerdown", stop, opts);
         el.addEventListener("pointermove", stop, opts);
         el.addEventListener("pointerup", stop, opts);
-        el.addEventListener("click", stop, opts);
         el.addEventListener("wheel", stop, opts);
         return () => {
             el.removeEventListener("pointerdown", stop, opts);
             el.removeEventListener("pointermove", stop, opts);
             el.removeEventListener("pointerup", stop, opts);
-            el.removeEventListener("click", stop, opts);
             el.removeEventListener("wheel", stop, opts);
         };
         /* 分支切换（expanded 变化）会换根元素，必须重新挂 */
