@@ -2170,10 +2170,25 @@
 
 /* ── ② 玻璃卡面（用户口径：从 --solid 换成 --glass + 模糊，取天气页那种层次）──
    .biz-panel 的底色走 --canvas-unified-node-surface（刚补的令牌）；这里只在 BOM 卡上换成玻璃。*/
+/* ── 玻璃卡面 + 极淡渐变底 ──
+   渐变在上、玻璃色在下（background 多层），backdrop-filter 仍生效。
+   ⚠ 渐变是本项目自定（无标出处）：目的只是让"玻璃后面像有光"，
+     深浅刻意做到很淡；要回退就把下面两行渐变删掉，只剩 var(--glass)。*/
 .bom-card.biz-panel {
-    background: var(--glass);
+    background:
+        radial-gradient(120% 90% at 12% 0%, color-mix(in srgb, #ffffff 55%, transparent), transparent 58%),
+        linear-gradient(168deg, color-mix(in srgb, var(--accent) 5%, transparent), transparent 62%),
+        var(--glass);
     backdrop-filter: var(--blur);
     -webkit-backdrop-filter: var(--blur);
+}
+
+/* 暗色：白色高光压到 10%，改用一点冷色，避免"发白" */
+.theme-dark .bom-card.biz-panel {
+    background:
+        radial-gradient(120% 90% at 12% 0%, rgba(255, 255, 255, .1), transparent 58%),
+        linear-gradient(168deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 62%),
+        var(--glass);
 }
 
 /* 核算键：卡头右上角圆钮（← 天气页刷新键位）*/
