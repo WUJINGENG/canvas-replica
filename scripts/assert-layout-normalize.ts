@@ -385,4 +385,87 @@ if (failures.length) {
     process.exit(1);
 }
 console.log(`[归一化] 通过 ${pass} 条`);
+
+/* ══════════════ ⑨ candidate 帧的 nestStats 必须被读到 ══════════════
+   修前：resultLikeOfEvent 返回 nestStats，normalizeOutcome 只读 bins → 统计丢失。
+   修后：事件里的 nestStats 被映射成 bins → nestSummary 能汇总出来。*/
+{
+    const req = {
+        parts: [{ name: "a", points: square(0, 0), qty: 2 }],
+        binWidth: 100,
+        binLength: 200,
+        materialLengthMm: 200,
+        spacing: 0,
+        edgeSpacingMm: 0,
+        rotations: { kind: "discrete", degrees: [0] },
+        timeLimitSec: 10,
+        mode: "sheets",
+        engine: "sparrow",
+    } as NestingRequest;
+    const ctx = stripContextOf(req);
+
+    /* 事件形态：solution.layouts[].placed_items + 顶层 nestStats（照 sparrow :703-760）*/
+    const record = {
+        type: "candidate",
+        solution: {
+            layouts: [
+                {
+                    placed_items: [
+                        { item_id: 0, transformation: { translation: [0, 0], rotation: 0 }, points: square(0, 0) },
+                        { item_id: 0, transformation: { translation: [20, 0], rotation: 0 }, points: square(20, 0) },
+                    ],
+                },
+            ],
+            strip_width: 40,
+        },
+        costproSheets: 1,
+        costproPlateW: 100,
+        costproPlateL: 200,
+        // ★ 关键：事件里的名字是 nestStats
+        nestStats: [
+            {
+                index: 1,
+                name: "Sheet 1",
+                partCount: 2,
+                utilization: 68.5,
+                fillDensity: 70,
+                nestLengthMm: 40,
+                partAreaMm2: 200,
+                sheetAreaMm2: 20000,
+                hasOffcut: false,
+            },
+        ],
+    };
+
+    const like = resultLikeOfEvent(record as Record<string, unknown>);
+    eq(
+        "candidate 帧：nestStats 已映射成 bins",
+        Array.isArray((like as { bins?: unknown[] }).bins) ? (like as { bins: unknown[] }).bins.length : 0,
+        1,
+        "place.ts resultLikeOfEvent（修：bins = record.nestStats）",
+    );
+
+    const outcome = normalizeOutcome(like, ctx, ["rid-a"]);
+    eq(
+        "candidate 帧：能汇总出 nestSummary",
+        outcome?.nestSummary !== undefined,
+        true,
+        "normalizeOutcome 从 bins 汇总（place.ts:322-330）",
+    );
+    near(
+        "candidate 帧：nestSummary.utilization = 68.5",
+        Number(outcome?.nestSummary?.utilization ?? 0),
+        68.5,
+        0.01,
+        "后端 bins[0].utilization 原值",
+    );
+    near(
+        "candidate 帧：逐板 utilization 也带出来",
+        Number(outcome?.costproPlates?.[0]?.utilization ?? 0),
+        68.5,
+        0.01,
+        "normalizeOutcome 的 plates[].utilization = bin.utilization",
+    );
+}
+
 console.log("[归一化] 全部通过 ✅");

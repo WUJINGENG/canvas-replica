@@ -1971,6 +1971,15 @@ function resultLikeOfEvent(record) {
     costproStripLength: record.costproStripLength,
     nestSummary: record.nestSummary,
     nestStats: record.nestStats,
+    /*
+     * ★ 2026-11-10 修：逐板统计的**键名对齐**。
+     *   candidate/live 帧里它叫 `nestStats`（后端 sparrowNativeService.js:759 与
+     *   nestfabStreamService.js:362 都叫这个名字），而本文件的 normalizeOutcome
+     *   只读 `resultRaw.bins`（L253）—— 两个名字对不上 → 归一化永远拿到空数组
+     *   → nestSummary 汇总不出来 → 面板显示「0.00%, 1mm」、变换拿不到利用率。
+     *   最终 result 里叫 `bins`，所以两处都要能读；这里把事件里的名字映射过去。
+     */
+    bins: record.nestStats,
     unplaced: record.unplaced,
     containerOverflow: record.containerOverflow
   };
@@ -2475,4 +2484,78 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(`[\u5F52\u4E00\u5316] \u901A\u8FC7 ${pass} \u6761`);
+{
+  const req = {
+    parts: [{ name: "a", points: square(0, 0), qty: 2 }],
+    binWidth: 100,
+    binLength: 200,
+    materialLengthMm: 200,
+    spacing: 0,
+    edgeSpacingMm: 0,
+    rotations: { kind: "discrete", degrees: [0] },
+    timeLimitSec: 10,
+    mode: "sheets",
+    engine: "sparrow"
+  };
+  const ctx = stripContextOf(req);
+  const record = {
+    type: "candidate",
+    solution: {
+      layouts: [
+        {
+          placed_items: [
+            { item_id: 0, transformation: { translation: [0, 0], rotation: 0 }, points: square(0, 0) },
+            { item_id: 0, transformation: { translation: [20, 0], rotation: 0 }, points: square(20, 0) }
+          ]
+        }
+      ],
+      strip_width: 40
+    },
+    costproSheets: 1,
+    costproPlateW: 100,
+    costproPlateL: 200,
+    // ★ 关键：事件里的名字是 nestStats
+    nestStats: [
+      {
+        index: 1,
+        name: "Sheet 1",
+        partCount: 2,
+        utilization: 68.5,
+        fillDensity: 70,
+        nestLengthMm: 40,
+        partAreaMm2: 200,
+        sheetAreaMm2: 2e4,
+        hasOffcut: false
+      }
+    ]
+  };
+  const like = resultLikeOfEvent(record);
+  eq(
+    "candidate \u5E27\uFF1AnestStats \u5DF2\u6620\u5C04\u6210 bins",
+    Array.isArray(like.bins) ? like.bins.length : 0,
+    1,
+    "place.ts resultLikeOfEvent\uFF08\u4FEE\uFF1Abins = record.nestStats\uFF09"
+  );
+  const outcome = normalizeOutcome(like, ctx, ["rid-a"]);
+  eq(
+    "candidate \u5E27\uFF1A\u80FD\u6C47\u603B\u51FA nestSummary",
+    outcome?.nestSummary !== void 0,
+    true,
+    "normalizeOutcome \u4ECE bins \u6C47\u603B\uFF08place.ts:322-330\uFF09"
+  );
+  near(
+    "candidate \u5E27\uFF1AnestSummary.utilization = 68.5",
+    Number(outcome?.nestSummary?.utilization ?? 0),
+    68.5,
+    0.01,
+    "\u540E\u7AEF bins[0].utilization \u539F\u503C"
+  );
+  near(
+    "candidate \u5E27\uFF1A\u9010\u677F utilization \u4E5F\u5E26\u51FA\u6765",
+    Number(outcome?.costproPlates?.[0]?.utilization ?? 0),
+    68.5,
+    0.01,
+    "normalizeOutcome \u7684 plates[].utilization = bin.utilization"
+  );
+}
 console.log("[\u5F52\u4E00\u5316] \u5168\u90E8\u901A\u8FC7 \u2705");

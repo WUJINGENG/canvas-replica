@@ -205,6 +205,15 @@ export function resultLikeOfEvent(record: Record<string, unknown>): Record<strin
         costproStripLength: record.costproStripLength,
         nestSummary: record.nestSummary,
         nestStats: record.nestStats,
+        /*
+         * ★ 2026-11-10 修：逐板统计的**键名对齐**。
+         *   candidate/live 帧里它叫 `nestStats`（后端 sparrowNativeService.js:759 与
+         *   nestfabStreamService.js:362 都叫这个名字），而本文件的 normalizeOutcome
+         *   只读 `resultRaw.bins`（L253）—— 两个名字对不上 → 归一化永远拿到空数组
+         *   → nestSummary 汇总不出来 → 面板显示「0.00%, 1mm」、变换拿不到利用率。
+         *   最终 result 里叫 `bins`，所以两处都要能读；这里把事件里的名字映射过去。
+         */
+        bins: record.nestStats,
         unplaced: record.unplaced,
         containerOverflow: record.containerOverflow,
     };
