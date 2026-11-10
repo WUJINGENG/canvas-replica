@@ -431,8 +431,6 @@ export function BomNode({ node }: NodeBodyProps) {
                 stageH={stageH}
                 zoom={doc.scale || 1}
                 panelClassName="bom-panel"
-                /* 10 列表格比排版画布宽 —— 面板最大宽放到 1080（标的 720 是给文本框的），高度 440 */
-                metrics={{ maxWidth: 1080, height: 440 }}
             >
                 {bomTableSlot}
             </DropPanel>

@@ -2459,6 +2459,20 @@
 
 /* 表格容器：横向滚动兜底，绝不给表格压字的机会 */
 /* 下卡片内容容器（BOM 表格就在这里滚动；面板本身由 panelStyleOf 定尺寸）*/
+/* 面板网格：面板里只放一块内容（BOM 表格），压成单块单行。
+   默认态的网格由 panelStyleOf 内联给；展开态没有内联，必须在这里覆盖，
+   否则会套用标的 "head/thumbs/prompt/params/run" 五行网格，表格被塞进第一个小格。*/
+.node-params.bom-panel {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "prompt";
+    align-items: stretch;
+}
+
+.node-params.bom-panel.expanded {
+    grid-template-rows: minmax(0, 1fr);
+}
+
 .bom-panel-body {
     display: flex;
     flex-direction: column;
