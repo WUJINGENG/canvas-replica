@@ -22,6 +22,8 @@ import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { BizPanelShell } from "../panel/BizPanelShell";
+import { DropPanel } from "../panel/DropPanel";
+import { useStageMetrics } from "../panel/useStageMetrics";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
 import { businessOf } from "../types";
 import { withBom } from "./bomBusiness";
@@ -29,7 +31,7 @@ import { sourcesOfNode } from "../flow/queries";
 import type { ReviewRow } from "../reviewRows";
 import { table1Of } from "./table1";
 import { runCosting } from "./client";
-import { SCHEME_LABELS, anomaliesSorted, errorTargetsOf, filterGroupsBySystem, groupBomBySystem, type BomGroupItem, type BomSystemGroup, type CostingScheme } from "./bomModel";
+import { SCHEME_LABELS, anomaliesSorted, errorTargetsOf, filterGroupsBySystem, groupBomBySystem, type BomGroupItem, type CostingScheme } from "./bomModel";
 
 /** 表头中英双语（逐字照抄 ResultPage.jsx:23-34）+ 列宽契约：窄列 px、描述列弹性 */
 const BOM_HEADERS = [
@@ -84,7 +86,12 @@ export function BomNode({ node }: NodeBodyProps) {
 
     const [filterSys, setFilterSys] = useState<Set<string> | null>(null);
     const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-    const [full, setFull] = useState(false);
+    /** 面板展开态（标的 Yo）；默认态 = 贴卡片下方的那块面板 */
+    const [expanded, setExpanded] = useState(false);
+    /** 舞台尺寸与 portal 容器（与排版卡同一份测量，不各测一次）*/
+    const { stageEl, stageW, stageH } = useStageMetrics();
+    /** 是否选中 —— 没选中时下方面板整块不渲染（选中态唯一 owner = EditorStage.selection）*/
+    const isActive = (doc.selectedIds ?? []).includes(node.id);
     const visibleGroups = useMemo(() => filterGroupsBySystem(grouping, filterSys), [grouping, filterSys]);
 
     /* 结果换了 → 清筛选与折叠（照 ResultPage.jsx:91-95）*/
@@ -157,6 +164,96 @@ export function BomNode({ node }: NodeBodyProps) {
             ? "待核算"
             : "未接上游";
 
+    /**
+     * 下卡片内容 = BOM 表格（甲方案：卡片只放摘要，明细放这里）。
+     * 只定义一处 —— 默认态与展开态共用，避免改一处漏一处。
+     */
+    const bomTableSlot = (
+        <div className="bom-panel-body" {...V}>
+            {visibleGroups.length === 0 ? (
+                <div className="bom-note" {...V}>
+                    {filterSys ? "没有匹配的明细 —— 清除筛选后重试" : "还没有核算结果 · 点右上角核算键"}
+                </div>
+            ) : (
+                                <div className="bom-ftable-wrap" {...V}>
+                                    <table className="bom-ftable" {...V}>
+                                        <colgroup {...V}>
+                                            {BOM_HEADERS.map((h) => (
+                                                <col key={h.en} style={h.w === "auto" ? undefined : { width: h.w }} {...V} />
+                                            ))}
+                                        </colgroup>
+                                        <thead {...V}>
+                                            <tr {...V}>
+                                                {BOM_HEADERS.map((h) => (
+                                                    <th key={h.en} {...V}>
+                                                        <span className="th-cn" {...V}>{h.cn}</span>
+                                                        <span className="th-en" {...V}>{h.en}</span>
+                                                    </th>
+                                                ))}
+                                            </tr>
+                                        </thead>
+                                        <tbody {...V}>
+                                            {visibleGroups.map((g) => {
+                                                const isCollapsed = collapsed.has(g.sys);
+                                                return (
+                                                    <Fragment key={g.sys}>
+                                                        {!isCollapsed
+                                                            ? g.items.map((it: BomGroupItem, i: number) => (
+                                                                  <tr key={it.__seq} className={i % 2 === 1 ? "alt" : ""} {...V}>
+                                                                      <td {...V}>{it.__seq}</td>
+                                                                      <td {...V}>{it.process}</td>
+                                                                      <td {...V}>{it.category}</td>
+                                                                      <td {...V}>{it.name}</td>
+                                                                      <td title={it.desc} {...V}>{it.desc}</td>
+                                                                      <td {...V}>{it.unit}</td>
+                                                                      <td className="num" {...V}>{num(it.quantity)}</td>
+                                                                      <td className="num" {...V}>{num(it.price)}</td>
+                                                                      <td className="num" {...V}>{num(it.amount)}</td>
+                                                                      <td {...V} />
+                                                                  </tr>
+                                                              ))
+                                                            : null}
+                                                        {/* 小计行 = 折叠开关；金额倒数第二列、占比最后一列（照源项目列位）*/}
+                                                        <tr
+                                                            className="rp-group-sub"
+                                                            role="button"
+                                                            tabIndex={0}
+                                                            aria-expanded={!isCollapsed}
+                                                            title={isCollapsed ? "展开 " + g.sys + "（" + g.items.length + " 行）" : "收起 " + g.sys}
+                                                            onClick={() => toggleCollapse(g.sys)}
+                                                            onKeyDown={(e) => {
+                                                                if (e.key === "Enter" || e.key === " ") {
+                                                                    e.preventDefault();
+                                                                    toggleCollapse(g.sys);
+                                                                }
+                                                            }}
+                                                            {...V}
+                                                        >
+                                                            <td colSpan={4} className="sub-lb" {...V}>
+                                                                <span className="rp-caret" aria-hidden="true" {...V}>{isCollapsed ? "▸" : "▾"}</span>
+                                                                <span className="cn" {...V}>{g.sys}</span>
+                                                                <span className="en" {...V}>{" · " + g.items.length + " 行"}</span>
+                                                            </td>
+                                                            <td {...V} />
+                                                            <td colSpan={2} {...V} />
+                                                            <td className="sub-lb num" {...V}>
+                                                                <span className="cn" {...V}>总计</span>
+                                                                <span className="en" {...V}>Total</span>
+                                                            </td>
+                                                            <td className="num sub-val" {...V}>{num(g.total)}</td>
+                                                            <td className="num sub-pct" {...V}>{g.pct.toFixed(1) + "%"}</td>
+                                                        </tr>
+                                                    </Fragment>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </div>
+                
+            )}
+        </div>
+    );
+
     return (
         <>
             <BizPanelShell
@@ -208,9 +305,6 @@ export function BomNode({ node }: NodeBodyProps) {
                                 <em {...V}>{SCHEME_LABELS[scheme].name}</em>
                                 <span {...V}>{"共 " + grouping.groups.length + " 个系统 · " + grouping.rowCount + " 条明细"}</span>
                             </div>
-                            <button type="button" className="bom-expand" title="放大看完整 BOM（照源项目预览页）" onClick={() => setFull(true)} {...V}>
-                                ⤢
-                            </button>
                         </div>
 
                         {blockedReason ? <div className="bom-note" {...V}>{blockedReason}</div> : null}
@@ -327,142 +421,22 @@ export function BomNode({ node }: NodeBodyProps) {
                 }
             />
 
-            {full ? (
-                <BomFullscreen
-                    groups={visibleGroups}
-                    collapsed={collapsed}
-                    onToggleCollapse={toggleCollapse}
-                    filtered={!!filterSys}
-                    onClearFilter={() => setFilterSys(null)}
-                    onClose={() => setFull(false)}
-                />
-            ) : null}
+            {/* 下卡片：外壳与排版卡同一份（DropPanel），这里只决定放什么内容 */}
+            <DropPanel
+                active={isActive}
+                expanded={expanded}
+                onExpandedChange={setExpanded}
+                stageEl={stageEl}
+                stageW={stageW}
+                stageH={stageH}
+                zoom={doc.scale || 1}
+                panelClassName="bom-panel"
+                /* 10 列表格比排版画布宽 —— 面板最大宽放到 1080（标的 720 是给文本框的），高度 440 */
+                metrics={{ maxWidth: 1080, height: 440 }}
+            >
+                {bomTableSlot}
+            </DropPanel>
         </>
-    );
-}
-
-/* ══════════ 全屏：1:1 照 ResultPage（10 列 + 分组 + 小计折叠 + 双语表头 + 斑马纹）══════════ */
-function BomFullscreen({
-    groups,
-    collapsed,
-    onToggleCollapse,
-    filtered,
-    onClearFilter,
-    onClose,
-}: {
-    groups: BomSystemGroup[];
-    collapsed: ReadonlySet<string>;
-    onToggleCollapse: (sys: string) => void;
-    filtered: boolean;
-    onClearFilter: () => void;
-    onClose: () => void;
-}) {
-    useEffect(() => {
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === "Escape") onClose();
-        };
-        window.addEventListener("keydown", onKey);
-        return () => window.removeEventListener("keydown", onKey);
-    }, [onClose]);
-
-    const grand = groups.reduce((s, g) => s + g.total, 0);
-    const hit = groups.reduce((s, g) => s + g.items.length, 0);
-
-    return (
-        <div className="table-fullscreen" role="dialog" aria-modal="true" aria-label="BOM 预览" onClick={onClose} {...V}>
-            <div className="table-fullscreen-panel bom-full" onClick={(e) => e.stopPropagation()} {...V}>
-                <div className="bom-full-bar" {...V}>
-                    <b {...V}>BOM 预览</b>
-                    <span className="bom-full-meta" {...V}>{"总计 " + money(grand) + " · " + groups.length + " 个系统 · " + hit + " 条"}</span>
-                    <span className="bom-full-acts" {...V}>
-                        {filtered ? (
-                            <button type="button" className="bom-mini-btn" onClick={onClearFilter} {...V}>清除筛选</button>
-                        ) : null}
-                        <button type="button" className="bom-mini-btn" onClick={onClose} {...V}>关闭</button>
-                    </span>
-                </div>
-                <div className="table-fullscreen-scroll" {...V}>
-                    {groups.length === 0 ? (
-                        <div className="bom-note" {...V}>{filtered ? "没有匹配的明细 —— 清除筛选后重试" : "还没有核算结果"}</div>
-                    ) : (
-                        <div className="bom-ftable-wrap" {...V}>
-                            <table className="bom-ftable" {...V}>
-                                <colgroup {...V}>
-                                    {BOM_HEADERS.map((h) => (
-                                        <col key={h.en} style={h.w === "auto" ? undefined : { width: h.w }} {...V} />
-                                    ))}
-                                </colgroup>
-                                <thead {...V}>
-                                    <tr {...V}>
-                                        {BOM_HEADERS.map((h) => (
-                                            <th key={h.en} {...V}>
-                                                <span className="th-cn" {...V}>{h.cn}</span>
-                                                <span className="th-en" {...V}>{h.en}</span>
-                                            </th>
-                                        ))}
-                                    </tr>
-                                </thead>
-                                <tbody {...V}>
-                                    {groups.map((g) => {
-                                        const isCollapsed = collapsed.has(g.sys);
-                                        return (
-                                            <Fragment key={g.sys}>
-                                                {!isCollapsed
-                                                    ? g.items.map((it: BomGroupItem, i: number) => (
-                                                          <tr key={it.__seq} className={i % 2 === 1 ? "alt" : ""} {...V}>
-                                                              <td {...V}>{it.__seq}</td>
-                                                              <td {...V}>{it.process}</td>
-                                                              <td {...V}>{it.category}</td>
-                                                              <td {...V}>{it.name}</td>
-                                                              <td title={it.desc} {...V}>{it.desc}</td>
-                                                              <td {...V}>{it.unit}</td>
-                                                              <td className="num" {...V}>{num(it.quantity)}</td>
-                                                              <td className="num" {...V}>{num(it.price)}</td>
-                                                              <td className="num" {...V}>{num(it.amount)}</td>
-                                                              <td {...V} />
-                                                          </tr>
-                                                      ))
-                                                    : null}
-                                                {/* 小计行 = 折叠开关；金额倒数第二列、占比最后一列（照源项目列位）*/}
-                                                <tr
-                                                    className="rp-group-sub"
-                                                    role="button"
-                                                    tabIndex={0}
-                                                    aria-expanded={!isCollapsed}
-                                                    title={isCollapsed ? "展开 " + g.sys + "（" + g.items.length + " 行）" : "收起 " + g.sys}
-                                                    onClick={() => onToggleCollapse(g.sys)}
-                                                    onKeyDown={(e) => {
-                                                        if (e.key === "Enter" || e.key === " ") {
-                                                            e.preventDefault();
-                                                            onToggleCollapse(g.sys);
-                                                        }
-                                                    }}
-                                                    {...V}
-                                                >
-                                                    <td colSpan={4} className="sub-lb" {...V}>
-                                                        <span className="rp-caret" aria-hidden="true" {...V}>{isCollapsed ? "▸" : "▾"}</span>
-                                                        <span className="cn" {...V}>{g.sys}</span>
-                                                        <span className="en" {...V}>{" · " + g.items.length + " 行"}</span>
-                                                    </td>
-                                                    <td {...V} />
-                                                    <td colSpan={2} {...V} />
-                                                    <td className="sub-lb num" {...V}>
-                                                        <span className="cn" {...V}>总计</span>
-                                                        <span className="en" {...V}>Total</span>
-                                                    </td>
-                                                    <td className="num sub-val" {...V}>{num(g.total)}</td>
-                                                    <td className="num sub-pct" {...V}>{g.pct.toFixed(1) + "%"}</td>
-                                                </tr>
-                                            </Fragment>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
-                        </div>
-                    )}
-                </div>
-            </div>
-        </div>
     );
 }
 

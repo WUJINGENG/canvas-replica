@@ -2147,28 +2147,14 @@
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
-   BOM 预览卡（本项目新增，2026-11-10；按用户定稿的布局方法论重写）
+   BOM 预览卡
    ──────────────────────────────────────────────────────────────────────────
-   【四条方法论】用户 2026-11-10 原话：通过网格、等价替换、字体与颜色用我们的令牌、
-                  复刻标的样式与效果，每个卡片都要找到落脚点。
-   【网格契约】（写死在变量里，各处不再散写数字）
-     内容区 12 列 · gutter 10 · 行高基准 30 · 控件 27/28
-     tile  = span 3（一行 4 个等高）
-     列表行 = 子网格 1fr / 44 / 1fr / 74 / 42（名称 · 行数 · 条 · 金额 · 占比）
-     全屏表 = 窄列 px 定宽 + 描述列弹性 + min-width 兜底，超宽横向滚动、绝不压字
-   【等价替换】总计大字←「16°」位；系统构成卡←「7 天预报」卡；4 tile←「体感/湿度/风速/降水」；
-                核算键←右上角刷新键位；footer←「数据来源 open-meteo · 14:27」
-   【效果】卡面 --solid + --line-soft + 圆角 14 + --shadow-sm；条 = 双色渐变；
-           行 hover 铺底不位移（表格不跳）；tile hover 上浮 1px + accent 描边 28%
+   布局契约（用户定稿的方法论：网格 / 等价替换 / 令牌 / 复刻效果 / 每个元素有落脚点）
+     · 卡片 = 摘要：总计大字 + 系统构成列表 + 4 个 tile + 异常/报错
+     · 下卡片 = BOM 表格（外壳走 panel/DropPanel，与排版卡同一个）
+     · 网格：gutter 10 / 行高 30 / 控件 27-28；tile 一行 4 个等高
+     · 列表行子网格：1fr / 44 / 1fr / 74 / 42（名称·行数·占比条·金额·占比）
    ══════════════════════════════════════════════════════════════════════════ */
-
-.bom-card,
-.bom-full {
-    --bom-gap: 10px;
-    --bom-row-h: 30px;
-    --bom-ctl-h: 28px;
-    --bom-ctl-w: 27px;
-}
 
 /* 核算键：卡头右上角圆钮（← 天气页刷新键位）*/
 .bom-run-btn {
@@ -2266,28 +2252,13 @@
     text-overflow: ellipsis;
 }
 
-.bom-expand {
-    flex: none;
-    margin-left: auto;
-    width: var(--bom-ctl-w);
-    height: var(--bom-ctl-w);
-    padding: 0;
-    border: 1px solid var(--line-soft);
-    border-radius: 8px;
-    background: var(--solid);
-    color: var(--ink-soft);
-    font-size: 13px;
-    line-height: 1;
-    cursor: pointer;
-}
-
-.bom-expand:hover {
-    background: var(--canvas-param-hover);
-    color: var(--ink);
-}
-
 /* ── 列表卡（← 「7 天预报」卡）── */
 .bom-card {
+    /* 网格契约变量（原来在 .bom-card,.bom-full 合并块里；.bom-full 已随 BomFullscreen 删除，收回到卡片这一处）*/
+    --bom-gap: 10px;
+    --bom-row-h: 30px;
+    --bom-ctl-h: 28px;
+    --bom-ctl-w: 27px;
     display: grid;
     gap: 6px;
     padding: 10px 11px 11px;
@@ -2486,67 +2457,18 @@
     color: var(--danger);
 }
 
-/* ── 全屏：工具栏一行三段（标题 flex:none / 说明 flex:1 右对齐 nowrap / 按钮 flex:none）── */
-.bom-full {
+/* 表格容器：横向滚动兜底，绝不给表格压字的机会 */
+/* 下卡片内容容器（BOM 表格就在这里滚动；面板本身由 panelStyleOf 定尺寸）*/
+.bom-panel-body {
     display: flex;
     flex-direction: column;
     min-height: 0;
-}
-
-.bom-full-bar {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 0 2px 9px;
     min-width: 0;
-}
-
-.bom-full-bar>b {
-    flex: none;
-    font-size: 13px;
-    font-weight: 650;
-    color: var(--ink);
-    white-space: nowrap;
-}
-
-.bom-full-meta {
-    flex: 1;
-    min-width: 0;
-    text-align: right;
-    white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
-    font-size: 10px;
-    color: var(--ink-soft);
-    font-variant-numeric: tabular-nums;
 }
 
-.bom-full-acts {
-    flex: none;
-    display: flex;
-    gap: 6px;
-}
-
-.bom-mini-btn {
-    height: var(--bom-ctl-h);
-    padding: 0 10px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--solid);
-    color: var(--ink);
-    font: inherit;
-    font-size: 10px;
-    line-height: 1;
-    cursor: pointer;
-    white-space: nowrap;
-}
-
-.bom-mini-btn:hover {
-    background: var(--canvas-param-hover);
-}
-
-/* 表格容器：横向滚动兜底，绝不给表格压字的机会 */
 .bom-ftable-wrap {
+    flex: 1;
     min-height: 0;
     overflow: auto;
 }
