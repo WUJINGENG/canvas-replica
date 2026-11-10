@@ -55,7 +55,27 @@ export type FlowSource = {
 };
 
 /** 源头节点"我能产出哪些原始数据"——每类源头实现一次（注册在 SOURCE_PRODUCERS）*/
-export type SourceProducer = (node: NodeModel) => FlowSource[];
+/**
+ * producer 的上下文（**可选**）。
+ *
+ * 为什么加：多数 producer 只需要自己这个节点（图片/DXF/表格/轮廓/排版），
+ *   但「变换」必须看到**上游有哪些行**才能变换 —— 它需要 nodes + connections。
+ * 用可选第二参数传递：现有 producer 不声明即忽略，零影响；
+ *   不用全局变量是因为并发渲染下可能交叉读写（隐患）。
+ */
+export type SourceContext = {
+    nodes: readonly NodeModel[];
+    connections: readonly ConnectionModel[];
+    /**
+     * 全部 producer 的注册表。
+     * 为什么要它：像「变换」这种 producer 需要**递归**读上游（上游可能还是变换），
+     * 若自己 import 注册表就会与 producers.ts 形成循环依赖（顶层 undefined）。
+     * 由 collectInboundSources 传进来 = 依赖单向。
+     */
+    producers: ReadonlyMap<string, SourceProducer>;
+};
+
+export type SourceProducer = (node: NodeModel, ctx?: SourceContext) => FlowSource[];
 
 /** 取某节点的全部入线（唯一的"谁连到我"实现）*/
 export function inboundConnections(
@@ -79,6 +99,8 @@ export function collectInboundSources(
     nodeId: string,
     producers: ReadonlyMap<string, SourceProducer>,
 ): FlowSource[] {
+    /* 把当前快照交给 producer（只有需要上下文的会用到，如 transform）*/
+    const ctx: SourceContext = { nodes, connections, producers };
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const out: FlowSource[] = [];
     for (const conn of inboundConnections(connections, nodeId)) {
@@ -86,7 +108,7 @@ export function collectInboundSources(
         if (!upstream) continue;
         const produce = producers.get(nodeTypeOf(upstream));
         if (!produce) continue; // 这个上游不产出原始数据（纯展示节点）→ 不参与
-        for (const source of produce(upstream)) {
+        for (const source of produce(upstream, ctx)) {
             out.push({
                 ...source,
                 // 端口记录**这条线**的端口（同一节点被不同端口连时语义不同）

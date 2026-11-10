@@ -2059,6 +2059,7 @@ function inboundConnections(connections, nodeId) {
   return connections.filter((c) => c.to === nodeId);
 }
 function collectInboundSources(nodes, connections, nodeId, producers) {
+  const ctx = { nodes, connections, producers };
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const out = [];
   for (const conn of inboundConnections(connections, nodeId)) {
@@ -2066,7 +2067,7 @@ function collectInboundSources(nodes, connections, nodeId, producers) {
     if (!upstream) continue;
     const produce = producers.get(nodeTypeOf(upstream));
     if (!produce) continue;
-    for (const source of produce(upstream)) {
+    for (const source of produce(upstream, ctx)) {
       out.push({
         ...source,
         // 端口记录**这条线**的端口（同一节点被不同端口连时语义不同）
@@ -2090,173 +2091,6 @@ function utilizationOf(result, totalAreaMm2, materialWidthMm) {
   if (!(used > 0) || !(width > 0)) return 0;
   const ratio = totalAreaMm2 / (width * used);
   return Number.isFinite(ratio) ? ratio * 100 : 0;
-}
-
-// src/app/editor/business/dxf/use-dxf-parts.ts
-var import_react2 = __toESM(require_react(), 1);
-var cache = /* @__PURE__ */ new Map();
-function cachedDxfParts(path) {
-  if (!path) return null;
-  return cache.get(path) ?? null;
-}
-
-// src/app/editor/business/flow/producers.ts
-var imageProducer = (node) => {
-  const biz = businessOf(node);
-  const out = [];
-  const path = String(biz?.attachment?.path ?? "").trim();
-  if (path) {
-    out.push({
-      fromNodeId: node.id,
-      fromPort: "",
-      sourceKind: "image",
-      identity: path,
-      payload: { path, mimeType: String(biz?.attachment?.mimeType ?? "image/png") }
-    });
-  }
-  for (const row of biz?.rows ?? []) {
-    const rid = String(row?.rid ?? "").trim();
-    if (!rid) continue;
-    out.push({
-      fromNodeId: node.id,
-      fromPort: "",
-      sourceKind: "rows",
-      identity: rid,
-      payload: {
-        rid,
-        c: (row.c ?? []).map((x) => String(x ?? "")),
-        ...Array.isArray(row.box) && row.box.length === 4 ? { box: row.box } : {}
-      }
-    });
-  }
-  return out;
-};
-var dxfProducer = (node) => {
-  const biz = businessOf(node);
-  const sha = String(biz?.dxf?.sourceSha256 ?? "").trim();
-  if (!sha) return [];
-  const rows = (biz?.rows ?? []).map((r) => Array.isArray(r?.c) ? r.c.map((x) => String(x ?? "")) : []);
-  const path = String(biz?.attachment?.path ?? "");
-  const parts = path ? cachedDxfParts(path) : null;
-  return [
-    {
-      fromNodeId: node.id,
-      fromPort: "",
-      sourceKind: "dxf",
-      identity: sha,
-      payload: { sha256: sha, rows, path, parts: parts ?? [] }
-    }
-  ];
-};
-var contourProducer = (node) => {
-  const biz = businessOf(node);
-  const frames = biz?.contour?.frames ?? [];
-  const out = [];
-  for (const frame of frames) {
-    const path = String(frame?.source?.path ?? "").trim();
-    const contours = frame?.contours;
-    if (!path || !Array.isArray(contours) || contours.length === 0) continue;
-    out.push({
-      fromNodeId: node.id,
-      fromPort: "",
-      sourceKind: "parts",
-      identity: String(frame?.id ?? path),
-      payload: {
-        path,
-        imageWidth: Number(frame?.imageWidth) || 0,
-        imageHeight: Number(frame?.imageHeight) || 0,
-        contours
-      }
-    });
-  }
-  return out;
-};
-var rowsProducer = (node) => {
-  const cards = tableConfigOf(node).rowCards;
-  return cards.map((card) => ({
-    fromNodeId: node.id,
-    fromPort: "",
-    sourceKind: "rows",
-    identity: String(card.rid ?? ""),
-    payload: { rid: String(card.rid ?? ""), c: card.c.slice(), ...card.box ? { box: card.box } : {} }
-  }));
-};
-var nestingProducer = (node) => {
-  const biz = businessOf(node);
-  const results = biz?.layout?.results;
-  if (!results) return [];
-  const out = [];
-  for (const [category, raw] of Object.entries(results)) {
-    const name = String(category ?? "").trim();
-    if (!name) continue;
-    const r = raw;
-    const totalArea = Number(r?.nestSummary?.totalPartAreaMm2) || 0;
-    const materialW = Number(r?.costproPlateW) || 0;
-    const percent = utilizationOf(
-      {
-        mode: r?.mode === "strip" ? "strip" : "sheets",
-        stripWidth: Number(r?.stripWidth) || 0,
-        ...r?.nestSummary ? { nestSummary: r.nestSummary } : {}
-      },
-      totalArea,
-      materialW
-    );
-    const plates = Array.isArray(r?.costproPlates) ? r.costproPlates : [];
-    const plateUtils = plates.map((p) => Number(p?.utilization) || 0).filter((v) => v > 0);
-    const fallback = plateUtils.length ? plateUtils.reduce((a, b) => a + b, 0) / plateUtils.length : 0;
-    const util = percent > 0 ? percent / 100 : fallback > 0 ? fallback / 100 : 0;
-    if (!(util > 0)) continue;
-    out.push({
-      fromNodeId: node.id,
-      fromPort: "",
-      sourceKind: "layoutUtil",
-      /* 身份 = 类别：同一类别只有一份利用率，下游按类别对齐 */
-      identity: name,
-      payload: { category: name, util }
-    });
-  }
-  return out;
-};
-var SOURCE_PRODUCERS = /* @__PURE__ */ new Map([
-  ["product-image", imageProducer],
-  ["template-image", imageProducer],
-  ["dxf", dxfProducer],
-  ["review", rowsProducer],
-  ["sheet", rowsProducer],
-  ["contour", contourProducer],
-  /* 排版：产出每类物料的利用率（用户 2026-11-10 定稿，接入变换）*/
-  ["nesting", nestingProducer]
-]);
-
-// src/app/editor/business/flow/queries.ts
-function sourcesOfNode(nodes, connections, nodeId) {
-  return collectInboundSources(nodes, connections, nodeId, SOURCE_PRODUCERS);
-}
-
-// src/app/editor/business/bom/table1.ts
-function table1Of(rows) {
-  const width = REVIEW_HEADERS.length;
-  const body = rows.map((row) => {
-    const cells = row.c ?? [];
-    const out = new Array(width);
-    for (let i = 0; i < width; i += 1) {
-      const v = cells[i];
-      out[i] = v == null ? "" : String(v);
-    }
-    return out;
-  });
-  return [REVIEW_HEADERS.slice(), ...body];
-}
-function rowsFromTable1(table1Data, prefix = "transform") {
-  const body = table1Data.slice(1);
-  return body.map((row, i) => {
-    const c = new Array(REVIEW_HEADERS.length).fill("");
-    for (let k = 0; k < c.length; k += 1) {
-      const v = row[k];
-      c[k] = v == null ? "" : String(v);
-    }
-    return { rid: `${prefix}-${i}`, c };
-  });
 }
 
 // src/app/editor/business/transform/transformSpec.ts
@@ -2561,27 +2395,6 @@ function hasTransform(node) {
   return transformOpsOf(node).length > 0;
 }
 
-// src/app/editor/business/transform/transformOps.ts
-function transformLabel(t) {
-  switch (t.type) {
-    case "deleteSpec":
-      return `\u5220\u300C${t.spec}\u300D`;
-    case "multiplySpec":
-      return `\u300C${t.spec}\u300D\xD7${t.factor}`;
-    case "filterPart":
-      return `\u53EA\u7B97\u300C${t.part}\u300D`;
-    case "adjustSize":
-    case "adjustSizeBySpec":
-      return `\u5C3A\u5BF8 ${t.delta > 0 ? "+" : ""}${t.delta}${t.spec ? `\uFF08${t.spec}\uFF09` : ""}`;
-    case "setPrice":
-      return `\u4EF7 ${t.category}${t.name ? "/" + t.name : ""} = ${t.price}`;
-    case "setUtil":
-      return `\u5229\u7528\u7387 ${t.category} = ${Math.round((Number(t.util) || 0) * 100)}%${t.fromLayout === true ? "\uFF08\u6392\u7248\uFF09" : ""}`;
-    default:
-      return String(t.type ?? "");
-  }
-}
-
 // src/app/editor/business/transform/transformLayoutUtil.ts
 function layoutUtilsOf(sources) {
   const out = [];
@@ -2617,6 +2430,255 @@ function mergeLayoutUtils(current, layoutUtils) {
     fresh.push({ type: "setUtil", category: u.category, util: u.util, fromLayout: true });
   }
   return [...manual, ...fresh];
+}
+
+// src/app/editor/business/flow/transformProducer.ts
+function rowsOf(sources) {
+  const first = sources.find((s) => s.sourceKind === "rows");
+  if (!first) return null;
+  const table = [];
+  const rids = [];
+  for (const s of sources) {
+    if (s.sourceKind !== "rows" || s.fromNodeId !== first.fromNodeId) continue;
+    const payload = s.payload;
+    table.push((payload.c ?? []).slice());
+    rids.push(String(payload.rid ?? s.identity ?? ""));
+  }
+  return table.length ? { table, rids } : null;
+}
+function reattachRids(transformed, original) {
+  const fp = (r) => `${r[0] ?? ""}\0${r[1] ?? ""}\0${r[2] ?? ""}`;
+  const pool = /* @__PURE__ */ new Map();
+  for (let i = 0; i < original.table.length; i += 1) {
+    const k = fp(original.table[i]);
+    if (!pool.has(k)) pool.set(k, []);
+    pool.get(k).push(original.rids[i] ?? "");
+  }
+  const out = [];
+  let fresh = 0;
+  for (const row of transformed) {
+    const q = pool.get(fp(row));
+    if (q && q.length) out.push(q.shift());
+    else {
+      out.push(`t-new-${fresh}`);
+      fresh += 1;
+    }
+  }
+  return out;
+}
+var transformProducer = (node, ctx) => {
+  const sources = ctx ? collectInboundSources(ctx.nodes, ctx.connections, node.id, ctx.producers) : [];
+  const layoutUtils = layoutUtilOpsOf(sources);
+  const ops = mergeLayoutUtils(
+    transformOpsOf(node),
+    layoutUtils.map((o) => ({ category: o.category, util: o.util }))
+  );
+  const upstream = rowsOf(sources);
+  if (!upstream) return [];
+  const HEAD = new Array(12).fill("");
+  const transformedAll = applyTransforms([HEAD, ...upstream.table], ops);
+  const transformed = transformedAll.slice(1);
+  const rids = reattachRids(transformed, upstream);
+  return transformed.map((cells, i) => ({
+    fromNodeId: node.id,
+    fromPort: "",
+    sourceKind: "rows",
+    identity: rids[i],
+    payload: { rid: rids[i], c: cells.slice() }
+  }));
+};
+
+// src/app/editor/business/dxf/use-dxf-parts.ts
+var import_react2 = __toESM(require_react(), 1);
+var cache = /* @__PURE__ */ new Map();
+function cachedDxfParts(path) {
+  if (!path) return null;
+  return cache.get(path) ?? null;
+}
+
+// src/app/editor/business/flow/producers.ts
+var imageProducer = (node) => {
+  const biz = businessOf(node);
+  const out = [];
+  const path = String(biz?.attachment?.path ?? "").trim();
+  if (path) {
+    out.push({
+      fromNodeId: node.id,
+      fromPort: "",
+      sourceKind: "image",
+      identity: path,
+      payload: { path, mimeType: String(biz?.attachment?.mimeType ?? "image/png") }
+    });
+  }
+  for (const row of biz?.rows ?? []) {
+    const rid = String(row?.rid ?? "").trim();
+    if (!rid) continue;
+    out.push({
+      fromNodeId: node.id,
+      fromPort: "",
+      sourceKind: "rows",
+      identity: rid,
+      payload: {
+        rid,
+        c: (row.c ?? []).map((x) => String(x ?? "")),
+        ...Array.isArray(row.box) && row.box.length === 4 ? { box: row.box } : {}
+      }
+    });
+  }
+  return out;
+};
+var dxfProducer = (node) => {
+  const biz = businessOf(node);
+  const sha = String(biz?.dxf?.sourceSha256 ?? "").trim();
+  if (!sha) return [];
+  const rows = (biz?.rows ?? []).map((r) => Array.isArray(r?.c) ? r.c.map((x) => String(x ?? "")) : []);
+  const path = String(biz?.attachment?.path ?? "");
+  const parts = path ? cachedDxfParts(path) : null;
+  return [
+    {
+      fromNodeId: node.id,
+      fromPort: "",
+      sourceKind: "dxf",
+      identity: sha,
+      payload: { sha256: sha, rows, path, parts: parts ?? [] }
+    }
+  ];
+};
+var contourProducer = (node) => {
+  const biz = businessOf(node);
+  const frames = biz?.contour?.frames ?? [];
+  const out = [];
+  for (const frame of frames) {
+    const path = String(frame?.source?.path ?? "").trim();
+    const contours = frame?.contours;
+    if (!path || !Array.isArray(contours) || contours.length === 0) continue;
+    out.push({
+      fromNodeId: node.id,
+      fromPort: "",
+      sourceKind: "parts",
+      identity: String(frame?.id ?? path),
+      payload: {
+        path,
+        imageWidth: Number(frame?.imageWidth) || 0,
+        imageHeight: Number(frame?.imageHeight) || 0,
+        contours
+      }
+    });
+  }
+  return out;
+};
+var rowsProducer = (node) => {
+  const cards = tableConfigOf(node).rowCards;
+  return cards.map((card) => ({
+    fromNodeId: node.id,
+    fromPort: "",
+    sourceKind: "rows",
+    identity: String(card.rid ?? ""),
+    payload: { rid: String(card.rid ?? ""), c: card.c.slice(), ...card.box ? { box: card.box } : {} }
+  }));
+};
+var nestingProducer = (node) => {
+  const biz = businessOf(node);
+  const results = biz?.layout?.results;
+  if (!results) return [];
+  const out = [];
+  for (const [category, raw] of Object.entries(results)) {
+    const name = String(category ?? "").trim();
+    if (!name) continue;
+    const r = raw;
+    const totalArea = Number(r?.nestSummary?.totalPartAreaMm2) || 0;
+    const materialW = Number(r?.costproPlateW) || 0;
+    const percent = utilizationOf(
+      {
+        mode: r?.mode === "strip" ? "strip" : "sheets",
+        stripWidth: Number(r?.stripWidth) || 0,
+        ...r?.nestSummary ? { nestSummary: r.nestSummary } : {}
+      },
+      totalArea,
+      materialW
+    );
+    const plates = Array.isArray(r?.costproPlates) ? r.costproPlates : [];
+    const plateUtils = plates.map((p) => Number(p?.utilization) || 0).filter((v) => v > 0);
+    const fallback = plateUtils.length ? plateUtils.reduce((a, b) => a + b, 0) / plateUtils.length : 0;
+    const util = percent > 0 ? percent / 100 : fallback > 0 ? fallback / 100 : 0;
+    if (!(util > 0)) continue;
+    out.push({
+      fromNodeId: node.id,
+      fromPort: "",
+      sourceKind: "layoutUtil",
+      /* 身份 = 类别：同一类别只有一份利用率，下游按类别对齐 */
+      identity: name,
+      payload: { category: name, util }
+    });
+  }
+  return out;
+};
+var SOURCE_PRODUCERS = /* @__PURE__ */ new Map([
+  ["product-image", imageProducer],
+  ["template-image", imageProducer],
+  ["dxf", dxfProducer],
+  ["review", rowsProducer],
+  ["sheet", rowsProducer],
+  ["contour", contourProducer],
+  /* 排版：产出每类物料的利用率（用户 2026-11-10 定稿，接入变换）*/
+  ["nesting", nestingProducer],
+  /*
+   * 变换：产出「变换后的用料表行」（用料表 → 变换 → BOM 的唯一通路）。
+   * 用户 2026-11-11 定稿：变换只作用在用料表上，输出仍是用料表 → BOM 调引擎。
+   */
+  ["transform", transformProducer]
+]);
+
+// src/app/editor/business/flow/queries.ts
+function sourcesOfNode(nodes, connections, nodeId) {
+  return collectInboundSources(nodes, connections, nodeId, SOURCE_PRODUCERS);
+}
+
+// src/app/editor/business/bom/table1.ts
+function table1Of(rows) {
+  const width = REVIEW_HEADERS.length;
+  const body = rows.map((row) => {
+    const cells = row.c ?? [];
+    const out = new Array(width);
+    for (let i = 0; i < width; i += 1) {
+      const v = cells[i];
+      out[i] = v == null ? "" : String(v);
+    }
+    return out;
+  });
+  return [REVIEW_HEADERS.slice(), ...body];
+}
+function rowsFromTable1(table1Data, prefix = "transform") {
+  const body = table1Data.slice(1);
+  return body.map((row, i) => {
+    const c = new Array(REVIEW_HEADERS.length).fill("");
+    for (let k = 0; k < c.length; k += 1) {
+      const v = row[k];
+      c[k] = v == null ? "" : String(v);
+    }
+    return { rid: `${prefix}-${i}`, c };
+  });
+}
+
+// src/app/editor/business/transform/transformOps.ts
+function transformLabel(t) {
+  switch (t.type) {
+    case "deleteSpec":
+      return `\u5220\u300C${t.spec}\u300D`;
+    case "multiplySpec":
+      return `\u300C${t.spec}\u300D\xD7${t.factor}`;
+    case "filterPart":
+      return `\u53EA\u7B97\u300C${t.part}\u300D`;
+    case "adjustSize":
+    case "adjustSizeBySpec":
+      return `\u5C3A\u5BF8 ${t.delta > 0 ? "+" : ""}${t.delta}${t.spec ? `\uFF08${t.spec}\uFF09` : ""}`;
+    case "setPrice":
+      return `\u4EF7 ${t.category}${t.name ? "/" + t.name : ""} = ${t.price}`;
+    case "setUtil":
+      return `\u5229\u7528\u7387 ${t.category} = ${Math.round((Number(t.util) || 0) * 100)}%${t.fromLayout === true ? "\uFF08\u6392\u7248\uFF09" : ""}`;
+    default:
+      return String(t.type ?? "");
+  }
 }
 
 // src/app/editor/business/nodes/transformNode.tsx

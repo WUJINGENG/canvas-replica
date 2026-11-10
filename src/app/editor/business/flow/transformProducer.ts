@@ -1,0 +1,132 @@
+/**
+ * 变换节点的数据产出（SourceProducer）
+ *
+ * ══════════ 为什么需要这个文件 ══════════
+ *   架构：用料表 ──rows──→ 变换 ──rows──→ BOM
+ *   「变换」原本只有输入口、**不产出任何数据** → 数据流断在这里，BOM 读不到变换结果。
+ *   本文件补上唯一缺口：上游行 + 变换操作 → **变换后的行**。
+ *
+ * ══════════ 三条铁律 ══════════
+ *   ① **绝不修改用料表节点**：applyTransforms 是纯函数，入参原样不动。
+ *      项目既有原则：派生数据不写源节点 → 断线即失效、上游不被污染。
+ *   ② **输出仍是用料表格式**（12 列行契约）→ BOM 卡一行代码都不用改。
+ *   ③ **rid 尽力保留**：变换可能删行/改值，未被删的行应沿用原 rid，
+ *      BOM 报错时才能高亮回用料表的正确行（bom/table1.ts:rowOfEngineRowIndex）。
+ *
+ * ══════════ 与源项目一致 ══════════
+ *   CostingView.jsx:184-186：
+ *       const transformed = applyTransforms(table1Data, tfs);           // ① 用料表 → 变换
+ *       const res = await processCosting({ table1Data: transformed });  // ② → 引擎
+ *   本文件做 ①；② 由 BOM 卡（已实现）做。
+ *   8 种操作全部只作用于用料表 12 列，不碰核算表 —— 与"核算表不进画布"不冲突。
+ */
+import { applyTransforms, type TransformOp } from "../transform/transformModel";
+import type { FlowSource, SourceProducer } from "./source";
+import { collectInboundSources } from "./source";
+import { transformOpsOf } from "../transform/transformParams";
+import { layoutUtilOpsOf, mergeLayoutUtils } from "../transform/transformLayoutUtil";
+
+/**
+ * 从上游来源里取出「同一节点产出的全部 rows」→ 二维数组 + rid 列表。
+ *
+ * 只取一个来源节点（表不能混）—— 与 BOM 卡同口径（BomNode.tsx:86-93）。
+ */
+function rowsOf(sources: readonly FlowSource[]): { table: string[][]; rids: string[] } | null {
+    const first = sources.find((s) => s.sourceKind === "rows");
+    if (!first) return null;
+    const table: string[][] = [];
+    const rids: string[] = [];
+    for (const s of sources) {
+        if (s.sourceKind !== "rows" || s.fromNodeId !== first.fromNodeId) continue;
+        const payload = s.payload as { rid?: string; c?: string[] };
+        table.push((payload.c ?? []).slice());
+        rids.push(String(payload.rid ?? s.identity ?? ""));
+    }
+    return table.length ? { table, rids } : null;
+}
+
+/**
+ * 给变换后的行重新贴 rid。
+ *
+ * 为什么不能直接按顺序贴：deleteSpec / filterPart 会删行，删掉一行后
+ *   后面所有行位置前移 → rid 全错位 → BOM 报错高亮到错误的行（最难查的一类错）。
+ *
+ * 做法：按**行内容指纹**回原表找，找到就沿用它的 rid（同内容多行按出现顺序消费）；
+ *   找不到 = 变换新增的行（如 multiplySpec 展开），给新 rid。
+ */
+function reattachRids(transformed: readonly string[][], original: { table: string[][]; rids: string[] }): string[] {
+    /**
+     * 身份指纹 = 类别(0) + 名称(1) + 子部件名称(2)。
+     *
+     * 为什么只取这三列（逐个核对 8 个变换函数得来）：
+     *   deleteSpec→改数量/拆分、multiplySpec→改拆分/数量、adjustSize→改尺寸、
+     *   setPrice→改单价、setUtilization→改利用率、filterPart→删整行
+     *   → **这三列没有任何操作会改**，所以变换前后它们不变，能稳定认出同一行。
+     *
+     * 为什么不用完整内容：变换本来就改内容，用它匹配等于"改过的行全部认不出"，
+     *   会给出行身份丢失（BOM 报错高亮到错误的行 - 实测踩到过）。
+     */
+    const fp = (r: readonly string[]) => `${r[0] ?? ""}\u0000${r[1] ?? ""}\u0000${r[2] ?? ""}`;
+    const pool = new Map<string, string[]>();
+    for (let i = 0; i < original.table.length; i += 1) {
+        const k = fp(original.table[i]);
+        if (!pool.has(k)) pool.set(k, []);
+        (pool.get(k) as string[]).push(original.rids[i] ?? "");
+    }
+    const out: string[] = [];
+    let fresh = 0;
+    for (const row of transformed) {
+        const q = pool.get(fp(row));
+        if (q && q.length) out.push(q.shift() as string);
+        else { out.push(`t-new-${fresh}`); fresh += 1; }   // 变换新增的行（multiplySpec 展开）
+    }
+    return out;
+}
+
+/**
+ * 变换节点的 producer。
+ *
+ * ⚠ 它需要读**上游的 rows** → 必须拿到 nodes/connections，而 SourceProducer 签名只有 node。
+ *   解法：由 collectInboundSources 在调用 producer 前注入当前快照（见 source.ts 的 withContext）。
+ *   为什么不改 SourceProducer 签名：那会波及 5 个已有 producer（image/dxf/rows/contour/nesting），
+ *   它们都不需要上下文 —— 为一个特例改公共契约是次优解。
+ */
+export const transformProducer: SourceProducer = (node, ctx) => {
+    /* 没上下文就拿不到上游行 → 不产出（不猜）*/
+    const sources = ctx
+        ? collectInboundSources(ctx.nodes, ctx.connections, node.id, ctx.producers)
+        : [];
+
+    /* 操作 = 节点里存的 + 排版自动合并的（排版给利用率 → 变成 setUtil）*/
+    const layoutUtils = layoutUtilOpsOf(sources);
+    const ops: TransformOp[] = mergeLayoutUtils(
+        transformOpsOf(node),
+        layoutUtils.map((o) => ({ category: o.category, util: o.util })),
+    );
+
+    const upstream = rowsOf(sources);
+    if (!upstream) return [];                    // 没接上游 → 不产出（不猜、不传空壳）
+
+    /**
+     * ⚠ 必须垫一行表头再交给 applyTransforms。
+     *
+     * 依据 transformModel.ts:59-60：
+     *   isPassthroughRow = (r, i) => i === 0 || ... → 它把下标 0 当表头跳过。
+     * 而 flow 的 rows 源**不含表头**（每行就是数据行）→ 不垫表头，
+     * 第一行数据会被静默跳过（实测：setUtil 少改一行、deleteSpec 少删一行）。
+     * 出来再剥掉，保证输出仍是纯数据行。
+     */
+    const HEAD = new Array<string>(12).fill("");
+    const transformedAll = applyTransforms([HEAD, ...upstream.table], ops);
+    const transformed = transformedAll.slice(1);      // 剥掉垫的表头
+    const rids = reattachRids(transformed, upstream);
+
+    return transformed.map((cells, i) => ({
+        fromNodeId: node.id,
+        fromPort: "",
+        sourceKind: "rows" as const,
+        identity: rids[i],
+        payload: { rid: rids[i], c: cells.slice() },
+    }));
+};
+

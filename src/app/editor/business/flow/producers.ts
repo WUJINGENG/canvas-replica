@@ -22,6 +22,7 @@ import { tableConfigOf } from "../../nodes/table/tableModel";
 import type { FlowSource, SourceProducer } from "./source";
 import { nodeTypeOf } from "./source";
 import { utilizationOf } from "../layout/metrics";
+import { transformProducer } from "./transformProducer";
 import { cachedDxfParts } from "../dxf/use-dxf-parts";
 
 /**
@@ -242,6 +243,11 @@ export const SOURCE_PRODUCERS: ReadonlyMap<string, SourceProducer> = new Map<str
     ["contour", contourProducer],
     /* 排版：产出每类物料的利用率（用户 2026-11-10 定稿，接入变换）*/
     ["nesting", nestingProducer],
+    /*
+     * 变换：产出「变换后的用料表行」（用料表 → 变换 → BOM 的唯一通路）。
+     * 用户 2026-11-11 定稿：变换只作用在用料表上，输出仍是用料表 → BOM 调引擎。
+     */
+    ["transform", transformProducer],
 ]);
 
 /** 这个节点会不会产出原始数据（= 能不能当上游）*/
