@@ -17,6 +17,7 @@
  *           （列宽按契约：窄列 px 定宽、描述列弹性、表格 min-width 兜底，超宽横向滚动、绝不压字）
  */
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { colPercents, ROW_H_DEFAULT } from "../table/tableMetrics";
 
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
@@ -55,10 +56,8 @@ const BOM_HEADERS = [
     { cn: "金额", en: "Amount", w: 78 },
     { cn: "备注", en: "Remarks", w: 72 },
 ];
-/** 合计基准宽（换算百分比用）*/
-const BOM_W_TOTAL = BOM_HEADERS.reduce((a, h) => a + h.w, 0);
-/** 某列的百分比宽度字符串 */
-const bomColPct = (w: number) => `${((w / BOM_W_TOTAL) * 100).toFixed(4)}%`;
+/** 列宽百分比（换算逻辑与核对表共用 ./table/tableMetrics 的 colPercents）*/
+const BOM_COL_WIDTHS = colPercents(BOM_HEADERS.map((h) => h.w));
 
 export function BomNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
@@ -205,7 +204,7 @@ export function BomNode({ node }: NodeBodyProps) {
                                     <table className="review-table" {...V}>
                                         <colgroup {...V}>
                                             {BOM_HEADERS.map((h) => (
-                                                <col key={h.en} style={{ width: bomColPct(h.w) }} {...V} />
+<col key={h.en} style={{ width: BOM_COL_WIDTHS[BOM_HEADERS.indexOf(h)] }} {...V} />
                                             ))}
                                         </colgroup>
                                         <thead {...V}>
@@ -224,7 +223,8 @@ export function BomNode({ node }: NodeBodyProps) {
                                                     <Fragment key={g.sys}>
                                                         {!isCollapsed
                                                             ? g.items.map((it: BomGroupItem) => (
-                                                                  <tr key={it.__seq} {...V}>
+                                                                  /* 行高用共用常量内联给（核对表也是内联，见 TableEditorCore L1173）*/
+                                                                  <tr key={it.__seq} style={{ height: `${ROW_H_DEFAULT}px` }} {...V}>
                                                                       <td className="review-cell" {...V}><span className="review-cell-value" {...V}>{it.__seq}</span></td>
                                                                       <td className="review-cell" {...V}><span className="review-cell-value" {...V}>{it.process}</span></td>
                                                                       <td className="review-cell" {...V}><span className="review-cell-value" {...V}>{it.category}</span></td>

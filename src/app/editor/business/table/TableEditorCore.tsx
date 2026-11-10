@@ -39,6 +39,7 @@
  *   增量只加 .review-table-* 类，颜色全走令牌。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { rowHeightOf } from "./tableMetrics";
 import { createPortal } from "react-dom";
 
 import { V } from "@/shared/scopes";
@@ -61,7 +62,7 @@ const TAIL_BLANK_ROWS = 15;
 /** 单行高度（px）：留白高度按行数×行高换算 */
 const ROW_HEIGHT_PX = 22;
 /** 数据行默认行高（px）：Excel 手感 —— 紧凑一行，不随内容自动撑高 */
-const ROW_H_DEFAULT = 26;
+/* ROW_H_DEFAULT 已移到 ./tableMetrics（BOM 表格共用同一套度量）*/
 /** 行号列宽 */
 const ROW_HEAD_W = 40;
 /** 操作列宽 */
@@ -998,10 +999,9 @@ export function TableEditorCore({
      * ≈ 70px/行），对电子表格太胖 —— 一行占掉小半屏，看着就不像表格（用户实测反馈）。
      */
     const storedRowHeights = (protocolParamsOf(node).table as { rowHeights?: unknown[] } | undefined)?.rowHeights;
-    const rowHOf = (_row: string[], i: number) => {
-        const stored = Number(storedRowHeights?.[i]);
-        return Number.isFinite(stored) && stored >= 20 ? Math.min(1200, stored) : ROW_H_DEFAULT;
-    };
+    /* 判据与 rowHeightOf 完全一致（>=20 有效、上限 1200、否则默认 26）——
+       实现已移到 ./tableMetrics，BOM 表格用同一个函数，避免两处各写一遍。*/
+    const rowHOf = (_row: string[], i: number) => rowHeightOf(storedRowHeights, i);
     /**
      * 列宽一律换算成百分比（全部 13 列一起算，合计恰好 100%）：
      * 表格 `width:100%` + `table-layout:fixed` → 无论卡片还是全屏、无论面板多宽，

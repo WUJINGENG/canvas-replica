@@ -2631,11 +2631,8 @@
     min-height: 0;
 }
 
-/* ② 行高：核对表默认行高 26px（见 ReviewTableEditor 里 RowHOf 的注释）。
-      核对表靠格内 input 的 min-height 撑起；BOM 是纯文本，必须显式给，否则行会塌到 14px 左右。*/
-.bom-ftable-wrap tbody tr {
-    height: 26px;
-}
+/* ② 行高：由 TSX 内联给（ROW_H_DEFAULT，与核对表同一常量/同一来源）。
+      这里不再写死数值 —— 写死就是第二份实现，核对表一改这里就不同步。*/
 
 /* ③ 数字列右对齐。
    刻意**不设 min-width**：列宽是百分比（合计 100%），表格 width:100% + table-layout:fixed
