@@ -39,11 +39,12 @@ export type BusinessRole =
     | "sheet"
     /** 排版 */
     | "nesting"
-    /** 核算表 */
-    | "costing"
-    /** 核算前的设置表（方案选择） */
-    | "costing-setup"
-    /** BOM */
+    /**
+     * BOM（核算结果卡）。
+     * ⚠ 这里**没有 costing**：核算表节点已被裁掉 —— 变换层 0 处读核算表列
+     *   （实测 grep COL. = 0），它本来就只作用在用料表侧；核算表只是引擎的中间产物，
+     *   我们算它（BOM 由它派生，bom.js:55）但不在画布上显示它。
+     */
     | "bom"
     /** 轮廓 */
     | "contour";
@@ -149,6 +150,30 @@ export type BusinessData = {
     contour?: BusinessContour;
     /** 排版节点：参数/结果/手导容器（零件列表是派生的，不存） */
     layout?: BusinessLayout;
+    /** BOM 节点：核算结果（唯一落库处；valueData 是引擎中间量，**不存**） */
+    bom?: BusinessBom;
+};
+
+/**
+ * BOM 节点的业务数据。
+ *
+ * 【为什么只存这几样】
+ *   引擎一次返回五份：valueData / bomData / anomalies / stats / errors。
+ *   valueData（核算表）**只在内存**——它是算 BOM 的中间量，画布不显示它，存下来就是第二份真相。
+ *   其余四份都是"结果 + 为什么"，必须留：用户要能知道哪几行没算成、哪些价格对不上。
+ * 【sourceCount】记上游行数：结果是不是"过期了"的判据（源项目用 costingRev 表达同一件事）。
+ */
+export type BusinessBom = {
+    /** 用的哪个方案（引擎只接受 A|B，costingController.js:26）*/
+    scheme: "A" | "B";
+    /** 出结果的时间戳；0 = 还没算过 */
+    at: number;
+    /** 算的时候上游有多少行 */
+    sourceCount: number;
+    items: import("./bom/client").BomItem[];
+    anomalies: import("./bom/client").PriceAnomaly[];
+    errors: import("./bom/client").CostingError[];
+    stats: import("./bom/client").CostingStat[];
 };
 
 /**

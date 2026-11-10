@@ -2146,6 +2146,217 @@
     color: var(--on-accent);
 }
 
+/* ══════════════════════════════════════════════════════════════════════════
+   BOM 预览卡（本项目新增，2026-11-10）
+   ──────────────────────────────────────────────────────────────────────────
+   【数值来源】DXOS 桌面系统里「自动化 / 天气」两个应用的源码（Vue 编译产物）：
+     · KPI 三格    ← AutomationsApp 的 .stats-grid / .stat-icon（data-v-184afeeb）
+     · 卡片悬浮    ← .automation-card:hover
+     · 眉标语气    ← .eyebrow（9–10px + 字距 1.4–1.8px + 字重 650）
+     · 大数值排法  ← WeatherApp 的 .now-temp（tabular-nums 等宽数字）
+   抄的是**几何数值**（12/15px 内边距、圆角 14、min-height 72、gap 11、图标底 35×35），
+   颜色仍走我们自己的令牌（--solid / --line-soft / --ink-*），不搬人家的 --glass-hi。
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.bom-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+    overflow: auto;
+    padding: 2px 1px 4px;
+}
+
+/* ── KPI 三格：合计（含利润）/ 物料小计 / 待核对 ── */
+.bom-kpi {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 11px;
+}
+
+.bom-kpi-cell {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    min-height: 72px;
+    padding: 12px 15px;
+    border: 1px solid var(--line-soft);
+    border-radius: 14px;
+    background: var(--solid);
+    box-shadow: var(--shadow-sm);
+}
+
+/* 大数字：等宽数字（tabular-nums）让三个金额位数对齐，不会因为 8 比 1 宽而跳动 */
+.bom-kpi-cell b {
+    font-size: 34px;
+    font-weight: 300;
+    line-height: 1.05;
+    letter-spacing: -1px;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+}
+
+/* 标签：眉标语气（小字 + 拉开字距），中文不用 uppercase */
+.bom-kpi-cell small {
+    font-size: 9.5px;
+    font-weight: 650;
+    letter-spacing: 1.2px;
+    color: var(--ink-faint);
+}
+
+/* 待核对那格：有数时用警示色，0 时保持安静（不喊狼来了） */
+.bom-kpi-cell.warn b {
+    color: var(--ink-faint);
+}
+
+.bom-kpi-cell.warn.has-issue b {
+    color: var(--danger);
+}
+
+/* ── 提示条（卡内说明，与页脚那个 .sheet-notice 不是一回事）── */
+.bom-note {
+    font-size: 10px;
+    line-height: 1.6;
+    color: var(--ink-soft);
+}
+
+.bom-note.error {
+    color: var(--danger);
+}
+
+/* ── BOM 明细表：沿用核对表的表格语言（9.5px / 表头 9px / 数字等宽右对齐）── */
+.bom-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 9.5px;
+}
+
+.bom-table th {
+    padding: 0 8px 5px;
+    font-size: 9px;
+    font-weight: 650;
+    color: var(--ink-soft);
+    text-align: left;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--line-soft);
+}
+
+.bom-table td {
+    padding: 0 8px;
+    height: 24px;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-bottom: 1px solid color-mix(in srgb, var(--line-soft) 60%, transparent);
+}
+
+.bom-table tr:hover td {
+    background: var(--canvas-param-hover);
+}
+
+/* 行号列（照核对表的 .review-row-head：居中、淡色、等宽） */
+.bom-table .review-row-head {
+    width: 30px;
+    text-align: center;
+    color: var(--ink-faint);
+    font-variant-numeric: tabular-nums;
+}
+
+/* 数值列：右对齐 + 等宽数字 */
+.bom-table .n {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+/* 金额列：加重（核对时眼睛先落这里） */
+.bom-table .strong {
+    font-weight: 650;
+}
+
+.bom-table .bom-desc {
+    color: var(--ink-soft);
+}
+
+/* ── 异常 / 报错清单：左侧色条 + 可点定位 ── */
+.bom-alerts {
+    display: grid;
+    gap: 5px;
+}
+
+.bom-alerts-head {
+    font-size: 9.5px;
+    font-weight: 650;
+    letter-spacing: 1.2px;
+    color: var(--ink-faint);
+}
+
+.bom-alert {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 6px 9px 6px 10px;
+    border: 1px solid var(--line-soft);
+    border-left: 3px solid var(--line);
+    border-radius: 9px;
+    background: var(--solid);
+    font-size: 9.5px;
+    color: var(--ink);
+    text-align: left;
+}
+
+button.bom-alert {
+    width: 100%;
+    cursor: pointer;
+    font: inherit;
+}
+
+button.bom-alert:hover:not(:disabled) {
+    background: var(--canvas-param-hover);
+}
+
+button.bom-alert:disabled {
+    cursor: default;
+    opacity: 0.6;
+}
+
+.bom-alert span {
+    flex: none;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+}
+
+.bom-alert em {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-style: normal;
+    color: var(--ink-soft);
+}
+
+.bom-alert b {
+    flex: none;
+    font-weight: 650;
+    color: var(--ink-faint);
+}
+
+/* 严重度色条（引擎已算好 severity，这里只上色，不重算） */
+.bom-alert.sev-high {
+    border-left-color: var(--danger);
+}
+
+.bom-alert.sev-medium {
+    border-left-color: #e0a336;
+}
+
+.bom-alert.sev-low {
+    border-left-color: var(--line);
+}
+
 .layout-stage {
   /* flex 列：画布占满剩余，底部提示单独占一行 → 提示永不压内容 */
   display: flex;

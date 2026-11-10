@@ -102,7 +102,14 @@ export const BUSINESS_FLOW: Record<string, readonly string[]> = {
      *   所以把 nesting 加进核对表的下游。
      */
     [BUSINESS_NODE_TYPES.review]: [FUTURE_NODE_TYPES.contour, BUSINESS_NODE_TYPES.sheet, FUTURE_NODE_TYPES.nesting],
-    [BUSINESS_NODE_TYPES.sheet]: [FUTURE_NODE_TYPES.nesting, FUTURE_NODE_TYPES.costing],
+    /**
+     * ★ 2026-11-10 用户定稿：**用料表不再是排版的上游**。
+     *   依据（代码本来就是这样，只是连线没摆对）：queries.ts:273-278
+     *     「数据（分类/名称/尺寸/数量/行身份）来自核对表的行；几何来自 DXF 或轮廓」
+     *     —— layoutModelOf 根本不读用料表。
+     *   用料表的下游只有 BOM（将来加「变换」后是 变换 → BOM）。
+     */
+    [BUSINESS_NODE_TYPES.sheet]: [FUTURE_NODE_TYPES.bom],
     /**
      * ⚠ 这一条是**我们新增**，源项目 BUSINESS_FLOW 里没有 Contour 作为 key。
      * 理由（合理但是推断，不是抄）：轮廓的产物是排版/算料的输入。
@@ -110,8 +117,13 @@ export const BUSINESS_FLOW: Record<string, readonly string[]> = {
      * 但**不能假装它是源项目口径**，所以在这里明写。
      */
     [FUTURE_NODE_TYPES.contour]: [FUTURE_NODE_TYPES.nesting],
-    [FUTURE_NODE_TYPES.nesting]: [FUTURE_NODE_TYPES.costing],
-    [FUTURE_NODE_TYPES.costing]: [FUTURE_NODE_TYPES.bom],
+    /**
+     * 排版的下游 = BOM（本批先这么接）。
+     * ⚠ 定稿形态是「排版 → 变换（利用率注入链首） → BOM」；
+     *   等「变换」节点建好，这一条改成指向变换，**利用率注入的唯一入口是变换节点**（甲方案）。
+     *   现在直连 BOM 是中间状态：此时 BOM 拿不到排版利用率，功能上等价于"还没反写"。
+     */
+    [FUTURE_NODE_TYPES.nesting]: [FUTURE_NODE_TYPES.bom],
     [FUTURE_NODE_TYPES.bom]: [],
 };
 
