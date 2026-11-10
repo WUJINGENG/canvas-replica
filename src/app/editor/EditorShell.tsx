@@ -153,7 +153,15 @@ export function EditorShell({
                 appearanceMode={appearanceMode}
                 onAppearanceToggle={onAppearanceToggle}
             />
-            <EditorStage doc={doc} canvasId={canvasId} modelNumber={modelNumber} canEdit={persistence.canEdit} onSave={requestSave} />
+            <EditorStage
+                    doc={doc}
+                    canvasId={canvasId}
+                    modelNumber={identity.modelNumber}
+                    supplier={identity.supplier}
+                    meta={identity.meta as Record<string, unknown> | undefined}
+                    canEdit={persistence.canEdit}
+                    onSave={requestSave}
+                />
             {/*
               Agent 面板（外壳）—— 源码 L76025 的挂载条件 `Yo.value && C.value && !bi.value`；
               复刻版无"画布文档存在"判据（C.value 常真），只按 agentOpen 渲染。

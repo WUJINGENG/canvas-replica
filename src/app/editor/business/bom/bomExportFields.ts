@@ -196,3 +196,24 @@ export function resolveBomHeadFields(ctx: BomExportCtx): [string, string, string
 export function missingBomHeadFields(): BomFieldDef[] {
     return BOM_HEAD_FIELDS.flat().filter((f) => f.missing);
 }
+
+/* ══════ 文件名（照源项目 utils/exportNaming.js 的规则）══════
+   规则：型号编码 - 文档类型 - 本地日期(YYYY-MM-DD) . 扩展名
+     例：KS1311-BOM-2026-10-03.xlsx；无型号时 BOM-2026-10-03.xlsx
+   理由（源文件原话）：
+     · 型号只取「编码」段（全键太长、带空格括号）
+     · 日期用本地日期，不能用 toISOString()（UTC，晚上 8 点后导出会跨到第二天）
+     · 分隔符统一 '-'；过滤 Windows 禁用字符，但空格和 '-' 必须保留（型号后缀形如 KS1267-B）
+*/
+export function buildBomFileName(model: string, exportDate: Date, ext = "xlsx"): string {
+    const code = String(model ?? "")
+        .trim()
+        // 去掉尾部扩展名（万一把源文件名当型号传进来）
+        .replace(/\.(xlsx|xls|pdf|zip|csv)$/i, "")
+        // Windows 禁用字符 \ / : * ? " < > | 与控制字符一律去掉
+        .replace(/[\\/:*?"<>|\x00-\x1f]/g, "")
+        .trim();
+    const kind = "BOM";
+    const date = isoDateOf(exportDate);
+    return code ? `${code}-${kind}-${date}.${ext}` : `${kind}-${date}.${ext}`;
+}

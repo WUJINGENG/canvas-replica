@@ -34,6 +34,10 @@ import type { ReviewRow } from "../reviewRows";
 import { table1Of } from "./table1";
 import { runCosting } from "./client";
 import { SCHEME_LABELS, anomaliesSorted, errorTargetsOf, filterGroupsBySystem, groupBomBySystem, type BomGroupItem, type CostingScheme } from "./bomModel";
+import { buildBomExportGroups, flattenBomExportItems } from "./bomExportData";
+import { resolveBomHeadFields, buildBomFileName, type BomExportCtx } from "./bomExportFields";
+import { downloadBomXlsx, type BomExportImage } from "./bomExport";
+import { BUSINESS_NODE_TYPES } from "../plugin";
 
 /** 表头中英双语（逐字照抄 ResultPage.jsx:23-34）+ 列宽契约：窄列 px、描述列弹性 */
 /**
@@ -144,8 +148,76 @@ export function BomNode({ node }: NodeBodyProps) {
 
     /* ── 核算 ── */
     const [busy, setBusy] = useState(false);
+    /** 导出中（按钮文案用）*/
+    const [exporting, setExporting] = useState(false);
     const [failed, setFailed] = useState("");
     const [trace, setTrace] = useState("");
+
+    /**
+     * 导出 BOM 清单（xlsx）—— 照源项目 downloadExcel 的调用链。
+     *
+     * 数据口径：
+     *   · 用 grouping.groups（全部明细），不用 visibleGroups —— 界面上的系统筛选/折叠
+     *     只是看的过滤，导出必须是完整清单。
+     *   · 抬头八格全部来自 doc.canvasIdentity（评审报告解析后沉淀在画布级）。
+     *
+     * 图片：源项目的产品主图来自上传 xlsx 内名字含「主图」的内嵌图；
+     *   我们项目的产品主图是画布上的 ProductImage 节点（评审报告上传时落下），
+     *   所以取该节点附件地址 → 读成 dataUrl → 交给导出层嵌进 G2:I9。
+     */
+    const onExport = useCallback(async () => {
+        if (exporting) return;
+        const groups = buildBomExportGroups(grouping.groups);
+        if (!groups.length) return;
+        const items = flattenBomExportItems(groups);
+        const exportDate = new Date();
+        const id = doc.canvasIdentity;
+        const ctx: BomExportCtx = {
+            modelNumber: id?.modelNumber ?? "",
+            supplier: id?.supplier ?? "",
+            productSpec: id?.productSpec ?? "",
+            productSize: id?.productSize ?? "",
+            category: id?.category ?? "",
+            items,
+            groupCount: groups.length,
+            itemCount: items.length,
+            exportDate,
+        };
+        const headFields = resolveBomHeadFields(ctx);
+        /* 标题：源项目用「型号 产品类型」拼接；两者都空时退回 BOM */
+        const title = [ctx.modelNumber, ctx.category].filter(Boolean).join(" ") || "BOM";
+        const fileName = buildBomFileName(ctx.modelNumber, exportDate);
+
+        setExporting(true);
+        try {
+            /* 产品主图：画布上只有一张（reviewReport 的「绝不建第二张」口径）*/
+            const images: BomExportImage[] = [];
+            const imgNode = doc.allNodes().find((n) => n.nodeType === BUSINESS_NODE_TYPES.productImage);
+            if (imgNode) {
+                const url = doc.resolveAssetUrl?.(imgNode.id) ?? "";
+                if (url) {
+                    try {
+                        const res = await fetch(url);
+                        if (res.ok) {
+                            const blob = await res.blob();
+                            const dataUrl = await new Promise<string>((resolve) => {
+                                const reader = new FileReader();
+                                reader.onload = () => resolve(String(reader.result || ""));
+                                reader.onerror = () => resolve("");
+                                reader.readAsDataURL(blob);
+                            });
+                            if (dataUrl) images.push({ dataUrl });
+                        }
+                    } catch {
+                        /* 图取不到就不嵌图 —— 不因为一张图让整份导出失败 */
+                    }
+                }
+            }
+            downloadBomXlsx({ groups, headFields, title, fileName, images });
+        } finally {
+            setExporting(false);
+        }
+    }, [doc, grouping, exporting]);
 
     const run = useCallback(async () => {
         if (busy || !rows.length) return;
@@ -429,7 +501,7 @@ export function BomNode({ node }: NodeBodyProps) {
                     <span className="contour-footer-actions" {...V}>
                         <button
                             type="button"
-                            className="generation-card-run bom-run-primary"
+                            className="generation-card-run generation-card-graph-run"
                             disabled={!editable || busy || !rows.length}
                             title={blockedReason || "用方案 " + scheme + " 核算（" + rows.length + " 行）"}
                             onClick={(e) => {
@@ -440,6 +512,21 @@ export function BomNode({ node }: NodeBodyProps) {
                         >
                             <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.RUN }} {...V} />
                             <b {...V}>{busy ? "核算中…" : "开始核算"}</b>
+                        </button>
+                        {/* 导出键 = 次键（项目默认 .generation-card-run：深底浅字），不与主键抢色 */}
+                        <button
+                            type="button"
+                            className="generation-card-run"
+                            disabled={busy || !bom || !visibleGroups.length}
+                            title={!bom ? "先核算再导出" : "导出 BOM 清单（xlsx）"}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                void onExport();
+                            }}
+                            {...V}
+                        >
+                            <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.DOWNLOAD }} {...V} />
+                            <b {...V}>{exporting ? "导出中…" : "导出"}</b>
                         </button>
                     </span>
                 }

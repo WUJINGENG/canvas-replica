@@ -97,6 +97,8 @@ export function EditorStage({
     doc,
     canvasId,
     modelNumber,
+    supplier,
+    meta,
     canEdit,
     onSave,
 }: {
@@ -105,6 +107,10 @@ export function EditorStage({
     canvasId: string;
     /** 画布级型号（识别任务的文档标签，可空） */
     modelNumber?: string;
+    /** 画布级供应商（评审报告解析后写入，导出 BOM 抬头用） */
+    supplier?: string;
+    /** 画布级 meta（含 productSpec/productSize/category，导出 BOM 抬头用） */
+    meta?: Record<string, unknown>;
     /** 是否可写（唯一来源：EditorShell 的持久化层，判据 access !== "read"） */
     canEdit: boolean;
     /** 排一次保存（防抖 600ms，由 EditorShell 的持久化层落盘） */
@@ -1339,6 +1345,17 @@ export function EditorStage({
                 expandedCardId={expandedCardId}
                 openExpanded={openExpanded}
                 closeExpanded={closeExpanded}
+                /**
+                 * 画布身份 → 正文（导出 BOM 抬头字段的唯一来源）。
+                 * 字段路径：canvas.model_number / canvas.supplier / canvas.meta.{productSpec,productSize,category}
+                 */
+                canvasIdentity={{
+                    modelNumber: modelNumber ?? "",
+                    supplier: supplier ?? "",
+                    productSpec: String((meta as Record<string, unknown> | undefined)?.productSpec ?? ""),
+                    productSize: String((meta as Record<string, unknown> | undefined)?.productSize ?? ""),
+                    category: String((meta as Record<string, unknown> | undefined)?.category ?? ""),
+                }}
                 connections={() => connections}
                 runIntent={runIntentForDoc}
                 /** 源码 cs(id, additive) L64435：正文点上游文本卡按钮 → 选中它 */

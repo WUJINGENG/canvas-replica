@@ -2178,58 +2178,9 @@
     -webkit-backdrop-filter: var(--blur);
 }
 
-/* ── 核算主键：蓝胶囊（用户口径：截图那颗按钮，文案「开始核算」）──
-   形状沿用 .generation-card-run（999 胶囊 / 30px / 12px 图标），
-   颜色走项目主操作惯例：background: var(--accent) + color: var(--on-accent)。
-   这样浅/深两色主题都自动正确（--accent 两套都有定义），不再出现"深色下反相"。*/
-/* 核算主键 = 蓝底胶囊（用户口径）。
-   颜色全部走令牌：--accent（:root #0a84ff / .theme-dark 同名有值）+ --on-accent（#fff）。
-   这两个令牌在两套主题下语义一致（主色底 / 主色上的字），
-   所以浅色深色都对，不需要固定色值、也不需要深色例外。*/
-/* ⚠ 特异性必须 ≥ 标的的 .generation-card-run[data-v-…]（0,2,0），
-   否则标的那条 background:var(--ink) 会赢，蓝底根本不显示（已实测踩过）。
-   这里用 .contour-footer-actions 前缀（0,2,0）+ 位于标的规则之后 → 同级后者胜。
-   不用 !important（那会掩盖层级问题）。*/
-.contour-footer-actions .bom-run-primary {
-    background: var(--accent);
-    color: var(--on-accent);
-    border-color: var(--accent);
-    box-shadow: 0 6px 16px color-mix(in srgb, var(--accent) 34%, transparent);
-}
+/* 核算主键 / 导出次键都直接用项目既有类（.generation-card-graph-run / .generation-card-run），
+   本段不再写自有配色 —— 少一层自造样式。*/
 
-.contour-footer-actions .bom-run-primary:hover:not(:disabled) {
-    background: var(--accent);
-    color: var(--on-accent);
-    border-color: var(--accent);
-    filter: brightness(1.07);
-    box-shadow: 0 9px 20px color-mix(in srgb, var(--accent) 44%, transparent);
-}
-
-.contour-footer-actions .bom-run-primary:active:not(:disabled) {
-    transform: scale(0.97);
-}
-
-.contour-footer-actions .bom-run-primary:disabled {
-    opacity: 0.45;
-}
-
-/* 图标尺寸与排版卡「开始排样」一致（12px）——
-   GENERATOR_ICONS.RUN 是四角星，12px 下形状清晰，不需要放大。*/
-.contour-footer-actions .bom-run-primary > span,
-.contour-footer-actions .bom-run-primary > span svg {
-    display: grid;
-    width: 12px;
-    height: 12px;
-    fill: currentColor;
-}
-
-.bom-run-primary:active:not(:disabled) {
-    transform: scale(0.97);
-}
-
-.bom-run-primary:disabled {
-    opacity: 0.45;
-}
 
 /* 核算键：卡头右上角圆钮（← 天气页刷新键位）*/
 .bom-run-btn {

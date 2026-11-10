@@ -15,6 +15,25 @@ import type { Intent } from "../interaction/intents";
 import type { SkillCatalogItem } from "../../../shared/skillCatalog";
 import type { NestingUiMap } from "../business/layout/types";
 
+/**
+ * 画布级身份（导出 BOM 抬头字段的唯一来源）。
+ * 数据链：评审报告上传 → 后端解析写入 canvas.meta / model_number
+ *        → 前端 session → EditorShell.identity → EditorStage → 这里 → 卡片。
+ * 只挑导出需要的 5 项，不把整个 meta 透传下去（避免卡片依赖后端内部结构）。
+ */
+export type CanvasIdentity = {
+    /** 型号 ← canvas.model_number */
+    modelNumber: string;
+    /** 供应商 ← canvas.supplier */
+    supplier: string;
+    /** 规格 ← canvas.meta.productSpec */
+    productSpec: string;
+    /** 尺寸 ← canvas.meta.productSize */
+    productSize: string;
+    /** 类别（功能沙发/休闲沙发）← canvas.meta.category */
+    category: string;
+};
+
 export type BodyDoc = {
     /**
      * 只读：当前连线集合（源码 br L60450 需要 C.value.connections 判断输入项是否仍由上游提供）
@@ -74,6 +93,8 @@ export type BodyDoc = {
     openExpanded?: (nodeId: string) => void;
     /** 退出放大态（唯一写入口，等价标的 qr()）*/
     closeExpanded?: () => void;
+    /** 画布级身份（导出 BOM 抬头用；只读）*/
+    canvasIdentity?: CanvasIdentity;
     /** 冻结当前最优解并落库（照源项目 App.tsx:1287；不停求解）*/
     onToggleBestView?: (nodeId: string) => void;
     /** 当前高亮的来源行（用料表点行后置上）；模板图片卡据此把对应文字框画出来 */
@@ -176,6 +197,7 @@ export function BodyDocProvider({
         expandedCardId,
         openExpanded,
         closeExpanded,
+        canvasIdentity,
     connections,
     runIntent,
     midjourneyEngines,
@@ -220,6 +242,8 @@ export function BodyDocProvider({
     openExpanded?: (nodeId: string) => void;
     /** 退出放大态（唯一写入口，等价标的 qr()）*/
     closeExpanded?: () => void;
+    /** 画布级身份（导出 BOM 抬头用）*/
+    canvasIdentity?: CanvasIdentity;
     highlightedRid?: string | null;
     connections: () => { from: string; to: string; toPort?: string; kind?: string }[];
     runIntent: (intent: Intent) => void;
@@ -276,6 +300,7 @@ export function BodyDocProvider({
         expandedCardId,
         openExpanded,
         closeExpanded,
+        canvasIdentity,
         updateNode: onUpdateNode,
         patchNodes: onPatchNodes,
         connections,
