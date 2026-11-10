@@ -5,48 +5,63 @@
  * 源项目（CostPro-AI/src/utils/export.js L194-199）的抬头四行八格：
  *
  *   ['产品型号', mn,                     '产品名称', sofaType]
- *   ['面料材质', pick(/头层牛皮|真皮…/), '产品规格', reviewData?.productSpec]
+ *   ['面料材质', pick(/头层牛皮|…/, true), '产品规格', reviewData?.productSpec]
  *   ['产品尺寸', reviewData?.productSize, '系统构成', `${groups.length}大系统 / ${bomData.length}项物料`]
  *   ['核算日期', dateStr,                '有效期至', validStr]
  *
  * 本表把每一格的"取什么 / 从哪取 / 没有时怎么办"显式写出来，
- * 让"留空"成为可审阅的规则，而不是漏写或编造。
+ * 让"空值"成为可审阅的规则，而不是漏写或编造。
  *
- * ══════ 数据源核对结果（逐个查过后端与前端，不是猜）══════
- * 后端 canvasController.js L339-353（上传评审报告时写 canvas.meta）：
- *   nextMeta = { ...prevMeta, supplier,
- *                productSpec: parsed.productSpec || prevMeta.productSpec || '',
- *                productSize: parsed.productSize || prevMeta.productSize || '',
- *                category:    lockedCategory || parsedCategory || prevMeta.category || '',
- *                sizeM:       parsed.sizeM || prevMeta.sizeM || '',
- *                reviewReport: {...} }
- * 前端 CanvasAppRoot.tsx L286-289 把 session.modelNumber / supplier / meta 全传给编辑器。
+ * ══════ 数据源核对结果（逐个查过后端与前端源码，不是猜）══════
+ * ① 画布级身份（后端 canvasController.js L339-353 上传评审报告时写 canvas.meta）：
+ *      nextMeta = { ...prevMeta, supplier,
+ *                   productSpec: parsed.productSpec || prevMeta.productSpec || '',
+ *                   productSize: parsed.productSize || prevMeta.productSize || '',
+ *                   category:    lockedCategory || parsedCategory || prevMeta.category || '',
+ *                   sizeM:       parsed.sizeM || prevMeta.sizeM || '' }
+ *    前端 CanvasAppRoot.tsx L286-289 把 session.modelNumber / supplier / meta 全传给编辑器。
  *
- * ⇒ 八格里有 **七格** 有真实数据源；唯一真缺口是「面料材质」
- *   （源项目靠 bomData 里的物料关键词正则挑，我们项目没有这份关键词表）。
+ * ② 面料材质（源项目 export.js L182-189 的 pick + L196 的正则）：
+ *      pick(re, useCat=true) = 在 bomData 里找第一条 name/category/desc 命中 re 的物料，
+ *                              拼成 `类别（名称）`（源码注释：标杆「头层牛皮（SG304真皮）」式）
+ *      re = /头层牛皮|人造革|真皮|西皮|皮革/
+ *   同一句在 PDF 导出 buildProgrammaticPdf.js L215 也出现 → 是导出层的既有口径，不是临时写法。
+ *   我们的 BomGroupItem 同样有 name/category/desc → **可照抄**。
+ *
+ * ⇒ 八格**全部有真实数据源**，不需要任何"编造式填充"。
  *
  * ══════ 空值策略（与源项目视觉一致）══════
  *   blank —— 空格子照写（保留合并区、白底、边框），值写空字符串。
  *            源项目就是 text(v) → '' 写进合并格，导出后是"空白字段"而不是缺行。
- *   本表当前**没有字段用 omit**：抬头是固定四行版式（行高/合并按四行排），
- *   少写一行会让下面所有行号偏移，破坏"一一复刻"。
+ *   不用 omit：抬头是固定四行版式（行高/合并按四行排），少写一行会让下面行号全线偏移。
+ *   注：即使每条都有数据源，"取到了空值"仍会发生（例如画布还没上传评审报告、BOM 里没有面料类物料）
+ *       → 这时统一走 blank，留空白格而不是报错或写占位符。
  */
 
-/** 抬头字段取值所需的上下文（都由画布级身份提供）*/
+/** pick() 需要的最小物料结构（只读，避免与 BomGroupItem 循环依赖）*/
+export type BomPickItem = {
+    name: string;
+    category: string;
+    desc: string;
+};
+
+/** 抬头字段取值所需的上下文 */
 export type BomExportCtx = {
     /** 产品型号 ← canvas.model_number */
     modelNumber: string;
-    /** 供应商 ← canvas.supplier（本表暂未用到，留作将来页脚/落款）*/
+    /** 供应商 ← canvas.supplier（本表暂未用到，留作将来落款）*/
     supplier: string;
     /** 产品规格 ← canvas.meta.productSpec */
     productSpec: string;
     /** 产品尺寸 ← canvas.meta.productSize */
     productSize: string;
     /**
-     * 产品类别 ← canvas.meta.category（后端从报告推出来的「功能沙发 / 休闲沙发」）。
-     * 源项目用 splitSheetKey(modelNumber).category 推同一个值，结论字段其实是同一个。
+     * 产品类别 ← canvas.meta.category（后端从评审报告推出「功能沙发 / 休闲沙发」）。
+     * 源项目用 splitSheetKey(modelNumber).category 推同一结论，字段等价。
      */
     category: string;
+    /** BOM 全部明细（拍平后的，用于"面料材质"这类按物料挑值的字段）*/
+    items: readonly BomPickItem[];
     /** 系统数（BOM 分组数）*/
     groupCount: number;
     /** 物料条数（BOM 明细行数）*/
@@ -59,15 +74,39 @@ export type BomExportCtx = {
 export type BomFieldDef = {
     /** 导出表里显示的标签（照源项目原文）*/
     label: string;
-    /** 取值；返回空串 = 本项目无此数据 → 按 whenEmpty 处理 */
+    /** 取值；返回空串 = 取不到 → 按 whenEmpty 处理 */
     of: (ctx: BomExportCtx) => string;
     /** 无值时的处理：blank = 留空格子（源项目默认）*/
     whenEmpty: "blank" | "omit";
-    /** 数据来自哪里（必须写真实字段路径；写不出来就说明这条该留空）*/
+    /** 数据来自哪里（必须写真实字段路径/规则出处）*/
     source: string;
     /** 本项目当前是否**确实没有**这个数据源（true = 已知缺口，不是 bug）*/
     missing?: boolean;
 };
+
+/**
+ * 源项目 export.js L182-189 的 pick()：逐字照抄。
+ * 在物料里找**第一条** name/category/desc 命中 re 的，
+ * useCat=true → `类别（名称）`；useCat=false → `名称（描述）`。
+ */
+export function pickBomItem(
+    items: readonly BomPickItem[],
+    re: RegExp,
+    useCat = false,
+): string {
+    const text = (v: unknown) => String(v ?? "");
+    const hit = items.find(
+        (it) => re.test(text(it.name)) || re.test(text(it.category)) || re.test(text(it.desc)),
+    );
+    if (!hit) return "";
+    const head = useCat ? text(hit.category) : text(hit.name);
+    const tail = useCat ? text(hit.name) : text(hit.desc);
+    if (!head) return "";
+    return tail ? `${head}（${tail}）` : head;
+}
+
+/** 面料材质关键词（源项目 export.js L196 原文）*/
+export const FABRIC_RE = /头层牛皮|人造革|真皮|西皮|皮革/;
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
@@ -105,12 +144,11 @@ export const BOM_HEAD_FIELDS: readonly (readonly [BomFieldDef, BomFieldDef])[] =
     [
         {
             label: "面料材质",
-            // 源项目：bomData 里用关键词正则（头层牛皮|人造革|真皮|西皮|皮革）挑第一条命中，
-            // 拼成「类别（名称）」式。我们项目没有这份物料关键词表 → 留空，不编造。
-            of: () => "",
+            /* 源项目 export.js L196：pick(/头层牛皮|人造革|真皮|西皮|皮革/, true)
+               规则 = 第一条命中正则的物料 → `类别（名称）》 */
+            of: (c) => pickBomItem(c.items, FABRIC_RE, true),
             whenEmpty: "blank",
-            source: "源项目靠物料关键词正则挑；本项目无物料关键词表",
-            missing: true,
+            source: "BOM 明细里第一条 name/category/desc 命中 /头层牛皮|人造革|真皮|西皮|皮革/ 的物料，取「类别（名称）」（源项目 export.js L196）",
         },
         {
             label: "产品规格",
@@ -154,7 +192,7 @@ export function resolveBomHeadFields(ctx: BomExportCtx): [string, string, string
     return BOM_HEAD_FIELDS.map(([a, b]) => [a.label, a.of(ctx), b.label, b.of(ctx)]);
 }
 
-/** 列出本项目所有"已知缺口"字段（导出日志用，避免把留空当成数据丢失）*/
+/** 列出本项目所有"已知缺口"字段（当前为空：八格都有数据源）*/
 export function missingBomHeadFields(): BomFieldDef[] {
     return BOM_HEAD_FIELDS.flat().filter((f) => f.missing);
 }
