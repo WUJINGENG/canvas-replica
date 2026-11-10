@@ -2168,15 +2168,11 @@
      · 列表行子网格：1fr / 44 / 1fr / 74 / 42（名称·行数·占比条·金额·占比）
    ══════════════════════════════════════════════════════════════════════════ */
 
-/* ── ② 玻璃卡面（无渐变）──
-   用户口径 2026-11-10：渐变取消，只保留玻璃底 + 背景模糊。
-   深浅两套主题共用这一句 —— var(--glass) 在 :root 与 .theme-dark 各有一套值，
-   不再需要 .theme-dark 特例（少一层覆盖）。*/
-.bom-card.biz-panel {
-    background: var(--glass);
-    backdrop-filter: var(--blur);
-    -webkit-backdrop-filter: var(--blur);
-}
+/* ── ② 卡面：与其他业务卡完全一致（用户口径 2026-11-10「保持一样」）──
+   本段**不再覆盖底色** —— BOM 卡根元素是 `biz-panel bom-card`，
+   直接继承 .biz-panel 的 background: var(--canvas-unified-node-surface)
+   （设置表 / 轮廓 / 排版 / DXF 共用同一份）。
+   历史：这里曾写过 --glass + 背景模糊的玻璃覆盖，已按用户要求删除。*/
 
 /* 核算主键 / 导出次键都直接用项目既有类（.generation-card-graph-run / .generation-card-run），
    本段不再写自有配色 —— 少一层自造样式。*/
