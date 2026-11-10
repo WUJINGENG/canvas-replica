@@ -1080,7 +1080,7 @@ export function TableEditorCore({
             {variant !== "fullscreen" && editable ? (
                 <button
                     type="button"
-                    className="table-add-row-floating"
+                    className="table-add-row"
                     title="添加行"
                     aria-label="添加行"
                     onPointerDown={(e) => e.stopPropagation()}
@@ -1090,7 +1090,7 @@ export function TableEditorCore({
                     }}
                     {...V}
                 >
-                    ＋
+                    +
                 </button>
             ) : null}
             <table className="review-table" style={{ width: "100%" }} {...V}>

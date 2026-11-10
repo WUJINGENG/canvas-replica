@@ -2059,31 +2059,42 @@
 }
 
 
-/* ══════ 表格卡：悬浮「＋ 添加行」（用户口径 2026-11-10）══════
-   标的对应 button.table-add-row。为什么必须有：新建的表没有上游 → 0 行 →
-   网格里没有可点单元格，没有这个入口就永远无法人工录入第一行。*/
-.table-add-row-floating {
+/* ══════ 表格卡：悬浮「添加行」按钮 ══════
+   逐条照抄标的（07-按组件切分/画布组件/CanvasApp.css 的 .table-add-row 规则）：
+   · 30×30 / 圆角 9 / 1px ink12 边框 / solid 实底 / 0 5px 16px 阴影 / 字号 15
+   · **默认 opacity:0**，只有 卡片 hover 或 卡片选中 时才显现（标的口径）
+   · 位置 = 底部居中并压在下边框上（bottom:-15px）
+   · hover 放大 1.05 + 变强调色
+   为什么默认隐藏：常显按钮会一直压在表格内容上；标的用 hover/选中显隐解决。*/
+.table-add-row {
     position: absolute;
-    right: 10px;
-    bottom: 10px;
-    z-index: 3;
-    width: 26px;
-    height: 26px;
+    z-index: 15;
     display: grid;
-    place-items: center;
+    width: 30px;
+    height: 30px;
     padding: 0;
-    border: 0;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--accent) 14%, transparent);
-    color: var(--accent);
-    font: 700 14px/1 var(--font);
+    place-items: center;
+    border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--solid) 96%, transparent);
+    color: var(--ink-soft);
+    box-shadow: 0 5px 16px #0f172a24;
     cursor: pointer;
-    opacity: 0.75;
-    transition: opacity 120ms ease, background 120ms ease;
+    opacity: 0;
+    font-size: 15px;
+    transition: opacity 0.14s ease, transform 0.14s ease, background 0.14s ease, color 0.14s ease;
+    left: 50%;
+    bottom: -15px;
+    transform: translate(-50%) scale(0.92);
 }
-.table-add-row-floating:hover {
+.node.kind-table:hover .table-add-row,
+.node.kind-table.selected .table-add-row {
     opacity: 1;
-    background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.table-add-row:hover {
+    background: color-mix(in srgb, var(--accent) 10%, var(--solid));
+    color: var(--accent);
+    transform: translate(-50%) scale(1.05);
 }
 
 .layout-stage {
