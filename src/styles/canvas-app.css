@@ -2206,12 +2206,9 @@
 .bom-note,
 .bom-alert,
 .bom-alerts,
-.bom-card {
+.bom-card,
+.bom-tiles {
     grid-column: 1 / -1;
-}
-
-.bom-tile {
-    grid-column: span 3;
 }
 
 
