@@ -11,6 +11,14 @@
 import "./derivers/review";
 import "./derivers/sheet";
 import "./derivers/contour";
+/*
+ * 排版 / BOM：上游断开 → 清空自己的结果（用户 2026-11-11 口径：
+ * 「统一两个节点都一样，删除，如果需要用户再连」）。
+ * 以前它们没有 deriver，引擎不认识它们是"收数据的节点" →
+ * 剪掉线以后结果还留着，卡片照样显示旧数字。
+ */
+import "./derivers/layout";
+import "./derivers/bom";
 import "./runners/recognize";
 import "./runners/contours";
 
