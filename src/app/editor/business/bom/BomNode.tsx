@@ -35,18 +35,30 @@ import { runCosting } from "./client";
 import { SCHEME_LABELS, anomaliesSorted, errorTargetsOf, filterGroupsBySystem, groupBomBySystem, type BomGroupItem, type CostingScheme } from "./bomModel";
 
 /** 表头中英双语（逐字照抄 ResultPage.jsx:23-34）+ 列宽契约：窄列 px、描述列弹性 */
+/**
+ * BOM 列定义。
+ * w 是**比例基准**（不是最终像素）：渲染时按合计换算成百分比，
+ * 照核对表 TableEditorCore L1005-1013 的做法 ——
+ *   「列宽一律换算成百分比（合计恰好 100%）；表格 width:100% + table-layout:fixed
+ *     → 无论卡片还是全屏、无论面板多宽，列永远不会溢出容器被裁掉」
+ * 用 px 写死会在窄面板里把右侧列挤到看不见（核对表注释里记着这个教训）。
+ */
 const BOM_HEADERS = [
-    { cn: "序号", en: "No.", w: "44px" },
-    { cn: "工序", en: "Process", w: "64px" },
-    { cn: "物料类别", en: "Category", w: "80px" },
-    { cn: "物料名称", en: "Material Name", w: "96px" },
-    { cn: "物料描述", en: "Description", w: "auto" },
-    { cn: "单位", en: "Unit", w: "40px" },
-    { cn: "数量", en: "Qty", w: "56px" },
-    { cn: "单价", en: "Unit Cost", w: "70px" },
-    { cn: "金额", en: "Amount", w: "78px" },
-    { cn: "备注", en: "Remarks", w: "72px" },
+    { cn: "序号", en: "No.", w: 44 },
+    { cn: "工序", en: "Process", w: 64 },
+    { cn: "物料类别", en: "Category", w: 80 },
+    { cn: "物料名称", en: "Material Name", w: 96 },
+    { cn: "物料描述", en: "Description", w: 160 },
+    { cn: "单位", en: "Unit", w: 40 },
+    { cn: "数量", en: "Qty", w: 56 },
+    { cn: "单价", en: "Unit Cost", w: 70 },
+    { cn: "金额", en: "Amount", w: 78 },
+    { cn: "备注", en: "Remarks", w: 72 },
 ];
+/** 合计基准宽（换算百分比用）*/
+const BOM_W_TOTAL = BOM_HEADERS.reduce((a, h) => a + h.w, 0);
+/** 某列的百分比宽度字符串 */
+const bomColPct = (w: number) => `${((w / BOM_W_TOTAL) * 100).toFixed(4)}%`;
 
 export function BomNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
@@ -193,7 +205,7 @@ export function BomNode({ node }: NodeBodyProps) {
                                     <table className="review-table" {...V}>
                                         <colgroup {...V}>
                                             {BOM_HEADERS.map((h) => (
-                                                <col key={h.en} style={h.w === "auto" ? undefined : { width: h.w }} {...V} />
+                                                <col key={h.en} style={{ width: bomColPct(h.w) }} {...V} />
                                             ))}
                                         </colgroup>
                                         <thead {...V}>

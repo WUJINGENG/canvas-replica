@@ -2637,14 +2637,12 @@
     height: 26px;
 }
 
-/* ③ 数字列右对齐 + 表格最小宽（列宽由 colgroup 给，min-width 只防窄面板把列压扁）*/
+/* ③ 数字列右对齐。
+   刻意**不设 min-width**：列宽是百分比（合计 100%），表格 width:100% + table-layout:fixed
+   → 任何面板宽度下都正好铺满，不会溢出（核对表 TableEditorCore L1005 的同一口径）。*/
 .bom-ftable-wrap td.num {
     text-align: right;
     font-variant-numeric: tabular-nums;
-}
-
-.bom-ftable-wrap table {
-    min-width: 780px;
 }
 
 /* 系统小计行 = 折叠开关（中文加粗 / 英文不加粗；整行可点、可键盘）*/
