@@ -69,7 +69,7 @@ export type BodyDoc = {
      */
     selectedIds?: string[];
     /** 冻结当前最优解并落库（照源项目 App.tsx:1287；不停求解）*/
-    onFreezeNesting?: (nodeId: string) => void;
+    onToggleBestView?: (nodeId: string) => void;
     /** 当前高亮的来源行（用料表点行后置上）；模板图片卡据此把对应文字框画出来 */
     /** 当前被点中的真身行 id（一个字符串；不再需要"属于哪个节点"）*/
     highlightedRid?: string | null;
@@ -165,7 +165,7 @@ export function BodyDocProvider({
     nestingUi,
     onStartNesting,
     onStopNesting,
-    onFreezeNesting,
+    onToggleBestView,
     selectedIds,
     connections,
     runIntent,
@@ -202,7 +202,8 @@ export function BodyDocProvider({
     nestingUi?: NestingUiMap;
     onStartNesting?: (nodeId: string) => void;
     onStopNesting?: (nodeId: string) => void;
-    onFreezeNesting?: (nodeId: string) => void;
+    /** 「最佳效果」⇄「实时重排」视图切换（照源项目 App.tsx:91249 result-mode）*/
+    onToggleBestView?: (nodeId: string) => void;
     selectedIds?: string[];
     highlightedRid?: string | null;
     connections: () => { from: string; to: string; toPort?: string; kind?: string }[];
@@ -255,7 +256,7 @@ export function BodyDocProvider({
         nestingUi,
         onStartNesting,
         onStopNesting,
-        onFreezeNesting,
+        onToggleBestView,
         selectedIds,
         updateNode: onUpdateNode,
         patchNodes: onPatchNodes,

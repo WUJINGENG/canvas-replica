@@ -2135,6 +2135,17 @@
     cursor: not-allowed;
 }
 
+/* 「最佳效果」⇄「实时重排」切换键的选中态
+   照标的 styles.css：.canvas-tools button[aria-pressed=true]{background:var(--accent);color:var(--panel);border-color:var(--accent)}
+   令牌映射：标的 --panel（accent 上的字色）→ 我们 --on-accent。
+   与 .generation-card-graph-run 不撞色：两颗键不会同时出现
+   （运行中才有本键 + 停止；停下来才显示「重新排版」那颗 graph-run 主键）。*/
+.generation-card-run[data-v-11564ed9][aria-pressed="true"] {
+    border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+    background: var(--accent);
+    color: var(--on-accent);
+}
+
 .layout-stage {
   /* flex 列：画布占满剩余，底部提示单独占一行 → 提示永不压内容 */
   display: flex;

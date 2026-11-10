@@ -294,7 +294,25 @@ export function LayoutNode({ node }: NodeBodyProps) {
         [doc, group, node.id],
     );
     /** 运行中的中间解（后端边算边推，画布据此"边排边看"）*/
-    const livePreview = runState?.status === "running" ? (runState.preview ?? null) : null;
+    /**
+     * 下传给画布的 live 帧。
+     * ★ frozen=true（用户点了「最佳效果」）时**不下传** —— LayoutStage 的取数优先级是
+     *   「preview 优先、无则 result」，于是自动落回已存的最优解图。
+     *   照标的 App.tsx:35392 的 visibleResult = showingLive ? live.result : result，
+     *   优先级只有呈现层那一处，这里不另写一套判断。
+     */
+    /* 收窄一次（runState 是联合类型）：下面四个量都从 running 派生，不再各处重复判 status */
+    const running = runState?.status === "running" ? runState : null;
+    /** 当前是否在「看最优解」—— 按钮文案/图标/pressed 的唯一依据 */
+    const bestViewOn = !!running?.frozen;
+    const livePreview = running && !bestViewOn ? (running.preview ?? null) : null;
+    /**
+     * 「最佳效果」可点判据 —— 标的原文是 `disabled={!result}`（App.tsx:91249）。
+     * 我们的等价：得**有东西可显示**才让切 ——
+     *   · 已冻结（结果已在节点里）／· 已经来过 live 帧（有最优解可存）／· 本来就有存好的结果
+     * 三者都没有 = 一次都还没排出来 → 灰着，不给了点了存个空。
+     */
+    const bestViewEnabled = bestViewOn || !!running?.preview || !!savedResult;
 
     const statusText = isRunningNow
         ? runState?.phase || "排样中"
@@ -764,14 +782,27 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                  （源项目 setSolverLive(false) 只是冻结显示；这里同时落库，否则刷新就丢）
                                · 「停止」= 让前端流 + 后端求解一起停（停之前也会自动存一次最优解）*/
                             <>
+                                {/* 「最佳效果」⇄「实时重排」切换（照标的 result-mode 两态 + 轮廓卡图标+文字风格）*/}
                                 <button
                                     type="button"
                                     className="generation-card-run"
-                                    title="把当前搜到的最优解存进节点（可继续探索，不影响求解）"
-                                    onClick={() => doc.onFreezeNesting?.(node.id)}
+                                    aria-pressed={bestViewOn}
+                                    disabled={!bestViewEnabled}
+                                    title={
+                                        bestViewOn
+                                            ? "当前显示的是已存的最优解 · 点一下切回实时重排版画面"
+                                            : "冻结并显示当前搜到的最优解（求解继续跑，不停）· 再点一下切回实时"
+                                    }
+                                    onClick={() => doc.onToggleBestView?.(node.id)}
                                     {...V}
                                 >
-                                    <b {...V}>当前最优解</b>
+                                    <span
+                                        dangerouslySetInnerHTML={{
+                                            __html: bestViewOn ? GENERATOR_ICONS.RUN : GENERATOR_ICONS.GRAPH_RUN,
+                                        }}
+                                        {...V}
+                                    />
+                                    <b {...V}>{bestViewOn ? "实时重排" : "最佳效果"}</b>
                                 </button>
                                 <button
                                     type="button"

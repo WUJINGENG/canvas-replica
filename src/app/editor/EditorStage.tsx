@@ -50,7 +50,7 @@ import {
     buildNestingRequest,
 } from "./business/layout/params";
 import { bestOf, disposeAll, disposeNode, startRun, stopRun } from "./business/layout/runner";
-import { IDLE_STATE, type NestingOutcome, type NestingUiMap } from "./business/layout/types";
+import { IDLE_STATE, type NestingOutcome, type NestingUiMap, type NestingUiState } from "./business/layout/types";
 import { MediaViewer, type ViewerItem } from "./view/MediaViewer";
 import { Connections } from "./nodes/Connections";
 import { type ConnectionModel } from "./nodes/demoConnections";
@@ -354,6 +354,27 @@ export function EditorStage({
     }, []);
 
     /**
+     * 运行态的**唯一局部更新口**：只改给出的字段，其余原样保留。
+     *
+     * 为什么必须有（2026-11-10 自查抓到的 bug）：
+     *   原先 onPhase / onPreview 各自把 running 对象**逐字段重建**
+     *   （{status, phase, preview, startedAt}），于是任何后加的字段（如 frozen）
+     *   只要没在那两处补一遍就会被静默抹掉 ——
+     *   表现就是「最佳效果」刚点上，下一条 live 帧到了又跳回实时画面。
+     * 现在合并走这一处，加字段不会再漏。
+     */
+    const patchRunning = useCallback(
+        (nodeId: string, next: Partial<Omit<Extract<NestingUiState, { status: "running" }>, "status">>) => {
+            setNestingUi((prev) => {
+                const cur = prev[nodeId];
+                if (!cur || cur.status !== "running") return prev;
+                return { ...prev, [nodeId]: { ...cur, ...next } };
+            });
+        },
+        [],
+    );
+
+    /**
      * 每次排样的上下文（落库要用分类与两个 hash；停止/冻结时也靠它）。
      */
     const runMetaRef = useRef<Map<string, { category: string; paramsHash: string; partsHash: string }>>(new Map());
@@ -445,32 +466,10 @@ export function EditorStage({
             });
             const started = startRun(nodeId, built.request, built.ridByIndex, {
                 onPhase: (phase) => {
-                    setNestingUi((prev) => {
-                        const cur = prev[nodeId];
-                        return {
-                            ...prev,
-                            [nodeId]: {
-                                status: "running",
-                                phase,
-                                preview: cur?.status === "running" ? cur.preview : null,
-                                startedAt: cur?.status === "running" ? cur.startedAt : startedAt,
-                            },
-                        };
-                    });
+                    patchRunning(nodeId, { phase });
                 },
                 onPreview: (preview) => {
-                    setNestingUi((prev) => {
-                        const cur = prev[nodeId];
-                        return {
-                            ...prev,
-                            [nodeId]: {
-                                status: "running",
-                                phase: cur?.status === "running" ? cur.phase : "探索中",
-                                preview,
-                                startedAt: cur?.status === "running" ? cur.startedAt : startedAt,
-                            },
-                        };
-                    });
+                    patchRunning(nodeId, { preview });
                 },
                 onResult: (outcome) => {
                     /* ★ 走唯一落库入口 */
@@ -503,20 +502,30 @@ export function EditorStage({
     );
 
     /**
-     * 冻结「当前最优解」（照源项目 App.tsx:1287：落库 + 可继续探索，**不停求解**）。
+     * 「最佳效果」⇄「实时重排」**视图切换**（照源项目 App.tsx:91249 的 result-mode 组）：
+     *   标的 resultMode 两态：
+     *     showingLive = resultMode==='live' && !!live
+     *     visibleResult = showingLive ? live.result : result     ← 画布只认这一个优先级
+     *   我们同构：frozen=true 时**不下传 preview**，画布自然落回已存的 result。
+     *
+     * 进入"最佳效果"时顺手落库（标的 doLayoutResult(result) 同理）——
+     *   不落库的话刷新页面最优解就没了；**退出时不撤销落库**（标的也没往回发）。
+     * 求解本身**不停**（标的 setSolverLive 只切显示），要停另有「停止」键。
      */
-    const freezeNesting = useCallback(
+    const toggleBestView = useCallback(
         (nodeId: string) => {
+            const cur = nestingUi[nodeId];
+            if (!cur || cur.status !== "running") return;
+            if (cur.frozen) {
+                /* 解冻 → 回到实时重排画面（不写库、不动流；标的 setResultMode('live') 同样不回退已发结果）*/
+                patchRunning(nodeId, { frozen: false });
+                return;
+            }
             const best = bestOf(nodeId);
-            if (!best) return;
-            persistOutcome(nodeId, best);
-            /* 用 setNestingUi 直接更新：patchNestingUi 的签名是"直接给新状态"，不接受更新函数 */
-            setNestingUi((prev) => {
-                const cur = prev[nodeId];
-                return cur && cur.status === "running" ? { ...prev, [nodeId]: { ...cur, frozen: true } } : prev;
-            });
+            if (best) persistOutcome(nodeId, best);
+            patchRunning(nodeId, { frozen: true });
         },
-        [persistOutcome],
+        [nestingUi, patchRunning, persistOutcome],
     );
 
     /** 切画布/卸载时把还在跑的流全部停掉（避免后台白算）*/
@@ -1320,7 +1329,7 @@ export function EditorStage({
                     nestingUi={nestingUi}
                     onStartNesting={startNesting}
                     onStopNesting={stopNesting}
-                    onFreezeNesting={freezeNesting}
+                    onToggleBestView={toggleBestView}
                     /** 选中态唯一来源：正文里那些「跟着选中出现」的浮层只读它 */
                     selectedIds={selection}
                 connections={() => connections}
