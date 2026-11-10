@@ -22,7 +22,8 @@ import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { BizPanelShell } from "../panel/BizPanelShell";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
-import { businessOf, withBusiness } from "../types";
+import { businessOf } from "../types";
+import { withBom } from "./bomBusiness";
 import { sourcesOfNode } from "../flow/queries";
 import type { ReviewRow } from "../reviewRows";
 import { table1Of } from "./table1";
@@ -82,7 +83,7 @@ export function BomNode({ node }: NodeBodyProps) {
             const outcome = await runCosting(table1Of(rows), scheme);
             /** 唯一落库处：只存 BOM/异常/报错/统计；valueData 是引擎中间量，**不存** */
             doc.updateNode(node.id, (cur) =>
-                withBusiness(cur, {
+                withBom(cur, {
                     bom: {
                         scheme,
                         at: Date.now(),
@@ -104,7 +105,7 @@ export function BomNode({ node }: NodeBodyProps) {
     /** 换方案：只记选择，**不自动重算**（算账要用户明确点，避免误触发后端请求）*/
     const pickScheme = (next: CostingScheme) => {
         if (!editable || next === scheme) return;
-        doc.updateNode(node.id, (cur) => withBusiness(cur, { bom: { ...(businessOf(cur)?.bom ?? defaultBom(next)), scheme: next } }));
+        doc.updateNode(node.id, (cur) => withBom(cur, { bom: { ...(businessOf(cur)?.bom ?? defaultBom(next)), scheme: next } }));
     };
 
     const statusText = busy
