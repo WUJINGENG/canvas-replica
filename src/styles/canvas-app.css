@@ -2168,44 +2168,14 @@
      · 列表行子网格：1fr / 44 / 1fr / 74 / 42（名称·行数·占比条·金额·占比）
    ══════════════════════════════════════════════════════════════════════════ */
 
-/* ── ② 玻璃卡面（用户口径：从 --solid 换成 --glass + 模糊，取天气页那种层次）──
-   .biz-panel 的底色走 --canvas-unified-node-surface（刚补的令牌）；这里只在 BOM 卡上换成玻璃。*/
-/* ── 玻璃卡面 + 极淡渐变底 ──
-   渐变在上、玻璃色在下（background 多层），backdrop-filter 仍生效。
-   ⚠ 渐变是本项目自定（无标出处）：目的只是让"玻璃后面像有光"，
-     深浅刻意做到很淡；要回退就把下面两行渐变删掉，只剩 var(--glass)。*/
+/* ── ② 玻璃卡面（无渐变）──
+   用户口径 2026-11-10：渐变取消，只保留玻璃底 + 背景模糊。
+   深浅两套主题共用这一句 —— var(--glass) 在 :root 与 .theme-dark 各有一套值，
+   不再需要 .theme-dark 特例（少一层覆盖）。*/
 .bom-card.biz-panel {
-    /* 整幅铺满：垂直渐变覆盖 0→100%，柔光罩住上半部（不再半截截断）*/
-    background:
-        radial-gradient(140% 120% at 10% -10%, color-mix(in srgb, #ffffff 48%, transparent), transparent 72%),
-        linear-gradient(180deg,
-            color-mix(in srgb, #ffffff 22%, transparent) 0%,
-            color-mix(in srgb, var(--accent) 4%, transparent) 46%,
-            color-mix(in srgb, var(--ink) 3%, transparent) 100%),
-        var(--glass);
-    background-repeat: no-repeat;
+    background: var(--glass);
     backdrop-filter: var(--blur);
     -webkit-backdrop-filter: var(--blur);
-}
-
-/* 暗色：白色高光压到 10%，改用一点冷色，避免"发白" */
-/* 暗色渐变：类名必须是 .theme-dark —— 它在 <html> 上（platform/theme.ts:41
-   documentElement.classList.toggle("theme-dark")），是暗色令牌块的宿主；
-   .is-dark 只是 .canvas-app 的组件修饰类，不会带来暗色令牌。*/
-.theme-dark .bom-card.biz-panel {
-    /* 深色不做"打亮"，做"压深 + 顶沿一丝高光"：
-       之前的白 14%/16% 叠在深玻璃上整体发灰发脏，现在白色只留在最上面一小道。
-       底色改用不透明的深面，避免和画布底色混成一片。*/
-    background:
-        linear-gradient(180deg,
-            rgba(255, 255, 255, .055) 0%,
-            rgba(255, 255, 255, 0) 12%,
-            rgba(0, 0, 0, .16) 100%),
-        #232529;
-    background-repeat: no-repeat;
-    border-color: rgba(255, 255, 255, .085);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
 }
 
 /* ── 核算主键：蓝胶囊（用户口径：截图那颗按钮，文案「开始核算」）──
