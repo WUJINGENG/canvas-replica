@@ -25,6 +25,8 @@
  *   （先例：BodyContext 的 recognizeState）。
  */
 
+import type { Ring } from "./overlaps";
+
 /* ═══════════════════ ⓪ 坐标口径 ═══════════════════ */
 
 /**
@@ -149,6 +151,12 @@ export type NestingPreview = {
     mode: NestingMode;
     /** 每件摆放（rid 已反查回来）*/
     placements: NestingPlacementOut[];
+    /**
+     * live 帧的重叠区域（每个区域 = 若干环）。
+     * 照 geometry/live.ts:8-20：两两 polygonClipping.intersection 算出来。
+     * ⚠ 只有 live 帧带这个字段 —— candidate / 最终结果是可行解，不重叠。
+     */
+    overlaps?: Ring[][];
     /** 已用张数 */
     sheets: number;
     /** 条带总长 / 板材总宽（mm）*/

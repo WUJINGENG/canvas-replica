@@ -7,7 +7,8 @@
  *
  * 从 client.ts **等价抽出**（整段搬运，逻辑未改）。
  */
-import { buildVirtualStrip } from "./virtualStrip";
+import { buildVirtualStrip, normalizePolygonToOrigin } from "./virtualStrip";
+import { computeOverlaps, toWorldRing } from "./overlaps";
 import { collectRaw, assignCopyIndex, toPlateStats, maxXOfPl } from "./parse";
 import type { RawEventRecord } from "./parse";
 import type {
@@ -38,6 +39,12 @@ export type StripContext = {
      * NestFab 有 refX → 用它；sparrow 没有 → 走兜底（不传）。
      */
     offsets?: number[] | null;
+    /**
+     * 各零件**归零后的局部轮廓**（下标与 request.parts 一致）。
+     * 用途：live 帧要算重叠区域（照 geometry/live.ts 用世界多边形两两求交）。
+     * 后端 sparrowNativeService.js:384 也是先 normalizeToOrigin 再排 → 这里同口径。
+     */
+    partPoints?: ReadonlyArray<readonly [number, number][]>;
 };
 
 /** 从请求构造上下文（照 solver.worker.ts:363-394 的板尺寸规则）*/
@@ -60,6 +67,12 @@ export function stripContextOf(request: NestingRequest): StripContext {
               return Number.isFinite(mn) && mx > mn ? mx - mn : 0;
           })
         : undefined;
+    /*
+     * 零件局部轮廓归零（与后端同口径），live 帧算重叠用。
+     * ⚠ 缺 parts 时**不算红区**而不是崩：红区是附加信息，没轮廓就没法求交，
+     *   宁可少画一层红，也不能让整帧归一化挂掉（断言链实测过这个崩点）。
+     */
+    const partPoints = (request.parts ?? []).map((p) => normalizePolygonToOrigin((p.points ?? []) as [number, number][]));
     return {
         mode: request.mode,
         plateL: isSheets ? request.binLength : (request.materialLengthMm ?? request.binLength),
@@ -67,6 +80,7 @@ export function stripContextOf(request: NestingRequest): StripContext {
         edge: request.edgeSpacingMm,
         ...(perContainerW ? { perContainerW } : {}),
         /* sparrow 不返回官方 offsets（后端只有 NestFab 的 refX）→ 这里不给，走兜底 */
+        ...(partPoints.length ? { partPoints } : {}),
     };
 }
 
@@ -124,6 +138,28 @@ export function normalizePreview(
          * ⚠ isLast 后端不产（nestStats.js:104-123）→ 这里**不猜**，留空。
          */
         ...(Array.isArray(record.nestStats) && record.nestStats.length ? { stats: toPlateStats(record.nestStats) } : {}),
+        /*
+         * ★ live 帧才算重叠区域（照 geometry/live.ts + Workspace.tsx:536）：
+         *   live = 过程快照、非可行解，零件可能互相压着（sparrowNativeService.js:13-14）；
+         *   candidate / 最终结果是可行解，不重叠 → 不算也不带这个字段。
+         */
+        ...(record.type === "live" && ctx.partPoints
+            ? {
+                  overlaps: computeOverlaps(
+                      strip.placements.flatMap((pl) => {
+                          const idx = ridByIndex.indexOf(pl.rid);
+                          const pts = idx >= 0 ? ctx.partPoints![idx] : undefined;
+                          if (!pts || pts.length < 3) return [];
+                          return [
+                              {
+                                  key: `${pl.rid}:${pl.copyIndex}`,
+                                  outer: toWorldRing(pts, pl.xMm, pl.yMm, pl.angleDeg),
+                              },
+                          ];
+                      }),
+                  ).overlaps,
+              }
+            : {}),
     };
 }
 

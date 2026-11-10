@@ -65,6 +65,21 @@ function localShapeOf(points: ReadonlyArray<readonly [number, number]>): LocalSh
     return { d: `${d}Z`, w: maxX - minX, h: maxY - minY };
 }
 
+/**
+ * 重叠区域 → 路径（照标的 Workspace.tsx 的 pathData：一个区域可能有多环，
+ * 用 fillRule="evenodd" 让内环成为洞）。
+ */
+function ringsPathData(rings: ReadonlyArray<ReadonlyArray<readonly [number, number]>>): string {
+    return rings
+        .map((ring) => {
+            let d = "";
+            for (const [x, y] of ring) d += (d ? "L" : "M") + x.toFixed(2) + "," + y.toFixed(2);
+            return d ? d + "Z" : "";
+        })
+        .filter(Boolean)
+        .join(" ");
+}
+
 /** 一组点的外接框（画布算文字位置用；**直接从轮廓点算**，不看 result）*/
 function bboxOf(points: ReadonlyArray<readonly [number, number]>): { w: number; h: number } {
     let minX = Infinity;
@@ -182,7 +197,8 @@ export function LayoutStage({
          */
         const stats = preview?.stats ?? result?.costproPlates ?? null;
 
-        return { placements, plates, used, stats, isLive: !!preview };
+        /* live 帧的重叠区域（candidate/最终结果不带 → null，呈现层据此不画红区、文案也不谎称标红）*/
+        return { placements, plates, used, stats, isLive: !!preview, overlaps: preview?.overlaps ?? null };
     }, [preview, result, params]);
 
     /* 未排：把零件铺开（世界坐标，y 取负后由外层 viewBox 处理）*/
@@ -797,6 +813,30 @@ export function LayoutStage({
                     />
                 ) : null}
 
+                {/*
+                 * live 帧的重叠红区（照 Workspace.tsx:536 逐属性）：
+                 *   外层套 scale(1,-1) —— overlaps 是 **y 向上**的世界坐标（geometry/live.ts 口径），
+                 *   画布是 y 向下，所以整组翻转；不套 translate，坐标本身已是画布世界值。
+                 *   pointerEvents=none：红区不吃鼠标，别挡住点选零件。
+                 */}
+                {plan?.overlaps?.length ? (
+                    <g transform="scale(1 -1)" pointerEvents="none" aria-label="重叠区域" {...V}>
+                        {plan.overlaps.map((rings, i) => (
+                            <path
+                                key={`ov-${i}`}
+                                data-overlap="true"
+                                d={ringsPathData(rings)}
+                                fillRule="evenodd"
+                                fill="#e34e4e"
+                                stroke="#c72b36"
+                                strokeWidth={1}
+                                vectorEffect="non-scaling-stroke"
+                                {...V}
+                            />
+                        ))}
+                    </g>
+                ) : null}
+
                 {/* 未排：铺开（同样每个零件自带翻转，保证形状不变形）*/}
                 {loose?.items.map((it) => (
                     <g key={it.key} transform={`translate(${it.x} ${-it.y}) scale(1 -1)`}>
@@ -836,7 +876,11 @@ export function LayoutStage({
 
             <div className="layout-stage-hint" {...V}>
                 {plan?.isLive
-                    ? "实时搜索中 · 过程快照（可能重叠）"
+                    ? /* 现在真的画了红区（polygon-clipping 两两求交，照 geometry/live.ts），
+                         所以这句是实话；万一某帧没算出 overlaps，退回诚实描述。 */
+                      plan.overlaps?.length
+                        ? "实时搜索中 · 重叠区域已标红"
+                        : "实时搜索中 · 过程快照（暂无重叠）"
                     : result
                       ? "几何已校验"
                       : "准备排样…"}
