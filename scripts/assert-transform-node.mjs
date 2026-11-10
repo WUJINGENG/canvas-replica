@@ -2080,6 +2080,18 @@ function nodeTypeOf(node) {
   return String(node.nodeType || "").split(".").pop() ?? "";
 }
 
+// src/app/editor/business/layout/metrics.ts
+function utilizationOf(result, totalAreaMm2, materialWidthMm) {
+  if (!result) return 0;
+  const official = Number(result.nestSummary?.utilization) || 0;
+  if (official > 0) return official;
+  const used = Number(result.stripWidth) || 0;
+  const width = Number(materialWidthMm) || 0;
+  if (!(used > 0) || !(width > 0)) return 0;
+  const ratio = totalAreaMm2 / (width * used);
+  return Number.isFinite(ratio) ? ratio * 100 : 0;
+}
+
 // src/app/editor/business/dxf/use-dxf-parts.ts
 var import_react2 = __toESM(require_react(), 1);
 var cache = /* @__PURE__ */ new Map();
@@ -2177,8 +2189,22 @@ var nestingProducer = (node) => {
   for (const [category, raw] of Object.entries(results)) {
     const name = String(category ?? "").trim();
     if (!name) continue;
-    const official = Number(raw?.nestSummary?.utilization) || 0;
-    const util = official > 0 ? official / 100 : 0;
+    const r = raw;
+    const totalArea = Number(r?.nestSummary?.totalPartAreaMm2) || 0;
+    const materialW = Number(r?.costproPlateW) || 0;
+    const percent = utilizationOf(
+      {
+        mode: r?.mode === "strip" ? "strip" : "sheets",
+        stripWidth: Number(r?.stripWidth) || 0,
+        ...r?.nestSummary ? { nestSummary: r.nestSummary } : {}
+      },
+      totalArea,
+      materialW
+    );
+    const plates = Array.isArray(r?.costproPlates) ? r.costproPlates : [];
+    const plateUtils = plates.map((p) => Number(p?.utilization) || 0).filter((v) => v > 0);
+    const fallback = plateUtils.length ? plateUtils.reduce((a, b) => a + b, 0) / plateUtils.length : 0;
+    const util = percent > 0 ? percent / 100 : fallback > 0 ? fallback / 100 : 0;
     if (!(util > 0)) continue;
     out.push({
       fromNodeId: node.id,

@@ -36,7 +36,10 @@ const BF = readFileSync("src/app/editor/business/businessFlow.ts", "utf8");
 ok("A1 sourceKind 含 layoutUtil", /"layoutUtil"/.test(SRC));
 ok("A2 payload 是 { category, util }", /layoutUtil" → \{ category: string; util: number \}/.test(SRC));
 ok("A3 producers 注册了 nesting", /\["nesting", nestingProducer\]/.test(PRO));
-ok("A4 producer 用官方利用率口径", /nestSummary\?\.utilization/.test(PRO));
+/* 修复后 producer 不再自己判断官方值，改为调用 utilizationOf（利用率唯一 owner）。
+   这条断言同步改成验证"调的是唯一 owner"，而不是验证某段实现细节。*/
+ok("A4 producer 调 utilizationOf（唯一 owner）", /utilizationOf\(/.test(PRO));
+ok("A4b producer 仍不拿 0 顶替", /if \(!\(util > 0\)\) continue;/.test(PRO));
 ok("A5 producer 不拿 0 顶替", /if \(!\(util > 0\)\) continue;/.test(PRO));
 ok("A6 变换卡有 util 输入口", /id: "util"/.test(ND));
 ok("A7 连线 排版→变换", /\[FUTURE_NODE_TYPES\.nesting\]: \[BUSINESS_NODE_TYPES\.transform\]/.test(BF));
