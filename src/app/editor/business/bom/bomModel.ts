@@ -100,3 +100,90 @@ export function bomItemsByAmount(items: readonly BomItem[]): BomItem[] {
 function round4(n: number): number {
     return Math.round((Number(n) || 0) * 10000) / 10000;
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   分组 / 聚合 —— **口径全部照源项目，不许自己发明**
+   ──────────────────────────────────────────────────────────────────────────
+   出处：CostPro-AI/src/components/ResultPage.jsx:63-89（BOM 预览页）
+        CostPro-AI/src/utils/bomAggregate.js（多维聚合，纯函数）
+   用户口径 2026-11-10：BOM 预览的排版与内容按源项目来。
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/** 分组里的单条：保留引擎给的全部字段，外加**全局序号** __seq */
+export type BomGroupItem = BomItem & { __seq: number };
+
+export type BomSystemGroup = {
+    /** 系统名；空值统一归 'Other'（ResultPage.jsx:68）*/
+    sys: string;
+    items: BomGroupItem[];
+    /** 本组金额小计（每加一条就 toFixed(2)，与源项目:72 逐步取整一致）*/
+    total: number;
+    /** 本组占全局的百分比（源项目:304，分母是全局总额不是可见总额）*/
+    pct: number;
+};
+
+export type BomGrouping = {
+    groups: BomSystemGroup[];
+    /** 全局总额（各组小计再相加后 toFixed(2)，ResultPage.jsx:76）*/
+    grand: number;
+    /** 明细总条数 */
+    rowCount: number;
+};
+
+/**
+ * 按「系统」分组 + 全局序号。
+ *
+ * 三条必须照抄的细节（错一条导出/对照就对不上）：
+ *  ① 分组顺序 = **bomData 里的原始出现顺序**（源项目用 gs.find 首次出现即建组，不是按金额排序）
+ *  ② __seq 按**完整数据**递增 —— 筛选/折叠后序号不重排，才能和导出的 BOM 逐行对照（源项目:63 注释原话）
+ *  ③ 小计每加一条就 toFixed(2)（源项目:72），不是最后一次性取整
+ */
+export function groupBomBySystem(items: readonly BomItem[] | null | undefined): BomGrouping {
+    const groups: BomSystemGroup[] = [];
+    let seq = 0;
+    for (const it of items ?? []) {
+        if (!it) continue;
+        const sys = it.system || "Other";
+        let g = groups.find((x) => x.sys === sys);
+        if (!g) {
+            g = { sys, items: [], total: 0, pct: 0 };
+            groups.push(g);
+        }
+        g.items.push({ ...it, __seq: (seq += 1) });
+        g.total = +(g.total + (Number(it.amount) || 0)).toFixed(2);
+    }
+    const grand = +groups.reduce((s, g) => s + g.total, 0).toFixed(2);
+    for (const g of groups) g.pct = grand > 0 ? (g.total / grand) * 100 : 0;
+    return { groups, grand, rowCount: seq };
+}
+
+export type AggDatum = { key: string; value: number };
+
+/**
+ * 某维度的金额聚合（照 bomAggregate.js 逐条复刻）：
+ *   · key = it[field] || 'Other'（空值归 Other）
+ *   · 值累加 amount，结果 toFixed(2)
+ *   · **只保留 value > 0**（源项目注释：金额画出来是空条，没有信息量）
+ *   · **金额降序**（读者不用自己找为什么）
+ *   · max > 0 时截断（类别取 8、工序取 7，见 ResultPage.jsx:80-81）
+ */
+export function aggBy(items: readonly BomItem[] | null | undefined, field: "system" | "category" | "process", max = 0): AggDatum[] {
+    const m = new Map<string, number>();
+    for (const it of items ?? []) {
+        if (!it) continue;
+        const k = String(it[field] ?? "") || "Other";
+        m.set(k, (m.get(k) || 0) + (Number(it.amount) || 0));
+    }
+    const arr = [...m.entries()].map(([key, value]) => ({ key, value: +value.toFixed(2) })).filter((d) => d.value > 0).sort((a, b) => b.value - a.value);
+    return max > 0 ? arr.slice(0, max) : arr;
+}
+
+/**
+ * 按系统筛选（源项目:85-89）—— **整组保留 / 剔除**。
+ * 为什么按整组筛：只按系统筛时每组金额完整保留，小计与占比都基于全局总额，
+ * 不会出现"筛选后小计合计 ≠ 100%"的怪现象。
+ */
+export function filterGroupsBySystem(grouping: BomGrouping, systems: ReadonlySet<string> | null): BomSystemGroup[] {
+    if (!systems || systems.size === 0) return grouping.groups;
+    return grouping.groups.filter((g) => systems.has(g.sys));
+}

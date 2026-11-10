@@ -91,6 +91,38 @@ function bomItemsByAmount(items) {
 function round4(n) {
   return Math.round((Number(n) || 0) * 1e4) / 1e4;
 }
+function groupBomBySystem(items) {
+  const groups = [];
+  let seq = 0;
+  for (const it of items ?? []) {
+    if (!it) continue;
+    const sys = it.system || "Other";
+    let g = groups.find((x) => x.sys === sys);
+    if (!g) {
+      g = { sys, items: [], total: 0, pct: 0 };
+      groups.push(g);
+    }
+    g.items.push({ ...it, __seq: seq += 1 });
+    g.total = +(g.total + (Number(it.amount) || 0)).toFixed(2);
+  }
+  const grand = +groups.reduce((s, g) => s + g.total, 0).toFixed(2);
+  for (const g of groups) g.pct = grand > 0 ? g.total / grand * 100 : 0;
+  return { groups, grand, rowCount: seq };
+}
+function aggBy(items, field, max = 0) {
+  const m = /* @__PURE__ */ new Map();
+  for (const it of items ?? []) {
+    if (!it) continue;
+    const k = String(it[field] ?? "") || "Other";
+    m.set(k, (m.get(k) || 0) + (Number(it.amount) || 0));
+  }
+  const arr = [...m.entries()].map(([key, value]) => ({ key, value: +value.toFixed(2) })).filter((d) => d.value > 0).sort((a, b) => b.value - a.value);
+  return max > 0 ? arr.slice(0, max) : arr;
+}
+function filterGroupsBySystem(grouping, systems) {
+  if (!systems || systems.size === 0) return grouping.groups;
+  return grouping.groups.filter((g) => systems.has(g.sys));
+}
 
 // scripts/assert-bom-data.ts
 var pass = 0;
@@ -190,6 +222,42 @@ var full = (over = {}) => {
 {
   eq("\u53EA\u6709 A / B \u4E24\u6001", ["A", "B"].length, 2, "costingController.js:26 \u53EA\u63A5\u53D7 A|B");
   eq("B \u7684\u540D\u5B57", "\u65B9\u6848 B \xB7 \u5FEB\u901F\u4F30\u7B97".slice(0, 2), "\u65B9\u6848", "calculatorB.js:122");
+}
+{
+  const mk = (system, amount, extra = {}) => ({ index: 0, system, process: "p", category: "c", name: "n", desc: "", unit: "u", quantity: 1, price: 0, amount, ...extra });
+  const items = [
+    mk("\u6728\u67B6", 30.005),
+    mk("\u626A\u5DE5", 10),
+    mk("\u6728\u67B6", 20),
+    mk("", 5),
+    // 空系统 → Other
+    mk("\u626A\u5DE5", -3)
+    // 负金额：分组仍计入（源项目分组不过滤），聚合才过滤
+  ];
+  const g = groupBomBySystem(items);
+  eq("\u5206\u7EC4\u987A\u5E8F = \u539F\u59CB\u51FA\u73B0\u987A\u5E8F\uFF08\u4E0D\u662F\u91D1\u989D\u964D\u5E8F\uFF09", g.groups.map((x) => x.sys), ["\u6728\u67B6", "\u626A\u5DE5", "Other"], "ResultPage.jsx:69 \u9996\u6B21\u51FA\u73B0\u5373\u5EFA\u7EC4");
+  eq("\u7A7A\u7CFB\u7EDF\u5F52 Other", g.groups[2].sys, "Other", "ResultPage.jsx:68");
+  eq("\u7EC4\u5185\u4FDD\u6301\u539F\u59CB\u987A\u5E8F", g.groups[0].items.map((x) => x.amount), [30.005, 20], "\u6E90\u9879\u76EE\u4E0D\u505A\u7EC4\u5185\u6392\u5E8F");
+  eq("__seq \u5168\u5C40\u9012\u589E\uFF08\u8DE8\u7EC4\u8FDE\u7EED\uFF09", g.groups.map((x) => x.items.map((i2) => i2.__seq)), [[1, 3], [2, 5], [4]], "ResultPage.jsx:71 =++seq\uFF0C\u6309\u5B8C\u6574\u6570\u636E\u7F16\u53F7");
+  eq("\u5C0F\u8BA1\u9010\u6B65 toFixed(2)", g.groups[0].total, 50, "\u6E90\u9879\u76EE:72 \u6BCF\u52A0\u4E00\u6761\u5C31 toFixed(2)\uFF1B\u6CE8\u610F (30.005).toFixed(2) \u5728 JS \u662F 30.00");
+  eq("\u603B\u989D = \u5404\u7EC4\u5C0F\u8BA1\u4E4B\u548C\u518D toFixed(2)", g.grand, 62, "ResultPage.jsx:76\uFF0850 + 7 + 5\uFF09");
+  eq("\u660E\u7EC6\u603B\u6761\u6570", g.rowCount, 5, "\u542B\u8D1F\u91D1\u989D\u884C");
+  eq("\u5360\u6BD4\u5206\u6BCD\u662F\u5168\u5C40\u603B\u989D", Math.round(g.groups[1].pct * 100) / 100, 11.29, "ResultPage.jsx:304\uFF1B\u626A\u5DE5 10-3=7 \u2192 7/62.01");
+  eq("\u5360\u6BD4\u5408\u8BA1\u2248100%", Math.round(g.groups.reduce((s, x) => s + x.pct, 0)), 100, "\u6574\u7EC4\u7B5B\u9009\u4FDD\u8BC1\u4E0D\u7834 100%");
+  eq("\u7A7A\u6570\u636E\u4E0D\u5D29", groupBomBySystem(null).grand, 0, "\u9996\u5E27");
+  const agg = aggBy(items, "system");
+  eq("\u805A\u5408\u7A7A\u503C\u5F52 Other", agg.map((d) => d.key), ["\u6728\u67B6", "\u626A\u5DE5", "Other"], "bomAggregate.js \u9010\u6761\u590D\u523B\uFF08\u6728\u67B650 > \u626A\u5DE57 > Other5\uFF09");
+  eq("\u805A\u5408\u53EA\u7559\u6B63\u91D1\u989D\uFF08\u626A\u5DE5 7 > 0 \u4ECD\u4FDD\u7559\uFF0C\u8D1F\u989D\u5355\u72EC\u9879\u624D\u6EE4\uFF09", agg.every((d) => d.value > 0), true, "\u6E90\u6CE8\u91CA\uFF1A\u91D1\u989D\u753B\u51FA\u6765\u662F\u7A7A\u6761\u6CA1\u4FE1\u606F\u91CF");
+  eq("\u805A\u5408\u6309\u91D1\u989D\u964D\u5E8F", agg[0].value >= agg[agg.length - 1].value, true, "\u964D\u5E8F");
+  eq("max \u622A\u65AD", aggBy(items, "system", 1).length, 1, "\u7C7B\u522B8/\u5DE5\u5E8F7 \u540C\u673A\u5236");
+  eq("\u5168\u8D1F\u91D1\u989D \u2192 \u7A7A\u6570\u7EC4", aggBy([mk("x", -1)], "system"), [], "\u53EA\u7559 >0");
+  eq("\u6309\u7C7B\u522B\u805A\u5408", aggBy([mk("A", 2, { category: "\u6D77\u7EF5" }), mk("B", 3, { category: "\u6D77\u7EF5" })], "category"), [{ key: "\u6D77\u7EF5", value: 5 }], "\u540C\u7EF4\u5EA6\u7D2F\u52A0");
+  eq("\u6309\u5DE5\u5E8F\u805A\u5408", aggBy([mk("A", 2, { process: "\u9489\u67B6" })], "process"), [{ key: "\u9489\u67B6", value: 2 }], "process \u7EF4\u5EA6");
+  const only = filterGroupsBySystem(g, /* @__PURE__ */ new Set(["\u6728\u67B6"]));
+  eq("\u7B5B\u9009\u6574\u7EC4\u5254\u9664", only.map((x) => x.sys), ["\u6728\u67B6"], "ResultPage.jsx:85-87");
+  eq("\u7B5B\u9009 null = \u5168\u90E8", filterGroupsBySystem(g, null).length, 3, "\u7A7A\u7B5B\u9009\u4E0D\u751F\u6548");
+  eq("\u7B5B\u9009\u7A7A\u96C6 = \u5168\u90E8", filterGroupsBySystem(g, /* @__PURE__ */ new Set()).length, 3, "size===0 \u89C6\u4E3A\u4E0D\u7B5B");
+  eq("\u7B5B\u9009\u540E\u5360\u6BD4\u4ECD\u7528\u5168\u5C40\u603B\u989D", Math.round(only[0].pct * 100) / 100, Math.round(g.groups[0].pct * 100) / 100, "\u6574\u7EC4\u7B5B\u9009\u4FDD\u8BC1\u5C0F\u8BA1\u5408\u8BA1\u4ECD =100%");
 }
 if (failures.length) {
   console.error(`\u5931\u8D25 ${failures.length} \u6761\uFF1A

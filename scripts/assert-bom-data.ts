@@ -3,7 +3,7 @@
  * 依据：calculationService.js:39-47/104-115、bom.js:70-75/121-132、App.jsx:111
  */
 import { table1Of, rowOfEngineRowIndex, rowIsProcessable, rowWouldBeDroppedByColumnRule } from "../src/app/editor/business/bom/table1";
-import { bomSummaryOf, errorTargetsOf, anomaliesSorted, bomItemsByAmount } from "../src/app/editor/business/bom/bomModel";
+import { bomSummaryOf, errorTargetsOf, anomaliesSorted, bomItemsByAmount, groupBomBySystem, aggBy, filterGroupsBySystem } from "../src/app/editor/business/bom/bomModel";
 import { REVIEW_HEADERS } from "../src/app/editor/business/reviewRows";
 
 let pass = 0;
@@ -118,6 +118,47 @@ const full = (over: Partial<Record<string, string>> = {}) => {
 {
     eq("只有 A / B 两态", ["A", "B"].length, 2, "costingController.js:26 只接受 A|B");
     eq("B 的名字", "方案 B · 快速估算".slice(0, 2), "方案", "calculatorB.js:122");
+}
+
+/* ══════════════ ⑦ 分组 / 聚合口径（照 ResultPage.jsx + bomAggregate.js）══════════════ */
+{
+    const mk = (system: string, amount: number, extra: Record<string, unknown> = {}) => ({ index: 0, system, process: "p", category: "c", name: "n", desc: "", unit: "u", quantity: 1, price: 0, amount, ...extra });
+    const items = [
+        mk("木架", 30.005),
+        mk("扪工", 10),
+        mk("木架", 20),
+        mk("", 5), // 空系统 → Other
+        mk("扪工", -3), // 负金额：分组仍计入（源项目分组不过滤），聚合才过滤
+    ] as never;
+    const g = groupBomBySystem(items);
+
+    eq("分组顺序 = 原始出现顺序（不是金额降序）", g.groups.map((x) => x.sys), ["木架", "扪工", "Other"], "ResultPage.jsx:69 首次出现即建组");
+    eq("空系统归 Other", g.groups[2].sys, "Other", "ResultPage.jsx:68");
+    eq("组内保持原始顺序", g.groups[0].items.map((x: { amount: number }) => x.amount), [30.005, 20], "源项目不做组内排序");
+    eq("__seq 全局递增（跨组连续）", g.groups.map((x) => x.items.map((i2: { __seq: number }) => i2.__seq)), [[1, 3], [2, 5], [4]], "ResultPage.jsx:71 =++seq，按完整数据编号");
+    eq("小计逐步 toFixed(2)", g.groups[0].total, 50, "源项目:72 每加一条就 toFixed(2)；注意 (30.005).toFixed(2) 在 JS 是 30.00");
+    eq("总额 = 各组小计之和再 toFixed(2)", g.grand, 62, "ResultPage.jsx:76（50 + 7 + 5）");
+    eq("明细总条数", g.rowCount, 5, "含负金额行");
+    eq("占比分母是全局总额", Math.round(g.groups[1].pct * 100) / 100, 11.29, "ResultPage.jsx:304；扪工 10-3=7 → 7/62.01");
+    eq("占比合计≈100%", Math.round(g.groups.reduce((s, x) => s + x.pct, 0)), 100, "整组筛选保证不破 100%");
+    eq("空数据不崩", groupBomBySystem(null).grand, 0, "首帧");
+
+    /* aggBy：空值归 Other / 只留正金额 / 降序 / 截断 */
+    const agg = aggBy(items, "system");
+    eq("聚合空值归 Other", agg.map((d) => d.key), ["木架", "扪工", "Other"], "bomAggregate.js 逐条复刻（木架50 > 扪工7 > Other5）");
+    eq("聚合只留正金额（扪工 7 > 0 仍保留，负额单独项才滤）", agg.every((d) => d.value > 0), true, "源注释：金额画出来是空条没信息量");
+    eq("聚合按金额降序", agg[0].value >= agg[agg.length - 1].value, true, "降序");
+    eq("max 截断", aggBy(items, "system", 1).length, 1, "类别8/工序7 同机制");
+    eq("全负金额 → 空数组", aggBy([mk("x", -1)] as never, "system"), [], "只留 >0");
+    eq("按类别聚合", aggBy([mk("A", 2, { category: "海绵" }), mk("B", 3, { category: "海绵" })] as never, "category"), [{ key: "海绵", value: 5 }], "同维度累加");
+    eq("按工序聚合", aggBy([mk("A", 2, { process: "钉架" })] as never, "process"), [{ key: "钉架", value: 2 }], "process 维度");
+
+    /* 按系统筛选：整组保留/剔除 */
+    const only = filterGroupsBySystem(g, new Set(["木架"]));
+    eq("筛选整组剔除", only.map((x) => x.sys), ["木架"], "ResultPage.jsx:85-87");
+    eq("筛选 null = 全部", filterGroupsBySystem(g, null).length, 3, "空筛选不生效");
+    eq("筛选空集 = 全部", filterGroupsBySystem(g, new Set()).length, 3, "size===0 视为不筛");
+    eq("筛选后占比仍用全局总额", Math.round(only[0].pct * 100) / 100, Math.round(g.groups[0].pct * 100) / 100, "整组筛选保证小计合计仍 =100%");
 }
 
 if (failures.length) {
