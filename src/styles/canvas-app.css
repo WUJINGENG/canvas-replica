@@ -2208,27 +2208,31 @@
     -webkit-backdrop-filter: none;
 }
 
-/* ── 深色下的核算键（BOM 卡内）──
-   标准 .generation-card-run 是 background:var(--ink) + color:var(--solid)，
-   深色下这对令牌反转 → 白底黑字，与其它深色控件相反。
-   这里在深色下换成"深灰底 + 浅字 + accent 描边"，与卡片里分段控件/胶囊同一层次。
-   ⚠ 只作用于 BOM 卡底栏，不改全局（其他卡是否要同样处理待定）。*/
-.theme-dark .bom-card .contour-footer-actions .generation-card-run {
-    background: var(--canvas-param-fill);
-    color: var(--ink);
-    border: 1px solid var(--line);
-    box-shadow: none;
+/* ── 核算主键：蓝胶囊（用户口径：截图那颗按钮，文案「开始核算」）──
+   形状沿用 .generation-card-run（999 胶囊 / 30px / 12px 图标），
+   颜色走项目主操作惯例：background: var(--accent) + color: var(--on-accent)。
+   这样浅/深两色主题都自动正确（--accent 两套都有定义），不再出现"深色下反相"。*/
+.bom-run-primary {
+    background: var(--accent);
+    color: var(--on-accent);
+    border-color: var(--accent);
+    box-shadow: 0 6px 16px color-mix(in srgb, var(--accent) 32%, transparent);
 }
 
-.theme-dark .bom-card .contour-footer-actions .generation-card-run:hover:not(:disabled) {
-    background: var(--canvas-param-hover);
-    border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
-    transform: none;
-    box-shadow: none;
+.bom-run-primary:hover:not(:disabled) {
+    background: var(--accent);
+    color: var(--on-accent);
+    border-color: var(--accent);
+    filter: brightness(1.06);
+    box-shadow: 0 9px 20px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
-.theme-dark .bom-card .contour-footer-actions .generation-card-run:disabled {
-    opacity: 0.42;
+.bom-run-primary:active:not(:disabled) {
+    transform: scale(0.97);
+}
+
+.bom-run-primary:disabled {
+    opacity: 0.45;
 }
 
 /* 核算键：卡头右上角圆钮（← 天气页刷新键位）*/

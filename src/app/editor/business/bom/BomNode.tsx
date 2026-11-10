@@ -406,7 +406,7 @@ export function BomNode({ node }: NodeBodyProps) {
                     <span className="contour-footer-actions" {...V}>
                         <button
                             type="button"
-                            className="generation-card-run"
+                            className="generation-card-run bom-run-primary"
                             disabled={!editable || busy || !rows.length}
                             title={blockedReason || "用方案 " + scheme + " 核算（" + rows.length + " 行）"}
                             onClick={(e) => {
@@ -416,7 +416,7 @@ export function BomNode({ node }: NodeBodyProps) {
                             {...V}
                         >
                             <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.RUN }} {...V} />
-                            <b {...V}>{busy ? "核算中…" : "核算"}</b>
+                            <b {...V}>{busy ? "核算中…" : "开始核算"}</b>
                         </button>
                     </span>
                 }
