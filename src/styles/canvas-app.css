@@ -2097,6 +2097,33 @@
     transform: translate(-50%) scale(1.05);
 }
 
+
+/* 排版图区工具条（照 Workspace.tsx:229 的「适应窗口 / − / +」）
+   放在提示行上方右侧；半透明底，不遮挡零件。*/
+.layout-stage-tools {
+    position: absolute;
+    right: 8px;
+    bottom: 24px;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+.layout-stage-tools > button {
+    height: 20px;
+    padding: 0 7px;
+    border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--solid) 92%, transparent);
+    color: var(--ink-soft);
+    font: 600 9.5px/1 var(--font);
+    cursor: pointer;
+}
+.layout-stage-tools > button:hover {
+    background: color-mix(in srgb, var(--accent) 12%, var(--solid));
+    color: var(--accent);
+}
+
 .layout-stage {
   /* flex 列：画布占满剩余，底部提示单独占一行 → 提示永不压内容 */
   display: flex;

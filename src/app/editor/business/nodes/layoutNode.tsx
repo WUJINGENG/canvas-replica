@@ -27,7 +27,7 @@
  *   rows ← 核对表（分类/名称/尺寸/数量/行身份）· parts ← DXF/轮廓（几何）
  *   分类/零件列表是派生（layoutModelOf 实时算），只有 params/results/containers 落库。
  */
-import { useMemo, useState, useEffect, useRef } from "react";
+import { useCallback, useMemo, useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
@@ -261,6 +261,38 @@ export function LayoutNode({ node }: NodeBodyProps) {
 
     /** 结果（按分类存，取当前组的）*/
     const savedResult = group ? businessOf(node)?.layout?.results?.[group.category] : undefined;
+
+    /**
+     * 画布上**人工微调**已排零件的回写（用户 2026-11-10：画布交互第三阶段）。
+     * 只改坐标 xMm/yMm —— 不改角度/尺寸：
+     *   改尺寸或角度就不是"引擎算出来的那版"了，会让利用率/越界自检全部失真。
+     * 位置改动是安全的：它只表达"我想把这个件挪一点"，账上的面积/利用率不变。
+     */
+    const movePlacements = useCallback(
+        (moves: { key: string; xMm: number; yMm: number }[]) => {
+            if (!group || !moves.length) return;
+            const category = group.category;
+            doc.updateNode(node.id, (cur) => {
+                const layout = businessOf(cur)?.layout;
+                const res = layout?.results?.[category];
+                if (!layout || !res) return cur;
+                const byKey = new Map(moves.map((m) => [m.key, m]));
+                let touched = false;
+                const placements = res.placements.map((p) => {
+                    const mv = byKey.get(`${p.rid}-${p.copyIndex}-${p.bin}`);
+                    if (!mv) return p;
+                    if (mv.xMm === p.xMm && mv.yMm === p.yMm) return p;
+                    touched = true;
+                    return { ...p, xMm: mv.xMm, yMm: mv.yMm };
+                });
+                if (!touched) return cur;
+                return withBusiness(cur, {
+                    layout: { ...layout, results: { ...layout.results, [category]: { ...res, placements } } },
+                });
+            });
+        },
+        [doc, group, node.id],
+    );
     /** 运行中的中间解（后端边算边推，画布据此"边排边看"）*/
     const livePreview = runState?.status === "running" ? (runState.preview ?? null) : null;
 
@@ -335,6 +367,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const stageSlot = (
         <div className="layout-panel-canvas" {...V}>
             <LayoutStage
+                onMovePlacements={movePlacements}
                 group={group}
                 params={params}
                 result={savedResult}

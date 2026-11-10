@@ -22,7 +22,7 @@
  *   板材：  ① 单板尺寸 + used 串 ② 逐张 Nest 标注
  *   条带：  已排长度 × 材料宽
  */
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { V } from "@/shared/scopes";
 import type { BusinessLayoutParams, BusinessLayoutResult, BusinessLayoutContainer } from "../types";
 import type { LayoutGroup, LayoutPart } from "../flow/queries";
@@ -119,6 +119,7 @@ export function LayoutStage({
     preview,
     emptyText,
     containers,
+    onMovePlacements,
 }: {
     group: LayoutGroup | null;
     params: BusinessLayoutParams;
@@ -130,6 +131,12 @@ export function LayoutStage({
      * （与后端 normalizeToOrigin 同口径，sparrowNativeService.js:238-242）。
      */
     containers?: BusinessLayoutContainer[];
+    /**
+     * 拖拽微调后的回写（人工移动已排零件）。
+     * 只回写**坐标**，不动角度/尺寸 —— 排样结果里只有位置是可以人工微调的，
+     * 改尺寸/角度会破坏"这版是引擎算出来的"这个前提（缩放手柄因此暂不做）。
+     */
+    onMovePlacements?: (moves: { key: string; xMm: number; yMm: number }[]) => void;
 }) {
     /** 零件几何索引：rid → 归零轮廓 */
     const shapes = useMemo(() => {
@@ -281,6 +288,225 @@ export function LayoutStage({
     const TEXT_H = fpx * 2.4;
     const vp = viewportOf(plateW, plateH, contentW, contentH, PAD_MM, TEXT_H);
 
+    /* ══════ 交互（P1）：相机 / 选中 / 框选 / 拖拽 ══════
+       手势模型照 Workspace.tsx:233-314：
+         · 滚轮默认**平移**（不是缩放）；Ctrl/⌘/Alt + 滚轮才缩放，且以光标为锚点
+         · 空白拖 = 平移；Ctrl/⌘ + 拖 = 框选；空白**单击**（位移<3px）= 清空选中
+         · 零件单击 = 单选；Shift + 单击 = 追加/移除；拖零件 = 位移（多选一起动）
+       ⚠ 相机用**世界坐标 viewBox**（不是 scale），与标的一致：缩放=改 w/h，平移=改 x/y。*/
+    const svgRef = useRef<SVGSVGElement | null>(null);
+    const [camera, setCamera] = useState(vp);
+    const [selected, setSelected] = useState<Set<string>>(() => new Set());
+    const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+    const [drag, setDrag] = useState<{ keys: string[]; dx: number; dy: number } | null>(null);
+    const gesture = useRef<
+        | { kind: "pan"; pointer: number; sx: number; sy: number; cx: number; cy: number; moved: number }
+        | { kind: "marquee"; pointer: number; sx: number; sy: number; moved: number }
+        | { kind: "drag"; pointer: number; sx: number; sy: number; moved: number; keys: string[] }
+        | null
+    >(null);
+
+    /** 新结果/新参数 → 相机回到"适应窗口"并清空选中 */
+    useEffect(() => {
+        setCamera(vp);
+        setSelected(new Set());
+        setMarquee(null);
+        setDrag(null);
+        gesture.current = null;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [vp.x, vp.y, vp.w, vp.h]);
+
+    /** 屏幕坐标 → 世界坐标（走 CTM，自动吃掉 preserveAspectRatio 的留白 —— 标的同法）*/
+    const toWorld = useCallback((clientX: number, clientY: number): [number, number] => {
+        const el = svgRef.current;
+        const ctm = el?.getScreenCTM();
+        if (!el || !ctm) return [0, 0];
+        const p = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
+        return [p.x, p.y];
+    }, []);
+
+    /** 缩放（锚点 = 光标）：只改 w/h + 反向平移，保持锚点不动 */
+    const zoomAt = useCallback((factor: number, at: [number, number]) => {
+        setCamera((prev) => {
+            const next = { ...prev, w: prev.w * factor, h: prev.h * factor };
+            if (next.w < 1 || next.w > 1e8) return prev;
+            const fx = (at[0] - prev.x) / prev.w;
+            const fy = (at[1] - prev.y) / prev.h;
+            next.x = prev.x + fx * prev.w * (1 - factor);
+            next.y = prev.y + fy * prev.h * (1 - factor);
+            return next;
+        });
+    }, []);
+
+    /* 滚轮：React 的 onWheel 是 passive，preventDefault 会告警 → 用原生监听（标的一致）*/
+    useEffect(() => {
+        const el = svgRef.current;
+        if (!el) return;
+        const onWheel = (event: WheelEvent) => {
+            event.preventDefault();
+            let dx = event.deltaX;
+            let dy = event.deltaY;
+            if (event.deltaMode === 1) { dx *= 40; dy *= 40; }
+            else if (event.deltaMode === 2) { dx *= 800; dy *= 800; }
+            const mod = event.metaKey || event.ctrlKey || event.altKey;
+            const at = toWorld(event.clientX, event.clientY);
+            if (mod) {
+                /* 目标站系数：raw = min(2.5, 1 + |−0.0057 × (dy+dx)|)；delta>0 缩小 */
+                const total = dy + dx;
+                const raw = Math.min(2.5, 1 + Math.abs(-0.0057 * total));
+                zoomAt(total > 0 ? raw : 1 / raw, at);
+                return;
+            }
+            if (/Win/i.test(navigator.platform) && event.shiftKey) { dx = dy; dy = 0; }
+            if (!dx && !dy) return;
+            /* 屏幕像素 → 世界单位（CTM 差值，标的一致）*/
+            const from = toWorld(0, 0);
+            const to = toWorld(dx, dy);
+            const wx = to[0] - from[0];
+            const wy = to[1] - from[1];
+            setCamera((prev) => ({ ...prev, x: prev.x - wx, y: prev.y - wy }));
+        };
+        el.addEventListener("wheel", onWheel, { passive: false });
+        return () => el.removeEventListener("wheel", onWheel);
+    }, [toWorld, zoomAt]);
+
+    /** 零件键：与 out 渲染时用的 key 一致（rid + copyIndex + bin）*/
+    const placementKeyOf = useCallback((rid: string, copyIndex: number, bin: number) => `${rid}-${copyIndex}-${bin}`, []);
+
+    const onPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
+        if ((event.button !== 0 && event.button !== 1) || gesture.current) return;
+        const el = event.currentTarget;
+        const world = toWorld(event.clientX, event.clientY);
+        const hitEl = (event.target as Element).closest("[data-placement-key]");
+        const hitKey = hitEl?.getAttribute("data-placement-key") ?? null;
+        const additive = event.shiftKey;
+
+        /* 中键 / 空白 → 平移；Ctrl/⌘ + 空白 → 框选 */
+        if (event.button === 1 || (!hitKey && !(event.metaKey || event.ctrlKey))) {
+            gesture.current = {
+                kind: "pan",
+                pointer: event.pointerId,
+                sx: event.clientX,
+                sy: event.clientY,
+                cx: camera.x,
+                cy: camera.y,
+                moved: 0,
+            };
+            el.setPointerCapture(event.pointerId);
+            return;
+        }
+        if (!hitKey && (event.metaKey || event.ctrlKey)) {
+            gesture.current = { kind: "marquee", pointer: event.pointerId, sx: world[0], sy: world[1], moved: 0 };
+            setMarquee({ x0: world[0], y0: world[1], x1: world[0], y1: world[1] });
+            el.setPointerCapture(event.pointerId);
+            return;
+        }
+        if (!hitKey) return;
+
+        /* 点零件：Shift 追加/移除；否则若不在选中集合里就单选 */
+        let keys = selected;
+        if (additive) {
+            keys = new Set(selected);
+            if (keys.has(hitKey)) keys.delete(hitKey);
+            else keys.add(hitKey);
+            setSelected(keys);
+        } else if (!selected.has(hitKey)) {
+            keys = new Set([hitKey]);
+            setSelected(keys);
+        }
+        gesture.current = {
+            kind: "drag",
+            pointer: event.pointerId,
+            sx: world[0],
+            sy: world[1],
+            moved: 0,
+            keys: [...keys],
+        };
+        el.setPointerCapture(event.pointerId);
+    };
+
+    const onPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
+        const g = gesture.current;
+        if (!g || g.pointer !== event.pointerId) return;
+        const world = toWorld(event.clientX, event.clientY);
+        if (g.kind === "pan") {
+            const el = svgRef.current;
+            const rect = el?.getBoundingClientRect();
+            if (!rect || !rect.width || !rect.height) return;
+            g.moved = Math.max(g.moved, Math.hypot(event.clientX - g.sx, event.clientY - g.sy));
+            const dxWorld = ((event.clientX - g.sx) / rect.width) * camera.w;
+            const dyWorld = ((event.clientY - g.sy) / rect.height) * camera.h;
+            setCamera((prev) => ({ ...prev, x: g.cx - dxWorld, y: g.cy - dyWorld }));
+            return;
+        }
+        if (g.kind === "marquee") {
+            g.moved = Math.max(g.moved, Math.hypot(world[0] - g.sx, world[1] - g.sy));
+            setMarquee({ x0: g.sx, y0: g.sy, x1: world[0], y1: world[1] });
+            return;
+        }
+        /* drag：位移按世界单位（y 取负，因为画布 y = -yMm）*/
+        g.moved = Math.max(g.moved, Math.hypot(world[0] - g.sx, world[1] - g.sy));
+        setDrag({ keys: g.keys, dx: world[0] - g.sx, dy: -(world[1] - g.sy) });
+    };
+
+    const onPointerUp = (event: React.PointerEvent<SVGSVGElement>) => {
+        const g = gesture.current;
+        if (!g || g.pointer !== event.pointerId) return;
+        const el = event.currentTarget;
+        if (el.hasPointerCapture(event.pointerId)) el.releasePointerCapture(event.pointerId);
+        gesture.current = null;
+
+        if (g.kind === "pan") {
+            /* 空白"单击"（位移 <3px）→ 清空选中（标的 Workspace.tsx:306 同判据）*/
+            if (g.moved < 3) setSelected(new Set());
+            return;
+        }
+        if (g.kind === "marquee") {
+            const m = marquee;
+            setMarquee(null);
+            if (!m) return;
+            if (g.moved < 3) { setSelected(new Set()); return; }
+            /* 完全落在框内的零件 → 加入选中（Workgspace.tsx:298 的包含判据）*/
+            const x0 = Math.min(m.x0, m.x1);
+            const x1 = Math.max(m.x0, m.x1);
+            const y0 = Math.min(m.y0, m.y1);
+            const y1 = Math.max(m.y0, m.y1);
+            const next = new Set(selected);
+            for (const p of plan?.placements ?? []) {
+                const shape = shapes.get(p.rid);
+                if (!shape) continue;
+                const px = p.xMm;
+                const py = -p.yMm - shape.h;
+                if (px >= x0 && px + shape.w <= x1 && py >= y0 && py + shape.h <= y1) {
+                    next.add(placementKeyOf(p.rid, p.copyIndex, p.bin));
+                }
+            }
+            setSelected(next);
+            return;
+        }
+        /* drag：位移非零 → 回写坐标 */
+        const d = drag;
+        setDrag(null);
+        if (!d || (!d.dx && !d.dy) || !onMovePlacements) return;
+        const moves: { key: string; xMm: number; yMm: number }[] = [];
+        const keySet = new Set(d.keys);
+        for (const p of plan?.placements ?? []) {
+            const key = placementKeyOf(p.rid, p.copyIndex, p.bin);
+            if (!keySet.has(key)) continue;
+            moves.push({ key, xMm: p.xMm + d.dx, yMm: p.yMm + d.dy });
+        }
+        if (moves.length) onMovePlacements(moves);
+    };
+
+    const onPointerCancel = () => {
+        gesture.current = null;
+        setMarquee(null);
+        setDrag(null);
+    };
+
+    /** 适应窗口：回到 viewportOf 的结果 */
+    const fitView = useCallback(() => setCamera(vp), [vp]);
+
     /* ── 容器总览行要报的数（照 Workspace.tsx:433-451）── */
     const placed = plan?.placements.length ?? 0;
     const demand = (group?.parts ?? []).reduce((n, p) => n + (Number(p.qty) || 0) * Math.max(1, params.sets), 0);
@@ -316,9 +542,15 @@ export function LayoutStage({
     return (
         <div className="layout-stage" {...V}>
             <svg
+                ref={svgRef}
                 className="layout-stage-svg"
-                viewBox={`${vp.x} ${vp.y} ${vp.w} ${vp.h}`}
+                viewBox={`${camera.x} ${camera.y} ${camera.w} ${camera.h}`}
                 preserveAspectRatio="xMidYMid meet"
+                style={{ touchAction: "none", cursor: gesture.current?.kind === "pan" ? "grabbing" : "default" }}
+                onPointerDown={onPointerDown}
+                onPointerMove={onPointerMove}
+                onPointerUp={onPointerUp}
+                onPointerCancel={onPointerCancel}
                 {...V}
             >
                 {/* ══════ 材料 / 容器（照 Workspace.tsx:361-399）══════ */}
@@ -490,22 +722,66 @@ export function LayoutStage({
                 {plan?.placements.map((p) => {
                     const shape = shapes.get(p.rid);
                     if (!shape) return null;
+                    const key = placementKeyOf(p.rid, p.copyIndex, p.bin);
+                    const active = selected.has(key);
+                    /* 拖动中的位移只作用在**本次拖的零件**上 */
+                    const ix = drag && drag.keys.includes(key) ? drag.dx : 0;
+                    const iy = drag && drag.keys.includes(key) ? drag.dy : 0;
+                    /* 有选中时其余零件淡化（Workspace.tsx:204 opacity），一眼看出改动对象 */
+                    const faded = selected.size > 0 && !active;
                     return (
                         <g
-                            key={`${p.rid}-${p.copyIndex}-${p.bin}`}
-                            transform={`translate(${p.xMm} ${-p.yMm}) rotate(${-p.angleDeg}) scale(1 -1)`}
+                            key={key}
+                            data-placement-key={key}
+                            opacity={faded ? 0.5 : 1}
+                            transform={`translate(${p.xMm + ix} ${-(p.yMm + iy)}) rotate(${-p.angleDeg}) scale(1 -1)`}
                         >
                             <path
                                 d={shape.d}
                                 fill="var(--canvas-param-fill)"
-                                stroke="var(--accent)"
-                                strokeWidth={1}
+                                stroke={active ? "var(--ink)" : "var(--accent)"}
+                                strokeWidth={active ? 2 : 1}
                                 vectorEffect="non-scaling-stroke"
+                                pointerEvents="all"
                                 {...V}
                             />
+                            {/* 选中件画虚线包围盒（Workspace.tsx:212-213 同款）*/}
+                            {active ? (
+                                <rect
+                                    x={0}
+                                    y={0}
+                                    width={shape.w}
+                                    height={shape.h}
+                                    fill="none"
+                                    stroke="var(--accent)"
+                                    strokeWidth={1}
+                                    strokeDasharray="4 3"
+                                    vectorEffect="non-scaling-stroke"
+                                    pointerEvents="none"
+                                    {...V}
+                                />
+                            ) : null}
                         </g>
                     );
                 })}
+
+                {/* 框选矩形：accent 填充 .12 + 虚线边（Workspace.tsx:529 同款）*/}
+                {marquee ? (
+                    <rect
+                        data-selection-marquee=""
+                        x={Math.min(marquee.x0, marquee.x1)}
+                        y={Math.min(marquee.y0, marquee.y1)}
+                        width={Math.abs(marquee.x1 - marquee.x0)}
+                        height={Math.abs(marquee.y1 - marquee.y0)}
+                        fill="var(--accent)"
+                        fillOpacity={0.12}
+                        stroke="var(--accent)"
+                        strokeDasharray="4 3"
+                        vectorEffect="non-scaling-stroke"
+                        pointerEvents="none"
+                        {...V}
+                    />
+                ) : null}
 
                 {/* 未排：铺开（同样每个零件自带翻转，保证形状不变形）*/}
                 {loose?.items.map((it) => (
@@ -528,6 +804,20 @@ export function LayoutStage({
              *   Geometry checked.                             ← 有结果
              *   Preparing search…                             ← 准备中
              */}
+            {/* 工具条（照 Workspace.tsx:229）：适应窗口 / 放大 / 缩小。
+                放在提示行上方右侧，不遮零件。*/}
+            <div className="layout-stage-tools" {...V}>
+                <button type="button" title="适应窗口" onClick={fitView} {...V}>
+                    适应窗口
+                </button>
+                <button type="button" title="缩小" aria-label="缩小" onClick={() => zoomAt(1.25, [camera.x + camera.w / 2, camera.y + camera.h / 2])} {...V}>
+                    −
+                </button>
+                <button type="button" title="放大" aria-label="放大" onClick={() => zoomAt(0.8, [camera.x + camera.w / 2, camera.y + camera.h / 2])} {...V}>
+                    ＋
+                </button>
+            </div>
+
             <div className="layout-stage-hint" {...V}>
                 {plan?.isLive ? "实时搜索 · 重叠区域标红" : result ? "几何已校验" : "准备排样…"}
             </div>
