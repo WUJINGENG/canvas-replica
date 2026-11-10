@@ -2193,15 +2193,42 @@
    documentElement.classList.toggle("theme-dark")），是暗色令牌块的宿主；
    .is-dark 只是 .canvas-app 的组件修饰类，不会带来暗色令牌。*/
 .theme-dark .bom-card.biz-panel {
-    /* 深底上白 5% 肉眼几乎为零 → 顶部白 14%、中部 accent 10%、底部压黑 22%，层次才出得来 */
+    /* 深色不做"打亮"，做"压深 + 顶沿一丝高光"：
+       之前的白 14%/16% 叠在深玻璃上整体发灰发脏，现在白色只留在最上面一小道。
+       底色改用不透明的深面，避免和画布底色混成一片。*/
     background:
-        radial-gradient(140% 120% at 10% -10%, rgba(255, 255, 255, .16), transparent 72%),
         linear-gradient(180deg,
-            rgba(255, 255, 255, .14) 0%,
-            color-mix(in srgb, var(--accent) 10%, transparent) 44%,
-            rgba(0, 0, 0, .22) 100%),
-        var(--glass);
+            rgba(255, 255, 255, .055) 0%,
+            rgba(255, 255, 255, 0) 12%,
+            rgba(0, 0, 0, .16) 100%),
+        #232529;
     background-repeat: no-repeat;
+    border-color: rgba(255, 255, 255, .085);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+/* ── 深色下的核算键（BOM 卡内）──
+   标准 .generation-card-run 是 background:var(--ink) + color:var(--solid)，
+   深色下这对令牌反转 → 白底黑字，与其它深色控件相反。
+   这里在深色下换成"深灰底 + 浅字 + accent 描边"，与卡片里分段控件/胶囊同一层次。
+   ⚠ 只作用于 BOM 卡底栏，不改全局（其他卡是否要同样处理待定）。*/
+.theme-dark .bom-card .contour-footer-actions .generation-card-run {
+    background: var(--canvas-param-fill);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    box-shadow: none;
+}
+
+.theme-dark .bom-card .contour-footer-actions .generation-card-run:hover:not(:disabled) {
+    background: var(--canvas-param-hover);
+    border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
+    transform: none;
+    box-shadow: none;
+}
+
+.theme-dark .bom-card .contour-footer-actions .generation-card-run:disabled {
+    opacity: 0.42;
 }
 
 /* 核算键：卡头右上角圆钮（← 天气页刷新键位）*/
