@@ -47,7 +47,14 @@ export type BusinessRole =
      */
     | "bom"
     /** 轮廓 */
-    | "contour";
+    | "contour"
+    /**
+     * 变换（改规格/尺寸/单价/利用率，再交给 BOM）。
+     * 用户 2026-11-10 定稿：做成独立业务节点，连线 用料表 → 变换 → BOM。
+     * 依据：bomNodes.tsx 注释「BOM 输入允许来自用料表 或 变换」；
+     *      businessFlow.ts 注释「将来加变换后是 变换 → BOM」。
+     */
+    | "transform";
 
 /**
  * 附件（原图存后端附件仓库，节点只存相对路径）。
@@ -152,6 +159,28 @@ export type BusinessData = {
     layout?: BusinessLayout;
     /** BOM 节点：核算结果（唯一落库处；valueData 是引擎中间量，**不存**） */
     bom?: BusinessBom;
+    /** 变换节点：操作列表（顺序 = 用户添加顺序 = 执行顺序） */
+    transform?: BusinessTransform;
+};
+
+/**
+ * 变换节点的业务数据。
+ *
+ * 【为什么只存操作列表】
+ *   变换是**纯函数**（transformModel.applyTransforms）：同一份上游行 + 同一份操作列表
+ *   必然算出同一个结果。所以只存"用户点了什么"，不存算出来的行 ——
+ *   存结果就是第二份真相（上游一改，结果就过期，还得判断谁新谁旧）。
+ *
+ * 【顺序即语义】
+ *   ops 数组的顺序 = 用户添加（点按钮）的顺序 = 执行顺序（源项目注释原话：
+ *   "控件在界面上的先后不代表执行顺序"）。所以**不能排序、不能去重时移动位置**
+ *   （同条件覆盖必须原位替换，见 transformOps.mergeTransformOp）。
+ */
+export type BusinessTransform = {
+    /** 变换操作（顺序即执行顺序）*/
+    ops: import("./transform/transformModel").TransformOp[];
+    /** 最近一次应用的时间戳；0 / 缺省 = 还没应用过 */
+    at?: number;
 };
 
 /**

@@ -1,0 +1,146 @@
+/**
+ * transformNode.tsx —— 「变换」业务节点卡片（阶段 3：骨架）
+ *
+ * 本阶段做什么（用户选的「甲」= 阶段 1-3）：
+ *   · 卡能建、能连（用料表 → 变换 → BOM）
+ *   · 读上游 12 列行、算变换结果、显示规模变化
+ *   · 把已保存的操作列成只读胶囊（证明「参数能存、能读」这条链通了）
+ *
+ * 本阶段**不做**（阶段 4-7）：6 组操作控件、合并弹层、应用/撤销手势。
+ *   理由：控件一旦出现用户就会点，点了不生效比没有更糟 ——
+ *   先把「数据进得来、参数存得住、下游取得到」跑通，控件下一阶段再上。
+ *
+ * 尺寸 760×420：中间工序卡，比 BOM 卡（760×560）矮一档。
+ */
+import { useMemo } from "react";
+
+import { V } from "@/shared/scopes";
+import { useBodyDoc } from "../../nodes/BodyContext";
+import type { NodeBodyProps } from "../../nodes/bodyRegistry";
+import { BizPanelShell } from "../panel/BizPanelShell";
+import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
+import { sourcesOfNode } from "../flow/queries";
+import type { ReviewRow } from "../reviewRows";
+import { table1Of } from "../bom/table1";
+import { applyTransforms, applyReviewTransforms, type TransformOp } from "../transform/transformModel";
+import { transformOpsOf } from "../transform/transformParams";
+import { transformLabel } from "../transform/transformOps";
+
+export function TransformNode({ node }: NodeBodyProps) {
+    const doc = useBodyDoc();
+
+    /** 连线快照 —— 逐字照 BomNode L70-79 的构造（ConnectionModel 需要 id / fromPort）*/
+    const conns = useMemo(
+        () =>
+            doc.connections().map((c, i) => ({
+                id: `c-${i}`,
+                from: c.from,
+                to: c.to,
+                fromPort: "",
+                toPort: c.toPort ?? "",
+                kind: (c.kind === "ref" ? "ref" : "flow") as "ref" | "flow",
+            })),
+        [doc],
+    );
+
+    /**
+     * 上游 12 列行 —— 与 BomNode **同一套读法**（sourcesOfNode 取 sourceKind === "rows"）。
+     * 用料表与核对表的输出同构，所以这里不区分是谁。
+     */
+    const upstream = useMemo<ReviewRow[]>(() => {
+        const sources = sourcesOfNode(doc.allNodes(), conns, node.id);
+        const first = sources.find((s) => s.sourceKind === "rows");
+        if (!first) return [];
+        return sources
+            .filter((s) => s.sourceKind === "rows" && s.fromNodeId === first.fromNodeId)
+            .map((s) => {
+                const payload = s.payload as { rid?: string; c?: string[] };
+                return { rid: String(payload.rid ?? s.identity), c: (payload.c ?? []).slice() };
+            });
+    }, [doc, conns, node.id]);
+
+    /** 已保存的变换操作（节点参数，顺序即执行顺序）*/
+    const ops = useMemo<TransformOp[]>(() => transformOpsOf(node), [node]);
+
+    /** 变换结果（派生，不落库：同一输入 + 同一 ops 必然同一结果）*/
+    const transformed = useMemo(() => {
+        if (!upstream.length) return null;
+        return applyTransforms(table1Of(upstream), ops);
+    }, [upstream, ops]);
+
+    /** 变换后的规格/尺寸（会随变换变化；BOM 抬头将来从这里取）*/
+    const review = useMemo(() => {
+        const id = doc.canvasIdentity;
+        return applyReviewTransforms(
+            { productSpec: id?.productSpec ?? "", productSize: id?.productSize ?? "" },
+            ops,
+        );
+    }, [doc.canvasIdentity, ops]);
+
+    const srcCount = upstream.length;
+    const outCount = transformed ? Math.max(0, transformed.length - 1) : 0;
+    const hasOps = ops.length > 0;
+
+    const status = !srcCount ? "未接上游" : hasOps ? `${srcCount} → ${outCount} 行` : `${srcCount} 行 · 未变换`;
+    const statusTone: "warn" | "ok" | "muted" = !srcCount ? "warn" : hasOps ? "ok" : "muted";
+
+    const summary = (
+        <div className="transform-summary" {...V}>
+            <div className="transform-stat" {...V}>
+                <b {...V}>{srcCount}</b>
+                <small {...V}>上游行</small>
+            </div>
+            <div className="transform-stat" {...V}>
+                <b {...V}>{outCount}</b>
+                <small {...V}>变换后</small>
+            </div>
+            <div className="transform-stat" {...V}>
+                <b {...V}>{ops.length}</b>
+                <small {...V}>操作</small>
+            </div>
+            <div className="transform-stat wide" {...V}>
+                <b {...V}>{String(review?.productSpec || "—")}</b>
+                <small {...V}>{String(review?.productSize || "规格 / 尺寸")}</small>
+            </div>
+        </div>
+    );
+
+    const chips = hasOps ? (
+        <div className="transform-chips" {...V}>
+            {ops.map((t, i) => (
+                <span className="transform-chip" key={`${t.type}-${i}`} {...V}>
+                    {transformLabel(t)}
+                </span>
+            ))}
+        </div>
+    ) : (
+        <div className="transform-note" {...V}>还没有变换操作。</div>
+    );
+
+    return (
+        <BizPanelShell
+            className="transform-card"
+            icon={QUICK_MENU_ICONS.GROUP}
+            title="变换"
+            status={status}
+            statusTone={statusTone}
+            media={
+                <div className="transform-panel" {...V}>
+                    {srcCount ? (
+                        <>
+                            {summary}
+                            {chips}
+                            <div className="transform-note" {...V}>
+                                操作控件将在下一阶段接入（加减尺寸 / 删规格 / ×N / 只算部件 / 统一改价 / 统一改利用率）。
+                            </div>
+                        </>
+                    ) : (
+                        <div className="transform-note" {...V}>
+                            把「用料表」或「核对表」连到本卡左边的输入口，就能在这里改规格 / 尺寸 / 单价 / 利用率。
+                        </div>
+                    )}
+                </div>
+            }
+        />
+    );
+}

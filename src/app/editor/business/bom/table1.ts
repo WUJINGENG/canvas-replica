@@ -76,3 +76,26 @@ export function rowIsProcessable(row: ReviewRow): boolean {
 export function rowWouldBeDroppedByColumnRule(row: ReviewRow): boolean {
     return (row.c ?? []).length < ENGINE_MIN_COLUMNS;
 }
+
+/**
+ * 引擎输入表 → 行卡片（table1Of 的**反向**，变换节点输出时用）。
+ *
+ * 为什么需要：变换算法工作在 table1Data（二维数组）上 —— 这样能逐字照抄源项目。
+ * 变换完要交回下游（BOM 卡）时，得还原成行卡片形态（与用料表输出同构）。
+ *
+ * rid 规则：**下标派生**（`${prefix}-${i}`），不用随机号。
+ *   理由：变换是纯函数，同样的输入必须得到同样的输出（含 rid），否则下游的
+ *   "结果是否过期"判断会每次重算都抖动。变换结果是派生数据，不写回画布，
+ *   所以下标派生的 rid 不会与画布上的行身份冲突。
+ */
+export function rowsFromTable1(table1Data: readonly (readonly string[])[], prefix = "transform"): ReviewRow[] {
+    const body = table1Data.slice(1); // 去掉表头
+    return body.map((row, i) => {
+        const c = new Array<string>(REVIEW_HEADERS.length).fill("");
+        for (let k = 0; k < c.length; k += 1) {
+            const v = row[k];
+            c[k] = v == null ? "" : String(v);
+        }
+        return { rid: `${prefix}-${i}`, c };
+    });
+}

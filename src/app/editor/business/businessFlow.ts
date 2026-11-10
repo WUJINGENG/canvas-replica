@@ -83,6 +83,8 @@ export const BUSINESS_ROLE_OF_TYPE: Record<string, BusinessRole> = {
     [BUSINESS_NODE_TYPES.sheet]: "sheet",
     [FUTURE_NODE_TYPES.contour]: "contour",
     [FUTURE_NODE_TYPES.nesting]: "nesting",
+    /** 变换：改规格/尺寸/单价/利用率，下游只有 BOM（用户 2026-11-10 定稿） */
+    [BUSINESS_NODE_TYPES.transform]: "transform",
 };
 
 /** 按节点类型查业务角色（没有 = 不是业务节点，返回 null，不猜） */
@@ -109,7 +111,15 @@ export const BUSINESS_FLOW: Record<string, readonly string[]> = {
      *     —— layoutModelOf 根本不读用料表。
      *   用料表的下游只有 BOM（将来加「变换」后是 变换 → BOM）。
      */
-    [BUSINESS_NODE_TYPES.sheet]: [FUTURE_NODE_TYPES.bom],
+    [BUSINESS_NODE_TYPES.sheet]: [BUSINESS_NODE_TYPES.transform, FUTURE_NODE_TYPES.bom],
+    /**
+     * ★ 2026-11-10 用户定稿：变换 → BOM。
+     *   变换的输出是与用料表**同构的 12 列行**（bomNodes.tsx 注释：
+     *   「BOM 输入允许来自用料表 或 变换，同一套 12 列行契约，下游不用关心是谁」），
+     *   所以 BOM 卡一行都不用改。
+     *   用料表仍然可以直连 BOM（保留两条路）。
+     */
+    [BUSINESS_NODE_TYPES.transform]: [FUTURE_NODE_TYPES.bom],
     /**
      * ⚠ 这一条是**我们新增**，源项目 BUSINESS_FLOW 里没有 Contour 作为 key。
      * 理由（合理但是推断，不是抄）：轮廓的产物是排版/算料的输入。

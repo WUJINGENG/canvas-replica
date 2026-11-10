@@ -53,6 +53,12 @@ export const BUSINESS_NODE_TYPES = {
      * 连线规则见 businessFlow.ts（dxf/sheet/contour → nesting → costing）。
      */
     nesting: `${BUSINESS_PLUGIN_ID}.nesting`,
+    /**
+     * 变换（改规格 / 尺寸 / 单价 / 利用率）。
+     * 用户 2026-11-10 定稿：独立业务节点，连线 用料表 → 变换 → BOM。
+     * 算法逐字移植自 CostPro-AI/src/labor-test/costingTransform.js。
+     */
+    transform: `${BUSINESS_PLUGIN_ID}.transform`,
 } as const;
 
 /** 判断一张卡是不是业务插件节点（按命名空间，不看 kind） */

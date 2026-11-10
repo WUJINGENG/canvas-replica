@@ -2694,3 +2694,80 @@ button.bom-alert:disabled {
   white-space: nowrap;
   text-align: left;
 }
+
+
+/* ── 变换卡（阶段 3 骨架）─────────────────────────────────────────────
+   卡片外壳复用 .biz-panel（与设置表/轮廓/排版/BOM 同一份），这里只补内容区。
+   阶段 4 会在 .transform-panel 里插 6 组操作控件（届时补 .transform-row 等）。*/
+.transform-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+    height: 100%;
+    overflow: auto;
+    padding: 10px 11px 11px;
+}
+
+/* 四格摘要：上游行 / 变换后 / 操作数 / 规格·尺寸（最后一格宽）*/
+.transform-summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.6fr);
+    gap: 8px;
+}
+
+.transform-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: 9px 11px;
+    border: 1px solid var(--line-soft);
+    border-radius: 14px;
+    background: var(--canvas-param-fill);
+}
+
+.transform-stat b {
+    color: var(--ink);
+    font: 700 14px/1.2 var(--font);
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.transform-stat small {
+    color: var(--ink-faint);
+    font: 400 9.5px/1.3 var(--font);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 最后一格放规格/尺寸文本，字号回落（内容长）*/
+.transform-stat.wide b {
+    font: 500 11px/1.4 var(--font);
+}
+
+/* 已应用操作胶囊（阶段 4 起可点 ✕ 撤销）*/
+.transform-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.transform-chip {
+    padding: 3px 9px;
+    border: 1px solid var(--line-soft);
+    border-radius: 999px;
+    background: var(--canvas-param-fill);
+    color: var(--ink-soft);
+    font: 500 9.5px/1.4 var(--font);
+    white-space: nowrap;
+}
+
+/* 说明文字（未接上游 / 未变换 / 阶段提示）*/
+.transform-note {
+    color: var(--ink-faint);
+    font: 400 10px/1.7 var(--font);
+}
