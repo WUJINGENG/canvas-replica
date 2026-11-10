@@ -27,14 +27,15 @@
  *   rows ← 核对表（分类/名称/尺寸/数量/行身份）· parts ← DXF/轮廓（几何）
  *   分类/零件列表是派生（layoutModelOf 实时算），只有 params/results/containers 落库。
  */
-import { useCallback, useMemo, useState, useEffect, useRef } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useMemo, useState, useRef } from "react";
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
 import { GENERATOR_ICONS } from "../../nodes/generatorIcons";
 import { BizPanelShell } from "../panel/BizPanelShell";
+import { DropPanel } from "../panel/DropPanel";
+import { useStageMetrics } from "../panel/useStageMetrics";
 import { BizBlock as Block } from "./BizBlock";
 import { CONTOUR_ICONS } from "./contourIcons";
 import { businessOf, withBusiness, type BusinessLayoutParams, type BusinessLayoutContainer } from "../types";
@@ -45,65 +46,6 @@ import { normalizePolygonToOrigin } from "../layout/virtualStrip";
 /* 容器轮廓导入：复用 DXF 节点同一个解析器（不新增第二套解析）*/
 import { parseDxfBytes, sha256OfBytes } from "../dxf/parse-dxf";
 
-/**
- * 标的 `yA(t, e)` 的等价实现（entry.js char 1655159，逐行照抄算式）。
- *
- * @param stageW / stageH  `.stage` 的 clientWidth/Height（标的 wn，char 1106461）
- * @param zoom             本项目画布缩放（放大时变大）
- */
-function panelStyleOf(
-    stageW: number,
-    stageH: number,
-    zoom: number,
-): React.CSSProperties {
-    const n = Math.max(260, stageW - 32);
-    const i = Math.max(320, stageH - 48);
-    const s = Math.min(720, n);
-    const r = 258;
-    /**
-     * ★ 标的 `const u = Math.max(MIN_VALUE, e.scale)`，e = viewport。
-     * 本项目 `zoomAtPoint` 里 `next = scale * factor`（放大时 scale 变大），
-     * 标的 viewport.scale 方向相反 → 传 1/zoom，等价于标的的 y/u。
-     * 若直接传 zoom，会出现「上面卡片放大、下面面板缩小」（比例 2.64 → 1.20）。
-     */
-    /**
-     * ★ 标的 `const u = Math.max(MIN_VALUE, e.scale)`（e = viewport.scale）。
-     * 面板渲染在**卡片 DOM 内**（Teleport disabled 的就地渲染）→ 会被画布 zoom 缩放，
-     * 这个 scale(w) 就是用来**补偿**它、让面板在屏幕上保持可读尺寸。
-     * 本项目 zoomAtPoint 同样是"放大时 scale 变大"（同向）→ u 直接传 zoom。
-     */
-    const u = Math.max(Number.MIN_VALUE, zoom);
-    const v = Math.min(1, n / s, i / r);
-    const y = Math.min(1.1, n / s, i / r); /* 1.1 = 标的 Zce 常量 */
-    const w = v * Math.max(1, y / u);
-    /**
-     * 全部写成内联样式（除 !important 外优先级最高），
-     * 这样不依赖 .node-params 的任何 CSS 规则是否被覆盖：
-     *   · 位置：贴 anchor（= 卡片区域）下方 10px，水平居中
-     *   · 尺寸：宽 s、高 284（标的 .node-params 的显示高）
-     *   · 网格：单块单行（我们只放画布）
-     */
-    return {
-        position: "absolute",
-        top: "100%",
-        left: "50%",
-        width: `${s}px`,
-        minHeight: 284,
-        height: 284,
-        transform: `translate(-50%, 10px) scale(${w})`,
-        transformOrigin: "top center",
-        margin: 0,
-        padding: 10,
-        display: "grid",
-        gridTemplateColumns: "minmax(0, 1fr)",
-        gridTemplateRows: "minmax(0, 1fr)",
-        gridTemplateAreas: '"prompt"',
-        alignItems: "stretch",
-        boxSizing: "border-box",
-        zIndex: 1001,
-        pointerEvents: "auto",
-    };
-}
 
 export function LayoutNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
@@ -140,45 +82,8 @@ export function LayoutNode({ node }: NodeBodyProps) {
      * 面板挂载点（**只在展开态需要**）。
      * 默认态面板就地渲染在卡片 DOM 内（照标的 Teleport disabled），不需要任何测量。
      */
-    const [stageEl, setStageEl] = useState<HTMLElement | null>(null);
-    const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
-
-    /**
-     * 量 .stage 的尺寸（标的 wn，char 1106461）。
-     * 默认态也需要它：yA 的宽度 = min(720, stageW - 32)。
-     * 展开态还需要 stage 元素本身作为 portal 容器。
-     * 用 rAF 等到 .stage 出现（正文可能在 LOD 阶段挂载得比 stage 早）。
-     */
-    useEffect(() => {
-        let raf = 0;
-        let frames = 0;
-        let stopped = false;
-
-        const measure = () => {
-            const stage = document.querySelector(".stage") as HTMLElement | null;
-            if (!stage) return false;
-            setStageEl(stage);
-            setStageSize({ w: stage.clientWidth, h: stage.clientHeight });
-            return true;
-        };
-
-        const boot = () => {
-            if (stopped) return;
-            if (measure()) return;
-            frames += 1;
-            if (frames < 300) raf = requestAnimationFrame(boot);
-        };
-
-        boot();
-        const onResize = () => measure();
-        window.addEventListener("resize", onResize);
-
-        return () => {
-            stopped = true;
-            cancelAnimationFrame(raf);
-            window.removeEventListener("resize", onResize);
-        };
-    }, []);
+    /* 舞台尺寸与 portal 容器：共享 hook（排版/BOM 共用一份测量）*/
+    const { stageEl, stageW, stageH } = useStageMetrics();
 
     const group = model.groups[0] ?? null;
 
@@ -867,93 +772,29 @@ export function LayoutNode({ node }: NodeBodyProps) {
             />
 
             {/*
-              ══════ 面板 ══════
-              标的逻辑（entry.js char 2226660）：
-                Teleport({ to: Lo || "body", disabled: Yo.value !== a.id })
-              → **默认态（disabled=true）内容就地渲染** = 留在卡片 DOM 内，
-                靠 CSS `.node.kind-generator > .node-params:not(.expanded){position:absolute;top:100%}`
-                贴卡片下方。所以它和卡片同一坐标系（含画布缩放），
-                不需要任何测量，也就不会出现"缩放后消失"。
-              → **展开态**才 Teleport 到 .stage（left/top:0 + .expanded inset:24）。
+              ══════ 卡片下方面板（外壳统一走 panel/DropPanel）══════
+              排版卡与 BOM 卡共用同一个外壳：锚点定位、放大键、展开态遮罩都在那一个文件里，
+              这里只负责"放什么内容"（排版卡放画布）。
 
-              本项目等价：默认态把 anchor 作为卡片兄弟节点渲染（NodeCard 把正文放进
-              article.node，因此它就是 article 的子元素）；展开态才 createPortal 到 .stage。
+              标的逻辑（entry.js char 2226660）：Teleport({ to: Lo || "body",
+              disabled: Yo.value !== a.id }) → 默认态就地渲染在卡片 DOM 内（贴卡片下方），
+              展开态才 portal 到 .stage。本项目等价实现见 DropPanel.tsx 顶部注释。
 
-              ⚠ 显示条件不要用 `editable`：
-                editable 来自 state/editability.ts 的 isEditable，
-                判定含 EDITABLE_SCALE_THRESHOLD = 0.72（缩放 < 0.72 时为 false）。
-                用它决定显隐会导致「缩小画布面板消失」。
-                标的只在 access === "read" 时不显示（Ee，char 852020），与缩放无关。
+              ⚠ 显隐用"选中态"（active），不要用 editable：
+                editable 含 EDITABLE_SCALE_THRESHOLD = 0.72，缩小时面板会整块消失。
             */}
-            {!isActive ? null : expanded && stageEl ? (
-                createPortal(
-                    <div className="generation-params-anchor expanded" style={{ left: "0px", top: "0px" }} {...V}>
-                        <div
-                            className="fullscreen-composer-backdrop"
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                setExpanded(false);
-                            }}
-                            {...V}
-                        />
-                        <section
-                            /* 展开态（用户点了"放大"）= 就是要看大图 → 图区常显，不参与悬停收起 */
-                            className="node-params params-nesting expanded"
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => e.stopPropagation()}
-                            onWheel={(e) => e.stopPropagation()}
-                            {...V}
-                        >
-                            <button
-                                type="button"
-                                className="np-expand"
-                                title="还原参数面板"
-                                aria-label="还原参数面板"
-                                onClick={() => setExpanded(false)}
-                                {...V}
-                            >
-                                <span dangerouslySetInnerHTML={{ __html: EXPAND_ICON }} {...V} />
-                            </button>
-                            {stageSlot}
-                        </section>
-                    </div>,
-                    stageEl,
-                )
-            ) : (
-                <div
-                    className="generation-params-anchor"
-                    style={{
-                        position: "absolute",
-                        inset: 0,
-                        zIndex: 1001,
-                        overflow: "visible",
-                        pointerEvents: "none",
-                    }}
-                    {...V}
-                >
-                    <section
-                        className="node-params params-nesting"
-                        style={panelStyleOf(stageSize.w || 1632, stageSize.h || 1152, doc.scale || 1)}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => e.stopPropagation()}
-                        onWheel={(e) => e.stopPropagation()}
-                        {...V}
-                    >
-                        <button
-                            type="button"
-                            className="np-expand"
-                            title="放大参数面板"
-                            aria-label="放大参数面板"
-                            onClick={() => setExpanded(true)}
-                            {...V}
-                        >
-                            <span dangerouslySetInnerHTML={{ __html: EXPAND_ICON }} {...V} />
-                        </button>
-                        {stageSlot}
-                    </section>
-                </div>
-            )}
+            <DropPanel
+                active={isActive}
+                expanded={expanded}
+                onExpandedChange={setExpanded}
+                stageEl={stageEl}
+                stageW={stageW}
+                stageH={stageH}
+                zoom={doc.scale || 1}
+                panelClassName="params-nesting"
+            >
+                {stageSlot}
+            </DropPanel>
         </>
     );
 }
@@ -998,5 +839,3 @@ function thumbPathOf(points: ReadonlyArray<readonly [number, number]>): string {
 /** 停止图标（排样中按钮用；项目图标库没有 stop 键）*/
 const STOP_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200Z"/></svg>`;
 
-/** 放大/还原图标（项目图标库没有 expand 键，此处沿用四角箭头）*/
-const EXPAND_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,48V96a8,8,0,0,1-16,0V67.31L138.83,128,200,189.17A8,8,0,0,1,188.69,200.48L128,139.31,67.31,200a8,8,0,0,1-11.31-11.31L116.69,128,55.51,67.31A8,8,0,0,1,66.83,56L128,117.17,188.69,56.48A8,8,0,0,1,200,67.31L138.83,128Z"/></svg>`;
