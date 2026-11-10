@@ -2175,10 +2175,15 @@
    ⚠ 渐变是本项目自定（无标出处）：目的只是让"玻璃后面像有光"，
      深浅刻意做到很淡；要回退就把下面两行渐变删掉，只剩 var(--glass)。*/
 .bom-card.biz-panel {
+    /* 整幅铺满：垂直渐变覆盖 0→100%，柔光罩住上半部（不再半截截断）*/
     background:
-        radial-gradient(120% 90% at 12% 0%, color-mix(in srgb, #ffffff 55%, transparent), transparent 58%),
-        linear-gradient(168deg, color-mix(in srgb, var(--accent) 5%, transparent), transparent 62%),
+        radial-gradient(140% 120% at 10% -10%, color-mix(in srgb, #ffffff 48%, transparent), transparent 72%),
+        linear-gradient(180deg,
+            color-mix(in srgb, #ffffff 22%, transparent) 0%,
+            color-mix(in srgb, var(--accent) 4%, transparent) 46%,
+            color-mix(in srgb, var(--ink) 3%, transparent) 100%),
         var(--glass);
+    background-repeat: no-repeat;
     backdrop-filter: var(--blur);
     -webkit-backdrop-filter: var(--blur);
 }
@@ -2186,9 +2191,13 @@
 /* 暗色：白色高光压到 10%，改用一点冷色，避免"发白" */
 .theme-dark .bom-card.biz-panel {
     background:
-        radial-gradient(120% 90% at 12% 0%, rgba(255, 255, 255, .1), transparent 58%),
-        linear-gradient(168deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 62%),
+        radial-gradient(140% 120% at 10% -10%, rgba(255, 255, 255, .12), transparent 72%),
+        linear-gradient(180deg,
+            rgba(255, 255, 255, .05) 0%,
+            color-mix(in srgb, var(--accent) 6%, transparent) 46%,
+            rgba(0, 0, 0, .12) 100%),
         var(--glass);
+    background-repeat: no-repeat;
 }
 
 /* 核算键：卡头右上角圆钮（← 天气页刷新键位）*/
