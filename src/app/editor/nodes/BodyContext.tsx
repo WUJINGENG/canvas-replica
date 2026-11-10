@@ -68,6 +68,12 @@ export type BodyDoc = {
      * ⚠ 必须是响应式传入（不能用 getter），否则选中变化不会重渲染 → 面板永远不出现。
      */
     selectedIds?: string[];
+    /** 当前「卡片下方面板被放大」的那张卡的 id（源码 Yo 单例）；null = 没有 */
+    expandedCardId?: string | null;
+    /** 进入放大态（唯一写入口，等价标的 J8）*/
+    openExpanded?: (nodeId: string) => void;
+    /** 退出放大态（唯一写入口，等价标的 qr()）*/
+    closeExpanded?: () => void;
     /** 冻结当前最优解并落库（照源项目 App.tsx:1287；不停求解）*/
     onToggleBestView?: (nodeId: string) => void;
     /** 当前高亮的来源行（用料表点行后置上）；模板图片卡据此把对应文字框画出来 */
@@ -167,6 +173,9 @@ export function BodyDocProvider({
     onStopNesting,
     onToggleBestView,
     selectedIds,
+        expandedCardId,
+        openExpanded,
+        closeExpanded,
     connections,
     runIntent,
     midjourneyEngines,
@@ -205,6 +214,12 @@ export function BodyDocProvider({
     /** 「最佳效果」⇄「实时重排」视图切换（照源项目 App.tsx:91249 result-mode）*/
     onToggleBestView?: (nodeId: string) => void;
     selectedIds?: string[];
+    /** 当前「卡片下方面板被放大」的那张卡的 id（源码 Yo 单例）；null = 没有 */
+    expandedCardId?: string | null;
+    /** 进入放大态（唯一写入口，等价标的 J8）*/
+    openExpanded?: (nodeId: string) => void;
+    /** 退出放大态（唯一写入口，等价标的 qr()）*/
+    closeExpanded?: () => void;
     highlightedRid?: string | null;
     connections: () => { from: string; to: string; toPort?: string; kind?: string }[];
     runIntent: (intent: Intent) => void;
@@ -258,6 +273,9 @@ export function BodyDocProvider({
         onStopNesting,
         onToggleBestView,
         selectedIds,
+        expandedCardId,
+        openExpanded,
+        closeExpanded,
         updateNode: onUpdateNode,
         patchNodes: onPatchNodes,
         connections,

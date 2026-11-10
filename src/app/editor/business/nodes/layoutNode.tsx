@@ -76,7 +76,6 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const [openParts, setOpenParts] = useState(true);
 
     /** 面板展开态（标的 Yo）*/
-    const [expanded, setExpanded] = useState(false);
 
     /**
      * 面板挂载点（**只在展开态需要**）。
@@ -284,7 +283,20 @@ export function LayoutNode({ node }: NodeBodyProps) {
      * ⚠ 不是"收起动画"，是**根本不渲染**（从画布消失）。
      * ⚠ 选中态唯一 owner 是 EditorStage.selection，这里只读（经 BodyContext 透传）。
      */
-    const isActive = (doc.selectedIds ?? []).includes(node.id);
+    /**
+     * 面板显隐：照标的 `rw`（L7434-7436）——**选中集恰好一张**才显示。
+     * 标的原文：lw = Ne.value.length !== 1 ? null : gi.value.get(Ne.value[0])
+     *          rw = t && kt(t) && !Hl(t) ? [t] : []
+     * ⚠ 之前用 includes()，多选时每张卡都挂一块面板，与标的不符。
+     */
+    const isActive = (doc.selectedIds ?? []).length === 1 && doc.selectedIds?.[0] === node.id;
+
+    /**
+     * 放大态：**只读**视图层单例（等价标的 `Yo`），不在卡片内自持。
+     * 放卡内 useState 会导致：① 视图层拿不到 → composer-expanded 接不上
+     * ② 取消选中后状态残留 → 再点卡片直接进全屏（用户实测到的 bug）
+     */
+    const expanded = doc.expandedCardId === node.id;
 
     /** 图区（排版画布）—— 全项目唯一一处（展开态与普通态共用，避免改一处漏一处）*/
     const stageSlot = (
@@ -786,7 +798,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
             <DropPanel
                 active={isActive}
                 expanded={expanded}
-                onExpandedChange={setExpanded}
+                onExpandedChange={(next) => (next ? doc.openExpanded?.(node.id) : doc.closeExpanded?.())}
                 stageEl={stageEl}
                 stageW={stageW}
                 stageH={stageH}

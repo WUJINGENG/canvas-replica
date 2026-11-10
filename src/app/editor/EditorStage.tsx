@@ -136,6 +136,9 @@ export function EditorStage({
         minimapCollapsed,
         setMinimapCollapsed,
         closeMenu,
+        expandedCardId,
+        openExpanded,
+        closeExpanded,
     } = useOverlayState();
     /** 工具状态（源码 Oa/fd/bl/Ui/aa）：工具/空格/放置点 + changeTool 唯一入口 */
     const {
@@ -1240,7 +1243,7 @@ export function EditorStage({
     return (
         <div
             ref={stageRef}
-            className={["stage", `tool-${effectiveTool}`, spaceHeld ? "space-pan" : ""].join(" ")}
+            className={["stage", `tool-${effectiveTool}`, spaceHeld ? "space-pan" : "", expandedCardId ? "composer-expanded" : ""].join(" ")}
             style={cssVars(gridVars)}
             {...V}
         >
@@ -1332,6 +1335,10 @@ export function EditorStage({
                     onToggleBestView={toggleBestView}
                     /** 选中态唯一来源：正文里那些「跟着选中出现」的浮层只读它 */
                     selectedIds={selection}
+                /** 放大态单例（源码 Yo）：正文只读，写只能走 open/close */
+                expandedCardId={expandedCardId}
+                openExpanded={openExpanded}
+                closeExpanded={closeExpanded}
                 connections={() => connections}
                 runIntent={runIntentForDoc}
                 /** 源码 cs(id, additive) L64435：正文点上游文本卡按钮 → 选中它 */

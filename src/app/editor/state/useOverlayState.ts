@@ -38,6 +38,33 @@ export function useOverlayState() {
     const [tableFullscreenId, setTableFullscreenId] = useState<string | null>(null);
     const openTableFullscreen = (id: string) => setTableFullscreenId(id);
     const closeTableFullscreen = () => setTableFullscreenId(null);
+    /**
+     * 「卡片下方面板被放大」的那张卡的 id（源码 `Yo`，L5899）。
+     *
+     * ══════ 为什么必须放这一层（不是放卡片组件里）══════
+     * 标的 `Yo = S(null)` 是**画布组件级单例**，三个写点：
+     *   L14499 J8(t) → Yo = t.id      开
+     *   L14492 qr()  → Yo = null      关
+     *   L14506 MA(t) → Yo = null      切到另一种浮层
+     * 而且它**派生**出 `ri = _e(() => Yo.value || ho.value)`（L5899），
+     * 再驱动舞台类名 `"composer-expanded": !!ri.value`（L16660）——
+     * 也就是**视图层必须能读到"当前有没有卡在放大"**，否则舞台无法降级工具栏/小地图
+     * （CSS `.stage.composer-expanded .canvas-tools{opacity:.48;pointer-events:none}` 永远不生效）。
+     *
+     * 若把状态放在卡片组件的 useState 里（我们之前就是这样）：
+     *   · 视图层拿不到 → composer-expanded 接不上
+     *   · 不互斥 → 可以同时放大好几张（标的单例只允许一张）
+     *   · 卡片卸载/取消选中后状态残留 → 再点卡片直接进全屏（用户实测 bug）
+     */
+    const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
+    /** 唯一写入口：开（同时把别的浮层关掉，照 `J8` 里清 Ze/Et/As 的语义）*/
+    const openExpanded = (id: string) => {
+        setTableFullscreenId(null);
+        setSettingsCardId(null);
+        setExpandedCardId(id);
+    };
+    /** 唯一写入口：关（照 `qr()`）*/
+    const closeExpanded = () => setExpandedCardId(null);
     /** 小地图折叠 */
     const [minimapCollapsed, setMinimapCollapsed] = useState(false);
 
@@ -67,6 +94,9 @@ export function useOverlayState() {
         tableFullscreenId,
         openTableFullscreen,
         closeTableFullscreen,
+        expandedCardId,
+        openExpanded,
+        closeExpanded,
         minimapCollapsed,
         setMinimapCollapsed,
         closeMenu,

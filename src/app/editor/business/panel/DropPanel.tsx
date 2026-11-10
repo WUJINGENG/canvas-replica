@@ -16,6 +16,7 @@
  *       ⚠ 不要改用编辑态判据（含 0.72 缩放门槛）→ 缩小画布面板会消失。
  */
 import type { ReactNode } from "react";
+import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 
 import { V } from "@/shared/scopes";
@@ -60,6 +61,50 @@ export function DropPanel({
     metrics,
     children,
 }: DropPanelProps) {
+    /* 根元素 ref（两个分支共用）；原生监听挂在它上面，见下方 useEffect */
+    const rootRef = useRef<HTMLDivElement | null>(null);
+
+    /**
+     * ★ 事件边界：**必须用原生监听**，React 的 onPointerDown 拦不住舞台。
+     *
+     * 【为什么】（已核代码，不是推测）
+     *   `useViewportInteraction.ts:540-542` 用原生 addEventListener（无 capture，冒泡阶段）绑定：
+     *       el.addEventListener("pointerdown", onPointerDown)
+     *   冒泡顺序：面板内元素 → 面板 → … → .stage（原生监听在此触发）→ … → React root（合成事件最后）
+     *   ⇒ 面板上的 React `stopPropagation` **晚于**舞台的原生监听，舞台永远抢得到。
+     *
+     * 【被抢走之后会发生什么】（这就是用户报的三个 bug 的同一根因）
+     *   舞台进入拖卡/平移/框选分支并 `e.preventDefault()`（L286 / L264 / L237）
+     *   → 浏览器不再派发 click → 遮罩上的 onClick（关闭展开）永远不触发
+     *   → 展开态残留 → 再点卡片直接进全屏；同时拖动面板会把整张卡拖走。
+     *
+     * 【标的的写法】`.node-params` 上 `onPointerdown/onClick/onWheel` 全带 `["stop"]`
+     *   （L16527，Vue 编译成**元素级原生监听**）—— 与本处等价。
+     *
+     * 【比标的多拦了两条】pointermove / pointerup：
+     *   我们舞台的 pointermove 里还有端口磁吸刷新（L371-378 applyPortMagnets），
+     *   鼠标在面板上移动时不该去改动卡片端口；一并不让它冒泡。
+     */
+    useEffect(() => {
+        const el = rootRef.current;
+        if (!el) return;
+        const stop = (e: Event) => e.stopPropagation();
+        const opts: AddEventListenerOptions = { passive: true };
+        el.addEventListener("pointerdown", stop, opts);
+        el.addEventListener("pointermove", stop, opts);
+        el.addEventListener("pointerup", stop, opts);
+        el.addEventListener("click", stop, opts);
+        el.addEventListener("wheel", stop, opts);
+        return () => {
+            el.removeEventListener("pointerdown", stop, opts);
+            el.removeEventListener("pointermove", stop, opts);
+            el.removeEventListener("pointerup", stop, opts);
+            el.removeEventListener("click", stop, opts);
+            el.removeEventListener("wheel", stop, opts);
+        };
+        /* 分支切换（expanded 变化）会换根元素，必须重新挂 */
+    }, [expanded, active]);
+
     if (!active) return null;
 
     const panelCls = panelClassName ? `node-params ${panelClassName}` : "node-params";
@@ -68,7 +113,7 @@ export function DropPanel({
     /* ── 展开态：portal 到舞台 + 遮罩（点遮罩 = 还原）── */
     if (expanded && stageEl) {
         return createPortal(
-            <div className="generation-params-anchor expanded" style={{ left: "0px", top: "0px" }} {...V}>
+            <div ref={rootRef} className="generation-params-anchor expanded" style={{ left: "0px", top: "0px" }} {...V}>
                 <div
                     className="fullscreen-composer-backdrop"
                     onPointerDown={stop}
@@ -105,6 +150,7 @@ export function DropPanel({
     /* ── 默认态：就地渲染，贴卡片下方 ── */
     return (
         <div
+            ref={rootRef}
             className="generation-params-anchor"
             style={{
                 position: "absolute",
