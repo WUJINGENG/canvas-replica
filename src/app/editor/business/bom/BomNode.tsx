@@ -189,7 +189,8 @@ export function BomNode({ node }: NodeBodyProps) {
                 </div>
             ) : (
                                 <div className="bom-ftable-wrap" {...V}>
-                                    <table className="bom-ftable" {...V}>
+                                    <div className="table-node-grid scrollable review-table-editor" {...V}>
+                                    <table className="review-table" {...V}>
                                         <colgroup {...V}>
                                             {BOM_HEADERS.map((h) => (
                                                 <col key={h.en} style={h.w === "auto" ? undefined : { width: h.w }} {...V} />
@@ -198,8 +199,8 @@ export function BomNode({ node }: NodeBodyProps) {
                                         <thead {...V}>
                                             <tr {...V}>
                                                 {BOM_HEADERS.map((h) => (
-                                                    <th key={h.en} {...V}>
-                                                        <span className="th-cn" {...V}>{h.cn}</span>
+                                                    <th key={h.en} className="review-col-head" {...V}>
+                                                        <span className="table-head-label" {...V}>{h.cn}</span>
                                                     </th>
                                                 ))}
                                             </tr>
@@ -212,16 +213,16 @@ export function BomNode({ node }: NodeBodyProps) {
                                                         {!isCollapsed
                                                             ? g.items.map((it: BomGroupItem) => (
                                                                   <tr key={it.__seq} {...V}>
-                                                                      <td {...V}>{it.__seq}</td>
-                                                                      <td {...V}>{it.process}</td>
-                                                                      <td {...V}>{it.category}</td>
-                                                                      <td {...V}>{it.name}</td>
-                                                                      <td title={it.desc} {...V}>{it.desc}</td>
-                                                                      <td {...V}>{it.unit}</td>
-                                                                      <td className="num" {...V}>{num(it.quantity)}</td>
-                                                                      <td className="num" {...V}>{num(it.price)}</td>
-                                                                      <td className="num" {...V}>{num(it.amount)}</td>
-                                                                      <td {...V} />
+                                                                      <td className="review-cell" {...V}><span className="review-cell-value" {...V}>{it.__seq}</span></td>
+                                                                      <td className="review-cell" {...V}><span className="review-cell-value" {...V}>{it.process}</span></td>
+                                                                      <td className="review-cell" {...V}><span className="review-cell-value" {...V}>{it.category}</span></td>
+                                                                      <td className="review-cell" {...V}><span className="review-cell-value" {...V}>{it.name}</span></td>
+                                                                      <td className="review-cell" title={it.desc} {...V}><span className="review-cell-value" {...V}>{it.desc}</span></td>
+                                                                      <td className="review-cell" {...V}><span className="review-cell-value" {...V}>{it.unit}</span></td>
+                                                                      <td className="review-cell num" {...V}><span className="review-cell-value" {...V}>{num(it.quantity)}</span></td>
+                                                                      <td className="review-cell num" {...V}><span className="review-cell-value" {...V}>{num(it.price)}</span></td>
+                                                                      <td className="review-cell num" {...V}><span className="review-cell-value" {...V}>{num(it.amount)}</span></td>
+                                                                      <td className="review-cell" {...V} />
                                                                   </tr>
                                                               ))
                                                             : null}
@@ -241,25 +242,24 @@ export function BomNode({ node }: NodeBodyProps) {
                                                             }}
                                                             {...V}
                                                         >
-                                                            <td colSpan={4} className="sub-lb" {...V}>
-
+                                                            <td colSpan={4} className="review-cell sub-lb" {...V}>
                                                                 <span className="cn" {...V}>{g.sys}</span>
                                                                 <span className="en" {...V}>{" · " + g.items.length + " 行"}</span>
                                                             </td>
-                                                            <td {...V} />
-                                                            <td colSpan={2} {...V} />
-                                                            <td className="sub-lb num" {...V}>
+                                                            <td className="review-cell" {...V} />
+                                                            <td colSpan={2} className="review-cell" {...V} />
+                                                            <td className="review-cell sub-lb num" {...V}>
                                                                 <span className="cn" {...V}>总计</span>
-
                                                             </td>
-                                                            <td className="num sub-val" {...V}>{num(g.total)}</td>
-                                                            <td className="num sub-pct" {...V}>{g.pct.toFixed(1) + "%"}</td>
+                                                            <td className="review-cell num sub-val" {...V}>{num(g.total)}</td>
+                                                            <td className="review-cell num sub-pct" {...V}>{g.pct.toFixed(1) + "%"}</td>
                                                         </tr>
                                                     </Fragment>
                                                 );
                                             })}
                                         </tbody>
                                     </table>
+                                    </div>
                                 </div>
                 
             )}
