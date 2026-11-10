@@ -2147,61 +2147,130 @@
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
-   BOM 预览卡（本项目新增，2026-11-10）
+   BOM 预览卡（本项目新增，2026-11-10；按用户定稿的布局方法论重写）
    ──────────────────────────────────────────────────────────────────────────
-   【数值来源】DXOS 桌面系统里「自动化 / 天气」两个应用的源码（Vue 编译产物）：
-     · KPI 三格    ← AutomationsApp 的 .stats-grid / .stat-icon（data-v-184afeeb）
-     · 卡片悬浮    ← .automation-card:hover
-     · 眉标语气    ← .eyebrow（9–10px + 字距 1.4–1.8px + 字重 650）
-     · 大数值排法  ← WeatherApp 的 .now-temp（tabular-nums 等宽数字）
-   抄的是**几何数值**（12/15px 内边距、圆角 14、min-height 72、gap 11、图标底 35×35），
-   颜色仍走我们自己的令牌（--solid / --line-soft / --ink-*），不搬人家的 --glass-hi。
+   【四条方法论】用户 2026-11-10 原话：通过网格、等价替换、字体与颜色用我们的令牌、
+                  复刻标的样式与效果，每个卡片都要找到落脚点。
+   【网格契约】（写死在变量里，各处不再散写数字）
+     内容区 12 列 · gutter 10 · 行高基准 30 · 控件 27/28
+     tile  = span 3（一行 4 个等高）
+     列表行 = 子网格 1fr / 44 / 1fr / 74 / 42（名称 · 行数 · 条 · 金额 · 占比）
+     全屏表 = 窄列 px 定宽 + 描述列弹性 + min-width 兜底，超宽横向滚动、绝不压字
+   【等价替换】总计大字←「16°」位；系统构成卡←「7 天预报」卡；4 tile←「体感/湿度/风速/降水」；
+                核算键←右上角刷新键位；footer←「数据来源 open-meteo · 14:27」
+   【效果】卡面 --solid + --line-soft + 圆角 14 + --shadow-sm；条 = 双色渐变；
+           行 hover 铺底不位移（表格不跳）；tile hover 上浮 1px + accent 描边 28%
    ══════════════════════════════════════════════════════════════════════════ */
+
+.bom-card,
+.bom-full {
+    --bom-gap: 10px;
+    --bom-row-h: 30px;
+    --bom-ctl-h: 28px;
+    --bom-ctl-w: 27px;
+}
+
+/* 核算键：卡头右上角圆钮（← 天气页刷新键位）*/
+.bom-run-btn {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--line-soft);
+    border-radius: 50%;
+    background: var(--solid);
+    color: var(--ink-soft);
+    cursor: pointer;
+    transition: background .14s ease, color .14s ease, border-color .14s ease;
+}
+
+.bom-run-btn svg {
+    width: 14px;
+    height: 14px;
+    fill: currentColor;
+}
+
+.bom-run-btn:hover:not(:disabled) {
+    background: var(--canvas-param-hover);
+    color: var(--ink);
+    border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+}
+
+.bom-run-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
 
 .bom-body {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: var(--bom-gap);
     min-height: 0;
     overflow: auto;
     padding: 2px 1px 4px;
 }
 
-/* ── 顶部摘要：三个小数字（源项目页面上没有"KPI 卡"，那三格是我第一版自己发明的，已删）── */
-.bom-sum-line {
+/* ── 头部：总计大字（← 「16° + 城市名」位）── */
+.bom-head {
     display: flex;
-    align-items: baseline;
-    gap: 16px;
-    padding: 2px 1px 6px;
-    border-bottom: 1px solid var(--line-soft);
+    align-items: flex-end;
+    gap: 12px;
+    min-width: 0;
 }
 
-.bom-sum-line>span {
+.bom-head-num {
     display: flex;
     align-items: baseline;
-    gap: 5px;
+    gap: 7px;
+    min-width: 0;
 }
 
-/* 数字等宽：三处数值并排时不抖（照 DXOS .now-temp 的 tabular-nums 用法）*/
-.bom-sum-line b {
-    font-size: 15px;
-    font-weight: 650;
+.bom-head-num b {
+    font-size: 34px;
+    font-weight: 300;
+    line-height: 1;
+    letter-spacing: -1px;
     color: var(--ink);
     font-variant-numeric: tabular-nums;
 }
 
-.bom-sum-line small {
-    font-size: 9px;
+.bom-head-num small {
+    font-size: 9.5px;
     font-weight: 650;
     letter-spacing: 1.2px;
     color: var(--ink-faint);
 }
 
-/* 放大键（⤢）：与卡片其它小键同尺寸语言（DXOS .card-controls 的 27×27 / 圆角 8）*/
+.bom-head-side {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-bottom: 3px;
+    min-width: 0;
+}
+
+.bom-head-side em {
+    font-size: 10px;
+    font-style: normal;
+    font-weight: 650;
+    color: var(--ink-soft);
+    white-space: nowrap;
+}
+
+.bom-head-side span {
+    font-size: 9.5px;
+    color: var(--ink-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .bom-expand {
+    flex: none;
     margin-left: auto;
-    width: 27px;
-    height: 27px;
+    width: var(--bom-ctl-w);
+    height: var(--bom-ctl-w);
     padding: 0;
     border: 1px solid var(--line-soft);
     border-radius: 8px;
@@ -2217,51 +2286,96 @@
     color: var(--ink);
 }
 
-/* ── 系统摘要：系统名 · N 行 · 占比条 · 金额 · 占比（点一行 = 只看该系统）── */
-.bom-sys-list {
+/* ── 列表卡（← 「7 天预报」卡）── */
+.bom-card {
     display: grid;
-    gap: 3px;
+    gap: 6px;
+    padding: 10px 11px 11px;
+    border: 1px solid var(--line-soft);
+    border-radius: 14px;
+    background: var(--solid);
+    box-shadow: var(--shadow-sm);
 }
 
-.bom-sys {
+.bom-card-title {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+}
+
+.bom-card-title span {
+    flex: none;
+    font-size: 10px;
+    font-weight: 650;
+    letter-spacing: 0.08em;
+    color: var(--ink);
+}
+
+.bom-card-title em {
+    min-width: 0;
+    font-size: 9px;
+    font-style: normal;
+    color: var(--ink-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.bom-rows {
     display: grid;
-    grid-template-columns: 1fr 42px 64px 74px 40px;
+}
+
+/* 行：名称 · 行数 · 占比条 · 金额 · 占比（← 星期·图标·最低·温度条·最高，五格同构）*/
+.bom-row {
+    display: grid;
+    grid-template-columns: 1fr 44px 1fr 74px 42px;
     align-items: center;
     gap: 8px;
-    min-height: 26px;
-    padding: 0 7px;
-    border: 1px solid transparent;
-    border-radius: 8px;
+    height: var(--bom-row-h);
+    padding: 0 6px;
+    border: 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--line-soft) 55%, transparent);
+    border-radius: 0;
     background: transparent;
     color: var(--ink);
+    font: inherit;
     font-size: 10px;
     text-align: left;
     cursor: pointer;
 }
 
-.bom-sys:hover {
+.bom-rows .bom-row:last-child {
+    border-bottom: 0;
+}
+
+.bom-row:hover {
     background: var(--canvas-param-hover);
+    border-radius: 8px;
 }
 
-.bom-sys.on {
-    border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+.bom-row.on {
+    border-radius: 8px;
     background: color-mix(in srgb, var(--accent) 10%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
 }
 
-.bom-sys-name {
+.bom-row-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     font-weight: 650;
 }
 
-.bom-sys-cnt {
+.bom-row-cnt {
     color: var(--ink-faint);
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
-/* 占比条：底槽 + 填充（照源项目 .range/.bar 的对比条思路）*/
-.bom-sys-bar {
+/* 占比条：轨 + 双色渐变填充（复刻天气页温度条的两段过渡手感）*/
+.bom-row-bar {
     display: block;
     height: 5px;
     border-radius: 3px;
@@ -2269,28 +2383,99 @@
     overflow: hidden;
 }
 
-.bom-sys-bar>i {
+.bom-row-bar>i {
     display: block;
     height: 100%;
     border-radius: 3px;
-    background: var(--accent);
+    background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 42%, transparent), var(--accent));
 }
 
-.bom-sys-amt,
-.bom-sys-pct {
+.bom-row-amt,
+.bom-row-pct {
     text-align: right;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
-.bom-sys-amt {
+.bom-row-amt {
     font-weight: 650;
 }
 
-.bom-sys-pct {
+.bom-row-pct {
     color: var(--ink-faint);
 }
 
-/* ── 提示条（卡内说明，与页脚那个 .sheet-notice 不是一回事）── */
+/* ── 4 个 tile（← 「体感/湿度/风速/降水」4 个等宽小卡）── */
+.bom-tiles {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: var(--bom-gap);
+}
+
+.bom-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 72px;
+    padding: 9px 11px;
+    border: 1px solid var(--line-soft);
+    border-radius: 14px;
+    background: var(--solid);
+    box-shadow: var(--shadow-sm);
+    transition: transform .16s ease, border-color .16s ease;
+}
+
+.bom-tile:hover {
+    transform: translateY(-1px);
+    border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+}
+
+.bom-tile small {
+    font-size: 9px;
+    font-weight: 650;
+    letter-spacing: 1.1px;
+    color: var(--ink-faint);
+}
+
+.bom-tile b {
+    font-size: 20px;
+    font-weight: 300;
+    line-height: 1.1;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+}
+
+.bom-tile em {
+    font-size: 9px;
+    font-style: normal;
+    color: var(--ink-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.bom-tile.warn b {
+    color: var(--danger);
+}
+
+/* tile 内进度条（← 湿度 tile 的 meter）*/
+.bom-tile-meter {
+    display: block;
+    height: 4px;
+    margin-top: 3px;
+    border-radius: 2px;
+    background: var(--line-soft);
+    overflow: hidden;
+}
+
+.bom-tile-meter>i {
+    display: block;
+    height: 100%;
+    border-radius: 2px;
+    background: var(--danger);
+}
+
+/* ── 提示条 ── */
 .bom-note {
     font-size: 10px;
     line-height: 1.6;
@@ -2301,28 +2486,79 @@
     color: var(--danger);
 }
 
-/* ── 全屏分组表：照源项目 ResultPage（10 列 + 系统小计行 + 双语表头 + 斑马纹）── */
+/* ── 全屏：工具栏一行三段（标题 flex:none / 说明 flex:1 右对齐 nowrap / 按钮 flex:none）── */
 .bom-full {
     display: flex;
     flex-direction: column;
+    min-height: 0;
+}
+
+.bom-full-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 2px 9px;
+    min-width: 0;
+}
+
+.bom-full-bar>b {
+    flex: none;
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--ink);
+    white-space: nowrap;
 }
 
 .bom-full-meta {
-    margin-left: auto;
-    margin-right: 6px;
+    flex: 1;
+    min-width: 0;
+    text-align: right;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: 10px;
     color: var(--ink-soft);
     font-variant-numeric: tabular-nums;
 }
 
+.bom-full-acts {
+    flex: none;
+    display: flex;
+    gap: 6px;
+}
+
+.bom-mini-btn {
+    height: var(--bom-ctl-h);
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--solid);
+    color: var(--ink);
+    font: inherit;
+    font-size: 10px;
+    line-height: 1;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.bom-mini-btn:hover {
+    background: var(--canvas-param-hover);
+}
+
+/* 表格容器：横向滚动兜底，绝不给表格压字的机会 */
+.bom-ftable-wrap {
+    min-height: 0;
+    overflow: auto;
+}
+
 .bom-ftable {
     width: 100%;
+    min-width: 860px;
     border-collapse: collapse;
     table-layout: fixed;
     font-size: 10px;
 }
 
-/* 双语表头：中文主字 + 英文小字（源项目 th-cn / th-en 两行）*/
 .bom-ftable th {
     position: sticky;
     top: 0;
@@ -2332,6 +2568,7 @@
     background: var(--solid);
     text-align: left;
     vertical-align: bottom;
+    white-space: nowrap;
 }
 
 .bom-ftable th .th-cn {
@@ -2350,8 +2587,8 @@
 }
 
 .bom-ftable td {
-    padding: 0 8px;
     height: 24px;
+    padding: 0 8px;
     color: var(--ink);
     white-space: nowrap;
     overflow: hidden;
@@ -2359,7 +2596,6 @@
     border-bottom: 1px solid color-mix(in srgb, var(--line-soft) 55%, transparent);
 }
 
-/* 斑马纹（源项目 .alt）*/
 .bom-ftable tr.alt td {
     background: color-mix(in srgb, var(--canvas-param-fill) 55%, transparent);
 }
@@ -2369,7 +2605,7 @@
     font-variant-numeric: tabular-nums;
 }
 
-/* 系统小计行 = 折叠开关（中文加粗 / 英文不加粗；整行可点、可用键盘）*/
+/* 系统小计行 = 折叠开关（中文加粗 / 英文不加粗；整行可点、可键盘）*/
 .rp-group-sub {
     cursor: pointer;
     background: color-mix(in srgb, var(--canvas-param-fill) 85%, transparent);
@@ -2380,9 +2616,9 @@
 }
 
 .rp-group-sub td {
+    height: 30px;
     border-top: 1px solid var(--line-soft);
     border-bottom: 1px solid var(--line-soft);
-    height: 30px;
 }
 
 .rp-group-sub .cn {
@@ -2409,7 +2645,7 @@
     color: var(--ink-soft);
 }
 
-/* ── 异常 / 报错清单：左侧色条 + 可点定位 ── */
+/* ── 异常 / 报错清单 ── */
 .bom-alerts {
     display: grid;
     gap: 5px;
@@ -2473,7 +2709,6 @@ button.bom-alert:disabled {
     color: var(--ink-faint);
 }
 
-/* 严重度色条（引擎已算好 severity，这里只上色，不重算） */
 .bom-alert.sev-high {
     border-left-color: var(--danger);
 }
