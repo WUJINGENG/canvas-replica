@@ -43,6 +43,10 @@ import { layoutModelOf } from "../flow/queries";
 import { BOARD_PRESETS, DEFAULT_LAYOUT_PARAMS, TIME_PRESETS } from "../layout/params";
 import { LayoutStage } from "../layout/LayoutStage";
 import { normalizePolygonToOrigin } from "../layout/virtualStrip";
+/* 利用率写回：唯一读写口（登记 business.layout.utilWritten；用户 2026-11-11 定稿手动写回）*/
+import { writeUtil, revokeUtil, writtenUtilOf, currentUtilOf } from "../layout/utilWrite";
+/* 一维排版（木方）面板：算法移植自源码 wood-layout/layout.js */
+import { Wood1DPanel } from "../layout/wood1dPanel";
 /* 容器轮廓导入：复用 DXF 节点同一个解析器（不新增第二套解析）*/
 import { parseDxfBytes, sha256OfBytes } from "../dxf/parse-dxf";
 
@@ -75,6 +79,17 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const [openStandard, setOpenStandard] = useState(false);
     const [openParts, setOpenParts] = useState(true);
 
+    /**
+     * 排版方式两态（用户 2026-11-11 定稿：接一维排版，标签页切换）：
+     *   · 2d = 二维排版 —— 在板材/卷材上排零件轮廓（环保板材/人造革/头层牛皮/海绵… 9 类）
+     *   · 1d = 一维排版 —— 整根木方切成多段（木方）
+     * 源项目口径（materialUsage.js LAYOUT_DIMENSIONS）：分页按**排版方式**分，
+     *   不按业务系统分 —— 一件活怎么排，取决于料的形状。
+     */
+    const [dim, setDim] = useState<"2d" | "1d">("2d");
+    /** 写回提示条（一次性文案；成功/失败都写这里）*/
+    const [writeNotice, setWriteNotice] = useState("");
+
     /** 面板展开态（标的 Yo）*/
 
     /**
@@ -94,6 +109,47 @@ export function LayoutNode({ node }: NodeBodyProps) {
             }),
         );
     };
+
+    /**
+     * ★ 写回利用率（用户 2026-11-11 定稿：**手动**，不自动）。
+     *   登记进 business.layout.utilWritten（唯一口 layout/utilWrite.ts）；
+     *   变换卡下次渲染经 nestingProducer 收到 → 变成一条「利用率 …（排版）」胶囊。
+     *   不点写回 → 排版数字永远只是建议，什么都不改。
+     *
+     * 校验（类别空 / util<=0 / util>=1）在 writeUtil 里做，返回 { ok, reason }，
+     *   这里只负责把 reason 显示出来 —— 校验规则不许在卡片里再写一遍。
+     *
+     * @param category 物料类别（登记键一段）
+     * @param name     规格名（一维逐原料规格；二维留空 = 整类别）
+     * @param util     当前排版算出的利用率（0~1）
+     */
+    const doWriteUtil = useCallback(
+        (category: string, name: string | undefined, util: number) => {
+            if (!editable) return;
+            /* 校验先用当前节点跑一遍（writeUtil 是纯函数，probe 不产生副作用）：
+               失败 → 只提示不提交；成功 → 再基于最新节点正式写。
+               ⚠ 提示 setState 必须放在 updateNode 回调**外面** ——
+                 回调里 setState 属于渲染期更新，严格模式会双跑、提示会闪。 */
+            const probe = writeUtil(node, category, name, util);
+            if (!probe.ok) { setWriteNotice(probe.reason ?? "写回失败"); return; }
+            doc.updateNode(node.id, (cur) => {
+                const r = writeUtil(cur, category, name, util);
+                return r.ok && r.node ? r.node : cur;
+            });
+            setWriteNotice(`已写回 ${category}${name ? " / " + name : ""} —— 去「变换」看胶囊`);
+        },
+        [doc, editable, node],
+    );
+
+    /** 撤销写回（删登记 → 变换那边的自动操作下次渲染自然消失；派生数据不写节点）*/
+    const doRevokeUtil = useCallback(
+        (category: string, name: string | undefined) => {
+            if (!editable) return;
+            doc.updateNode(node.id, (cur) => revokeUtil(cur, category, name));
+            setWriteNotice(`已撤销写回：${category}${name ? " / " + name : ""}`);
+        },
+        [doc, editable, node.id],
+    );
 
     /**
      * 容器轮廓（皮张/板）：存在 `layout.containers`，**不在 params 里**
@@ -218,26 +274,38 @@ export function LayoutNode({ node }: NodeBodyProps) {
      */
     const bestViewEnabled = bestViewOn || !!running?.preview || !!savedResult;
 
-    const statusText = isRunningNow
-        ? runState?.phase || "排样中"
-        : runState?.status === "error"
-          ? "排样失败"
-          : !model.hasRows
-            ? "等待接料"
-            : missing > 0
-              ? "缺几何"
-              : savedResult
-                ? `${savedResult.sheets} 张`
-                : "就绪";
-    const statusTone: "ok" | "warn" | "error" | "muted" = isRunningNow
-        ? "ok"
-        : runState?.status === "error"
-          ? "error"
-          : !model.hasRows
-            ? "muted"
-            : missing > 0
-              ? "warn"
-              : "ok";
+    /*
+     * 一维排版（木方）不跑后端排样，没有「排样中 / N 张 / 缺几何」这些二维状态：
+     *   状态只看有没有接到料，逐规格的根数/利用率在面板里显示。
+     */
+    const statusText = dim === "1d"
+        ? model.hasRows
+            ? "一维就绪"
+            : "等待接料"
+        : isRunningNow
+          ? runState?.phase || "排样中"
+          : runState?.status === "error"
+            ? "排样失败"
+            : !model.hasRows
+              ? "等待接料"
+              : missing > 0
+                ? "缺几何"
+                : savedResult
+                  ? `${savedResult.sheets} 张`
+                  : "就绪";
+    const statusTone: "ok" | "warn" | "error" | "muted" = dim === "1d"
+        ? model.hasRows
+          ? "ok"
+          : "muted"
+        : isRunningNow
+          ? "ok"
+          : runState?.status === "error"
+            ? "error"
+            : !model.hasRows
+              ? "muted"
+              : missing > 0
+                ? "warn"
+                : "ok";
 
     const presetKey =
         BOARD_PRESETS.find(([key]) => {
@@ -259,6 +327,18 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const missingNoMatch = missingParts.filter((p) => !!p.name);
     /** 有几何、真能排的零件数 */
     const usableCount = (group?.parts.length ?? 0) - missingParts.length;
+
+    /**
+     * ★ 二维写回的"当前建议值"与"已登记值"（用户 2026-11-11 定稿手动写回）。
+     *   · 当前 = currentUtilOf(savedResult)（metrics 唯一 owner 算出来的）
+     *   · 已登记 = writtenUtilOf(node, 类别)（那一刻的快照）
+     *   两者都显示：登记过但数字变了 → 「已写回 X%（当前 Y%，点击更新）」，
+     *   用户看得见差异、自己决定要不要更新 —— 不自动跟。
+     */
+    const utilCategory = group?.category ?? "";
+    const utilNow = currentUtilOf(savedResult);
+    const utilWrittenEntry = utilCategory ? writtenUtilOf(node, utilCategory) : null;
+    const utilStale = !!utilWrittenEntry && Math.abs(utilWrittenEntry.util - utilNow) > 1e-9;
 
     /**
      * 能开始排样：可编辑 + 有零件 + **至少一件有几何** + 当前没在跑。
@@ -332,6 +412,56 @@ export function LayoutNode({ node }: NodeBodyProps) {
                     <>
                         {/* 滚动区（照轮廓卡 .contour-scroll）：三个折叠块 */}
                         <div className="contour-scroll" {...V}>
+                            {/*
+                              ══ 排版方式两态（用户 2026-11-11：接一维排版，标签页切换）══
+                              源项目按「排版方式」分页而不是按业务系统：一件活怎么排取决于料的形状
+                              （materialUsage.js LAYOUT_DIMENSIONS 原文）。
+                              一维 = 整根料切成多段（木方）；二维 = 在板/卷材上排轮廓（9 类）。
+                            */}
+                            <div className="mj-mode-tabs layout-dim-tabs" {...V}>
+                                <button
+                                    type="button"
+                                    className={dim === "2d" ? "on" : ""}
+                                    onClick={() => setDim("2d")}
+                                    title="在板材/卷材上排零件轮廓（环保板材、人造革、头层牛皮、海绵…）"
+                                    {...V}
+                                >
+                                    二维排版
+                                </button>
+                                <button
+                                    type="button"
+                                    className={dim === "1d" ? "on" : ""}
+                                    onClick={() => setDim("1d")}
+                                    title="整根木方切成多段（切割方案 + 根数 + 利用率）"
+                                    {...V}
+                                >
+                                    一维排版
+                                </button>
+                            </div>
+
+                            {writeNotice ? (
+                                <div className="layout-write-notice" {...V}>
+                                    {writeNotice}
+                                    <button
+                                        type="button"
+                                        className="layout-write-notice-x"
+                                        title="关闭提示"
+                                        onClick={() => setWriteNotice("")}
+                                        {...V}
+                                    >
+                                        ×
+                                    </button>
+                                </div>
+                            ) : null}
+
+                            {dim === "1d" ? (
+                                <Wood1DPanel
+                                    node={node}
+                                    onWriteBack={(it) => doWriteUtil(it.category, it.name, it.util)}
+                                    onRevoke={(category, name) => doRevokeUtil(category, name)}
+                                />
+                            ) : (
+                            <>
                             <Block
                                 icon={CONTOUR_ICONS.PARAMS}
                                 title="排版参数"
@@ -659,10 +789,74 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                     </div>
                                 )}
                             </Block>
+
+                            {/*
+                              ══ 写回利用率（用户 2026-11-11 定稿：**手动**，不自动）══
+                              排样算出的只是建议值（套数/刀口/余料策略一变它就变）；
+                              用户点「写回」才登记 → 变换收到 → 变成一条 setUtil 操作。
+                              重排后数字变了**不自动跟**：显示「已写回 X%（与新结果不一致）」，
+                              用户自己决定要不要更新 —— 每次变化都过用户的手。
+                              二维按「类别」整体写（name 留空）；一维逐原料规格写（见 Wood1DPanel）。
+                            */}
+                            <div className="layout-writeback" {...V}>
+                                <span className="layout-writeback-label" {...V}>
+                                    写回利用率
+                                </span>
+                                {utilNow > 0 ? (
+                                    <>
+                                        <b className="layout-writeback-now" {...V}>
+                                            当前 {(utilNow * 100).toFixed(2)}%
+                                        </b>
+                                        {utilWrittenEntry ? (
+                                            <span className={`layout-writeback-done${utilStale ? " stale" : ""}`} {...V}>
+                                                已写回 {(utilWrittenEntry.util * 100).toFixed(2)}%
+                                                {utilStale ? "（与新结果不一致）" : ""}
+                                            </span>
+                                        ) : null}
+                                        <button
+                                            type="button"
+                                            className="layout-writeback-btn"
+                                            disabled={!editable}
+                                            title={
+                                                utilWrittenEntry
+                                                    ? utilStale
+                                                        ? `用当前 ${(utilNow * 100).toFixed(2)}% 更新「${utilCategory}」的写回`
+                                                        : `重新登记「${utilCategory}」= ${(utilNow * 100).toFixed(2)}%`
+                                                    : `把「${utilCategory}」当前利用率 ${(utilNow * 100).toFixed(2)}% 交给变换`
+                                            }
+                                            onPointerDown={(e) => e.stopPropagation()}
+                                            onClick={() => doWriteUtil(utilCategory, undefined, utilNow)}
+                                            {...V}
+                                        >
+                                            {utilWrittenEntry ? (utilStale ? "更新写回" : "重新写回") : "写回"}
+                                        </button>
+                                        {utilWrittenEntry ? (
+                                            <button
+                                                type="button"
+                                                className="layout-writeback-revoke"
+                                                disabled={!editable}
+                                                title={`撤销「${utilCategory}」的写回（变换那边的对应操作会消失）`}
+                                                onPointerDown={(e) => e.stopPropagation()}
+                                                onClick={() => doRevokeUtil(utilCategory, undefined)}
+                                                {...V}
+                                            >
+                                                撤销
+                                            </button>
+                                        ) : null}
+                                    </>
+                                ) : (
+                                    <small className="layout-writeback-wait" {...V}>
+                                        {savedResult ? "这一版没算出利用率" : "排一次样后出现建议值"}
+                                    </small>
+                                )}
+                            </div>
+                            </>
+                            )}
                         </div>
                     </>
                 }
                 note={
+                    dim === "2d" ? (
                     isRunningNow
                         ? `正在排样：${runState?.phase || "探索中"}…（可随时停止）`
                         : runState?.status === "error"
@@ -689,8 +883,20 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                       : "") +
                                   "（利用率见画布逐张标注）"
                                 : "准备就绪 · 下方是排版预览"
+                    ) : (
+                        /* 一维排版：不跑后端、没有排样图，note 只说数据状态 */
+                        !model.hasRows
+                            ? "连用料表 / 核对表后自动算切割方案（只处理「木方」行）"
+                            : "一维切割方案实时计算 · 利用率需手动点「写回」才生效"
+                    )
                 }
                 footerActions={
+                    /*
+                     * 「开始排版 / 停止 / 最佳效果」全是**二维排样**的键（跑后端引擎）。
+                     * 一维排版是前端纯函数实时算的（prepareWoodLayout/layoutWood），
+                     * 没有"跑一次"这个动作 → 这些键一维下不出现（出现了点了也没意义）。
+                     */
+                    dim === "2d" ? (
                     /* 照轮廓卡：图标 + 文字，主键用 .generation-card-graph-run（蓝底）*/
                     <span className="contour-footer-actions" {...V}>
                         {isRunningNow ? (
@@ -780,6 +986,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                         </button>
                         )}
                     </span>
+                    ) : null
                 }
             />
 
@@ -795,6 +1002,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
               ⚠ 显隐用"选中态"（active），不要用 editable：
                 editable 含 EDITABLE_SCALE_THRESHOLD = 0.72，缩小时面板会整块消失。
             */}
+            {/* 画布面板（排样图）是二维专属：一维没有 savedResult 排样图，
+               显示空的/上一版二维图会误导 → 一维下整块不渲染 */}
+            {dim === "2d" && (
             <DropPanel
                 active={isActive}
                 expanded={expanded}
@@ -807,6 +1017,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
             >
                 {stageSlot}
             </DropPanel>
+            )}
         </>
     );
 }

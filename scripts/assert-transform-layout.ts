@@ -36,9 +36,9 @@ const BF = readFileSync("src/app/editor/business/businessFlow.ts", "utf8");
 ok("A1 sourceKind 含 layoutUtil", /"layoutUtil"/.test(SRC));
 ok("A2 payload 是 { category, util }", /layoutUtil" → \{ category: string; util: number \}/.test(SRC));
 ok("A3 producers 注册了 nesting", /\["nesting", nestingProducer\]/.test(PRO));
-/* 修复后 producer 不再自己判断官方值，改为调用 utilizationOf（利用率唯一 owner）。
-   这条断言同步改成验证"调的是唯一 owner"，而不是验证某段实现细节。*/
-ok("A4 producer 调 utilizationOf（唯一 owner）", /utilizationOf\(/.test(PRO));
+/* 2026-11-11 反写改手动：producer 不再自己算利用率（算法 owner 上移到
+   metrics.resultUtilizationDecimal，由排版卡写回那一刻调用），只读 utilWritten 登记。*/
+ok("A4 producer 只读写回登记（不再自动算）", /utilWritten/.test(PRO) && !/utilizationOf\(/.test(PRO));
 ok("A4b producer 仍不拿 0 顶替", /if \(!\(util > 0\)\) continue;/.test(PRO));
 ok("A5 producer 不拿 0 顶替", /if \(!\(util > 0\)\) continue;/.test(PRO));
 ok("A6 变换卡有 util 输入口", /id: "util"/.test(ND));
@@ -148,6 +148,43 @@ const manualUtil: TransformOp = { type: "setUtil", category: "海绵", util: 0.9
     ok("E4 自动文案带（排版）", transformLabel(auto).includes("（排版）"));
     ok("E5 手工文案不带", !transformLabel(manual).includes("（排版）"));
     ok("E6 isFromLayout", isFromLayout(auto) === true && isFromLayout(manual) === false);
+}
+
+/* ══════ F 逐规格写回（一维：同类别不同原料规格分开，不互相顶替）══════ */
+{
+    const src2 = (category: string, name: string, util: number): FlowSource => ({
+        fromNodeId: "n-layout", fromPort: "", sourceKind: "layoutUtil",
+        identity: category + "\u0000" + name, payload: { category, name, util },
+    });
+    const ops = layoutUtilOpsOf([src2("木方", "2000*17*27", 0.62), src2("木方", "2500*20*30", 0.55)]);
+    eq("F1 同类别两规格 → 两条 op", ops.length, 2);
+    eq("F2 op 带上规格名 name", ops.map((o) => o.name), ["2000*17*27", "2500*20*30"]);
+
+    /* 合并判据 = 类别+规格名：同 category 不同 name 不互相顶替 */
+    const merged = mergeLayoutUtils([], [
+        { category: "木方", name: "2000*17*27", util: 0.62 },
+        { category: "木方", name: "2500*20*30", util: 0.55 },
+    ]);
+    eq("F3 合并保留两条不同规格", merged.length, 2);
+
+    /* 手工设了某规格 → 该规格不再插自动，但另一规格仍插 */
+    const oneManual = mergeLayoutUtils(
+        [{ type: "setUtil", category: "木方", name: "2000*17*27", util: 0.9 } as TransformOp],
+        [{ category: "木方", name: "2000*17*27", util: 0.62 }],
+    );
+    eq("F4 手工规格优先（不插同名自动）", oneManual.length, 1);
+    ok("F5 手工那条不带 fromLayout", oneManual[0].type === "setUtil" && (oneManual[0] as { fromLayout?: boolean }).fromLayout !== true);
+
+    /* 同 category 不同 name：手工只占一个，另一个仍自动插入 */
+    const mixed = mergeLayoutUtils(
+        [{ type: "setUtil", category: "木方", name: "2000*17*27", util: 0.9 } as TransformOp],
+        [
+            { category: "木方", name: "2000*17*27", util: 0.62 },
+            { category: "木方", name: "2500*20*30", util: 0.55 },
+        ],
+    );
+    eq("F6 未手工的规格仍自动插入", mixed.length, 2);
+    ok("F7 第二条是自动（带 fromLayout）", mixed[1].type === "setUtil" && (mixed[1] as { fromLayout?: boolean }).fromLayout === true);
 }
 
 console.log(`\n[变换·排版利用率] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);

@@ -3001,3 +3001,334 @@ button.bom-alert:disabled {
     border-style: dashed;
     color: var(--ink-faint);
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+   排版 · 二维/一维标签页 + 利用率写回（用户 2026-11-11 定稿）
+   ──────────────────────────────────────────────────────────────────────
+   语义配色（全部走项目既有令牌，不写死色值）：
+     · 写回（提交）      → var(--accent)          与"增/前进"同族
+     · 撤销（移除登记）  → var(--danger) 描边      与"删除"同族
+     · 已写回但与新结果不一致 → var(--warn)        提醒"数字变了，要不要更新"
+   标签页复用 .mj-mode-tabs（时间档那套分段控件），只把列数从 3 改 2。
+   ══════════════════════════════════════════════════════════════════════ */
+
+/* 二维/一维切换：两列（默认 mj-mode-tabs 是三列）*/
+.layout-dim-tabs {
+    grid-template-columns: repeat(2, 1fr);
+    margin-bottom: 2px;
+}
+
+/* 写回提示条（成功/失败都写这里，一次性）*/
+.layout-write-notice {
+    position: relative;
+    padding: 6px 22px 6px 9px;
+    border: 1px solid var(--line-soft);
+    border-radius: 9px;
+    background: var(--canvas-param-fill);
+    color: var(--ink-soft);
+    font: 500 9.5px/1.5 var(--font);
+}
+
+.layout-write-notice-x {
+    position: absolute;
+    top: 4px;
+    right: 5px;
+    width: 15px;
+    height: 15px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--ink-faint);
+    font: 600 12px/1 var(--font);
+    cursor: pointer;
+}
+
+.layout-write-notice-x:hover {
+    color: var(--danger);
+}
+
+/* ── 写回利用率行（二维）── */
+.layout-writeback {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 10px;
+    border: 1px solid var(--line-soft);
+    border-radius: 11px;
+    background: var(--canvas-param-fill);
+}
+
+.layout-writeback-label {
+    color: var(--ink-soft);
+    font: 600 9.5px/1 var(--font);
+}
+
+.layout-writeback-now {
+    color: var(--ink);
+    font: 700 10.5px/1 var(--font);
+    font-variant-numeric: tabular-nums;
+}
+
+.layout-writeback-done {
+    color: var(--ink-faint);
+    font: 500 9px/1 var(--font);
+    font-variant-numeric: tabular-nums;
+}
+
+/* 已写回但和当前结果对不上 → warn（"要不要更新"）*/
+.layout-writeback-done.stale {
+    color: var(--warn);
+}
+
+.layout-writeback-btn {
+    height: 22px;
+    padding: 0 10px;
+    border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line-soft));
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--accent) 10%, var(--canvas-param-fill));
+    color: var(--accent);
+    font: 700 9.5px/1 var(--font);
+    cursor: pointer;
+}
+
+.layout-writeback-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 18%, var(--canvas-param-fill));
+}
+
+.layout-writeback-btn:disabled {
+    opacity: 0.42;
+    cursor: default;
+}
+
+.layout-writeback-revoke {
+    height: 22px;
+    padding: 0 8px;
+    border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--line-soft));
+    border-radius: 7px;
+    background: transparent;
+    color: var(--danger);
+    font: 600 9px/1 var(--font);
+    cursor: pointer;
+}
+
+.layout-writeback-revoke:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+.layout-writeback-revoke:disabled {
+    opacity: 0.42;
+    cursor: default;
+}
+
+.layout-writeback-wait {
+    color: var(--ink-faint);
+    font: 400 9px/1 var(--font);
+}
+
+/* ══════════════ 一维排版面板（木方）══════════════ */
+.wood1d-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+.wood1d-params {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.wood1d-field {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--ink-soft);
+    font: 500 9.5px/1 var(--font);
+}
+
+.wood1d-field input {
+    width: 58px;
+    height: 22px;
+    padding: 0 5px;
+    border: 1px solid var(--line-soft);
+    border-radius: 7px;
+    background: var(--canvas-param-fill);
+    color: var(--ink);
+    font: 500 9.5px/1 var(--font);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.wood1d-field small {
+    color: var(--ink-faint);
+    font: 400 8.5px/1 var(--font);
+}
+
+.wood1d-empty {
+    padding: 14px 10px;
+    border: 1px dashed var(--line);
+    border-radius: 11px;
+    color: var(--ink-faint);
+    font: 400 9.5px/1.6 var(--font);
+    text-align: center;
+}
+
+/* 异常提示（截面缺失 / 原料长度兜底 / 超长件）→ warn 语义 */
+.wood1d-issues {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.wood1d-issue {
+    padding: 5px 8px;
+    border-left: 2px solid var(--warn);
+    border-radius: 0 7px 7px 0;
+    background: color-mix(in srgb, var(--warn) 8%, transparent);
+    color: var(--ink-soft);
+    font: 400 9px/1.5 var(--font);
+}
+
+.wood1d-results {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.wood1d-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 9px 10px;
+    border: 1px solid var(--line-soft);
+    border-radius: 11px;
+    background: var(--canvas-param-fill);
+}
+
+.wood1d-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+}
+
+.wood1d-head > b {
+    color: var(--ink);
+    font: 600 10px/1 var(--font);
+}
+
+.wood1d-meta {
+    color: var(--ink-soft);
+    font: 400 9px/1 var(--font);
+    font-variant-numeric: tabular-nums;
+}
+
+.wood1d-meta em {
+    color: var(--ink);
+    font-style: normal;
+    font-weight: 700;
+}
+
+.wood1d-written {
+    color: var(--ink-faint);
+    font: 500 8.5px/1 var(--font);
+    font-variant-numeric: tabular-nums;
+}
+
+.wood1d-written.stale {
+    color: var(--warn);
+}
+
+.wood1d-writeback {
+    height: 20px;
+    padding: 0 9px;
+    border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line-soft));
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--accent) 10%, var(--canvas-param-fill));
+    color: var(--accent);
+    font: 700 9px/1 var(--font);
+    cursor: pointer;
+}
+
+.wood1d-writeback:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 18%, var(--canvas-param-fill));
+}
+
+.wood1d-writeback.done {
+    border-color: color-mix(in srgb, var(--accent) 20%, var(--line-soft));
+    background: transparent;
+}
+
+.wood1d-writeback:disabled {
+    opacity: 0.42;
+    cursor: default;
+}
+
+.wood1d-revoke {
+    height: 20px;
+    padding: 0 7px;
+    border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--line-soft));
+    border-radius: 6px;
+    background: transparent;
+    color: var(--danger);
+    font: 600 8.5px/1 var(--font);
+    cursor: pointer;
+}
+
+.wood1d-revoke:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+.wood1d-revoke:disabled {
+    opacity: 0.42;
+    cursor: default;
+}
+
+/* 逐根切割方案 */
+.wood1d-cuts {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding-left: 2px;
+}
+
+.wood1d-cut {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    font: 400 9px/1.4 var(--font);
+    font-variant-numeric: tabular-nums;
+}
+
+.wood1d-cut-idx {
+    color: var(--ink-faint);
+    font-weight: 600;
+}
+
+.wood1d-seg {
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--canvas-param-fill);
+    color: var(--ink-soft);
+}
+
+.wood1d-cut-free {
+    color: var(--ink-faint);
+}
+
+.wood1d-more {
+    color: var(--ink-faint);
+    font: 400 8.5px/1 var(--font);
+}
+
+.wood1d-warn {
+    padding: 4px 7px;
+    border-left: 2px solid var(--danger);
+    border-radius: 0 6px 6px 0;
+    background: color-mix(in srgb, var(--danger) 7%, transparent);
+    color: var(--ink-soft);
+    font: 400 8.5px/1.4 var(--font);
+}

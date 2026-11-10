@@ -37,7 +37,7 @@ export function opKey(op: TransformOp): string {
         case "setPrice": return `setPrice|${op.category}|${op.name ?? ""}`;
         /* 自动（排版给的）与手工的 setUtil 是两类，键必须区分 ——
            否则手工那条会被自动的当成"同键已存在"而互相覆盖 */
-        case "setUtil": return `setUtil|${op.category}|${op.fromLayout === true ? "layout" : "manual"}`;
+        case "setUtil": return `setUtil|${op.category}|${op.name ?? ""}|${op.fromLayout === true ? "layout" : "manual"}`;
         default: return String((op as { type?: string }).type ?? "");
     }
 }
@@ -137,7 +137,7 @@ export function transformLabel(t: TransformOp): string {
             return `尺寸 ${t.delta > 0 ? "+" : ""}${t.delta}${t.spec ? `（${t.spec}）` : ""}`;
         case "setPrice": return `价 ${t.category}${t.name ? "/" + t.name : ""} = ${t.price}`;
         case "setUtil":
-            return `利用率 ${t.category} = ${Math.round((Number(t.util) || 0) * 100)}%${t.fromLayout === true ? "（排版）" : ""}`;
+            return `利用率 ${t.category}${t.name ? " / " + t.name : ""} = ${Math.round((Number(t.util) || 0) * 100)}%${t.fromLayout === true ? "（排版）" : ""}`;
         default: return String((t as { type?: string }).type ?? "");
     }
 }
@@ -159,7 +159,7 @@ export function transformSummary(t: TransformOp): string {
         }
         case "setPrice": return `价${t.name || t.category}=${t.price}`;
         case "setUtil":
-            return `利用率${t.category}=${Math.round((Number(t.util) || 0) * 100)}%${t.fromLayout === true ? "（排版）" : ""}`;
+            return `利用率${t.category}${t.name ? "/" + t.name : ""}=${Math.round((Number(t.util) || 0) * 100)}%${t.fromLayout === true ? "（排版）" : ""}`;
         default: return "";
     }
 }

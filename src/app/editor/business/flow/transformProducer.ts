@@ -97,12 +97,9 @@ export const transformProducer: SourceProducer = (node, ctx) => {
         ? collectInboundSources(ctx.nodes, ctx.connections, node.id, ctx.producers)
         : [];
 
-    /* 操作 = 节点里存的 + 排版自动合并的（排版给利用率 → 变成 setUtil）*/
+    /* 操作 = 节点里存的 + 排版写回登记的（用户点过「写回利用率」才进来）*/
     const layoutUtils = layoutUtilOpsOf(sources);
-    const ops: TransformOp[] = mergeLayoutUtils(
-        transformOpsOf(node),
-        layoutUtils.map((o) => ({ category: o.category, util: o.util })),
-    );
+    const ops: TransformOp[] = mergeLayoutUtils(transformOpsOf(node), layoutUtils);
 
     const upstream = rowsOf(sources);
     if (!upstream) return [];                    // 没接上游 → 不产出（不猜、不传空壳）

@@ -21,7 +21,7 @@ import { businessOf } from "../types";
 import { tableConfigOf } from "../../nodes/table/tableModel";
 import type { FlowSource, SourceProducer } from "./source";
 import { nodeTypeOf } from "./source";
-import { utilizationOf } from "../layout/metrics";
+import { utilWriteKeyParse } from "../layout/metrics";
 import { transformProducer } from "./transformProducer";
 import { cachedDxfParts } from "../dxf/use-dxf-parts";
 
@@ -176,59 +176,36 @@ const rowsProducer: SourceProducer = (node) => {
  *   只取它的"官方口径优先"分支（nestSummary.utilization）—— 那条不依赖需求面积；
  *   拿不到官方值（=0）就**不产出这一类**，绝不拿 0 顶替（0% 会把用量算成 0）。
  */
+/**
+ * 排版节点 → 变换：**只产出用户手动写回过的利用率**。
+ *
+ * ★ 2026-11-11 用户定稿（反写从自动改手动）：
+ *   以前排版一算完就把利用率塞给变换 —— 但排出来的数只是**建议值**
+ *   （套数、刀口、余料策略一变它就变），自动生效等于替用户做决定。
+ *   现在必须用户在排版卡点过「写回利用率」→ 登记进 business.layout.utilWritten → 这里才产出。
+ *   重排后数字变了**不自动跟**：排版卡显示「已写回 X%（当前 Y%，点击更新）」，
+ *   用户再点一次才更新 —— 每次变化都过用户的手。
+ *
+ * 利用率算法不在这里：读登记里的快照值就行。
+ *   "从一份排版结果算利用率"的唯一 owner = layout/metrics.ts 的 resultUtilizationDecimal
+ *   （排版卡写回那一刻调用它，把结果存进登记）。
+ */
 const nestingProducer: SourceProducer = (node) => {
-    const biz = businessOf(node) as { layout?: { results?: Record<string, unknown> } } | undefined;
-    const results = biz?.layout?.results;
-    if (!results) return [];
-
+    const written = businessOf(node)?.layout?.utilWritten;
+    if (!written) return [];
     const out: FlowSource[] = [];
-    for (const [category, raw] of Object.entries(results)) {
-        const name = String(category ?? "").trim();
-        if (!name) continue;
-        /*
-         * 利用率调 utilizationOf（**唯一 owner**，layout/metrics.ts:73）——
-         * 上版这里自己判断 nestSummary.utilization，等于写了第二套算法，
-         * 结果"排版结果没存 nestSummary 时算不出来 → 变换收不到"（诊断实测 0 条）。
-         *
-         * 它需要的三个量都从 BusinessLayoutResult 拿：
-         *   · result      → mode / stripWidth / nestSummary（官方值优先）
-         *   · totalArea   → nestSummary.totalPartAreaMm2（需求面积）
-         *   · materialW   → costproPlateW（材料宽度）
-         */
-        const r = raw as {
-            mode?: "strip" | "sheets";
-            stripWidth?: number;
-            nestSummary?: { utilization?: number; totalPartAreaMm2?: number };
-            costproPlateW?: number;
-            costproPlates?: Array<{ utilization?: number }>;
-        };
-        const totalArea = Number(r?.nestSummary?.totalPartAreaMm2) || 0;
-        const materialW = Number(r?.costproPlateW) || 0;
-        const percent = utilizationOf(
-            {
-                mode: r?.mode === "strip" ? "strip" : "sheets",
-                stripWidth: Number(r?.stripWidth) || 0,
-                ...(r?.nestSummary ? { nestSummary: r.nestSummary as never } : {}),
-            },
-            totalArea,
-            materialW,
-        );
-
-        /* 末级兜底：逐板官方利用率取平均（后端 bins 口径；只有面板上显示过才算过）。
-           仍然 > 0 才采用 —— 拿不到就不产出，绝不用 0 顶替（0% 会把用量算成 0）。*/
-        const plates = Array.isArray(r?.costproPlates) ? r.costproPlates : [];
-        const plateUtils = plates.map((p) => Number(p?.utilization) || 0).filter((v) => v > 0);
-        const fallback = plateUtils.length ? plateUtils.reduce((a, b) => a + b, 0) / plateUtils.length : 0;
-
-        const util = percent > 0 ? percent / 100 : fallback > 0 ? fallback / 100 : 0;
-        if (!(util > 0)) continue;
+    for (const [key, entry] of Object.entries(written)) {
+        const util = Number(entry?.util);
+        if (!(util > 0)) continue;                    // 登记值非法 → 不产出（绝不拿 0 顶替）
+        const { category, name } = utilWriteKeyParse(key);
+        if (!category) continue;
         out.push({
             fromNodeId: node.id,
             fromPort: "",
             sourceKind: "layoutUtil",
-            /* 身份 = 类别：同一类别只有一份利用率，下游按类别对齐 */
-            identity: name,
-            payload: { category: name, util },
+            /* 身份 = 类别+规格名：一维排版同类别不同原料规格要分开对齐 */
+            identity: key,
+            payload: { category, ...(name ? { name } : {}), util },
         });
     }
     return out;

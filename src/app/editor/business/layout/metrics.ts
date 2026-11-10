@@ -90,6 +90,61 @@ export function utilizationOf(
 }
 
 /**
+ * 排版结果 → 材料利用率（0~1；算不出返回 0）。
+ *
+ * ★ "从一份排版结果读利用率"的**唯一 owner**（用户 2026-11-11 反写改手动时抽出）：
+ *   之前这段长在 nestingProducer 里，排版卡想显示/写回就得再抄一遍 —— 两处算法必漂移。
+ *   现在排版卡（显示+写回）与数据流（产出）都调这一个函数。
+ *
+ * 三级口径（依次兜底，全空 = 0；调用方拿到 0 必须当"没有"，绝不能当"利用率 0%"）：
+ *   ① utilizationOf 官方优先（nestSummary.utilization；其次 面积÷(材料宽×已排长)）
+ *   ② 逐板 costproPlates[].utilization 平均（后端 bins 口径 = 面板上显示过的数）
+ */
+export function resultUtilizationDecimal(raw: {
+    mode?: "strip" | "sheets";
+    stripWidth?: number;
+    nestSummary?: { utilization?: number; totalPartAreaMm2?: number };
+    costproPlateW?: number;
+    costproPlates?: Array<{ utilization?: number }>;
+} | null | undefined): number {
+    if (!raw) return 0;
+    const percent = utilizationOf(
+        {
+            mode: raw.mode === "strip" ? "strip" : "sheets",
+            stripWidth: Number(raw.stripWidth) || 0,
+            ...(raw.nestSummary ? { nestSummary: raw.nestSummary as never } : {}),
+        },
+        Number(raw.nestSummary?.totalPartAreaMm2) || 0,
+        Number(raw.costproPlateW) || 0,
+    );
+    if (percent > 0) return percent / 100;
+    const plates = Array.isArray(raw.costproPlates) ? raw.costproPlates : [];
+    const utils = plates.map((p) => Number(p?.utilization) || 0).filter((v) => v > 0);
+    if (!utils.length) return 0;
+    return utils.reduce((a, b) => a + b, 0) / utils.length / 100;
+}
+
+const NUL = String.fromCharCode(0);
+
+/**
+ * 写回登记的键 = 类别 + 规格名。
+ * 一维排版一个类别下有多个原料规格（2000*17*27 / 2500*20*30…），必须分开登记；
+ * 二维按类别整体写，name 传空 → 键退化为"类别+空"，代表整类别。
+ * 用不可见字符连接：类别/名称里带 - * 等常见分隔符也不会撞键（与待排箱桶键同思路）。
+ */
+export function utilWriteKeyOf(category: string, name?: string): string {
+    return `${String(category ?? "").trim()}${NUL}${String(name ?? "").trim()}`;
+}
+
+/** 拆登记键 → { category, name }（name 空串 = 整类别）*/
+export function utilWriteKeyParse(key: string): { category: string; name: string } {
+    const s = String(key ?? "");
+    const at = s.indexOf(NUL);
+    if (at < 0) return { category: s.trim(), name: "" };
+    return { category: s.slice(0, at).trim(), name: s.slice(at + 1).trim() };
+}
+
+/**
  * 逐张 Nest 标注文案（**照 Workspace.tsx:506-518 逐行**）。
  *
  *   Nest N (x1): '板名' (利用率%, 长度mm)

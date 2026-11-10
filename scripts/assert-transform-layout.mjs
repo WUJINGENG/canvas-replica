@@ -2,50 +2,67 @@
 import { readFileSync } from "node:fs";
 
 // src/app/editor/business/transform/transformLayoutUtil.ts
+function itemKey(category, name) {
+  return `${category}${String.fromCharCode(0)}${name}`;
+}
 function layoutUtilsOf(sources) {
   const out = [];
   const seen = /* @__PURE__ */ new Set();
   for (const s of sources) {
     if (s.sourceKind !== "layoutUtil") continue;
     const p = s.payload;
-    const category = String(p?.category ?? s.identity ?? "").trim();
+    const category = String(p?.category ?? "").trim();
+    const name = String(p?.name ?? "").trim();
     const util = Number(p?.util);
     if (!category || !(util > 0)) continue;
     if (util >= 1) continue;
-    if (seen.has(category)) continue;
-    seen.add(category);
-    out.push({ category, util });
+    const k = itemKey(category, name);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ category, name, util });
   }
   return out;
 }
 function layoutUtilOpsOf(sources) {
-  return layoutUtilsOf(sources).map((u) => ({ type: "setUtil", category: u.category, util: u.util, fromLayout: true }));
+  return layoutUtilsOf(sources).map((u) => ({
+    type: "setUtil",
+    category: u.category,
+    ...u.name ? { name: u.name } : {},
+    util: u.util,
+    fromLayout: true
+  }));
 }
 function isFromLayout(op) {
   return op.type === "setUtil" && op.fromLayout === true;
 }
+function utilKeyOf(op) {
+  return itemKey(op.category, String(op.name ?? "").trim());
+}
 function mergeLayoutUtils(current, layoutUtils) {
   const manual = current.filter((t) => !isFromLayout(t));
-  const manualCats = new Set(
-    manual.filter((t) => t.type === "setUtil").map((t) => t.category)
+  const manualKeys = new Set(
+    manual.filter((t) => t.type === "setUtil").map(utilKeyOf)
   );
   const fresh = [];
   for (const u of layoutUtils) {
+    const name = String(u.name ?? "").trim();
     if (!u.category || !(u.util > 0) || u.util >= 1) continue;
-    if (manualCats.has(u.category)) continue;
-    fresh.push({ type: "setUtil", category: u.category, util: u.util, fromLayout: true });
+    if (manualKeys.has(itemKey(u.category, name))) continue;
+    fresh.push({ type: "setUtil", category: u.category, ...name ? { name } : {}, util: u.util, fromLayout: true });
   }
   return [...manual, ...fresh];
 }
 function sameLayoutUtils(current, layoutUtils) {
   const auto = current.filter(isFromLayout);
-  const manualCats = new Set(
-    current.filter((t) => t.type === "setUtil" && !isFromLayout(t)).map((t) => t.category)
+  const manualKeys = new Set(
+    current.filter((t) => t.type === "setUtil" && !isFromLayout(t)).map(utilKeyOf)
   );
-  const expected = layoutUtils.filter((u) => u.util > 0 && u.util < 1 && !manualCats.has(u.category));
+  const expected = layoutUtils.filter(
+    (u) => u.util > 0 && u.util < 1 && !manualKeys.has(itemKey(u.category, String(u.name ?? "").trim()))
+  );
   if (auto.length !== expected.length) return false;
   for (let i = 0; i < auto.length; i += 1) {
-    if (auto[i].category !== expected[i].category) return false;
+    if (utilKeyOf(auto[i]) !== itemKey(expected[i].category, String(expected[i].name ?? "").trim())) return false;
     if (Math.abs(auto[i].util - expected[i].util) > 1e-9) return false;
   }
   return true;
@@ -115,7 +132,7 @@ function opKey(op) {
     /* 自动（排版给的）与手工的 setUtil 是两类，键必须区分 ——
        否则手工那条会被自动的当成"同键已存在"而互相覆盖 */
     case "setUtil":
-      return `setUtil|${op.category}|${op.fromLayout === true ? "layout" : "manual"}`;
+      return `setUtil|${op.category}|${op.name ?? ""}|${op.fromLayout === true ? "layout" : "manual"}`;
     default:
       return String(op.type ?? "");
   }
@@ -134,7 +151,7 @@ function transformLabel(t) {
     case "setPrice":
       return `\u4EF7 ${t.category}${t.name ? "/" + t.name : ""} = ${t.price}`;
     case "setUtil":
-      return `\u5229\u7528\u7387 ${t.category} = ${Math.round((Number(t.util) || 0) * 100)}%${t.fromLayout === true ? "\uFF08\u6392\u7248\uFF09" : ""}`;
+      return `\u5229\u7528\u7387 ${t.category}${t.name ? " / " + t.name : ""} = ${Math.round((Number(t.util) || 0) * 100)}%${t.fromLayout === true ? "\uFF08\u6392\u7248\uFF09" : ""}`;
     default:
       return String(t.type ?? "");
   }
@@ -158,7 +175,7 @@ var BF = readFileSync("src/app/editor/business/businessFlow.ts", "utf8");
 ok("A1 sourceKind \u542B layoutUtil", /"layoutUtil"/.test(SRC));
 ok("A2 payload \u662F { category, util }", /layoutUtil" → \{ category: string; util: number \}/.test(SRC));
 ok("A3 producers \u6CE8\u518C\u4E86 nesting", /\["nesting", nestingProducer\]/.test(PRO));
-ok("A4 producer \u8C03 utilizationOf\uFF08\u552F\u4E00 owner\uFF09", /utilizationOf\(/.test(PRO));
+ok("A4 producer \u53EA\u8BFB\u5199\u56DE\u767B\u8BB0\uFF08\u4E0D\u518D\u81EA\u52A8\u7B97\uFF09", /utilWritten/.test(PRO) && !/utilizationOf\(/.test(PRO));
 ok("A4b producer \u4ECD\u4E0D\u62FF 0 \u9876\u66FF", /if \(!\(util > 0\)\) continue;/.test(PRO));
 ok("A5 producer \u4E0D\u62FF 0 \u9876\u66FF", /if \(!\(util > 0\)\) continue;/.test(PRO));
 ok("A6 \u53D8\u6362\u5361\u6709 util \u8F93\u5165\u53E3", /id: "util"/.test(ND));
@@ -248,6 +265,38 @@ var manualUtil = { type: "setUtil", category: "\u6D77\u7EF5", util: 0.9 };
   ok("E4 \u81EA\u52A8\u6587\u6848\u5E26\uFF08\u6392\u7248\uFF09", transformLabel(auto).includes("\uFF08\u6392\u7248\uFF09"));
   ok("E5 \u624B\u5DE5\u6587\u6848\u4E0D\u5E26", !transformLabel(manual).includes("\uFF08\u6392\u7248\uFF09"));
   ok("E6 isFromLayout", isFromLayout(auto) === true && isFromLayout(manual) === false);
+}
+{
+  const src2 = (category, name, util) => ({
+    fromNodeId: "n-layout",
+    fromPort: "",
+    sourceKind: "layoutUtil",
+    identity: category + "\0" + name,
+    payload: { category, name, util }
+  });
+  const ops = layoutUtilOpsOf([src2("\u6728\u65B9", "2000*17*27", 0.62), src2("\u6728\u65B9", "2500*20*30", 0.55)]);
+  eq("F1 \u540C\u7C7B\u522B\u4E24\u89C4\u683C \u2192 \u4E24\u6761 op", ops.length, 2);
+  eq("F2 op \u5E26\u4E0A\u89C4\u683C\u540D name", ops.map((o) => o.name), ["2000*17*27", "2500*20*30"]);
+  const merged = mergeLayoutUtils([], [
+    { category: "\u6728\u65B9", name: "2000*17*27", util: 0.62 },
+    { category: "\u6728\u65B9", name: "2500*20*30", util: 0.55 }
+  ]);
+  eq("F3 \u5408\u5E76\u4FDD\u7559\u4E24\u6761\u4E0D\u540C\u89C4\u683C", merged.length, 2);
+  const oneManual = mergeLayoutUtils(
+    [{ type: "setUtil", category: "\u6728\u65B9", name: "2000*17*27", util: 0.9 }],
+    [{ category: "\u6728\u65B9", name: "2000*17*27", util: 0.62 }]
+  );
+  eq("F4 \u624B\u5DE5\u89C4\u683C\u4F18\u5148\uFF08\u4E0D\u63D2\u540C\u540D\u81EA\u52A8\uFF09", oneManual.length, 1);
+  ok("F5 \u624B\u5DE5\u90A3\u6761\u4E0D\u5E26 fromLayout", oneManual[0].type === "setUtil" && oneManual[0].fromLayout !== true);
+  const mixed = mergeLayoutUtils(
+    [{ type: "setUtil", category: "\u6728\u65B9", name: "2000*17*27", util: 0.9 }],
+    [
+      { category: "\u6728\u65B9", name: "2000*17*27", util: 0.62 },
+      { category: "\u6728\u65B9", name: "2500*20*30", util: 0.55 }
+    ]
+  );
+  eq("F6 \u672A\u624B\u5DE5\u7684\u89C4\u683C\u4ECD\u81EA\u52A8\u63D2\u5165", mixed.length, 2);
+  ok("F7 \u7B2C\u4E8C\u6761\u662F\u81EA\u52A8\uFF08\u5E26 fromLayout\uFF09", mixed[1].type === "setUtil" && mixed[1].fromLayout === true);
 }
 console.log(`
 [\u53D8\u6362\xB7\u6392\u7248\u5229\u7528\u7387] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);

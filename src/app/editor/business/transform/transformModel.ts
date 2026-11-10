@@ -244,12 +244,15 @@ function setPrice(data: Table1Data, category: string, name: string | undefined, 
  * 统一改利用率（源文件 L339-349）：只按「类别」定位，把这些行的**利用率列**改成给定值（小数，0.85=85%）。
  * 与 setPrice 同样的空操作保护。
  */
-function setUtilization(data: Table1Data, category: string, util: number): Table1Data {
+function setUtilization(data: Table1Data, category: string, util: number, name?: string): Table1Data {
     const cat = trim(category);
+    const nm = trim(name ?? "");
     const u = parseFloat(String(util));
     if (!cat || !Number.isFinite(u)) return data;
     return mapDataRows(data, (r) => {
         if (trim(r[COL.category]) !== cat) return r;
+        /* 限定规格名（一维排版逐原料规格写回）→ 只改同名行；不传 = 整类别 */
+        if (nm && trim(r[COL.name]) !== nm) return r;
         const row = cloneRow(r);
         row[COL.utilization] = String(u);
         return row;
@@ -270,7 +273,7 @@ export type TransformOp =
      * fromLayout=true 表示这条是**排版算出来的**（用户 2026-11-10 定稿的自动接入），
      * 不是用户手工填的 —— 排版重跑时只刷新这类，手工的一根不动。
      */
-    | { type: "setUtil"; category: string; util: number; fromLayout?: boolean };
+    | { type: "setUtil"; category: string; name?: string; util: number; fromLayout?: boolean };
 
 /**
  * 按序执行变换列表（源文件 L474-487）。
@@ -291,7 +294,7 @@ export function applyTransforms(
         else if (t.type === "adjustSize" && t.delta) data = adjustSize(data, t.delta, t.spec);
         else if (t.type === "adjustSizeBySpec" && t.delta) data = adjustSize(data, t.delta, t.spec);
         else if (t.type === "setPrice" && t.category) data = setPrice(data, t.category, t.name, t.price);
-        else if (t.type === "setUtil" && t.category) data = setUtilization(data, t.category, t.util);
+        else if (t.type === "setUtil" && t.category) data = setUtilization(data, t.category, t.util, t.name);
     }
     return data;
 }

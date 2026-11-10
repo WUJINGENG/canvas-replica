@@ -28,6 +28,7 @@ function utilizationOf(result, totalAreaMm2, materialWidthMm) {
   const ratio = totalAreaMm2 / (width * used);
   return Number.isFinite(ratio) ? ratio * 100 : 0;
 }
+var NUL = String.fromCharCode(0);
 function nestLabelOf(stat, i = 0) {
   const st = stat ?? {};
   const utilNm = Number(st.utilization) || 0;

@@ -291,12 +291,14 @@ function setPrice(data, category, name, price) {
     return row;
   });
 }
-function setUtilization(data, category, util) {
+function setUtilization(data, category, util, name) {
   const cat = trim(category);
+  const nm = trim(name ?? "");
   const u = parseFloat(String(util));
   if (!cat || !Number.isFinite(u)) return data;
   return mapDataRows(data, (r) => {
     if (trim(r[COL.category]) !== cat) return r;
+    if (nm && trim(r[COL.name]) !== nm) return r;
     const row = cloneRow(r);
     row[COL.utilization] = String(u);
     return row;
@@ -312,7 +314,7 @@ function applyTransforms(table1Data, transforms) {
     else if (t.type === "adjustSize" && t.delta) data = adjustSize(data, t.delta, t.spec);
     else if (t.type === "adjustSizeBySpec" && t.delta) data = adjustSize(data, t.delta, t.spec);
     else if (t.type === "setPrice" && t.category) data = setPrice(data, t.category, t.name, t.price);
-    else if (t.type === "setUtil" && t.category) data = setUtilization(data, t.category, t.util);
+    else if (t.type === "setUtil" && t.category) data = setUtilization(data, t.category, t.util, t.name);
   }
   return data;
 }

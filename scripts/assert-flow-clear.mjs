@@ -1942,15 +1942,12 @@ function withFramePatch(node, frameId, patch) {
 }
 
 // src/app/editor/business/layout/metrics.ts
-function utilizationOf(result, totalAreaMm2, materialWidthMm) {
-  if (!result) return 0;
-  const official = Number(result.nestSummary?.utilization) || 0;
-  if (official > 0) return official;
-  const used = Number(result.stripWidth) || 0;
-  const width = Number(materialWidthMm) || 0;
-  if (!(used > 0) || !(width > 0)) return 0;
-  const ratio = totalAreaMm2 / (width * used);
-  return Number.isFinite(ratio) ? ratio * 100 : 0;
+var NUL = String.fromCharCode(0);
+function utilWriteKeyParse(key) {
+  const s = String(key ?? "");
+  const at = s.indexOf(NUL);
+  if (at < 0) return { category: s.trim(), name: "" };
+  return { category: s.slice(0, at).trim(), name: s.slice(at + 1).trim() };
 }
 
 // src/app/editor/business/transform/transformSpec.ts
@@ -2171,12 +2168,14 @@ function setPrice(data, category, name, price) {
     return row;
   });
 }
-function setUtilization(data, category, util) {
+function setUtilization(data, category, util, name) {
   const cat = trim(category);
+  const nm = trim(name ?? "");
   const u = parseFloat(String(util));
   if (!cat || !Number.isFinite(u)) return data;
   return mapDataRows(data, (r) => {
     if (trim(r[COL.category]) !== cat) return r;
+    if (nm && trim(r[COL.name]) !== nm) return r;
     const row = cloneRow(r);
     row[COL.utilization] = String(u);
     return row;
@@ -2192,7 +2191,7 @@ function applyTransforms(table1Data, transforms) {
     else if (t.type === "adjustSize" && t.delta) data = adjustSize(data, t.delta, t.spec);
     else if (t.type === "adjustSizeBySpec" && t.delta) data = adjustSize(data, t.delta, t.spec);
     else if (t.type === "setPrice" && t.category) data = setPrice(data, t.category, t.name, t.price);
-    else if (t.type === "setUtil" && t.category) data = setUtilization(data, t.category, t.util);
+    else if (t.type === "setUtil" && t.category) data = setUtilization(data, t.category, t.util, t.name);
   }
   return data;
 }
@@ -2205,38 +2204,53 @@ function transformOpsOf(node) {
 }
 
 // src/app/editor/business/transform/transformLayoutUtil.ts
+function itemKey(category, name) {
+  return `${category}${String.fromCharCode(0)}${name}`;
+}
 function layoutUtilsOf(sources) {
   const out = [];
   const seen = /* @__PURE__ */ new Set();
   for (const s of sources) {
     if (s.sourceKind !== "layoutUtil") continue;
     const p = s.payload;
-    const category = String(p?.category ?? s.identity ?? "").trim();
+    const category = String(p?.category ?? "").trim();
+    const name = String(p?.name ?? "").trim();
     const util = Number(p?.util);
     if (!category || !(util > 0)) continue;
     if (util >= 1) continue;
-    if (seen.has(category)) continue;
-    seen.add(category);
-    out.push({ category, util });
+    const k = itemKey(category, name);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ category, name, util });
   }
   return out;
 }
 function layoutUtilOpsOf(sources) {
-  return layoutUtilsOf(sources).map((u) => ({ type: "setUtil", category: u.category, util: u.util, fromLayout: true }));
+  return layoutUtilsOf(sources).map((u) => ({
+    type: "setUtil",
+    category: u.category,
+    ...u.name ? { name: u.name } : {},
+    util: u.util,
+    fromLayout: true
+  }));
 }
 function isFromLayout(op) {
   return op.type === "setUtil" && op.fromLayout === true;
 }
+function utilKeyOf(op) {
+  return itemKey(op.category, String(op.name ?? "").trim());
+}
 function mergeLayoutUtils(current2, layoutUtils) {
   const manual = current2.filter((t) => !isFromLayout(t));
-  const manualCats = new Set(
-    manual.filter((t) => t.type === "setUtil").map((t) => t.category)
+  const manualKeys = new Set(
+    manual.filter((t) => t.type === "setUtil").map(utilKeyOf)
   );
   const fresh = [];
   for (const u of layoutUtils) {
+    const name = String(u.name ?? "").trim();
     if (!u.category || !(u.util > 0) || u.util >= 1) continue;
-    if (manualCats.has(u.category)) continue;
-    fresh.push({ type: "setUtil", category: u.category, util: u.util, fromLayout: true });
+    if (manualKeys.has(itemKey(u.category, name))) continue;
+    fresh.push({ type: "setUtil", category: u.category, ...name ? { name } : {}, util: u.util, fromLayout: true });
   }
   return [...manual, ...fresh];
 }
@@ -2278,10 +2292,7 @@ function reattachRids(transformed, original) {
 var transformProducer = (node, ctx2) => {
   const sources = ctx2 ? collectInboundSources(ctx2.nodes, ctx2.connections, node.id, ctx2.producers) : [];
   const layoutUtils = layoutUtilOpsOf(sources);
-  const ops = mergeLayoutUtils(
-    transformOpsOf(node),
-    layoutUtils.map((o) => ({ category: o.category, util: o.util }))
-  );
+  const ops = mergeLayoutUtils(transformOpsOf(node), layoutUtils);
   const upstream = rowsOf(sources);
   if (!upstream) return [];
   const HEAD = new Array(12).fill("");
@@ -2836,37 +2847,21 @@ var rowsProducer = (node) => {
   }));
 };
 var nestingProducer = (node) => {
-  const biz = businessOf(node);
-  const results = biz?.layout?.results;
-  if (!results) return [];
+  const written = businessOf(node)?.layout?.utilWritten;
+  if (!written) return [];
   const out = [];
-  for (const [category, raw] of Object.entries(results)) {
-    const name = String(category ?? "").trim();
-    if (!name) continue;
-    const r = raw;
-    const totalArea = Number(r?.nestSummary?.totalPartAreaMm2) || 0;
-    const materialW = Number(r?.costproPlateW) || 0;
-    const percent = utilizationOf(
-      {
-        mode: r?.mode === "strip" ? "strip" : "sheets",
-        stripWidth: Number(r?.stripWidth) || 0,
-        ...r?.nestSummary ? { nestSummary: r.nestSummary } : {}
-      },
-      totalArea,
-      materialW
-    );
-    const plates = Array.isArray(r?.costproPlates) ? r.costproPlates : [];
-    const plateUtils = plates.map((p) => Number(p?.utilization) || 0).filter((v) => v > 0);
-    const fallback = plateUtils.length ? plateUtils.reduce((a, b) => a + b, 0) / plateUtils.length : 0;
-    const util = percent > 0 ? percent / 100 : fallback > 0 ? fallback / 100 : 0;
+  for (const [key, entry] of Object.entries(written)) {
+    const util = Number(entry?.util);
     if (!(util > 0)) continue;
+    const { category, name } = utilWriteKeyParse(key);
+    if (!category) continue;
     out.push({
       fromNodeId: node.id,
       fromPort: "",
       sourceKind: "layoutUtil",
-      /* 身份 = 类别：同一类别只有一份利用率，下游按类别对齐 */
-      identity: name,
-      payload: { category: name, util }
+      /* 身份 = 类别+规格名：一维排版同类别不同原料规格要分开对齐 */
+      identity: key,
+      payload: { category, ...name ? { name } : {}, util }
     });
   }
   return out;
@@ -2975,30 +2970,32 @@ var derive3 = (node, sources, _ctx) => {
 };
 registerDeriver("contour", derive3);
 
-// src/app/editor/business/flow/derivers/layout.ts
-function hasNoResults(layout) {
-  if (!layout?.results) return true;
-  return Object.keys(layout.results).length === 0;
+// src/app/editor/business/layout/utilWrite.ts
+var NESTING_ROLE = "nesting";
+function patchLayout(node, layout) {
+  return withBusiness(node, { role: businessOf(node)?.role ?? NESTING_ROLE, layout });
 }
+function clearAllWritten(node) {
+  const layout = businessOf(node)?.layout;
+  if (!layout?.utilWritten || !Object.keys(layout.utilWritten).length) return node;
+  return patchLayout(node, { ...layout, utilWritten: {} });
+}
+
+// src/app/editor/business/flow/derivers/layout.ts
 registerDeriver("nesting", (node, sources) => {
   if (sources.some((s) => s.sourceKind === "rows" || s.sourceKind === "parts" || s.sourceKind === "dxf")) {
     return { node };
   }
   const layout = businessOf(node)?.layout;
-  if (hasNoResults(layout)) return { node };
-  return {
-    node: {
-      ...node,
-      params: {
-        ...node.params ?? {},
-        business: {
-          ...node.params?.business ?? {},
-          role: "nesting",
-          layout: { ...layout ?? {}, results: {} }
-        }
-      }
-    }
-  };
+  const emptyResults = !layout?.results || !Object.keys(layout.results).length;
+  const emptyWritten = !layout?.utilWritten || !Object.keys(layout.utilWritten).length;
+  if (emptyResults && emptyWritten) return { node };
+  let next = clearAllWritten(node);
+  if (!emptyResults) {
+    const cur = businessOf(next)?.layout ?? {};
+    next = withBusiness(next, { role: businessOf(next)?.role ?? "nesting", layout: { ...cur, results: {} } });
+  }
+  return { node: next === node ? node : next };
 });
 
 // src/app/editor/business/bom/bomBusiness.ts

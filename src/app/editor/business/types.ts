@@ -484,6 +484,15 @@ export type BusinessLayout = {
     results?: Record<string, BusinessLayoutResult>;
     /** 手导容器轮廓（可多张） */
     containers?: BusinessLayoutContainer[];
+    /**
+     * ★ 利用率**写回登记**（用户 2026-11-11 定稿：反写一律手动，不再自动）。
+     *   键 = utilWriteKeyOf(类别, 规格名)；值 = 用户点「写回」那一刻确认的利用率快照（0~1）。
+     *   排版节点只把**登记过的**条目产出给变换（flow/producers.ts nestingProducer）；
+     *   重排后数字变了不自动跟 —— 界面显示「已写回 X%（当前 Y%，点击更新）」，
+     *   再点一次才更新。理由：排出来的利用率只是建议值（套数/刀口/余料策略一变它就变），
+     *   自动生效等于替用户做决定；源项目同样是用户在面板点写回才发生。
+     */
+    utilWritten?: Record<string, { util: number; at: number }>;
     /** 最近一次求解的错误（失败才写，成功即清） */
     error?: string;
 };
