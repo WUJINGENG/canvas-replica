@@ -16,7 +16,12 @@
  * ⚠ 不注入 <calcPr fullCalcOnLoad>（源项目 L608-610）：公式格已带 v 缓存值，
  *   打开即显示正确数字；强制全量重算反而可能覆盖缓存造成"页面与 Excel 对不上"。
  */
-import XLSX from "xlsx-js-style";
+/*
+ * ⚠ xlsx-js-style **不能静态导入**：它依赖 Node 的 stream，
+ *   静态导入会让 Vite 把它塞进浏览器首包 → dev 控制台报
+ *   「Module "stream" has been externalized for browser compatibility」。
+ *   所以只在真正导出时动态 import（见 xlsxOf()）。
+ */
 import { unzipSync, zipSync, strToU8, strFromU8 } from "fflate";
 
 import { KSS, KS } from "./bomExportStyles";
@@ -103,8 +108,19 @@ function resolveImgBytes(dataUrl: string): { bytes: Uint8Array; ext: "png" | "jp
 /**
  * 生成 xlsx 的 Blob（不触发下载 —— 便于单测/复用）
  */
-export function buildBomXlsxBlob(input: BomExportInput): Blob {
-    const { ws, imgGeom } = buildBomSheet(input.groups, input.headFields, input.title);
+/**
+ * 惰性加载 xlsx-js-style（**唯一入口**）。
+ * 为什么会话内只加载一次：模块缓存由打包器保证，这里不自己再存一份。
+ */
+async function xlsxOf(): Promise<typeof import("xlsx-js-style")> {
+    const mod = await import("xlsx-js-style");
+    /* 该库是 CJS，打包后可能挂在 default 上 */
+    return ((mod as unknown as { default?: typeof import("xlsx-js-style") }).default ?? mod) as typeof import("xlsx-js-style");
+}
+
+export async function buildBomXlsxBlob(input: BomExportInput): Promise<Blob> {
+    const XLSX = await xlsxOf();
+    const { ws, imgGeom } = buildBomSheet(XLSX, input.groups, input.headFields, input.title);
 
     const wb = XLSX.utils.book_new();
     /* sheet 名：源项目 `${型号} BOM清单`；我们没有型号时回退 'BOM清单' */
@@ -286,8 +302,8 @@ ${newRel}
 }
 
 /** 生成并触发浏览器下载（源项目 L619-625）*/
-export function downloadBomXlsx(input: BomExportInput): void {
-    const blob = buildBomXlsxBlob(input);
+export async function downloadBomXlsx(input: BomExportInput): Promise<void> {
+    const blob = await buildBomXlsxBlob(input);
     const url = URL.createObjectURL(blob);
     try {
         const a = document.createElement("a");

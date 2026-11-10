@@ -13,7 +13,12 @@
  *   金额 I 列 = G×H；系统小计 = SUM(本块 I)；工程价格 = 各小计逐个相加；合计 = 工程价格
  *   同时写 v 缓存值（= 页面算出的数字）→ 打开即正确，改数自动重算。
  */
-import XLSX from "xlsx-js-style";
+/*
+ * ⚠ 这里**不导入** xlsx-js-style（它依赖 Node 的 stream，静态导入会把它塞进浏览器首包）。
+ *   xlsx 的 API 由调用方（bomExport.ts 的 xlsxOf()）在运行时传进来（见 buildBomSheet 的 xlsx 参数）。
+ *   下面只是**编译期类型**，不产生任何运行时代码。
+ */
+type XlsxApi = typeof import("xlsx-js-style");
 
 import { KSS, KS, SYS_EN, ksHeadCell } from "./bomExportStyles";
 import type { BomExportGroup } from "./bomExportData";
@@ -24,7 +29,7 @@ type Cell = Record<string, unknown>;
 
 /** 构建结果 */
 export type BuiltBomSheet = {
-    ws: XLSX.WorkSheet;
+    ws: XlsxApi extends never ? never : import("xlsx-js-style").WorkSheet;
     /** 产品图区几何（像素 + 锚点行列），供嵌图等比 contain */
     imgGeom: { imgTopIdx: number; imgBotIdx: number; imgCol0: number; imgCol1: number; boxWpx: number; boxHpx: number };
 };
@@ -35,15 +40,17 @@ export type BuiltBomSheet = {
  * @param title      标题行文案（源项目：`${型号} ${产品类型}`）
  */
 export function buildBomSheet(
+    /** xlsx API（运行时传入；本文件不 import 它，见文件头注释）*/
+    xlsx: XlsxApi,
     groups: readonly BomExportGroup[],
     headFields: readonly (readonly [string, string, string, string])[],
     title: string,
 ): BuiltBomSheet {
-    const ws = XLSX.utils.aoa_to_sheet([]) as XLSX.WorkSheet;
+    const ws = xlsx.utils.aoa_to_sheet([]) as XlsxApi extends never ? never : import("xlsx-js-style").WorkSheet;
     const merges: { s: { r: number; c: number }; e: { r: number; c: number } }[] = [];
 
     const put = (r: number, c: number, cell: Cell) => {
-        (ws as Record<string, Cell>)[XLSX.utils.encode_cell({ r, c })] = cell;
+        (ws as Record<string, Cell>)[xlsx.utils.encode_cell({ r, c })] = cell;
     };
     const mc = (r1: number, c1: number, r2: number, c2: number) => merges.push({ s: { r: r1, c: c1 }, e: { r: r2, c: c2 } });
     /** 合并区内每个格都写同样式，否则边框/底色会在合并区中断（源项目 L153-158）*/
@@ -130,7 +137,7 @@ export function buildBomSheet(
 
     /* ── 行高（源项目 L295-318）── */
     /* 源项目用 new Array().fill(undefined)；TS 的 RowInfo[] 不接受 undefined，这里按类型 cast（行为一致）*/
-    const rh = new Array<XLSX.RowInfo>(R_FOOT);
+    const rh = new Array<import("xlsx-js-style").RowInfo>(R_FOOT);
     const setRh = (excelRow: number, h: number) => { rh[excelRow - 1] = { hpt: h }; };
     setRh(1, KS.ROWH.blank);
     setRh(KS.R_TITLE, KS.ROWH.title);
@@ -155,12 +162,12 @@ export function buildBomSheet(
     ws["!rows"] = rh;
     ws["!cols"] = KS.COLS.map((w) => ({ width: w }));
     ws["!merges"] = merges;
-    ws["!ref"] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: R_FOOT - 1, c: 8 } });
+    ws["!ref"] = xlsx.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: R_FOOT - 1, c: 8 } });
 
     /* 铺满纯白底（源项目 L322-331）：只给写了内容的格套样式不够，空格子在 WPS 里会显灰 */
     for (let row = 0; row < R_FOOT; row += 1) {
         for (let c = 0; c <= 8; c += 1) {
-            const addr = XLSX.utils.encode_cell({ r: row, c });
+            const addr = xlsx.utils.encode_cell({ r: row, c });
             const wsr = ws as Record<string, Cell>;
             if (!wsr[addr]) wsr[addr] = { v: "", t: "s", s: KSS.blank };
         }

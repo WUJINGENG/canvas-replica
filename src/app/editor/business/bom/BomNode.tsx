@@ -213,7 +213,7 @@ export function BomNode({ node }: NodeBodyProps) {
                     }
                 }
             }
-            downloadBomXlsx({ groups, headFields, title, fileName, images });
+            await downloadBomXlsx({ groups, headFields, title, fileName, images });
         } finally {
             setExporting(false);
         }
