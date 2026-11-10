@@ -415,7 +415,7 @@ export function BomNode({ node }: NodeBodyProps) {
                             }}
                             {...V}
                         >
-                            <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.WAND }} {...V} />
+                            <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.RUN }} {...V} />
                             <b {...V}>{busy ? "核算中…" : "开始核算"}</b>
                         </button>
                     </span>
