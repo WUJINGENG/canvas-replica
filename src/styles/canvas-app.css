@@ -2167,51 +2167,127 @@
     padding: 2px 1px 4px;
 }
 
-/* ── KPI 三格：合计（含利润）/ 物料小计 / 待核对 ── */
-.bom-kpi {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 11px;
-}
-
-.bom-kpi-cell {
+/* ── 顶部摘要：三个小数字（源项目页面上没有"KPI 卡"，那三格是我第一版自己发明的，已删）── */
+.bom-sum-line {
     display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 2px;
-    min-height: 72px;
-    padding: 12px 15px;
-    border: 1px solid var(--line-soft);
-    border-radius: 14px;
-    background: var(--solid);
-    box-shadow: var(--shadow-sm);
+    align-items: baseline;
+    gap: 16px;
+    padding: 2px 1px 6px;
+    border-bottom: 1px solid var(--line-soft);
 }
 
-/* 大数字：等宽数字（tabular-nums）让三个金额位数对齐，不会因为 8 比 1 宽而跳动 */
-.bom-kpi-cell b {
-    font-size: 34px;
-    font-weight: 300;
-    line-height: 1.05;
-    letter-spacing: -1px;
+.bom-sum-line>span {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+}
+
+/* 数字等宽：三处数值并排时不抖（照 DXOS .now-temp 的 tabular-nums 用法）*/
+.bom-sum-line b {
+    font-size: 15px;
+    font-weight: 650;
     color: var(--ink);
     font-variant-numeric: tabular-nums;
 }
 
-/* 标签：眉标语气（小字 + 拉开字距），中文不用 uppercase */
-.bom-kpi-cell small {
-    font-size: 9.5px;
+.bom-sum-line small {
+    font-size: 9px;
     font-weight: 650;
     letter-spacing: 1.2px;
     color: var(--ink-faint);
 }
 
-/* 待核对那格：有数时用警示色，0 时保持安静（不喊狼来了） */
-.bom-kpi-cell.warn b {
-    color: var(--ink-faint);
+/* 放大键（⤢）：与卡片其它小键同尺寸语言（DXOS .card-controls 的 27×27 / 圆角 8）*/
+.bom-expand {
+    margin-left: auto;
+    width: 27px;
+    height: 27px;
+    padding: 0;
+    border: 1px solid var(--line-soft);
+    border-radius: 8px;
+    background: var(--solid);
+    color: var(--ink-soft);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
 }
 
-.bom-kpi-cell.warn.has-issue b {
-    color: var(--danger);
+.bom-expand:hover {
+    background: var(--canvas-param-hover);
+    color: var(--ink);
+}
+
+/* ── 系统摘要：系统名 · N 行 · 占比条 · 金额 · 占比（点一行 = 只看该系统）── */
+.bom-sys-list {
+    display: grid;
+    gap: 3px;
+}
+
+.bom-sys {
+    display: grid;
+    grid-template-columns: 1fr 42px 64px 74px 40px;
+    align-items: center;
+    gap: 8px;
+    min-height: 26px;
+    padding: 0 7px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ink);
+    font-size: 10px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.bom-sys:hover {
+    background: var(--canvas-param-hover);
+}
+
+.bom-sys.on {
+    border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.bom-sys-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 650;
+}
+
+.bom-sys-cnt {
+    color: var(--ink-faint);
+    font-variant-numeric: tabular-nums;
+}
+
+/* 占比条：底槽 + 填充（照源项目 .range/.bar 的对比条思路）*/
+.bom-sys-bar {
+    display: block;
+    height: 5px;
+    border-radius: 3px;
+    background: var(--line-soft);
+    overflow: hidden;
+}
+
+.bom-sys-bar>i {
+    display: block;
+    height: 100%;
+    border-radius: 3px;
+    background: var(--accent);
+}
+
+.bom-sys-amt,
+.bom-sys-pct {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.bom-sys-amt {
+    font-weight: 650;
+}
+
+.bom-sys-pct {
+    color: var(--ink-faint);
 }
 
 /* ── 提示条（卡内说明，与页脚那个 .sheet-notice 不是一回事）── */
@@ -2225,58 +2301,111 @@
     color: var(--danger);
 }
 
-/* ── BOM 明细表：沿用核对表的表格语言（9.5px / 表头 9px / 数字等宽右对齐）── */
-.bom-table {
+/* ── 全屏分组表：照源项目 ResultPage（10 列 + 系统小计行 + 双语表头 + 斑马纹）── */
+.bom-full {
+    display: flex;
+    flex-direction: column;
+}
+
+.bom-full-meta {
+    margin-left: auto;
+    margin-right: 6px;
+    font-size: 10px;
+    color: var(--ink-soft);
+    font-variant-numeric: tabular-nums;
+}
+
+.bom-ftable {
     width: 100%;
     border-collapse: collapse;
     table-layout: fixed;
-    font-size: 9.5px;
+    font-size: 10px;
 }
 
-.bom-table th {
-    padding: 0 8px 5px;
-    font-size: 9px;
-    font-weight: 650;
-    color: var(--ink-soft);
+/* 双语表头：中文主字 + 英文小字（源项目 th-cn / th-en 两行）*/
+.bom-ftable th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--line);
+    background: var(--solid);
     text-align: left;
-    white-space: nowrap;
-    border-bottom: 1px solid var(--line-soft);
+    vertical-align: bottom;
 }
 
-.bom-table td {
+.bom-ftable th .th-cn {
+    display: block;
+    font-size: 10px;
+    font-weight: 650;
+    color: var(--ink);
+}
+
+.bom-ftable th .th-en {
+    display: block;
+    font-size: 8px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    color: var(--ink-faint);
+}
+
+.bom-ftable td {
     padding: 0 8px;
     height: 24px;
     color: var(--ink);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    border-bottom: 1px solid color-mix(in srgb, var(--line-soft) 60%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--line-soft) 55%, transparent);
 }
 
-.bom-table tr:hover td {
-    background: var(--canvas-param-hover);
+/* 斑马纹（源项目 .alt）*/
+.bom-ftable tr.alt td {
+    background: color-mix(in srgb, var(--canvas-param-fill) 55%, transparent);
 }
 
-/* 行号列（照核对表的 .review-row-head：居中、淡色、等宽） */
-.bom-table .review-row-head {
-    width: 30px;
-    text-align: center;
-    color: var(--ink-faint);
-    font-variant-numeric: tabular-nums;
-}
-
-/* 数值列：右对齐 + 等宽数字 */
-.bom-table .n {
+.bom-ftable td.num {
     text-align: right;
     font-variant-numeric: tabular-nums;
 }
 
-/* 金额列：加重（核对时眼睛先落这里） */
-.bom-table .strong {
-    font-weight: 650;
+/* 系统小计行 = 折叠开关（中文加粗 / 英文不加粗；整行可点、可用键盘）*/
+.rp-group-sub {
+    cursor: pointer;
+    background: color-mix(in srgb, var(--canvas-param-fill) 85%, transparent);
 }
 
-.bom-table .bom-desc {
+.rp-group-sub:hover {
+    background: var(--canvas-param-hover);
+}
+
+.rp-group-sub td {
+    border-top: 1px solid var(--line-soft);
+    border-bottom: 1px solid var(--line-soft);
+    height: 30px;
+}
+
+.rp-group-sub .cn {
+    font-weight: 700;
+}
+
+.rp-group-sub .en {
+    font-size: 8px;
+    font-weight: 400;
+    color: var(--ink-faint);
+}
+
+.rp-caret {
+    display: inline-block;
+    width: 12px;
+    color: var(--ink-soft);
+}
+
+.sub-val {
+    font-weight: 700;
+}
+
+.sub-pct {
     color: var(--ink-soft);
 }
 
