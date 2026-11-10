@@ -2665,8 +2665,11 @@ function TransformNode({ node }) {
   const srcCount = upstream.length;
   const outCount = transformed ? Math.max(0, transformed.length - 1) : 0;
   const hasOps = ops.length > 0;
-  const status = !srcCount ? "\u672A\u63A5\u4E0A\u6E38" : hasOps ? `${srcCount} \u2192 ${outCount} \u884C` : `${srcCount} \u884C \xB7 \u672A\u53D8\u6362`;
-  const statusTone = !srcCount ? "warn" : hasOps ? "ok" : "muted";
+  const utilCount = layoutUtils.length;
+  const hasRows = srcCount > 0;
+  const connected = hasRows || utilCount > 0;
+  const status = !connected ? "\u672A\u63A5\u4E0A\u6E38" : !hasRows ? `\u5DF2\u63A5\u6392\u7248 \xB7 ${utilCount} \u7C7B\u5229\u7528\u7387` : hasOps ? `${srcCount} \u2192 ${outCount} \u884C` : `${srcCount} \u884C \xB7 \u672A\u53D8\u6362`;
+  const statusTone = !connected ? "warn" : hasRows && hasOps ? "ok" : "muted";
   const summary = /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-summary", ...V, children: [
     /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-stat", ...V, children: [
       /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("b", { ...V, children: srcCount }),
@@ -2698,11 +2701,15 @@ function TransformNode({ node }) {
       title: "\u53D8\u6362",
       status,
       statusTone,
-      media: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "transform-panel", ...V, children: srcCount ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
+      media: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "transform-panel", ...V, children: connected ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
         summary,
         chips,
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "transform-note", ...V, children: "\u64CD\u4F5C\u63A7\u4EF6\u5C06\u5728\u4E0B\u4E00\u9636\u6BB5\u63A5\u5165\uFF08\u52A0\u51CF\u5C3A\u5BF8 / \u5220\u89C4\u683C / \xD7N / \u53EA\u7B97\u90E8\u4EF6 / \u7EDF\u4E00\u6539\u4EF7 / \u7EDF\u4E00\u6539\u5229\u7528\u7387\uFF09\u3002" })
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "transform-note", ...V, children: "\u628A\u300C\u7528\u6599\u8868\u300D\u6216\u300C\u6838\u5BF9\u8868\u300D\u8FDE\u5230\u672C\u5361\u5DE6\u8FB9\u7684\u8F93\u5165\u53E3\uFF0C\u5C31\u80FD\u5728\u8FD9\u91CC\u6539\u89C4\u683C / \u5C3A\u5BF8 / \u5355\u4EF7 / \u5229\u7528\u7387\u3002" }) })
+        !hasRows ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-note", ...V, children: [
+          "\u5DF2\u6536\u5230\u6392\u7248\u5229\u7528\u7387 ",
+          utilCount,
+          " \u7C7B\uFF08\u89C1\u4E0A\u65B9\u80F6\u56CA\uFF09\u3002\u8FD8\u8981\u628A\u300C\u7528\u6599\u8868\u300D\u6216\u300C\u6838\u5BF9\u8868\u300D\u8FDE\u5230\u5DE6\u8FB9\u300C\u6570\u636E\u300D\u8F93\u5165\u53E3\uFF0C\u624D\u80FD\u6539\u8FD9\u4E9B\u884C\u3002"
+        ] }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "transform-note", ...V, children: "\u64CD\u4F5C\u63A7\u4EF6\u5C06\u5728\u4E0B\u4E00\u9636\u6BB5\u63A5\u5165\uFF08\u52A0\u51CF\u5C3A\u5BF8 / \u5220\u89C4\u683C / \xD7N / \u53EA\u7B97\u90E8\u4EF6 / \u7EDF\u4E00\u6539\u4EF7 / \u7EDF\u4E00\u6539\u5229\u7528\u7387\uFF09\u3002" })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "transform-note", ...V, children: "\u628A\u300C\u7528\u6599\u8868\u300D\u6216\u300C\u6838\u5BF9\u8868\u300D\u8FDE\u5230\u5DE6\u8FB9\u300C\u6570\u636E\u300D\u8F93\u5165\u53E3\uFF08\u6539\u884C\u6570\u636E\uFF09\uFF0C\u628A\u300C\u6392\u7248\u300D\u8FDE\u5230\u300C\u5229\u7528\u7387\u300D\u8F93\u5165\u53E3\uFF08\u5E26\u6750\u6599\u5229\u7528\u7387\uFF09\u3002" }) })
     }
   );
 }

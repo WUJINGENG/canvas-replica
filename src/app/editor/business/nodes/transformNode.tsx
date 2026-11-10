@@ -102,9 +102,24 @@ export function TransformNode({ node }: NodeBodyProps) {
     const srcCount = upstream.length;
     const outCount = transformed ? Math.max(0, transformed.length - 1) : 0;
     const hasOps = ops.length > 0;
+    const utilCount = layoutUtils.length;
 
-    const status = !srcCount ? "未接上游" : hasOps ? `${srcCount} → ${outCount} 行` : `${srcCount} 行 · 未变换`;
-    const statusTone: "warn" | "ok" | "muted" = !srcCount ? "warn" : hasOps ? "ok" : "muted";
+    /*
+     * 「已接上游」= 行数据 **或** 排版利用率，任一有就算接了。
+     * 之前只看 srcCount → 只连排版时判成"未接上游"，整块摘要不渲染，
+     * 于是用户看到"排版结果没传过来"（其实传了，只是没显示）。
+     */
+    const hasRows = srcCount > 0;
+    const connected = hasRows || utilCount > 0;
+
+    const status = !connected
+        ? "未接上游"
+        : !hasRows
+          ? `已接排版 · ${utilCount} 类利用率`
+          : hasOps
+            ? `${srcCount} → ${outCount} 行`
+            : `${srcCount} 行 · 未变换`;
+    const statusTone: "warn" | "ok" | "muted" = !connected ? "warn" : hasRows && hasOps ? "ok" : "muted";
 
     const summary = (
         <div className="transform-summary" {...V}>
@@ -154,17 +169,24 @@ export function TransformNode({ node }: NodeBodyProps) {
             statusTone={statusTone}
             media={
                 <div className="transform-panel" {...V}>
-                    {srcCount ? (
+                    {connected ? (
                         <>
                             {summary}
                             {chips}
-                            <div className="transform-note" {...V}>
-                                操作控件将在下一阶段接入（加减尺寸 / 删规格 / ×N / 只算部件 / 统一改价 / 统一改利用率）。
-                            </div>
+                            {/* 有利用率但没行数据 → 说清还差什么，别让人以为"没生效" */}
+                            {!hasRows ? (
+                                <div className="transform-note" {...V}>
+                                    已收到排版利用率 {utilCount} 类（见上方胶囊）。还要把「用料表」或「核对表」连到左边「数据」输入口，才能改这些行。
+                                </div>
+                            ) : (
+                                <div className="transform-note" {...V}>
+                                    操作控件将在下一阶段接入（加减尺寸 / 删规格 / ×N / 只算部件 / 统一改价 / 统一改利用率）。
+                                </div>
+                            )}
                         </>
                     ) : (
                         <div className="transform-note" {...V}>
-                            把「用料表」或「核对表」连到本卡左边的输入口，就能在这里改规格 / 尺寸 / 单价 / 利用率。
+                            把「用料表」或「核对表」连到左边「数据」输入口（改行数据），把「排版」连到「利用率」输入口（带材料利用率）。
                         </div>
                     )}
                 </div>
