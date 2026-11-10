@@ -2712,7 +2712,7 @@ button.bom-alert:disabled {
 /* 四格摘要：上游行 / 变换后 / 操作数 / 规格·尺寸（最后一格宽）*/
 .transform-summary {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.6fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.6fr);
     gap: 8px;
 }
 

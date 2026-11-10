@@ -26,7 +26,9 @@ export const TRANSFORM_BUSINESS_NODES: BusinessNodeSpec[] = [
             inputs: [
                 { id: "rows", title: "数据", type: "table" },
                 /* 第二个输入：排版算出的材料利用率（可选；不接就用上游行里的原值）*/
-                { id: "util", title: "利用率", type: "table" },
+                /* multiple: true —— 排版那边输出口就是 multiple（多类别利用率），
+           声明不一致会导致线连不上（用户实测"有画布但变换里没出现"）*/
+                { id: "util", title: "利用率", type: "table", multiple: true },
             ],
             /** 输出与输入同构（12 列行）→ BOM 直接吃 */
             outputs: [{ id: "rows", title: "数据", type: "table" }],

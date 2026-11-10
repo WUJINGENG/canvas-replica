@@ -33,6 +33,14 @@ ok("B6 尺寸 760×420", spec?.definition.defaultSize?.width === 760 && spec?.de
 ok("B7 有正文组件", typeof spec?.body === "function");
 ok("B8 已并入总清单（源码含注册）", /TRANSFORM_BUSINESS_NODES/.test(INDEX_SRC) && /import \{ TRANSFORM_BUSINESS_NODES \}/.test(INDEX_SRC));
 
+/* ── 端口声明必须与上游一致（用户实测"有画布但变换里没出现"）──
+   排版输出口是 multiple: true，变换的 util 输入口若不同步声明，线会连不上。*/
+{
+    const ND_SRC = readFileSyncNode("src/app/editor/business/nodes/transformNodes.tsx", "utf8");
+    ok("B9 util 输入口 multiple=true（对齐排版输出）", /id: "util", title: "利用率", type: "table", multiple: true/.test(ND_SRC));
+    ok("B10 卡片显示收到几类排版利用率", /layoutUtils\.length/.test(readFileSyncNode("src/app/editor/business/nodes/transformNode.tsx", "utf8")));
+}
+
 /* ══════ 连线规则 ══════ */
 ok("C1 role 映射 = transform", BUSINESS_ROLE_OF_TYPE[BUSINESS_NODE_TYPES.transform] === "transform");
 ok(

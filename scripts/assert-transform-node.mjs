@@ -2680,6 +2680,10 @@ function TransformNode({ node }) {
       /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("b", { ...V, children: ops.length }),
       /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("small", { ...V, children: "\u64CD\u4F5C" })
     ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-stat", ...V, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("b", { ...V, children: layoutUtils.length }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("small", { ...V, children: layoutUtils.length ? "\u6392\u7248\u5229\u7528\u7387" : "\u65E0\u6392\u7248\u5229\u7528\u7387" })
+    ] }),
     /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "transform-stat wide", ...V, children: [
       /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("b", { ...V, children: String(review?.productSpec || "\u2014") }),
       /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("small", { ...V, children: String(review?.productSize || "\u89C4\u683C / \u5C3A\u5BF8") })
@@ -2717,7 +2721,9 @@ var TRANSFORM_BUSINESS_NODES = [
       inputs: [
         { id: "rows", title: "\u6570\u636E", type: "table" },
         /* 第二个输入：排版算出的材料利用率（可选；不接就用上游行里的原值）*/
-        { id: "util", title: "\u5229\u7528\u7387", type: "table" }
+        /* multiple: true —— 排版那边输出口就是 multiple（多类别利用率），
+        声明不一致会导致线连不上（用户实测"有画布但变换里没出现"）*/
+        { id: "util", title: "\u5229\u7528\u7387", type: "table", multiple: true }
       ],
       /** 输出与输入同构（12 列行）→ BOM 直接吃 */
       outputs: [{ id: "rows", title: "\u6570\u636E", type: "table" }]
@@ -2757,6 +2763,11 @@ ok("B5 \u6709\u8F93\u51FA rows\uFF08\u4E0E\u8F93\u5165\u540C\u6784\uFF09", spec?
 ok("B6 \u5C3A\u5BF8 760\xD7420", spec?.definition.defaultSize?.width === 760 && spec?.definition.defaultSize?.height === 420);
 ok("B7 \u6709\u6B63\u6587\u7EC4\u4EF6", typeof spec?.body === "function");
 ok("B8 \u5DF2\u5E76\u5165\u603B\u6E05\u5355\uFF08\u6E90\u7801\u542B\u6CE8\u518C\uFF09", /TRANSFORM_BUSINESS_NODES/.test(INDEX_SRC) && /import \{ TRANSFORM_BUSINESS_NODES \}/.test(INDEX_SRC));
+{
+  const ND_SRC = readFileSyncNode("src/app/editor/business/nodes/transformNodes.tsx", "utf8");
+  ok("B9 util \u8F93\u5165\u53E3 multiple=true\uFF08\u5BF9\u9F50\u6392\u7248\u8F93\u51FA\uFF09", /id: "util", title: "利用率", type: "table", multiple: true/.test(ND_SRC));
+  ok("B10 \u5361\u7247\u663E\u793A\u6536\u5230\u51E0\u7C7B\u6392\u7248\u5229\u7528\u7387", /layoutUtils\.length/.test(readFileSyncNode("src/app/editor/business/nodes/transformNode.tsx", "utf8")));
+}
 ok("C1 role \u6620\u5C04 = transform", BUSINESS_ROLE_OF_TYPE[BUSINESS_NODE_TYPES.transform] === "transform");
 ok(
   "C2 \u7528\u6599\u8868\u4E0B\u6E38\u542B \u53D8\u6362 \u4E0E BOM",

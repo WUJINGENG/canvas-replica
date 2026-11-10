@@ -120,6 +120,12 @@ export function TransformNode({ node }: NodeBodyProps) {
                 <b {...V}>{ops.length}</b>
                 <small {...V}>操作</small>
             </div>
+            {/* 直接露出"收到了几类排版利用率"—— 没有这一格分不清是
+                「排版没算出利用率」「线没连上」还是「合并没生效」*/}
+            <div className="transform-stat" {...V}>
+                <b {...V}>{layoutUtils.length}</b>
+                <small {...V}>{layoutUtils.length ? "排版利用率" : "无排版利用率"}</small>
+            </div>
             <div className="transform-stat wide" {...V}>
                 <b {...V}>{String(review?.productSpec || "—")}</b>
                 <small {...V}>{String(review?.productSize || "规格 / 尺寸")}</small>
