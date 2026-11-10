@@ -2189,13 +2189,17 @@
 }
 
 /* 暗色：白色高光压到 10%，改用一点冷色，避免"发白" */
+/* 暗色渐变：类名必须是 .theme-dark —— 它在 <html> 上（platform/theme.ts:41
+   documentElement.classList.toggle("theme-dark")），是暗色令牌块的宿主；
+   .is-dark 只是 .canvas-app 的组件修饰类，不会带来暗色令牌。*/
 .theme-dark .bom-card.biz-panel {
+    /* 深底上白 5% 肉眼几乎为零 → 顶部白 14%、中部 accent 10%、底部压黑 22%，层次才出得来 */
     background:
-        radial-gradient(140% 120% at 10% -10%, rgba(255, 255, 255, .12), transparent 72%),
+        radial-gradient(140% 120% at 10% -10%, rgba(255, 255, 255, .16), transparent 72%),
         linear-gradient(180deg,
-            rgba(255, 255, 255, .05) 0%,
-            color-mix(in srgb, var(--accent) 6%, transparent) 46%,
-            rgba(0, 0, 0, .12) 100%),
+            rgba(255, 255, 255, .14) 0%,
+            color-mix(in srgb, var(--accent) 10%, transparent) 44%,
+            rgba(0, 0, 0, .22) 100%),
         var(--glass);
     background-repeat: no-repeat;
 }
