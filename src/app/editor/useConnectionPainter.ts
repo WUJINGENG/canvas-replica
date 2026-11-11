@@ -147,6 +147,13 @@ export function useConnectionPainter(args: {
     const warnedEmptyMovingRef = useRef(false);
     /** base 层上次绘制签名（标的 `fy` + `NQ`）*/
     const baseSigRef = useRef<string>("");
+    /**
+     * 上一次绘制时是否处于拖动会话。
+     *
+     * 用途：拖动**开始/结束**那一刻，静态/移动的分组变了，base 层必须重画一次，
+     * 否则 base 上会留着"拖动前画的那条线"，而 overlay 又画了移动中的线 → 视觉上两条线。
+     */
+    const prevTransientRef = useRef<boolean | null>(null);
 
     /** ── 几何快照：只在连线/节点变化时重算（标的 `ku` L45438）── */
     const buildGeometry = (): LineGeom[] => {
@@ -303,6 +310,19 @@ export function useConnectionPainter(args: {
          *   拖动中几何不会变（数据没动），base 只需在拖动开始时重绘一次；
          *   反复重绘 2 倍分辨率的整块画布正是掉帧主因。
          */
+        /*
+         * ★ 会话切换（静止 ↔ 拖动）必须强制重画 base。
+         *
+         * 标的用 `NQ`（L35221）比较的判据里含拖动会话 `wi` 的**引用**：
+         *   会话一建立/销毁，判据必然变化 → base 重画一次 → 那条线从 base 上抹掉、
+         *   改由 overlay 每帧画。少了这一次，base 就残留旧线（实测：两条线并存）。
+         */
+        const nowTransient = !!transient;
+        if (prevTransientRef.current !== null && prevTransientRef.current !== nowTransient) {
+            baseSigRef.current = "";
+        }
+        prevTransientRef.current = nowTransient;
+
         const sig = [transient ? "T" : cacheKey, base, alpha, bufScale].join("|");
             if (sig !== baseSigRef.current) {
                 const ctx = baseEl.getContext("2d");
