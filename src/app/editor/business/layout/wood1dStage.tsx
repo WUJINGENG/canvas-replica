@@ -1,207 +1,223 @@
 /**
  * layout/wood1dStage.tsx —— 一维排版画布（木方切割图）
  *
- * ══════════ 位置与二维一致（用户 2026-11-11 要求）══════════
- *   「上卡片式操作设置区，下卡片需要展示排版图」——
- *   二维的下方画布是 LayoutStage（排样图），一维的下方画布就是这个组件，
- *   两者都挂在同一个 DropPanel 外壳里（选中卡片才出现、可放大）。
+ * ══════════ 与二维共用同一套东西（用户 2026-11-11）══════════
+ *   · 外壳 className = .layout-stage（同一份 CSS：底、圆角、hint 位置）
+ *   · 相机 = useStageCamera（滚轮平移 / Ctrl+滚轮缩放 / 适应窗口）—— 一份实现
+ *   · 工具条 = StageTools（适应窗口 / − / ＋）—— 一份实现
+ *   ⚠ 上一版我为了"图别太长"改成纯 DOM 网格，顺手把适应窗口和缩放弄没了 ——
+ *     那是把两件事混成一件：**图太长靠排成多列解决，不是靠砍掉相机**。
  *
- * ══════════ 画什么 ══════════
- *   每个原料规格一块（对应 OneDPlan.groups）；
- *   组内**每根原料一条横条**，按切割段依次分块，末端余料画灰色虚线块。
- *   同一长度（cuts[].name）用同一颜色 → 一眼看出"这个长度用了多少段、跨了几根料"。
+ * ══════════ 为什么图不再长 ══════════
+ *   料条不再按真实毫米等比画（2000mm 一根 → 一屏放不下、20 根就是几千高），
+ *   而是给每根一个**固定显示宽度** BAR_W，段长按 lenMm/stockMm 比例分配这个宽度。
+ *   于是横向能并排放几根，纵向按列数折行：20 根 → 4 列 5 行，高度降到 1/4。
+ *   段之间的**相对比例仍然真实**（这才是切割图要表达的东西）。
  *
- * ══════════ 为什么不用 LayoutStage ══════════
- *   LayoutStage 画的是二维排样：placements 里每件有 x/y/角度/轮廓多边形，
- *   还要画板框、容器轮廓、重叠红区。一维没有这些 —— 只有"一根料条上依次排开的几段长度"。
- *   硬套会把二维的画布逻辑塞进一维语义（多出一堆用不到的分支）。
+ * ══════════ 配色（用户指定：只用我们的蓝 + 黑白灰）══════════
+ *   只用**项目已有且全局定义**的令牌，不新增变量、不自己混色：
+ *     · 段 = --accent / --accent-2 / --accent-hover（三个现成的蓝）
+ *     · 段上文字 = --on-accent（白，实心蓝底上永远清晰）
+ *     · 未切的原料底 = --solid + --line 灰边
+ *     · 余料 = --canvas-param-fill 灰底 + --line-soft 虚线 + --ink-faint 灰字
+ *     · 组头 = --ink / --ink-faint
+ *   ⚠ 不用 --danger / --warn：那是"错误/警示"语义，标在正常料条上会误导。
  *
- * ══════════ 坐标口径 ══════════
- *   全部用 mm（与画布世界坐标一致，buildOneDPlan 已把 cm 转成 mm）。
- *   viewBox 直接按 mm 建，缩放交给浏览器；文字字号也用 mm 数值，跟着一起缩放，
- *   不会出现"料条缩了但字还是那么大"的错位。
+ * ⚠ 画布不显示利用率：利用率是反推给变换的数，不属于排版图（用户定稿：排版只管用量）。
  */
-import { useMemo } from "react";
 import { V } from "@/shared/scopes";
-import type { OneDPlan, OneDGroup } from "./wood1d";
+import type { OneDPlan } from "./wood1d";
+import { useStageCamera } from "./stageCamera";
+import { StageTools } from "./StageTools";
 
-/** 条高（mm，视觉厚度；真实截面几厘米，按比例画会细成一条线，所以固定高度）*/
-const BAR_H = 14;
-/** 每根占的行高（mm）= 条高 + 间距 */
-const ROW_H = 22;
-/** 左右内边距（mm）*/
-const PAD_X = 8;
-/** 上下内边距（mm）*/
-const PAD_Y = 6;
-/** 段内文字字号（mm）*/
-const FONT = 7;
+/* ── 画的尺度（世界单位，不是 mm：料条用固定显示宽度，见文件头）── */
+/** 一根料条的显示宽度 */
+const BAR_W = 430;
+const BAR_H = 15;
+const COL_GAP = 16;
+const ROW_GAP = 8;
+const HEAD_H = 24;
+const GROUP_GAP = 14;
+const PAD = 12;
+const FONT = 7.5;
 
 /**
- * 段颜色：按「长度身份」（cuts[].name = 长度 cm 字符串）取色。
- * 同一长度必然同色（跨料条也一致），这是源码 layout.js:326-328 的口径：
- *   "cuts 的 name 用长度(cm)当身份，画布按它取色 → 同一零件跨料条同色"。
- * 用固定色板而不是随机：颜色要可复现（同一份数据每次画出来必须一样）。
+ * 段色三档：**直接用项目已有的三个蓝令牌**（都在 :root + .theme-dark 全局定义，我逐个验过）。
+ *   --accent        #0a84ff 主蓝
+ *   --accent-2      #5e5ce6 靛蓝
+ *   --accent-hover  #409cff / 暗色 #0077ed 亮蓝
+ *
+ * ★ 不用 color-mix 自己造深浅档：项目本来就有蓝族令牌，混出来的是"我发明的颜色"，
+ *   不是项目的颜色（用户 2026-11-11：不要引入新令牌、就用我们的蓝 + 黑白灰）。
+ * ★ 三档都是实心蓝，所以段上文字统一 --on-accent（白），两主题下都够对比。
  */
-const PALETTE = [
-    "var(--accent)",
-    "var(--warn)",
-    "#3aa675",
-    "#8b7cf6",
-    "#d97a45",
-];
+const SEG_FILLS = ["var(--accent)", "var(--accent-2)", "var(--accent-hover)"];
 
-function colorOf(name: string): string {
+/**
+ * 同一长度身份 → 同一档，跨料条一致
+ * （源码 layout.js:326-328 同口径："cuts 的 name 用长度(cm)当身份，画布按它取色"）。
+ */
+function fillOf(name: string): string {
     let h = 0;
     for (let i = 0; i < name.length; i += 1) h = (h * 31 + name.charCodeAt(i)) >>> 0;
-    return PALETTE[h % PALETTE.length];
+    return SEG_FILLS[h % SEG_FILLS.length];
 }
 
-/** 一根料条（一行）*/
-function StockRow(props: { group: OneDGroup; index: number; y: number; scaleMm: number }) {
-    const { group, index, y, scaleMm } = props;
-    const stock = group.stocks[index];
-    if (!stock) return null;
+/** 每行几根：按该组根数自适应（1~4 列），根少不硬撑、根多不无限长 */
+function colsFor(count: number): number {
+    return Math.max(1, Math.min(4, Math.ceil(Math.sqrt(count))));
+}
 
-    /* 逐段累加 x 坐标（mm）*/
-    let cursor = PAD_X;
-    const segs = stock.cuts.map((cut, i) => {
-        const x = cursor;
-        cursor += cut.lenMm;
-        return { x, w: cut.lenMm, cut, i };
+type Cell = { x: number; y: number; cuts: { lenMm: number; name: string }[]; wasteMm: number; stockMm: number };
+
+/** 把一根根料条摆进网格，返回每根的位置 */
+function placeStocks(stocks: OneDPlan["groups"][number]["stocks"], stockMm: number, top: number): { cells: Cell[]; height: number } {
+    const cols = colsFor(stocks.length);
+    const cells: Cell[] = [];
+    stocks.forEach((s, i) => {
+        const row = Math.floor(i / cols);
+        const col = i % cols;
+        cells.push({
+            x: PAD + col * (BAR_W + COL_GAP),
+            y: top + HEAD_H + row * (BAR_H + ROW_GAP),
+            cuts: s.cuts,
+            wasteMm: s.wasteMm,
+            stockMm,
+        });
     });
-    const wasteX = cursor;
-    const wasteW = Math.max(0, scaleMm - PAD_X - cursor + PAD_X);
-
-    return (
-        <g>
-            {/* 料条底（整根原料长度）*/}
-            <rect
-                x={PAD_X}
-                y={y}
-                width={Math.max(0, scaleMm - PAD_X * 2)}
-                height={BAR_H}
-                rx={1.5}
-                className="wood1d-bar-bg"
-            />
-            {/* 切割段 */}
-            {segs.map((s) => (
-                <g key={`${s.i}-${s.cut.name}`}>
-                    <rect
-                        x={s.x}
-                        y={y}
-                        width={Math.max(0, s.w - 0.6)}
-                        height={BAR_H}
-                        rx={1.2}
-                        fill={colorOf(s.cut.name)}
-                        className="wood1d-bar-seg"
-                    />
-                    {/* 段内文字：长度（cm）。段太窄就不写，避免文字压成黑块 */}
-                    {s.w > 26 ? (
-                        <text
-                            x={s.x + s.w / 2}
-                            y={y + BAR_H / 2}
-                            fontSize={FONT}
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            className="wood1d-bar-text"
-                        >
-                            {Math.round(s.cut.lenMm / 10)}
-                        </text>
-                    ) : null}
-                </g>
-            ))}
-            {/* 余料 */}
-            {wasteW > 4 ? (
-                <g>
-                    <rect
-                        x={wasteX}
-                        y={y}
-                        width={wasteW - 0.6}
-                        height={BAR_H}
-                        rx={1.2}
-                        className="wood1d-bar-waste"
-                    />
-                    {wasteW > 30 ? (
-                        <text
-                            x={wasteX + wasteW / 2}
-                            y={y + BAR_H / 2}
-                            fontSize={FONT - 0.5}
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            className="wood1d-bar-waste-text"
-                        >
-                            {Math.round(stock.wasteMm / 10)}
-                        </text>
-                    ) : null}
-                </g>
-            ) : null}
-        </g>
-    );
+    const rows = Math.ceil(stocks.length / cols);
+    return { cells, height: HEAD_H + rows * (BAR_H + ROW_GAP) };
 }
 
-/** 一个原料规格一块 */
-function GroupBlock(props: { group: OneDGroup }) {
-    const { group } = props;
-    /* 每根的横向尺度统一取原料长（同组内一样长），留出内边距 */
-    const scaleMm = group.stockMm + PAD_X * 2;
-    const rows = group.stocks.length;
-    const height = rows * ROW_H + PAD_Y * 2;
-
-    return (
-        <section className="wood1d-stage-group" {...V}>
-            <header className="wood1d-stage-head" {...V}>
-                <b {...V}>{group.name}</b>
-                <span className="wood1d-stage-meta" {...V}>
-                    {group.wMm > 0 && group.hMm > 0 ? `${group.wMm}×${group.hMm}mm · ` : "截面缺 · "}
-                    {group.count} 根 · 每根 {Math.round(group.stockMm / 10)}cm ·{" "}
-                    <em {...V}>{(group.utilization * 100).toFixed(2)}%</em>
-                </span>
-            </header>
-            {/* 宽度由 viewBox 管，这里只给高度；preserveAspectRatio=meet 保证比例不变形 */}
-            <svg
-                className="wood1d-stage-svg"
-                viewBox={`0 0 ${scaleMm} ${height}`}
-                preserveAspectRatio="xMinYMin meet"
-                role="img"
-                aria-label={`${group.name} 切割方案`}
-                {...V}
-            >
-                {Array.from({ length: rows }, (_, i) => (
-                    <StockRow key={i} group={group} index={i} y={PAD_Y + i * ROW_H} scaleMm={scaleMm} />
-                ))}
-            </svg>
-        </section>
-    );
-}
-
-/**
- * 一维排版画布。
- *
- * @param plan       buildOneDPlan 的产物（mm）
- * @param emptyText  没有可排的木方时的提示
- */
 export function Wood1DStage({ plan, emptyText }: { plan: OneDPlan | null; emptyText?: string }) {
     const groups = plan?.groups ?? [];
-    const totalStocks = useMemo(() => groups.reduce((n, g) => n + g.count, 0), [groups]);
+    const totalStocks = groups.reduce((n, g) => n + g.count, 0);
+
+    /* ── 版面一次算清：每组高度累加，宽度取最宽那组 ── */
+    const layout = (() => {
+        let y = PAD;
+        const blocks = groups.map((g) => {
+            const placed = placeStocks(g.stocks, g.stockMm, y);
+            const top = y;
+            y += placed.height + GROUP_GAP;
+            return { group: g, top, cells: placed.cells, height: placed.height };
+        });
+        const widest = groups.reduce((n, g) => {
+            const cols = colsFor(g.stocks.length);
+            return Math.max(n, PAD * 2 + cols * BAR_W + (cols - 1) * COL_GAP);
+        }, BAR_W + PAD * 2);
+        return { blocks, w: widest, h: Math.max(y, 140) };
+    })();
+
+    const { svgRef, camera, zoomAt, fitView } = useStageCamera(
+        { x: 0, y: 0, w: layout.w, h: layout.h },
+        /* 复位只认结果身份（规格/根数/套数/刀口变了才回全景）。
+           挂 vp 数值会"一动就跳回原位"—— 二维踩过这个坑，见 stageCamera 文件头。*/
+        `${groups.length}|${totalStocks}|${plan?.sets ?? 0}|${plan?.kerfMm ?? 0}`,
+    );
 
     if (!groups.length) {
+        /* 空态与二维共用同一个类 */
         return (
-            <div className="wood1d-stage-empty" {...V}>
-                {emptyText ?? "没有可排的木方 · 上游用料表里要有一行「类别 = 木方」"}
+            <div className="layout-stage" {...V}>
+                <div className="layout-canvas-empty" {...V}>
+                    {emptyText ?? "没有可排的木方 · 上游用料表要有一行「类别 = 木方」"}
+                </div>
             </div>
         );
     }
 
     return (
-        <div className="wood1d-stage" {...V}>
-            <div className="wood1d-stage-summary" {...V}>
-                {plan?.sets ? `${plan.sets} 套 · ` : ""}
-                {groups.length} 种规格 · 共 {totalStocks} 根
-                {plan?.sectionMissingCount ? ` · ⚠ ${plan.sectionMissingCount} 种截面解析不出` : ""}
-            </div>
-            {groups.map((g) => (
-                <GroupBlock key={g.key} group={g} />
-            ))}
+        <div className="layout-stage wood1d-stage" {...V}>
+            <svg
+                ref={svgRef}
+                className="layout-stage-svg"
+                viewBox={`${camera.x} ${camera.y} ${camera.w} ${camera.h}`}
+                preserveAspectRatio="xMidYMid meet"
+                style={{ touchAction: "none" }}
+                role="img"
+                aria-label="一维切割方案"
+                {...V}
+            >
+                {layout.blocks.map(({ group: g, top, cells }) => (
+                    <g key={g.key}>
+                        {/* 组头：规格 + 用量（不写利用率）*/}
+                        <text x={PAD} y={top + 9} fontSize={FONT + 1.5} className="wood1d-svg-head">
+                            {g.name}
+                        </text>
+                        <text x={PAD} y={top + 19} fontSize={FONT - 1} className="wood1d-svg-meta">
+                            {g.wMm > 0 && g.hMm > 0 ? `${g.wMm}×${g.hMm}mm · ` : "截面缺 · "}
+                            {g.count} 根 · 每根 {Math.round(g.stockMm / 10)}cm
+                        </text>
+
+                        {cells.map((c, i) => {
+                            /* 段宽 = 该段占原料长的比例 × 显示宽度（相对比例真实）*/
+                            const usable = BAR_W;
+                            let cursor = c.x;
+                            return (
+                                <g key={`${g.key}-${i}`}>
+                                    <rect x={c.x} y={c.y} width={usable} height={BAR_H} rx={1.5} className="wood1d-bar-bg" />
+                                    {c.cuts.map((cut, ci) => {
+                                        const w = (cut.lenMm / Math.max(1, c.stockMm)) * usable;
+                                        const x = cursor;
+                                        cursor += w;
+                                        return (
+                                            <g key={`${ci}-${cut.name}`}>
+                                                <rect x={x} y={c.y} width={Math.max(0, w - 0.8)} height={BAR_H} rx={1.2} fill={fillOf(cut.name)} />
+                                                {/* 段够宽才写字，免得挤成一团 */}
+                                                {w > 34 ? (
+                                                    <text
+                                                        x={x + w / 2}
+                                                        y={c.y + BAR_H / 2}
+                                                        fontSize={FONT}
+                                                        textAnchor="middle"
+                                                        dominantBaseline="central"
+                                                        className="wood1d-bar-text"
+                                                    >
+                                                        {Math.round(cut.lenMm / 10)}
+                                                    </text>
+                                                ) : null}
+                                            </g>
+                                        );
+                                    })}
+                                    {/* 余料：灰（黑白灰里的"灰"），与段明显区分 */}
+                                    {c.wasteMm > 0.5 ? (
+                                        <g>
+                                            <rect
+                                                x={cursor}
+                                                y={c.y}
+                                                width={Math.max(0, usable - (cursor - c.x) - 0.8)}
+                                                height={BAR_H}
+                                                rx={1.2}
+                                                className="wood1d-waste"
+                                            />
+                                            {usable - (cursor - c.x) > 46 ? (
+                                                <text
+                                                    x={(cursor + c.x + usable) / 2}
+                                                    y={c.y + BAR_H / 2}
+                                                    fontSize={FONT - 1}
+                                                    textAnchor="middle"
+                                                    dominantBaseline="central"
+                                                    className="wood1d-waste-text"
+                                                >
+                                                    余{Math.round(c.wasteMm / 10)}
+                                                </text>
+                                            ) : null}
+                                        </g>
+                                    ) : null}
+                                </g>
+                            );
+                        })}
+                    </g>
+                ))}
+            </svg>
+
+            <StageTools
+                camera={camera}
+                zoomAt={zoomAt}
+                fitView={fitView}
+                hint={`${plan?.sets ?? 1} 套 · ${groups.length} 种规格 · 共 ${totalStocks} 根${plan?.sectionMissingCount ? ` · ⚠ ${plan.sectionMissingCount} 种截面解析不出` : ""}`}
+            />
         </div>
     );
 }

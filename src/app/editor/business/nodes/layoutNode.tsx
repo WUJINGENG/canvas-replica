@@ -338,7 +338,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
     /** 图区（排版画布）—— 全项目唯一一处（展开态与普通态共用，避免改一处漏一处）*/
     const stageSlot = dim === "1d" ? (
         /* 一维：切割图（每根料条上依次排开的几段 + 余料）*/
-        <div className="layout-panel-canvas wood1d-panel-canvas" {...V}>
+        <div className="layout-panel-canvas" {...V}>
             <Wood1DStage
                 plan={wood1d.plan}
                 emptyText={

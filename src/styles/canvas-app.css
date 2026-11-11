@@ -1633,8 +1633,6 @@
   min-height: 0;
 }
 
-
-
 /* 通用下拉（业务卡用）。数值照 .llm-engine-row select：高 29 / 圆角 8 / 灰底 / 10px 字。
    原样式带 [data-v-…] 作用域属性，只对 Vue 侧生���，所以这里给一份通用的。 */
 .biz-select {
@@ -1660,30 +1658,6 @@
   opacity: 0.6;
   cursor: default;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /* ══════════════════════════════════════════════════════════════════════
    排版卡的独有内容（标的没有这两块，因为标的那个面板装的是提示词输入框；
@@ -2010,8 +1984,6 @@
    注意：这块已在 eventBoundary 登记进 POINTER_OWNERS + WHEEL_OWNERS，
    阶段 3 加交互时手势归它独占（画布内滚轮 = 缩放预览图）。 */
 
-
-
 /* 图区槽：提示行 + 画布（画布展开时占满剩余）*/
 .node-params .layout-stage-slot {
     grid-area: prompt;
@@ -2070,7 +2042,6 @@
     color: var(--accent);
 }
 
-
 /* ══════ 表格卡：悬浮「添加行」按钮 ══════
    逐条照抄标的（07-按组件切分/画布组件/CanvasApp.css 的 .table-add-row 规则）：
    · 30×30 / 圆角 9 / 1px ink12 边框 / solid 实底 / 0 5px 16px 阴影 / 字号 15
@@ -2108,7 +2079,6 @@
     color: var(--accent);
     transform: translate(-50%) scale(1.05);
 }
-
 
 /* 排版图区工具条（适应窗口 / − / +）
    ★ 视觉语言**照抄标的原生 button**（studio/src/styles.css 的全局 button 规则）：
@@ -2177,7 +2147,6 @@
 /* 核算主键 / 导出次键都直接用项目既有类（.generation-card-graph-run / .generation-card-run），
    本段不再写自有配色 —— 少一层自造样式。*/
 
-
 /* 核算键：卡头右上角圆钮（← 天气页刷新键位）*/
 
 .bom-body {
@@ -2199,8 +2168,6 @@
 .bom-tiles {
     grid-column: 1 / -1;
 }
-
-
 
 /* ── 头部：总计大字（← 「16° + 城市名」位）── */
 .bom-head {
@@ -2695,7 +2662,6 @@ button.bom-alert:disabled {
   text-align: left;
 }
 
-
 /* ── 变换卡（阶段 3 骨架）─────────────────────────────────────────────
    卡片外壳复用 .biz-panel（与设置表/轮廓/排版/BOM 同一份），这里只补内容区。
    阶段 4 会在 .transform-panel 里插 6 组操作控件（届时补 .transform-row 等）。*/
@@ -3018,115 +2984,6 @@ button.bom-alert:disabled {
     margin-bottom: 2px;
 }
 
-/* 写回提示条（成功/失败都写这里，一次性）*/
-.layout-write-notice {
-    position: relative;
-    padding: 6px 22px 6px 9px;
-    border: 1px solid var(--line-soft);
-    border-radius: 9px;
-    background: var(--canvas-param-fill);
-    color: var(--ink-soft);
-    font: 500 9.5px/1.5 var(--font);
-}
-
-.layout-write-notice-x {
-    position: absolute;
-    top: 4px;
-    right: 5px;
-    width: 15px;
-    height: 15px;
-    padding: 0;
-    border: 0;
-    border-radius: 50%;
-    background: transparent;
-    color: var(--ink-faint);
-    font: 600 12px/1 var(--font);
-    cursor: pointer;
-}
-
-.layout-write-notice-x:hover {
-    color: var(--danger);
-}
-
-/* ── 写回利用率行（二维）── */
-.layout-writeback {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 7px;
-    padding: 8px 10px;
-    border: 1px solid var(--line-soft);
-    border-radius: 11px;
-    background: var(--canvas-param-fill);
-}
-
-.layout-writeback-label {
-    color: var(--ink-soft);
-    font: 600 9.5px/1 var(--font);
-}
-
-.layout-writeback-now {
-    color: var(--ink);
-    font: 700 10.5px/1 var(--font);
-    font-variant-numeric: tabular-nums;
-}
-
-.layout-writeback-done {
-    color: var(--ink-faint);
-    font: 500 9px/1 var(--font);
-    font-variant-numeric: tabular-nums;
-}
-
-/* 已写回但和当前结果对不上 → warn（"要不要更新"）*/
-.layout-writeback-done.stale {
-    color: var(--warn);
-}
-
-.layout-writeback-btn {
-    height: 22px;
-    padding: 0 10px;
-    border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line-soft));
-    border-radius: 7px;
-    background: color-mix(in srgb, var(--accent) 10%, var(--canvas-param-fill));
-    color: var(--accent);
-    font: 700 9.5px/1 var(--font);
-    cursor: pointer;
-}
-
-.layout-writeback-btn:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--accent) 18%, var(--canvas-param-fill));
-}
-
-.layout-writeback-btn:disabled {
-    opacity: 0.42;
-    cursor: default;
-}
-
-.layout-writeback-revoke {
-    height: 22px;
-    padding: 0 8px;
-    border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--line-soft));
-    border-radius: 7px;
-    background: transparent;
-    color: var(--danger);
-    font: 600 9px/1 var(--font);
-    cursor: pointer;
-}
-
-.layout-writeback-revoke:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--danger) 10%, transparent);
-}
-
-.layout-writeback-revoke:disabled {
-    opacity: 0.42;
-    cursor: default;
-}
-
-.layout-writeback-wait {
-    color: var(--ink-faint);
-    font: 400 9px/1 var(--font);
-}
-
 /* ══════════════ 一维排版面板（木方）══════════════ */
 .wood1d-panel {
     display: flex;
@@ -3231,61 +3088,6 @@ button.bom-alert:disabled {
     font-weight: 700;
 }
 
-.wood1d-written {
-    color: var(--ink-faint);
-    font: 500 8.5px/1 var(--font);
-    font-variant-numeric: tabular-nums;
-}
-
-.wood1d-written.stale {
-    color: var(--warn);
-}
-
-.wood1d-writeback {
-    height: 20px;
-    padding: 0 9px;
-    border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line-soft));
-    border-radius: 6px;
-    background: color-mix(in srgb, var(--accent) 10%, var(--canvas-param-fill));
-    color: var(--accent);
-    font: 700 9px/1 var(--font);
-    cursor: pointer;
-}
-
-.wood1d-writeback:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--accent) 18%, var(--canvas-param-fill));
-}
-
-.wood1d-writeback.done {
-    border-color: color-mix(in srgb, var(--accent) 20%, var(--line-soft));
-    background: transparent;
-}
-
-.wood1d-writeback:disabled {
-    opacity: 0.42;
-    cursor: default;
-}
-
-.wood1d-revoke {
-    height: 20px;
-    padding: 0 7px;
-    border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--line-soft));
-    border-radius: 6px;
-    background: transparent;
-    color: var(--danger);
-    font: 600 8.5px/1 var(--font);
-    cursor: pointer;
-}
-
-.wood1d-revoke:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--danger) 10%, transparent);
-}
-
-.wood1d-revoke:disabled {
-    opacity: 0.42;
-    cursor: default;
-}
-
 /* 逐根切割方案 */
 .wood1d-cuts {
     display: flex;
@@ -3324,11 +3126,75 @@ button.bom-alert:disabled {
     font: 400 8.5px/1 var(--font);
 }
 
-.wood1d-warn {
-    padding: 4px 7px;
-    border-left: 2px solid var(--danger);
-    border-radius: 0 6px 6px 0;
-    background: color-mix(in srgb, var(--danger) 7%, transparent);
-    color: var(--ink-soft);
-    font: 400 8.5px/1.4 var(--font);
+/* ══════════════════════════════════════════════════════════════════════
+   一维排版画布（木方切割图）
+   ──────────────────────────────────────────────────────────────────────
+   用户 2026-11-11：配色只用我们的蓝 + 黑白灰，保证清晰；图不要太大（料条并排成网格）。
+   与二维共用 .layout-stage / .layout-stage-svg / .layout-stage-tools /
+   .layout-stage-hint / .layout-canvas-empty —— 这里只补"料条本身"怎么画。
+   ★ 不新增 CSS 变量。蓝 = 项目现成的 --accent / --accent-2 / --accent-hover（段填充在组件里给），
+     底与余料走黑白灰：--solid / --line / --line-soft / --canvas-param-fill / --ink-faint。
+   ★ 段上文字用 --on-accent（白）：三档蓝都是实心色，白字在两主题下都够对比。
+   ══════════════════════════════════════════════════════════════════════ */
+
+.wood1d-svg-head {
+    fill: var(--ink);
+    font-family: var(--font);
+    font-weight: 600;
+}
+
+.wood1d-svg-meta {
+    fill: var(--ink-faint);
+    font-family: var(--font);
+}
+
+/* 一根料条的底：纸面 + 灰边（还没切开的原料）*/
+.wood1d-bar-bg {
+    fill: var(--solid);
+    stroke: var(--line);
+    stroke-width: 0.5;
+}
+
+/* 段内长度标注：三档蓝都是实心色，白字（--on-accent）在两主题下都清晰 */
+.wood1d-bar-text {
+    fill: var(--on-accent);
+    font-family: var(--font);
+    font-weight: 600;
+    pointer-events: none;
+}
+
+/* 余料：灰底 + 灰虚线边，与蓝段一眼分开 */
+.wood1d-waste {
+    fill: var(--canvas-param-fill);
+    stroke: var(--line-soft);
+    stroke-width: 0.5;
+    stroke-dasharray: 3 2;
+}
+
+.wood1d-waste-text {
+    fill: var(--ink-faint);
+    font-family: var(--font);
+    pointer-events: none;
+}
+
+/* 智能套数：次级动作（不是主键）→ accent 描边，不用实心主键样式 */
+.wood1d-smart {
+    height: 22px;
+    padding: 0 10px;
+    border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line-soft));
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--accent) 9%, var(--canvas-param-fill));
+    color: var(--accent);
+    font: 700 9.5px/1 var(--font);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.wood1d-smart:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 17%, var(--canvas-param-fill));
+}
+
+.wood1d-smart:disabled {
+    opacity: 0.42;
+    cursor: default;
 }
