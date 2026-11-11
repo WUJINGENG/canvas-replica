@@ -27,6 +27,41 @@ import { registerCanvasNode, type CanvasNodeDefinition } from "../canvasNodeRegi
 import { BUSINESS_NODE_OWNER } from "./plugin";
 import { registerKind } from "../nodes/kindRegistry";
 import { registerNodeBodyByType, type NodeBodyProps } from "../nodes/bodyRegistry";
+import type { BusinessRole } from "./types";
+
+/**
+ * 端口的**业务语义**（数据流契约，2026-11-11 定）。
+ *
+ * 【为什么需要它 —— 这是个结构缺口，不是漏配】
+ *   画布层只知道端口**类型**（table / json / artifact），据此判"这条线能不能画"
+ *   （`portCompatibility.ts:34`）。但"这个口该收谁的数据"从来没人声明，
+ *   于是 6 处读取各写一套口径（有的取第一个、有的全合并），一维二维才会互相打架。
+ *
+ * 【为什么放在业务层而不是 `CanvasPortDef` 里】
+ *   `canvasNodeRegistry.ts` 的端口形状是**照反编译标的原样搬的**（文件头明写"不在此处造形状"），
+ *   往里塞业务角色 = 画布层反过来依赖业务概念，依赖方向就错了。
+ *   业务层本来就在给画布定义补业务含义（`menu` / `resizeAllowed` / `handlesPorts` 都是先例），
+ *   端口语义加在这里是同一件事的延续，不是新机制。
+ *
+ * 【它与"菜单表"的分工（易混，见 docs/数据流架构-端口契约定义.md 3.2）】
+ *   · 本契约（门 C）：**这个口收谁的数据** → 决定读取端读哪个口、能不能接
+ *   · `BUSINESS_FLOW`（门 B）：**拉线到空白处菜单列哪些** → 工作流建议，
+ *     允许出现"该节点没有入口、但下一步确实该建它"的边（如 product → dxf）
+ *   两者职责不同，用**对账断言**保证不漏（不合并成一张表）。
+ */
+export type BusinessPortSemantics = {
+    /**
+     * 入口：按 port id 声明"允许哪些角色接进来"。没声明的端口 = 不收（显式优于默认）。
+     */
+    inputs?: Record<string, { accepts: readonly BusinessRole[] }>;
+    /*
+     * ⚠ 这里**暂时不声明出口的 sourceKind**（2026-11-11 第 1 步）。
+     *   实测现状：所有 producer 产出的 `fromPort` 都是空字符串 —— 源头数据并没有绑到具体出口上，
+     *   一个 producer 还可能一次产出多种 kind（如图片节点同时产 image + rows）。
+     *   现在给每个出口写 sourceKind 等于**编一个还不存在的对应关系**。
+     *   等第 2 步把源真正绑到口上（sourcesAtPort）之后再补，届时才有事实可抄。
+     */
+};
 
 /** 一个业务节点的完整声明（写一份 = 三处都注册好） */
 export type BusinessNodeSpec = {
@@ -52,6 +87,11 @@ export type BusinessNodeSpec = {
     resizeAllowed?: boolean;
     /** 正文是否自管端口（缺省 false） */
     handlesPorts?: boolean;
+    /**
+     * 端口业务语义（见 BusinessPortSemantics）。
+     * 不填 = 这个节点还没有端口契约（迁移期兼容）；填了就以它为准。
+     */
+    ports?: BusinessPortSemantics;
     /** 正文组件（缺省不注册 → 该节点只渲染卡壳与端口，由调用方决定何时补正文） */
     body?: ComponentType<NodeBodyProps>;
 };

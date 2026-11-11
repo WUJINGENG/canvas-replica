@@ -111,7 +111,20 @@ export const BUSINESS_FLOW: Record<string, readonly string[]> = {
      *     —— layoutModelOf 根本不读用料表。
      *   用料表的下游只有 BOM（将来加「变换」后是 变换 → BOM）。
      */
-    [BUSINESS_NODE_TYPES.sheet]: [BUSINESS_NODE_TYPES.transform, FUTURE_NODE_TYPES.bom],
+    /*
+     * 用料表的下游：变换 / BOM / **排版**。
+     * ★ 排版是 2026-11-11 补回来的 —— 原先只剩 [transform, bom]：
+     *   做「用料表→变换→BOM」那条链时把 nesting 覆盖掉了（不是新增，是替换），
+     *   结果从用料表拉线到空白处，菜单里根本不出现「排版」，用户接不上一维排版的数据源。
+     *
+     * ⚠ 这里只修「菜单给不给建」；「数据进哪个口」由节点声明的 ports 契约管
+     *   （见 register.ts 的 BusinessPortSemantics）。
+     */
+    [BUSINESS_NODE_TYPES.sheet]: [
+        BUSINESS_NODE_TYPES.transform,
+        FUTURE_NODE_TYPES.bom,
+        FUTURE_NODE_TYPES.nesting,
+    ],
     /**
      * ★ 2026-11-10 用户定稿：变换 → BOM。
      *   变换的输出是与用料表**同构的 12 列行**（bomNodes.tsx 注释：

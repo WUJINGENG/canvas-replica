@@ -38,13 +38,22 @@ import type { ConnectionModel } from "../../nodes/demoConnections";
  *                （排版节点算出的某一类物料的**材料利用率**，小数 0.82 = 82%；
  *                  identity = "类别" —— 同一类别只有一份利用率，下游按类别对齐）
  */
+/**
+ * 数据形态（原始数据的"种类"）。
+ *
+ * ★ 抽成具名类型（2026-11-11）：端口的业务契约为每个出口声明 `sourceKind`，
+ *   要引用这个联合。原先它内联在 FlowSource 里，别处想引用只能复制一遍字符串 —— 
+ *   复制出去就多一处真相（拼错了编译器也不报）。
+ */
+export type SourceKind = "image" | "dxf" | "rows" | "parts" | "layoutUtil";
+
 export type FlowSource = {
     /** 产出这份数据的节点 id（撤销/回溯/高亮都用它）*/
     fromNodeId: string;
     /** 从哪个端口出来的（同节点不同端口是不同语义）*/
     fromPort: string;
     /** 数据形态（接收方据此解释 payload）*/
-    sourceKind: "image" | "dxf" | "rows" | "parts" | "layoutUtil";
+    sourceKind: SourceKind;
     /**
      * 原始数据的身份 —— 由源头定义，全链路不变。
      * 这是"数据唯一性"的落点：身份相同 = 同一份原始数据。

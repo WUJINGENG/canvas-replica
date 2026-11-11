@@ -59,6 +59,14 @@ export const CONTOUR_BUSINESS_NODES: BusinessNodeSpec[] = [
             outputs: [{ id: "contours", title: "轮廓点集", type: "json", multiple: true }],
         },
         menu: { label: "轮廓", icon: QUICK_MENU_ICONS.IMAGE_COMPARE },
+        /* image ← 模板图（底图）；rows ← 核对表（核对行）。
+           BUSINESS_FLOW: templateImage → contour、review → contour */
+        ports: {
+            inputs: {
+                image: { accepts: ["template"] },
+                rows: { accepts: ["review"] },
+            },
+        },
         body: ContourNode,
     },
 ];

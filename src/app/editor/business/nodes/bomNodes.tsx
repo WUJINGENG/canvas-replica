@@ -25,6 +25,9 @@ export const BOM_BUSINESS_NODES: BusinessNodeSpec[] = [
             outputs: [],
         },
         menu: { label: "BOM 预览", icon: QUICK_MENU_ICONS.TABLE },
+        /* 上游：变换（改完的表）或 用料表（不改直接算）。
+           BUSINESS_FLOW: transform → bom、sheet → bom */
+        ports: { inputs: { rows: { accepts: ["transform", "sheet"] } } },
         body: BomNode,
     },
 ];

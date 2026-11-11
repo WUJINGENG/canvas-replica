@@ -35,6 +35,14 @@ export const TRANSFORM_BUSINESS_NODES: BusinessNodeSpec[] = [
             outputs: [{ id: "rows", title: "数据", type: "table" }],
         },
         menu: { label: "变换", icon: QUICK_MENU_ICONS.GROUP },
+        /* rows ← 用料表（要改的那张表）；util ← 排版（利用率）。
+           BUSINESS_FLOW: sheet → transform、nesting → transform */
+        ports: {
+            inputs: {
+                rows: { accepts: ["sheet"] },
+                util: { accepts: ["nesting"] },
+            },
+        },
         body: TransformNode,
     },
 ];

@@ -40,6 +40,14 @@ export const LAYOUT_BUSINESS_NODES: BusinessNodeSpec[] = [
             outputs: [{ id: "usage", title: "利用率", type: "table", multiple: true }],
         },
         menu: { label: "排版", icon: QUICK_MENU_ICONS.TABLE },
+        /* rows ← 核对表（行数据）；parts ← DXF / 轮廓（几何）。
+           BUSINESS_FLOW: review → nesting、dxf → nesting、contour → nesting */
+        ports: {
+            inputs: {
+                rows: { accepts: ["review"] },
+                parts: { accepts: ["dxf", "contour"] },
+            },
+        },
         body: LayoutNode,
     },
 ];

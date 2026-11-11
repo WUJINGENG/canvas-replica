@@ -77,5 +77,7 @@ export const IMAGE_BUSINESS_NODES: BusinessNodeSpec[] = [
         },
         body: ImageBizNode,
         menu: { label: "模板图片", icon: QUICK_MENU_ICONS.UPLOAD },
+        /* 产品主图的连线落到这个口（BUSINESS_FLOW: productImage → templateImage）*/
+        ports: { inputs: { product: { accepts: ["product"] } } },
     },
 ];

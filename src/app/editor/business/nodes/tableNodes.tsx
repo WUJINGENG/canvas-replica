@@ -29,6 +29,8 @@ export const TABLE_BUSINESS_NODES: BusinessNodeSpec[] = [
             outputs: [{ id: "rows", title: "行数据", type: "table" }],
         },
         menu: { label: "核对表", icon: QUICK_MENU_ICONS.TABLE },
+        /* 上游：模板图 / DXF（BUSINESS_FLOW: templateImage → review、dxf → review）*/
+        ports: { inputs: { rows: { accepts: ["template", "dxf"] } } },
         body: ReviewNode,
     },
     {
@@ -56,6 +58,8 @@ export const TABLE_BUSINESS_NODES: BusinessNodeSpec[] = [
             ],
         },
         menu: { label: "用料表", icon: QUICK_MENU_ICONS.TABLE },
+        /* 上游只有核对表（BUSINESS_FLOW: review → sheet）；组是批量连线快捷方式 */
+        ports: { inputs: { rows: { accepts: ["review"] } } },
         body: SheetBizNode,
     },
 ];
