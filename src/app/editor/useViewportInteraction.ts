@@ -10,6 +10,7 @@
  * 【为什么用原生监听】React 的 wheel 是 passive，源码第一步就 preventDefault，必须 { passive:false }。
  */
 import { useEffect, useRef, type RefObject } from "react";
+import { TransientDrag } from "./transientDrag";
 import { panTo, zoomAtPoint, type Viewport } from "./viewportMath";
 import { intersectCards, marqueeFrom, mergeSelection, toWorldRect, type CardBox, type MarqueeRect } from "./marquee";
 import { dragDelta, dragMoved, dragOrigin, type DragOrigin } from "./dragMath";
@@ -52,7 +53,22 @@ export type ViewportInteractionOptions = {
     /** 拖卡开始（所有参与拖动的卡片 id，源码 origin 是选中集合的起点表） */
     onDragStart: (ids: string[]) => void;
     /** 拖卡中（世界位移，相对按下位置） */
-    onDragMove: (ids: string[], dx: number, dy: number) => void;
+    /**
+     * 拖动移动。
+     *
+     * ★ 2026-11-11 改成**两种来源**：
+     *   · 拖动过程中不再调用它（那时只写 DOM）；改为调 `onDragTransient`
+     *   · 松手时调用一次，并给出 `items`（最终坐标）—— 这是唯一的写入时机
+     *
+     * 保留 dx/dy 是为了兼容：没有 items 的调用方仍按 dx/dy 平移（老路径）。
+     */
+    onDragMove: (ids: string[], dx: number, dy: number, items?: { id: string; x: number; y: number }[]) => void;
+
+    /**
+     * 拖动过程中的**临时位移**（不进数据）。
+     * 用途：连线重绘要知道"卡片现在被临时挪到哪了"。
+     */
+    onDragTransient?: (ids: string[], dx: number, dy: number) => void;
     /**
      * 源码 L64839 `duplicateOnDrag: t.altKey` + L64938 `if (rt.moved && rt.duplicateOnDrag && !rt.duplicated)`：
      * 按住 Alt 拖动 = 拖动过程中原地复制一份，只拖副本。第一次真正移动时调一次。
@@ -172,6 +188,14 @@ export function useViewportInteraction(
             window.removeEventListener("pointerup", endGesture);
             window.removeEventListener("pointercancel", endGesture);
         };
+
+        /**
+         * ★ transient 拖动会话（2026-11-11，照标的 jP/ig/EQ）
+         *
+         * 拖动期间**只改 DOM、不改数据**，松手才提交 —— 这是"线跟不上手"的根治。
+         * 详见 transientDrag.ts 文件头（对位标的 L41054-41077 / L35203-35220）。
+         */
+        const transient = new TransientDrag();
 
         const onPointerDown = (e: PointerEvent) => {
             // UI 区（工具栏 / 顶栏 / 小地图 / 创建菜单）的点击**不能**被舞台吞掉：
@@ -341,6 +365,14 @@ export function useViewportInteraction(
                     );
                     const plan = moving.length ? buildSnapPlan(moving, others, threshold) : null;
                     drag = { ids: effective, origin, plan, duplicateOnDrag: e.altKey, duplicated: false };
+                    /*
+                     * ★ transient 会话开始（照标的 Ai L64744 那一步：收 ig 元素表）
+                     * 从这里到松手，卡片位置**只通过 DOM transform 表达**，数据不动。
+                     */
+                    transient.begin(
+                        moving.map((c) => ({ id: c.id, x: c.x, y: c.y })),
+                        (id) => el.querySelector<HTMLElement>('[data-card-id="' + id + '"]'),
+                    );
                     optRef.current.onDragStart(effective);
                     return;
                 }
@@ -417,7 +449,13 @@ export function useViewportInteraction(
                     optRef.current.onDuplicateOnDrag?.();
                 }
                 const snapped = drag.plan ? applySnap(drag.plan, dx, dy) : { dx, dy };
-                optRef.current.onDragMove(drag.ids, snapped.dx, snapped.dy);
+                /*
+                 * ★ 只写 DOM，不 setNodes（照标的 jP L41054-41077）
+                 * 原来这里每帧 setNodes → 整树重渲染 → 连线要等 effect 才重画 → "断一下"。
+                 * 现在：卡片 transform 立刻生效；连线由 EditorStage 用 transient.delta 每帧重绘。
+                 */
+                transient.apply(snapped.dx, snapped.dy);
+                optRef.current.onDragTransient?.(drag.ids, snapped.dx, snapped.dy);
                 // 参考线：applySnap 已算好对齐线世界坐标（guideX/guideY），这里只上报，不重算
                 const gx = "guideX" in snapped ? snapped.guideX : null;
                 const gy = "guideY" in snapped ? snapped.guideY : null;
@@ -441,7 +479,17 @@ export function useViewportInteraction(
                 resize = null;
             } else if (drag) {
                 const moved = dragMoved(drag.origin, e.clientX, e.clientY);
+                /*
+                 * ★ 松手才提交（照标的 EQ L35203-35220）
+                 *   commits() = origin + 累计位移，一次性写进数据。
+                 *   ⚠ 顺序：先提交（数据到）→ 再 clear（DOM 复位），避免中间一帧闪烁。
+                 */
+                if (transient.moved) {
+                    const items = transient.commits();
+                    optRef.current.onDragMove(drag.ids, 0, 0, items);
+                }
                 optRef.current.onDragEnd(drag.ids, moved);
+                transient.clear();
                 optRef.current.onGuides?.(null);
                 el.classList.remove("card-dragging");
                 drag = null;

@@ -223,6 +223,18 @@ export function EditorStage({
     const positions = derivePositions(nodes);
     /** 拖卡起点快照（**多张卡**的起点表；源码 L64773-64786 origin 就是选中集合的起点表） */
     const dragBase = useRef<Record<string, { x: number; y: number }> | null>(null);
+
+    /**
+     * ★ transient 拖动（2026-11-11，照标的 jP/ig/EQ）
+     *
+     * 拖动期间卡片位置**只存在于 DOM transform** 里（数据不动）。
+     * 连线是 canvas 画的、anchor 读 nodes 坐标 → 必须把这份"临时位移"叠上去，
+     * 否则线停在旧位置（就是"线跟不上手、像断一下"）。
+     * 用 ref 而不是 state：painter 在 effect 里读它，不需要走 React 数据流。
+     */
+    const dragTransientRef = useRef<{ ids: Set<string>; dx: number; dy: number } | null>(null);
+    /** 拖动中每帧递增，只用来触发 painter 重绘（不影响任何数据）*/
+    const [dragTick, setDragTick] = useState(0);
     /** 9 张卡的真实几何（见 nodes/demoNodes.ts） */
     const [cards] = useState<StageCard[]>(DEMO_NODES);
 
@@ -265,6 +277,10 @@ export function EditorStage({
         },
         dark: document.documentElement.dataset.theme === "dark",
         selectedId: selectedConnection,
+        /* ★ 拖动中：把"卡片临时挪到哪了"告诉 painter，线才跟手（见 transientDrag.ts）*/
+        transientDelta: dragTransientRef.current,
+        /* 拖动中每帧递增 → 触发重绘（其它时候不变，不会多跑）*/
+        repaintTick: dragTick,
     });
 
     /**
@@ -1129,7 +1145,24 @@ export function EditorStage({
             setNodes((prev) => [...prev, ...clones]);
             setSelection(clones.map((c) => c.id));
         },
-        onDragMove: (ids, dx, dy) => {
+        /**
+         * 拖动移动。
+         *
+         * ★ 2026-11-11：拖动过程中**不再走这里**（那时只改 DOM transform，见 transientDrag.ts）。
+         *   松手时调用一次，带 items（最终坐标）→ 一次性写进数据。
+         *   没有 items 的旧调用仍按 dx/dy 平移（保留兼容）。
+         */
+        onDragMove: (ids, dx, dy, items) => {
+            if (items && items.length) {
+                const byId = new Map(items.map((it) => [it.id, it]));
+                setNodes((prev) =>
+                    prev.map((n) => {
+                        const it = byId.get(n.id);
+                        return it ? { ...n, x: it.x, y: it.y } : n;
+                    }),
+                );
+                return;
+            }
             const baseMap = dragBase.current;
             if (!baseMap) return;
             setNodes((prev) =>
@@ -1139,6 +1172,18 @@ export function EditorStage({
                     return base ? { ...n, x: base.x + dx, y: base.y + dy } : n;
                 }),
             );
+        },
+        /**
+         * 拖动中的临时位移 → **只驱动连线重绘**，不动数据。
+         *
+         * 为什么需要它：卡片位置靠 DOM transform 变了，但连线是 canvas 画的、
+         *   读的是 nodes 里的坐标 → 不更新就会"线停在原地"。
+         *   这里把位移记下来，让连线的 anchor 计算加上它，实现"线和卡一起动"。
+         */
+        onDragTransient: (ids, dx, dy) => {
+            dragTransientRef.current = { ids: new Set(ids), dx, dy };
+            /* 递增节拍触发 painter 重绘（painter 读的是这个 ref，不是 state）*/
+            setDragTick((v) => v + 1);
         },
         onGuides: setGuide,
         // 源码 Ai: `if (!je.value) return`，而 je = (access !== "read") —— 是**权限**不是缩放门槛。
@@ -1330,6 +1375,13 @@ export function EditorStage({
         onDragEnd: () => {
             // 第二阶段：提交。位置已在 state 里，这里只清掉拖拽基准
             dragBase.current = null;
+            /*
+             * ★ 清 transient 位移（2026-11-11）
+             *   松手后数据里的坐标已经更新 → 若不清，painter 会把位移**再加一遍**，
+             *   线就会偏移一个拖动距离。
+             *   顺序由 useViewportInteraction 保证：先 onDragMove(items) 提交数据 → 再 onDragEnd。
+             */
+            dragTransientRef.current = null;
         },
     });
 

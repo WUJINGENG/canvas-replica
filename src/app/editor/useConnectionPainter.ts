@@ -49,6 +49,17 @@ export function useConnectionPainter(args: {
     geoCtx: GeoCtx;
     dark: boolean;
     selectedId?: string | null;
+    /**
+     * ★ transient 拖动位移（2026-11-11，照标的 jP L41054 与 RQ L35364）
+     *
+     * 拖动期间卡片位置只写在 DOM transform 上，nodes 里的坐标还没变。
+     * 所以画线时要**把这份位移叠加到 anchor**，线才跟着卡片走。
+     *
+     * movingIds：哪些卡片在动（只有一端的线需要重算）
+     */
+    transientDelta?: { ids: ReadonlySet<string>; dx: number; dy: number } | null;
+    /** 拖动中每帧递增，作为重绘节拍（不参与计算）*/
+    repaintTick?: number;
 }) {
     const {
         baseCanvas,
@@ -61,6 +72,8 @@ export function useConnectionPainter(args: {
         geoCtx,
         dark,
         selectedId = null,
+        transientDelta = null,
+        repaintTick = 0,
     } = args;
 
     useEffect(() => {
@@ -80,8 +93,17 @@ export function useConnectionPainter(args: {
                 const from = cardById(c.from);
                 const to = cardById(c.to);
                 if (!from || !to) return null;
-                const a = outputAnchor(from, c.fromPort, geoCtx.visualH);
-                const b = inputAnchor(to, c.toPort, geoCtx);
+                const a0 = outputAnchor(from, c.fromPort, geoCtx.visualH);
+                const b0 = inputAnchor(to, c.toPort, geoCtx);
+                /*
+                 * 拖动的卡片：DOM 已经用 transform 挪了，数据还没改
+                 * （transientDrag.ts 的设计）。这里把位移叠加到锚点上，
+                 * 线才和卡片在同一位置 —— 这是"跟手"的关键。
+                 */
+                const dFrom = transientDelta && transientDelta.ids.has(c.from) ? transientDelta : null;
+                const dTo = transientDelta && transientDelta.ids.has(c.to) ? transientDelta : null;
+                const a = { x: a0.x + (dFrom ? dFrom.dx : 0), y: a0.y + (dFrom ? dFrom.dy : 0) };
+                const b = { x: b0.x + (dTo ? dTo.dx : 0), y: b0.y + (dTo ? dTo.dy : 0) };
                 const p1 = toLocal(a.x, a.y);
                 const p2 = toLocal(b.x, b.y);
                 // 源码 L45631 裁剪：两端都在视口外 80px 以上则跳过
@@ -144,5 +166,14 @@ export function useConnectionPainter(args: {
                 }
             }
         }
-    }, [baseCanvas, overlayCanvas, box, k, viewport, connections, cardById, geoCtx, dark, selectedId]);
+        /*
+         * 依赖说明（2026-11-11）：
+         *   · 加 repaintTick —— 拖动中每帧重绘（cardById/geoCtx 是新建闭包，
+         *     不能靠它们触发，否则每帧都重算全部连线，反而更慢）
+         *   · transientDelta 故意**不进依赖**：它每帧都变，进依赖等于每帧强制重建；
+         *     重绘时机由 repaintTick 精确控制（拖动中）或 connections/box 变化（其它情况）。
+         */
+        void transientDelta;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [baseCanvas, overlayCanvas, box, k, viewport, connections, dark, selectedId, repaintTick]);
 }
