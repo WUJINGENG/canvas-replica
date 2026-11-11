@@ -22,7 +22,17 @@ import "./derivers/bom";
 import "./runners/recognize";
 import "./runners/contours";
 
-export { runFlowEngine, recomputeNode, recomputeAll, type CanvasOps, type FlowEngineContext } from "./engine";
+export {
+    runFlowEngine,
+    recomputeNode,
+    recomputeAll,
+    /* 定向传播（内容变化 → 只重算受影响的下游）：见 docs/数据流-变更传播与动效.md */
+    recomputeDownstream,
+    downstreamOf,
+    type CanvasOps,
+    type FlowEngineContext,
+} from "./engine";
+export { contentSignatureOf, diffContent, type ContentDiff } from "./canvasChange";
 export { collectInboundSources, nodeTypeOf, sourcesKeyOf, sameSourceSet, type FlowSource } from "./source";
 export { SOURCE_PRODUCERS, isSourceNode } from "./producers";
 export { hasDeriver, type FlowTask, type DeriveResult } from "./derive";

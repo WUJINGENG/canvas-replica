@@ -76,7 +76,8 @@ import { organizeCanvas } from "./organize";
 import { Toast } from "./view/Toast";
 import { StageHint } from "./StageHint";
 import { loadSkills, useSkillCatalog } from "./skills/skillCatalogStore";
-import { runFlowEngine, recomputeAll } from "./business/flow";
+import { runFlowEngine, recomputeAll, recomputeDownstream, downstreamOf } from "./business/flow";
+import { diffContent } from "./business/flow/canvasChange";
 import { imagesNeedingRecognition } from "./business/flow/queries";
 import { businessRoleOfType } from "./business/businessFlow";
 import { withBusiness } from "./business/types";
@@ -804,10 +805,77 @@ export function EditorStage({
     }, []);
 
     /**
+     * ══════════ 数据变更 → 定向传播（2026-11-11，见 docs/数据流-变更传播与动效.md）══════════
+     *
+     * 缺口：派生只有两个入口（载入全量 / 连线变化），**内容变化不触发** ——
+     *   不断线只改上游表时，落库型派生（用料表的行、BOM 结果）不更新。
+     *
+     * 这里补的是唯一的一次"看见变化"：比对**内容签名**（位置/选中/运行态不算，见 canvasChange.ts），
+     * 变化即防抖 200ms 后定向重算受影响的下游；同时把这些下游相关的连线并入动效集合，
+     * 让用户看得见"数据在流动"（沿用项目既有的 flowing 视觉，不造新样式）。
+     */
+    const contentSigRef = useRef<Map<string, string>>(new Map());
+    const nodesLiveRef = useRef(nodes);
+    const connsLiveRef = useRef(connections);
+    useEffect(() => { nodesLiveRef.current = nodes; }, [nodes]);
+    useEffect(() => { connsLiveRef.current = connections; }, [connections]);
+
+    /** 本轮"正在传播"的连线（脉冲；约 600ms 后自动清空）*/
+    const [flowPulse, setFlowPulse] = useState<ReadonlySet<string>>(() => new Set());
+    const pulseTimerRef = useRef<number | null>(null);
+    const propagateTimerRef = useRef<number | null>(null);
+
+    useEffect(() => () => {
+        if (pulseTimerRef.current) window.clearTimeout(pulseTimerRef.current);
+        if (propagateTimerRef.current) window.clearTimeout(propagateTimerRef.current);
+    }, []);
+
+    useEffect(() => {
+        const { changed, next, first } = diffContent(contentSigRef.current, nodes);
+        contentSigRef.current = next;
+        if (first || !changed.length) return; // 首帧没有基线；没内容变化就什么都不做
+
+        if (propagateTimerRef.current) window.clearTimeout(propagateTimerRef.current);
+        propagateTimerRef.current = window.setTimeout(() => {
+            const ops: CanvasOps = {
+                getNodes: () => nodesLiveRef.current,
+                getConnections: () => connsLiveRef.current,
+                patchNodes: (fn) => setNodes((p) => fn(p)),
+                patchConnections: (fn) => setConnections((p) => fn(p)),
+            };
+            const startIds = changed.slice();
+            /* 先算受影响的边（用于动效），再重算 —— 顺序无所谓，但只算一次 */
+            const targets = downstreamOf(ops.getConnections(), startIds);
+            const involved = new Set<string>([...startIds, ...targets]);
+            const edges = ops
+                .getConnections()
+                .filter((c) => involved.has(c.from) && targets.has(c.to))
+                .map((c) => c.id);
+
+            recomputeDownstream(ops, startIds, { canvasId, ...(modelNumber ? { modelNumber } : {}) });
+
+            if (edges.length) {
+                setFlowPulse(new Set(edges));
+                if (pulseTimerRef.current) window.clearTimeout(pulseTimerRef.current);
+                pulseTimerRef.current = window.setTimeout(() => setFlowPulse(new Set()), 600);
+            }
+        }, 200);
+        // 只在节点数组变化时比对；canvasId/modelNumber 变了会由 key 重挂载
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [nodes]);
+
+    /**
      * 运行中的连线集合：**在这里算一次**，连线层只做渲染（规则唯一实现见 business/connectionRun.ts）。
      * 依赖 nodes —— 节点 run.status 变化时重算，其它变化复用。
+     * 另外并入"传播脉冲"：数据刚流过的那几条线也要流动一下（同一套视觉）。
      */
-    const runningConnIds = useMemo(() => runningConnectionIds(connections, nodes), [connections, nodes]);
+    const runningConnIds = useMemo(() => {
+        const base = runningConnectionIds(connections, nodes);
+        if (!flowPulse.size) return base;
+        const merged = new Set(base);
+        for (const id of flowPulse) merged.add(id);
+        return merged;
+    }, [connections, nodes, flowPulse]);
     /**
      * ══════════ **连线 = 数据传递**（唯一入口，2026-11-07 统一）══════════
      *
