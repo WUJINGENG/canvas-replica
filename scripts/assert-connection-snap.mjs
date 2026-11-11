@@ -20185,6 +20185,7 @@ function contourToPart(c) {
   return {
     /* 匹配核对表「子部件名称」列（DXF 那条路用的是 pieceName，同名同口径）*/
     pieceName: String(c.partName || c.label || "").trim(),
+    partRowId: String(c.partRowId ?? "").trim(),
     sizeCm: String(c.sizeText ?? ""),
     /* 材质标记：源项目从 partName/label 取 "9MM" 这类；我们只作参考，不参与分桶 */
     material: String(c.partCategory ?? "").trim(),
@@ -22281,6 +22282,7 @@ function layoutModelOf(nodes, connections, nodeId) {
   const rowSources = sourcesAtPortOf(nodes, connections, nodeId, "rows");
   const geoSources = sourcesAtPortOf(nodes, connections, nodeId, "parts");
   const geoByName = /* @__PURE__ */ new Map();
+  const geoByRid = /* @__PURE__ */ new Map();
   let sawDxf = false;
   let sawContour = false;
   for (const s of geoSources) {
@@ -22297,9 +22299,11 @@ function layoutModelOf(nodes, connections, nodeId) {
       const payload = s.payload;
       const parts = contoursToParts(payload.contours);
       for (const part of parts) {
+        if (part.points.length < 3) continue;
+        const rid = String(part.partRowId ?? "").trim();
+        if (rid && !geoByRid.has(rid)) geoByRid.set(rid, { points: part.points });
         const name = String(part.pieceName ?? "").trim();
-        if (!name || part.points.length < 3) continue;
-        if (!geoByName.has(name)) geoByName.set(name, { points: part.points });
+        if (name && !geoByName.has(name)) geoByName.set(name, { points: part.points });
       }
       if (parts.length) sawContour = true;
     }
@@ -22322,7 +22326,7 @@ function layoutModelOf(nodes, connections, nodeId) {
     const rp = parseRemarkParams(remark, category);
     const desc = materialDescOf(kind, cells, rp);
     const key = bucketKeyOf(category, name, desc);
-    const hit = partName ? geoByName.get(partName) : void 0;
+    const hit = geoByRid.get(rid) ?? (partName ? geoByName.get(partName) : void 0);
     let group = groups.get(key);
     if (!group) {
       group = { key, category, name, desc, parts: [], totalQty: 0, missingGeo: 0 };

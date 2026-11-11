@@ -69,6 +69,7 @@ function contourToPart(c) {
   return {
     /* 匹配核对表「子部件名称」列（DXF 那条路用的是 pieceName，同名同口径）*/
     pieceName: String(c.partName || c.label || "").trim(),
+    partRowId: String(c.partRowId ?? "").trim(),
     sizeCm: String(c.sizeText ?? ""),
     /* 材质标记：源项目从 partName/label 取 "9MM" 这类；我们只作参考，不参与分桶 */
     material: String(c.partCategory ?? "").trim(),

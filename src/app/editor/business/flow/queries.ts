@@ -331,6 +331,15 @@ export function layoutModelOf(
 
     /* ① 几何索引：片名 → 点集（DXF 优先；轮廓的像素坐标暂不换算，见下）*/
     const geoByName = new Map<string, { points: Array<[number, number]>; pieceKey?: string }>();
+    /**
+     * ★ 行身份 → 几何（轮廓专用，2026-11-11）。
+     *
+     * 为什么需要第二张索引：轮廓的 label 默认是"轮廓 1/2/…"、partName 常为空，
+     *   按名称匹配 100% 对不上核对表 → 全部 missingGeo。
+     *   而每条轮廓都记着它绑定的**核对表行身份**（partRowId，见 contour/row-binding.ts），
+     *   用它匹配才是可靠的（而且断线时 deriver 会清掉 partRowId，天然的失效机制）。
+     */
+    const geoByRid = new Map<string, { points: Array<[number, number]>; pieceKey?: string }>();
     let sawDxf = false;
     let sawContour = false;
     for (const s of geoSources) {
@@ -370,10 +379,13 @@ export function layoutModelOf(
             };
             const parts = contoursToParts(payload.contours as never);
             for (const part of parts) {
+                if (part.points.length < 3) continue;
+                /* 行身份索引：核对表行的 rid → 这条轮廓的几何（最可靠的匹配）*/
+                const rid = String(part.partRowId ?? "").trim();
+                if (rid && !geoByRid.has(rid)) geoByRid.set(rid, { points: part.points });
+                /* 名称索引：没有 rid 时的回退（用户手填了 partName 的情况）*/
                 const name = String(part.pieceName ?? "").trim();
-                if (!name || part.points.length < 3) continue;
-                /* DXF 优先：同一片名既有 DXF 又有轮廓时，用先到的（DXF 是 CAD 坐标，更准）*/
-                if (!geoByName.has(name)) geoByName.set(name, { points: part.points });
+                if (name && !geoByName.has(name)) geoByName.set(name, { points: part.points });
             }
             if (parts.length) sawContour = true;
         }
@@ -409,7 +421,13 @@ export function layoutModelOf(
         const desc = materialDescOf(kind, cells, rp);
         const key = bucketKeyOf(category, name, desc);
 
-        const hit = partName ? geoByName.get(partName) : undefined;
+        /*
+         * 几何匹配顺序（2026-11-11）：
+         *   ① **行身份**（rid）—— 轮廓绑定的行，最可靠
+         *   ② **子部件名称**（partName）—— DXF 的 pieceName 写在这一列
+         * 两者都没有 → 该行算缺几何（不猜）
+         */
+        const hit = geoByRid.get(rid) ?? (partName ? geoByName.get(partName) : undefined);
 
         let group = groups.get(key);
         if (!group) {

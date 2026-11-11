@@ -45,6 +45,8 @@ export type ContourLike = {
     copyCount?: number;
     /** 物料名称（用料表「名称」列）*/
     partName?: string;
+    /** 核对表行身份（轮廓绑定的行；断线时会被 deriver 清掉）*/
+    partRowId?: string;
     /** 物料类别（用料表「类别」列）*/
     partCategory?: string;
     /** 常规尺寸文案 */
@@ -57,6 +59,15 @@ export type ContourLike = {
 export type NestingPart = {
     /** 零件名（匹配核对表「子部件名称」列；DXF 那条路叫 pieceName）*/
     pieceName: string;
+    /**
+     * 核对表**行身份**（contour.partRowId）—— 比名称可靠的匹配键。
+     *
+     * 为什么需要它：轮廓的 `label` 默认是"轮廓 1/2/…"，`partName` 常常是空的
+     * （要用户手填或 DXF 文字回填），按名称根本对不上核对表的「子部件名称」。
+     * 而 partRowId 是轮廓**绑定的那一行**（flow/derivers/contour.ts 维护，断线会自动清），
+     * 属于既有数据，直接用它匹配最准。
+     */
+    partRowId: string;
     sizeCm: string;
     material: string;
     spec: string;
@@ -173,6 +184,7 @@ export function contourToPart(c: ContourLike | null | undefined): NestingPart | 
     return {
         /* 匹配核对表「子部件名称」列（DXF 那条路用的是 pieceName，同名同口径）*/
         pieceName: String(c.partName || c.label || "").trim(),
+        partRowId: String(c.partRowId ?? "").trim(),
         sizeCm: String(c.sizeText ?? ""),
         /* 材质标记：源项目从 partName/label 取 "9MM" 这类；我们只作参考，不参与分桶 */
         material: String(c.partCategory ?? "").trim(),
