@@ -11,21 +11,24 @@
  *   源码的 buildWoodGroups 吃**核算表 28 列**：
  *       if (row.length <= COL.DESCRIPTION) continue;     ← 12 列用料表会被整表跳过
  *       const lenCm = num(row[COL.LENGTH_CM]);           ← 第 9 列（核算表才有）
- *   我们画布上只有**用料表 12 列**（核算表不进画布），所以取列等价替换：
+ *   我们画布上只有**用料表 12 列**（核算表不进画布），所以按同一件事换个取处：
  *
- *     核算表 COL.LENGTH_CM(9)   ← 用料表「尺寸」列的**第一段**（cm）
- *     核算表 COL.QUANTITY(13)   ← 用料表「数量」列(4)
- *     核算表 COL.NAME(15)       ← 用料表「名称」列(1)  ← 原料规格 "2000*17*27"
- *     核算表 COL.DESCRIPTION(16)← 同「名称」（木方描述就是原料规格，见 woodGroupKey）
+ *     核算表 COL.LENGTH_CM(9)      ← 用料表「尺寸」**第 1 段**（cm）
+ *     核算表 COL.QUANTITY(13)      ← 用料表「数量」列(4)
+ *     核算表 WIDTH/THICKNESS_CM    ← 用料表「尺寸」**第 2/3 段**（cm，×10 → mm）
+ *     核算表 COL.DESCRIPTION(16)   ← **算出来的**，不是某一列：
+ *                                    源码 woodGroupKey(remark, sizePart)
+ *                                    = `${备注里的原料长 mm}*${宽 mm}*${厚 mm}`
  *
- *   ⚠ 这不是"换个字段凑数"，而是**同一个量的两种存放位置**：
- *     核算表是用料表算出来的，COL.LENGTH_CM 就是用料表尺寸的第一段
- *     （calculator.js:219 `vRow[COL.LENGTH_CM] = lengthCM`，lengthCM 来自 sizePart.length）。
- *     所以取值等价，排出来的结果与源码逐位一致。
+ *   ⚠ 关键：真实用料表的「名称」列是 **树种 + 毛料标称**（如「落叶松2×4」），
+ *     **不是**物料描述，而且它和尺寸的净料尺寸**并不相等**（2×4 vs 1.7×3.7，差加工余量）。
+ *     早先版本误把「名称」当描述去解析，导致真实表每行都判「截面缺失」、一维算不出任何东西。
+ *     现在严格按源码口径：截面取**尺寸**后两段，原料长取**备注**括号内数字。
  *
- *   ⚠ 截面（宽/厚）仍按源码口径：**只从描述解析**，不回落到宽/厚列 ——
- *     源码 layout.js:78-84 明确写了为什么（回落会掩盖"描述格式不对"）。
- *     我们的"描述"就是「名称」列（木方名称本身就是 2000*17*27）。
+ *   ⚠ 分隔符必须认三种：`*`、**全角 `×`**（真实表用的就是这个）、`/`。
+ *
+ *   ⚠ 截面缺失（尺寸只写了一段）仍然**不兜底**，原样留 0 由 sectionMissing 提示，
+ *     与源码 layout.js:78-84 同一个理由：兜底会把"描述格式不对"静默掩盖。
  */
 import { COL } from "../reviewRows";
 
@@ -45,23 +48,36 @@ const num = (v: unknown): number => {
 const safeString = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
 
 /* ══════ 用料表 12 列的列位（与 reviewRows 同一份定义）══════ */
-const SHEET_CATEGORY = COL.category;      // 0
-const SHEET_NAME = COL.name;              // 1
-const SHEET_SIZE = COL.size;              // 3
-const SHEET_QTY = COL.qty;                // 4
-/* 备注列(7)不用：木方的原料规格就在「名称」里（2000*17*27），
-   而源码 woodGroupKey 的备注只用来取原料长 —— 那一段名称首段已经有了。
-   少读一列 = 少一处可能读错的地方。*/
+const SHEET_CATEGORY = COL.category;      // 0  类别
+const SHEET_NAME = COL.name;              // 1  名称（只做显示：落叶松3.7×3.7）
+const SHEET_SIZE = COL.size;              // 3  尺寸（长×宽×厚，cm）
+const SHEET_QTY = COL.qty;                // 4  数量
+const SHEET_REMARK = COL.remark;          // 7  备注 ← **原料长度在这里**，如「（2000）」
 
-/** 描述三段解析（照源码 parseDesc：首段 mm，二段宽 mm，三段厚 mm）*/
-function parseDesc(desc: string): { lenRaw: number; widthMm: number; heightMm: number } {
-    const seg = safeString(desc).split("*").map(num).filter((n) => n > 0);
-    return { lenRaw: seg[0] || 0, widthMm: seg[1] || 0, heightMm: seg[2] || 0 };
+/**
+ * 尺寸串拆段（照源码 parser.js:28-37 parseSingleSize）。
+ *
+ * ★ 必须认三种分隔：`*`、**全角 `×`**、`/`。
+ *   真实用料表用的是全角 ×（"150.5×3.7×3.7"）；只按半角 * 拆会**一段都拆不开**，
+ *   于是长/宽/厚全归 0 —— 这就是「一维排版算不出任何东西」的根因之一。
+ */
+function splitSize(size: string): string[] {
+    return safeString(size).replace(/\s/g, "").split(/[*×/]/);
 }
 
-/** 尺寸串第一段（cm）—— 等价替换 COL.LENGTH_CM */
-function lengthCmOf(size: string): number {
-    return num(safeString(size).split(/[*×/]/)[0]);
+/**
+ * 备注里的原料长度（mm）—— 等价替换源码 parser.js:124-135 `parseRemarkParams(remark, '木方').v1`。
+ *
+ * 真实写法：「（2000）」→ 取括号内第一个数字 = 2000mm（= 200cm）。
+ * 括号为空 / 没有数字 → 兜底 2000mm（源码 config `remarkDefaults.木方.v1`）。
+ */
+function remarkStockMm(remark: string): number {
+    const raw = safeString(remark);
+    const m = raw.match(/[（(]([^）)]*)[）)]/);
+    const content = m ? m[1] : raw;
+    const nums = content.match(/\d+(?:\.\d+)?/g);
+    const v1 = nums && nums.length ? parseFloat(nums[0]) : 0;
+    return v1 > 0 ? v1 : DEFAULT_STOCK_CM * 10;
 }
 
 /** 木方零件（单套件数）*/
@@ -108,21 +124,40 @@ export function buildWoodGroups(rows: readonly string[][]): WoodGroup[] {
         /* 表头行 / 非木方行跳过（源码同样只认 '木方'）*/
         if (safeString(row[SHEET_CATEGORY]) !== "木方") continue;
 
-        const lenCm = lengthCmOf(safeString(row[SHEET_SIZE]));
+        const seg = splitSize(safeString(row[SHEET_SIZE]));
+        const lenCm = num(seg[0]);                     // 零件长度 = 尺寸第 1 段（cm）
         const qty = num(row[SHEET_QTY]);
         if (!(lenCm > 0) || !(qty > 0)) continue;      // 挖空行/空行不参与
 
-        /* 原料规格 = 「名称」列（木方名称就是 2000*17*27；见 woodGroupKey）*/
-        const desc = safeString(row[SHEET_NAME]);
-        const { lenRaw, widthMm, heightMm } = parseDesc(desc);
-        const key = desc || `无描述-第${i + 1}行`;
+        /*
+         * 截面：取「尺寸」第 2/3 段（cm）× 10 → mm（源码 parseSingleSize 的 width/thickness）。
+         *
+         * ★ 不能用「名称」里的数字：真实数据里名称是「落叶松2×4」而尺寸是「150.5×1.7×3.7」——
+         *   名称是**毛料标称**（含加工余量），尺寸才是**净料实际**，两者差约 0.3cm。
+         *   源码 woodGroupKey 用的也是 sizePart（尺寸拆出来），不是名称。
+         */
+        const widthMm = num(seg[1]) * 10;
+        const heightMm = num(seg[2]) * 10;
+
+        /* 原料长度：「备注」括号内数字（mm），如「（2000）」→ 2000mm = 200cm */
+        const stockMm = remarkStockMm(safeString(row[SHEET_REMARK]));
+
+        /*
+         * 组键 = 源码 woodGroupKey(remark, sizePart) 的产物 `${原料长mm}*${宽mm}*${厚mm}`。
+         * 核算表里那列「物料描述」就是它 —— 这里算出同一个键，
+         * 一维排版结果才能与源码同口径（不是另起一套分组）。
+         */
+        const key = `${stockMm}*${widthMm}*${heightMm}`;
+        const desc = key;
 
         if (!map.has(key)) {
             map.set(key, {
                 key, desc,
+                /* 显示名用原始「名称」（落叶松3.7×3.7），用户认这个 */
                 name: safeString(row[SHEET_NAME]),
-                lenRaw, widthMm, heightMm,
-                /* 截面只从描述解析（源码口径：不回落宽/厚列，避免掩盖描述错误）*/
+                lenRaw: stockMm,
+                widthMm, heightMm,
+                /* 截面缺失（尺寸只写了一段）→ 界面提示，不静默兜底 */
                 sectionMissing: !(widthMm > 0) || !(heightMm > 0),
                 partsMap: new Map(),
                 maxLenCm: 0,
