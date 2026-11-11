@@ -149,6 +149,20 @@ export function useViewportInteraction(
     const optRef = useRef(options);
     optRef.current = options;
 
+    /*
+     * ★ 参考线上报的去重状态 —— **必须在 hook 顶层**。
+     *
+     * 踩过的两个坑：
+     *   ① 写成函数体里的 `let guideSent = false`：每次渲染重置 → 去重失效 → 每帧 setState → 掉到 7fps；
+     *   ② 写成 effect 里的 `useRef`：**非法 hook 调用**（Invalid hook call），整棵树崩。
+     * 所以：hook 顶层 useRef + effect 内使用。
+     */
+    const guideEmitRef = useRef<{ sent: boolean; x: number | null; y: number | null }>({
+        sent: false,
+        x: null,
+        y: null,
+    });
+
     useEffect(() => {
         const el = stageRef.current;
         if (!el) return;
@@ -494,12 +508,6 @@ export function useViewportInteraction(
          *
          *   注意 sentinel：初始状态"还没上报过"与"上报 null"要区分开。
          */
-        /* ★ 必须放 ref：写在这里的 let 每次渲染都会重置，去重会失效（曾因此掉到 7fps）*/
-        const guideEmitRef = useRef<{ sent: boolean; x: number | null; y: number | null }>({
-            sent: false,
-            x: null,
-            y: null,
-        });
         const emitGuides = (x: number | null, y: number | null) => {
             const g = guideEmitRef.current;
             if (g.sent && g.x === x && g.y === y) return;
