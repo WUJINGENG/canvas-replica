@@ -222,6 +222,39 @@ export function EditorStage({
     /** 按 id 取当前坐标（拖卡基准用） */
     const positions = derivePositions(nodes);
     /** 拖卡起点快照（**多张卡**的起点表；源码 L64773-64786 origin 就是选中集合的起点表） */
+    /*
+     * ── 渲染来源探针（临时）──
+     * 拖动中如果发生重渲染，报告**哪些状态的引用变了**。
+     * 每次渲染都跑，没有依赖数组。
+     */
+    const renderProbeRef = useRef<Record<string, unknown>>({});
+    useEffect(() => {
+        const cur: Record<string, unknown> = {
+            nodes,
+            connections,
+            selection,
+            guide,
+            viewport,
+            marquee,
+            spaceHeld,
+            cursorPoint,
+            placementPoint,
+            selectedConnection,
+            runningConnIds,
+        };
+        const prev = renderProbeRef.current;
+        const changed = Object.keys(cur).filter((k) => prev[k] !== undefined && prev[k] !== cur[k]);
+        renderProbeRef.current = cur;
+        if (dragTransientRef.current && changed.length) {
+            const win = window as unknown as { __renderLog?: number };
+            win.__renderLog = (win.__renderLog ?? 0) + 1;
+            /* 每秒最多报 3 次，避免刷屏 */
+            if (win.__renderLog % 12 === 1) {
+                console.warn("[渲染来源] 拖动中变化：", changed.join(", "));
+            }
+        }
+    });
+
     /* 探针：累计本组件渲染次数（拖动掉帧时用来判断是否每帧重渲染）*/
     if (typeof window !== "undefined") {
         const w = window as unknown as { __esRenders?: number };
