@@ -388,7 +388,9 @@ export function EditorStage({
     /**
      * 每次排样的上下文（落库要用分类与两个 hash；停止/冻结时也靠它）。
      */
-    const runMetaRef = useRef<Map<string, { category: string; paramsHash: string; partsHash: string }>>(new Map());
+    const runMetaRef = useRef<
+        Map<string, { key: string; category: string; name: string; desc: string; paramsHash: string; partsHash: string }>
+    >(new Map());
 
     /**
      * ★ **唯一落库入口**：把一次排版结果写进节点。
@@ -400,6 +402,8 @@ export function EditorStage({
         (nodeId: string, outcome: NestingOutcome) => {
             const meta = runMetaRef.current.get(nodeId);
             if (!meta) return;
+            /* ★ 结果键 = 桶 key（类别|名称|描述）：同类别多桶各存各的 */
+            const resKey = meta.key || meta.category;
             const category = meta.category;
 
                     /* ★ 只写一次节点（撤销粒度 = 1 次排样）*/
@@ -408,8 +412,10 @@ export function EditorStage({
                             if (n.id !== nodeId) return n;
                             const prevData = businessOf(n)?.layout ?? {};
                             const results = { ...(prevData.results ?? {}) };
-                            results[category] = {
+                            results[resKey] = {
                                 category,
+                                ...(meta.name ? { name: meta.name } : {}),
+                                ...(meta.desc ? { desc: meta.desc } : {}),
                                 sheets: outcome.sheets,
                                 stripWidth: outcome.stripWidth,
                                 mode: outcome.mode,
@@ -451,13 +457,19 @@ export function EditorStage({
 
     /** 开始排样：校验 → 起流 → 边跑边更新运行态 → 结束时写一次节点 */
     const startNesting = useCallback(
-        (nodeId: string) => {
+        (nodeId: string, bucketKey?: string) => {
             const node = nodes.find((n) => n.id === nodeId);
             if (!node) return;
             /* 已有的在跑 → runner 会拒绝（in-flight 锁），这里先给用户明确反馈 */
             const data = businessOf(node)?.layout;
             const params = { ...DEFAULT_LAYOUT_PARAMS, ...(data?.params ?? {}) };
-            const group = layoutModelOf(nodes, connections, nodeId).groups[0] ?? null;
+            /*
+             * ★ 2026-11-11：按**选中的桶**排（用户「点哪个就排哪个」）。
+             *   以前固定 groups[0] → 一个节点下有多个桶时，其余桶永远排不了。
+             *   bucketKey 缺省时取第一个桶（兼容旧调用）。
+             */
+            const allGroups = layoutModelOf(nodes, connections, nodeId).groups;
+            const group = (bucketKey ? allGroups.find((g) => g.key === bucketKey) : undefined) ?? allGroups[0] ?? null;
 
             const built = buildNestingRequest({ params, group, containers: data?.containers });
             if (!built.ok) {
@@ -471,7 +483,11 @@ export function EditorStage({
 
             /* 落库上下文（分类 + 两个 hash）—— 冻结/停止时 persistOutcome 要用 */
             runMetaRef.current.set(nodeId, {
+                /* 桶身份：结果键用它，producer 反推利用率时也用它匹配行 */
+                key: group?.key ?? category,
                 category,
+                name: group?.name ?? "",
+                desc: group?.desc ?? "",
                 paramsHash: built.paramsHash,
                 partsHash: built.partsHash,
             });

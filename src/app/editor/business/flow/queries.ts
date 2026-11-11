@@ -15,6 +15,12 @@ import type { ReviewRow } from "../reviewRows";
 import { businessOf } from "../types";
 import { framesKeyOf } from "../contour/frames";
 import type { BusinessContourSource } from "../types";
+import {
+    materialKindOf,
+    parseRemarkParams,
+    materialDescOf,
+    bucketKeyOf,
+} from "../layout/materialRules";
 import { collectInboundSources, nodeTypeOf, sourcesAtPort, type FlowSource } from "./source";
 import { SOURCE_PRODUCERS } from "./producers";
 
@@ -263,10 +269,23 @@ export type LayoutPart = {
     pieceKey?: string;
 };
 
-/** 一个分类（= 一组待排；一组一料，不同材料不混排）*/
+/**
+ * 一个**桶**（= 一组待排；一组一料，不同材料不混排）。
+ *
+ * ★ 2026-11-11 分桶键改成 **类别 + 名称 + 物料描述**（用户定稿）。
+ *   只用「类别」会把不同名称/不同板规格的行混进一个桶 —— 那不是同一种料，
+ *   排出来的张数和利用率都不对。物料描述由 layout/materialRules.ts 的 materialDescOf 产出
+ *   （板材 = 板规格*厚度、海绵 = 2000*v1*厚、其余 = 备注解析出的描述）。
+ */
 export type LayoutGroup = {
+    /** 桶身份（类别|名称|描述；用作 results 的键）*/
+    key: string;
     /** 分类名（核对表「类别」列；空则「未分类」）*/
     category: string;
+    /** 物料名称（核对表「名称」列，如 9MM / 25D）*/
+    name: string;
+    /** 物料描述（备注解析出的规格，见 materialDescOf）*/
+    desc: string;
     parts: LayoutPart[];
     /** 总件数（含数量）*/
     totalQty: number;
@@ -330,7 +349,14 @@ export function layoutModelOf(
         }
     }
 
-    /* ② 行来源 → 按「类别」分组 */
+    /*
+     * ② 行来源 → 按 **类别 + 名称 + 物料描述** 分桶（用户 2026-11-11 定稿）。
+     *
+     * 为什么不是只按类别：同一类别下不同名称（9MM / 12MM）或不同板规格
+     *   是**不同种料**，混在一个桶里排出来的张数与利用率都会失真。
+     * 物料描述由 materialDescOf 产出（它按类别走不同规则：板材看板规格+厚度、
+     *   海绵看 2000*v1*厚、其余取备注解析结果）—— 那是引擎的口径，搬自后端。
+     */
     const groups = new Map<string, LayoutGroup>();
     let hasRows = false;
     for (const s of rowSources) {
@@ -340,15 +366,25 @@ export function layoutModelOf(
         const cells = payload.c ?? [];
         const rid = String(payload.rid ?? s.identity);
         const category = String(cells[COL.category] ?? "").trim() || "未分类";
-        const name = String(cells[COL.subPart] ?? "").trim();
+        const name = String(cells[COL.name] ?? "").trim();
+        /* 子部件名称：用来匹配几何（DXF 的 pieceName 写在这一列）*/
+        const partName = String(cells[COL.subPart] ?? "").trim();
         const size = String(cells[COL.size] ?? "").trim();
         const qty = Math.max(1, Math.round(Number(cells[COL.qty]) || 1));
-        const hit = name ? geoByName.get(name) : undefined;
 
-        let group = groups.get(category);
+        /* 物料描述：按备注解析（系数/板规格都从这条路来，必须与反推利用率同源）*/
+        const remark = String(cells[COL.remark] ?? "");
+        const kind = materialKindOf(category);
+        const rp = parseRemarkParams(remark, category);
+        const desc = materialDescOf(kind, cells, rp);
+        const key = bucketKeyOf(category, name, desc);
+
+        const hit = partName ? geoByName.get(partName) : undefined;
+
+        let group = groups.get(key);
         if (!group) {
-            group = { category, parts: [], totalQty: 0, missingGeo: 0 };
-            groups.set(category, group);
+            group = { key, category, name, desc, parts: [], totalQty: 0, missingGeo: 0 };
+            groups.set(key, group);
         }
         group.parts.push({
             rid,

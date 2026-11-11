@@ -106,7 +106,20 @@ export function LayoutNode({ node }: NodeBodyProps) {
     /* 舞台尺寸与 portal 容器：共享 hook（排版/BOM 共用一份测量）*/
     const { stageEl, stageW, stageH } = useStageMetrics();
 
-    const group = model.groups[0] ?? null;
+    /**
+     * ★ 2026-11-11 桶选择（用户：「用点哪个就排哪个」，UI 仿轮廓页多帧切换）。
+     *
+     * 为什么需要：分桶键是 **类别+名称+物料描述**，一个排版节点下常有多桶；
+     *   以前硬取 groups[0]，用户只能排第一个桶，其余桶根本没入口。
+     *
+     * 选中的桶按 key 记住（key = 类别|名称|描述，稳定）；桶被删/重建时自动落回第一个。
+     */
+    const [activeBucketKey, setActiveBucketKey] = useState<string>("");
+    const group = useMemo(() => {
+        const list = model.groups;
+        if (!list.length) return null;
+        return list.find((g) => g.key === activeBucketKey) ?? list[0] ?? null;
+    }, [model.groups, activeBucketKey]);
 
     const patch = (p: Partial<BusinessLayoutParams>) => {
         if (!editable) return;
@@ -187,7 +200,8 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const isRunningNow = runState?.status === "running";
 
     /** 结果（按分类存，取当前组的）*/
-    const savedResult = group ? businessOf(node)?.layout?.results?.[group.category] : undefined;
+    /* ★ 结果按**桶 key**存（同一类别下多桶各存各的，不再互相覆盖）*/
+    const savedResult = group ? businessOf(node)?.layout?.results?.[group.key] : undefined;
 
     /**
      * 画布上**人工微调**已排零件的回写（用户 2026-11-10：画布交互第三阶段）。
@@ -198,10 +212,10 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const movePlacements = useCallback(
         (moves: { key: string; xMm: number; yMm: number }[]) => {
             if (!group || !moves.length) return;
-            const category = group.category;
+            const resKey = group.key;
             doc.updateNode(node.id, (cur) => {
                 const layout = businessOf(cur)?.layout;
-                const res = layout?.results?.[category];
+                const res = layout?.results?.[resKey];
                 if (!layout || !res) return cur;
                 const byKey = new Map(moves.map((m) => [m.key, m]));
                 let touched = false;
@@ -214,7 +228,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 });
                 if (!touched) return cur;
                 return withBusiness(cur, {
-                    layout: { ...layout, results: { ...layout.results, [category]: { ...res, placements } } },
+                    layout: { ...layout, results: { ...layout.results, [resKey]: { ...res, placements } } },
                 });
             });
         },
@@ -414,6 +428,29 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             </div>
 
 
+
+                            {/*
+                              ══ 桶切换（用户 2026-11-11：「用点哪个就排哪个」，UI 仿轮廓页多帧切换）══
+                              分桶键 = 类别 + 名称 + 物料描述，所以一个节点下常有多桶；
+                              以前硬取第一个桶，其余桶没有入口。这里用项目现成的分段控件
+                              （.biz-panel-seg，与轮廓卡的多图切换同一个类、同一套数值），不新增样式。
+                            */}
+                            {dim === "2d" && model.groups.length > 1 ? (
+                                <div className="layout-bucket-switch biz-panel-seg" {...V}>
+                                    {model.groups.map((g) => (
+                                        <button
+                                            key={g.key}
+                                            type="button"
+                                            className={g.key === group?.key ? "on" : ""}
+                                            title={`${g.category} · ${g.name}${g.desc ? " · " + g.desc : ""}（${g.parts.length} 种零件 / ${g.totalQty} 件）`}
+                                            onClick={() => setActiveBucketKey(g.key)}
+                                            {...V}
+                                        >
+                                            <em {...V}>{g.name || g.category}</em>
+                                        </button>
+                                    ))}
+                                </div>
+                            ) : null}
 
                             {dim === "1d" ? (
                                 <Wood1DPanel wood={wood1d} onSmartSets={wood1d.smartSets} />
@@ -875,7 +912,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                     if (!ok) return;
                                 }
                                 /* 起排样：校验 → 起流 → 落状态都在 EditorStage（流在 runner.ts 持有）*/
-                                doc.onStartNesting?.(node.id);
+                                doc.onStartNesting?.(node.id, group?.key);
                             }}
                             {...V}
                         >

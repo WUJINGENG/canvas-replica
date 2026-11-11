@@ -78,7 +78,7 @@ export type BodyDoc = {
      */
     nestingUi?: NestingUiMap;
     /** 让某个排版节点开始排样（唯一起点：参数校验 → 起流 → 落状态都在视图层）*/
-    onStartNesting?: (nodeId: string) => void;
+    onStartNesting?: (nodeId: string, bucketKey?: string) => void;
     /** 停止某个排版节点的排样（用户点「停止」）*/
     onStopNesting?: (nodeId: string) => void;
     /**
@@ -231,7 +231,7 @@ export function BodyDocProvider({
     recognizeState?: Record<string, { status: string; done: number; total: number; error?: string }>;
     onReRecognize?: (imageNodeId: string) => void;
     nestingUi?: NestingUiMap;
-    onStartNesting?: (nodeId: string) => void;
+    onStartNesting?: (nodeId: string, bucketKey?: string) => void;
     onStopNesting?: (nodeId: string) => void;
     /** 「最佳效果」⇄「实时重排」视图切换（照源项目 App.tsx:91249 result-mode）*/
     onToggleBestView?: (nodeId: string) => void;

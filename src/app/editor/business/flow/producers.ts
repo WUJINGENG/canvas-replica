@@ -25,6 +25,7 @@ import { utilIdentityKey } from "../layout/metrics";
 import { sourcesAtPort } from "./source";
 import { buildWoodGroups, layoutWood, DEFAULT_KERF_MM } from "../layout/wood1d";
 import { parseRemarkParams, polygonAreaMm2, solveUtilization2D } from "../layout/util2d";
+import { materialDescOf, materialKindOf } from "../layout/materialRules";
 import { layoutUsageOf } from "../layout/usage";
 import { COL } from "../reviewRows";
 
@@ -272,20 +273,63 @@ const nestingProducer: SourceProducer = (node, ctx) => {
             .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
         /* ⚠ 不再需要材料宽：布类/革类的门幅已含在 fabricCoeff 里，板材看板长板宽（layout/usage.ts 内部取）*/
         const materialLengthMm = Number(layout?.params?.binLength) || 0;
-        /* 容器轮廓真实面积（m²，牛皮口径要它；鞋带公式，不是外接框）*/
-        const containerAreasM2 = (layout?.containers ?? []).map(
+        /*
+         * 容器轮廓真实面积（m²，牛皮/不规则口径要它；鞋带公式，不是外接框）。
+         *
+         * ★ 2026-11-11：容器必须**按桶取**，不能所有桶共用一份 ——
+         *   一个排版节点可以有多个桶，各桶用的皮张/容器可能不同；
+         *   共用全局列表会把不属于这个桶的面积算进它的排版用量。
+         *   优先用结果里回传的 costproContainers（这个桶实际用的），
+         *   没有（老结果/固定板材）才退回全局容器列表。
+         */
+        const globalContainerAreasM2 = (layout?.containers ?? []).map(
             (c) => polygonAreaMm2((c?.points ?? []) as ReadonlyArray<readonly [number, number]>) / 1e6,
         );
+        /** 取某个桶自己的容器面积（结果里带就用，否则退全局）*/
+        const containerAreasOfBucket = (result: Record<string, unknown>): number[] => {
+            const raw = result.costproContainers;
+            if (Array.isArray(raw) && raw.length) {
+                const list = raw
+                    .map((c) => {
+                        const o = c as { points?: ReadonlyArray<readonly [number, number]>; w?: number; h?: number };
+                        if (Array.isArray(o?.points)) return polygonAreaMm2(o.points) / 1e6;
+                        const w = Number(o?.w) || 0;
+                        const h = Number(o?.h) || 0;
+                        return w > 0 && h > 0 ? (w * h) / 1e6 : 0;
+                    })
+                    .filter((v) => v > 0);
+                if (list.length) return list;
+            }
+            return globalContainerAreasM2;
+        };
 
         for (const rawKey of bucketKeys) {
-            const result = results[rawKey];
+            const result = results[rawKey] as Record<string, unknown> | undefined;
             if (!result) continue;
-            /* 桶键目前 = 类别（分桶键改造见 layout/queries 的 bucketKeyOf）*/
-            const category = rawKey.trim();
-            const rowsOfBucket = tableRows.filter(
-                (r) => String(r[COL.category] ?? "").trim() === category,
-            );
-            /* 该类别在核对表里没有行 → 算不出实际用量，跳过（不猜）*/
+            /*
+             * ★ 2026-11-11：结果键 = **桶 key（类别|名称|描述）**。
+             *   反推利用率必须取**这个桶自己的行** —— 同类别下不同名称/板规格是不同种料，
+             *   混在一起算会和排样结果对不上。
+             *   桶身份优先读结果里存的 name/desc（persistOutcome 写进去的）；
+             *   老数据（只按类别存的）没有 name/desc → 退化为按类别匹配，保持兼容。
+             */
+            const bCategory = String((result.category as string | undefined) ?? rawKey).trim();
+            const bName = String((result.name as string | undefined) ?? "").trim();
+            const bDesc = String((result.desc as string | undefined) ?? "").trim();
+            const category = bCategory;
+
+            const rowsOfBucket = tableRows.filter((r) => {
+                if (String(r[COL.category] ?? "").trim() !== bCategory) return false;
+                if (!bName && !bDesc) return true; // 老数据：整类别都算（兼容）
+                if (bName && String(r[COL.name] ?? "").trim() !== bName) return false;
+                if (bDesc) {
+                    const rp = parseRemarkParams(String(r[COL.remark] ?? ""), bCategory);
+                    const rowDesc = materialDescOf(materialKindOf(bCategory), r, rp);
+                    if (rowDesc !== bDesc) return false;
+                }
+                return true;
+            });
+            /* 该桶在核对表里没有行 → 算不出实际用量，跳过（不猜）*/
             if (!rowsOfBucket.length) continue;
 
             /* 牛皮版本数 = 该桶各行备注括号第一个数的平均（源项目 usageRidIndex.js:104）*/
@@ -293,6 +337,13 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                 .map((r) => parseRemarkParams(String(r[COL.remark] ?? ""), category).v1)
                 .filter((v) => v > 0);
             const hideVersion = vers.length ? vers.reduce((a, b) => a + b, 0) / vers.length : 0;
+
+            /* 这个桶自己的容器面积（不规则/牛皮口径）*/
+            const bucketContainerAreas: number[] = containerAreasOfBucket(result);
+            /* 逐板元数据（排版用量的"末张只算已用部分"靠它）*/
+            const bucketPlates = Array.isArray(result.costproPlates)
+                ? (result.costproPlates as unknown[])
+                : [];
 
             /* 排版用量（采购单位）—— 唯一实现，不在这里另算 */
             const usage = layoutUsageOf({
@@ -303,23 +354,26 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                 sheets:
                     Number(result.sheets) ||
                     Number(result.costproSheets) ||
-                    (result.costproPlates?.length ?? 0),
-                plates: (result.costproPlates ?? []) as never,
-                ...(containerAreasM2.length ? { containersAreaM2: containerAreasM2 } : {}),
+                    bucketPlates.length,
+                plates: bucketPlates as never,
+                ...(bucketContainerAreas.length ? { containersAreaM2: bucketContainerAreas } : {}),
                 hideVersion,
                 sets: 1,
             });
 
             const solved = solveUtilization2D({ category, rows: rowsOfBucket, usage });
-            /* 反推不出（净用量 0 / 排版用量 0）→ 不产出，绝不拿 0 顶替 */
-            /* 反推不出（净用量 0 / 排版用量 0 / 没有结果）→ 不产出，绝不拿 0 顶替 */
+            /* 该桶反推不出（净用量 0 / 排版用量 0 / 没结果）→ 不产出，绝不拿 0 顶替 */
             if (!solved.ok || !(solved.util! > 0)) continue;
             out.push({
                 fromNodeId: node.id,
                 fromPort: "",
                 sourceKind: "layoutUtil",
-                /* 二维按类别整体（name 留空 = 整类别，见 utilIdentityKey 注释）*/
-                identity: utilIdentityKey(category),
+                /*
+                 * 身份 = 类别 + 名称：二维一个桶一料，同类别不同名称必须分开登记，
+                 * 否则 transformLayoutUtil 的"同类只认第一份"会把第二个桶吃掉。
+                 * （描述不放进身份：transform 的 setUtil 只按 类别+规格名 对齐。）
+                 */
+                identity: utilIdentityKey(category, bName),
                 payload: { category, util: solved.util! },
             });
         }

@@ -2602,6 +2602,7 @@ var init_producers = __esm({
     init_source();
     init_wood1d();
     init_util2d();
+    init_materialRules();
     init_usage();
     init_reviewRows();
     init_transformProducer();
@@ -2714,27 +2715,54 @@ var init_producers = __esm({
       if (bucketKeys.length) {
         const tableRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
         const materialLengthMm = Number(layout?.params?.binLength) || 0;
-        const containerAreasM2 = (layout?.containers ?? []).map(
+        const globalContainerAreasM2 = (layout?.containers ?? []).map(
           (c) => polygonAreaMm2(c?.points ?? []) / 1e6
         );
+        const containerAreasOfBucket = (result) => {
+          const raw = result.costproContainers;
+          if (Array.isArray(raw) && raw.length) {
+            const list = raw.map((c) => {
+              const o = c;
+              if (Array.isArray(o?.points)) return polygonAreaMm2(o.points) / 1e6;
+              const w = Number(o?.w) || 0;
+              const h = Number(o?.h) || 0;
+              return w > 0 && h > 0 ? w * h / 1e6 : 0;
+            }).filter((v) => v > 0);
+            if (list.length) return list;
+          }
+          return globalContainerAreasM2;
+        };
         for (const rawKey of bucketKeys) {
           const result = results[rawKey];
           if (!result) continue;
-          const category = rawKey.trim();
-          const rowsOfBucket = tableRows.filter(
-            (r) => String(r[COL.category] ?? "").trim() === category
-          );
+          const bCategory = String(result.category ?? rawKey).trim();
+          const bName = String(result.name ?? "").trim();
+          const bDesc = String(result.desc ?? "").trim();
+          const category = bCategory;
+          const rowsOfBucket = tableRows.filter((r) => {
+            if (String(r[COL.category] ?? "").trim() !== bCategory) return false;
+            if (!bName && !bDesc) return true;
+            if (bName && String(r[COL.name] ?? "").trim() !== bName) return false;
+            if (bDesc) {
+              const rp = parseRemarkParams(String(r[COL.remark] ?? ""), bCategory);
+              const rowDesc = materialDescOf(materialKindOf(bCategory), r, rp);
+              if (rowDesc !== bDesc) return false;
+            }
+            return true;
+          });
           if (!rowsOfBucket.length) continue;
           const vers = rowsOfBucket.map((r) => parseRemarkParams(String(r[COL.remark] ?? ""), category).v1).filter((v) => v > 0);
           const hideVersion = vers.length ? vers.reduce((a, b) => a + b, 0) / vers.length : 0;
+          const bucketContainerAreas = containerAreasOfBucket(result);
+          const bucketPlates = Array.isArray(result.costproPlates) ? result.costproPlates : [];
           const usage = layoutUsageOf({
             category,
             mode: result.mode === "strip" ? "strip" : "sheets",
             stripUsedMm: Number(result.stripWidth) || 0,
             plateL: materialLengthMm || Number(result.costproPlateL) || 0,
-            sheets: Number(result.sheets) || Number(result.costproSheets) || (result.costproPlates?.length ?? 0),
-            plates: result.costproPlates ?? [],
-            ...containerAreasM2.length ? { containersAreaM2: containerAreasM2 } : {},
+            sheets: Number(result.sheets) || Number(result.costproSheets) || bucketPlates.length,
+            plates: bucketPlates,
+            ...bucketContainerAreas.length ? { containersAreaM2: bucketContainerAreas } : {},
             hideVersion,
             sets: 1
           });
@@ -2744,8 +2772,12 @@ var init_producers = __esm({
             fromNodeId: node.id,
             fromPort: "",
             sourceKind: "layoutUtil",
-            /* 二维按类别整体（name 留空 = 整类别，见 utilIdentityKey 注释）*/
-            identity: utilIdentityKey(category),
+            /*
+             * 身份 = 类别 + 名称：二维一个桶一料，同类别不同名称必须分开登记，
+             * 否则 transformLayoutUtil 的"同类只认第一份"会把第二个桶吃掉。
+             * （描述不放进身份：transform 的 setUtil 只按 类别+规格名 对齐。）
+             */
+            identity: utilIdentityKey(category, bName),
             payload: { category, util: solved.util }
           });
         }
