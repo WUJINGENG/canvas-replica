@@ -220,8 +220,13 @@ const nestingProducer: SourceProducer = (node, ctx) => {
     const sets = Math.max(1, Math.round(Number(wood?.sets) || 1));
     const kerfMm = Number(wood?.kerfMm) > 0 ? Number(wood?.kerfMm) : DEFAULT_KERF_MM;
 
-    /* 上游 12 列行：只读接在「行数据」口上的线（唯一读法，见 flow/source.ts sourcesAtPort）*/
-    const atPort = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows");
+    /*
+     * 上游 12 列行：只读接在「用料表行」口上的线（唯一读法 sourcesAtPort）。
+     *
+     * ★ 第 3 步：一维改用**专用口** sheet。二维的利用率还没接（缺 @boardCoeff 系数表），
+     *   所以这里只从 sheet 口算木方的反推利用率；二维那边将来从 rows + parts 口算。
+     */
+    const atPort = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "sheet");
     const rows = atPort
         .filter((s) => s.sourceKind === "rows")
         .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());

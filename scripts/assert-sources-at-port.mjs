@@ -2,13 +2,11 @@
 function inboundConnections(connections, nodeId) {
   return connections.filter((c) => c.to === nodeId);
 }
-function collectInboundSources(nodes, connections, nodeId, producers, opts) {
+function collectInboundSources(nodes, connections, nodeId, producers) {
   const ctx = { nodes, connections, producers };
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  const wantPort = opts?.toPort;
   const out = [];
   for (const conn2 of inboundConnections(connections, nodeId)) {
-    if (wantPort !== void 0 && String(conn2.toPort ?? "") !== wantPort) continue;
     const upstream = byId.get(conn2.from);
     if (!upstream) continue;
     const produce = producers.get(nodeTypeOf(upstream));
@@ -17,14 +15,19 @@ function collectInboundSources(nodes, connections, nodeId, producers, opts) {
       out.push({
         ...source,
         // 端口记录**这条线**的端口（同一节点被不同端口连时语义不同）
-        fromPort: String(conn2.fromPort || source.fromPort || "")
+        fromPort: String(conn2.fromPort || source.fromPort || ""),
+        // 落在接收方的哪个入口（端口契约据此过滤）
+        toPort: String(conn2.toPort ?? "")
       });
     }
   }
   return out;
 }
+function sourcesOfPort(sources, portId) {
+  return sources.filter((s) => String(s.toPort ?? "") === portId);
+}
 function sourcesAtPort(nodes, connections, nodeId, producers, portId) {
-  return collectInboundSources(nodes, connections, nodeId, producers, { toPort: portId });
+  return sourcesOfPort(collectInboundSources(nodes, connections, nodeId, producers), portId);
 }
 function nodeTypeOf(node2) {
   return String(node2.nodeType || "").split(".").pop() ?? "";

@@ -77,12 +77,15 @@ export function useWood1D(node: NodeModel, enabled: boolean): Wood1DState {
     );
 
     /**
-     * 上游 12 列行：只读接在「行数据」口上的线（唯一读法 sourcesAtPortOf）。
-     * 不判重、不取舍、不告警 —— 接了几份就处理几份（用户 2026-11-11 D2 口径）。
+     * 上游 12 列行：只读接在「用料表行」口上的线（唯一读法 sourcesAtPortOf）。
+     *
+     * ★ 2026-11-11 第 3 步：一维从共用口改成**专用口** sheet。
+     *   验收口径（用户定）：一维只吃用料表，二维只吃核对表 —— 两张表同时接也不干扰。
+     * 不判重、不取舍、不告警 —— 接了几份就处理几份（D2 口径）。
      */
     const rows = useMemo<string[][]>(() => {
         if (!enabled) return [];
-        return sourcesAtPortOf(doc.allNodes(), conns, node.id, "rows")
+        return sourcesAtPortOf(doc.allNodes(), conns, node.id, "sheet")
             .filter((s) => s.sourceKind === "rows")
             .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
     }, [doc, conns, node.id, enabled]);

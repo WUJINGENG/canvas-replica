@@ -40,6 +40,9 @@ const mkNode = (nodeType: string, business: unknown): NodeModel =>
 const rowsSource = (): FlowSource => ({
     fromNodeId: "up",
     fromPort: "",
+    /* ★ 2026-11-11 端口契约：源必须声明自己落在接收方的哪个入口，
+       否则派生器按口筛时会认不出它（这正是端口契约的意义）。 */
+    toPort: "rows",
     sourceKind: "rows",
     identity: "r1",
     payload: { rid: "r1", c: [] },
@@ -95,20 +98,48 @@ const ctx = { nodes: [] as never, connections: [] as never };
         },
     });
 
-    /* 有行 → 不动 */
-    const r1 = deriveNode(layoutNode, [rowsSource()], ctx as never);
-    ok("D1 有行数据 → 结果不动", r1?.node === layoutNode);
+    /*
+     * ★ 2026-11-11 第 4 步改了判据（旧规则 → 新规则）：
+     *   旧：rows / parts / dxf **任一类还在**就不清（很宽，配线中间态也保留旧结果）
+     *   新：数据口(rows) **和** 几何口(parts) 都在才保留，缺一样就清
+     *   理由：用户口径「断线数据源就消失，同理本节点数据也消失」；
+     *        而且旧规则不知道源来自哪个口，用料表接在 sheet 口也能冒充"行还在"。
+     */
+    const partsSource: FlowSource = {
+        fromNodeId: "up2", fromPort: "", toPort: "parts", sourceKind: "parts", identity: "p1", payload: {},
+    };
 
-    /* 有几何（parts）→ 也不动 */
-    const partsSource: FlowSource = { fromNodeId: "up", fromPort: "", sourceKind: "parts", identity: "p1", payload: {} };
+    /* 只有行、没有几何 → 二维排不出来 → 清（旧规则会错误地保留）*/
+    const r1 = deriveNode(layoutNode, [rowsSource()], ctx as never);
+    const lay1 = ((r1?.node?.params as never) as { business?: { layout?: { results: unknown } } })?.business?.layout;
+    eq("D1 只有行、缺几何 → results 清空", lay1?.results, {});
+
+    /* 只有几何、没有行 → 同样排不出来 → 清 */
     const r2 = deriveNode(layoutNode, [partsSource], ctx as never);
-    ok("D2 有几何 → 结果不动", r2?.node === layoutNode);
+    const lay2 = ((r2?.node?.params as never) as { business?: { layout?: { results: unknown } } })?.business?.layout;
+    eq("D2 只有几何、缺行 → results 清空", lay2?.results, {});
+
+    /* ★ 数据口 + 几何口都在 → 结果有效，不动（返回同一引用）*/
+    const r2b = deriveNode(layoutNode, [rowsSource(), partsSource], ctx as never);
+    ok("D2b 行 + 几何都在 → 结果不动", r2b?.node === layoutNode);
 
     /* 都没有 → 清 results */
     const r3 = deriveNode(layoutNode, [], ctx as never);
     const lay = (r3?.node?.params as { business?: { layout?: { results: Record<string, unknown> } } })?.business?.layout;
     eq("D3 无上游 → results 清空", lay?.results, {});
     ok("D4 无上游 → 产生了新节点", r3?.node !== layoutNode);
+
+    /*
+     * D5 用料表接在 sheet 口**不能**冒充"行还在"（这正是旧规则漏掉的那种串味）。
+     * service: sheet 口是一维的源，二维结果要看 rows 口。
+     */
+    const sheetSource: FlowSource = {
+        fromNodeId: "up3", fromPort: "", toPort: "sheet", sourceKind: "rows", identity: "s1",
+        payload: { rid: "s1", c: [] },
+    };
+    const r4 = deriveNode(layoutNode, [sheetSource, partsSource], ctx as never);
+    const lay4 = ((r4?.node?.params as never) as { business?: { layout?: { results: unknown } } })?.business?.layout;
+    eq("D5 用料表接 sheet 口 → 不算二维的行，results 清空", lay4?.results, {});
 }
 
 /* ══════ E 排版：params / containers 不被清 ══════ */

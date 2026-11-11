@@ -52,6 +52,15 @@ export type FlowSource = {
     fromNodeId: string;
     /** 从哪个端口出来的（同节点不同端口是不同语义）*/
     fromPort: string;
+    /**
+     * 这份数据**接在接收方的哪个入口端口**上（由 collectInboundSources 按连线的 toPort 填）。
+     *
+     * ★ 2026-11-11 第 2/4 步加：端口契约要能落地，源就必须知道"我落在哪个口"。
+     *   有了它，读取端/派生器可以直接过滤已有快照，不必回头重扫一遍连线
+     *   （重扫会和引擎传入的这份快照产生第二份事实）。
+     *   源头 producer 自己不用填（它不知道会被接到哪）。
+     */
+    toPort?: string;
     /** 数据形态（接收方据此解释 payload）*/
     sourceKind: SourceKind;
     /**
@@ -111,16 +120,12 @@ export function collectInboundSources(
     connections: readonly ConnectionModel[],
     nodeId: string,
     producers: ReadonlyMap<string, SourceProducer>,
-    opts?: { toPort?: string },
 ): FlowSource[] {
     /* 把当前快照交给 producer（只有需要上下文的会用到，如 transform）*/
     const ctx: SourceContext = { nodes, connections, producers };
     const byId = new Map(nodes.map((n) => [n.id, n]));
-    const wantPort = opts?.toPort;
     const out: FlowSource[] = [];
     for (const conn of inboundConnections(connections, nodeId)) {
-        /* 按口取：这条线接的不是我要的口 → 跳过（不是"取第一个"，是"这个口的全要"）*/
-        if (wantPort !== undefined && String(conn.toPort ?? "") !== wantPort) continue;
         const upstream = byId.get(conn.from);
         if (!upstream) continue;
         const produce = producers.get(nodeTypeOf(upstream));
@@ -130,6 +135,8 @@ export function collectInboundSources(
                 ...source,
                 // 端口记录**这条线**的端口（同一节点被不同端口连时语义不同）
                 fromPort: String(conn.fromPort || source.fromPort || ""),
+                // 落在接收方的哪个入口（端口契约据此过滤）
+                toPort: String(conn.toPort ?? ""),
             });
         }
     }
@@ -137,13 +144,22 @@ export function collectInboundSources(
 }
 
 /**
- * **取接在某个入口端口上的全部上游数据** —— 读取端唯一入口（2026-11-11 第 2 步）。
+ * 从一份**已收集好的来源快照**里筛出"接在某个入口端口上的"（唯一判定处）。
+ *
+ * 为什么单独一个函数：派生器（derivers）由引擎传入手快照，不该回头重扫连线
+ * （那会让"哪些源存在"出现第二份事实）。UI/算法没有快照时才用下面的 sourcesAtPort。
+ */
+export function sourcesOfPort(sources: readonly FlowSource[], portId: string): FlowSource[] {
+    return sources.filter((s) => String(s.toPort ?? "") === portId);
+}
+
+/**
+ * **取接在某个入口端口上的全部上游数据** —— 读取端标准入口（2026-11-11 第 2 步）。
  *
  * 用户口径（D2 定稿）：「上游是数据源，下游只接上游数据、按自己角色规则处理数据，然后交给下游，
  * **不做其他判断**（是否重复、是否有其他问题）。」
  *
  * 所以这里只做一件事：**按口取，全给**。不去重、不取舍、不告警。
- * 身份相同 = 同一份原始数据（FlowSource.identity 的语义），去重不是读取端该管的。
  */
 export function sourcesAtPort(
     nodes: readonly NodeModel[],
@@ -152,7 +168,7 @@ export function sourcesAtPort(
     producers: ReadonlyMap<string, SourceProducer>,
     portId: string,
 ): FlowSource[] {
-    return collectInboundSources(nodes, connections, nodeId, producers, { toPort: portId });
+    return sourcesOfPort(collectInboundSources(nodes, connections, nodeId, producers), portId);
 }
 
 /** 节点类型（`infinite-canvas.review` → `review`）*/

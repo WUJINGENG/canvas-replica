@@ -26,6 +26,7 @@
 import { businessOf } from "../../types";
 import { withBom } from "../../bom/bomBusiness";
 import type { BusinessBom } from "../../types";
+import { sourcesOfPort } from "../source";
 import { registerDeriver } from "../derive";
 
 /** 空结果（at=0 = 从没算过；保留 scheme 偏好）*/
@@ -48,8 +49,12 @@ function isEmptyResult(bom: BusinessBom | undefined): boolean {
 }
 
 registerDeriver("bom", (node, sources) => {
-    /* 上游还有行数据 → 不动（结果是否过期由卡片自己的按钮决定，不在这里猜）*/
-    if (sources.some((s) => s.sourceKind === "rows")) return { node };
+    /*
+     * 上游「数据」口还有行 → 不动（结果是否过期由卡片自己的按钮决定，不在这里猜）。
+     * ★ 2026-11-11 第 4 步：按**端口**判，与排版派生器同口径 ——
+     *   不是"任意来源里有行就算数"，而是"接在数据口上的行才算数"。
+     */
+    if (sourcesOfPort(sources, "rows").some((s) => s.sourceKind === "rows")) return { node };
 
     const bom = businessOf(node)?.bom;
     /* 已经是空的 → 返回同一引用，引擎据此跳过写入（derive 契约） */

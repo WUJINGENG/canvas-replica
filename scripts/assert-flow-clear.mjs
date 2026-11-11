@@ -1645,13 +1645,11 @@ function setTableShape(node, columns, cards) {
 function inboundConnections(connections, nodeId) {
   return connections.filter((c) => c.to === nodeId);
 }
-function collectInboundSources(nodes, connections, nodeId, producers, opts) {
+function collectInboundSources(nodes, connections, nodeId, producers) {
   const ctx2 = { nodes, connections, producers };
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  const wantPort = opts?.toPort;
   const out = [];
   for (const conn of inboundConnections(connections, nodeId)) {
-    if (wantPort !== void 0 && String(conn.toPort ?? "") !== wantPort) continue;
     const upstream = byId.get(conn.from);
     if (!upstream) continue;
     const produce = producers.get(nodeTypeOf(upstream));
@@ -1660,14 +1658,19 @@ function collectInboundSources(nodes, connections, nodeId, producers, opts) {
       out.push({
         ...source,
         // 端口记录**这条线**的端口（同一节点被不同端口连时语义不同）
-        fromPort: String(conn.fromPort || source.fromPort || "")
+        fromPort: String(conn.fromPort || source.fromPort || ""),
+        // 落在接收方的哪个入口（端口契约据此过滤）
+        toPort: String(conn.toPort ?? "")
       });
     }
   }
   return out;
 }
+function sourcesOfPort(sources, portId) {
+  return sources.filter((s) => String(s.toPort ?? "") === portId);
+}
 function sourcesAtPort(nodes, connections, nodeId, producers, portId) {
-  return collectInboundSources(nodes, connections, nodeId, producers, { toPort: portId });
+  return sourcesOfPort(collectInboundSources(nodes, connections, nodeId, producers), portId);
 }
 function nodeTypeOf(node) {
   return String(node.nodeType || "").split(".").pop() ?? "";
@@ -3038,7 +3041,7 @@ var nestingProducer = (node, ctx2) => {
   const wood = businessOf(node)?.layout?.wood;
   const sets = Math.max(1, Math.round(Number(wood?.sets) || 1));
   const kerfMm = Number(wood?.kerfMm) > 0 ? Number(wood?.kerfMm) : DEFAULT_KERF_MM;
-  const atPort = sourcesAtPort(ctx2.nodes, ctx2.connections, node.id, ctx2.producers, "rows");
+  const atPort = sourcesAtPort(ctx2.nodes, ctx2.connections, node.id, ctx2.producers, "sheet");
   const rows = atPort.filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
   if (!rows.length) return [];
   const out = [];
@@ -3162,9 +3165,11 @@ registerDeriver("contour", derive3);
 
 // src/app/editor/business/flow/derivers/layout.ts
 registerDeriver("nesting", (node, sources) => {
-  if (sources.some((s) => s.sourceKind === "rows" || s.sourceKind === "parts" || s.sourceKind === "dxf")) {
-    return { node };
-  }
+  const rowSources = sourcesOfPort(sources, "rows");
+  const geoSources = sourcesOfPort(sources, "parts");
+  const hasData = rowSources.some((s) => s.sourceKind === "rows");
+  const hasGeo = geoSources.some((s) => s.sourceKind === "dxf" || s.sourceKind === "parts");
+  if (hasData && hasGeo) return { node };
   const layout = businessOf(node)?.layout;
   if (!layout?.results || !Object.keys(layout.results).length) return { node };
   return {
@@ -3198,7 +3203,7 @@ function isEmptyResult(bom) {
   return bom.at === 0 && bom.items.length === 0 && bom.anomalies.length === 0 && bom.errors.length === 0;
 }
 registerDeriver("bom", (node, sources) => {
-  if (sources.some((s) => s.sourceKind === "rows")) return { node };
+  if (sourcesOfPort(sources, "rows").some((s) => s.sourceKind === "rows")) return { node };
   const bom = businessOf(node)?.bom;
   if (isEmptyResult(bom)) return { node };
   return { node: withBom(node, { bom: clearedBom(bom) }) };
@@ -5972,6 +5977,9 @@ var mkNode = (nodeType, business) => ({ id: "n1", nodeType, params: { business }
 var rowsSource = () => ({
   fromNodeId: "up",
   fromPort: "",
+  /* ★ 2026-11-11 端口契约：源必须声明自己落在接收方的哪个入口，
+     否则派生器按口筛时会认不出它（这正是端口契约的意义）。 */
+  toPort: "rows",
   sourceKind: "rows",
   identity: "r1",
   payload: { rid: "r1", c: [] }
@@ -6014,15 +6022,37 @@ var ctx = { nodes: [], connections: [] };
       results: { \u73AF\u4FDD\u677F\u6750: { category: "\u73AF\u4FDD\u677F\u6750", sheets: 2 } }
     }
   });
+  const partsSource = {
+    fromNodeId: "up2",
+    fromPort: "",
+    toPort: "parts",
+    sourceKind: "parts",
+    identity: "p1",
+    payload: {}
+  };
   const r1 = deriveNode(layoutNode, [rowsSource()], ctx);
-  ok("D1 \u6709\u884C\u6570\u636E \u2192 \u7ED3\u679C\u4E0D\u52A8", r1?.node === layoutNode);
-  const partsSource = { fromNodeId: "up", fromPort: "", sourceKind: "parts", identity: "p1", payload: {} };
+  const lay1 = r1?.node?.params?.business?.layout;
+  eq("D1 \u53EA\u6709\u884C\u3001\u7F3A\u51E0\u4F55 \u2192 results \u6E05\u7A7A", lay1?.results, {});
   const r2 = deriveNode(layoutNode, [partsSource], ctx);
-  ok("D2 \u6709\u51E0\u4F55 \u2192 \u7ED3\u679C\u4E0D\u52A8", r2?.node === layoutNode);
+  const lay2 = r2?.node?.params?.business?.layout;
+  eq("D2 \u53EA\u6709\u51E0\u4F55\u3001\u7F3A\u884C \u2192 results \u6E05\u7A7A", lay2?.results, {});
+  const r2b = deriveNode(layoutNode, [rowsSource(), partsSource], ctx);
+  ok("D2b \u884C + \u51E0\u4F55\u90FD\u5728 \u2192 \u7ED3\u679C\u4E0D\u52A8", r2b?.node === layoutNode);
   const r3 = deriveNode(layoutNode, [], ctx);
   const lay = r3?.node?.params?.business?.layout;
   eq("D3 \u65E0\u4E0A\u6E38 \u2192 results \u6E05\u7A7A", lay?.results, {});
   ok("D4 \u65E0\u4E0A\u6E38 \u2192 \u4EA7\u751F\u4E86\u65B0\u8282\u70B9", r3?.node !== layoutNode);
+  const sheetSource = {
+    fromNodeId: "up3",
+    fromPort: "",
+    toPort: "sheet",
+    sourceKind: "rows",
+    identity: "s1",
+    payload: { rid: "s1", c: [] }
+  };
+  const r4 = deriveNode(layoutNode, [sheetSource, partsSource], ctx);
+  const lay4 = r4?.node?.params?.business?.layout;
+  eq("D5 \u7528\u6599\u8868\u63A5 sheet \u53E3 \u2192 \u4E0D\u7B97\u4E8C\u7EF4\u7684\u884C\uFF0Cresults \u6E05\u7A7A", lay4?.results, {});
 }
 {
   const layoutNode = mkNode("infinite-canvas.nesting", {
