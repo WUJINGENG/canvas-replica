@@ -395,6 +395,8 @@ export function useViewportInteraction(
                     );
                     const plan = moving.length ? buildSnapPlan(moving, others, threshold) : null;
                     drag = { ids: effective, origin, plan, duplicateOnDrag: e.altKey, duplicated: false };
+                    /* 诊断：标记"正在拖卡"，供长帧探针判断这帧是不是拖动期间的 */
+                    (window as unknown as { __dragActive?: boolean }).__dragActive = true;
                     /*
                      * ★ transient 会话开始（照标的 Ai L64744 那一步：收 ig 元素表）
                      * 从这里到松手，卡片位置**只通过 DOM transform 表达**，数据不动。
@@ -590,6 +592,7 @@ export function useViewportInteraction(
                  *   commits() = origin + 累计位移，一次性写进数据。
                  *   ⚠ 顺序：先提交（数据到）→ 再 clear（DOM 复位），避免中间一帧闪烁。
                  */
+                (window as unknown as { __dragActive?: boolean }).__dragActive = false;
                 if (transient.moved) {
                     const items = transient.commits();
                     optRef.current.onDragMove(drag.ids, 0, 0, items);

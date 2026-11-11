@@ -48,24 +48,29 @@ export function installLongFrameProbe(options?: { thresholdMs?: number }): () =>
                     (sum, s) => sum + (s.forcedStyleAndLayoutDuration ?? 0),
                     0,
                 );
-                const top = (e.scripts ?? [])
-                    .slice(0, 3)
-                    .map((s) => `${(s.sourceFunctionName || "(匿名)")}@${(s.sourceURL || "?").split("/").pop()}`);
                 /* 扣掉 JS 与样式布局，剩余≈绘制/栅格/合成 */
                 const paintMs = Math.max(
                     0,
                     Math.round(e.duration - scriptMs - styleAndLayoutMs - forcedMs),
                 );
 
-                console.warn("[长帧归因]", {
-                    totalMs: Math.round(e.duration),
-                    scriptMs: Math.round(scriptMs),
-                    forcedStyleLayoutMs: Math.round(forcedMs),
-                    styleAndLayoutMs,
-                    paintOrRasterMs: paintMs,
-                    blockingMs: Math.round(e.blockingDuration ?? 0),
-                    top: top.length ? top : "(无脚本 → 纯浏览器渲染)",
-                });
+                /*
+                 * ★ 必须拼成**单行字符串**：传对象时 Chrome 会折叠成 "…"，
+                 *   之前已经踩过这个坑（[连线诊断] 同样问题）。
+                 */
+                const hot = (e.scripts ?? [])
+                    .slice(0, 3)
+                    .map((sc) => {
+                        const fn = sc.sourceFunctionName || "(匿名)";
+                        const file = (sc.sourceURL || "?").split("/").pop();
+                        const inv = sc.invoker ? "/" + sc.invoker : "";
+                        return `${fn}@${file}${inv}(${Math.round(sc.duration ?? 0)}ms)`;
+                    })
+                    .join("  <-  ");
+                const dragging = (window as unknown as { __dragActive?: boolean }).__dragActive === true;
+                console.warn(
+                    `[长帧归因] ${dragging ? "【拖动中】" : "【非拖动】"} 总${Math.round(e.duration)}ms | JS ${Math.round(scriptMs)}ms | 样式布局 ${styleAndLayoutMs}ms | 绘制栅格 ${paintMs}ms | 强制布局 ${Math.round(forcedMs)}ms | 热点: ${hot || "(无脚本)"}`,
+                );
             }
         });
         observer.observe({ type: "long-animation-frame", buffered: true } as PerformanceObserverInit);
