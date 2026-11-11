@@ -131,6 +131,15 @@ export function useConnectionPainter(args: {
         dashed: Path2D;
         moving: LineGeom[];
     } | null>(null);
+    /**
+     * 上一帧 overlay 的脏区（canvas CSS 像素）。
+     *
+     * 为什么需要：overlay 画布覆盖"舞台 + 四周外扩"，1600×2400 量级；
+     *   每帧整块 clearRect = 每帧清 380 万像素 + 整块纹理重上传。
+     *   长帧归因里 `绘制栅格 29~94ms` 就是这个。
+     *   只清"上一帧区域 ∪ 本帧区域"即可 —— 结果与整块清等价（其它区域本来就没画东西）。
+     */
+    const lastOverlayRectRef = useRef<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
     /** 主题色缓存（标的 `Zm`）*/
     const themeCacheRef = useRef<{ dark: boolean; base: string; accent: string } | null>(null);
     /** 诊断：拖动中移动线为 0 只报一次 */
@@ -340,8 +349,65 @@ export function useConnectionPainter(args: {
             const ctx = overlayEl.getContext("2d");
             if (ctx) {
                 ctx.setTransform(overlayScale, 0, 0, overlayScale, 0, 0);
-                ctx.clearRect(0, 0, box.cssW, box.cssH);
                 ctx.lineCap = "round";
+
+                /*
+                 * ── 脏区清除 ──
+                 * 先算出本帧要画的所有元素（移动线端点 + 选中高亮端点）在 CSS 像素下的包围盒，
+                 * 再与上一帧的包围盒取并集清除。其余区域上一帧也没画过，不必碰。
+                 */
+                const toLocalDirty = toLocalOf(vp, k);
+                const pad = 8 + 40 * scale; // 线宽 + 贝塞尔外抛余量
+                type DirtyRect = { x0: number; y0: number; x1: number; y1: number };
+                let dirty: DirtyRect | null = null;
+                const grow = (rect: DirtyRect | null, x: number, y: number): DirtyRect =>
+                    rect
+                        ? {
+                              x0: Math.min(rect.x0, x),
+                              y0: Math.min(rect.y0, y),
+                              x1: Math.max(rect.x1, x),
+                              y1: Math.max(rect.y1, y),
+                          }
+                        : { x0: x, y0: y, x1: x, y1: y };
+                for (const g of movingLines) {
+                    const mf = transient ? transient.ids.has(g.conn.from) : false;
+                    const mt = transient ? transient.ids.has(g.conn.to) : false;
+                    const a1 = toLocalDirty(g.startX + (mf ? (transient?.dx ?? 0) : 0), g.startY + (mf ? (transient?.dy ?? 0) : 0));
+                    const b1 = toLocalDirty(g.endX + (mt ? (transient?.dx ?? 0) : 0), g.endY + (mt ? (transient?.dy ?? 0) : 0));
+                    dirty = grow(dirty, a1.x, a1.y);
+                    dirty = grow(dirty, b1.x, b1.y);
+                }
+                if (a.selectedId) {
+                    for (const g of allLines) {
+                        if (g.conn.id !== a.selectedId) continue;
+                        const mf = transient ? transient.ids.has(g.conn.from) : false;
+                        const mt = transient ? transient.ids.has(g.conn.to) : false;
+                        const a1 = toLocalDirty(g.startX + (mf ? (transient?.dx ?? 0) : 0), g.startY + (mf ? (transient?.dy ?? 0) : 0));
+                        const b1 = toLocalDirty(g.endX + (mt ? (transient?.dx ?? 0) : 0), g.endY + (mt ? (transient?.dy ?? 0) : 0));
+                        dirty = grow(dirty, a1.x, a1.y);
+                        dirty = grow(dirty, b1.x, b1.y);
+                    }
+                }
+
+                const prev = lastOverlayRectRef.current;
+                const union =
+                    dirty && prev
+                        ? {
+                              x0: Math.min(dirty.x0, prev.x0),
+                              y0: Math.min(dirty.y0, prev.y0),
+                              x1: Math.max(dirty.x1, prev.x1),
+                              y1: Math.max(dirty.y1, prev.y1),
+                          }
+                        : (dirty ?? prev);
+                if (union) {
+                    ctx.clearRect(
+                        union.x0 - pad,
+                        union.y0 - pad,
+                        union.x1 - union.x0 + pad * 2,
+                        union.y1 - union.y0 + pad * 2,
+                    );
+                }
+                lastOverlayRectRef.current = dirty;
 
                 /*
                  * 移动线：**只做加法**（标的 `B8` L45614-45619）。

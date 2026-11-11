@@ -51,10 +51,6 @@ export class TransientDrag {
     private lastDy = 0;
     /** 是否已经 apply 过（决定 clear 时要不要复位）*/
     private applied = false;
-    /** 诊断：本次拖动是否已报告过 */
-    private probed = false;
-    /** 诊断：begin 时的卡片屏幕矩形（用于核对是否真的移动）*/
-    private probeRect: DOMRect | null = null;
 
     /** 会话是否活跃 */
     get active(): boolean {
@@ -78,8 +74,6 @@ export class TransientDrag {
         this.lastDx = 0;
         this.lastDy = 0;
         this.applied = false;
-        this.probed = false;
-        this.probeRect = null;
 
         let missing = 0;
         for (const c of cards) {
@@ -90,7 +84,6 @@ export class TransientDrag {
                 /* 标的 jP 依赖 will-change 提前提升图层；只在会话期间加，结束后移除 */
                 el.style.setProperty("will-change", "transform");
                 this.elements.push(el);
-                if (!this.probeRect) this.probeRect = el.getBoundingClientRect();
             }
         }
         /*
@@ -120,28 +113,6 @@ export class TransientDrag {
         const s = `translate3d(${dx}px, ${dy}px, 0)`;
         for (const el of this.elements) el.style.transform = s;
 
-        /*
-         * ── 探针：本次拖动第一帧，核对"卡片在屏幕上到底动了多少" ──
-         * 放在**写完 transform 之后**（上一版放在赋值前，读到空串，是我放错了）。
-         */
-        if (!this.probed && this.elements.length) {
-            this.probed = true;
-            const rectBefore = this.probeRect;
-            const rectNow = this.elements[0].getBoundingClientRect();
-            console.warn("[拖动探针] 卡片位移核对", {
-                worldDelta: { dx: Math.round(dx), dy: Math.round(dy) },
-                transform: this.elements[0].style.transform,
-                screenMovedPx: rectBefore
-                    ? {
-                          x: Math.round(rectNow.left - rectBefore.left),
-                          y: Math.round(rectNow.top - rectBefore.top),
-                      }
-                    : "(无起点快照)",
-                ratio: rectBefore && dx
-                    ? Math.round(((rectNow.left - rectBefore.left) / dx) * 100) / 100
-                    : "(dx=0)",
-            });
-        }
     }
 
     /**
