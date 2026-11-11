@@ -261,23 +261,14 @@ const nestingProducer: SourceProducer = (node, ctx) => {
     const bucketKeys = Object.keys(results);
     if (bucketKeys.length) {
         /*
-         * ★ 成本数据的行来自**用料表**（sheet 口），不是核对表（2026-11-11 用户确认）。
-         *
-         * 为什么：反推利用率需要两样东西 —— **备注**（解析板规格→系数）和**利用率列**，
-         *   这两样只在用料表里有；核对表是 DXF/AI 识别的行，没有备注、利用率也常空。
-         *   核对表的职责是**分桶 + 排样**（layoutModelOf 读 rows 口），
-         *   用料表的职责是**成本数据**（这里读 sheet 口）。
-         *
-         * 兜底：没接用料表时退回核对表行 —— 这样只接核对表的画布仍能算（用类别默认系数、
-         *   利用率空按 1）。这是一次**显式的来源优先级**，不是暗中猜测。
+         * 二维的行取自**核对表**（rows 口）—— 用户 2026-11-11 确认：
+         * 「核对表也用这些数据，只是刚才没有填」。
+         *   反推利用率需要的 备注（解析板规格→系数）与 利用率列，核对表里**本来就有**，
+         *   只是要用户填；没填时按类别默认系数、利用率按 1 兜底（引擎同款兜底）。
          */
-        const sheetRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "sheet")
+        const tableRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows")
             .filter((s) => s.sourceKind === "rows")
             .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
-        const rowPortRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows")
-            .filter((s) => s.sourceKind === "rows")
-            .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
-        const tableRows = sheetRows.length ? sheetRows : rowPortRows;
         /* ⚠ 不再需要材料宽：布类/革类的门幅已含在 fabricCoeff 里，板材看板长板宽（layout/usage.ts 内部取）*/
         const materialLengthMm = Number(layout?.params?.binLength) || 0;
         /* 容器轮廓真实面积（m²，牛皮口径要它；鞋带公式，不是外接框）*/

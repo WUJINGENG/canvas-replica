@@ -3048,9 +3048,7 @@ var nestingProducer = (node, ctx) => {
   const results = layout?.results ?? {};
   const bucketKeys = Object.keys(results);
   if (bucketKeys.length) {
-    const sheetRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "sheet").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
-    const rowPortRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
-    const tableRows = sheetRows.length ? sheetRows : rowPortRows;
+    const tableRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
     const materialLengthMm = Number(layout?.params?.binLength) || 0;
     const containerAreasM2 = (layout?.containers ?? []).map(
       (c) => polygonAreaMm2(c?.points ?? []) / 1e6

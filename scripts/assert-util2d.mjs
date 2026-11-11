@@ -2707,9 +2707,7 @@ var init_producers = __esm({
       const results = layout?.results ?? {};
       const bucketKeys = Object.keys(results);
       if (bucketKeys.length) {
-        const sheetRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "sheet").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
-        const rowPortRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
-        const tableRows = sheetRows.length ? sheetRows : rowPortRows;
+        const tableRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
         const materialLengthMm = Number(layout?.params?.binLength) || 0;
         const containerAreasM2 = (layout?.containers ?? []).map(
           (c) => polygonAreaMm2(c?.points ?? []) / 1e6
@@ -2953,28 +2951,26 @@ var row = (o) => {
 }
 {
   const COLS = ["\u7C7B\u522B", "\u540D\u79F0", "\u5B50\u90E8\u4EF6\u540D\u79F0", "\u5C3A\u5BF8", "\u6570\u91CF", "\u5305\u677F", "\u7B49\u4EFD", "\u5907\u6CE8", "\u5229\u7528\u7387", "\u5355\u4EF7", "\u62C6\u5206", "\u5DE5\u827A"];
-  const tableNode = (id, role, rows) => ({
-    id,
-    nodeType: "infinite-canvas." + role,
+  const reviewNode = (rows) => ({
+    id: "n-review",
+    nodeType: "infinite-canvas.review",
     params: {
-      business: { role },
+      business: { role: "review" },
       protocolParams: {
         table: { kind: "table", columns: COLS, rowCards: rows.map((c, i) => ({ rid: "r" + i, c })) }
       }
     }
   });
-  const reviewRow = new Array(12).fill("");
-  reviewRow[0] = "\u73AF\u4FDD\u677F\u6750";
-  reviewRow[1] = "9MM";
-  reviewRow[3] = "60\xD750";
-  reviewRow[4] = "2";
-  const sheetRow = new Array(12).fill("");
-  sheetRow[0] = "\u73AF\u4FDD\u677F\u6750";
-  sheetRow[1] = "9MM";
-  sheetRow[3] = "60\xD750";
-  sheetRow[4] = "2";
-  sheetRow[7] = "(1920*920)";
-  sheetRow[8] = "0.8";
+  const mkRow = (remark, util) => {
+    const c = new Array(12).fill("");
+    c[0] = "\u73AF\u4FDD\u677F\u6750";
+    c[1] = "9MM";
+    c[3] = "60\xD750";
+    c[4] = "2";
+    c[7] = remark;
+    c[8] = util;
+    return c;
+  };
   const nestNode = {
     id: "n-nest",
     nodeType: "infinite-canvas.nesting",
@@ -3004,34 +3000,41 @@ var row = (o) => {
     }
   };
   const conns = [
-    { id: "c1", from: "n-review", to: "n-nest", fromPort: "rows", toPort: "rows", kind: "flow" },
-    { id: "c2", from: "n-sheet", to: "n-nest", fromPort: "table", toPort: "sheet", kind: "flow" }
+    { id: "c1", from: "n-review", to: "n-nest", fromPort: "rows", toPort: "rows", kind: "flow" }
   ];
   const { SOURCE_PRODUCERS: SOURCE_PRODUCERS2 } = await Promise.resolve().then(() => (init_producers(), producers_exports));
   const producer = SOURCE_PRODUCERS2.get("nesting");
   ok("G0 \u6392\u7248 producer \u5DF2\u6CE8\u518C", typeof producer === "function");
-  const run = (withSheet2) => {
-    const nodes = [
-      tableNode("n-review", "review", [reviewRow]),
-      ...withSheet2 ? [tableNode("n-sheet", "sheet", [sheetRow])] : [],
-      nestNode
-    ];
-    const list = producer(nestNode, { nodes, connections: withSheet2 ? conns : [conns[0]], producers: SOURCE_PRODUCERS2 });
+  const run = (rows) => {
+    const nodes = [reviewNode(rows), nestNode];
+    const list = producer(nestNode, { nodes, connections: conns, producers: SOURCE_PRODUCERS2 });
     return list.filter((x) => x.sourceKind === "layoutUtil");
   };
-  const withSheet = run(true);
-  ok("G1 \u63A5\u4E86\u7528\u6599\u8868 \u2192 \u4EA7\u51FA\u4E8C\u7EF4\u5229\u7528\u7387", withSheet.length > 0, withSheet.length);
-  const ent = withSheet.find((x) => String(x.payload && x.payload.category) === "\u73AF\u4FDD\u677F\u6750");
+  const pick = (list) => list.find((x) => String(x.payload?.category) === "\u73AF\u4FDD\u677F\u6750");
+  const filled = run([mkRow("(1920*920)", "0.8")]);
+  ok("G1 \u6838\u5BF9\u8868\u6709\u5907\u6CE8+\u5229\u7528\u7387 \u2192 \u4EA7\u51FA\u4E8C\u7EF4\u5229\u7528\u7387", filled.length > 0, filled.length);
+  const ent = pick(filled);
   ok("G2 \u6709\u300C\u73AF\u4FDD\u677F\u6750\u300D\u8FD9\u4E00\u9879", !!ent);
   if (ent) {
     const util = Number(ent.payload.util);
     ok("G3 \u5229\u7528\u7387\u662F\u6B63\u6570", util > 0, util);
     const expect = 0.6 / 1.7664 / 0.8 * 0.8 / (1 + 156 / 2440);
-    near("G4 \u6570\u503C\u4E0E\u624B\u7B97\u4E00\u81F4", util, expect, 1e-9);
+    near("G4 \u6570\u503C\u4E0E\u624B\u7B97\u4E00\u81F4\uFF08\u7528\u5907\u6CE8\u91CC\u7684\u677F\u89C4\u683C\uFF09", util, expect, 1e-9);
   }
-  const noSheet = run(false);
-  const ent2 = noSheet.find((x) => String(x.payload && x.payload.category) === "\u73AF\u4FDD\u677F\u6750");
-  ok("G5 \u53EA\u6709\u6838\u5BF9\u8868 \u2192 \u4E5F\u80FD\u7B97\uFF08\u515C\u5E95\u9ED8\u8BA4\u7CFB\u6570\uFF09", !!ent2);
+  const empty = run([mkRow("", "")]);
+  const ent2 = pick(empty);
+  ok("G5 \u6838\u5BF9\u8868\u6CA1\u586B \u2192 \u4E5F\u4EA7\u51FA\uFF08\u515C\u5E95\u9ED8\u8BA4\u7CFB\u6570\uFF09", !!ent2);
+  if (ent2) {
+    const util2 = Number(ent2.payload.util);
+    const expect2 = 0.6 / (1220 * 2440 / 1e6) / 1 * 1 / (1 + 156 / 2440);
+    near("G6 \u515C\u5E95\u503C = \u7528\u9ED8\u8BA4\u677F\u89C4\u683C\u7B97", util2, expect2, 1e-9);
+  }
+  if (ent && ent2) {
+    ok(
+      "G7 \u586B\u4E0E\u4E0D\u586B\u5907\u6CE8\uFF0C\u7ED3\u679C\u4E0D\u540C",
+      Math.abs(Number(ent.payload.util) - Number(ent2.payload.util)) > 1e-6
+    );
+  }
 }
 console.log(`
 [\u4E8C\u7EF4\u53CD\u63A8\u5229\u7528\u7387] \u901A\u8FC7 ${pass} \u6761` + (fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : "\uFF0C\u5168\u90E8\u901A\u8FC7 \u2705"));
