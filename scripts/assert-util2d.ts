@@ -11,7 +11,8 @@ import {
     avgUtilOf,
     actualAreaMm2,
     solveUtilization2D,
-    consumeAreaOf,
+    layoutUsedAreaOf,
+    polygonAreaMm2,
 } from "@/app/editor/business/layout/util2d";
 
 let pass = 0;
@@ -118,51 +119,116 @@ const row = (cat: string, size: string, qty: string, util: string) => {
     near("E2 手算一致", solved.util ?? 0, ((net / 0.9 + net / 0.5) * 0.7) / consume, 1e-12);
 }
 
-/* ══════ F 消耗面积（两种排版模式）══════ */
+/* ══════ F 排版用量（实际消耗面积）══════
+ * 用户 2026-11-11 定稿口径：
+ *   · 固定板材：满板 = 板长×板宽（如 2.44×1.22=2.9768㎡），最后一张 = 已排长度×板宽
+ *   · 不规则（牛皮/容器）：满容器 = 整个容器面积，最后一张 = 该张百分比×容器面积
+ *   · 人造革/辅布/布类：已排长度×板材宽
+ * 这就是"两个利用率"的落点：满板不按百分比、末张按百分比折。
+ */
 {
-    near("F1 固定板材 = 张数×板长×板宽", consumeAreaOf({ sheets: 2, costproPlateL: 2440, costproPlateW: 1220 }, 0), 2 * 2440 * 1220);
-    near("F2 条带 = 已排长×材料宽", consumeAreaOf({ stripWidth: 5000 }, 1220), 5000 * 1220);
-    /* 板材优先：有张数+板尺寸时不吃条带口径 */
-    near("F3 板材优先于条带", consumeAreaOf({ sheets: 1, costproPlateL: 1000, costproPlateW: 1000, stripWidth: 9999 }, 1220), 1e6);
-    eq("F4 什么都没有 → 0", consumeAreaOf({}, 0), 0);
-    eq("F5 null → 0", consumeAreaOf(null, 1220), 0);
-    eq("F6 条带缺材料宽 → 0（不猜）", consumeAreaOf({ stripWidth: 5000 }, 0), 0);
+    const PL = 2440;
+    const PW = 1220;
+    const FULL = PL * PW;               // 2.9768 ㎡ = 2,976,800 mm²
 
-    /*
-     * ★ 2026-11-11 修的真实缺陷：板材模式下 stripWidth 是**单板宽**（place.ts:359），
-     *   不是"已排总长"。之前拿它乘材料宽 = 只算一张板 → 利用率虚高。
-     */
-    eq(
-        "F7 板材模式缺板尺寸且无兜底 → 0（绝不拿单板宽冒充总长）",
-        consumeAreaOf({ sheets: 2, stripWidth: 1220 }, 1220),
-        0,
+    /* F1 两张都排满 → 2 × 整板（用户口径：排满就按排满算，不看它利用率多少）*/
+    near(
+        "F1 两张满板 → 2×整板面积",
+        layoutUsedAreaOf(
+            { mode: "sheets", plates: [{ usedMm: PL, sheetAreaMm2: FULL }, { usedMm: PL, sheetAreaMm2: FULL }] },
+            { plateL: PL, plateW: PW },
+        ),
+        2 * FULL,
+    );
+
+    /* F2 ★ 关键：最后一张只算已排长度×板宽（截图那台：Sheet2 已排 156mm）*/
+    near(
+        "F2 满板 + 末张(156mm) → 整板 + 156×板宽",
+        layoutUsedAreaOf(
+            { mode: "sheets", plates: [{ usedMm: PL, sheetAreaMm2: FULL }, { usedMm: 156, sheetAreaMm2: FULL }] },
+            { plateL: PL, plateW: PW },
+        ),
+        FULL + 156 * PW,
+    );
+    ok(
+        "F2b 末张只算已用部分 < 按两张整板算（不虚高）",
+        layoutUsedAreaOf(
+            { plates: [{ usedMm: PL }, { usedMm: 156 }] },
+            { plateL: PL, plateW: PW },
+        ) < 2 * FULL,
+    );
+
+    /* F3 不规则：满容器整块，末张按百分比 × 容器面积 */
+    const C = 5_000_000;                 // 一个容器 5,000,000 mm²
+    near(
+        "F3 不规则 满容器 + 末张 40%",
+        layoutUsedAreaOf(
+            { plates: [{ sheetAreaMm2: C }, { sheetAreaMm2: C, utilization: 40 }] },
+            { plateL: PL, plateW: PW, containerAreas: [C, C] },
+        ),
+        C + 0.4 * C,
     );
     near(
-        "F8 板材模式缺板尺寸 → 用排版参数的板尺寸兜底",
-        consumeAreaOf({ sheets: 2, stripWidth: 1220 }, 1220, { lengthMm: 2440, widthMm: 1220 }),
-        2 * 2440 * 1220,
+        "F3b 不规则 末张 100% → 两块整容器",
+        layoutUsedAreaOf(
+            { plates: [{ sheetAreaMm2: C }, { sheetAreaMm2: C, utilization: 100 }] },
+            { containerAreas: [C, C] },
+        ),
+        2 * C,
     );
-    /* 兜底存在时，结果里的板尺寸仍然优先（更准）*/
+    /* 末张没有百分比 → 退"已排长度×板宽"，不猜 0 */
     near(
-        "F9 结果板尺寸优先于兜底",
-        consumeAreaOf({ sheets: 1, costproPlateL: 1000, costproPlateW: 800 }, 1220, { lengthMm: 2440, widthMm: 1220 }),
-        1000 * 800,
+        "F3c 不规则末张缺百分比 → 退 已排长×板宽",
+        layoutUsedAreaOf(
+            { plates: [{ sheetAreaMm2: C }, { sheetAreaMm2: C, usedMm: 200 }] },
+            { plateW: PW, containerAreas: [C, C] },
+        ),
+        C + 200 * PW,
     );
-    /* 条带模式（无张数）不受兜底影响 */
+
+    /* F4 布类/人造革/辅布：已排长度 × 板材宽 */
     near(
-        "F10 条带模式仍用 已排长×材料宽",
-        consumeAreaOf({ stripWidth: 5000 }, 1220, { lengthMm: 2440, widthMm: 1220 }),
-        5000 * 1220,
+        "F4 条带 = 已排总长 × 板宽",
+        layoutUsedAreaOf({ mode: "strip", stripWidth: 5000 }, { plateW: PW }),
+        5000 * PW,
     );
+
+    /* F5 没有逐板数据 → 兜 张数×整板（唯一拿不到逐板的场景）*/
+    near(
+        "F5 无逐板数据 → 张数×整板",
+        layoutUsedAreaOf({ sheets: 2 }, { plateL: PL, plateW: PW }),
+        2 * FULL,
+    );
+
+    /* F6 边界 */
+    eq("F6 空结果 → 0", layoutUsedAreaOf({}, { plateL: PL, plateW: PW }), 0);
+    eq("F7 null → 0", layoutUsedAreaOf(null, { plateW: PW }), 0);
+    eq("F8 全无尺寸 → 0（不猜）", layoutUsedAreaOf({ plates: [{}], }, {}), 0);
+
+    /* F9 容器面积本身（鞋带公式）*/
+    near("F9 矩形轮廓面积", polygonAreaMm2([[0, 0], [1000, 0], [1000, 500], [0, 500]]), 500_000);
+    eq("F10 少于三点 → 0", polygonAreaMm2([[0, 0], [1, 1]]), 0);
 }
 
-/* ══════ G 拒绝条件（与一维 solveUtilization 同族：算不出就不产出）══════ */
+/* ══════ G 拒绝条件 / 兜底（与一维 solveUtilization 同族）══════ */
 {
     const rows = [row("环保板材", "100×50", "1", "0.9")];
     ok("G1 净用量 0（尺寸缺宽）→ 拒绝", solveUtilization2D([row("环保板材", "100", "1", "0.9")], 2976800).ok === false);
-    ok("G2 无有效利用率 → 拒绝", solveUtilization2D([row("环保板材", "100×50", "1", "")], 2976800).ok === false);
+
+    /*
+     * ★ G2 2026-11-11 改：原利用率全空时**不再拒绝**，按 1（不加权）兜底。
+     *   原因：二维的行来自核对表（AI 识别），利用率列常常是空的；
+     *        一维吃用料表那列有值 —— 这正是"一维有结果、二维没结果"的根因。
+     *   兜底后公式退化为「需求面积 ÷ 消耗面积」，仍是有意义的面积利用率。
+     */
+    const noUtil = solveUtilization2D([row("环保板材", "100×50", "1", "")], 2976800);
+    ok("G2 利用率全空 → 仍能算出（不丢整类）", noUtil.ok === true, noUtil);
+    ok("G2b 并标记用了兜底", noUtil.avgFallback === true);
+    near("G2c 兜底值 = 需求面积 ÷ 消耗面积", noUtil.util ?? 0, (100 * 50 * 1 * 100) / 2976800);
+
     ok("G3 消耗面积 0 → 拒绝", solveUtilization2D(rows, 0).ok === false);
     ok("G4 正常 → ok", solveUtilization2D(rows, 2976800).ok === true);
+    ok("G4b 有利用率时**不**标记兜底", solveUtilization2D(rows, 2976800).avgFallback === undefined);
     /* ★ 故意不设上限：排版比估算更省时 >100% 正常（源码 :193-196）*/
     const big = solveUtilization2D(rows, 1000);
     ok("G5 可 >1（不拦）", (big.util ?? 0) > 1, big);

@@ -20255,26 +20255,70 @@ function actualAreaMm2(rows) {
 function solveUtilization2D(rows, consumeAreaMm2) {
   const consume = num2(consumeAreaMm2);
   const actual = actualAreaMm2(rows);
-  const avg = avgUtilOf(rows);
+  const avgRaw = avgUtilOf(rows);
   if (!(actual > 0)) return { ok: false, reason: "\u8BE5\u7C7B\u522B\u51C0\u7528\u91CF\u4E3A 0\uFF08\u5C3A\u5BF8\u7F3A\u5BBD\u6216\u6570\u91CF\u4E3A 0\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387" };
-  if (!(avg > 0)) return { ok: false, reason: "\u8BE5\u7C7B\u522B\u6CA1\u6709\u6709\u6548\u539F\u5229\u7528\u7387\uFF08\u5229\u7528\u7387\u5217\u5168\u7A7A\uFF09\uFF0C\u7B97\u4E0D\u51FA" };
   if (!(consume > 0)) return { ok: false, reason: "\u6392\u7248\u6D88\u8017\u9762\u79EF\u4E3A 0\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387" };
+  const avgFallback = !(avgRaw > 0);
+  const avg = avgFallback ? 1 : avgRaw;
   const util = actual * avg / consume;
   if (!(util > 0)) return { ok: false, reason: "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387" };
-  return { ok: true, util };
+  return { ok: true, util, ...avgFallback ? { avgFallback } : {} };
 }
-function consumeAreaOf(result, materialWidthMm, fallbackPlate) {
+function polygonAreaMm2(points) {
+  if (!points || points.length < 3) return 0;
+  let sum = 0;
+  for (let i2 = 0; i2 < points.length; i2 += 1) {
+    const a = points[i2];
+    const b = points[(i2 + 1) % points.length];
+    sum += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(sum / 2);
+}
+function layoutUsedAreaOf(result, opts) {
   if (!result) return 0;
-  const sheets = num2(result.sheets);
-  if (sheets > 0) {
-    const plateL = num2(result.costproPlateL) || num2(result.plateL) || num2(fallbackPlate?.lengthMm);
-    const plateW = num2(result.costproPlateW) || num2(result.plateW) || num2(fallbackPlate?.widthMm) || num2(materialWidthMm);
-    if (plateL > 0 && plateW > 0) return sheets * plateL * plateW;
-    return 0;
+  const plateL = num2(result.costproPlateL) || num2(result.plateL) || num2(opts.plateL);
+  const plateW = num2(result.costproPlateW) || num2(result.plateW) || num2(opts.plateW);
+  const containers = opts.containerAreas ?? [];
+  const irregular = containers.length > 0;
+  const plates = result.plates ?? [];
+  if (plates.length) {
+    let sum = 0;
+    for (let i2 = 0; i2 < plates.length; i2 += 1) {
+      const p = plates[i2];
+      const isLast = p.isLast === true || i2 === plates.length - 1;
+      if (!isLast) {
+        const full = num2(p.sheetAreaMm2) || (irregular ? num2(containers[i2]) : 0) || (plateL > 0 && plateW > 0 ? plateL * plateW : 0);
+        sum += full;
+        continue;
+      }
+      if (irregular) {
+        const area = num2(p.sheetAreaMm2) || num2(containers[i2]);
+        const pct = num2(p.utilization);
+        if (area > 0 && pct > 0) {
+          sum += pct / 100 * area;
+          continue;
+        }
+        if (num2(p.usedMm) > 0 && plateW > 0) {
+          sum += num2(p.usedMm) * plateW;
+          continue;
+        }
+        sum += area;
+        continue;
+      }
+      const usedLen = num2(p.usedMm) || num2(p.nestLengthMm);
+      if (usedLen > 0 && plateW > 0) {
+        sum += usedLen * plateW;
+        continue;
+      }
+      sum += num2(p.sheetAreaMm2) || (plateL > 0 && plateW > 0 ? plateL * plateW : 0);
+    }
+    return sum;
   }
   const stripW = num2(result.stripWidth);
-  const wid = num2(materialWidthMm) || num2(result.plateW) || num2(fallbackPlate?.widthMm);
+  const wid = plateW;
   if (stripW > 0 && wid > 0) return stripW * wid;
+  const sheets = num2(result.sheets) || num2(result.costproSheets);
+  if (sheets > 0 && plateL > 0 && plateW > 0) return sheets * plateL * plateW;
   return 0;
 }
 
@@ -21714,14 +21758,19 @@ var nestingProducer = (node, ctx) => {
     const tableRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
     const materialWidthMm = Number(layout?.params?.binWidth) || 0;
     const materialLengthMm = Number(layout?.params?.binLength) || 0;
-    for (const category of categories) {
-      const result = results[category];
+    const containerAreas = (layout?.containers ?? []).map(
+      (c) => polygonAreaMm2(c?.points ?? [])
+    );
+    for (const rawKey of categories) {
+      const result = results[rawKey];
       if (!result) continue;
+      const category = rawKey.trim();
       const rowsOfCat = tableRows.filter((r2) => String(r2[COL.category] ?? "").trim() === category);
       if (!rowsOfCat.length) continue;
-      const consume = consumeAreaOf(result, materialWidthMm, {
-        lengthMm: materialLengthMm,
-        widthMm: materialWidthMm
+      const consume = layoutUsedAreaOf(result, {
+        plateL: materialLengthMm,
+        plateW: materialWidthMm,
+        containerAreas
       });
       const solved = solveUtilization2D(rowsOfCat, consume);
       if (!solved.ok || !(solved.util > 0)) continue;

@@ -24,7 +24,7 @@ import { nodeTypeOf } from "./source";
 import { utilIdentityKey } from "../layout/metrics";
 import { sourcesAtPort } from "./source";
 import { buildWoodGroups, layoutWood, DEFAULT_KERF_MM } from "../layout/wood1d";
-import { consumeAreaOf, solveUtilization2D } from "../layout/util2d";
+import { layoutUsedAreaOf, polygonAreaMm2, solveUtilization2D } from "../layout/util2d";
 import { COL } from "../reviewRows";
 
 /** 一维排版只处理木方（源码 buildWoodGroups 同口径）*/
@@ -260,18 +260,27 @@ const nestingProducer: SourceProducer = (node, ctx) => {
             .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
         const materialWidthMm = Number(layout?.params?.binWidth) || 0;
         const materialLengthMm = Number(layout?.params?.binLength) || 0;
+        /* 容器轮廓面积（不规则皮张：满容器按整块、末张按百分比折）*/
+        const containerAreas = (layout?.containers ?? []).map((c) =>
+            polygonAreaMm2((c?.points ?? []) as ReadonlyArray<readonly [number, number]>),
+        );
 
-        for (const category of categories) {
-            const result = results[category];
+        for (const rawKey of categories) {
+            const result = results[rawKey];
             if (!result) continue;
-            /* 该类别参与排样的行（类别列精确匹配；二维一个桶一料，不跨类别）*/
+            /* 类别名两边都 trim 再比（存盘键可能带空格，行里也可能带）*/
+            const category = rawKey.trim();
+            /* 该类别参与排样的行（一个桶一料，不跨类别）*/
             const rowsOfCat = tableRows.filter((r) => String(r[COL.category] ?? "").trim() === category);
             if (!rowsOfCat.length) continue;
-            /* 消耗面积：结果里有板尺寸就用结果的，缺了用排版参数的板尺寸兜底
-               （板材模式绝不能拿 stripWidth 冒充总长，见 util2d.consumeAreaOf 注释）*/
-            const consume = consumeAreaOf(result, materialWidthMm, {
-                lengthMm: materialLengthMm,
-                widthMm: materialWidthMm,
+            /*
+             * 排版用量 = **实际消耗面积**：满板/满容器算整块，最后一张只算已用部分
+             * （用户 2026-11-11 定稿口径，见 util2d.layoutUsedAreaOf 的注释）。
+             */
+            const consume = layoutUsedAreaOf(result, {
+                plateL: materialLengthMm,
+                plateW: materialWidthMm,
+                containerAreas,
             });
             const solved = solveUtilization2D(rowsOfCat, consume);
             if (!solved.ok || !(solved.util! > 0)) continue;

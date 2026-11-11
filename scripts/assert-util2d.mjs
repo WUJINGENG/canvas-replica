@@ -64,26 +64,70 @@ function actualAreaMm2(rows) {
 function solveUtilization2D(rows, consumeAreaMm2) {
   const consume = num(consumeAreaMm2);
   const actual = actualAreaMm2(rows);
-  const avg = avgUtilOf(rows);
+  const avgRaw = avgUtilOf(rows);
   if (!(actual > 0)) return { ok: false, reason: "\u8BE5\u7C7B\u522B\u51C0\u7528\u91CF\u4E3A 0\uFF08\u5C3A\u5BF8\u7F3A\u5BBD\u6216\u6570\u91CF\u4E3A 0\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387" };
-  if (!(avg > 0)) return { ok: false, reason: "\u8BE5\u7C7B\u522B\u6CA1\u6709\u6709\u6548\u539F\u5229\u7528\u7387\uFF08\u5229\u7528\u7387\u5217\u5168\u7A7A\uFF09\uFF0C\u7B97\u4E0D\u51FA" };
   if (!(consume > 0)) return { ok: false, reason: "\u6392\u7248\u6D88\u8017\u9762\u79EF\u4E3A 0\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387" };
+  const avgFallback = !(avgRaw > 0);
+  const avg = avgFallback ? 1 : avgRaw;
   const util = actual * avg / consume;
   if (!(util > 0)) return { ok: false, reason: "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387" };
-  return { ok: true, util };
+  return { ok: true, util, ...avgFallback ? { avgFallback } : {} };
 }
-function consumeAreaOf(result, materialWidthMm, fallbackPlate) {
+function polygonAreaMm2(points) {
+  if (!points || points.length < 3) return 0;
+  let sum = 0;
+  for (let i = 0; i < points.length; i += 1) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    sum += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(sum / 2);
+}
+function layoutUsedAreaOf(result, opts) {
   if (!result) return 0;
-  const sheets = num(result.sheets);
-  if (sheets > 0) {
-    const plateL = num(result.costproPlateL) || num(result.plateL) || num(fallbackPlate?.lengthMm);
-    const plateW = num(result.costproPlateW) || num(result.plateW) || num(fallbackPlate?.widthMm) || num(materialWidthMm);
-    if (plateL > 0 && plateW > 0) return sheets * plateL * plateW;
-    return 0;
+  const plateL = num(result.costproPlateL) || num(result.plateL) || num(opts.plateL);
+  const plateW = num(result.costproPlateW) || num(result.plateW) || num(opts.plateW);
+  const containers = opts.containerAreas ?? [];
+  const irregular = containers.length > 0;
+  const plates = result.plates ?? [];
+  if (plates.length) {
+    let sum = 0;
+    for (let i = 0; i < plates.length; i += 1) {
+      const p = plates[i];
+      const isLast = p.isLast === true || i === plates.length - 1;
+      if (!isLast) {
+        const full = num(p.sheetAreaMm2) || (irregular ? num(containers[i]) : 0) || (plateL > 0 && plateW > 0 ? plateL * plateW : 0);
+        sum += full;
+        continue;
+      }
+      if (irregular) {
+        const area = num(p.sheetAreaMm2) || num(containers[i]);
+        const pct = num(p.utilization);
+        if (area > 0 && pct > 0) {
+          sum += pct / 100 * area;
+          continue;
+        }
+        if (num(p.usedMm) > 0 && plateW > 0) {
+          sum += num(p.usedMm) * plateW;
+          continue;
+        }
+        sum += area;
+        continue;
+      }
+      const usedLen = num(p.usedMm) || num(p.nestLengthMm);
+      if (usedLen > 0 && plateW > 0) {
+        sum += usedLen * plateW;
+        continue;
+      }
+      sum += num(p.sheetAreaMm2) || (plateL > 0 && plateW > 0 ? plateL * plateW : 0);
+    }
+    return sum;
   }
   const stripW = num(result.stripWidth);
-  const wid = num(materialWidthMm) || num(result.plateW) || num(fallbackPlate?.widthMm);
+  const wid = plateW;
   if (stripW > 0 && wid > 0) return stripW * wid;
+  const sheets = num(result.sheets) || num(result.costproSheets);
+  if (sheets > 0 && plateL > 0 && plateW > 0) return sheets * plateL * plateW;
   return 0;
 }
 
@@ -182,39 +226,83 @@ var row = (cat, size, qty, util) => {
   near("E2 \u624B\u7B97\u4E00\u81F4", solved.util ?? 0, (net / 0.9 + net / 0.5) * 0.7 / consume, 1e-12);
 }
 {
-  near("F1 \u56FA\u5B9A\u677F\u6750 = \u5F20\u6570\xD7\u677F\u957F\xD7\u677F\u5BBD", consumeAreaOf({ sheets: 2, costproPlateL: 2440, costproPlateW: 1220 }, 0), 2 * 2440 * 1220);
-  near("F2 \u6761\u5E26 = \u5DF2\u6392\u957F\xD7\u6750\u6599\u5BBD", consumeAreaOf({ stripWidth: 5e3 }, 1220), 5e3 * 1220);
-  near("F3 \u677F\u6750\u4F18\u5148\u4E8E\u6761\u5E26", consumeAreaOf({ sheets: 1, costproPlateL: 1e3, costproPlateW: 1e3, stripWidth: 9999 }, 1220), 1e6);
-  eq("F4 \u4EC0\u4E48\u90FD\u6CA1\u6709 \u2192 0", consumeAreaOf({}, 0), 0);
-  eq("F5 null \u2192 0", consumeAreaOf(null, 1220), 0);
-  eq("F6 \u6761\u5E26\u7F3A\u6750\u6599\u5BBD \u2192 0\uFF08\u4E0D\u731C\uFF09", consumeAreaOf({ stripWidth: 5e3 }, 0), 0);
-  eq(
-    "F7 \u677F\u6750\u6A21\u5F0F\u7F3A\u677F\u5C3A\u5BF8\u4E14\u65E0\u515C\u5E95 \u2192 0\uFF08\u7EDD\u4E0D\u62FF\u5355\u677F\u5BBD\u5192\u5145\u603B\u957F\uFF09",
-    consumeAreaOf({ sheets: 2, stripWidth: 1220 }, 1220),
-    0
+  const PL = 2440;
+  const PW = 1220;
+  const FULL = PL * PW;
+  near(
+    "F1 \u4E24\u5F20\u6EE1\u677F \u2192 2\xD7\u6574\u677F\u9762\u79EF",
+    layoutUsedAreaOf(
+      { mode: "sheets", plates: [{ usedMm: PL, sheetAreaMm2: FULL }, { usedMm: PL, sheetAreaMm2: FULL }] },
+      { plateL: PL, plateW: PW }
+    ),
+    2 * FULL
   );
   near(
-    "F8 \u677F\u6750\u6A21\u5F0F\u7F3A\u677F\u5C3A\u5BF8 \u2192 \u7528\u6392\u7248\u53C2\u6570\u7684\u677F\u5C3A\u5BF8\u515C\u5E95",
-    consumeAreaOf({ sheets: 2, stripWidth: 1220 }, 1220, { lengthMm: 2440, widthMm: 1220 }),
-    2 * 2440 * 1220
+    "F2 \u6EE1\u677F + \u672B\u5F20(156mm) \u2192 \u6574\u677F + 156\xD7\u677F\u5BBD",
+    layoutUsedAreaOf(
+      { mode: "sheets", plates: [{ usedMm: PL, sheetAreaMm2: FULL }, { usedMm: 156, sheetAreaMm2: FULL }] },
+      { plateL: PL, plateW: PW }
+    ),
+    FULL + 156 * PW
+  );
+  ok(
+    "F2b \u672B\u5F20\u53EA\u7B97\u5DF2\u7528\u90E8\u5206 < \u6309\u4E24\u5F20\u6574\u677F\u7B97\uFF08\u4E0D\u865A\u9AD8\uFF09",
+    layoutUsedAreaOf(
+      { plates: [{ usedMm: PL }, { usedMm: 156 }] },
+      { plateL: PL, plateW: PW }
+    ) < 2 * FULL
+  );
+  const C = 5e6;
+  near(
+    "F3 \u4E0D\u89C4\u5219 \u6EE1\u5BB9\u5668 + \u672B\u5F20 40%",
+    layoutUsedAreaOf(
+      { plates: [{ sheetAreaMm2: C }, { sheetAreaMm2: C, utilization: 40 }] },
+      { plateL: PL, plateW: PW, containerAreas: [C, C] }
+    ),
+    C + 0.4 * C
   );
   near(
-    "F9 \u7ED3\u679C\u677F\u5C3A\u5BF8\u4F18\u5148\u4E8E\u515C\u5E95",
-    consumeAreaOf({ sheets: 1, costproPlateL: 1e3, costproPlateW: 800 }, 1220, { lengthMm: 2440, widthMm: 1220 }),
-    1e3 * 800
+    "F3b \u4E0D\u89C4\u5219 \u672B\u5F20 100% \u2192 \u4E24\u5757\u6574\u5BB9\u5668",
+    layoutUsedAreaOf(
+      { plates: [{ sheetAreaMm2: C }, { sheetAreaMm2: C, utilization: 100 }] },
+      { containerAreas: [C, C] }
+    ),
+    2 * C
   );
   near(
-    "F10 \u6761\u5E26\u6A21\u5F0F\u4ECD\u7528 \u5DF2\u6392\u957F\xD7\u6750\u6599\u5BBD",
-    consumeAreaOf({ stripWidth: 5e3 }, 1220, { lengthMm: 2440, widthMm: 1220 }),
-    5e3 * 1220
+    "F3c \u4E0D\u89C4\u5219\u672B\u5F20\u7F3A\u767E\u5206\u6BD4 \u2192 \u9000 \u5DF2\u6392\u957F\xD7\u677F\u5BBD",
+    layoutUsedAreaOf(
+      { plates: [{ sheetAreaMm2: C }, { sheetAreaMm2: C, usedMm: 200 }] },
+      { plateW: PW, containerAreas: [C, C] }
+    ),
+    C + 200 * PW
   );
+  near(
+    "F4 \u6761\u5E26 = \u5DF2\u6392\u603B\u957F \xD7 \u677F\u5BBD",
+    layoutUsedAreaOf({ mode: "strip", stripWidth: 5e3 }, { plateW: PW }),
+    5e3 * PW
+  );
+  near(
+    "F5 \u65E0\u9010\u677F\u6570\u636E \u2192 \u5F20\u6570\xD7\u6574\u677F",
+    layoutUsedAreaOf({ sheets: 2 }, { plateL: PL, plateW: PW }),
+    2 * FULL
+  );
+  eq("F6 \u7A7A\u7ED3\u679C \u2192 0", layoutUsedAreaOf({}, { plateL: PL, plateW: PW }), 0);
+  eq("F7 null \u2192 0", layoutUsedAreaOf(null, { plateW: PW }), 0);
+  eq("F8 \u5168\u65E0\u5C3A\u5BF8 \u2192 0\uFF08\u4E0D\u731C\uFF09", layoutUsedAreaOf({ plates: [{}] }, {}), 0);
+  near("F9 \u77E9\u5F62\u8F6E\u5ED3\u9762\u79EF", polygonAreaMm2([[0, 0], [1e3, 0], [1e3, 500], [0, 500]]), 5e5);
+  eq("F10 \u5C11\u4E8E\u4E09\u70B9 \u2192 0", polygonAreaMm2([[0, 0], [1, 1]]), 0);
 }
 {
   const rows = [row("\u73AF\u4FDD\u677F\u6750", "100\xD750", "1", "0.9")];
   ok("G1 \u51C0\u7528\u91CF 0\uFF08\u5C3A\u5BF8\u7F3A\u5BBD\uFF09\u2192 \u62D2\u7EDD", solveUtilization2D([row("\u73AF\u4FDD\u677F\u6750", "100", "1", "0.9")], 2976800).ok === false);
-  ok("G2 \u65E0\u6709\u6548\u5229\u7528\u7387 \u2192 \u62D2\u7EDD", solveUtilization2D([row("\u73AF\u4FDD\u677F\u6750", "100\xD750", "1", "")], 2976800).ok === false);
+  const noUtil = solveUtilization2D([row("\u73AF\u4FDD\u677F\u6750", "100\xD750", "1", "")], 2976800);
+  ok("G2 \u5229\u7528\u7387\u5168\u7A7A \u2192 \u4ECD\u80FD\u7B97\u51FA\uFF08\u4E0D\u4E22\u6574\u7C7B\uFF09", noUtil.ok === true, noUtil);
+  ok("G2b \u5E76\u6807\u8BB0\u7528\u4E86\u515C\u5E95", noUtil.avgFallback === true);
+  near("G2c \u515C\u5E95\u503C = \u9700\u6C42\u9762\u79EF \xF7 \u6D88\u8017\u9762\u79EF", noUtil.util ?? 0, 100 * 50 * 1 * 100 / 2976800);
   ok("G3 \u6D88\u8017\u9762\u79EF 0 \u2192 \u62D2\u7EDD", solveUtilization2D(rows, 0).ok === false);
   ok("G4 \u6B63\u5E38 \u2192 ok", solveUtilization2D(rows, 2976800).ok === true);
+  ok("G4b \u6709\u5229\u7528\u7387\u65F6**\u4E0D**\u6807\u8BB0\u515C\u5E95", solveUtilization2D(rows, 2976800).avgFallback === void 0);
   const big = solveUtilization2D(rows, 1e3);
   ok("G5 \u53EF >1\uFF08\u4E0D\u62E6\uFF09", (big.util ?? 0) > 1, big);
   ok("G6 >1 \u4ECD ok", big.ok === true);
