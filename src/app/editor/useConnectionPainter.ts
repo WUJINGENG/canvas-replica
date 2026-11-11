@@ -421,14 +421,29 @@ export function useConnectionPainter(args: {
             if (!probe.since) probe.since = performance.now();
             probe.frames += 1;
             const span = performance.now() - probe.since;
-            if (span >= 1000) {
+            if (span >= 600) {
                 const win = window as unknown as { __esRenders?: number };
                 const renders = win.__esRenders ?? 0;
                 const renderDelta = renders - (fpsProbeRef.current.lastRenders ?? renders);
                 fpsProbeRef.current.lastRenders = renders;
+                const st = (window as unknown as {
+                    __dragStats?: { pointerMoves: number; rafRuns: number; sumInterval: number; maxInterval: number; lastRafAt: number };
+                }).__dragStats;
+                const pm = st ? st.pointerMoves : -1;
+                const avgInterval = st && st.rafRuns > 0 ? Math.round((st.sumInterval / st.rafRuns) * 10) / 10 : -1;
+                const maxInterval = st ? Math.round(st.maxInterval * 10) / 10 : -1;
+                if (st) {
+                    st.pointerMoves = 0;
+                    st.rafRuns = 0;
+                    st.sumInterval = 0;
+                    st.maxInterval = 0;
+                }
                 console.warn("[拖动探针] 每秒汇总", {
                     fps: Math.round((probe.frames * 1000) / span),
-                    reactRendersPerSec: renderDelta, // ← >0 且接近 fps 说明每帧都在重渲染
+                    pointerMoves: pm,      // ← 浏览器给了多少 pointermove
+                    rafAvgIntervalMs: avgInterval, // ← rAF 实际间隔（16.7=60fps）
+                    rafMaxIntervalMs: maxInterval,
+                    reactRendersPerSec: renderDelta,
                     baseRepaints: probe.basePaints,
                     paints: probe.frames,
                     avgMs: Math.round((probe.totalMs / Math.max(1, probe.frames)) * 10) / 10,
@@ -443,8 +458,32 @@ export function useConnectionPainter(args: {
                 probe.since = performance.now();
             }
         } else {
-            fpsProbeRef.current.since = 0;
-            fpsProbeRef.current.frames = 0;
+            /*
+             * 拖动结束 —— 补报这一窗（短拖动不足 600ms 时也能看到数据）。
+             * 否则用户快速拖几下，Console 里一条汇总都没有。
+             */
+            const probe = fpsProbeRef.current;
+            if (probe.frames > 0 && probe.since) {
+                const span = performance.now() - probe.since;
+                const win = window as unknown as { __esRenders?: number };
+                const renders = win.__esRenders ?? 0;
+                const renderDelta = renders - (probe.lastRenders ?? renders);
+                probe.lastRenders = renders;
+                console.warn("[拖动探针] 拖动结束汇总", {
+                    durationMs: Math.round(span),
+                    fps: Math.round((probe.frames * 1000) / Math.max(1, span)),
+                    reactRendersPerSec: Math.round((renderDelta * 1000) / Math.max(1, span)),
+                    baseRepaints: probe.basePaints,
+                    paints: probe.frames,
+                    avgMs: Math.round((probe.totalMs / Math.max(1, probe.frames)) * 10) / 10,
+                    maxMs: Math.round(probe.maxMs * 10) / 10,
+                });
+            }
+            probe.since = 0;
+            probe.frames = 0;
+            probe.basePaints = 0;
+            probe.totalMs = 0;
+            probe.maxMs = 0;
         }
 
         if (cost > 10) {

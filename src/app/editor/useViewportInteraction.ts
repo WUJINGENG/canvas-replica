@@ -157,6 +157,17 @@ export function useViewportInteraction(
      *   ② 写成 effect 里的 `useRef`：**非法 hook 调用**（Invalid hook call），整棵树崩。
      * 所以：hook 顶层 useRef + effect 内使用。
      */
+    /*
+     * 诊断：拖动期间的"事件到达 vs 实际绘制"统计。
+     * 目的：区分"浏览器没给事件"和"我们没画"。
+     */
+    const dragStatsRef = useRef({
+        pointerMoves: 0,
+        rafRuns: 0,
+        lastRafAt: 0,
+        sumInterval: 0,
+        maxInterval: 0,
+    });
     const guideEmitRef = useRef<{ sent: boolean; x: number | null; y: number | null }>({
         sent: false,
         x: null,
@@ -528,12 +539,25 @@ export function useViewportInteraction(
             if (ev && drag) runMove(ev);
         };
 
+        /* 把统计对象挂到 window，供连线探针读取 */
+        (window as unknown as { __dragStats?: unknown }).__dragStats = dragStatsRef;
+
         const onPointerMove = (e: PointerEvent) => {
             if (drag) {
+                dragStatsRef.current.pointerMoves += 1;
                 pendingMove = e;
                 if (!moveRaf) {
                     moveRaf = window.requestAnimationFrame(() => {
                         moveRaf = 0;
+                        const st = dragStatsRef.current;
+                        const now = performance.now();
+                        if (st.lastRafAt) {
+                            const dt = now - st.lastRafAt;
+                            st.sumInterval += dt;
+                            if (dt > st.maxInterval) st.maxInterval = dt;
+                        }
+                        st.lastRafAt = now;
+                        st.rafRuns += 1;
                         const ev = pendingMove;
                         pendingMove = null;
                         if (ev) runMove(ev);
