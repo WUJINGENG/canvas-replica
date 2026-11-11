@@ -79,6 +79,25 @@ export function panTo(
     return { x: start.vx + dx, y: start.vy + dy, scale: start.scale };
 }
 
+/**
+ * 把「目标视口」换算成相对「基准视口」的增量变换 —— 照标的 `LQ(n, a)` L35194-35202。
+ *
+ *   const d = a.scale / n.scale;      // 缩放增量
+ *   return { x: a.x - d * n.x, y: a.y - d * n.y, scale: d };
+ *
+ * 用途：平移中把它写到 `.camera-layer` 的 `style.transform` 上。
+ * 因为 `.camera-layer` 里同时装着两块连线画布和 `.viewport-layer > .world`（卡片），
+ * 一个增量 transform 就带着「线 + 卡」整体移动 —— 这正是标的"怎么拖都不会松动"的原因。
+ */
+export function relativeViewport(
+    base: Viewport,
+    next: Viewport,
+): { x: number; y: number; scale: number } {
+    const r = Math.max(Number.MIN_VALUE, base.scale);
+    const d = next.scale / r;
+    return { x: next.x - d * base.x, y: next.y - d * base.y, scale: d };
+}
+
 /** 平移是否算「真的移动过」（源码阈值 2px） */
 export function panMoved(
     start: { startX: number; startY: number; pointerScaleX: number; pointerScaleY: number },

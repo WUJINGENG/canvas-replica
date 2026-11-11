@@ -10,8 +10,9 @@
  * 【为什么用原生监听】React 的 wheel 是 passive，源码第一步就 preventDefault，必须 { passive:false }。
  */
 import { useEffect, useRef, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { TransientDrag } from "./transientDrag";
-import { panTo, zoomAtPoint, type Viewport } from "./viewportMath";
+import { panTo, zoomAtPoint, type Viewport , relativeViewport } from "./viewportMath";
 import { intersectCards, marqueeFrom, mergeSelection, toWorldRect, type CardBox, type MarqueeRect } from "./marquee";
 import { dragDelta, dragMoved, dragOrigin, type DragOrigin } from "./dragMath";
 import { applySnap, buildSnapPlan, type SnapPlan } from "./snap";
@@ -31,6 +32,13 @@ type PanState = {
     pointerScaleY: number;
     /** 这次平移是否真的移动过（>2px）。照标的 e0：没移动 = 单击 → 清空选中 */
     moved: boolean;
+    /**
+     * 平移中最后一次算出的目标视口。
+     *
+     * 平移期间**不提交**到 React 状态（照标的：`kg` 在交互中直接 return），
+     * 只暂存在这里；松手时提交一次。
+     */
+    pending: Viewport | null;
 };
 
 type MarqueeState = {
@@ -131,6 +139,16 @@ export type ViewportInteractionOptions = {
     /** 缩放结束（提交） */
     onResizeEnd: (id: string) => void;
 };
+
+/**
+ * 取 `.camera-layer`（标的 ref `eg`，L67868-67871）。
+ *
+ * 它是承载"两块连线画布 + .viewport-layer > .world（卡片）"的**同一个容器**，
+ * 对它写一个 transform，线和卡会作为整体一起变换 —— 这是标的平移"不松动"的根。
+ */
+function cameraLayerOf(stage: HTMLElement): HTMLElement | null {
+    return stage.querySelector<HTMLElement>(".camera-layer");
+}
 
 export function useViewportInteraction(
     stageRef: RefObject<HTMLElement | null>,
@@ -326,6 +344,7 @@ export function useViewportInteraction(
                     pointerScaleX: rect.width ? el.offsetWidth / rect.width : 1,
                     pointerScaleY: rect.height ? el.offsetHeight / rect.height : 1,
                     moved: false,
+                    pending: null,
                 };
                 trackPointer();
                 activePointer = e.pointerId;
@@ -454,7 +473,28 @@ export function useViewportInteraction(
                 // 首次真正移动才加 viewport-interacting：该类的 CSS 会给 .camera-layer 设 pointer-events:none，
                 // 若在 pointerdown 就加，会把双击的第二下打到 stage，导致卡片级双击（源码 yf）收不到。
                 el.classList.add("viewport-interacting");
-                setRef.current(panTo(pan, e.clientX, e.clientY));
+
+                /*
+                 * ★ 照标的 `K5` L45747-45757：平移每帧只写 `.camera-layer` 的**增量** transform。
+                 *
+                 * 为什么不是 setViewport：
+                 *   setViewport 会让 React 重渲染整个舞台（所有卡片），卡片的新位置要等 commit，
+                 *   而连线要等 effect 才重画 —— 两套时序，主线程一忙线就落后 = "线滞后/松动"。
+                 *
+                 * 标的的做法：`.camera-layer` 里同时装着两块连线画布和 `.viewport-layer > .world`（卡片），
+                 *   给它一个 `translate + scale` 的增量，线和卡作为**同一层的同一个变换**一起走，
+                 *   物理上不可能分离；而且平移中**画布根本不重画**（跟着被拉伸）。
+                 */
+                const next = panTo(pan, e.clientX, e.clientY);
+                pan.pending = next;
+                const cam = cameraLayerOf(el);
+                if (cam) {
+                    const rel = relativeViewport(vpRef.current, next);
+                    cam.style.transform = `translate(${rel.x}px, ${rel.y}px) scale(${rel.scale})`;
+                } else {
+                    /* 兜底：找不到 .camera-layer 时退回原来的状态驱动 */
+                    setRef.current(next);
+                }
                 return;
             }
             if (multi) {
@@ -607,8 +647,24 @@ export function useViewportInteraction(
                    抓手态左键单击空白（没拖动）→ 清空选中 → 卡片面板消失；
                    拖动过则只平移，不动选中。中键平移同样按此规则（与标的一致）。*/
                 if (!pan.moved) optRef.current.onSelection([]);
+                const cam = cameraLayerOf(el);
+                const finalVp = pan.pending;
                 pan = null;
+                /*
+                 * ★ 收尾顺序照标的：
+                 *   ① `gy` L45917-45924：移除交互类
+                 *   ② 提交视口 —— 必须**同步**提交，否则"清掉 transform"和"新绝对位置生效"之间
+                 *      会空出一帧，画面闪回旧位置。
+                 *   ③ `W8` L45744：清掉 .camera-layer 的临时 transform
+                 *   ④ 画布由 painter 的 effect 用新视口重画一次（平移中它没重画过，此刻恢复清晰）
+                 */
                 el.classList.remove("viewport-interacting");
+                if (cam && finalVp) {
+                    flushSync(() => setRef.current(finalVp));
+                    cam.style.removeProperty("transform");
+                } else if (finalVp) {
+                    setRef.current(finalVp);
+                }
             } else if (marquee) {
                 const rect = el.getBoundingClientRect();
                 const local = { x: e.clientX - rect.left, y: e.clientY - rect.top };
