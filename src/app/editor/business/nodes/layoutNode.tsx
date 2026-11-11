@@ -43,8 +43,6 @@ import { layoutModelOf } from "../flow/queries";
 import { BOARD_PRESETS, DEFAULT_LAYOUT_PARAMS, TIME_PRESETS } from "../layout/params";
 import { LayoutStage } from "../layout/LayoutStage";
 import { normalizePolygonToOrigin } from "../layout/virtualStrip";
-/* 利用率写回：唯一读写口（登记 business.layout.utilWritten；用户 2026-11-11 定稿手动写回）*/
-import { writeUtil, revokeUtil, writtenUtilOf, currentUtilOf } from "../layout/utilWrite";
 /* 一维排版（木方）面板：算法移植自源码 wood-layout/layout.js */
 import { Wood1DPanel } from "../layout/wood1dPanel";
 import { Wood1DStage } from "../layout/wood1dStage";
@@ -98,7 +96,6 @@ export function LayoutNode({ node }: NodeBodyProps) {
      */
     const wood1d = useWood1D(node, dim === "1d");
     /** 写回提示条（一次性文案；成功/失败都写这里）*/
-    const [writeNotice, setWriteNotice] = useState("");
 
     /** 面板展开态（标的 Yo）*/
 
@@ -120,46 +117,6 @@ export function LayoutNode({ node }: NodeBodyProps) {
         );
     };
 
-    /**
-     * ★ 写回利用率（用户 2026-11-11 定稿：**手动**，不自动）。
-     *   登记进 business.layout.utilWritten（唯一口 layout/utilWrite.ts）；
-     *   变换卡下次渲染经 nestingProducer 收到 → 变成一条「利用率 …（排版）」胶囊。
-     *   不点写回 → 排版数字永远只是建议，什么都不改。
-     *
-     * 校验（类别空 / util<=0 / util>=1）在 writeUtil 里做，返回 { ok, reason }，
-     *   这里只负责把 reason 显示出来 —— 校验规则不许在卡片里再写一遍。
-     *
-     * @param category 物料类别（登记键一段）
-     * @param name     规格名（一维逐原料规格；二维留空 = 整类别）
-     * @param util     当前排版算出的利用率（0~1）
-     */
-    const doWriteUtil = useCallback(
-        (category: string, name: string | undefined, util: number) => {
-            if (!editable) return;
-            /* 校验先用当前节点跑一遍（writeUtil 是纯函数，probe 不产生副作用）：
-               失败 → 只提示不提交；成功 → 再基于最新节点正式写。
-               ⚠ 提示 setState 必须放在 updateNode 回调**外面** ——
-                 回调里 setState 属于渲染期更新，严格模式会双跑、提示会闪。 */
-            const probe = writeUtil(node, category, name, util);
-            if (!probe.ok) { setWriteNotice(probe.reason ?? "写回失败"); return; }
-            doc.updateNode(node.id, (cur) => {
-                const r = writeUtil(cur, category, name, util);
-                return r.ok && r.node ? r.node : cur;
-            });
-            setWriteNotice(`已写回 ${category}${name ? " / " + name : ""} —— 去「变换」看胶囊`);
-        },
-        [doc, editable, node],
-    );
-
-    /** 撤销写回（删登记 → 变换那边的自动操作下次渲染自然消失；派生数据不写节点）*/
-    const doRevokeUtil = useCallback(
-        (category: string, name: string | undefined) => {
-            if (!editable) return;
-            doc.updateNode(node.id, (cur) => revokeUtil(cur, category, name));
-            setWriteNotice(`已撤销写回：${category}${name ? " / " + name : ""}`);
-        },
-        [doc, editable, node.id],
-    );
 
     /**
      * 容器轮廓（皮张/板）：存在 `layout.containers`，**不在 params 里**
@@ -338,17 +295,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
     /** 有几何、真能排的零件数 */
     const usableCount = (group?.parts.length ?? 0) - missingParts.length;
 
-    /**
-     * ★ 二维写回的"当前建议值"与"已登记值"（用户 2026-11-11 定稿手动写回）。
-     *   · 当前 = currentUtilOf(savedResult)（metrics 唯一 owner 算出来的）
-     *   · 已登记 = writtenUtilOf(node, 类别)（那一刻的快照）
-     *   两者都显示：登记过但数字变了 → 「已写回 X%（当前 Y%，点击更新）」，
-     *   用户看得见差异、自己决定要不要更新 —— 不自动跟。
-     */
-    const utilCategory = group?.category ?? "";
-    const utilNow = currentUtilOf(savedResult);
-    const utilWrittenEntry = utilCategory ? writtenUtilOf(node, utilCategory) : null;
-    const utilStale = !!utilWrittenEntry && Math.abs(utilWrittenEntry.util - utilNow) > 1e-9;
+
 
     /**
      * 能开始排样：可编辑 + 有零件 + **至少一件有几何** + 当前没在跑。
@@ -461,28 +408,10 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                 </button>
                             </div>
 
-                            {writeNotice ? (
-                                <div className="layout-write-notice" {...V}>
-                                    {writeNotice}
-                                    <button
-                                        type="button"
-                                        className="layout-write-notice-x"
-                                        title="关闭提示"
-                                        onClick={() => setWriteNotice("")}
-                                        {...V}
-                                    >
-                                        ×
-                                    </button>
-                                </div>
-                            ) : null}
+
 
                             {dim === "1d" ? (
-                                <Wood1DPanel
-                                    node={node}
-                                    wood={wood1d}
-                                    onWriteBack={(it) => doWriteUtil(it.category, it.name, it.util)}
-                                    onRevoke={(category, name) => doRevokeUtil(category, name)}
-                                />
+                                <Wood1DPanel wood={wood1d} onSmartSets={wood1d.smartSets} />
                             ) : (
                             <>
                             <Block
@@ -813,66 +742,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                 )}
                             </Block>
 
-                            {/*
-                              ══ 写回利用率（用户 2026-11-11 定稿：**手动**，不自动）══
-                              排样算出的只是建议值（套数/刀口/余料策略一变它就变）；
-                              用户点「写回」才登记 → 变换收到 → 变成一条 setUtil 操作。
-                              重排后数字变了**不自动跟**：显示「已写回 X%（与新结果不一致）」，
-                              用户自己决定要不要更新 —— 每次变化都过用户的手。
-                              二维按「类别」整体写（name 留空）；一维逐原料规格写（见 Wood1DPanel）。
-                            */}
-                            <div className="layout-writeback" {...V}>
-                                <span className="layout-writeback-label" {...V}>
-                                    写回利用率
-                                </span>
-                                {utilNow > 0 ? (
-                                    <>
-                                        <b className="layout-writeback-now" {...V}>
-                                            当前 {(utilNow * 100).toFixed(2)}%
-                                        </b>
-                                        {utilWrittenEntry ? (
-                                            <span className={`layout-writeback-done${utilStale ? " stale" : ""}`} {...V}>
-                                                已写回 {(utilWrittenEntry.util * 100).toFixed(2)}%
-                                                {utilStale ? "（与新结果不一致）" : ""}
-                                            </span>
-                                        ) : null}
-                                        <button
-                                            type="button"
-                                            className="layout-writeback-btn"
-                                            disabled={!editable}
-                                            title={
-                                                utilWrittenEntry
-                                                    ? utilStale
-                                                        ? `用当前 ${(utilNow * 100).toFixed(2)}% 更新「${utilCategory}」的写回`
-                                                        : `重新登记「${utilCategory}」= ${(utilNow * 100).toFixed(2)}%`
-                                                    : `把「${utilCategory}」当前利用率 ${(utilNow * 100).toFixed(2)}% 交给变换`
-                                            }
-                                            onPointerDown={(e) => e.stopPropagation()}
-                                            onClick={() => doWriteUtil(utilCategory, undefined, utilNow)}
-                                            {...V}
-                                        >
-                                            {utilWrittenEntry ? (utilStale ? "更新写回" : "重新写回") : "写回"}
-                                        </button>
-                                        {utilWrittenEntry ? (
-                                            <button
-                                                type="button"
-                                                className="layout-writeback-revoke"
-                                                disabled={!editable}
-                                                title={`撤销「${utilCategory}」的写回（变换那边的对应操作会消失）`}
-                                                onPointerDown={(e) => e.stopPropagation()}
-                                                onClick={() => doRevokeUtil(utilCategory, undefined)}
-                                                {...V}
-                                            >
-                                                撤销
-                                            </button>
-                                        ) : null}
-                                    </>
-                                ) : (
-                                    <small className="layout-writeback-wait" {...V}>
-                                        {savedResult ? "这一版没算出利用率" : "排一次样后出现建议值"}
-                                    </small>
-                                )}
-                            </div>
+
                             </>
                             )}
                         </div>

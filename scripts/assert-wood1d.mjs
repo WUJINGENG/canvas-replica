@@ -36,6 +36,7 @@ var SHEET_NAME = COL.name;
 var SHEET_SIZE = COL.size;
 var SHEET_QTY = COL.qty;
 var SHEET_REMARK = COL.remark;
+var SHEET_UTIL = COL.utilization;
 function splitSize(size) {
   return safeString(size).replace(/\s/g, "").split(/[*×/]/);
 }
@@ -74,11 +75,13 @@ function buildWoodGroups(rows) {
         /* 截面缺失（尺寸只写了一段）→ 界面提示，不静默兜底 */
         sectionMissing: !(widthMm > 0) || !(heightMm > 0),
         partsMap: /* @__PURE__ */ new Map(),
+        lines: [],
         maxLenCm: 0
       });
     }
     const g = map.get(key);
     g.partsMap.set(lenCm, (g.partsMap.get(lenCm) || 0) + qty);
+    g.lines.push({ lenCm, qty, util: num(row[SHEET_UTIL]) });
     if (lenCm > g.maxLenCm) g.maxLenCm = lenCm;
   }
   const out = [];
@@ -101,7 +104,8 @@ function buildWoodGroups(rows) {
       heightMm: g.heightMm,
       sectionMissing: g.sectionMissing,
       maxLenCm: g.maxLenCm,
-      parts
+      parts,
+      lines: g.lines
     });
   }
   return out;
@@ -143,21 +147,58 @@ function packGroup(parts, setsToCut, stockCm, kerfCm) {
   }
   return { stocks, oversizeCount };
 }
+function solveUtilization(netQty, targetQty) {
+  const net = num(netQty);
+  const target = num(targetQty);
+  if (!(net > 0)) return { ok: false, reason: "\u8BE5\u89C4\u683C\u51C0\u7528\u91CF\u4E3A 0\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387" };
+  if (!(target > 0)) return { ok: false, reason: "\u6392\u7248\u7528\u91CF\u5FC5\u987B\u5927\u4E8E 0" };
+  const util = net / target;
+  if (!(util > 0)) return { ok: false, reason: "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387" };
+  return { ok: true, util };
+}
+function woodActualQtyPerSet(lines, stockCm) {
+  if (!(stockCm > 0)) return 0;
+  return lines.reduce((s, l) => {
+    const net = num(l.lenCm) * num(l.qty) / stockCm;
+    return s + net / (num(l.util) > 0 ? num(l.util) : 1);
+  }, 0);
+}
+function woodAvgUtil(lines) {
+  let sum = 0;
+  let n = 0;
+  for (const l of lines) {
+    const q = num(l.qty);
+    const u = num(l.util);
+    if (q > 0 && u > 0) {
+      sum += u;
+      n += 1;
+    }
+  }
+  return n > 0 ? sum / n : 0;
+}
 function layoutWood(groups, sets, kerfMm = DEFAULT_KERF_MM) {
   const kerfCm = num(kerfMm) / 10;
+  const nSets = num(sets) > 0 ? num(sets) : 1;
   const out = [];
   for (const g of groups) {
-    const { stocks, oversizeCount } = packGroup(g.parts, sets, g.stockCm, kerfCm);
+    const { stocks, oversizeCount } = packGroup(g.parts, nSets, g.stockCm, kerfCm);
     const totalStockCm = stocks.length * g.stockCm;
     const usedLengthCm = stocks.reduce((n, s) => n + s.used, 0);
+    const layoutQtyPerSet2 = stocks.length / nSets;
+    const actualQtyPerSet = woodActualQtyPerSet(g.lines, g.stockCm);
+    const avgUtil = woodAvgUtil(g.lines);
+    const solved = solveUtilization(actualQtyPerSet * avgUtil, layoutQtyPerSet2);
     out.push({
       key: g.key,
       desc: g.desc,
       name: g.name,
       stockCm: g.stockCm,
       stockCount: stocks.length,
-      /* 利用率 = 已排长度 ÷ 总原料长度（含刀口占用，与源码 layoutWood 同口径）*/
-      utilization: totalStockCm > 0 ? usedLengthCm / totalStockCm : 0,
+      utilization: solved.ok ? solved.util : 0,
+      fillRate: totalStockCm > 0 ? usedLengthCm / totalStockCm : 0,
+      actualQtyPerSet,
+      avgUtil,
+      layoutQtyPerSet: layoutQtyPerSet2,
       stocks,
       usedLengthCm,
       oversizeCount
@@ -278,14 +319,48 @@ var HEAD = mk(["\u7C7B\u522B", "\u540D\u79F0", "\u5B50\u90E8\u4EF6\u540D\u79F0",
   eq("B7 \u5957\u6570 3 \u2192 \u6392 3 \u4E2A\u4EF6", r3.stocks.reduce((n, s) => n + s.cuts.length, 0), 3);
 }
 {
-  const res = layoutWood(
-    [{ key: "k", desc: "2000*17*27", name: "2000*17*27", stockCm: 200, stockFromDefault: false, widthMm: 17, heightMm: 27, sectionMissing: false, maxLenCm: 83, parts: [{ lenCm: 83, qty: 2 }] }],
-    1,
-    DEFAULT_KERF_MM
-  );
-  eq("C1 \u4E00\u6839\u591F\u7528", res[0].stockCount, 1);
-  near("C2 \u5229\u7528\u7387 = 166.6/200", res[0].utilization, 166.6 / 200);
-  ok("C3 \u5229\u7528\u7387\u5728 0~1 \u4E4B\u95F4", res[0].utilization > 0 && res[0].utilization <= 1);
+  const one = buildWoodGroups([HEAD, mk(["\u6728\u65B9", "\u677E\u6728\u65B9", "\u6846\u67B6", "83\xD72\xD74", "2", "", "", "\uFF082000\uFF09", "0.9", "5"])]);
+  const r = layoutWood(one, 1, DEFAULT_KERF_MM)[0];
+  eq("C1 \u4E00\u6839\u591F\u7528", r.stockCount, 1);
+  near("C2 fillRate = 166.6\xF7200", r.fillRate, 166.6 / 200);
+  near("C3 \u5B9E\u9645\u7528\u91CF = \u51C00.83\xF70.9", r.actualQtyPerSet, 0.83 / 0.9);
+  near("C4 \u5E73\u5747\u539F\u5229\u7528\u7387 = 0.9", r.avgUtil, 0.9);
+  near("C5 \u6392\u7248\u7528\u91CF = 1\u6839\xF71\u5957", r.layoutQtyPerSet, 1);
+  near("C6 utilization = (0.92222\xD70.9)\xF71 = 0.83", r.utilization, 0.83 / 0.9 * 0.9 / 1);
+  ok("C7 \u53CD\u63A8\u5229\u7528\u7387 \u2260 \u88C5\u7BB1\u5BC6\u5EA6", Math.abs(r.utilization - r.fillRate) > 1e-6, { util: r.utilization, fill: r.fillRate });
+  const two = buildWoodGroups([
+    HEAD,
+    mk(["\u6728\u65B9", "\u677E\u6728\u65B9", "\u6846\u67B6", "83\xD72\xD74", "2", "", "", "\uFF082000\uFF09", "0.9", "5"]),
+    mk(["\u6728\u65B9", "\u677E\u6728\u65B9", "\u6A2A\u6491", "50\xD72\xD74", "1", "", "", "\uFF082000\uFF09", "0.5", "5"])
+  ]);
+  const m = layoutWood(two, 1, DEFAULT_KERF_MM)[0];
+  near("C8 \u03A3\u5B9E\u9645 = 0.83/0.9 + 0.25/0.5", m.actualQtyPerSet, 0.83 / 0.9 + 0.25 / 0.5);
+  near("C9 avgUtil = (0.9+0.5)/2", m.avgUtil, 0.7);
+  eq("C10 \u6392\u6210 2 \u6839\uFF08166.6+50.3 > 200 \u88C5\u4E0D\u8FDB\u4E00\u6839\uFF09", m.stockCount, 2);
+  near("C11 util = (\u03A3\u5B9E\u9645\xD7avgUtil)\xF7\u6392\u7248\u7528\u91CF", m.utilization, (0.83 / 0.9 + 0.5) * 0.7 / 2);
+  const wrongNetBased = (0.83 + 0.25) / 2;
+  ok("C12 util \u2260 \u03A3\u51C0\xF7\u6392\u7248\uFF08\u9489\u6B7B\u53E3\u5F84\uFF09", Math.abs(m.utilization - wrongNetBased) > 1e-3, {
+    util: m.utilization,
+    wrongNetBased
+  });
+}
+{
+  const g = buildWoodGroups([
+    HEAD,
+    mk(["\u6728\u65B9", "\u677E\u6728\u65B9", "A", "83\xD72\xD74", "2", "", "", "\uFF082000\uFF09", "0.9", "5"]),
+    mk(["\u6728\u65B9", "\u677E\u6728\u65B9", "B", "50\xD72\xD74", "1", "", "", "\uFF082000\uFF09", "", "5"])
+    // 利用率空 → 不进平均
+  ]);
+  near("C13 \u7A7A\u5229\u7528\u7387\u884C\u4E0D\u8FDB\u5E73\u5747", woodAvgUtil(g[0].lines), 0.9);
+  near("C14 \u7A7A\u5229\u7528\u7387\u884C\u6309 1 \u6298\u5B9E\u9645", woodActualQtyPerSet(g[0].lines, g[0].stockCm), 0.83 / 0.9 + 0.25);
+}
+{
+  ok("C15 \u5206\u5B50 0 \u2192 \u62D2\u7EDD", solveUtilization(0, 5).ok === false);
+  ok("C16 \u6392\u7248\u7528\u91CF 0 \u2192 \u62D2\u7EDD", solveUtilization(3, 0).ok === false);
+  ok("C17 \u8D1F\u6570 \u2192 \u62D2\u7EDD", solveUtilization(-1, 2).ok === false);
+  near("C18 3.935\xF75 = 0.787", solveUtilization(3.935, 5).util ?? 0, 0.787, 1e-9);
+  near("C19 \u5229\u7528\u7387\u53EF >1\uFF08\u4E0D\u62E6\uFF09", solveUtilization(6, 5).util ?? 0, 1.2);
+  ok("C20 >1 \u65F6\u4ECD ok", solveUtilization(6, 5).ok === true);
 }
 {
   const rows = [HEAD, mk(["\u6728\u65B9", "2000*17*27", "\u6846\u67B6", "83*2*4", "3", "", "", "", "1", "5"])];

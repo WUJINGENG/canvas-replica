@@ -1,45 +1,50 @@
 /**
  * layout/useWood1D.ts —— 一维排版的「参数 + 计算」唯一持有处
  *
- * ══════════ 为什么要有这个 hook（用户 2026-11-11 要求上下两处）══════════
- *   排版卡现在是「上面设置区 + 下面排版图」：
- *     · 上面（Wood1DPanel）：套数、刀口、逐规格明细、写回按钮
- *     · 下面（Wood1DStage）：切割图
- *   这两处**必须显示同一份结果**。如果各自 useState + 各自计算：
- *     上面把套数从 1 改成 3，下面还画着 1 套的方案 —— 数据打脸。
- *   所以参数 state 与计算**只在父级算一次**（本 hook 在 layoutNode 调用），
- *   上下两个组件都只接收结果、只负责显示。
+ * ★ 为什么参数要落节点（而不是组件 useState）：
+ *   排版卡上面（设置区）、下面（排版图）、下游（nestingProducer 给变换的利用率）
+ *   三处要读同一套套数/刀口。存组件内存的话：刷新就丢、producer 也拿不到 ——
+ *   于是卡上显示一套、下游算另一套。所以参数进 business.layout.wood（types.ts 里注释同口径）。
  *
- * ══════════ 数据来源 ══════════
- *   上游「rows」源（用料表/核对表 12 列）→ buildWoodGroups 只留「类别=木方」。
- *   与二维排版读同一批 rows（同一个 sourcesOfNode 入口），不另开数据通道。
+ * ★ 计算只做一次：本 hook 在 layoutNode 顶层调用一次，结果同时喂上面和下面。
+ *   enabled=false（当前是二维标签）时不读行、不算 —— 但 hook 本身不能条件调用，
+ *   所以用参数控制内部逻辑。
  *
- * ══════════ enabled 为什么存在 ══════════
- *   二维模式下不需要算一维（白算一遍纯函数）。但 hooks 不能条件调用，
- *   所以用参数控制：enabled=false 时不读行、不计算，返回空 plan。
+ * ★ 拐点扫描**不自动做**（findFlattenSets 要试 1~50 套），只在用户点「智能套数」时跑，
+ *   与源码 plan.worker.js:29 同一取舍（"避免每次重算都白扫 50 次"）。
+ *   实测本仓数据规模：288 行指定套数 6.2ms（可留主线程）；扫拐点则随套数上限线性涨。
  */
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeModel } from "../../nodes/nodeModel";
+import { businessOf, withBusiness } from "../types";
 import { sourcesOfNode } from "../flow/queries";
 import { COL } from "../reviewRows";
-import { buildOneDPlan, DEFAULT_KERF_MM, type OneDPlan } from "./wood1d";
+import { buildOneDPlan, buildWoodGroups, findFlattenSets, DEFAULT_KERF_MM, type OneDPlan } from "./wood1d";
+
+/** 默认参数（与源码常量一致）*/
+const DEFAULT_SETS = 1;
+export const DEFAULT_KERF = DEFAULT_KERF_MM;
 
 export type Wood1DState = {
-    /** 排出来的方案（没有木方行时 null）*/
+    /** 排版方案（无木方行时 null）*/
     plan: OneDPlan | null;
-    /** 套数输入（空串 = 用拐点建议值）*/
-    sets: number | "";
-    setSets: (v: number | "") => void;
-    /** 刀口输入（mm，字符串便于输入框空值）*/
+    sets: number;
     kerfMm: string;
+    /** 改套数（落节点）*/
+    setSets: (v: number) => void;
+    /** 改刀口（落节点，字符串便于输入框清空）*/
     setKerfMm: (v: string) => void;
-    /** 上游有没有「木方」行 */
+    /** 点「智能套数」：扫拐点回填 */
+    smartSets: () => void;
+    /** 拐点扫描进行中 */
+    scanning: boolean;
+    /** 扫描结果提示（一次性）*/
+    notice: string;
     hasWood: boolean;
     editable: boolean;
 };
 
-/** 上游行里有没有木方（只读一次，别处不要重复扫）*/
 function hasWoodRow(rows: readonly string[][]): boolean {
     for (let i = 0; i < rows.length; i += 1) {
         if (String(rows[i]?.[COL.category] ?? "").trim() === "木方") return true;
@@ -47,12 +52,14 @@ function hasWoodRow(rows: readonly string[][]): boolean {
     return false;
 }
 
-/**
- * 一维排版的全部状态与结果。
- *
- * @param node    排版节点（读上游连线用）
- * @param enabled 当前是否处于「一维排版」标签（false 时不算）
- */
+/** 读节点上的一维参数（缺省用默认值）*/
+function woodParamsOf(node: NodeModel): { sets: number; kerfMm: number } {
+    const w = businessOf(node)?.layout?.wood;
+    const sets = Math.max(1, Math.round(Number(w?.sets) || DEFAULT_SETS));
+    const kerfMm = Number(w?.kerfMm) > 0 ? Number(w?.kerfMm) : DEFAULT_KERF;
+    return { sets, kerfMm };
+}
+
 export function useWood1D(node: NodeModel, enabled: boolean): Wood1DState {
     const doc = useBodyDoc();
 
@@ -69,7 +76,7 @@ export function useWood1D(node: NodeModel, enabled: boolean): Wood1DState {
         [doc],
     );
 
-    /** 上游 12 列行（与二维排版同一读法：同一来源节点的全部 rows）*/
+    /** 上游 12 列行（与 producer 同一读法：同一来源节点的全部 rows）*/
     const rows = useMemo<string[][]>(() => {
         if (!enabled) return [];
         const sources = sourcesOfNode(doc.allNodes(), conns, node.id);
@@ -77,32 +84,71 @@ export function useWood1D(node: NodeModel, enabled: boolean): Wood1DState {
         if (!first) return [];
         return sources
             .filter((s) => s.sourceKind === "rows" && s.fromNodeId === first.fromNodeId)
-            .map((s) => {
-                const payload = s.payload as { c?: string[] };
-                return (payload.c ?? []).slice();
-            });
+            .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
     }, [doc, conns, node.id, enabled]);
 
-    const [sets, setSets] = useState<number | "">("");
-    const [kerfMm, setKerfMm] = useState(String(DEFAULT_KERF_MM));
-
+    const stored = woodParamsOf(node);
     const hasWood = useMemo(() => enabled && hasWoodRow(rows), [rows, enabled]);
 
-    /** 唯一的一次计算（上下两处共用这一份）*/
+    /**
+     * 刀口的"输入中"状态：落节点前先在内存里留原始串，
+     * 否则用户把输入框清空（想重打）的瞬间会被兜底成 3，看不到空框。
+     */
+    const [kerfDraft, setKerfDraft] = useState<string>("");
+    const kerfMm = kerfDraft !== "" ? kerfDraft : String(stored.kerfMm);
+
+    /** 参数写回节点（唯一路径：withBusiness）*/
+    const patchWood = useCallback(
+        (p: { sets?: number; kerfMm?: number }) => {
+            if (!doc.editable(node.id)) return;
+            doc.updateNode(node.id, (cur) => {
+                const layout = businessOf(cur)?.layout ?? {};
+                const now = woodParamsOf(cur);
+                return withBusiness(cur, {
+                    role: businessOf(cur)?.role ?? "nesting",
+                    layout: { ...layout, wood: { ...now, ...p } },
+                });
+            });
+        },
+        [doc, node.id],
+    );
+
+    /** 扫描结果提示（一次性，界面显示后可关）*/
+    const [notice, setNotice] = useState("");
+
+    /** 唯一一次计算（上面和下面共用）*/
     const plan = useMemo<OneDPlan | null>(() => {
         if (!hasWood) return null;
-        return buildOneDPlan(rows, {
-            kerfMm: Number(kerfMm) || DEFAULT_KERF_MM,
-            sets: sets === "" ? null : Number(sets),
-        });
-    }, [rows, hasWood, kerfMm, sets]);
+        return buildOneDPlan(rows, { kerfMm: stored.kerfMm, sets: stored.sets });
+    }, [rows, hasWood, stored.kerfMm, stored.sets]);
+
+    const smartSets = useCallback(() => {
+        if (!doc.editable(node.id) || !hasWood) return;
+        /* 扫 1~50 套找拐点（源码 findFlattenSets）。只在点击时做。 */
+        const flat = findFlattenSets(buildWoodGroups(rows), stored.kerfMm);
+        if (!flat) {
+            setNotice("没有可排的木方，扫不出拐点套数");
+            return;
+        }
+        patchWood({ sets: Math.max(1, Math.round(flat.sets)) });
+        setKerfDraft("");
+        setNotice(`拐点套数 = ${flat.sets} 套（再往上做也省不出多少料）`);
+    }, [doc, hasWood, node.id, patchWood, rows, stored.kerfMm]);
 
     return {
         plan,
-        sets,
-        setSets,
+        sets: stored.sets,
         kerfMm,
-        setKerfMm,
+        setSets: (v) => { setKerfDraft(""); patchWood({ sets: Math.max(1, Math.round(v) || DEFAULT_SETS) }); },
+        setKerfMm: (v) => {
+            setKerfDraft(v);
+            const n = Number(v);
+            /* 只有填了合法数字才落库；清空时留在草稿，避免一边打字一边改存盘 */
+            if (v !== "" && Number.isFinite(n) && n >= 0) patchWood({ kerfMm: n });
+        },
+        smartSets,
+        scanning: false,
+        notice,
         hasWood,
         editable: doc.editable(node.id),
     };

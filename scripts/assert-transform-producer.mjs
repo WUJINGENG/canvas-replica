@@ -1940,11 +1940,192 @@ var transformProducer = (node, ctx) => {
 
 // src/app/editor/business/layout/metrics.ts
 var NUL = String.fromCharCode(0);
-function utilWriteKeyParse(key) {
-  const s = String(key ?? "");
-  const at = s.indexOf(NUL);
-  if (at < 0) return { category: s.trim(), name: "" };
-  return { category: s.slice(0, at).trim(), name: s.slice(at + 1).trim() };
+function utilIdentityKey(category, name) {
+  return `${String(category ?? "").trim()}${NUL}${String(name ?? "").trim()}`;
+}
+
+// src/app/editor/business/layout/wood1d.ts
+var DEFAULT_STOCK_CM = 200;
+var DEFAULT_KERF_MM = 3;
+var num = (v) => {
+  const n = parseFloat(String(v ?? ""));
+  return Number.isFinite(n) ? n : 0;
+};
+var safeString = (v) => v === null || v === void 0 ? "" : String(v);
+var SHEET_CATEGORY = COL.category;
+var SHEET_NAME = COL.name;
+var SHEET_SIZE = COL.size;
+var SHEET_QTY = COL.qty;
+var SHEET_REMARK = COL.remark;
+var SHEET_UTIL = COL.utilization;
+function splitSize(size) {
+  return safeString(size).replace(/\s/g, "").split(/[*×/]/);
+}
+function remarkStockMm(remark) {
+  const raw = safeString(remark);
+  const m = raw.match(/[（(]([^）)]*)[）)]/);
+  const content = m ? m[1] : raw;
+  const nums = content.match(/\d+(?:\.\d+)?/g);
+  const v1 = nums && nums.length ? parseFloat(nums[0]) : 0;
+  return v1 > 0 ? v1 : DEFAULT_STOCK_CM * 10;
+}
+function buildWoodGroups(rows) {
+  const map = /* @__PURE__ */ new Map();
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (!Array.isArray(row)) continue;
+    if (safeString(row[SHEET_CATEGORY]) !== "\u6728\u65B9") continue;
+    const seg = splitSize(safeString(row[SHEET_SIZE]));
+    const lenCm = num(seg[0]);
+    const qty = num(row[SHEET_QTY]);
+    if (!(lenCm > 0) || !(qty > 0)) continue;
+    const widthMm = num(seg[1]) * 10;
+    const heightMm = num(seg[2]) * 10;
+    const stockMm = remarkStockMm(safeString(row[SHEET_REMARK]));
+    const key = `${stockMm}*${widthMm}*${heightMm}`;
+    const desc = key;
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        desc,
+        /* 显示名用原始「名称」（落叶松3.7×3.7），用户认这个 */
+        name: safeString(row[SHEET_NAME]),
+        lenRaw: stockMm,
+        widthMm,
+        heightMm,
+        /* 截面缺失（尺寸只写了一段）→ 界面提示，不静默兜底 */
+        sectionMissing: !(widthMm > 0) || !(heightMm > 0),
+        partsMap: /* @__PURE__ */ new Map(),
+        lines: [],
+        maxLenCm: 0
+      });
+    }
+    const g = map.get(key);
+    g.partsMap.set(lenCm, (g.partsMap.get(lenCm) || 0) + qty);
+    g.lines.push({ lenCm, qty, util: num(row[SHEET_UTIL]) });
+    if (lenCm > g.maxLenCm) g.maxLenCm = lenCm;
+  }
+  const out = [];
+  for (const g of map.values()) {
+    let stockCm = g.lenRaw / 10;
+    if (!(stockCm >= g.maxLenCm) && g.lenRaw > 0 && g.lenRaw <= 1e3) stockCm = g.lenRaw;
+    let stockFromDefault = false;
+    if (!(stockCm >= g.maxLenCm)) {
+      stockCm = DEFAULT_STOCK_CM;
+      stockFromDefault = true;
+    }
+    const parts = [...g.partsMap.entries()].map(([lenCm, qty]) => ({ lenCm, qty })).sort((a, b) => b.lenCm - a.lenCm);
+    out.push({
+      key: g.key,
+      desc: g.desc,
+      name: g.name,
+      stockCm,
+      stockFromDefault,
+      widthMm: g.widthMm,
+      heightMm: g.heightMm,
+      sectionMissing: g.sectionMissing,
+      maxLenCm: g.maxLenCm,
+      parts,
+      lines: g.lines
+    });
+  }
+  return out;
+}
+function piecesOf(qty, sets) {
+  const n = num(qty) * (sets > 0 ? sets : 1);
+  return Math.max(0, Math.round(n));
+}
+function packGroup(parts, setsToCut, stockCm, kerfCm) {
+  const list = [];
+  for (const p of parts) {
+    const n = piecesOf(p.qty, setsToCut);
+    for (let i = 0; i < n; i += 1) list.push(p.lenCm);
+  }
+  list.sort((a, b) => b - a);
+  const stocks = [];
+  let oversizeCount = 0;
+  for (const lenCm of list) {
+    if (lenCm > stockCm) oversizeCount += 1;
+    let bestIdx = -1;
+    let minFree = Number.MAX_VALUE;
+    for (let i = 0; i < stocks.length; i += 1) {
+      if (stocks[i].free >= lenCm) {
+        const freeAfter = stocks[i].free - lenCm - kerfCm;
+        if (freeAfter < minFree) {
+          minFree = freeAfter;
+          bestIdx = i;
+        }
+      }
+    }
+    if (bestIdx >= 0) {
+      const s = stocks[bestIdx];
+      s.cuts.push(lenCm);
+      s.used += lenCm + kerfCm;
+      s.free -= lenCm + kerfCm;
+    } else {
+      stocks.push({ cuts: [lenCm], used: lenCm + kerfCm, free: stockCm - lenCm - kerfCm });
+    }
+  }
+  return { stocks, oversizeCount };
+}
+function solveUtilization(netQty, targetQty) {
+  const net = num(netQty);
+  const target = num(targetQty);
+  if (!(net > 0)) return { ok: false, reason: "\u8BE5\u89C4\u683C\u51C0\u7528\u91CF\u4E3A 0\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387" };
+  if (!(target > 0)) return { ok: false, reason: "\u6392\u7248\u7528\u91CF\u5FC5\u987B\u5927\u4E8E 0" };
+  const util = net / target;
+  if (!(util > 0)) return { ok: false, reason: "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387" };
+  return { ok: true, util };
+}
+function woodActualQtyPerSet(lines, stockCm) {
+  if (!(stockCm > 0)) return 0;
+  return lines.reduce((s, l) => {
+    const net = num(l.lenCm) * num(l.qty) / stockCm;
+    return s + net / (num(l.util) > 0 ? num(l.util) : 1);
+  }, 0);
+}
+function woodAvgUtil(lines) {
+  let sum = 0;
+  let n = 0;
+  for (const l of lines) {
+    const q = num(l.qty);
+    const u = num(l.util);
+    if (q > 0 && u > 0) {
+      sum += u;
+      n += 1;
+    }
+  }
+  return n > 0 ? sum / n : 0;
+}
+function layoutWood(groups, sets, kerfMm = DEFAULT_KERF_MM) {
+  const kerfCm = num(kerfMm) / 10;
+  const nSets = num(sets) > 0 ? num(sets) : 1;
+  const out = [];
+  for (const g of groups) {
+    const { stocks, oversizeCount } = packGroup(g.parts, nSets, g.stockCm, kerfCm);
+    const totalStockCm = stocks.length * g.stockCm;
+    const usedLengthCm = stocks.reduce((n, s) => n + s.used, 0);
+    const layoutQtyPerSet = stocks.length / nSets;
+    const actualQtyPerSet = woodActualQtyPerSet(g.lines, g.stockCm);
+    const avgUtil = woodAvgUtil(g.lines);
+    const solved = solveUtilization(actualQtyPerSet * avgUtil, layoutQtyPerSet);
+    out.push({
+      key: g.key,
+      desc: g.desc,
+      name: g.name,
+      stockCm: g.stockCm,
+      stockCount: stocks.length,
+      utilization: solved.ok ? solved.util : 0,
+      fillRate: totalStockCm > 0 ? usedLengthCm / totalStockCm : 0,
+      actualQtyPerSet,
+      avgUtil,
+      layoutQtyPerSet,
+      stocks,
+      usedLengthCm,
+      oversizeCount
+    });
+  }
+  return out;
 }
 
 // src/app/editor/business/dxf/use-dxf-parts.ts
@@ -1956,6 +2137,7 @@ function cachedDxfParts(path) {
 }
 
 // src/app/editor/business/flow/producers.ts
+var WOOD_CATEGORY = "\u6728\u65B9";
 var imageProducer = (node) => {
   const biz = businessOf(node);
   const out = [];
@@ -2036,22 +2218,26 @@ var rowsProducer = (node) => {
     payload: { rid: String(card.rid ?? ""), c: card.c.slice(), ...card.box ? { box: card.box } : {} }
   }));
 };
-var nestingProducer = (node) => {
-  const written = businessOf(node)?.layout?.utilWritten;
-  if (!written) return [];
+var nestingProducer = (node, ctx) => {
+  if (!ctx) return [];
+  const wood = businessOf(node)?.layout?.wood;
+  const sets = Math.max(1, Math.round(Number(wood?.sets) || 1));
+  const kerfMm = Number(wood?.kerfMm) > 0 ? Number(wood?.kerfMm) : DEFAULT_KERF_MM;
+  const sources = collectInboundSources(ctx.nodes, ctx.connections, node.id, ctx.producers);
+  const first = sources.find((s) => s.sourceKind === "rows");
+  if (!first) return [];
+  const rows = sources.filter((s) => s.sourceKind === "rows" && s.fromNodeId === first.fromNodeId).map((s) => (s.payload.c ?? []).slice());
   const out = [];
-  for (const [key, entry] of Object.entries(written)) {
-    const util = Number(entry?.util);
-    if (!(util > 0)) continue;
-    const { category, name } = utilWriteKeyParse(key);
-    if (!category) continue;
+  for (const r of layoutWood(buildWoodGroups(rows), sets, kerfMm)) {
+    if (!(r.utilization > 0)) continue;
+    const name = String(r.name ?? "").trim();
     out.push({
       fromNodeId: node.id,
       fromPort: "",
       sourceKind: "layoutUtil",
-      /* 身份 = 类别+规格名：一维排版同类别不同原料规格要分开对齐 */
-      identity: key,
-      payload: { category, ...name ? { name } : {}, util }
+      /* 身份 = 类别+规格名：一维同类别多个原料规格要分开对齐 */
+      identity: utilIdentityKey(WOOD_CATEGORY, name),
+      payload: { category: WOOD_CATEGORY, ...name ? { name } : {}, util: r.utilization }
     });
   }
   return out;

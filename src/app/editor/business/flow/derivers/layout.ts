@@ -10,10 +10,7 @@
  *
  * ══════════ 清什么、不清什么 ══════════
  *   清：results（每个物料类别的排样结果）—— 它是「行 + 几何」的派生物
- *       utilWritten（利用率写回登记）—— 登记的值来自这份结果，
- *         结果都没了还留着登记 → 变换继续收到利用率 → 与"上游断开"的语义矛盾。
- *         ★ 2026-11-11 反写改手动后新增：登记也随结果一起清（走 utilWrite.clearAllWritten 唯一口）。
- *   不清：params（引擎/容器/板宽板长…是用户的**参数**，与上游无关）
+ *       （一维参数 wood 与 params 同性质 = 用户参数 → 不清）
  *         containers（用户手绘的容器轮廓，属于本节点自己的输入数据）
  *
  *   ⚠ containers 必须留：它是用户导入/手画的不规则皮张轮廓，不是上游派生的。
@@ -24,7 +21,6 @@
  *   本 derive 只保证"不残留旧结果"，不发起排样。
  */
 import { businessOf, withBusiness } from "../../types";
-import { clearAllWritten } from "../../layout/utilWrite";
 import { registerDeriver } from "../derive";
 
 registerDeriver("nesting", (node, sources) => {
@@ -40,24 +36,22 @@ registerDeriver("nesting", (node, sources) => {
     }
 
     /*
-     * 清 results + utilWritten，全部走 utilWrite / withBusiness 的现成口：
-     *   ① results 清空 —— 登记清掉（clearAllWritten）
-     *   两者都本来为空 → 返回同一引用，引擎据此跳过写入（derive 契约，防每帧自激）。
+     * 只清 results（派生物）。本来就没有结果 → 返回同一引用，
+     * 引擎据此跳过写入（derive 契约，防每帧自激）。
+     *
+     * 走 withBusiness 唯一写入口（手拼 params.business 会绕过旧键清理）；
+     * role 显式兜 "nesting"：老节点若没有 role，businessOf 恒返回 null，
+     * 不补上这次写入照样读不出来（bomBusiness.ts 文件头记着这个坑）。
+     *
+     * 不清 params / containers / wood —— 都是用户自己的参数与手绘数据，与上游无关。
      */
     const layout = businessOf(node)?.layout;
-    const emptyResults = !layout?.results || !Object.keys(layout.results).length;
-    const emptyWritten = !layout?.utilWritten || !Object.keys(layout.utilWritten).length;
-    if (emptyResults && emptyWritten) return { node };
+    if (!layout?.results || !Object.keys(layout.results).length) return { node };
 
-    /* 先清登记（内部带 role，不会踩 businessOf 的 role 铁律）*/
-    let next = clearAllWritten(node);
-    if (!emptyResults) {
-        /* 再清 results —— 走 withBusiness 唯一写入口，
-           不再像旧版那样手拼 params.business（那会绕过旧键清理）；
-           role 显式兜 "nesting"：老节点 business 里若没有 role，businessOf 一直返回 null，
-           不补上这次写入照样读不出来（bomBusiness.ts 文件头记着这个坑）。*/
-        const cur = businessOf(next)?.layout ?? {};
-        next = withBusiness(next, { role: businessOf(next)?.role ?? "nesting", layout: { ...cur, results: {} } });
-    }
-    return { node: next === node ? node : next };
+    return {
+        node: withBusiness(node, {
+            role: businessOf(node)?.role ?? "nesting",
+            layout: { ...layout, results: {} },
+        }),
+    };
 });

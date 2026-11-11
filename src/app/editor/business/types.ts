@@ -485,14 +485,24 @@ export type BusinessLayout = {
     /** 手导容器轮廓（可多张） */
     containers?: BusinessLayoutContainer[];
     /**
-     * ★ 利用率**写回登记**（用户 2026-11-11 定稿：反写一律手动，不再自动）。
-     *   键 = utilWriteKeyOf(类别, 规格名)；值 = 用户点「写回」那一刻确认的利用率快照（0~1）。
-     *   排版节点只把**登记过的**条目产出给变换（flow/producers.ts nestingProducer）；
-     *   重排后数字变了不自动跟 —— 界面显示「已写回 X%（当前 Y%，点击更新）」，
-     *   再点一次才更新。理由：排出来的利用率只是建议值（套数/刀口/余料策略一变它就变），
-     *   自动生效等于替用户做决定；源项目同样是用户在面板点写回才发生。
+     * 一维排版（木方）参数。
+     *
+     * ★ 为什么存节点而不是卡片里 useState：排版卡「上面设置区、下面排版图」和数据流
+     *   （nestingProducer 产出给变换）**必须读同一套参数**，否则上面改了套数、
+     *   下面图与下游各算各的 → 三个结果互相打脸。存这里 = 唯一真相，刷新还在。
+     *
+     * ⚠ 与 params.sets 无关：那个是二维求解的「尝试次数」（标准块显示"… 次"），
+     *   这里的 sets 是**生产套数**（按几套切料）。同名不同义，别混。
      */
-    utilWritten?: Record<string, { util: number; at: number }>;
+    wood?: BusinessLayoutWood;
     /** 最近一次求解的错误（失败才写，成功即清） */
     error?: string;
+};
+
+/** 一维排版参数（挂在 BusinessLayout.wood，见上面的说明）*/
+export type BusinessLayoutWood = {
+    /** 生产套数 ≥ 1，默认 1 */
+    sets: number;
+    /** 锯口/刀口 mm，默认 3（源码 DEFAULT_KERF_MM）*/
+    kerfMm: number;
 };

@@ -39,8 +39,9 @@ ok("A3 producers 注册了 nesting", /\["nesting", nestingProducer\]/.test(PRO))
 /* 2026-11-11 反写改手动：producer 不再自己算利用率（算法 owner 上移到
    metrics.resultUtilizationDecimal，由排版卡写回那一刻调用），只读 utilWritten 登记。*/
 ok("A4 producer 只读写回登记（不再自动算）", /utilWritten/.test(PRO) && !/utilizationOf\(/.test(PRO));
-ok("A4b producer 仍不拿 0 顶替", /if \(!\(util > 0\)\) continue;/.test(PRO));
-ok("A5 producer 不拿 0 顶替", /if \(!\(util > 0\)\) continue;/.test(PRO));
+ok("A4b producer 按身份键拆类别+规格", /utilIdentityKey|utilIdentityParse/.test(PRO));
+ok("A4c producer 不拿 0 顶替（反推不出就不产出）", /if \(!\(r\.utilization > 0\)\) continue;/.test(PRO));
+
 ok("A6 变换卡有 util 输入口", /id: "util"/.test(ND));
 ok("A7 连线 排版→变换", /\[FUTURE_NODE_TYPES\.nesting\]: \[BUSINESS_NODE_TYPES\.transform\]/.test(BF));
 ok("A8 排版不再直连 BOM", !/\[FUTURE_NODE_TYPES\.nesting\]: \[FUTURE_NODE_TYPES\.bom\]/.test(BF));

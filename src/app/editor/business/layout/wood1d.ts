@@ -53,6 +53,7 @@ const SHEET_NAME = COL.name;              // 1  名称（只做显示：落叶�
 const SHEET_SIZE = COL.size;              // 3  尺寸（长×宽×厚，cm）
 const SHEET_QTY = COL.qty;                // 4  数量
 const SHEET_REMARK = COL.remark;          // 7  备注 ← **原料长度在这里**，如「（2000）」
+const SHEET_UTIL = COL.utilization;       // 8  利用率 ← 反推利用率的原料（原利用率）
 
 /**
  * 尺寸串拆段（照源码 parser.js:28-37 parseSingleSize）。
@@ -80,8 +81,19 @@ function remarkStockMm(remark: string): number {
     return v1 > 0 ? v1 : DEFAULT_STOCK_CM * 10;
 }
 
-/** 木方零件（单套件数）*/
+/** 木方零件（单套件数）—— 装箱用（同长度合并）*/
 export type WoodPart = { lenCm: number; qty: number };
+
+/**
+ * 一条用料表行 —— 算用量用（**不合并**）。
+ *
+ * ★ 为什么装箱用 parts（按长度合并）、算用量却要逐行留着：
+ *   反推利用率的分子是「Σ实际用量 × 原利用率平均」，其中
+ *     · Σ实际用量 要把每行各自的利用率折进去（净 ÷ 该行利用率）
+ *     · 平均利用率只算「数量>0 且利用率>0」的行（源码 materialUsage.js:137）
+ *   合并成"长度→件数"就把行级利用率抹平了，平均也就算错。
+ */
+export type WoodLine = { lenCm: number; qty: number; /** 用料表第 8 列原利用率（0 = 没填）*/ util: number };
 
 /** 一个原料规格的组 */
 export type WoodGroup = {
@@ -98,6 +110,8 @@ export type WoodGroup = {
     sectionMissing: boolean;
     maxLenCm: number;
     parts: WoodPart[];
+    /** 逐行明细（算用量用，不合并）*/
+    lines: WoodLine[];
 };
 
 /**
@@ -115,6 +129,7 @@ export function buildWoodGroups(rows: readonly string[][]): WoodGroup[] {
         heightMm: number;
         sectionMissing: boolean;
         partsMap: Map<number, number>;
+        lines: WoodLine[];
         maxLenCm: number;
     }>();
 
@@ -160,11 +175,14 @@ export function buildWoodGroups(rows: readonly string[][]): WoodGroup[] {
                 /* 截面缺失（尺寸只写了一段）→ 界面提示，不静默兜底 */
                 sectionMissing: !(widthMm > 0) || !(heightMm > 0),
                 partsMap: new Map(),
+                lines: [],
                 maxLenCm: 0,
             });
         }
         const g = map.get(key)!;
         g.partsMap.set(lenCm, (g.partsMap.get(lenCm) || 0) + qty);
+        /* 逐行留一份（带该行原利用率）—— 反推利用率要用，合并进 parts 就抹平了 */
+        g.lines.push({ lenCm, qty, util: num(row[SHEET_UTIL]) });
         if (lenCm > g.maxLenCm) g.maxLenCm = lenCm;
     }
 
@@ -187,6 +205,7 @@ export function buildWoodGroups(rows: readonly string[][]): WoodGroup[] {
             sectionMissing: g.sectionMissing,
             maxLenCm: g.maxLenCm,
             parts,
+            lines: g.lines,
         });
     }
     return out;
@@ -248,15 +267,17 @@ export type WoodGroupResult = {
     /** 原料根数（sets 套排下来的总根数）*/
     stockCount: number;
     /**
-     * ★ 反推利用率（0~1，可 >1）—— 这才是要写回用料表第 8 列的数。
-     *   = 单套净用量 ÷ 单套排版用量（solveUtilization）。
-     *   ⚠ 不是装箱密度！排版只负责算「用掉几根料」，利用率是拿它反推用料表那些行。
+     * ★ 反推利用率（可 >1）—— 写回用料表第 8 列的那个数。
+     *   = (Σ实际用量 × 平均原利用率) ÷ 单套排版用量（源码 WoodPage.jsx:814）。
+     *   ⚠ 不是装箱密度！排版只回答"用掉几根料"，利用率是拿用量回表反推的。
      */
     utilization: number;
-    /** 装箱密度 = 已排长度 ÷ 总原料长度（画布/密度显示用，不写回）*/
+    /** 装箱密度 = 已排长度(含刀口) ÷ 总原料长度（画布显示用，不写回）*/
     fillRate: number;
-    /** 单套净用量（条）= Σ(零件长 × 单套件数) ÷ 原料长 */
-    netQtyPerSet: number;
+    /** 单套实际用量（条）= Σ 各行(净 ÷ 该行原利用率)，源码 bomQty 同量 */
+    actualQtyPerSet: number;
+    /** 平均原利用率（数量>0 且利用率>0 的行的算术平均），源码 avgUtil 同量 */
+    avgUtil: number;
     /** 单套排版用量（条）= 总根数 ÷ 套数 */
     layoutQtyPerSet: number;
     /** 逐根的切割方案 */
@@ -289,21 +310,64 @@ export function solveUtilization(netQty: number, targetQty: number): { ok: boole
 }
 
 /**
- * 单套净用量（木方口径，条）= Σ(零件长cm × 单套件数) ÷ 原料长cm。
+ * 单套**净用量**（木方口径，条）= Σ(零件长cm × 单套件数) ÷ 原料长cm。
  *
  * 对应 material-rules.json 木方 netUsage `=J{row}*N{row}/@woodLengthDiv`
  *   （J=长度cm、N=数量、@woodLengthDiv=原料长mm÷10=原料长cm，见 calculator.js:64）。
- * 源码分子本可写成「实际用量 × 原利用率」（WoodPage.jsx:814，因为它有核算表），
- * 我们没有核算表，直接用净用量公式从用料表 12 列算 —— 两者恒等，这是等价替换。
+ *
+ * ⚠ 它是**中间量**，不是反推利用率的分子（我上一版搞错了）。分子是「Σ实际用量 × 平均原利用率」，
+ *   见 woodActualQtyPerSet。只有当该组每行利用率都相同时，两者才数值巧合相等。
  */
-export function woodNetQtyPerSet(parts: readonly WoodPart[], stockCm: number): number {
+export function woodNetQtyPerSet(lines: readonly WoodLine[], stockCm: number): number {
     if (!(stockCm > 0)) return 0;
-    return parts.reduce((s, p) => s + num(p.lenCm) * num(p.qty), 0) / stockCm;
+    return lines.reduce((s, l) => s + num(l.lenCm) * num(l.qty), 0) / stockCm;
 }
 
 /**
- * 跑一维排版：按套数把每个组装箱，算根数、装箱密度，并**反推利用率**。
- * 对应源码 layoutWood（L198-255）+ 反推那一步（源码在写回时才做，这里一并算出，供连线）。
+ * 单套**实际用量**（条）= Σ 各行(净用量 ÷ 该行原利用率)。
+ *
+ * 对应源码 materialUsage.js:132 `entry.bomQty += num(row[COL.ACTUAL_USAGE])`
+ *   —— 那边直接读核算表的「实际用量」列；我们没有核算表，按定义式从用料表算：
+ *   实际用量 = 净用量 ÷ 利用率（引擎同一条公式，见 rules actualUsage `=T{row}/U{row}`）。
+ *
+ * 该行没填利用率（≤0）→ 按 1 处理：引擎对空利用率的兜底口径就是"空/0 当 1"
+ *   （board.js:52 `util > 0 ? util : 1`），不兜底会除零算出 Infinity 污染合计。
+ */
+export function woodActualQtyPerSet(lines: readonly WoodLine[], stockCm: number): number {
+    if (!(stockCm > 0)) return 0;
+    return lines.reduce((s, l) => {
+        const net = (num(l.lenCm) * num(l.qty)) / stockCm;
+        return s + net / (num(l.util) > 0 ? num(l.util) : 1);
+    }, 0);
+}
+
+/**
+ * **平均原利用率**：该组【数量>0 且利用率>0】各行利用率的算术平均。
+ *
+ * 逐字对应源码 materialUsage.js:134-137 + :166：
+ *   `if (q > 0 && u > 0) { utilSum += u; utilCount += 1 }` … `avgUtil: utilSum / utilCount`
+ * 注释里写明这是用户 2026-10-11 定稿的口径："来源于已经进入过 BOM 预览的用料表按键汇总
+ * 所有行平均值，而且数量不能为 0 的" —— 即**直接读用料表第 8 列**，我们同源。
+ *
+ * ⚠ 是算术平均，不是按用量加权 —— 别"顺手优化"成加权，那会偏离源码行为。
+ */
+export function woodAvgUtil(lines: readonly WoodLine[]): number {
+    let sum = 0;
+    let n = 0;
+    for (const l of lines) {
+        const q = num(l.qty);
+        const u = num(l.util);
+        if (q > 0 && u > 0) { sum += u; n += 1; }
+    }
+    return n > 0 ? sum / n : 0;
+}
+
+/**
+ * 跑一维排版：按套数装箱算根数，并**反推利用率**。
+ *
+ * ★ 反推公式（源码 WoodPage.jsx:814，注释 L811 明确"不再用 netQty"）：
+ *     利用率 = ( Σ实际用量 × 平均原利用率 ) ÷ 排版用量
+ *   排版只回答"这活用掉几根料"；利用率是拿用量回去和用料表那些行比出来的。
  */
 export function layoutWood(
     groups: readonly WoodGroup[],
@@ -317,12 +381,12 @@ export function layoutWood(
         const { stocks, oversizeCount } = packGroup(g.parts, nSets, g.stockCm, kerfCm);
         const totalStockCm = stocks.length * g.stockCm;
         const usedLengthCm = stocks.reduce((n, s) => n + s.used, 0);
-        /* 单套净用量：parts.qty 是单套件数（buildWoodGroups 里没乘套数），÷ 原料长 = 条 */
-        const netQtyPerSet = woodNetQtyPerSet(g.parts, g.stockCm);
         /* 单套排版用量：总根数 ÷ 套数（整根不能拆给每套，取平均，源码 usageDiff.js:11-14 同口径）*/
         const layoutQtyPerSet = stocks.length / nSets;
-        /* ★ 利用率 = 净 ÷ 排版（反推），不是 usedLength ÷ totalStock（那是装箱密度 fillRate）*/
-        const solved = solveUtilization(netQtyPerSet, layoutQtyPerSet);
+        /* ★ 分子 = Σ实际用量 × 平均原利用率（源码 L814），不是净用量 */
+        const actualQtyPerSet = woodActualQtyPerSet(g.lines, g.stockCm);
+        const avgUtil = woodAvgUtil(g.lines);
+        const solved = solveUtilization(actualQtyPerSet * avgUtil, layoutQtyPerSet);
         out.push({
             key: g.key,
             desc: g.desc,
@@ -331,7 +395,8 @@ export function layoutWood(
             stockCount: stocks.length,
             utilization: solved.ok ? solved.util! : 0,
             fillRate: totalStockCm > 0 ? usedLengthCm / totalStockCm : 0,
-            netQtyPerSet,
+            actualQtyPerSet,
+            avgUtil,
             layoutQtyPerSet,
             stocks,
             usedLengthCm,

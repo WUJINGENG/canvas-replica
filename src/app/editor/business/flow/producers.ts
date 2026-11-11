@@ -21,7 +21,12 @@ import { businessOf } from "../types";
 import { tableConfigOf } from "../../nodes/table/tableModel";
 import type { FlowSource, SourceProducer } from "./source";
 import { nodeTypeOf } from "./source";
-import { utilWriteKeyParse } from "../layout/metrics";
+import { utilIdentityKey } from "../layout/metrics";
+import { collectInboundSources } from "./source";
+import { buildWoodGroups, layoutWood, DEFAULT_KERF_MM } from "../layout/wood1d";
+
+/** 一维排版只处理木方（源码 buildWoodGroups 同口径）*/
+const WOOD_CATEGORY = "木方";
 import { transformProducer } from "./transformProducer";
 import { cachedDxfParts } from "../dxf/use-dxf-parts";
 
@@ -190,22 +195,51 @@ const rowsProducer: SourceProducer = (node) => {
  *   "从一份排版结果算利用率"的唯一 owner = layout/metrics.ts 的 resultUtilizationDecimal
  *   （排版卡写回那一刻调用它，把结果存进登记）。
  */
-const nestingProducer: SourceProducer = (node) => {
-    const written = businessOf(node)?.layout?.utilWritten;
-    if (!written) return [];
+/**
+ * 排版节点 → 变换：**自动产出反推利用率**（排版算完就流下去，不等用户点）。
+ *
+ * ★ 2026-11-11 用户定稿（推翻上一版"排版卡点写回按钮"）：
+ *   排版卡只负责排版（上设置区、下排版图）；利用率算完直接连线到变换，
+ *   要不要用、改成多少由用户在**变换卡**上决定（胶囊本来就能删/改）。
+ *
+ * ★ 利用率是**反推**的，不是排版的装箱密度（源码 materialUsage.js:201）：
+ *     利用率 = 单套净用量 ÷ 单套排版用量
+ *   排版只回答"这活用掉几根料"；利用率要拿它去和用料表那些行的净用量比。
+ *   算法在 layout/wood1d.ts（solveUtilization / layoutWood），这里只调用不重写。
+ *
+ * ⚠ 本轮只接一维（木方）。二维净用量带 @boardCoeff 等换算系数
+ *   （源码 calculator.js:60-63），本仓还没有那张规则表 → **二维暂不产出**。
+ *   宁可没有，也不能把"面积÷面积"的装箱密度当利用率写给下游（那是错数）。
+ *
+ * 参数（套数/刀口）读 business.layout.wood —— 与排版卡同一份，卡上改这里自然跟。
+ */
+const nestingProducer: SourceProducer = (node, ctx) => {
+    /* 要读上游行才能算净用量；没有上下文就交不出东西（绝不用空数据硬算）*/
+    if (!ctx) return [];
+    const wood = businessOf(node)?.layout?.wood;
+    const sets = Math.max(1, Math.round(Number(wood?.sets) || 1));
+    const kerfMm = Number(wood?.kerfMm) > 0 ? Number(wood?.kerfMm) : DEFAULT_KERF_MM;
+
+    /* 上游 12 列行（与卡片同一读法：取同一来源节点的全部 rows）*/
+    const sources = collectInboundSources(ctx.nodes, ctx.connections, node.id, ctx.producers);
+    const first = sources.find((s) => s.sourceKind === "rows");
+    if (!first) return [];
+    const rows = sources
+        .filter((s) => s.sourceKind === "rows" && s.fromNodeId === first.fromNodeId)
+        .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
+
     const out: FlowSource[] = [];
-    for (const [key, entry] of Object.entries(written)) {
-        const util = Number(entry?.util);
-        if (!(util > 0)) continue;                    // 登记值非法 → 不产出（绝不拿 0 顶替）
-        const { category, name } = utilWriteKeyParse(key);
-        if (!category) continue;
+    for (const r of layoutWood(buildWoodGroups(rows), sets, kerfMm)) {
+        /* 反推不出（净用量 0 / 排版用量 0）→ 不产出，绝不拿 0 顶替（0% 会把用量算成 0）*/
+        if (!(r.utilization > 0)) continue;
+        const name = String(r.name ?? "").trim();
         out.push({
             fromNodeId: node.id,
             fromPort: "",
             sourceKind: "layoutUtil",
-            /* 身份 = 类别+规格名：一维排版同类别不同原料规格要分开对齐 */
-            identity: key,
-            payload: { category, ...(name ? { name } : {}), util },
+            /* 身份 = 类别+规格名：一维同类别多个原料规格要分开对齐 */
+            identity: utilIdentityKey(WOOD_CATEGORY, name),
+            payload: { category: WOOD_CATEGORY, ...(name ? { name } : {}), util: r.utilization },
         });
     }
     return out;

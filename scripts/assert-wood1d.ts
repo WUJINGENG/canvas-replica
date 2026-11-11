@@ -17,6 +17,8 @@ import {
     prepareWoodLayout,
     layoutQtyPerSet,
     solveUtilization,
+    woodAvgUtil,
+    woodActualQtyPerSet,
     DEFAULT_STOCK_CM,
     DEFAULT_KERF_MM,
 } from "@/app/editor/business/layout/wood1d";
@@ -98,37 +100,71 @@ const HEAD = mk(["类别", "名称", "子部件名称", "尺寸", "数量", "包
     eq("B7 套数 3 → 排 3 个件", r3.stocks.reduce((n, s) => n + s.cuts.length, 0), 3);
 }
 
-/* ══════ C 两个量分开验：装箱密度 vs 反推利用率 ══════ */
+/* ══════ C 反推利用率：分子 = Σ实际用量 × 平均原利用率（源码 WoodPage.jsx:814）══════ */
 {
-    /* 一根 200cm 原料装 2 个 83cm（刀口 0.3）→ used = 83.3×2 = 166.6 */
-    const res = layoutWood(
-        [{ key: "k", desc: "2000*17*27", name: "2000*17*27", stockCm: 200, stockFromDefault: false, widthMm: 17, heightMm: 27, sectionMissing: false, maxLenCm: 83, parts: [{ lenCm: 83, qty: 2 }] }],
-        1,
-        DEFAULT_KERF_MM,
-    );
-    const r = res[0];
+    /*
+     * 单行用例：83×2×4 数量2 原利用率0.9，原料 200cm
+     *   净 = 83×2÷200 = 0.83 ；实际 = 0.83÷0.9 = 0.92222 ；avgUtil = 0.9
+     *   分子 = 0.92222×0.9 = 0.83（单行时实际×avg 恰好回到净用量 —— 这是巧合，见下一条）
+     *   装箱：83.3×2 = 166.6 ≤ 200 → 1 根；排版用量 = 1÷1 = 1
+     */
+    const one = buildWoodGroups([HEAD, mk(["木方", "松木方", "框架", "83×2×4", "2", "", "", "（2000）", "0.9", "5"])]);
+    const r = layoutWood(one, 1, DEFAULT_KERF_MM)[0];
     eq("C1 一根够用", r.stockCount, 1);
-    /* ① 装箱密度：含刀口 —— 只给画布看，不写回 */
-    near("C2 fillRate = 已排长(含刀口)÷总原料 = 166.6/200", r.fillRate, 166.6 / 200);
-    /* ② 反推利用率（写回用料表的那个）：净 ÷ 排版，分子不含刀口 */
-    near("C3 netQtyPerSet = 83×2÷200 = 0.83", r.netQtyPerSet, 0.83);
-    near("C4 layoutQtyPerSet = 1根÷1套 = 1", r.layoutQtyPerSet, 1);
-    near("C5 utilization = 净÷排版 = 0.83/1", r.utilization, 0.83);
-    /* ★ 这条钉死"别再搞混"：两者不相等，差的就是刀口 */
-    ok("C6 反推利用率 ≠ 装箱密度（差刀口）", Math.abs(r.utilization - r.fillRate) > 1e-6, {
-        util: r.utilization, fill: r.fillRate,
+    /* 装箱密度（含刀口）——只给画布看，不写回 */
+    near("C2 fillRate = 166.6÷200", r.fillRate, 166.6 / 200);
+    near("C3 实际用量 = 净0.83÷0.9", r.actualQtyPerSet, 0.83 / 0.9);
+    near("C4 平均原利用率 = 0.9", r.avgUtil, 0.9);
+    near("C5 排版用量 = 1根÷1套", r.layoutQtyPerSet, 1);
+    near("C6 utilization = (0.92222×0.9)÷1 = 0.83", r.utilization, (0.83 / 0.9) * 0.9 / 1);
+    ok("C7 反推利用率 ≠ 装箱密度", Math.abs(r.utilization - r.fillRate) > 1e-6, { util: r.utilization, fill: r.fillRate });
+
+    /*
+     * ★ 多行不同利用率：证明分子是「Σ实际 × avgUtil」而**不是**「Σ净」
+     *   行A 83×2×4 数量2 util0.9 → 净 0.83      实际 0.92222
+     *   行B 50×2×4 数量1 util0.5 → 净 0.25      实际 0.5
+     *   Σ净 = 1.08 ；Σ实际 = 1.42222 ；avgUtil = (0.9+0.5)/2 = 0.7
+     *   分子 = 1.42222 × 0.7 = 0.995556 ；排版 2 根 → 排版用量 2
+     *   正确 util = 0.497778 ；错用 Σ净 会得 0.54 —— 差 0.042，这条断言就是拦住这个错
+     */
+    const two = buildWoodGroups([
+        HEAD,
+        mk(["木方", "松木方", "框架", "83×2×4", "2", "", "", "（2000）", "0.9", "5"]),
+        mk(["木方", "松木方", "横撑", "50×2×4", "1", "", "", "（2000）", "0.5", "5"]),
+    ]);
+    const m = layoutWood(two, 1, DEFAULT_KERF_MM)[0];
+    near("C8 Σ实际 = 0.83/0.9 + 0.25/0.5", m.actualQtyPerSet, 0.83 / 0.9 + 0.25 / 0.5);
+    near("C9 avgUtil = (0.9+0.5)/2", m.avgUtil, 0.7);
+    eq("C10 排成 2 根（166.6+50.3 > 200 装不进一根）", m.stockCount, 2);
+    near("C11 util = (Σ实际×avgUtil)÷排版用量", m.utilization, ((0.83 / 0.9 + 0.5) * 0.7) / 2);
+    /* ★ 明确否掉"用净用量当分子"的错法 */
+    const wrongNetBased = (0.83 + 0.25) / 2;
+    ok("C12 util ≠ Σ净÷排版（钉死口径）", Math.abs(m.utilization - wrongNetBased) > 1e-3, {
+        util: m.utilization, wrongNetBased,
     });
 }
 
-/* ══════ C' solveUtilization：源码 materialUsage.js:201 逐行等价 ══════ */
+/* ══════ C' avgUtil 只数「数量>0 且利用率>0」的行（源码 materialUsage.js:137）══════ */
 {
-    ok("C7 净用量 0 → 拒绝", solveUtilization(0, 5).ok === false);
-    ok("C8 排版用量 0 → 拒绝", solveUtilization(3, 0).ok === false);
-    ok("C9 负数 → 拒绝", solveUtilization(-1, 2).ok === false);
-    near("C10 3.935÷5 = 0.787", solveUtilization(3.935, 5).util ?? 0, 0.787, 1e-9);
+    const g = buildWoodGroups([
+        HEAD,
+        mk(["木方", "松木方", "A", "83×2×4", "2", "", "", "（2000）", "0.9", "5"]),
+        mk(["木方", "松木方", "B", "50×2×4", "1", "", "", "（2000）", "", "5"]),   // 利用率空 → 不进平均
+    ]);
+    near("C13 空利用率行不进平均", woodAvgUtil(g[0].lines), 0.9);
+    /* 空利用率那行按 1 兜底算实际用量（引擎口径：空/0 当 1，board.js:52）*/
+    near("C14 空利用率行按 1 折实际", woodActualQtyPerSet(g[0].lines, g[0].stockCm), 0.83 / 0.9 + 0.25);
+}
+
+/* ══════ C'' solveUtilization：源码 materialUsage.js:201 逐行等价 ══════ */
+{
+    ok("C15 分子 0 → 拒绝", solveUtilization(0, 5).ok === false);
+    ok("C16 排版用量 0 → 拒绝", solveUtilization(3, 0).ok === false);
+    ok("C17 负数 → 拒绝", solveUtilization(-1, 2).ok === false);
+    near("C18 3.935÷5 = 0.787", solveUtilization(3.935, 5).util ?? 0, 0.787, 1e-9);
     /* ★ 源码 208 行：故意不设上限（牛皮按填充密度折算会 >100%，拦了就写不回）*/
-    near("C11 利用率可 >1（不拦）", solveUtilization(6, 5).util ?? 0, 1.2);
-    ok("C12 >1 时仍 ok", solveUtilization(6, 5).ok === true);
+    near("C19 利用率可 >1（不拦）", solveUtilization(6, 5).util ?? 0, 1.2);
+    ok("C20 >1 时仍 ok", solveUtilization(6, 5).ok === true);
 }
 
 /* ══════ D 拐点扫描 ══════ */
