@@ -36,6 +36,9 @@ import {
 import type { PaintConnection } from "./useConnectionPainter";
 import { portCompatibility } from "./portCompatibility";
 
+/** 卡片在屏幕上的矩形（卡片级吸附用）*/
+type CardRect = { cardId: string; left: number; top: number; right: number; bottom: number };
+
 /** 源码 yx 扫描到的端口项 */
 type ScannedPort = {
     element: HTMLElement;
@@ -95,6 +98,7 @@ export function useConnectionDrag(args: {
         reverse,
         linkTarget,
         ports: [] as ScannedPort[],
+        cardRects: [] as CardRect[],
         start: { x: 0, y: 0 },
         moved: false,
     });
@@ -142,10 +146,31 @@ export function useConnectionDrag(args: {
                 baseY: r.top + r.height / 2 - my * e,
             });
         }
+        /* ★ 2026-11-11：顺带收集**卡片矩形**（卡片级吸附用）。
+           同一次 DOM 遍历里做完，不额外扫一遍。 */
+        const cards: CardRect[] = [];
+        for (const el2 of el.querySelectorAll<HTMLElement>("[data-card-id]")) {
+            const id = el2.dataset.cardId || "";
+            if (!id || el2.offsetParent === null) continue;
+            if (el2.classList.contains("node-port")) continue;
+            const r = el2.getBoundingClientRect();
+            if (r.width < 8 || r.height < 8) continue;
+            cards.push({ cardId: id, left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+        }
+        ref.current.cardRects = cards;
         return ports;
     }, [stageEl, viewport]);
 
-    /** 源码 bx L61605：48px 内取最近的 .port-in，跳过自己 */
+    /**
+     * 源码 bx L61605：48px 内取最近的 .port-in，跳过自己。
+     *
+     * ★ 2026-11-11 增加**卡片级吸附**（用户：「不要让我去对准」）：
+     *   指针落在卡片矩形内即可命中该卡（portId 留空）；
+     *   具体落到哪个入口端口，交给下面 onUp 里既有的"按端口契约/兼容性自动挑端口"逻辑
+     *   （useConnectionDrag.ts 的 ①②③④ 分支，它本来就在，只是以前必须精确命中端口才走得到）。
+     *
+     * 优先级不变：**精确端口命中 > 卡片矩形命中** —— 用户明确对准某个口时不该被"智能"改掉。
+     */
     const magnetHit = useCallback(
         (clientX: number, clientY: number, fromId: string) => {
             let best: { cardId: string; portId?: string; distance: number } | null = null;
@@ -155,7 +180,18 @@ export function useConnectionDrag(args: {
                 const d = Math.hypot(clientX - u.baseX, clientY - u.baseY);
                 if (d <= 48 && (!best || d < best.distance)) best = { cardId: u.cardId, ...(u.portId ? { portId: u.portId } : {}), distance: d };
             }
-            return best;
+            if (best) return best;
+
+            /* 端口没命中 → 看指针是否落在某张卡的矩形里（取面积最小的那张，即最上层/最内层）*/
+            let cardBest: { cardId: string; area: number } | null = null;
+            for (const r of ref.current.cardRects) {
+                if (r.cardId === fromId) continue;
+                if (clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom) continue;
+                const area = (r.right - r.left) * (r.bottom - r.top);
+                if (!cardBest || area < cardBest.area) cardBest = { cardId: r.cardId, area };
+            }
+            if (cardBest) return { cardId: cardBest.cardId, distance: 0 };
+            return null;
         },
         [],
     );
