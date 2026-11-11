@@ -22312,7 +22312,7 @@ function ContourNode({ node }) {
       if (!prev) return cur;
       return withBusiness(cur, { contour: { ...prev, params: { ...contourParamsOf(prev), [key]: value } } });
     });
-    setNotice("\u53C2\u6570\u5DF2\u6539 \xB7 \u70B9\u300C\u91CD\u65B0\u63D0\u53D6\u300D\u751F\u6548");
+    setNotice("\u53C2\u6570\u5DF2\u6539 \xB7 \u6B63\u5728\u6309\u65B0\u53C2\u6570\u91CD\u65B0\u63D0\u53D6\u2026");
   };
   const onSize = (key, raw) => {
     if (!editable || !active) return;
@@ -22340,6 +22340,29 @@ function ContourNode({ node }) {
       setBusy(false);
     }
   };
+  const paramKey = JSON.stringify(contourParamsOf(data)) + "|" + (data?.framesKey ?? "");
+  const autoExtractRef = (0, import_react4.useRef)({ key: "", timer: null });
+  (0, import_react4.useEffect)(() => {
+    const prev = autoExtractRef.current;
+    if (!prev.key) {
+      prev.key = paramKey;
+      return;
+    }
+    if (prev.key === paramKey) return;
+    prev.key = paramKey;
+    if (!editable) return;
+    if (prev.timer) window.clearTimeout(prev.timer);
+    prev.timer = window.setTimeout(() => {
+      prev.timer = null;
+      void onReExtract();
+    }, 400);
+    return () => {
+      if (prev.timer) {
+        window.clearTimeout(prev.timer);
+        prev.timer = null;
+      }
+    };
+  }, [paramKey, editable]);
   const onPickEdge = (frameId, point) => {
     if (!editable) return;
     const frame = frames.find((f) => f.id === frameId);
@@ -22367,7 +22390,7 @@ function ContourNode({ node }) {
     if (stats.unpaired === 0 && stats.skipped === 0) return { text: `\u5DF2\u7ED1 ${stats.paired}/${stats.rows}`, tone: "ok" };
     return { text: `\u5DF2\u7ED1 ${stats.paired}/${stats.rows} \xB7 \u672A\u7ED1 ${stats.unpaired}`, tone: "warn" };
   })();
-  const note = notice || (mismatch ? "\u5E95\u56FE\u5DF2\u66F4\u6362\uFF0C\u8BF7\u70B9\u300C\u91CD\u65B0\u63D0\u53D6\u300D\u66F4\u65B0\u8F6E\u5ED3" : "") || (staleCount ? `${staleCount} \u6761\u8F6E\u5ED3\u7684\u884C\u5DF2\u4E0D\u5B58\u5728\uFF0C\u8BF7\u300C\u91CD\u65B0\u63D0\u53D6\u300D` : "") || (alignMode === "manual" ? "\u624B\u52A8\u62C9\u76F4\uFF1A\u70B9\u8F6E\u5ED3\u4E0A\u7684\u67D0\u6761\u8FB9\u5373\u8F6C\u6B63" : "") || (active ? `\u5DF2\u9009\u4E2D\uFF1A${contourName(active, contours2.indexOf(active))}` : "\u70B9\u9884\u89C8\u6216\u300C\u8F6E\u5ED3\u300D\u91CC\u7684\u6761\u76EE\u9009\u4E2D");
+  const note = notice || (mismatch ? "\u5E95\u56FE\u5DF2\u66F4\u6362 \xB7 \u6B63\u5728\u81EA\u52A8\u66F4\u65B0\u8F6E\u5ED3\u2026" : "") || (staleCount ? `${staleCount} \u6761\u8F6E\u5ED3\u7684\u884C\u5DF2\u4E0D\u5B58\u5728\uFF08\u6E90\u5934\u884C\u88AB\u5220\uFF09` : "") || (alignMode === "manual" ? "\u624B\u52A8\u62C9\u76F4\uFF1A\u70B9\u8F6E\u5ED3\u4E0A\u7684\u67D0\u6761\u8FB9\u5373\u8F6C\u6B63" : "") || (active ? `\u5DF2\u9009\u4E2D\uFF1A${contourName(active, contours2.indexOf(active))}` : "\u70B9\u9884\u89C8\u6216\u300C\u8F6E\u5ED3\u300D\u91CC\u7684\u6761\u76EE\u9009\u4E2D");
   const previewFrames = frames.map((frame) => ({
     id: frame.id,
     imagePath: frame.source?.path,
@@ -22375,7 +22398,7 @@ function ContourNode({ node }) {
     imageWidth: frame.imageWidth,
     imageHeight: frame.imageHeight,
     contours: frame.contours ?? [],
-    note: frame.status === "failed" ? frame.error || "\u63D0\u53D6\u5931\u8D25\uFF0C\u70B9\u300C\u91CD\u65B0\u63D0\u53D6\u300D\u91CD\u8BD5" : frame.imageWidth > 0 ? void 0 : "\u7B49\u5F85\u63D0\u53D6\u2026"
+    note: frame.status === "failed" ? frame.error || "\u63D0\u53D6\u5931\u8D25\uFF08\u8C03\u53C2\u6570\u4F1A\u81EA\u52A8\u91CD\u8BD5\uFF09" : frame.imageWidth > 0 ? void 0 : "\u7B49\u5F85\u63D0\u53D6\u2026"
   }));
   const paramCell = (key) => {
     const spec = CONTOUR_PARAM_SPECS.find((s) => s.key === key);
