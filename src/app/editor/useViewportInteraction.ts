@@ -494,14 +494,18 @@ export function useViewportInteraction(
          *
          *   注意 sentinel：初始状态"还没上报过"与"上报 null"要区分开。
          */
-        let guideSent = false;
-        let guideX: number | null = null;
-        let guideY: number | null = null;
+        /* ★ 必须放 ref：写在这里的 let 每次渲染都会重置，去重会失效（曾因此掉到 7fps）*/
+        const guideEmitRef = useRef<{ sent: boolean; x: number | null; y: number | null }>({
+            sent: false,
+            x: null,
+            y: null,
+        });
         const emitGuides = (x: number | null, y: number | null) => {
-            if (guideSent && guideX === x && guideY === y) return;
-            guideSent = true;
-            guideX = x;
-            guideY = y;
+            const g = guideEmitRef.current;
+            if (g.sent && g.x === x && g.y === y) return;
+            g.sent = true;
+            g.x = x;
+            g.y = y;
             optRef.current.onGuides?.({ x, y });
         };
 

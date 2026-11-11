@@ -174,7 +174,11 @@ export function EditorStage({
     /** 环境层：stage 尺寸 + 视口（唯一真相） */
     const { size, viewport, setViewport } = useStageEnvironment(stageRef);
     /** 拖动中的吸附参考线（世界坐标；null=不显示）。源码 xs（L74252） */
-    const [guide, setGuide] = useState<{ x: number | null; y: number | null } | null>(null);
+    /*
+     * ★ 参考线状态**不再放在这里**（原来放这里导致整棵树重渲染 → 拖动掉到 7fps）。
+     *   现在由 AlignmentGuides 自己持有，这里只拿一个命令式句柄。
+     */
+    const guideHandleRef = useRef<import("./view/AlignmentGuides").GuideHandle | null>(null);
     /** 连线集合来自文档层 doc（源码 C.value.connections）—— 不再在视图层自持一份 */
 
     /**
@@ -233,7 +237,6 @@ export function EditorStage({
             nodes,
             connections,
             selection,
-            guide,
             viewport,
             marquee,
             spaceHeld,
@@ -1239,7 +1242,8 @@ export function EditorStage({
             dragTransientRef.current = { ids: new Set(ids), dx, dy };
             dragRepaintRef.current?.();
         },
-        onGuides: setGuide,
+        /* 命令式更新参考线：只重渲染那两个 div，不重渲染卡片树 */
+        onGuides: (g) => guideHandleRef.current?.set(g),
         // 源码 Ai: `if (!je.value) return`，而 je = (access !== "read") —— 是**权限**不是缩放门槛。
         // 复刻暂无只读态，故恒可拖；将来接权限时改这一处。
         canDragCard: () => true,
@@ -1452,7 +1456,7 @@ export function EditorStage({
         >
             <div className="camera-viewport" {...V}>
                 {/* 吸附参考线：世界坐标 → 屏幕坐标（源码 L74252） */}
-                <AlignmentGuides guide={guide} scale={viewport.scale} viewportX={viewport.x} viewportY={viewport.y} />
+                <AlignmentGuides handleRef={guideHandleRef} scale={viewport.scale} viewportX={viewport.x} viewportY={viewport.y} />
                 <div className="camera-layer" {...V}>
                     {/* 第一块：静态连线；第二块：移动/高亮叠层（活体两块同尺寸同偏移） */}
                     <canvas
