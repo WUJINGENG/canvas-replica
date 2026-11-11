@@ -2139,6 +2139,69 @@ function layoutWood(groups, sets, kerfMm = DEFAULT_KERF_MM) {
   return out;
 }
 
+// src/app/editor/business/layout/util2d.ts
+var num2 = (v) => {
+  const n = parseFloat(String(v ?? ""));
+  return Number.isFinite(n) ? n : 0;
+};
+function splitSize2(size) {
+  return String(size ?? "").replace(/\s/g, "").split(/[*×/]/);
+}
+function rowNetAreaMm2(row) {
+  const seg = splitSize2(String(row[COL.size] ?? ""));
+  const lenCm = num2(seg[0]);
+  const widCm = num2(seg[1]);
+  const qty = num2(row[COL.qty]);
+  if (!(lenCm > 0) || !(widCm > 0) || !(qty > 0)) return 0;
+  return lenCm * widCm * qty * 100;
+}
+function rowUtil(row) {
+  return num2(row[COL.utilization]);
+}
+function avgUtilOf(rows) {
+  let sum = 0;
+  let n = 0;
+  for (const r of rows) {
+    if (num2(r[COL.qty]) > 0 && rowUtil(r) > 0) {
+      sum += rowUtil(r);
+      n += 1;
+    }
+  }
+  return n > 0 ? sum / n : 0;
+}
+function actualAreaMm2(rows) {
+  let sum = 0;
+  for (const r of rows) {
+    const net = rowNetAreaMm2(r);
+    if (!(net > 0)) continue;
+    const u = rowUtil(r);
+    sum += net / (u > 0 ? u : 1);
+  }
+  return sum;
+}
+function solveUtilization2D(rows, consumeAreaMm2) {
+  const consume = num2(consumeAreaMm2);
+  const actual = actualAreaMm2(rows);
+  const avg = avgUtilOf(rows);
+  if (!(actual > 0)) return { ok: false, reason: "\u8BE5\u7C7B\u522B\u51C0\u7528\u91CF\u4E3A 0\uFF08\u5C3A\u5BF8\u7F3A\u5BBD\u6216\u6570\u91CF\u4E3A 0\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387" };
+  if (!(avg > 0)) return { ok: false, reason: "\u8BE5\u7C7B\u522B\u6CA1\u6709\u6709\u6548\u539F\u5229\u7528\u7387\uFF08\u5229\u7528\u7387\u5217\u5168\u7A7A\uFF09\uFF0C\u7B97\u4E0D\u51FA" };
+  if (!(consume > 0)) return { ok: false, reason: "\u6392\u7248\u6D88\u8017\u9762\u79EF\u4E3A 0\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387" };
+  const util = actual * avg / consume;
+  if (!(util > 0)) return { ok: false, reason: "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387" };
+  return { ok: true, util };
+}
+function consumeAreaOf(result, materialWidthMm) {
+  if (!result) return 0;
+  const sheets = num2(result.sheets);
+  const plateL = num2(result.costproPlateL) || num2(result.plateL);
+  const plateW = num2(result.costproPlateW) || num2(result.plateW);
+  if (sheets > 0 && plateL > 0 && plateW > 0) return sheets * plateL * plateW;
+  const stripW = num2(result.stripWidth);
+  const wid = num2(materialWidthMm) || plateW;
+  if (stripW > 0 && wid > 0) return stripW * wid;
+  return 0;
+}
+
 // src/app/editor/business/transform/transformSpec.ts
 var trim = (s) => String(s == null ? "" : s).trim();
 var joinLenBase = (len, base) => Number(base) > 0 ? `${len}#${base}` : String(len);
@@ -3038,24 +3101,48 @@ var rowsProducer = (node) => {
 };
 var nestingProducer = (node, ctx2) => {
   if (!ctx2) return [];
-  const wood = businessOf(node)?.layout?.wood;
+  const layout = businessOf(node)?.layout;
+  const out = [];
+  const wood = layout?.wood;
   const sets = Math.max(1, Math.round(Number(wood?.sets) || 1));
   const kerfMm = Number(wood?.kerfMm) > 0 ? Number(wood?.kerfMm) : DEFAULT_KERF_MM;
-  const atPort = sourcesAtPort(ctx2.nodes, ctx2.connections, node.id, ctx2.producers, "sheet");
-  const rows = atPort.filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
-  if (!rows.length) return [];
-  const out = [];
-  for (const r of layoutWood(buildWoodGroups(rows), sets, kerfMm)) {
-    if (!(r.utilization > 0)) continue;
-    const name = String(r.name ?? "").trim();
-    out.push({
-      fromNodeId: node.id,
-      fromPort: "",
-      sourceKind: "layoutUtil",
-      /* 身份 = 类别+规格名：一维同类别多个原料规格要分开对齐 */
-      identity: utilIdentityKey(WOOD_CATEGORY, name),
-      payload: { category: WOOD_CATEGORY, ...name ? { name } : {}, util: r.utilization }
-    });
+  const woodRows = sourcesAtPort(ctx2.nodes, ctx2.connections, node.id, ctx2.producers, "sheet").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
+  if (woodRows.length) {
+    for (const r of layoutWood(buildWoodGroups(woodRows), sets, kerfMm)) {
+      if (!(r.utilization > 0)) continue;
+      const name = String(r.name ?? "").trim();
+      out.push({
+        fromNodeId: node.id,
+        fromPort: "",
+        sourceKind: "layoutUtil",
+        /* 身份 = 类别+规格名：一维同类别多个原料规格要分开对齐 */
+        identity: utilIdentityKey(WOOD_CATEGORY, name),
+        payload: { category: WOOD_CATEGORY, ...name ? { name } : {}, util: r.utilization }
+      });
+    }
+  }
+  const results = layout?.results ?? {};
+  const categories = Object.keys(results);
+  if (categories.length) {
+    const tableRows = sourcesAtPort(ctx2.nodes, ctx2.connections, node.id, ctx2.producers, "rows").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
+    const materialWidthMm = Number(layout?.params?.binWidth) || 0;
+    for (const category of categories) {
+      const result = results[category];
+      if (!result) continue;
+      const rowsOfCat = tableRows.filter((r) => String(r[COL.category] ?? "").trim() === category);
+      if (!rowsOfCat.length) continue;
+      const consume = consumeAreaOf(result, materialWidthMm);
+      const solved = solveUtilization2D(rowsOfCat, consume);
+      if (!solved.ok || !(solved.util > 0)) continue;
+      out.push({
+        fromNodeId: node.id,
+        fromPort: "",
+        sourceKind: "layoutUtil",
+        /* 二维按类别整体（name 留空 = 整类别，见 utilIdentityKey 注释）*/
+        identity: utilIdentityKey(category),
+        payload: { category, util: solved.util }
+      });
+    }
   }
   return out;
 };
@@ -4290,9 +4377,9 @@ function boxBlurChannel(src, width, height, opts = {}) {
 
 // src/app/editor/business/contour/algo/vision.ts
 function pointLineDistance(p, p1, p2) {
-  const num2 = Math.abs((p2.y - p1.y) * p.x - (p2.x - p1.x) * p.y + p2.x * p1.y - p2.y * p1.x);
+  const num3 = Math.abs((p2.y - p1.y) * p.x - (p2.x - p1.x) * p.y + p2.x * p1.y - p2.y * p1.x);
   const den = Math.sqrt(Math.pow(p2.y - p1.y, 2) + Math.pow(p2.x - p1.x, 2));
-  return den === 0 ? Math.sqrt(Math.pow(p.x - p1.x, 2) + Math.pow(p.y - p1.y, 2)) : num2 / den;
+  return den === 0 ? Math.sqrt(Math.pow(p.x - p1.x, 2) + Math.pow(p.y - p1.y, 2)) : num3 / den;
 }
 function simplifyPoints(points, epsilon) {
   if (points.length < 3) return points;

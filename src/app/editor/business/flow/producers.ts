@@ -24,6 +24,8 @@ import { nodeTypeOf } from "./source";
 import { utilIdentityKey } from "../layout/metrics";
 import { sourcesAtPort } from "./source";
 import { buildWoodGroups, layoutWood, DEFAULT_KERF_MM } from "../layout/wood1d";
+import { consumeAreaOf, solveUtilization2D } from "../layout/util2d";
+import { COL } from "../reviewRows";
 
 /** 一维排版只处理木方（源码 buildWoodGroups 同口径）*/
 const WOOD_CATEGORY = "木方";
@@ -216,36 +218,68 @@ const rowsProducer: SourceProducer = (node) => {
 const nestingProducer: SourceProducer = (node, ctx) => {
     /* 要读上游行才能算净用量；没有上下文就交不出东西（绝不用空数据硬算）*/
     if (!ctx) return [];
-    const wood = businessOf(node)?.layout?.wood;
+    const layout = businessOf(node)?.layout;
+    const out: FlowSource[] = [];
+
+    /* ══════ 一维（木方）══════
+     * 只读「用料表行」口（第 3 步：一维专用口）；反推算法在 layout/wood1d.ts。
+     */
+    const wood = layout?.wood;
     const sets = Math.max(1, Math.round(Number(wood?.sets) || 1));
     const kerfMm = Number(wood?.kerfMm) > 0 ? Number(wood?.kerfMm) : DEFAULT_KERF_MM;
-
-    /*
-     * 上游 12 列行：只读接在「用料表行」口上的线（唯一读法 sourcesAtPort）。
-     *
-     * ★ 第 3 步：一维改用**专用口** sheet。二维的利用率还没接（缺 @boardCoeff 系数表），
-     *   所以这里只从 sheet 口算木方的反推利用率；二维那边将来从 rows + parts 口算。
-     */
-    const atPort = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "sheet");
-    const rows = atPort
+    const woodRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "sheet")
         .filter((s) => s.sourceKind === "rows")
         .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
-    if (!rows.length) return [];
-
-    const out: FlowSource[] = [];
-    for (const r of layoutWood(buildWoodGroups(rows), sets, kerfMm)) {
-        /* 反推不出（净用量 0 / 排版用量 0）→ 不产出，绝不拿 0 顶替（0% 会把用量算成 0）*/
-        if (!(r.utilization > 0)) continue;
-        const name = String(r.name ?? "").trim();
-        out.push({
-            fromNodeId: node.id,
-            fromPort: "",
-            sourceKind: "layoutUtil",
-            /* 身份 = 类别+规格名：一维同类别多个原料规格要分开对齐 */
-            identity: utilIdentityKey(WOOD_CATEGORY, name),
-            payload: { category: WOOD_CATEGORY, ...(name ? { name } : {}), util: r.utilization },
-        });
+    if (woodRows.length) {
+        for (const r of layoutWood(buildWoodGroups(woodRows), sets, kerfMm)) {
+            /* 反推不出（净用量 0 / 排版用量 0）→ 不产出，绝不拿 0 顶替（0% 会把用量算成 0）*/
+            if (!(r.utilization > 0)) continue;
+            const name = String(r.name ?? "").trim();
+            out.push({
+                fromNodeId: node.id,
+                fromPort: "",
+                sourceKind: "layoutUtil",
+                /* 身份 = 类别+规格名：一维同类别多个原料规格要分开对齐 */
+                identity: utilIdentityKey(WOOD_CATEGORY, name),
+                payload: { category: WOOD_CATEGORY, ...(name ? { name } : {}), util: r.utilization },
+            });
+        }
     }
+
+    /* ══════ 二维（板材 / 革 / 海绵 …）══════
+     * 行取自「核对表行」口；用量取自**已保存的排样结果**（按类别分桶）。
+     * 反推算法在 layout/util2d.ts，口径与一维同一条源码公式，只是单位换成面积。
+     *
+     * ⚠ 没有结果 = 还没排过 → 不产出（不猜一个"应该的"利用率）。
+     */
+    const results = layout?.results ?? {};
+    const categories = Object.keys(results);
+    if (categories.length) {
+        const tableRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows")
+            .filter((s) => s.sourceKind === "rows")
+            .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
+        const materialWidthMm = Number(layout?.params?.binWidth) || 0;
+
+        for (const category of categories) {
+            const result = results[category];
+            if (!result) continue;
+            /* 该类别参与排样的行（类别列精确匹配；二维一个桶一料，不跨类别）*/
+            const rowsOfCat = tableRows.filter((r) => String(r[COL.category] ?? "").trim() === category);
+            if (!rowsOfCat.length) continue;
+            const consume = consumeAreaOf(result, materialWidthMm);
+            const solved = solveUtilization2D(rowsOfCat, consume);
+            if (!solved.ok || !(solved.util! > 0)) continue;
+            out.push({
+                fromNodeId: node.id,
+                fromPort: "",
+                sourceKind: "layoutUtil",
+                /* 二维按类别整体（name 留空 = 整类别，见 utilIdentityKey 注释）*/
+                identity: utilIdentityKey(category),
+                payload: { category, util: solved.util! },
+            });
+        }
+    }
+
     return out;
 };
 

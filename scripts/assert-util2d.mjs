@@ -1,0 +1,205 @@
+// src/app/editor/business/reviewRows.ts
+var REVIEW_COLUMNS = [
+  // 列顺序 = **老项目（CostPro-AI）的 12 列口径**（`AIAssistant.jsx:224`）：
+  // 类别 名称 子部件名称 尺寸 数量 包板 等份 备注 利用率 单价 拆分 **工艺**
+  // 工艺必须放最后一列 —— 后面核算函数按这个顺序取值（用户口径 2026-11-02：顺序不能改，老项目就是这个）。
+  { key: "category", zh: "\u7C7B\u522B", recognized: true },
+  { key: "name", zh: "\u540D\u79F0", recognized: true },
+  { key: "subPart", zh: "\u5B50\u90E8\u4EF6\u540D\u79F0", recognized: true },
+  { key: "size", zh: "\u5C3A\u5BF8", recognized: true },
+  { key: "qty", zh: "\u6570\u91CF", recognized: true },
+  { key: "board", zh: "\u5305\u677F", recognized: false },
+  { key: "portions", zh: "\u7B49\u4EFD", recognized: false },
+  { key: "remark", zh: "\u5907\u6CE8", recognized: false },
+  { key: "utilization", zh: "\u5229\u7528\u7387", recognized: false },
+  { key: "unitPrice", zh: "\u5355\u4EF7", recognized: false },
+  { key: "split", zh: "\u62C6\u5206", recognized: false },
+  { key: "process", zh: "\u5DE5\u827A", recognized: true }
+];
+var REVIEW_COLUMN_COUNT = REVIEW_COLUMNS.length;
+var COL = Object.fromEntries(REVIEW_COLUMNS.map((column, index) => [column.key, index]));
+var REVIEW_HEADERS = REVIEW_COLUMNS.map((column) => column.zh);
+var FIELD_ORDER = REVIEW_COLUMNS.filter((column) => column.recognized).map((column) => column.key);
+
+// src/app/editor/business/layout/util2d.ts
+var num = (v) => {
+  const n = parseFloat(String(v ?? ""));
+  return Number.isFinite(n) ? n : 0;
+};
+function splitSize(size) {
+  return String(size ?? "").replace(/\s/g, "").split(/[*×/]/);
+}
+function rowNetAreaMm2(row2) {
+  const seg = splitSize(String(row2[COL.size] ?? ""));
+  const lenCm = num(seg[0]);
+  const widCm = num(seg[1]);
+  const qty = num(row2[COL.qty]);
+  if (!(lenCm > 0) || !(widCm > 0) || !(qty > 0)) return 0;
+  return lenCm * widCm * qty * 100;
+}
+function rowUtil(row2) {
+  return num(row2[COL.utilization]);
+}
+function avgUtilOf(rows) {
+  let sum = 0;
+  let n = 0;
+  for (const r of rows) {
+    if (num(r[COL.qty]) > 0 && rowUtil(r) > 0) {
+      sum += rowUtil(r);
+      n += 1;
+    }
+  }
+  return n > 0 ? sum / n : 0;
+}
+function actualAreaMm2(rows) {
+  let sum = 0;
+  for (const r of rows) {
+    const net = rowNetAreaMm2(r);
+    if (!(net > 0)) continue;
+    const u = rowUtil(r);
+    sum += net / (u > 0 ? u : 1);
+  }
+  return sum;
+}
+function solveUtilization2D(rows, consumeAreaMm2) {
+  const consume = num(consumeAreaMm2);
+  const actual = actualAreaMm2(rows);
+  const avg = avgUtilOf(rows);
+  if (!(actual > 0)) return { ok: false, reason: "\u8BE5\u7C7B\u522B\u51C0\u7528\u91CF\u4E3A 0\uFF08\u5C3A\u5BF8\u7F3A\u5BBD\u6216\u6570\u91CF\u4E3A 0\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387" };
+  if (!(avg > 0)) return { ok: false, reason: "\u8BE5\u7C7B\u522B\u6CA1\u6709\u6709\u6548\u539F\u5229\u7528\u7387\uFF08\u5229\u7528\u7387\u5217\u5168\u7A7A\uFF09\uFF0C\u7B97\u4E0D\u51FA" };
+  if (!(consume > 0)) return { ok: false, reason: "\u6392\u7248\u6D88\u8017\u9762\u79EF\u4E3A 0\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387" };
+  const util = actual * avg / consume;
+  if (!(util > 0)) return { ok: false, reason: "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387" };
+  return { ok: true, util };
+}
+function consumeAreaOf(result, materialWidthMm) {
+  if (!result) return 0;
+  const sheets = num(result.sheets);
+  const plateL = num(result.costproPlateL) || num(result.plateL);
+  const plateW = num(result.costproPlateW) || num(result.plateW);
+  if (sheets > 0 && plateL > 0 && plateW > 0) return sheets * plateL * plateW;
+  const stripW = num(result.stripWidth);
+  const wid = num(materialWidthMm) || plateW;
+  if (stripW > 0 && wid > 0) return stripW * wid;
+  return 0;
+}
+
+// scripts/assert-util2d.ts
+var pass = 0;
+var fail = 0;
+var ok = (name, cond, extra) => {
+  if (cond) {
+    pass += 1;
+    return;
+  }
+  fail += 1;
+  console.log(`  \u2717 ${name}${extra === void 0 ? "" : "  " + JSON.stringify(extra)}`);
+};
+var near = (name, actual, expect, tol = 1e-6) => {
+  ok(`${name}\uFF08\u671F\u671B ${expect}\uFF0C\u5B9E\u9645 ${actual}\uFF09`, Math.abs(actual - expect) <= tol, { actual, expect });
+};
+var eq = (name, actual, expect) => {
+  const a = JSON.stringify(actual);
+  const b = JSON.stringify(expect);
+  ok(`${name}\uFF08\u671F\u671B ${b}\uFF0C\u5B9E\u9645 ${a}\uFF09`, a === b);
+};
+var row = (cat, size, qty, util) => {
+  const c = new Array(12).fill("");
+  c[0] = cat;
+  c[1] = "\u6D4B\u8BD5";
+  c[3] = size;
+  c[4] = qty;
+  c[8] = util;
+  return c;
+};
+{
+  near("A1 \u51C0\u9762\u79EF = \u957F\xD7\u5BBD\xD7\u6570\u91CF\xD7100", rowNetAreaMm2(row("\u73AF\u4FDD\u677F\u6750", "150.5\xD71.7\xD73.7", "4", "0.93")), 150.5 * 1.7 * 4 * 100);
+  near("A2 \u4E0E m\xB2 \u53E3\u5F84\u4E00\u81F4\uFF08\xF71e6\uFF09", rowNetAreaMm2(row("\u73AF\u4FDD\u677F\u6750", "150.5\xD71.7\xD73.7", "4", "0.93")) / 1e6, 150.5 * 1.7 * 4 / 1e4);
+  eq("A3 \u5C3A\u5BF8\u7F3A\u5BBD \u2192 0\uFF08\u7B97\u4E0D\u51FA\u5C31\u4E0D\u731C\uFF09", rowNetAreaMm2(row("\u73AF\u4FDD\u677F\u6750", "150.5", "4", "0.93")), 0);
+  eq("A4 \u6570\u91CF 0 \u2192 0", rowNetAreaMm2(row("\u73AF\u4FDD\u677F\u6750", "150.5\xD71.7", "0", "0.93")), 0);
+  near("A5 \u534A\u89D2 * \u4E5F\u8BA4", rowNetAreaMm2(row("\u73AF\u4FDD\u677F\u6750", "10*20", "1", "0.9")), 10 * 20 * 1 * 100);
+  near("A6 \u659C\u6760 / \u4E5F\u8BA4", rowNetAreaMm2(row("\u73AF\u4FDD\u677F\u6750", "10/20", "1", "0.9")), 10 * 20 * 1 * 100);
+}
+{
+  near("B1 \u4E24\u884C 0.93 \u2192 0.93", avgUtilOf([
+    row("\u73AF\u4FDD\u677F\u6750", "100\xD750", "2", "0.93"),
+    row("\u73AF\u4FDD\u677F\u6750", "80\xD740", "1", "0.93")
+  ]), 0.93);
+  near("B2 0.9 \u4E0E 0.5 \u2192 \u7B97\u672F\u5E73\u5747 0.7", avgUtilOf([
+    row("\u73AF\u4FDD\u677F\u6750", "100\xD750", "2", "0.9"),
+    row("\u73AF\u4FDD\u677F\u6750", "80\xD740", "1", "0.5")
+  ]), 0.7);
+  near("B3 \u7A7A\u5229\u7528\u7387\u884C\u4E0D\u8FDB\u5E73\u5747", avgUtilOf([
+    row("\u73AF\u4FDD\u677F\u6750", "100\xD750", "2", "0.9"),
+    row("\u73AF\u4FDD\u677F\u6750", "80\xD740", "1", "")
+  ]), 0.9);
+  near("B4 \u6570\u91CF 0 \u7684\u884C\u4E0D\u8FDB\u5E73\u5747", avgUtilOf([
+    row("\u73AF\u4FDD\u677F\u6750", "100\xD750", "2", "0.9"),
+    row("\u73AF\u4FDD\u677F\u6750", "80\xD740", "0", "0.2")
+  ]), 0.9);
+  eq("B5 \u5168\u7A7A \u2192 0", avgUtilOf([row("\u73AF\u4FDD\u677F\u6750", "100\xD750", "2", "")]), 0);
+}
+{
+  const one = [row("\u73AF\u4FDD\u677F\u6750", "150.5\xD71.7\xD73.7", "4", "0.93")];
+  near("C1 \u5B9E\u9645 = \u51C0\xF7\u5229\u7528\u7387", actualAreaMm2(one), 150.5 * 1.7 * 4 * 100 / 0.93);
+  near("C2 \u5229\u7528\u7387\u7A7A \u2192 \u6309 1\uFF08\u4E0D\u9664\u96F6\uFF09", actualAreaMm2([row("\u73AF\u4FDD\u677F\u6750", "10\xD710", "1", "")]), 10 * 10 * 1 * 100);
+  near("C3 \u5229\u7528\u7387 0 \u2192 \u6309 1", actualAreaMm2([row("\u73AF\u4FDD\u677F\u6750", "10\xD710", "1", "0")]), 10 * 10 * 1 * 100);
+  near("C4 \u591A\u884C\u7D2F\u52A0", actualAreaMm2([
+    row("\u73AF\u4FDD\u677F\u6750", "10\xD710", "1", "0.5"),
+    row("\u73AF\u4FDD\u677F\u6750", "10\xD710", "1", "0.5")
+  ]), 2 * (10 * 10 * 1 * 100) / 0.5);
+}
+{
+  const rows = [
+    row("\u73AF\u4FDD\u677F\u6750", "100\xD750", "2", "0.9"),
+    // 净 10000 cm² ×2 = 2000000 mm²
+    row("\u73AF\u4FDD\u677F\u6750", "80\xD740", "3", "0.9")
+    // 净 3200 cm² ×3 = 960000 mm²
+  ];
+  const netSum = rows.reduce((s, r) => s + rowNetAreaMm2(r), 0);
+  const consume = 2 * 1220 * 2440;
+  const solved = solveUtilization2D(rows, consume);
+  ok("D1 \u80FD\u7B97\u51FA\u6765", solved.ok === true, solved);
+  near("D2 \u5229\u7528\u7387\u4E00\u81F4 \u2192 \u7B49\u4E8E \u9700\u6C42\u9762\u79EF\xF7\u6D88\u8017\u9762\u79EF", solved.util ?? 0, netSum / consume, 1e-9);
+}
+{
+  const rows = [
+    row("\u73AF\u4FDD\u677F\u6750", "100\xD750", "1", "0.9"),
+    row("\u73AF\u4FDD\u677F\u6750", "100\xD750", "1", "0.5")
+  ];
+  const consume = 2976800;
+  const solved = solveUtilization2D(rows, consume);
+  const netSum = rows.reduce((s, r) => s + rowNetAreaMm2(r), 0);
+  const naive = netSum / consume;
+  ok("E1 \u4E24\u884C\u5229\u7528\u7387\u4E0D\u540C \u2192 \u4E0E\u7B80\u5355\u9762\u79EF\u6BD4\u4E0D\u540C", Math.abs((solved.util ?? 0) - naive) > 1e-9, {
+    source: solved.util,
+    naive
+  });
+  const net = 100 * 50 * 1 * 100;
+  near("E2 \u624B\u7B97\u4E00\u81F4", solved.util ?? 0, (net / 0.9 + net / 0.5) * 0.7 / consume, 1e-12);
+}
+{
+  near("F1 \u56FA\u5B9A\u677F\u6750 = \u5F20\u6570\xD7\u677F\u957F\xD7\u677F\u5BBD", consumeAreaOf({ sheets: 2, costproPlateL: 2440, costproPlateW: 1220 }, 0), 2 * 2440 * 1220);
+  near("F2 \u6761\u5E26 = \u5DF2\u6392\u957F\xD7\u6750\u6599\u5BBD", consumeAreaOf({ stripWidth: 5e3 }, 1220), 5e3 * 1220);
+  near("F3 \u677F\u6750\u4F18\u5148\u4E8E\u6761\u5E26", consumeAreaOf({ sheets: 1, costproPlateL: 1e3, costproPlateW: 1e3, stripWidth: 9999 }, 1220), 1e6);
+  eq("F4 \u4EC0\u4E48\u90FD\u6CA1\u6709 \u2192 0", consumeAreaOf({}, 0), 0);
+  eq("F5 null \u2192 0", consumeAreaOf(null, 1220), 0);
+  eq("F6 \u6761\u5E26\u7F3A\u6750\u6599\u5BBD \u2192 0\uFF08\u4E0D\u731C\uFF09", consumeAreaOf({ stripWidth: 5e3 }, 0), 0);
+}
+{
+  const rows = [row("\u73AF\u4FDD\u677F\u6750", "100\xD750", "1", "0.9")];
+  ok("G1 \u51C0\u7528\u91CF 0\uFF08\u5C3A\u5BF8\u7F3A\u5BBD\uFF09\u2192 \u62D2\u7EDD", solveUtilization2D([row("\u73AF\u4FDD\u677F\u6750", "100", "1", "0.9")], 2976800).ok === false);
+  ok("G2 \u65E0\u6709\u6548\u5229\u7528\u7387 \u2192 \u62D2\u7EDD", solveUtilization2D([row("\u73AF\u4FDD\u677F\u6750", "100\xD750", "1", "")], 2976800).ok === false);
+  ok("G3 \u6D88\u8017\u9762\u79EF 0 \u2192 \u62D2\u7EDD", solveUtilization2D(rows, 0).ok === false);
+  ok("G4 \u6B63\u5E38 \u2192 ok", solveUtilization2D(rows, 2976800).ok === true);
+  const big = solveUtilization2D(rows, 1e3);
+  ok("G5 \u53EF >1\uFF08\u4E0D\u62E6\uFF09", (big.util ?? 0) > 1, big);
+  ok("G6 >1 \u4ECD ok", big.ok === true);
+}
+{
+  near("H1 \u53D6\u5229\u7528\u7387\u5217", rowUtil(row("\u73AF\u4FDD\u677F\u6750", "10\xD710", "1", "0.93")), 0.93);
+  eq("H2 \u7A7A \u2192 0", rowUtil(row("\u73AF\u4FDD\u677F\u6750", "10\xD710", "1", "")), 0);
+}
+console.log(`
+[\u4E8C\u7EF4\u53CD\u63A8\u5229\u7528\u7387] \u901A\u8FC7 ${pass} \u6761` + (fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : "\uFF0C\u5168\u90E8\u901A\u8FC7 \u2705"));
+if (fail) process.exit(1);
