@@ -19,7 +19,7 @@
  * 【交互】滚轮缩放 + 中键/手型平移 + 框选已接入（useViewportInteraction，唯一入口）；
  *   拖卡 / 连线拖动 / 磁吸仍待做。
  */
-import { useCallback, useMemo, useRef, useState, useEffect } from "react";
+import { useCallback, useMemo, useRef, useState, useEffect, memo } from "react";
 import { CanvasTools } from "./CanvasTools";
 import { useOverlayState } from "./state/useOverlayState";
 import { useCanvasToolState } from "./state/useCanvasToolState";
@@ -40,6 +40,21 @@ import { isImageCompare, isMosaic, isColorRestore, isGenerator, Un } from "./con
 import { toGeoCard, toOrganizeCard, toSnapCard, toMinimapNode } from "./cardProjections";
 import { worldUiVars } from "./fixedUi";
 import { NodeCard } from "./nodes/NodeCard";
+
+/**
+ * 记忆化的卡片。
+ *
+ * 比较器：**除函数外的 props 全等就跳过渲染**（函数是内联闭包，每次渲染都新，比较无意义）。
+ * 效果：拖动提交时只重渲染"坐标真正变化"的那一张卡，而不是全部卡片。
+ * 依据：长帧归因里松手一帧 276ms 全花在"所有卡片重渲染"上。
+ */
+const MemoNodeCard = memo(NodeCard, (prev: Record<string, unknown>, next: Record<string, unknown>) => {
+    for (const k of Object.keys(next)) {
+        if (typeof prev[k] === "function" || typeof next[k] === "function") continue;
+        if (prev[k] !== next[k]) return false;
+    }
+    return true;
+}) as unknown as typeof NodeCard;
 import { BodyDocProvider } from "./nodes/BodyContext";
 import { TableFullscreenPanel } from "./view/TableFullscreenPanel";
 import { reparseDxfNode } from "./business/dxf/reparse";
@@ -1588,7 +1603,7 @@ export function EditorStage({
                 }}
             >
             {positionedNodes.map((n) => (
-                                <NodeCard
+                                <MemoNodeCard
                                     key={n.id}
                                     node={n}
                                     selected={selection.includes(n.id)}
