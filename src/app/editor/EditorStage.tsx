@@ -88,6 +88,7 @@ import type { NodeModel } from "./nodes/nodeModel";
 import { DEMO_NODES } from "./nodes/demoNodes";
 import { StageMinimap } from "./StageMinimap";
 import { organizeCanvas } from "./organize";
+import { STRATEGY_CYCLE, STRATEGY_LABEL } from "./organizeStrategies";
 import { Toast } from "./view/Toast";
 import { StageHint } from "./StageHint";
 import { loadSkills, useSkillCatalog } from "./skills/skillCatalogStore";
@@ -240,6 +241,12 @@ export function EditorStage({
     /** llm 卡的实测高度（源码 Ro）：由卡片测量后上报，这里统一持有 */
     /** 按 id 取当前坐标（拖卡基准用） */
     const positions = derivePositions(nodes);
+    /**
+     * 一键整理的策略游标：**每点一次换一种**，四种循环
+     *   directed（标的原算法）→ horizontal → vertical → grid → 回到 directed
+     * 放 ref 而不是 state：它只影响下一次点击，不需要触发重渲染。
+     */
+    const organizeStrategyIdxRef = useRef(0);
     /** 拖卡起点快照（**多张卡**的起点表；源码 L64773-64786 origin 就是选中集合的起点表） */
 
 
@@ -1845,6 +1852,9 @@ export function EditorStage({
                 onToggle={() => setMinimapCollapsed((v) => !v)}
                 onOrganize={() => {
                     const nodeById = new Map(nodes.map((n) => [n.id, n]));
+                    /* 点一次换一种排布，四种循环；第一下仍是标的原算法（按连线分层）*/
+                    const strategy = STRATEGY_CYCLE[organizeStrategyIdxRef.current % STRATEGY_CYCLE.length];
+                    organizeStrategyIdxRef.current += 1;
                     const result = organizeCanvas(selection.length ? selection : undefined, {
                         // 投影唯一实现见 cardProjections.toOrganizeCard（字段清单只许在那一处写）
                         cards: nodes.map(toOrganizeCard),
@@ -1856,7 +1866,7 @@ export function EditorStage({
                             const n = nodeById.get(c.id);
                             return n ? visualHeightOf(n, measured[n.id] ?? null) : c.h;
                         },
-                    });
+                    }, { strategy });
                     if (result.ok && result.updates?.length) {
                         const byId = new Map(result.updates.map((u) => [u.id, u]));
                         setNodes((prev) =>
@@ -1867,7 +1877,8 @@ export function EditorStage({
                         );
                     }
                     // 源码 h.notify(message)：宿主能力不可复制，走本地位移提示（同一文案）
-                    setToast(result.message);
+                    /* 文案后标注本次策略名：用户连点几次就能对上"哪种排布"*/
+                    setToast(`${result.message}（${STRATEGY_LABEL[strategy]}）`);
                     // 源码 ke()：整理后存档（本层只管排队，后端实现由 platform/backend 决定）
                     onSave();
                 }}

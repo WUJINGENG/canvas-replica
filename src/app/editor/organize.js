@@ -1,4 +1,14 @@
-        export function organizeCanvas(t, ctx) {
+import { arrangeByStrategy } from "./organizeStrategies";
+        /**
+         * 一键整理。
+         *
+         * @param t      选中的节点 id（空 = 全部）
+         * @param ctx    { cards, connections, canEdit, visualH }
+         * @param options 可选：{ strategy, horizontalGap, verticalGap, gridColumns }
+         *                strategy 缺省 = "directed"（标的原算法：按连线分层），
+         *                此时行为与以前**完全一致**；其余三种是补充的整齐排布。
+         */
+        export function organizeCanvas(t, ctx, options) {
             const { cards, connections, canEdit, visualH } = ctx;
             const updates = [];
             if (!canEdit) {
@@ -424,6 +434,21 @@
                     _e.push(He);
                 }
             }
+            /*
+             * ★ 排布策略分派：非 directed 时直接用纯函数算坐标并就地写入，
+             *   **跳过**下面的分层解算（那段是标的 Qh 的原算法，一字未改）。
+             *   directed 时 placed 为 null → 走原算法 → 行为与以前完全一致。
+             */
+            const placed = arrangeByStrategy(u, options?.strategy ?? "directed", options ?? {});
+            if (placed) {
+                for (const be of u) {
+                    const p = placed.get(be.id);
+                    if (p) {
+                        be.x = p.x;
+                        be.y = p.y;
+                    }
+                }
+            } else {
             for (const be of _e){
                 if (be.length < 2) {
                     continue;
@@ -472,6 +497,7 @@
                 ce(be);
             }
             ce(u);
+            }
             const Ee = u.some((be)=>{
                 const at = T.get(be.id);
                 return Math.abs(at.x - be.x) > 2 || Math.abs(at.y - be.y) > 2;
