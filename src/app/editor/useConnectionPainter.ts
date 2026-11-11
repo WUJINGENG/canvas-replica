@@ -99,7 +99,17 @@ export function useConnectionPainter(args: {
     cardById: (id: string) => GeoCard | null;
     geoCtx: GeoCtx;
     dark: boolean;
+    /** 选中的那一条连线（画强调色） */
     selectedId?: string | null;
+    /**
+     * 被选中的卡片 id 集合。
+     *
+     * 判定与标的一致（`W5`/`bg` L45637-45646）：连线**本身**被选中，或它的**任一端卡**被选中
+     * → 这条线要画成强调色（related）。
+     * 为什么 canvas 要管这件事：这部分原来是 SVG 画的（React），而 SVG 路径用节点坐标算，
+     *   拖动中节点坐标不变 → 蓝线留在原地、松手才跳。标的把它们统一交给 canvas。
+     */
+    selectedCardIds?: ReadonlySet<string> | null;
     /** 节点数组引用 —— 用于让几何快照（`ku`）在数据变化时失效 */
     nodesKey?: unknown;
     /**
@@ -387,27 +397,36 @@ export function useConnectionPainter(args: {
                     ctx.restore();
                 }
 
-                /* 高亮（选中线）：照标的 `bg` L45660：lineWidth 1.2、alpha 1、accent 色 */
-                if (a.selectedId) {
-                    const hit = allLines.filter((g) => g.conn.id === a.selectedId);
-                    if (hit.length) {
-                        const toLocal = toLocalOf(vp, k);
-                        ctx.strokeStyle = accent;
-                        ctx.globalAlpha = 1;
-                        ctx.lineWidth = 1.2;
-                        ctx.setLineDash([]);
-                        ctx.beginPath();
-                        for (const g of hit) {
-                            const movesFrom = transient?.ids.has(g.conn.from) ?? false;
-                            const movesTo = transient?.ids.has(g.conn.to) ?? false;
-                            const p1 = toLocal(g.startX + (movesFrom ? transient!.dx : 0), g.startY + (movesFrom ? transient!.dy : 0));
-                            const p2 = toLocal(g.endX + (movesTo ? transient!.dx : 0), g.endY + (movesTo ? transient!.dy : 0));
-                            const c = Math.max(40 * scale, Math.abs(p2.x - p1.x) / 2);
-                            ctx.moveTo(p1.x, p1.y);
-                            ctx.bezierCurveTo(p1.x + c, p1.y, p2.x - c, p2.y, p2.x, p2.y);
-                        }
-                        ctx.stroke();
+                /*
+                 * 高亮 —— 照标的 `bg`（L45631-45668）。
+                 *
+                 * 判定（L45637）：`L.related !== c` 时跳过，related 由 `W5` 给出：
+                 *   连线本身被选中，或任一端卡被选中。
+                 * 画法（L45660）：alpha 1、lineWidth 1.2（CSS 像素）、accent 色。
+                 * ★ 拖动位移同样要叠加（L45645-45650），否则高亮线会落在旧位置。
+                 */
+                const selCards = a.selectedCardIds ?? null;
+                const isRelated = (g: { conn: { id: string; from: string; to: string } }): boolean =>
+                    g.conn.id === a.selectedId ||
+                    (selCards ? selCards.has(g.conn.from) || selCards.has(g.conn.to) : false);
+                const highlight = allLines.filter(isRelated);
+                if (highlight.length) {
+                    const toLocal = toLocalOf(vp, k);
+                    ctx.strokeStyle = accent;
+                    ctx.globalAlpha = 1;
+                    ctx.lineWidth = 1.2;
+                    ctx.setLineDash([]);
+                    ctx.beginPath();
+                    for (const g of highlight) {
+                        const mf = transient ? transient.ids.has(g.conn.from) : false;
+                        const mt = transient ? transient.ids.has(g.conn.to) : false;
+                        const p1 = toLocal(g.startX + (mf ? (transient?.dx ?? 0) : 0), g.startY + (mf ? (transient?.dy ?? 0) : 0));
+                        const p2 = toLocal(g.endX + (mt ? (transient?.dx ?? 0) : 0), g.endY + (mt ? (transient?.dy ?? 0) : 0));
+                        const c = Math.max(40 * scale, Math.abs(p2.x - p1.x) / 2);
+                        ctx.moveTo(p1.x, p1.y);
+                        ctx.bezierCurveTo(p1.x + c, p1.y, p2.x - c, p2.y, p2.x, p2.y);
                     }
+                    ctx.stroke();
                 }
             }
         }

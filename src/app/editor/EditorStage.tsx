@@ -287,6 +287,9 @@ export function EditorStage({
         w.__esRenders = (w.__esRenders ?? 0) + 1;
     }
 
+    /** 选中卡的集合（给连线高亮用；用 memo 稳定引用）*/
+    const selectedCardIdSet = useMemo(() => new Set(selection), [selection]);
+
     const dragBase = useRef<Record<string, { x: number; y: number }> | null>(null);
 
     /**
@@ -348,6 +351,11 @@ export function EditorStage({
         },
         dark: document.documentElement.dataset.theme === "dark",
         selectedId: selectedConnection,
+        /*
+         * 选中的卡片集合 —— canvas 据此把"相关连线"画成强调色。
+         * 用 useMemo 稳定引用：否则每次渲染都是新 Set，painter 的效应会白跑一遍。
+         */
+        selectedCardIds: selectedCardIdSet,
         /* 几何快照（标的 ku）的失效键：nodes 引用变了才重算 anchor */
         nodesKey: nodes,
         /*
