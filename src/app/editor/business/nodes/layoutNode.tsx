@@ -47,6 +47,8 @@ import { normalizePolygonToOrigin } from "../layout/virtualStrip";
 import { writeUtil, revokeUtil, writtenUtilOf, currentUtilOf } from "../layout/utilWrite";
 /* 一维排版（木方）面板：算法移植自源码 wood-layout/layout.js */
 import { Wood1DPanel } from "../layout/wood1dPanel";
+import { Wood1DStage } from "../layout/wood1dStage";
+import { useWood1D } from "../layout/useWood1D";
 /* 容器轮廓导入：复用 DXF 节点同一个解析器（不新增第二套解析）*/
 import { parseDxfBytes, sha256OfBytes } from "../dxf/parse-dxf";
 
@@ -87,6 +89,14 @@ export function LayoutNode({ node }: NodeBodyProps) {
      *   不按业务系统分 —— 一件活怎么排，取决于料的形状。
      */
     const [dim, setDim] = useState<"2d" | "1d">("2d");
+
+    /*
+     * 一维排版的**参数与计算唯一持有处**（useWood1D）。
+     * 为什么提到这里：卡片上面（Wood1DPanel）和下面画布（Wood1DStage）必须同一份结果 ——
+     * 各自算一遍的话，上面改套数、下面图不跟着变。
+     * enabled = dim === "1d"：二维模式下不白算。
+     */
+    const wood1d = useWood1D(node, dim === "1d");
     /** 写回提示条（一次性文案；成功/失败都写这里）*/
     const [writeNotice, setWriteNotice] = useState("");
 
@@ -379,7 +389,19 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const expanded = doc.expandedCardId === node.id;
 
     /** 图区（排版画布）—— 全项目唯一一处（展开态与普通态共用，避免改一处漏一处）*/
-    const stageSlot = (
+    const stageSlot = dim === "1d" ? (
+        /* 一维：切割图（每根料条上依次排开的几段 + 余料）*/
+        <div className="layout-panel-canvas wood1d-panel-canvas" {...V}>
+            <Wood1DStage
+                plan={wood1d.plan}
+                emptyText={
+                    !model.hasRows
+                        ? "等待接料 · 连用料表或核对表（只处理「类别 = 木方」的行）"
+                        : "上游用料表里没有「木方」行"
+                }
+            />
+        </div>
+    ) : (
         <div className="layout-panel-canvas" {...V}>
             <LayoutStage
                 onMovePlacements={movePlacements}
@@ -457,6 +479,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             {dim === "1d" ? (
                                 <Wood1DPanel
                                     node={node}
+                                    wood={wood1d}
                                     onWriteBack={(it) => doWriteUtil(it.category, it.name, it.util)}
                                     onRevoke={(category, name) => doRevokeUtil(category, name)}
                                 />
@@ -1002,9 +1025,8 @@ export function LayoutNode({ node }: NodeBodyProps) {
               ⚠ 显隐用"选中态"（active），不要用 editable：
                 editable 含 EDITABLE_SCALE_THRESHOLD = 0.72，缩小时面板会整块消失。
             */}
-            {/* 画布面板（排样图）是二维专属：一维没有 savedResult 排样图，
-               显示空的/上一版二维图会误导 → 一维下整块不渲染 */}
-            {dim === "2d" && (
+            {/* 画布面板：**二维和一维都有**（用户 2026-11-11：上设置区、下排版图）。
+                二维放 LayoutStage（排样图），一维放 Wood1DStage（切割图）—— 见 stageSlot */}
             <DropPanel
                 active={isActive}
                 expanded={expanded}
@@ -1017,7 +1039,6 @@ export function LayoutNode({ node }: NodeBodyProps) {
             >
                 {stageSlot}
             </DropPanel>
-            )}
         </>
     );
 }

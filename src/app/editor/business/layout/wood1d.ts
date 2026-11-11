@@ -245,21 +245,65 @@ export type WoodGroupResult = {
     desc: string;
     name: string;
     stockCm: number;
-    /** 原料根数 */
+    /** 原料根数（sets 套排下来的总根数）*/
     stockCount: number;
-    /** 利用率 0~1（已排长度 ÷ 总原料长度）*/
+    /**
+     * ★ 反推利用率（0~1，可 >1）—— 这才是要写回用料表第 8 列的数。
+     *   = 单套净用量 ÷ 单套排版用量（solveUtilization）。
+     *   ⚠ 不是装箱密度！排版只负责算「用掉几根料」，利用率是拿它反推用料表那些行。
+     */
     utilization: number;
+    /** 装箱密度 = 已排长度 ÷ 总原料长度（画布/密度显示用，不写回）*/
+    fillRate: number;
+    /** 单套净用量（条）= Σ(零件长 × 单套件数) ÷ 原料长 */
+    netQtyPerSet: number;
+    /** 单套排版用量（条）= 总根数 ÷ 套数 */
+    layoutQtyPerSet: number;
     /** 逐根的切割方案 */
     stocks: WoodStock[];
     /** 本组零件总长度（cm，含刀口）*/
     usedLengthCm: number;
-    /** 逐根明细（给画布画）*/
+    /** 超长件计数（零件比原料长）*/
     oversizeCount: number;
 };
 
 /**
- * 跑一维排版：按套数把每个组装箱，算根数与利用率。
- * 对应源码 layoutWood（L198-255）。
+ * 反算利用率：让「净用量 ÷ 利用率」正好等于排版用量。
+ *   实际用量 = 净用量 ÷ 利用率   →   利用率 = 净用量 ÷ 排版用量
+ *
+ * 对应源码 materialUsage.js:201 solveUtilization，逐行等价（用户 2026-11-11 确认这是正解）：
+ *   ★ 故意不设上限 —— 排版用量比净用量还小时，利用率 >100% 是正常结果（源码 2026-10-17 用户口径），
+ *     拦了反而写不回。只拦两种算不出：净用量 ≤ 0、排版用量 ≤ 0。
+ *
+ * @param netQty    单套净用量（用料表那些行算出来的，见下）
+ * @param targetQty 单套排版用量（排版结果给的：总根数 ÷ 套数）
+ */
+export function solveUtilization(netQty: number, targetQty: number): { ok: boolean; util?: number; reason?: string } {
+    const net = num(netQty);
+    const target = num(targetQty);
+    if (!(net > 0)) return { ok: false, reason: "该规格净用量为 0，算不出利用率" };
+    if (!(target > 0)) return { ok: false, reason: "排版用量必须大于 0" };
+    const util = net / target;
+    if (!(util > 0)) return { ok: false, reason: "算不出有效利用率" };
+    return { ok: true, util };
+}
+
+/**
+ * 单套净用量（木方口径，条）= Σ(零件长cm × 单套件数) ÷ 原料长cm。
+ *
+ * 对应 material-rules.json 木方 netUsage `=J{row}*N{row}/@woodLengthDiv`
+ *   （J=长度cm、N=数量、@woodLengthDiv=原料长mm÷10=原料长cm，见 calculator.js:64）。
+ * 源码分子本可写成「实际用量 × 原利用率」（WoodPage.jsx:814，因为它有核算表），
+ * 我们没有核算表，直接用净用量公式从用料表 12 列算 —— 两者恒等，这是等价替换。
+ */
+export function woodNetQtyPerSet(parts: readonly WoodPart[], stockCm: number): number {
+    if (!(stockCm > 0)) return 0;
+    return parts.reduce((s, p) => s + num(p.lenCm) * num(p.qty), 0) / stockCm;
+}
+
+/**
+ * 跑一维排版：按套数把每个组装箱，算根数、装箱密度，并**反推利用率**。
+ * 对应源码 layoutWood（L198-255）+ 反推那一步（源码在写回时才做，这里一并算出，供连线）。
  */
 export function layoutWood(
     groups: readonly WoodGroup[],
@@ -267,19 +311,28 @@ export function layoutWood(
     kerfMm: number = DEFAULT_KERF_MM,
 ): WoodGroupResult[] {
     const kerfCm = num(kerfMm) / 10;                 // mm → cm（源码同口径）
+    const nSets = num(sets) > 0 ? num(sets) : 1;
     const out: WoodGroupResult[] = [];
     for (const g of groups) {
-        const { stocks, oversizeCount } = packGroup(g.parts, sets, g.stockCm, kerfCm);
+        const { stocks, oversizeCount } = packGroup(g.parts, nSets, g.stockCm, kerfCm);
         const totalStockCm = stocks.length * g.stockCm;
         const usedLengthCm = stocks.reduce((n, s) => n + s.used, 0);
+        /* 单套净用量：parts.qty 是单套件数（buildWoodGroups 里没乘套数），÷ 原料长 = 条 */
+        const netQtyPerSet = woodNetQtyPerSet(g.parts, g.stockCm);
+        /* 单套排版用量：总根数 ÷ 套数（整根不能拆给每套，取平均，源码 usageDiff.js:11-14 同口径）*/
+        const layoutQtyPerSet = stocks.length / nSets;
+        /* ★ 利用率 = 净 ÷ 排版（反推），不是 usedLength ÷ totalStock（那是装箱密度 fillRate）*/
+        const solved = solveUtilization(netQtyPerSet, layoutQtyPerSet);
         out.push({
             key: g.key,
             desc: g.desc,
             name: g.name,
             stockCm: g.stockCm,
             stockCount: stocks.length,
-            /* 利用率 = 已排长度 ÷ 总原料长度（含刀口占用，与源码 layoutWood 同口径）*/
-            utilization: totalStockCm > 0 ? usedLengthCm / totalStockCm : 0,
+            utilization: solved.ok ? solved.util! : 0,
+            fillRate: totalStockCm > 0 ? usedLengthCm / totalStockCm : 0,
+            netQtyPerSet,
+            layoutQtyPerSet,
             stocks,
             usedLengthCm,
             oversizeCount,
@@ -374,4 +427,98 @@ export function layoutQtyPerSet(
     const perSetStocks = num(r.stockCount) / n;
     const isVolume = String(unit ?? "").trim() === "m³";
     return isVolume ? perSetStocks * stockVolumeM3(r) : perSetStocks;
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+ * 一维排版方案 → 画布数据（单位统一 mm，因为画布坐标就是 mm）
+ * ──────────────────────────────────────────────────────────────────────
+ * 对应源码 layout.js:329-359 `buildOneDPlan`，字段逐个对齐：
+ *   { kerfMm, sets, sectionMissingCount,
+ *     groups: [{ key, name, wMm, hMm, stockMm, count, utilization,
+ *                stocks: [{ cuts: [{ lenMm, name }], wasteMm }] }] }
+ *
+ * ★ 为什么画布数据要单独一份（不直接把 cm 结构丢给画布）：
+ *   画布是世界坐标（mm），算法内部是 cm；在边界处转一次、只转一次，
+ *   画布侧不再做任何单位换算 —— 少一处换算 = 少一处算错的机会。
+ *
+ * ★ cuts 的 name 用「长度(cm)」当身份（照源码注释 L326-328）：
+ *   一维的"零件"就是一段长度，同长度的件在 packGroup 里本来就合并计数，
+ *   画布按它取色 → 同一零件跨料条同色。
+ * ══════════════════════════════════════════════════════════════════════ */
+export type OneDCut = { lenMm: number; /** 身份 = 长度(cm) 字符串，画布按它取色 */ name: string };
+export type OneDStock = { cuts: OneDCut[]; wasteMm: number };
+export type OneDGroup = {
+    key: string;
+    name: string;
+    /** 截面宽/高（mm）*/
+    wMm: number;
+    hMm: number;
+    /** 原料长度（mm）*/
+    stockMm: number;
+    /** 根数 */
+    count: number;
+    /** 利用率 0~1 */
+    utilization: number;
+    stocks: OneDStock[];
+};
+export type OneDPlan = {
+    kerfMm: number;
+    sets: number;
+    /** 描述解析不出截面的组数（画布汇总提示用；漏传会让提示永远不显示）*/
+    sectionMissingCount: number;
+    /**
+     * 异常明细（截面缺失 / 原料长兜底），界面逐条显示。
+     * 源码只传了 sectionMissingCount（一个数）；我们要在卡片里列出**哪一条**有问题，
+     * 所以把 prepareWoodLayout 的 issues 原样带出来 —— 明细仍然只有一个来源。
+     */
+    issues: { key: string; reason: string }[];
+    groups: OneDGroup[];
+};
+
+/** cm → mm，保留 2 位（照源码 cm2mm）*/
+function cm2mm(cm: number): number {
+    return Math.round(num(cm) * 10 * 100) / 100;
+}
+
+/**
+ * 一维排版 → 画布方案。
+ *
+ * @param rows   用料表 12 列
+ * @param opts.sets 生产套数；不传 / <=0 → 用拐点建议值（源码同口径）
+ */
+export function buildOneDPlan(
+    rows: readonly string[][],
+    opts: { kerfMm?: number; sets?: number | null } = {},
+): OneDPlan {
+    const kerfMm = num(opts.kerfMm) > 0 ? num(opts.kerfMm) : DEFAULT_KERF_MM;
+    const prepared = prepareWoodLayout(rows, kerfMm);
+    const useSets = num(opts.sets) > 0 ? num(opts.sets) : prepared.autoSets;
+    if (!prepared.groups.length) {
+        return { kerfMm, sets: useSets, sectionMissingCount: 0, issues: prepared.issues, groups: [] };
+    }
+    const res = layoutWood(prepared.groups, useSets, kerfMm);
+    const byKey = new Map(prepared.groups.map((g) => [g.key, g]));
+    return {
+        kerfMm,
+        sets: useSets,
+        sectionMissingCount: prepared.groups.filter((g) => g.sectionMissing).length,
+        issues: prepared.issues,
+        groups: res.map((r) => {
+            const g = byKey.get(r.key);
+            return {
+                key: r.key,
+                name: g?.name || r.name || r.key,
+                wMm: num(g?.widthMm),
+                hMm: num(g?.heightMm),
+                stockMm: cm2mm(r.stockCm),
+                count: r.stockCount,
+                utilization: Number(r.utilization) || 0,
+                stocks: r.stocks.map((s) => ({
+                    cuts: s.cuts.map((lenCm) => ({ lenMm: cm2mm(lenCm), name: String(num(lenCm)) })),
+                    /* free 是剩余可用长度（cm），×10 → 余料 mm */
+                    wasteMm: cm2mm(s.free),
+                })),
+            };
+        }),
+    };
 }

@@ -4,7 +4,7 @@
  * 覆盖：
  *   A 分组（按原料规格；截面只从描述解析）
  *   B 装箱（长料优先、刀口、超长件单独占一根）
- *   C 利用率（已排长 ÷ 总原料长）
+ *   C 两个量分开验：装箱密度 fillRate（含刀口）vs 反推利用率 utilization（净÷排版）+ solveUtilization
  *   D 拐点扫描
  *   E 用量换算（按条 / 按立方）
  *   F 异常提示（截面缺失、原料长度兜底）
@@ -16,6 +16,7 @@ import {
     layoutWood,
     prepareWoodLayout,
     layoutQtyPerSet,
+    solveUtilization,
     DEFAULT_STOCK_CM,
     DEFAULT_KERF_MM,
 } from "@/app/editor/business/layout/wood1d";
@@ -97,17 +98,37 @@ const HEAD = mk(["类别", "名称", "子部件名称", "尺寸", "数量", "包
     eq("B7 套数 3 → 排 3 个件", r3.stocks.reduce((n, s) => n + s.cuts.length, 0), 3);
 }
 
-/* ══════ C 利用率 ══════ */
+/* ══════ C 两个量分开验：装箱密度 vs 反推利用率 ══════ */
 {
-    /* 一根 200cm 原料，装 2 个 83cm（含刀口 0.3×2）→ used = 166.6，util = 166.6/200 */
+    /* 一根 200cm 原料装 2 个 83cm（刀口 0.3）→ used = 83.3×2 = 166.6 */
     const res = layoutWood(
         [{ key: "k", desc: "2000*17*27", name: "2000*17*27", stockCm: 200, stockFromDefault: false, widthMm: 17, heightMm: 27, sectionMissing: false, maxLenCm: 83, parts: [{ lenCm: 83, qty: 2 }] }],
         1,
         DEFAULT_KERF_MM,
     );
-    eq("C1 一根够用", res[0].stockCount, 1);
-    near("C2 利用率 = 166.6/200", res[0].utilization, 166.6 / 200);
-    ok("C3 利用率在 0~1 之间", res[0].utilization > 0 && res[0].utilization <= 1);
+    const r = res[0];
+    eq("C1 一根够用", r.stockCount, 1);
+    /* ① 装箱密度：含刀口 —— 只给画布看，不写回 */
+    near("C2 fillRate = 已排长(含刀口)÷总原料 = 166.6/200", r.fillRate, 166.6 / 200);
+    /* ② 反推利用率（写回用料表的那个）：净 ÷ 排版，分子不含刀口 */
+    near("C3 netQtyPerSet = 83×2÷200 = 0.83", r.netQtyPerSet, 0.83);
+    near("C4 layoutQtyPerSet = 1根÷1套 = 1", r.layoutQtyPerSet, 1);
+    near("C5 utilization = 净÷排版 = 0.83/1", r.utilization, 0.83);
+    /* ★ 这条钉死"别再搞混"：两者不相等，差的就是刀口 */
+    ok("C6 反推利用率 ≠ 装箱密度（差刀口）", Math.abs(r.utilization - r.fillRate) > 1e-6, {
+        util: r.utilization, fill: r.fillRate,
+    });
+}
+
+/* ══════ C' solveUtilization：源码 materialUsage.js:201 逐行等价 ══════ */
+{
+    ok("C7 净用量 0 → 拒绝", solveUtilization(0, 5).ok === false);
+    ok("C8 排版用量 0 → 拒绝", solveUtilization(3, 0).ok === false);
+    ok("C9 负数 → 拒绝", solveUtilization(-1, 2).ok === false);
+    near("C10 3.935÷5 = 0.787", solveUtilization(3.935, 5).util ?? 0, 0.787, 1e-9);
+    /* ★ 源码 208 行：故意不设上限（牛皮按填充密度折算会 >100%，拦了就写不回）*/
+    near("C11 利用率可 >1（不拦）", solveUtilization(6, 5).util ?? 0, 1.2);
+    ok("C12 >1 时仍 ok", solveUtilization(6, 5).ok === true);
 }
 
 /* ══════ D 拐点扫描 ══════ */
