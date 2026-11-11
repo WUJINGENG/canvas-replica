@@ -17213,9 +17213,9 @@ function boxBlurChannel(src, width, height, opts = {}) {
 
 // src/app/editor/business/contour/algo/vision.ts
 function pointLineDistance(p, p1, p2) {
-  const num7 = Math.abs((p2.y - p1.y) * p.x - (p2.x - p1.x) * p.y + p2.x * p1.y - p2.y * p1.x);
+  const num8 = Math.abs((p2.y - p1.y) * p.x - (p2.x - p1.x) * p.y + p2.x * p1.y - p2.y * p1.x);
   const den = Math.sqrt(Math.pow(p2.y - p1.y, 2) + Math.pow(p2.x - p1.x, 2));
-  return den === 0 ? Math.sqrt(Math.pow(p.x - p1.x, 2) + Math.pow(p.y - p1.y, 2)) : num7 / den;
+  return den === 0 ? Math.sqrt(Math.pow(p.x - p1.x, 2) + Math.pow(p.y - p1.y, 2)) : num8 / den;
 }
 function simplifyPoints(points, epsilon) {
   if (points.length < 3) return points;
@@ -20212,58 +20212,102 @@ function buildOneDPlan(rows, opts = {}) {
   };
 }
 
-// src/app/editor/business/layout/util2d.ts
+// src/app/editor/business/layout/materialRules.ts
+var REMARK_DEFAULTS = {
+  \u73AF\u4FDD\u677F\u6750: { v1: 1220, v2: 2440 },
+  \u5C01\u677F: { v1: 1920, v2: 920 },
+  \u5939\u677F: { v1: 1920, v2: 920 },
+  \u6728\u65B9: { v1: 2e3 },
+  \u5934\u5C42\u725B\u76AE: { v1: 95 },
+  \u4EBA\u9020\u9769: { v1: 1.4 },
+  \u5E03\u7C7B: { v1: 1.42 },
+  \u8F85\u5E03: { v1: 1.55 },
+  \u5377\u68C9: { v1: 2.16 },
+  \u5305\u88C5\u7EB8: { v1: 2.16 },
+  \u4E1D\u68C9: { v1: 2.16 },
+  /* ② 内联默认值（materials[] 块内，不是全局表）*/
+  \u6D77\u7EF5: { v1: 1500 },
+  \u4E73\u80F6: { v1: 1500 },
+  \u8BB0\u5FC6\u68C9: { v1: 1500 }
+};
 var num2 = (v) => {
   const n = parseFloat(String(v ?? ""));
   return Number.isFinite(n) ? n : 0;
 };
+function parenthesisContent(remark) {
+  const s = String(remark ?? "");
+  const m = s.match(/[（(]([^（）()]*)[）)]/);
+  return m ? m[1] : "";
+}
+function parseRemarkParams(remark, category) {
+  const text = parenthesisContent(remark);
+  const nums = text.match(/\d+(\.\d+)?/g) ?? [];
+  const d = REMARK_DEFAULTS[String(category ?? "").trim()] ?? {};
+  const v1 = nums.length > 0 ? parseFloat(nums[0] ?? "") : 0;
+  const v2 = nums.length > 1 ? parseFloat(nums[1] ?? "") : 0;
+  return { v1: v1 || d.v1 || 0, v2: v2 || d.v2 || 0, text };
+}
+function placeholdersOf(v1, v2) {
+  return {
+    fabricCoeff: (v1 || 1.4) - 0.01,
+    boardCoeff: (v1 || 1220) * (v2 || 2440) / 1e6,
+    spongeDivisor: 2e3 * (v1 || 1500) / 1e6,
+    leatherCoeff: 825 / ((v1 || 95) * 10),
+    woodLengthDiv: (v1 || 2e3) / 10
+  };
+}
+function materialKindOf(category) {
+  const c = String(category ?? "").trim();
+  if (/板材|封板|夹板/.test(c)) return "board";
+  if (/海绵|乳胶|记忆棉/.test(c)) return "sponge";
+  if (/头层牛皮/.test(c)) return "leather";
+  if (/人造革|布类|辅布/.test(c)) return "fabric";
+  if (c === "\u6728\u65B9") return "wood";
+  return "generic";
+}
 function splitSize2(size) {
   return String(size ?? "").replace(/\s/g, "").split(/[*×/]/);
 }
-function rowNetAreaMm2(row) {
+function netUsageOf(kind, row, ph) {
   const seg = splitSize2(String(row[COL.size] ?? ""));
   const lenCm = num2(seg[0]);
   const widCm = num2(seg[1]);
   const qty = num2(row[COL.qty]);
-  if (!(lenCm > 0) || !(widCm > 0) || !(qty > 0)) return 0;
-  return lenCm * widCm * qty * 100;
-}
-function rowUtil(row) {
-  return num2(row[COL.utilization]);
-}
-function avgUtilOf(rows) {
-  let sum = 0;
-  let n = 0;
-  for (const r2 of rows) {
-    if (num2(r2[COL.qty]) > 0 && rowUtil(r2) > 0) {
-      sum += rowUtil(r2);
-      n += 1;
-    }
+  if (!(qty > 0)) return 0;
+  if (kind === "wood") {
+    if (!(lenCm > 0) || !(ph.woodLengthDiv > 0)) return 0;
+    return lenCm * qty / ph.woodLengthDiv;
   }
-  return n > 0 ? sum / n : 0;
+  if (kind === "generic") return qty;
+  if (!(lenCm > 0) || !(widCm > 0)) return 0;
+  return lenCm * widCm * qty / 1e4;
 }
-function actualAreaMm2(rows) {
-  let sum = 0;
-  for (const r2 of rows) {
-    const net = rowNetAreaMm2(r2);
-    if (!(net > 0)) continue;
-    const u = rowUtil(r2);
-    sum += net / (u > 0 ? u : 1);
+function actualUsageOf(kind, row, ph) {
+  const net = netUsageOf(kind, row, ph);
+  if (!(net > 0)) return 0;
+  const u = num2(row[COL.utilization]);
+  const util = u > 0 ? u : 1;
+  switch (kind) {
+    case "board":
+      return ph.boardCoeff > 0 ? net / ph.boardCoeff / util : 0;
+    case "sponge":
+      return ph.spongeDivisor > 0 ? net / ph.spongeDivisor / util : 0;
+    case "leather":
+      return ph.leatherCoeff > 0 ? net * 10.7 / ph.leatherCoeff / util : 0;
+    case "fabric":
+      return ph.fabricCoeff > 0 ? net / ph.fabricCoeff / util : 0;
+    case "wood":
+      return net / util;
+    default:
+      return net / util;
   }
-  return sum;
 }
-function solveUtilization2D(rows, consumeAreaMm2) {
-  const consume = num2(consumeAreaMm2);
-  const actual = actualAreaMm2(rows);
-  const avgRaw = avgUtilOf(rows);
-  if (!(actual > 0)) return { ok: false, reason: "\u8BE5\u7C7B\u522B\u51C0\u7528\u91CF\u4E3A 0\uFF08\u5C3A\u5BF8\u7F3A\u5BBD\u6216\u6570\u91CF\u4E3A 0\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387" };
-  if (!(consume > 0)) return { ok: false, reason: "\u6392\u7248\u6D88\u8017\u9762\u79EF\u4E3A 0\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387" };
-  const avgFallback = !(avgRaw > 0);
-  const avg = avgFallback ? 1 : avgRaw;
-  const util = actual * avg / consume;
-  if (!(util > 0)) return { ok: false, reason: "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387" };
-  return { ok: true, util, ...avgFallback ? { avgFallback } : {} };
-}
+
+// src/app/editor/business/layout/util2d.ts
+var num3 = (v) => {
+  const n = parseFloat(String(v ?? ""));
+  return Number.isFinite(n) ? n : 0;
+};
 function polygonAreaMm2(points) {
   if (!points || points.length < 3) return 0;
   let sum = 0;
@@ -20274,52 +20318,130 @@ function polygonAreaMm2(points) {
   }
   return Math.abs(sum / 2);
 }
-function layoutUsedAreaOf(result, opts) {
-  if (!result) return 0;
-  const plateL = num2(result.costproPlateL) || num2(result.plateL) || num2(opts.plateL);
-  const plateW = num2(result.costproPlateW) || num2(result.plateW) || num2(opts.plateW);
-  const containers = opts.containerAreas ?? [];
-  const irregular = containers.length > 0;
-  const plates = result.plates ?? [];
-  if (plates.length) {
-    let sum = 0;
-    for (let i2 = 0; i2 < plates.length; i2 += 1) {
-      const p = plates[i2];
-      const isLast = p.isLast === true || i2 === plates.length - 1;
-      if (!isLast) {
-        const full = num2(p.sheetAreaMm2) || (irregular ? num2(containers[i2]) : 0) || (plateL > 0 && plateW > 0 ? plateL * plateW : 0);
-        sum += full;
-        continue;
-      }
-      if (irregular) {
-        const area = num2(p.sheetAreaMm2) || num2(containers[i2]);
-        const pct = num2(p.utilization);
-        if (area > 0 && pct > 0) {
-          sum += pct / 100 * area;
-          continue;
-        }
-        if (num2(p.usedMm) > 0 && plateW > 0) {
-          sum += num2(p.usedMm) * plateW;
-          continue;
-        }
-        sum += area;
-        continue;
-      }
-      const usedLen = num2(p.usedMm) || num2(p.nestLengthMm);
-      if (usedLen > 0 && plateW > 0) {
-        sum += usedLen * plateW;
-        continue;
-      }
-      sum += num2(p.sheetAreaMm2) || (plateL > 0 && plateW > 0 ? plateL * plateW : 0);
+function rowUtil(row) {
+  return num3(row[COL.utilization]);
+}
+function avgUtilOf(rows) {
+  let sum = 0;
+  let n = 0;
+  for (const r2 of rows) {
+    if (num3(r2[COL.qty]) > 0 && rowUtil(r2) > 0) {
+      sum += rowUtil(r2);
+      n += 1;
     }
-    return sum;
   }
-  const stripW = num2(result.stripWidth);
-  const wid = plateW;
-  if (stripW > 0 && wid > 0) return stripW * wid;
-  const sheets = num2(result.sheets) || num2(result.costproSheets);
-  if (sheets > 0 && plateL > 0 && plateW > 0) return sheets * plateL * plateW;
-  return 0;
+  return n > 0 ? sum / n : 0;
+}
+function actualUsageSumOf(category, rows) {
+  const kind = materialKindOf(category);
+  let sum = 0;
+  for (const row of rows) {
+    const p = parseRemarkParams(String(row[COL.remark] ?? ""), category);
+    const ph = placeholdersOf(p.v1, p.v2);
+    sum += actualUsageOf(kind, row, ph);
+  }
+  return sum;
+}
+function solveUtilization2D(input) {
+  const rows = input.rows ?? [];
+  const actualSum = actualUsageSumOf(input.category, rows);
+  if (!(actualSum > 0)) {
+    return { ok: false, reason: "\u8BE5\u6876\u51C0\u7528\u91CF\u4E3A 0\uFF08\u5C3A\u5BF8\u7F3A\u5BBD/\u7F3A\u957F\u6216\u6570\u91CF\u4E3A 0\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387", actualSum };
+  }
+  const consume = num3(input.usage?.value);
+  if (!(consume > 0)) {
+    return { ok: false, reason: "\u6392\u7248\u7528\u91CF\u4E3A 0\uFF08\u62FF\u4E0D\u5230\u5F20\u6570/\u957F\u5EA6/\u9762\u79EF\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387", actualSum };
+  }
+  const avgRaw = avgUtilOf(rows);
+  const avgFallback = !(avgRaw > 0);
+  const avg = avgFallback ? 1 : avgRaw;
+  const util = actualSum * avg / consume;
+  if (!(util > 0)) return { ok: false, reason: "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387", actualSum };
+  return { ok: true, util, actualSum, ...avgFallback ? { avgFallback } : {} };
+}
+
+// src/app/editor/business/layout/usage.ts
+var STRIP_LENGTH_CATEGORIES = ["\u4EBA\u9020\u9769", "\u5E03\u7C7B", "\u8F85\u5E03"];
+var HIDE_BASE = 825;
+var HIDE_VERSION_SCALE = 10;
+var M2_TO_SF = 10.76;
+function genericUsage(input) {
+  if (input.mode === "strip") {
+    const used = Number(input.stripUsedMm) || 0;
+    if (!(used > 0)) return null;
+    return {
+      value: used / 1e3,
+      formula: `\u5377\u6750\u6392\u7248\u957F\u5EA6 ${Math.round(used)} mm \u2192 ${(used / 1e3).toFixed(3)} \u7C73\uFF08\xF71000 \u662F\u6BEB\u7C73\u6362\u7C73\uFF0C\u4E0D\u662F\u5BBD\u5E45\uFF1B\u5BBD\u5E45\u4E0D\u53C2\u4E0E\uFF09`
+    };
+  }
+  const L = Number(input.plateL) || 0;
+  if (!(L > 0)) return null;
+  const n = Number(input.sheets) || input.plates.length || 0;
+  if (n <= 0) return null;
+  const last = input.plates.length ? Number(input.plates[input.plates.length - 1].usedMm) || 0 : 0;
+  return {
+    value: n - 1 + last / L,
+    formula: `${n} \u5F20 = \u524D ${Math.max(0, n - 1)} \u5F20\u6574\u5F20 + \u672B\u5F20\u5B9E\u6392 ${Math.round(last)} mm \xF7 \u677F\u957F ${Math.round(L)} mm`
+  };
+}
+function layoutUsageOf(input) {
+  const n = Number(input.sets) > 0 ? Number(input.sets) : 1;
+  if (input.category === "\u5934\u5C42\u725B\u76AE" && input.mode === "sheets") {
+    const plates = input.plates;
+    const areas = input.containersAreaM2;
+    const version = Number(input.hideVersion) || 0;
+    if (plates.length && areas && areas.length === plates.length && version > 0) {
+      const full = HIDE_BASE / (version * HIDE_VERSION_SCALE);
+      let sum = 0;
+      let ok2 = true;
+      const flags = [];
+      plates.forEach((p, i2) => {
+        const areaM22 = Number(areas[i2]) || 0;
+        if (!(areaM22 > 0)) {
+          ok2 = false;
+          return;
+        }
+        const last = typeof p.isLast === "boolean" ? p.isLast : i2 === plates.length - 1;
+        const fill = Number(p.fillDensity) || 0;
+        const denom = last && fill > 0 ? full / (fill / 100) : full;
+        sum += areaM22 * M2_TO_SF / denom;
+        flags[i2] = last && fill > 0;
+      });
+      if (ok2 && sum > 0) {
+        return {
+          value: sum / n,
+          formula: `\u725B\u76AE\u9010\u5F20\uFF1A\u7248\u672C\u6570 ${version}\uFF5C\u6EE1\u76AE\u5F53\u91CF ${full.toFixed(4)}\uFF5C` + plates.map(
+            (p, i2) => `#${i2 + 1} ${(Number(areas[i2]) || 0).toFixed(3)}m\xB2${flags[i2] ? `\xD7\u5BC6\u5EA6${Number(p.fillDensity).toFixed(1)}%\uFF08\u5B98\u65B9\u6700\u540E\u4E00\u5F20\uFF09` : "\uFF08\u6EE1\u76AE\uFF09"}`
+          ).join(" ")
+        };
+      }
+    }
+  }
+  if (STRIP_LENGTH_CATEGORIES.includes(input.category)) {
+    let usedMm = 0;
+    let how = "";
+    if (input.mode === "strip") {
+      usedMm = Number(input.stripUsedMm) || 0;
+      how = "\u5377\u6750\u6392\u7248\u957F\u5EA6";
+    } else {
+      const L = Number(input.plateL) || 0;
+      const sheetN = Number(input.sheets) || input.plates.length || 0;
+      if (L > 0 && sheetN > 0) {
+        const lastUsed = input.plates.length ? Number(input.plates[input.plates.length - 1].usedMm) || 0 : 0;
+        usedMm = (sheetN - 1) * L + lastUsed;
+        how = `\u56FA\u5B9A\u677F\u6750 ${sheetN} \u5F20 \xD7 \u677F\u957F ${Math.round(L)} mm\uFF08\u672B\u5F20\u5B9E\u6392 ${Math.round(lastUsed)} mm\uFF09`;
+      }
+    }
+    if (usedMm > 0) {
+      return {
+        value: usedMm / 1e3 / n,
+        formula: `${input.category} \u6392\u7248\u957F\u5EA6 ${Math.round(usedMm)} mm \u2192 ${(usedMm / 1e3).toFixed(3)} \u7C73\uFF08${how}\uFF1B\xF71000 \u662F\u6BEB\u7C73\u6362\u7C73\uFF0C\u4E0D\u662F\u5BBD\u5E45\uFF1B\u5BBD\u5E45\u4E0D\u53C2\u4E0E\uFF09`
+      };
+    }
+  }
+  const u = genericUsage(input);
+  if (!u || !(u.value > 0)) return { value: 0, formula: "" };
+  return { value: u.value / n, formula: `${u.formula}\uFF5C\xF7 \u5957\u6570 ${n}` };
 }
 
 // src/app/editor/business/transform/transformSpec.ts
@@ -21753,26 +21875,35 @@ var nestingProducer = (node, ctx) => {
     }
   }
   const results = layout?.results ?? {};
-  const categories = Object.keys(results);
-  if (categories.length) {
+  const bucketKeys = Object.keys(results);
+  if (bucketKeys.length) {
     const tableRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
-    const materialWidthMm = Number(layout?.params?.binWidth) || 0;
     const materialLengthMm = Number(layout?.params?.binLength) || 0;
-    const containerAreas = (layout?.containers ?? []).map(
-      (c) => polygonAreaMm2(c?.points ?? [])
+    const containerAreasM2 = (layout?.containers ?? []).map(
+      (c) => polygonAreaMm2(c?.points ?? []) / 1e6
     );
-    for (const rawKey of categories) {
+    for (const rawKey of bucketKeys) {
       const result = results[rawKey];
       if (!result) continue;
       const category = rawKey.trim();
-      const rowsOfCat = tableRows.filter((r2) => String(r2[COL.category] ?? "").trim() === category);
-      if (!rowsOfCat.length) continue;
-      const consume = layoutUsedAreaOf(result, {
-        plateL: materialLengthMm,
-        plateW: materialWidthMm,
-        containerAreas
+      const rowsOfBucket = tableRows.filter(
+        (r2) => String(r2[COL.category] ?? "").trim() === category
+      );
+      if (!rowsOfBucket.length) continue;
+      const vers = rowsOfBucket.map((r2) => parseRemarkParams(String(r2[COL.remark] ?? ""), category).v1).filter((v) => v > 0);
+      const hideVersion = vers.length ? vers.reduce((a, b) => a + b, 0) / vers.length : 0;
+      const usage = layoutUsageOf({
+        category,
+        mode: result.mode === "strip" ? "strip" : "sheets",
+        stripUsedMm: Number(result.stripWidth) || 0,
+        plateL: materialLengthMm || Number(result.costproPlateL) || 0,
+        sheets: Number(result.sheets) || Number(result.costproSheets) || (result.costproPlates?.length ?? 0),
+        plates: result.costproPlates ?? [],
+        ...containerAreasM2.length ? { containersAreaM2: containerAreasM2 } : {},
+        hideVersion,
+        sets: 1
       });
-      const solved = solveUtilization2D(rowsOfCat, consume);
+      const solved = solveUtilization2D({ category, rows: rowsOfBucket, usage });
       if (!solved.ok || !(solved.util > 0)) continue;
       out.push({
         fromNodeId: node.id,
@@ -24808,7 +24939,7 @@ function filterGroupsBySystem(grouping, systems) {
 }
 
 // src/app/editor/business/bom/bomExportData.ts
-var num3 = (v) => {
+var num4 = (v) => {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
 };
@@ -24816,9 +24947,9 @@ var round6 = (n) => Math.round(n * 1e6) / 1e6;
 function buildBomExportGroups(groups) {
   return groups.map((g) => {
     const items = g.items.map((it) => {
-      const quantity = num3(it.quantity);
-      const price = num3(it.price);
-      const amount = Number.isFinite(Number(it.amount)) && Number(it.amount) !== 0 ? num3(it.amount) : round6(quantity * price);
+      const quantity = num4(it.quantity);
+      const price = num4(it.price);
+      const amount = Number.isFinite(Number(it.amount)) && Number(it.amount) !== 0 ? num4(it.amount) : round6(quantity * price);
       return {
         system: String(g.sys ?? ""),
         process: String(it.process ?? ""),
@@ -26556,9 +26687,9 @@ function BomNode({ node }) {
             /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: it.name }) }),
             /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell", title: it.desc, ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: it.desc }) }),
             /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: it.unit }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: num4(it.quantity) }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: num4(it.price) }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: num4(it.amount) }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: num5(it.quantity) }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: num5(it.price) }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: num5(it.amount) }) }),
             /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell", ...V })
           ] }, it.__seq)
         )) : null,
@@ -26586,7 +26717,7 @@ function BomNode({ node }) {
               /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell", ...V }),
               /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { colSpan: 2, className: "review-cell", ...V }),
               /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell sub-lb num", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "cn", ...V, children: "\u603B\u8BA1" }) }),
-              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num sub-val", ...V, children: num4(g.total) }),
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num sub-val", ...V, children: num5(g.total) }),
               /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num sub-pct", ...V, children: g.pct.toFixed(1) + "%" })
             ]
           }
@@ -26782,7 +26913,7 @@ function money(n) {
   const v = Number(n) || 0;
   return v >= 100 ? v.toFixed(2) : v.toFixed(4);
 }
-function num4(n) {
+function num5(n) {
   const v = Number(n) || 0;
   return v === 0 ? "\u2014" : String(Math.round(v * 1e4) / 1e4);
 }
@@ -27929,15 +28060,15 @@ async function computeWasteForParts(parts, {
 var import_react15 = __toESM(require_react(), 1);
 
 // src/app/editor/business/dxf/svg-path.js
-var num5 = (n) => Math.round(n * 100) / 100;
+var num6 = (n) => Math.round(n * 100) / 100;
 function toPathAttr(points, tf) {
   if (!points || points.length < 2) return "";
   const at = tf || ((x2, y) => [x2, -y]);
   const [x0, y0] = at(points[0][0], points[0][1]);
-  let d = `M${num5(x0)} ${num5(y0)}`;
+  let d = `M${num6(x0)} ${num6(y0)}`;
   for (let i2 = 1; i2 < points.length; i2++) {
     const [x2, y] = at(points[i2][0], points[i2][1]);
-    d += `L${num5(x2)} ${num5(y)}`;
+    d += `L${num6(x2)} ${num6(y)}`;
   }
   return `${d}Z`;
 }
@@ -27964,7 +28095,7 @@ var import_jsx_runtime16 = __toESM(require_jsx_runtime(), 1);
 var STROKE_PX = 1;
 var ACTIVE_STROKE_PX = 2;
 var HIT_STROKE_PX = 12;
-var num6 = (n) => Math.round(n * 100) / 100;
+var num7 = (n) => Math.round(n * 100) / 100;
 function boundsOf(parts) {
   let minX = Infinity;
   let minY = Infinity;
@@ -28012,7 +28143,7 @@ function DxfVectorCanvas({
     /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { ref: canvasRef, className: "biz-dxf-vector-canvas", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
       "svg",
       {
-        viewBox: `${num6(viewBox.x)} ${num6(viewBox.y)} ${num6(viewBox.w)} ${num6(viewBox.h)}`,
+        viewBox: `${num7(viewBox.x)} ${num7(viewBox.y)} ${num7(viewBox.w)} ${num7(viewBox.h)}`,
         preserveAspectRatio: "xMidYMid meet",
         shapeRendering: "geometricPrecision",
         style: {
@@ -28078,9 +28209,9 @@ function DxfVectorCanvas({
             (part) => part.pieceName ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
               "text",
               {
-                x: num6(part.bbox.cx),
-                y: num6(-part.bbox.cy),
-                fontSize: num6(Math.max(part.bbox.h * 0.16, 4)),
+                x: num7(part.bbox.cx),
+                y: num7(-part.bbox.cy),
+                fontSize: num7(Math.max(part.bbox.h * 0.16, 4)),
                 textAnchor: "middle",
                 dominantBaseline: "middle",
                 fill: "var(--ink-faint)",

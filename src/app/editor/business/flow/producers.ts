@@ -24,7 +24,8 @@ import { nodeTypeOf } from "./source";
 import { utilIdentityKey } from "../layout/metrics";
 import { sourcesAtPort } from "./source";
 import { buildWoodGroups, layoutWood, DEFAULT_KERF_MM } from "../layout/wood1d";
-import { layoutUsedAreaOf, polygonAreaMm2, solveUtilization2D } from "../layout/util2d";
+import { parseRemarkParams, polygonAreaMm2, solveUtilization2D } from "../layout/util2d";
+import { layoutUsageOf } from "../layout/usage";
 import { COL } from "../reviewRows";
 
 /** 一维排版只处理木方（源码 buildWoodGroups 同口径）*/
@@ -246,43 +247,63 @@ const nestingProducer: SourceProducer = (node, ctx) => {
         }
     }
 
-    /* ══════ 二维（板材 / 革 / 海绵 …）══════
-     * 行取自「核对表行」口；用量取自**已保存的排样结果**（按类别分桶）。
-     * 反推算法在 layout/util2d.ts，口径与一维同一条源码公式，只是单位换成面积。
+    /* ══════ 二维（板材 / 革 / 海绵 / 牛皮 …）══════
+     * 行取自「核对表行」口；排版用量取自**已保存的排样结果**。
+     * 口径**完全照源项目**：
+     *   Σ实际用量（采购单位）= Σ(净用量 ÷ 系数 ÷ 该行利用率)，系数按每行备注解析
+     *   排版用量（同单位）   = layout/usage.ts 的 layoutUsageOf（三口径：牛皮逐张×填充密度、
+     *                          革布按长度、其余按张+末张实排）
+     * 两者同单位才能相除 —— 这是前两次算错的根子（分子面积、分母张数）。
      *
      * ⚠ 没有结果 = 还没排过 → 不产出（不猜一个"应该的"利用率）。
      */
     const results = layout?.results ?? {};
-    const categories = Object.keys(results);
-    if (categories.length) {
+    const bucketKeys = Object.keys(results);
+    if (bucketKeys.length) {
         const tableRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows")
             .filter((s) => s.sourceKind === "rows")
             .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
-        const materialWidthMm = Number(layout?.params?.binWidth) || 0;
+        /* ⚠ 不再需要材料宽：布类/革类的门幅已含在 fabricCoeff 里，板材看板长板宽（layout/usage.ts 内部取）*/
         const materialLengthMm = Number(layout?.params?.binLength) || 0;
-        /* 容器轮廓面积（不规则皮张：满容器按整块、末张按百分比折）*/
-        const containerAreas = (layout?.containers ?? []).map((c) =>
-            polygonAreaMm2((c?.points ?? []) as ReadonlyArray<readonly [number, number]>),
+        /* 容器轮廓真实面积（m²，牛皮口径要它；鞋带公式，不是外接框）*/
+        const containerAreasM2 = (layout?.containers ?? []).map(
+            (c) => polygonAreaMm2((c?.points ?? []) as ReadonlyArray<readonly [number, number]>) / 1e6,
         );
 
-        for (const rawKey of categories) {
+        for (const rawKey of bucketKeys) {
             const result = results[rawKey];
             if (!result) continue;
-            /* 类别名两边都 trim 再比（存盘键可能带空格，行里也可能带）*/
+            /* 桶键目前 = 类别（分桶键改造见 layout/queries 的 bucketKeyOf）*/
             const category = rawKey.trim();
-            /* 该类别参与排样的行（一个桶一料，不跨类别）*/
-            const rowsOfCat = tableRows.filter((r) => String(r[COL.category] ?? "").trim() === category);
-            if (!rowsOfCat.length) continue;
-            /*
-             * 排版用量 = **实际消耗面积**：满板/满容器算整块，最后一张只算已用部分
-             * （用户 2026-11-11 定稿口径，见 util2d.layoutUsedAreaOf 的注释）。
-             */
-            const consume = layoutUsedAreaOf(result, {
-                plateL: materialLengthMm,
-                plateW: materialWidthMm,
-                containerAreas,
+            const rowsOfBucket = tableRows.filter(
+                (r) => String(r[COL.category] ?? "").trim() === category,
+            );
+            if (!rowsOfBucket.length) continue;
+
+            /* 牛皮版本数 = 该桶各行备注括号第一个数的平均（源项目 usageRidIndex.js:104）*/
+            const vers = rowsOfBucket
+                .map((r) => parseRemarkParams(String(r[COL.remark] ?? ""), category).v1)
+                .filter((v) => v > 0);
+            const hideVersion = vers.length ? vers.reduce((a, b) => a + b, 0) / vers.length : 0;
+
+            /* 排版用量（采购单位）—— 唯一实现，不在这里另算 */
+            const usage = layoutUsageOf({
+                category,
+                mode: result.mode === "strip" ? "strip" : "sheets",
+                stripUsedMm: Number(result.stripWidth) || 0,
+                plateL: materialLengthMm || Number(result.costproPlateL) || 0,
+                sheets:
+                    Number(result.sheets) ||
+                    Number(result.costproSheets) ||
+                    (result.costproPlates?.length ?? 0),
+                plates: (result.costproPlates ?? []) as never,
+                ...(containerAreasM2.length ? { containersAreaM2: containerAreasM2 } : {}),
+                hideVersion,
+                sets: 1,
             });
-            const solved = solveUtilization2D(rowsOfCat, consume);
+
+            const solved = solveUtilization2D({ category, rows: rowsOfBucket, usage });
+            /* 反推不出（净用量 0 / 排版用量 0）→ 不产出，绝不拿 0 顶替 */
             if (!solved.ok || !(solved.util! > 0)) continue;
             out.push({
                 fromNodeId: node.id,
