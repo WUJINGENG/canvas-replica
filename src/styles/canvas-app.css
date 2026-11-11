@@ -883,10 +883,20 @@
  * ══════════════════════════════════════════════════════════════════ */
 
 /* related（选中/hover）：显示为普通实线 —— 对应标的 `globalAlpha=1, lineWidth=1.2, setLineDash([])` */
+/*
+ * ★ 2026-11-11：related 线**不再由 SVG 画**，改由画布画（标的做法）。
+ *
+ * 之前的实测现象：按住拖动卡片时，会多出一条"细、浅、停在卡片原位置"的线，
+ *   松手后立刻与移动线重合 —— 因为 SVG 的路径由 React 用节点坐标算，
+ *   拖动中节点坐标没变，SVG 就画在旧位置。
+ *
+ * 标的里 `.connection-group > .conn` 恒为 transparent（SVG 只做 14px 点击命中），
+ *   可见的线（含 related 高亮）全部由画布 `bg`（L45631-45668）绘制，并且会叠加拖动位移。
+ *   画布侧的等价实现已就位（useConnectionPainter 的 related 高亮块），故此处关掉 SVG。
+ */
 .connection-group .conn.conn-visible[data-v-11564ed9] {
-    stroke: var(--accent) !important;
-    stroke-width: 1.2 !important;
-    opacity: 1 !important;
+    stroke: transparent !important;
+    opacity: 0 !important;
     animation: none !important;
 }
 
