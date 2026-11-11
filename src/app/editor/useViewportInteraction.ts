@@ -464,7 +464,7 @@ export function useViewportInteraction(
                 // 参考线：applySnap 已算好对齐线世界坐标（guideX/guideY），这里只上报，不重算
                 const gx = "guideX" in snapped ? snapped.guideX : null;
                 const gy = "guideY" in snapped ? snapped.guideY : null;
-                optRef.current.onGuides?.({ x: gx, y: gy });
+                emitGuides(gx, gy);
                 return;
             }
             if (marquee) {
@@ -485,6 +485,25 @@ export function useViewportInteraction(
          */
         let moveRaf = 0;
         let pendingMove: PointerEvent | null = null;
+
+        /*
+         * ★ 参考线上报的**去重** —— 照标的 s0 L64963-64968：
+         *     if (xs.value.x !== c.guideX || xs.value.y !== c.guideY) xs.value = { ... }
+         *   标的是先比较再赋值；我们原来是**每帧都 setGuide(新对象)**，
+         *   等于每帧触发一次 React 重渲染 → 整块画布重排 → 拖动发涩。
+         *
+         *   注意 sentinel：初始状态"还没上报过"与"上报 null"要区分开。
+         */
+        let guideSent = false;
+        let guideX: number | null = null;
+        let guideY: number | null = null;
+        const emitGuides = (x: number | null, y: number | null) => {
+            if (guideSent && guideX === x && guideY === y) return;
+            guideSent = true;
+            guideX = x;
+            guideY = y;
+            optRef.current.onGuides?.({ x, y });
+        };
 
         /** 标的 VP（L41078-41087）：松手前把最后一帧补上，否则会丢最后一帧位移 */
         const flushPendingMove = () => {
@@ -540,7 +559,7 @@ export function useViewportInteraction(
                 }
                 optRef.current.onDragEnd(drag.ids, moved);
                 transient.clear();
-                optRef.current.onGuides?.(null);
+                emitGuides(null, null);
                 el.classList.remove("card-dragging");
                 drag = null;
             } else if (pan) {

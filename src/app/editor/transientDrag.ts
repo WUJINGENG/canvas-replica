@@ -75,14 +75,25 @@ export class TransientDrag {
         this.lastDy = 0;
         this.applied = false;
 
+        let missing = 0;
         for (const c of cards) {
             this.origin.set(c.id, { x: c.x, y: c.y });
             const el = elementOf(c.id);
+            if (!el) missing += 1;
             if (el) {
                 /* 标的 jP 依赖 will-change 提前提升图层；只在会话期间加，结束后移除 */
                 el.style.setProperty("will-change", "transform");
                 this.elements.push(el);
             }
+        }
+        /*
+         * 诊断：卡片元素没找到 → 这次拖动**只有连线在动、卡片不动**，
+         * 表现就是"线离开了卡"。不静默失败。
+         */
+        if (missing) {
+            console.warn(
+                "[拖动诊断] " + missing + "/" + cards.length + " 张卡没找到 [data-card-id] 元素，卡片不会移动",
+            );
         }
     }
 

@@ -31,13 +31,20 @@ var TransientDrag = class {
     this.lastDx = 0;
     this.lastDy = 0;
     this.applied = false;
+    let missing = 0;
     for (const c of cards) {
       this.origin.set(c.id, { x: c.x, y: c.y });
       const el = elementOf(c.id);
+      if (!el) missing += 1;
       if (el) {
         el.style.setProperty("will-change", "transform");
         this.elements.push(el);
       }
+    }
+    if (missing) {
+      console.warn(
+        "[\u62D6\u52A8\u8BCA\u65AD] " + missing + "/" + cards.length + " \u5F20\u5361\u6CA1\u627E\u5230 [data-card-id] \u5143\u7D20\uFF0C\u5361\u7247\u4E0D\u4F1A\u79FB\u52A8"
+      );
     }
   }
   /**

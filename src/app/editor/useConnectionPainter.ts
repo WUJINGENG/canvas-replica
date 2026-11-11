@@ -78,8 +78,15 @@ function dprOf(full: number, reduce: boolean): number {
 }
 
 export type PainterHandle = {
-    /** 立即重绘（标的 `Qm(Vd)` 直接调用；拖动中由 rAF 节流后调用）*/
-    repaint: (viewport?: Viewport) => void;
+    /**
+     * **立即**重绘 —— 等价标的 `Qm(Vd)` 的**直接调用**（L64984）。
+     *
+     * ⚠ 必须是同步的：拖动帧本身已经在 requestAnimationFrame 回调里了
+     *   （见 useViewportInteraction 的节流），这里再排一次 rAF
+     *   会让画布比卡片**晚一帧** —— 视觉上就是"线没跟死、像断一下"。
+     *   这是我上一版的错误。
+     */
+    repaint: () => void;
 };
 
 export function useConnectionPainter(args: {
@@ -124,10 +131,10 @@ export function useConnectionPainter(args: {
         dashed: Path2D;
         moving: LineGeom[];
     } | null>(null);
+    /** 诊断：拖动中移动线为 0 只报一次 */
+    const warnedEmptyMovingRef = useRef(false);
     /** base 层上次绘制签名（标的 `fy` + `NQ`）*/
     const baseSigRef = useRef<string>("");
-    /** rAF 已排程标记（标的 `jd`）*/
-    const rafRef = useRef(0);
 
     /** ── 几何快照：只在连线/节点变化时重算（标的 `ku` L45438）── */
     const buildGeometry = (): LineGeom[] => {
@@ -167,8 +174,12 @@ export function useConnectionPainter(args: {
         y: y * vp.scale + vp.y + k,
     });
 
+    /** 诊断：绘制耗时（连续超预算就告警一次）*/
+    const slowFramesRef = useRef(0);
+
     /** ── 唯一绘制入口（标的 `Qm` L45758）── */
     const paint = (): void => {
+        const t0 = performance.now();
         const a = live.current;
         const vp = a.viewport;
         const scale = Math.max(Number.MIN_VALUE, vp.scale);
@@ -218,6 +229,25 @@ export function useConnectionPainter(args: {
             box.bufW, box.bufH,
         ].join("|");
 
+        /*
+         * ── 诊断 ──
+         * 拖动中如果一条"移动线"都没有，说明 transient.ids 与连线端点对不上：
+         *   那样 base 层还画着线在旧位置、卡片却在动 → 视觉上"线离开了卡"。
+         *   只报一次，避免刷屏。
+         */
+        if (transient && movingLines.length === 0 && allLines.length > 0) {
+            if (!warnedEmptyMovingRef.current) {
+                warnedEmptyMovingRef.current = true;
+                console.warn("[连线诊断] 拖动中移动线为 0", {
+                    transientIds: [...transient.ids].slice(0, 6),
+                    lineCount: allLines.length,
+                    lineFromTo: allLines.slice(0, 4).map((g) => [g.conn.from, g.conn.to]),
+                });
+            }
+        } else if (!transient) {
+            warnedEmptyMovingRef.current = false;
+        }
+
         /* ── base 层 ── */
         const baseEl = a.baseCanvas.current;
         if (baseEl) {
@@ -259,6 +289,7 @@ export function useConnectionPainter(args: {
         }
 
         /* ── overlay 层（标的：每帧清 + 画移动线 + 高亮）── */
+        let overlayScale = 1; // 提到外层：诊断要用
         const overlayEl = a.overlayCanvas.current;
         if (overlayEl) {
             /*
@@ -266,7 +297,7 @@ export function useConnectionPainter(args: {
              *   目的：每帧填充像素少 4 倍 → 拖动更顺；代价：移动中的线略发虚。
              *   这就是"标的线看起来比我们粗"的真实原因（1px 线在 1x 上落在半像素 → 抗锯齿摊成 2px）。
              */
-            const overlayScale = dprOf(dprFull, !!transient);
+            overlayScale = dprOf(dprFull, !!transient);
             const wantW = Math.round(box.cssW * overlayScale);
             const wantH = Math.round(box.cssH * overlayScale);
             if (overlayEl.width !== wantW || overlayEl.height !== wantH) {
@@ -342,15 +373,26 @@ export function useConnectionPainter(args: {
         }
 
         void transientCacheRef; // 会话缓存由 cacheKey 表达（保留字段以便将来做 B5 预烤优化）
-    };
 
-    /** 标的 `or`（L45903）：排一次 rAF，避免重复排 */
-    const schedule = (): void => {
-        if (rafRef.current) return;
-        rafRef.current = window.requestAnimationFrame(() => {
-            rafRef.current = 0;
-            paint();
-        });
+        /*
+         * ── 诊断：单帧绘制耗时 ──
+         *   >10ms 说明这一帧大概率掉了（60fps 预算 16.7ms）。连续 5 帧只报一次。
+         */
+        const cost = performance.now() - t0;
+        if (cost > 10) {
+            slowFramesRef.current += 1;
+            if (slowFramesRef.current === 5) {
+                console.warn("[连线诊断] 单帧绘制持续超预算", {
+                    lastMs: Math.round(cost * 10) / 10,
+                    movingLines: movingLines.length,
+                    staticLines: staticLines.length,
+                    overlayScale,
+                    transient: !!transient,
+                });
+            }
+        } else if (slowFramesRef.current > 0) {
+            slowFramesRef.current = 0;
+        }
     };
 
     /* 数据/视口/主题变化 → 重绘一次（等价标的的 watcher → or）*/
@@ -360,14 +402,5 @@ export function useConnectionPainter(args: {
         /* transient 不进依赖：拖动帧由 repaint() 直接驱动，进依赖会每帧重建 effect */
     }, [args.connections, args.nodesKey, args.box, args.viewport, args.dark, args.selectedId]);
 
-    /* 卸载时取消待执行的 rAF */
-    useEffect(
-        () => () => {
-            if (rafRef.current) window.cancelAnimationFrame(rafRef.current);
-            rafRef.current = 0;
-        },
-        [],
-    );
-
-    return { repaint: schedule };
+    return { repaint: paint };
 }
