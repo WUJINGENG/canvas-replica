@@ -222,6 +222,12 @@ export function EditorStage({
     /** 按 id 取当前坐标（拖卡基准用） */
     const positions = derivePositions(nodes);
     /** 拖卡起点快照（**多张卡**的起点表；源码 L64773-64786 origin 就是选中集合的起点表） */
+    /* 探针：累计本组件渲染次数（拖动掉帧时用来判断是否每帧重渲染）*/
+    if (typeof window !== "undefined") {
+        const w = window as unknown as { __esRenders?: number };
+        w.__esRenders = (w.__esRenders ?? 0) + 1;
+    }
+
     const dragBase = useRef<Record<string, { x: number; y: number }> | null>(null);
 
     /**

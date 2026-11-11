@@ -65,23 +65,22 @@ var TransientDrag = class {
     this.lastDx = dx;
     this.lastDy = dy;
     this.applied = true;
+    const s = `translate3d(${dx}px, ${dy}px, 0)`;
+    for (const el of this.elements) el.style.transform = s;
     if (!this.probed && this.elements.length) {
       this.probed = true;
       const rectBefore = this.probeRect;
       const rectNow = this.elements[0].getBoundingClientRect();
       console.warn("[\u62D6\u52A8\u63A2\u9488] \u5361\u7247\u4F4D\u79FB\u6838\u5BF9", {
-        cards: this.origin.size,
-        domElements: this.elements.length,
         worldDelta: { dx: Math.round(dx), dy: Math.round(dy) },
-        transform: this.elements[0].style.transform || "(\u7A7A)",
+        transform: this.elements[0].style.transform,
         screenMovedPx: rectBefore ? {
           x: Math.round(rectNow.left - rectBefore.left),
           y: Math.round(rectNow.top - rectBefore.top)
-        } : "(\u65E0\u8D77\u70B9\u5FEB\u7167)"
+        } : "(\u65E0\u8D77\u70B9\u5FEB\u7167)",
+        ratio: rectBefore && dx ? Math.round((rectNow.left - rectBefore.left) / dx * 100) / 100 : "(dx=0)"
       });
     }
-    const s = `translate3d(${dx}px, ${dy}px, 0)`;
-    for (const el of this.elements) el.style.transform = s;
   }
   /**
    * 松手：算出最终坐标表（标的 `EQ` L35203-35220：`origin + lastDx/lastDy`）。

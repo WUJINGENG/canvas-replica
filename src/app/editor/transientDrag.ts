@@ -116,32 +116,32 @@ export class TransientDrag {
         this.lastDy = dy;
         this.applied = true;
 
+        /* 标的 L41063：`translate3d(${e}px, ${o}px, 0)` */
+        const s = `translate3d(${dx}px, ${dy}px, 0)`;
+        for (const el of this.elements) el.style.transform = s;
+
         /*
-         * ── 诊断探针（只在本次拖动的第一帧报一次）──
-         * 目的：确认"DOM transform 写下去之后，卡片在屏幕上**真的移动了**"。
-         *   如果 transform 写成功但 rect 没变（或变了但比例不对），
-         *   说明父层有别的变换在干扰 —— 那才会导致"线和卡脱离"。
+         * ── 探针：本次拖动第一帧，核对"卡片在屏幕上到底动了多少" ──
+         * 放在**写完 transform 之后**（上一版放在赋值前，读到空串，是我放错了）。
          */
         if (!this.probed && this.elements.length) {
             this.probed = true;
             const rectBefore = this.probeRect;
             const rectNow = this.elements[0].getBoundingClientRect();
             console.warn("[拖动探针] 卡片位移核对", {
-                cards: this.origin.size,
-                domElements: this.elements.length,
                 worldDelta: { dx: Math.round(dx), dy: Math.round(dy) },
-                transform: this.elements[0].style.transform || "(空)",
+                transform: this.elements[0].style.transform,
                 screenMovedPx: rectBefore
                     ? {
                           x: Math.round(rectNow.left - rectBefore.left),
                           y: Math.round(rectNow.top - rectBefore.top),
                       }
                     : "(无起点快照)",
+                ratio: rectBefore && dx
+                    ? Math.round(((rectNow.left - rectBefore.left) / dx) * 100) / 100
+                    : "(dx=0)",
             });
         }
-        /* 标的 L41063：`translate3d(${e}px, ${o}px, 0)` */
-        const s = `translate3d(${dx}px, ${dy}px, 0)`;
-        for (const el of this.elements) el.style.transform = s;
     }
 
     /**

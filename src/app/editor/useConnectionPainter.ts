@@ -131,6 +131,8 @@ export function useConnectionPainter(args: {
         dashed: Path2D;
         moving: LineGeom[];
     } | null>(null);
+    /** 主题色缓存（标的 `Zm`）*/
+    const themeCacheRef = useRef<{ dark: boolean; base: string; accent: string } | null>(null);
     /** 诊断：拖动中移动线为 0 只报一次 */
     const warnedEmptyMovingRef = useRef(false);
     /** base 层上次绘制签名（标的 `fy` + `NQ`）*/
@@ -178,7 +180,14 @@ export function useConnectionPainter(args: {
      * 诊断探针：拖动中统计**实际帧率**。
      * 60fps 预算 16.7ms；如果这里显示 30 左右 → 掉帧 → 手感一定发涩。
      */
-    const fpsProbeRef = useRef({ frames: 0, since: 0, logged: false });
+    const fpsProbeRef = useRef({
+        frames: 0,
+        since: 0,
+        basePaints: 0,
+        totalMs: 0,
+        maxMs: 0,
+        lastRenders: 0,
+    });
     /** 诊断：绘制耗时（连续超预算就告警一次）*/
     const slowFramesRef = useRef(0);
 
@@ -194,9 +203,22 @@ export function useConnectionPainter(args: {
         const transientRaw = a.transientOf ? a.transientOf() : null;
         const transient = transientRaw && transientRaw.ids.size ? transientRaw : null;
 
-        const root = getComputedStyle(document.documentElement);
-        const base = a.dark ? "#737b86" : root.getPropertyValue("--canvas-connection").trim() || "#798392";
-        const accent = root.getPropertyValue("--accent").trim() || "#2698ff";
+        /*
+         * ★ 主题色缓存 —— 照标的 `Zm`（L45817-45826）。
+         *
+         * 标的只在 `appearance` 变化时才重新 `getComputedStyle`；
+         * 我原来**每帧都调**，那是强制样式重算 —— 拖动掉帧的嫌疑之一。
+         */
+        if (!themeCacheRef.current || themeCacheRef.current.dark !== a.dark) {
+            const root = getComputedStyle(document.documentElement);
+            themeCacheRef.current = {
+                dark: a.dark,
+                base: a.dark ? "#737b86" : root.getPropertyValue("--canvas-connection").trim() || "#798392",
+                accent: root.getPropertyValue("--accent").trim() || "#2698ff",
+            };
+        }
+        const base = themeCacheRef.current.base;
+        const accent = themeCacheRef.current.accent;
         const alpha = a.dark ? 0.5 : 0.78;
 
         /* ① 几何快照（拖动中不重算 anchor）*/
@@ -266,7 +288,12 @@ export function useConnectionPainter(args: {
                 baseSigRef.current = ""; // 尺寸变了 → 必须重绘
             }
             /* 标的 `NQ`：几何/视口/主题任一变化才重绘 base */
-            const sig = [cacheKey, base, alpha, bufScale].join("|");
+            /*
+         * ★ 拖动期间 sig **不含几何版本** —— 与标的等价（见文件头说明）。
+         *   拖动中几何不会变（数据没动），base 只需在拖动开始时重绘一次；
+         *   反复重绘 2 倍分辨率的整块画布正是掉帧主因。
+         */
+        const sig = [transient ? "T" : cacheKey, base, alpha, bufScale].join("|");
             if (sig !== baseSigRef.current) {
                 const ctx = baseEl.getContext("2d");
                 if (ctx) {
@@ -289,6 +316,7 @@ export function useConnectionPainter(args: {
                     ctx.stroke(dashed);
                     ctx.restore();
                     baseSigRef.current = sig;
+                    fpsProbeRef.current.basePaints += 1;
                 }
             }
         }
@@ -383,19 +411,35 @@ export function useConnectionPainter(args: {
          * ── 诊断：单帧绘制耗时 ──
          *   >10ms 说明这一帧大概率掉了（60fps 预算 16.7ms）。连续 5 帧只报一次。
          */
+        const cost = performance.now() - t0;
+
         /* ── 帧率探针：只在拖动期间统计，每 1 秒报一次 ── */
         if (transient) {
             const probe = fpsProbeRef.current;
+            probe.totalMs += cost;
+            if (cost > probe.maxMs) probe.maxMs = cost;
             if (!probe.since) probe.since = performance.now();
             probe.frames += 1;
             const span = performance.now() - probe.since;
             if (span >= 1000) {
-                console.warn("[拖动探针] 帧率", {
+                const win = window as unknown as { __esRenders?: number };
+                const renders = win.__esRenders ?? 0;
+                const renderDelta = renders - (fpsProbeRef.current.lastRenders ?? renders);
+                fpsProbeRef.current.lastRenders = renders;
+                console.warn("[拖动探针] 每秒汇总", {
                     fps: Math.round((probe.frames * 1000) / span),
+                    reactRendersPerSec: renderDelta, // ← >0 且接近 fps 说明每帧都在重渲染
+                    baseRepaints: probe.basePaints,
+                    paints: probe.frames,
+                    avgMs: Math.round((probe.totalMs / Math.max(1, probe.frames)) * 10) / 10,
+                    maxMs: Math.round(probe.maxMs * 10) / 10,
                     movingLines: movingLines.length,
                     overlayScale,
                 });
                 probe.frames = 0;
+                probe.basePaints = 0;
+                probe.totalMs = 0;
+                probe.maxMs = 0;
                 probe.since = performance.now();
             }
         } else {
@@ -403,7 +447,6 @@ export function useConnectionPainter(args: {
             fpsProbeRef.current.frames = 0;
         }
 
-        const cost = performance.now() - t0;
         if (cost > 10) {
             slowFramesRef.current += 1;
             if (slowFramesRef.current === 5) {
