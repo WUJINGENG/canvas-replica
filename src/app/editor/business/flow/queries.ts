@@ -15,7 +15,7 @@ import type { ReviewRow } from "../reviewRows";
 import { businessOf } from "../types";
 import { framesKeyOf } from "../contour/frames";
 import type { BusinessContourSource } from "../types";
-import { collectInboundSources, nodeTypeOf, type FlowSource } from "./source";
+import { collectInboundSources, nodeTypeOf, sourcesAtPort, type FlowSource } from "./source";
 import { SOURCE_PRODUCERS } from "./producers";
 
 /** 某节点当前的全部上游原始数据 */
@@ -25,6 +25,23 @@ export function sourcesOfNode(
     nodeId: string,
 ): FlowSource[] {
     return collectInboundSources(nodes, connections, nodeId, SOURCE_PRODUCERS);
+}
+
+/**
+ * 某节点**某个入口端口**上的全部上游数据 —— 业务读取端的标准入口（2026-11-11 第 2 步）。
+ *
+ * 为什么要有这一层：UI/算法不该直接 import producer 注册表（会形成循环依赖），
+ * 与 sourcesOfNode 同一个理由、同一个位置。读取口径唯一实现在 flow/source.ts。
+ *
+ * 口径（D2）：按口取、全给；不判重、不取舍、不告警。
+ */
+export function sourcesAtPortOf(
+    nodes: readonly NodeModel[],
+    connections: readonly ConnectionModel[],
+    nodeId: string,
+    portId: string,
+): FlowSource[] {
+    return sourcesAtPort(nodes, connections, nodeId, SOURCE_PRODUCERS, portId);
 }
 
 /** 把 rows 类来源解析成"行 + 行所属的底图路径"（轮廓绑定/配对用）*/
@@ -282,13 +299,21 @@ export function layoutModelOf(
     connections: readonly ConnectionModel[],
     nodeId: string,
 ): LayoutModel {
-    const sources = sourcesOfNode(nodes, connections, nodeId);
+    /*
+     * ★ 2026-11-11 第 2 步：按**端口**取源，不再"把该节点所有入线混在一起"。
+     *   二维排版的两类输入本来就在两个不同的口上：
+     *     rows  口 ← 核对表（行数据，用来分桶）
+     *     parts 口 ← DXF / 轮廓（几何，用来把行匹配到片名）
+     *   混着取会导致"接到 parts 口上的行也被当成行数据"这种串味。
+     */
+    const rowSources = sourcesAtPortOf(nodes, connections, nodeId, "rows");
+    const geoSources = sourcesAtPortOf(nodes, connections, nodeId, "parts");
 
     /* ① 几何索引：片名 → 点集（DXF 优先；轮廓的像素坐标暂不换算，见下）*/
     const geoByName = new Map<string, { points: Array<[number, number]>; pieceKey?: string }>();
     let sawDxf = false;
     let sawContour = false;
-    for (const s of sources) {
+    for (const s of geoSources) {
         if (s.sourceKind === "dxf") {
             const payload = s.payload as { parts?: Array<{ pieceName?: string; points?: Array<[number, number]> }> };
             for (const part of payload.parts ?? []) {
@@ -308,7 +333,7 @@ export function layoutModelOf(
     /* ② 行来源 → 按「类别」分组 */
     const groups = new Map<string, LayoutGroup>();
     let hasRows = false;
-    for (const s of sources) {
+    for (const s of rowSources) {
         if (s.sourceKind !== "rows") continue;
         hasRows = true;
         const payload = s.payload as { rid?: string; c?: string[] };

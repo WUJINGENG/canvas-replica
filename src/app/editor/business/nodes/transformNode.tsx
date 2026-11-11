@@ -19,7 +19,7 @@ import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { BizPanelShell } from "../panel/BizPanelShell";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
-import { sourcesOfNode } from "../flow/queries";
+import { sourcesAtPortOf } from "../flow/queries";
 import type { ReviewRow } from "../reviewRows";
 import { table1Of } from "../bom/table1";
 import { applyTransforms, applyReviewTransforms, type TransformOp } from "../transform/transformModel";
@@ -50,11 +50,9 @@ export function TransformNode({ node }: NodeBodyProps) {
      * 用料表与核对表的输出同构，所以这里不区分是谁。
      */
     const upstream = useMemo<ReviewRow[]>(() => {
-        const sources = sourcesOfNode(doc.allNodes(), conns, node.id);
-        const first = sources.find((s) => s.sourceKind === "rows");
-        if (!first) return [];
-        return sources
-            .filter((s) => s.sourceKind === "rows" && s.fromNodeId === first.fromNodeId)
+        /* 数据口 ← 用料表（唯一读法 sourcesAtPortOf；不判重、不取舍）*/
+        return sourcesAtPortOf(doc.allNodes(), conns, node.id, "rows")
+            .filter((s) => s.sourceKind === "rows")
             .map((s) => {
                 const payload = s.payload as { rid?: string; c?: string[] };
                 return { rid: String(payload.rid ?? s.identity), c: (payload.c ?? []).slice() };
@@ -66,8 +64,8 @@ export function TransformNode({ node }: NodeBodyProps) {
      * 它是**派生数据**：节点里不存，断线就自然没有 —— 与项目既有原则一致。
      */
     const layoutUtils = useMemo(() => {
-        const sources = sourcesOfNode(doc.allNodes(), conns, node.id);
-        return layoutUtilOpsOf(sources);
+        /* 利用率口 ← 排版（只有这个口上的源才算利用率，不会和数据口串味）*/
+        return layoutUtilOpsOf(sourcesAtPortOf(doc.allNodes(), conns, node.id, "util"));
     }, [doc, conns, node.id]);
 
     /**

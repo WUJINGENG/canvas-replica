@@ -22,7 +22,7 @@ import { tableConfigOf } from "../../nodes/table/tableModel";
 import type { FlowSource, SourceProducer } from "./source";
 import { nodeTypeOf } from "./source";
 import { utilIdentityKey } from "../layout/metrics";
-import { collectInboundSources } from "./source";
+import { sourcesAtPort } from "./source";
 import { buildWoodGroups, layoutWood, DEFAULT_KERF_MM } from "../layout/wood1d";
 
 /** 一维排版只处理木方（源码 buildWoodGroups 同口径）*/
@@ -220,13 +220,12 @@ const nestingProducer: SourceProducer = (node, ctx) => {
     const sets = Math.max(1, Math.round(Number(wood?.sets) || 1));
     const kerfMm = Number(wood?.kerfMm) > 0 ? Number(wood?.kerfMm) : DEFAULT_KERF_MM;
 
-    /* 上游 12 列行（与卡片同一读法：取同一来源节点的全部 rows）*/
-    const sources = collectInboundSources(ctx.nodes, ctx.connections, node.id, ctx.producers);
-    const first = sources.find((s) => s.sourceKind === "rows");
-    if (!first) return [];
-    const rows = sources
-        .filter((s) => s.sourceKind === "rows" && s.fromNodeId === first.fromNodeId)
+    /* 上游 12 列行：只读接在「行数据」口上的线（唯一读法，见 flow/source.ts sourcesAtPort）*/
+    const atPort = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows");
+    const rows = atPort
+        .filter((s) => s.sourceKind === "rows")
         .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
+    if (!rows.length) return [];
 
     const out: FlowSource[] = [];
     for (const r of layoutWood(buildWoodGroups(rows), sets, kerfMm)) {

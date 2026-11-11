@@ -18,7 +18,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeModel } from "../../nodes/nodeModel";
 import { businessOf, withBusiness } from "../types";
-import { sourcesOfNode } from "../flow/queries";
+import { sourcesAtPortOf } from "../flow/queries";
 import { COL } from "../reviewRows";
 import { buildOneDPlan, buildWoodGroups, findFlattenSets, DEFAULT_KERF_MM, type OneDPlan } from "./wood1d";
 
@@ -76,14 +76,14 @@ export function useWood1D(node: NodeModel, enabled: boolean): Wood1DState {
         [doc],
     );
 
-    /** 上游 12 列行（与 producer 同一读法：同一来源节点的全部 rows）*/
+    /**
+     * 上游 12 列行：只读接在「行数据」口上的线（唯一读法 sourcesAtPortOf）。
+     * 不判重、不取舍、不告警 —— 接了几份就处理几份（用户 2026-11-11 D2 口径）。
+     */
     const rows = useMemo<string[][]>(() => {
         if (!enabled) return [];
-        const sources = sourcesOfNode(doc.allNodes(), conns, node.id);
-        const first = sources.find((s) => s.sourceKind === "rows");
-        if (!first) return [];
-        return sources
-            .filter((s) => s.sourceKind === "rows" && s.fromNodeId === first.fromNodeId)
+        return sourcesAtPortOf(doc.allNodes(), conns, node.id, "rows")
+            .filter((s) => s.sourceKind === "rows")
             .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
     }, [doc, conns, node.id, enabled]);
 

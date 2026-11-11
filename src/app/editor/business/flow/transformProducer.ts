@@ -22,27 +22,28 @@
  */
 import { applyTransforms, type TransformOp } from "../transform/transformModel";
 import type { FlowSource, SourceProducer } from "./source";
-import { collectInboundSources } from "./source";
+import { sourcesAtPort } from "./source";
 import { transformOpsOf } from "../transform/transformParams";
 import { layoutUtilOpsOf, mergeLayoutUtils } from "../transform/transformLayoutUtil";
 
 /**
- * 从上游来源里取出「同一节点产出的全部 rows」→ 二维数组 + rid 列表。
+ * 从「数据口」来的来源里取出全部 rows → 二维数组 + rid 列表。
  *
- * 只取一个来源节点（表不能混）—— 与 BOM 卡同口径（BomNode.tsx:86-93）。
+ * ★ 2026-11-11 第 2 步：不再"只取第一个来源节点"（那是一条没写进架构的隐含规矩，
+ *   且与二维排版的"全合并"口径相反）。现在调用方已经按端口取好了源，
+ *   这里只做一件事：把 rows 形状的都收下（不判重、不取舍 —— 用户 D2 口径）。
  */
 function rowsOf(sources: readonly FlowSource[]): { table: string[][]; rids: string[] } | null {
-    const first = sources.find((s) => s.sourceKind === "rows");
-    if (!first) return null;
     const table: string[][] = [];
     const rids: string[] = [];
     for (const s of sources) {
-        if (s.sourceKind !== "rows" || s.fromNodeId !== first.fromNodeId) continue;
+        if (s.sourceKind !== "rows") continue;
         const payload = s.payload as { rid?: string; c?: string[] };
         table.push((payload.c ?? []).slice());
         rids.push(String(payload.rid ?? s.identity ?? ""));
     }
-    return table.length ? { table, rids } : null;
+    if (!table.length) return null;
+    return { table, rids };
 }
 
 /**
@@ -87,21 +88,25 @@ function reattachRids(transformed: readonly string[][], original: { table: strin
  * 变换节点的 producer。
  *
  * ⚠ 它需要读**上游的 rows** → 必须拿到 nodes/connections，而 SourceProducer 签名只有 node。
- *   解法：由 collectInboundSources 在调用 producer 前注入当前快照（见 source.ts 的 withContext）。
+ *   解法：由 collectInboundSources / sourcesAtPort 在调用 producer 前注入当前快照（见 source.ts 的 withContext）。
  *   为什么不改 SourceProducer 签名：那会波及 5 个已有 producer（image/dxf/rows/contour/nesting），
  *   它们都不需要上下文 —— 为一个特例改公共契约是次优解。
  */
 export const transformProducer: SourceProducer = (node, ctx) => {
-    /* 没上下文就拿不到上游行 → 不产出（不猜）*/
-    const sources = ctx
-        ? collectInboundSources(ctx.nodes, ctx.connections, node.id, ctx.producers)
-        : [];
+    /*
+     * 按**端口**取上游（2026-11-11 第 2 步）：
+     *   rows 口 ← 用料表（要变换的那张表）
+     *   util 口 ← 排版（利用率）
+     * 与节点声明的 ports 契约一致；取不到就没有，不猜。
+     */
+    const rowSources = ctx ? sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows") : [];
+    const utilSources = ctx ? sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "util") : [];
 
-    /* 操作 = 节点里存的 + 排版写回登记的（用户点过「写回利用率」才进来）*/
-    const layoutUtils = layoutUtilOpsOf(sources);
+    /* 操作 = 节点里存的 + 排版自动送来的利用率（排版是数据源，这里只接收）*/
+    const layoutUtils = layoutUtilOpsOf(utilSources);
     const ops: TransformOp[] = mergeLayoutUtils(transformOpsOf(node), layoutUtils);
 
-    const upstream = rowsOf(sources);
+    const upstream = rowsOf(rowSources);
     if (!upstream) return [];                    // 没接上游 → 不产出（不猜、不传空壳）
 
     /**

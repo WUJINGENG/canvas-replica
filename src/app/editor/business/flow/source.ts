@@ -101,18 +101,26 @@ export function inboundConnections(
  *   · 只按**连线**取，不看节点分组、不看顺序、不看"第一张图"—— 连几份就是几份；
  *   · 同一条线的端口原样带上（接收方自己决定这个端口收不收）；
  *   · 取不到（上游没有产出、或形态不支持）就**不出现在结果里**，不猜、不造默认值。
+ *
+ * ★ 2026-11-11 加 `opts.toPort`：按**目标端口**过滤（只取接在这个口上的线）。
+ *   用可选参数而不是另写一个读取函数 —— 同一件事只留一份实现。
+ *   不传 = 沿用旧行为（该节点所有入线），迁移期其它调用方零影响。
  */
 export function collectInboundSources(
     nodes: readonly NodeModel[],
     connections: readonly ConnectionModel[],
     nodeId: string,
     producers: ReadonlyMap<string, SourceProducer>,
+    opts?: { toPort?: string },
 ): FlowSource[] {
     /* 把当前快照交给 producer（只有需要上下文的会用到，如 transform）*/
     const ctx: SourceContext = { nodes, connections, producers };
     const byId = new Map(nodes.map((n) => [n.id, n]));
+    const wantPort = opts?.toPort;
     const out: FlowSource[] = [];
     for (const conn of inboundConnections(connections, nodeId)) {
+        /* 按口取：这条线接的不是我要的口 → 跳过（不是"取第一个"，是"这个口的全要"）*/
+        if (wantPort !== undefined && String(conn.toPort ?? "") !== wantPort) continue;
         const upstream = byId.get(conn.from);
         if (!upstream) continue;
         const produce = producers.get(nodeTypeOf(upstream));
@@ -126,6 +134,25 @@ export function collectInboundSources(
         }
     }
     return out;
+}
+
+/**
+ * **取接在某个入口端口上的全部上游数据** —— 读取端唯一入口（2026-11-11 第 2 步）。
+ *
+ * 用户口径（D2 定稿）：「上游是数据源，下游只接上游数据、按自己角色规则处理数据，然后交给下游，
+ * **不做其他判断**（是否重复、是否有其他问题）。」
+ *
+ * 所以这里只做一件事：**按口取，全给**。不去重、不取舍、不告警。
+ * 身份相同 = 同一份原始数据（FlowSource.identity 的语义），去重不是读取端该管的。
+ */
+export function sourcesAtPort(
+    nodes: readonly NodeModel[],
+    connections: readonly ConnectionModel[],
+    nodeId: string,
+    producers: ReadonlyMap<string, SourceProducer>,
+    portId: string,
+): FlowSource[] {
+    return collectInboundSources(nodes, connections, nodeId, producers, { toPort: portId });
 }
 
 /** 节点类型（`infinite-canvas.review` → `review`）*/

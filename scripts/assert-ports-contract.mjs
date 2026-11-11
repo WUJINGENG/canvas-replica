@@ -19889,11 +19889,13 @@ async function extractContoursIntoNode(args) {
 function inboundConnections(connections, nodeId) {
   return connections.filter((c) => c.to === nodeId);
 }
-function collectInboundSources(nodes, connections, nodeId, producers) {
+function collectInboundSources(nodes, connections, nodeId, producers, opts) {
   const ctx = { nodes, connections, producers };
   const byId = new Map(nodes.map((n) => [n.id, n]));
+  const wantPort = opts?.toPort;
   const out = [];
   for (const conn of inboundConnections(connections, nodeId)) {
+    if (wantPort !== void 0 && String(conn.toPort ?? "") !== wantPort) continue;
     const upstream = byId.get(conn.from);
     if (!upstream) continue;
     const produce = producers.get(nodeTypeOf(upstream));
@@ -19907,6 +19909,9 @@ function collectInboundSources(nodes, connections, nodeId, producers) {
     }
   }
   return out;
+}
+function sourcesAtPort(nodes, connections, nodeId, producers, portId) {
+  return collectInboundSources(nodes, connections, nodeId, producers, { toPort: portId });
 }
 function nodeTypeOf(node) {
   return String(node.nodeType || "").split(".").pop() ?? "";
@@ -20559,17 +20564,16 @@ function mergeLayoutUtils(current2, layoutUtils) {
 
 // src/app/editor/business/flow/transformProducer.ts
 function rowsOf(sources) {
-  const first = sources.find((s) => s.sourceKind === "rows");
-  if (!first) return null;
   const table = [];
   const rids = [];
   for (const s of sources) {
-    if (s.sourceKind !== "rows" || s.fromNodeId !== first.fromNodeId) continue;
+    if (s.sourceKind !== "rows") continue;
     const payload = s.payload;
     table.push((payload.c ?? []).slice());
     rids.push(String(payload.rid ?? s.identity ?? ""));
   }
-  return table.length ? { table, rids } : null;
+  if (!table.length) return null;
+  return { table, rids };
 }
 function reattachRids(transformed, original) {
   const fp = (r2) => `${r2[0] ?? ""}\0${r2[1] ?? ""}\0${r2[2] ?? ""}`;
@@ -20592,10 +20596,11 @@ function reattachRids(transformed, original) {
   return out;
 }
 var transformProducer = (node, ctx) => {
-  const sources = ctx ? collectInboundSources(ctx.nodes, ctx.connections, node.id, ctx.producers) : [];
-  const layoutUtils = layoutUtilOpsOf(sources);
+  const rowSources = ctx ? sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows") : [];
+  const utilSources = ctx ? sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "util") : [];
+  const layoutUtils = layoutUtilOpsOf(utilSources);
   const ops = mergeLayoutUtils(transformOpsOf(node), layoutUtils);
-  const upstream = rowsOf(sources);
+  const upstream = rowsOf(rowSources);
   if (!upstream) return [];
   const HEAD = new Array(12).fill("");
   const transformedAll = applyTransforms([HEAD, ...upstream.table], ops);
@@ -21617,10 +21622,9 @@ var nestingProducer = (node, ctx) => {
   const wood = businessOf(node)?.layout?.wood;
   const sets = Math.max(1, Math.round(Number(wood?.sets) || 1));
   const kerfMm = Number(wood?.kerfMm) > 0 ? Number(wood?.kerfMm) : DEFAULT_KERF_MM;
-  const sources = collectInboundSources(ctx.nodes, ctx.connections, node.id, ctx.producers);
-  const first = sources.find((s) => s.sourceKind === "rows");
-  if (!first) return [];
-  const rows = sources.filter((s) => s.sourceKind === "rows" && s.fromNodeId === first.fromNodeId).map((s) => (s.payload.c ?? []).slice());
+  const atPort = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows");
+  const rows = atPort.filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
+  if (!rows.length) return [];
   const out = [];
   for (const r2 of layoutWood(buildWoodGroups(rows), sets, kerfMm)) {
     if (!(r2.utilization > 0)) continue;
@@ -21655,6 +21659,9 @@ var SOURCE_PRODUCERS = /* @__PURE__ */ new Map([
 // src/app/editor/business/flow/queries.ts
 function sourcesOfNode(nodes, connections, nodeId) {
   return collectInboundSources(nodes, connections, nodeId, SOURCE_PRODUCERS);
+}
+function sourcesAtPortOf(nodes, connections, nodeId, portId) {
+  return sourcesAtPort(nodes, connections, nodeId, SOURCE_PRODUCERS, portId);
 }
 function rowsContextOf(nodes, connections, sources) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -21763,11 +21770,12 @@ function baseImagePathOf(nodes, connections, nodeId) {
   return String(biz?.sync?.fromSha ?? "").replace(/^\/uploads\//, "");
 }
 function layoutModelOf(nodes, connections, nodeId) {
-  const sources = sourcesOfNode(nodes, connections, nodeId);
+  const rowSources = sourcesAtPortOf(nodes, connections, nodeId, "rows");
+  const geoSources = sourcesAtPortOf(nodes, connections, nodeId, "parts");
   const geoByName = /* @__PURE__ */ new Map();
   let sawDxf = false;
   let sawContour = false;
-  for (const s of sources) {
+  for (const s of geoSources) {
     if (s.sourceKind === "dxf") {
       const payload = s.payload;
       for (const part of payload.parts ?? []) {
@@ -21783,7 +21791,7 @@ function layoutModelOf(nodes, connections, nodeId) {
   }
   const groups = /* @__PURE__ */ new Map();
   let hasRows = false;
-  for (const s of sources) {
+  for (const s of rowSources) {
     if (s.sourceKind !== "rows") continue;
     hasRows = true;
     const payload = s.payload;
@@ -23689,10 +23697,7 @@ function useWood1D(node, enabled) {
   );
   const rows = (0, import_react9.useMemo)(() => {
     if (!enabled) return [];
-    const sources = sourcesOfNode(doc.allNodes(), conns, node.id);
-    const first = sources.find((s) => s.sourceKind === "rows");
-    if (!first) return [];
-    return sources.filter((s) => s.sourceKind === "rows" && s.fromNodeId === first.fromNodeId).map((s) => (s.payload.c ?? []).slice());
+    return sourcesAtPortOf(doc.allNodes(), conns, node.id, "rows").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
   }, [doc, conns, node.id, enabled]);
   const stored = woodParamsOf(node);
   const hasWood = (0, import_react9.useMemo)(() => enabled && hasWoodRow(rows), [rows, enabled]);
@@ -26258,10 +26263,7 @@ function BomNode({ node }) {
     [doc]
   );
   const rows = (0, import_react11.useMemo)(() => {
-    const sources = sourcesOfNode(doc.allNodes(), conns, node.id);
-    const first = sources.find((s) => s.sourceKind === "rows");
-    if (!first) return [];
-    return sources.filter((s) => s.sourceKind === "rows" && s.fromNodeId === first.fromNodeId).map((s) => {
+    return sourcesAtPortOf(doc.allNodes(), conns, node.id, "rows").filter((s) => s.sourceKind === "rows").map((s) => {
       const payload = s.payload;
       return { rid: String(payload.rid ?? s.identity), c: (payload.c ?? []).slice() };
     });
@@ -26951,17 +26953,13 @@ function TransformNode({ node }) {
     [doc]
   );
   const upstream = (0, import_react13.useMemo)(() => {
-    const sources = sourcesOfNode(doc.allNodes(), conns, node.id);
-    const first = sources.find((s) => s.sourceKind === "rows");
-    if (!first) return [];
-    return sources.filter((s) => s.sourceKind === "rows" && s.fromNodeId === first.fromNodeId).map((s) => {
+    return sourcesAtPortOf(doc.allNodes(), conns, node.id, "rows").filter((s) => s.sourceKind === "rows").map((s) => {
       const payload = s.payload;
       return { rid: String(payload.rid ?? s.identity), c: (payload.c ?? []).slice() };
     });
   }, [doc, conns, node.id]);
   const layoutUtils = (0, import_react13.useMemo)(() => {
-    const sources = sourcesOfNode(doc.allNodes(), conns, node.id);
-    return layoutUtilOpsOf(sources);
+    return layoutUtilOpsOf(sourcesAtPortOf(doc.allNodes(), conns, node.id, "util"));
   }, [doc, conns, node.id]);
   const ops = (0, import_react13.useMemo)(
     () => mergeLayoutUtils(transformOpsOf(node), layoutUtils),

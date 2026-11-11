@@ -29,7 +29,7 @@ import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
 import { GENERATOR_ICONS } from "../../nodes/generatorIcons";
 import { businessOf } from "../types";
 import { withBom } from "./bomBusiness";
-import { sourcesOfNode } from "../flow/queries";
+import { sourcesAtPortOf } from "../flow/queries";
 import type { ReviewRow } from "../reviewRows";
 import { table1Of } from "./table1";
 import { runCosting } from "./client";
@@ -80,13 +80,10 @@ export function BomNode({ node }: NodeBodyProps) {
         [doc],
     );
 
-    /** 上游行（唯一入口；不自己筛行 —— 算不算数只有引擎一处判据）*/
+    /** 上游行（唯一入口：只读「数据」口；不自己筛行 —— 算不算数只有引擎一处判据）*/
     const rows = useMemo<ReviewRow[]>(() => {
-        const sources = sourcesOfNode(doc.allNodes(), conns, node.id);
-        const first = sources.find((s) => s.sourceKind === "rows");
-        if (!first) return [];
-        return sources
-            .filter((s) => s.sourceKind === "rows" && s.fromNodeId === first.fromNodeId)
+        return sourcesAtPortOf(doc.allNodes(), conns, node.id, "rows")
+            .filter((s) => s.sourceKind === "rows")
             .map((s) => {
                 const payload = s.payload as { rid?: string; c?: string[] };
                 return { rid: String(payload.rid ?? s.identity), c: (payload.c ?? []).slice() };
