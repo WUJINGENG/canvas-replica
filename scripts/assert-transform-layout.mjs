@@ -5,6 +5,10 @@ import { readFileSync } from "node:fs";
 function itemKey(category, name) {
   return `${category}${String.fromCharCode(0)}${name}`;
 }
+var MAX_PLAUSIBLE_UTIL = 10;
+function isPlausibleUtil(u) {
+  return Number.isFinite(u) && u > 0 && u < MAX_PLAUSIBLE_UTIL;
+}
 function layoutUtilsOf(sources) {
   const out = [];
   const seen = /* @__PURE__ */ new Set();
@@ -14,8 +18,8 @@ function layoutUtilsOf(sources) {
     const category = String(p?.category ?? "").trim();
     const name = String(p?.name ?? "").trim();
     const util = Number(p?.util);
-    if (!category || !(util > 0)) continue;
-    if (util >= 1) continue;
+    if (!category || !isPlausibleUtil(util)) continue;
+    if (util >= 10) continue;
     const k = itemKey(category, name);
     if (seen.has(k)) continue;
     seen.add(k);
@@ -46,7 +50,7 @@ function mergeLayoutUtils(current, layoutUtils) {
   const fresh = [];
   for (const u of layoutUtils) {
     const name = String(u.name ?? "").trim();
-    if (!u.category || !(u.util > 0) || u.util >= 1) continue;
+    if (!u.category || !isPlausibleUtil(u.util)) continue;
     if (manualKeys.has(itemKey(u.category, name))) continue;
     fresh.push({ type: "setUtil", category: u.category, ...name ? { name } : {}, util: u.util, fromLayout: true });
   }
@@ -58,7 +62,7 @@ function sameLayoutUtils(current, layoutUtils) {
     current.filter((t) => t.type === "setUtil" && !isFromLayout(t)).map(utilKeyOf)
   );
   const expected = layoutUtils.filter(
-    (u) => u.util > 0 && u.util < 1 && !manualKeys.has(itemKey(u.category, String(u.name ?? "").trim()))
+    (u) => isPlausibleUtil(u.util) && !manualKeys.has(itemKey(u.category, String(u.name ?? "").trim()))
   );
   if (auto.length !== expected.length) return false;
   for (let i = 0; i < auto.length; i += 1) {
@@ -202,7 +206,11 @@ var src = (category, util) => ({
     src("\u4E01", Number.NaN),
     src("\u620A", 0.7)
   ]);
-  eq("B4 \u53EA\u7559\u4E0B\u5408\u6CD5\u7684\u90A3\u4E00\u6761", ops.map((o) => o.category), ["\u620A"]);
+  eq("B4 \u4E22\u6389\u975E\u6CD5\u503C\uFF0C\u4FDD\u7559 >100% \u7684\u5408\u6CD5\u503C", ops.map((o) => o.category), ["\u4E19", "\u620A"]);
+}
+{
+  const ops = layoutUtilOpsOf([src("\u5DF1", 87), src("\u5E9A", 0.88)]);
+  eq("B4b \u767E\u5206\u6570\u5F53\u5C0F\u6570 \u2192 \u4E22\u6389", ops.map((o) => o.category), ["\u5E9A"]);
 }
 {
   const ops = layoutUtilOpsOf([src("\u7532", 0.5), src("\u7532", 0.9)]);

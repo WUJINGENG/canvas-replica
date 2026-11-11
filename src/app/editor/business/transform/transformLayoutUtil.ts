@@ -33,6 +33,19 @@ function itemKey(category: string, name: string): string {
     return `${category}${String.fromCharCode(0)}${name}`;
 }
 
+/**
+ * 排版利用率的**合法范围**（唯一判据，三处共用：抽取 / 合并 / 是否一致）。
+ *
+ * 为什么需要上限：>100% 是**合法**的（源码 materialUsage.js:193-196 不设上限 ——
+ *   排版比估算更省时，利用率就会超过 1）。但若有人把百分数直接写进小数位（87 而不是 0.87），
+ *   拿它去除用量会把材料算成原来的 1/87 —— 所以要拦"大到不像比率"的值。
+ *   10 是宽松上界：真实比值不会到 10，而百分数误写通常 ≥ 10。
+ */
+const MAX_PLAUSIBLE_UTIL = 10;
+function isPlausibleUtil(u: number): boolean {
+    return Number.isFinite(u) && u > 0 && u < MAX_PLAUSIBLE_UTIL;
+}
+
 /** 从上游来源里挑出排版利用率（`sourceKind === "layoutUtil"`）*/
 export function layoutUtilsOf(sources: readonly FlowSource[]): LayoutUtilItem[] {
     const out: LayoutUtilItem[] = [];
@@ -43,8 +56,18 @@ export function layoutUtilsOf(sources: readonly FlowSource[]): LayoutUtilItem[] 
         const category = String(p?.category ?? "").trim();
         const name = String(p?.name ?? "").trim();
         const util = Number(p?.util);
-        if (!category || !(util > 0)) continue;      // 0 / 非法值一律不收（0% 会把用量算成 0）
-        if (util >= 1) continue;                     // 利用率是小数（0.82），>=1 说明上游给错了单位
+        if (!category || !isPlausibleUtil(util)) continue;   // 0 / 非法值一律不收（0% 会把用量算成 0）
+        /*
+         * ★ 2026-11-11 改：**允许 >100%**，只拦"百分数当小数"的单位错误。
+         *
+         * 原判据是 `util >= 1 → 丢掉`，理由是"利用率是小数（0.82）"。
+         * 但源码口径明确允许 >100%（materialUsage.js:193-196：排版比估算更省时利用率就超过 1，
+         * 故意不设上限）—— 这条守卫会**静默丢掉合法的 2D 结果**，表现就是"二维数据过不去"。
+         *
+         * 现在：>1 照收；只有大到不像比率的（≥ 10，典型是有人写了 87 而不是 0.87）
+         * 才当单位错误丢掉。真正的百分比换算不该在这里猜（猜错会把用量算坏）。
+         */
+        if (util >= 10) continue;
         const k = itemKey(category, name);
         if (seen.has(k)) continue;                   // 同一"类别+规格"只认第一份
         seen.add(k);
@@ -103,7 +126,7 @@ export function mergeLayoutUtils(
     const fresh: LayoutUtilOp[] = [];
     for (const u of layoutUtils) {
         const name = String(u.name ?? "").trim();
-        if (!u.category || !(u.util > 0) || u.util >= 1) continue;
+        if (!u.category || !isPlausibleUtil(u.util)) continue;
         if (manualKeys.has(itemKey(u.category, name))) continue; // 手工优先
         fresh.push({ type: "setUtil", category: u.category, ...(name ? { name } : {}), util: u.util, fromLayout: true });
     }
@@ -126,7 +149,9 @@ export function sameLayoutUtils(
             .map(utilKeyOf),
     );
     const expected = layoutUtils.filter(
-        (u) => u.util > 0 && u.util < 1 && !manualKeys.has(itemKey(u.category, String(u.name ?? "").trim())),
+        (u) =>
+            isPlausibleUtil(u.util) &&
+            !manualKeys.has(itemKey(u.category, String(u.name ?? "").trim())),
     );
     if (auto.length !== expected.length) return false;
     for (let i = 0; i < auto.length; i += 1) {

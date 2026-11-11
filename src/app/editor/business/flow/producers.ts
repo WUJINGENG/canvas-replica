@@ -364,6 +364,12 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                     ? { binLength: (layout.params as { binLength?: number }).binLength, binWidth: (layout.params as { binWidth?: number }).binWidth }
                     : null,
                 跳过: diagSkips,
+                产出: out
+                    .filter((x) => x.sourceKind === "layoutUtil")
+                    .map((x) => {
+                        const p = x.payload as { category?: string; name?: string; util?: number };
+                        return (p.category ?? "") + "/" + (p.name ?? "整类别") + "=" + Number(p.util).toFixed(4);
+                    }),
             }),
     );
 

@@ -63,7 +63,12 @@ const src = (category: string, util: number): FlowSource => ({
     ok("B3 都带 fromLayout 标记", ops.every((o) => o.fromLayout === true));
 }
 {
-    /* 0 / 负数 / >1 / 非法 → 一律不收 */
+    /*
+     * ★ 2026-11-11 改口径：**>100% 是合法的**（源码 materialUsage.js:193-196 明确不设上限：
+     *   排版比估算更省时，利用率就会超过 1）。原先这里面把 1.5 当"单位错了"丢掉，
+     *   结果合法的二维结果被静默丢弃 —— 真机上表现就是"二维数据过不去"。
+     *   现在只丢：0 / 负 / NaN，以及大到不像比率的（>=10，典型是把 87 写成了小数位）。
+     */
     const ops = layoutUtilOpsOf([
         src("甲", 0),
         src("乙", -0.1),
@@ -71,7 +76,12 @@ const src = (category: string, util: number): FlowSource => ({
         src("丁", Number.NaN),
         src("戊", 0.7),
     ]);
-    eq("B4 只留下合法的那一条", ops.map((o) => o.category), ["戊"]);
+    eq("B4 丢掉非法值，保留 >100% 的合法值", ops.map((o) => o.category), ["丙", "戊"]);
+}
+{
+    /* 明显是「百分数当小数」（87 而不是 0.87）→ 当单位错误丢掉 */
+    const ops = layoutUtilOpsOf([src("己", 87), src("庚", 0.88)]);
+    eq("B4b 百分数当小数 → 丢掉", ops.map((o) => o.category), ["庚"]);
 }
 {
     /* 重复类别只认第一份 */
