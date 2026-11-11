@@ -233,8 +233,14 @@ export function EditorStage({
      * 用 ref 而不是 state：painter 在 effect 里读它，不需要走 React 数据流。
      */
     const dragTransientRef = useRef<{ ids: Set<string>; dx: number; dy: number } | null>(null);
-    /** 拖动中每帧递增，只用来触发 painter 重绘（不影响任何数据）*/
-    const [dragTick, setDragTick] = useState(0);
+    /**
+     * 重绘句柄（标的 or / Qm 的直接调用）。
+     *
+     * ★ 为什么不是 React state：上一版用 setDragTick 每帧递增，
+     *   等于每帧整树重渲染，比原实现还慢 —— 那是错误做法，已删除。
+     *   这里存 painter 暴露的函数，拖动帧直接调它（内部自己排 rAF）。
+     */
+    const dragRepaintRef = useRef<(() => void) | null>(null);
     /** 9 张卡的真实几何（见 nodes/demoNodes.ts） */
     const [cards] = useState<StageCard[]>(DEMO_NODES);
 
@@ -253,7 +259,7 @@ export function EditorStage({
      * 连线绘制：标的可见的线画在 canvas 上（CSS 把 SVG 的 .conn 设成 transparent!important），
      * SVG 只负责 14px 命中区。此前只做了 SVG → 线看不见。
      */
-    useConnectionPainter({
+    const connPainter = useConnectionPainter({
         baseCanvas: connCanvasRef,
         overlayCanvas: connOverlayCanvasRef,
         box,
@@ -277,11 +283,16 @@ export function EditorStage({
         },
         dark: document.documentElement.dataset.theme === "dark",
         selectedId: selectedConnection,
-        /* ★ 拖动中：把"卡片临时挪到哪了"告诉 painter，线才跟手（见 transientDrag.ts）*/
-        transientDelta: dragTransientRef.current,
-        /* 拖动中每帧递增 → 触发重绘（其它时候不变，不会多跑）*/
-        repaintTick: dragTick,
+        /* 几何快照（标的 ku）的失效键：nodes 引用变了才重算 anchor */
+        nodesKey: nodes,
+        /*
+         * ★ 拖动会话（标的 wi）：用**取值函数**，因为 paint() 由 rAF 直接调，
+         *   那时 React 还没重渲染，传值会读到旧快照。
+         */
+        transientOf: () => dragTransientRef.current,
     });
+    /** 拖动时直接触发重绘（标的 `Qm(Vd)` 的直接调用；内部自己排 rAF）*/
+    dragRepaintRef.current = connPainter.repaint;
 
     /**
      * 拖线 + 磁吸（源码 mx/Hf/Ub/vx + yx/bx/Bb，规格见 62 文档）。
@@ -1181,9 +1192,13 @@ export function EditorStage({
          *   这里把位移记下来，让连线的 anchor 计算加上它，实现"线和卡一起动"。
          */
         onDragTransient: (ids, dx, dy) => {
+            /*
+             * 照标的 s0 L64971-64985：
+             *   ① 记位移（对应 jP 里 wi.dx/dy 的更新）
+             *   ② 直接请求重绘（对应 Qm(Vd)），不经过 React
+             */
             dragTransientRef.current = { ids: new Set(ids), dx, dy };
-            /* 递增节拍触发 painter 重绘（painter 读的是这个 ref，不是 state）*/
-            setDragTick((v) => v + 1);
+            dragRepaintRef.current?.();
         },
         onGuides: setGuide,
         // 源码 Ai: `if (!je.value) return`，而 je = (access !== "read") —— 是**权限**不是缩放门槛。

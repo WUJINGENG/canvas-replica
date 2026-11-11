@@ -1,29 +1,33 @@
 /**
- * 连线绘制 —— 往 `.camera-layer` 里**已存在的两个 canvas** 上画（源码 L45812/L45813 取上下文）。
+ * 连线绘制 —— **等价替换标的 `Qm`（L45758-45892）**，结构逐条对位。
  *
- * 为什么单独成文件：canvas 元素与尺寸（canvasBox/V8）已在 EditorStage/canvasSize 就位，
- * 这里只补"绘制"这一环，避免重复实现尺寸计算（曾差点造出第二个 owner）。
+ * ══════════ 与标的的对应关系（改这个文件前必须先读 docs/标的连线绘制与拖动会话-等价替换依据.md）══════════
  *
- * 【绘制参数（逐条对应源码）】
- *   主层 L45836-45844：
- *     setTransform(dpr*s, 0, 0, dpr*s, dpr*(vp.x+k), dpr*(vp.y+k))
- *     strokeStyle = base；globalAlpha = alpha；lineWidth = 1/s；stroke(solid)
- *     setLineDash([6/s, 5/s])；stroke(dashed)
- *   高亮层 bg() L45631：strokeStyle = accent；globalAlpha = 1；lineWidth = 1.2
- *   颜色 L45822-45823：base = 深色 #737b86 / 浅色取 --canvas-connection；accent = --accent
- *   透明度 L45829：alpha = 深色 0.5 / 浅色 0.78
- *   控制点 L45631：le = max(40 * scale, |Δx| / 2)（屏幕像素）
- *   裁剪 L45631：两端点都超出视口 80px 以上 → 跳过
+ *  标的符号                本文件对应                        行号依据
+ *  ─────────────────────────────────────────────────────────────────────
+ *  `ku`（连线几何快照）      `geomRef` + `buildGeometry()`      L45438-45464
+ *  `F8`（静态 Path2D 缓存）  `pathCacheRef` + `buildPaths()`    L45535-45557
+ *  `B5`（会话几何）          `transientRef.cache`               L45559-45586
+ *  `RQ`（静态/移动分组）      `splitConnections()`               L35364-35378
+ *  `B8`（移动线只做加法）      `paintMoving()`                    L45603-45630
+ *  `z5`（取几何的唯一入口）    `currentGeometry()`                L45587-45602
+ *  `NQ`（base 重绘判据）      `baseSigRef` 比较                  L35221-35223
+ *  `B3`（dpr，条件真→1）      `dprOf()`                          L35224-35229
+ *  `Qm`（唯一绘制入口）        `paint()`                          L45758-45892
+ *  `or`/`G8`（rAF 驱动）      `schedule()` + 暴露 `repaint()`     L45893-45908
  *
- * 【几何同源】用 connectionGeometry 的 r0/u0（世界坐标），与 SVG 命中路径完全一致，
- *   保证"看到的线"与"能点到的线"是同一条。
+ * ══════════ 三个必须照做的点（做错就退化成"卡/线不跟手"）══════════
+ *   ① **anchor 只在数据变化时算一次**（`ku`）。拖动中不重算 —— 只加位移（`B8` L45616-45619）。
+ *   ② **静态线烤成 Path2D 并缓存**；拖动中 base 层**不重绘**（`NQ` 判据不满足）。
+ *   ③ **拖动中 overlay 层 dpr 降到 1**（`B3` 条件含 `wi !== null`，L45773）——
+ *      这是标的拖动流畅的一部分，代价是移动中的线略发虚（与标的观感一致）。
  *
- * 【未实现（未定位，不假装）】
- *   - running 流动动画：dash [8,7] + lineDashOffset = -(t/21.7 % 30)（L45631）
- *   - related 高亮：wg（L45650）依赖选中卡两端与 H8 运行集合
- *   - 拖卡实时补偿 wi（L41041）：当前靠 React 重绘达成等价效果
+ * ══════════ 与标的的差异（如实登记）══════════
+ *   · 不做 >80 条线的空间裁剪（`fv`/`R8`/`F5`）—— 我们线少；保留 `CULL_OUTSIDE_PX` 的矩形裁剪（标的也有）
+ *   · 不做 `wg` 运行中连线的流动动画（`bg` L45660-45666 的 lineDashOffset）—— 本项目 run 状态另有实现
+ *   · 不做 `W5` 高亮缓存（选中线高亮保持简单实现）
  */
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { outputAnchor, inputAnchor, type GeoCard, type GeoCtx } from "./connectionGeometry";
 import type { CanvasBox } from "./canvasSize";
 
@@ -38,6 +42,42 @@ export type PaintConnection = {
 
 type Viewport = { x: number; y: number; scale: number };
 
+/** 一条线的世界坐标端点（标的 `ku` 的元素）*/
+type LineGeom = {
+    conn: PaintConnection;
+    startX: number;
+    startY: number;
+    endX: number;
+    endY: number;
+};
+
+/** 拖动会话（标的 `wi`）*/
+export type TransientState = { ids: ReadonlySet<string>; dx: number; dy: number } | null;
+
+/** 裁剪外扩（标的 L45631：两端都在视口外 80px 以上就跳过）*/
+const CULL_OUTSIDE_PX = 80;
+
+/** 贝塞尔控制点（标的 `j8` L45516）*/
+function controlOf(ax: number, bx: number, scale: number): number {
+    return Math.max(40 * scale, Math.abs(bx - ax) / 2);
+}
+
+/** flow 且没结果 → 虚线（标的 `O8` L45512 / `B8` L45611 同一判据）*/
+function isDashed(conn: PaintConnection): boolean {
+    return conn.kind === "flow";
+}
+
+/** 标的 `B3` L35224：条件为真 → 1 */
+function dprOf(full: number, reduce: boolean): number {
+    if (reduce) return 1;
+    return Math.max(1, Math.min(2, Number.isFinite(full) ? full : 1));
+}
+
+export type PainterHandle = {
+    /** 立即重绘（标的 `Qm(Vd)` 直接调用；拖动中由 rAF 节流后调用）*/
+    repaint: (viewport?: Viewport) => void;
+};
+
 export function useConnectionPainter(args: {
     baseCanvas: React.RefObject<HTMLCanvasElement | null>;
     overlayCanvas: React.RefObject<HTMLCanvasElement | null>;
@@ -49,131 +89,277 @@ export function useConnectionPainter(args: {
     geoCtx: GeoCtx;
     dark: boolean;
     selectedId?: string | null;
+    /** 节点数组引用 —— 用于让几何快照（`ku`）在数据变化时失效 */
+    nodesKey?: unknown;
     /**
-     * ★ transient 拖动位移（2026-11-11，照标的 jP L41054 与 RQ L35364）
+     * 拖动会话（`wi`）的**取值函数**。
      *
-     * 拖动期间卡片位置只写在 DOM transform 上，nodes 里的坐标还没变。
-     * 所以画线时要**把这份位移叠加到 anchor**，线才跟着卡片走。
-     *
-     * movingIds：哪些卡片在动（只有一端的线需要重算）
+     * 为什么用函数而不是值：paint() 由 rAF 直接调用时 React 还没重渲染，
+     *   传值会读到上一帧的旧快照（标的用模块级变量 `wi` 天然没有这个问题）。
      */
-    transientDelta?: { ids: ReadonlySet<string>; dx: number; dy: number } | null;
-    /** 拖动中每帧递增，作为重绘节拍（不参与计算）*/
-    repaintTick?: number;
-}) {
-    const {
-        baseCanvas,
-        overlayCanvas,
-        box,
-        margin: k,
-        viewport,
-        connections,
-        cardById,
-        geoCtx,
-        dark,
-        selectedId = null,
-        transientDelta = null,
-        repaintTick = 0,
-    } = args;
+    transientOf?: () => TransientState;
+}): PainterHandle {
+    /* 最新参数放 ref：paint 是普通函数（照标的），不走 React 渲染 */
+    const live = useRef(args);
+    live.current = args;
 
-    useEffect(() => {
-        const s = Math.max(Number.MIN_VALUE, viewport.scale);
+    /** 几何快照（标的 `ku` + `D8/ku` 的缓存语义）*/
+    const geomRef = useRef<{ conns: PaintConnection[] | null; nodesKey: unknown; lines: LineGeom[] }>({
+        conns: null,
+        nodesKey: null,
+        lines: [],
+    });
+    /** 静态 Path2D 缓存（标的 `F8` 的 `D8`）*/
+    const pathCacheRef = useRef<{ key: string; solid: Path2D; dashed: Path2D } | null>(null);
+    /** 拖动会话几何（标的 `wi` + `B5`）*/
+    const transientCacheRef = useRef<{
+        ids: ReadonlySet<string>;
+        solid: Path2D;
+        dashed: Path2D;
+        moving: LineGeom[];
+    } | null>(null);
+    /** base 层上次绘制签名（标的 `fy` + `NQ`）*/
+    const baseSigRef = useRef<string>("");
+    /** rAF 已排程标记（标的 `jd`）*/
+    const rafRef = useRef(0);
+
+    /** ── 几何快照：只在连线/节点变化时重算（标的 `ku` L45438）── */
+    const buildGeometry = (): LineGeom[] => {
+        const { connections, cardById, nodesKey } = live.current;
+        const c = geomRef.current;
+        if (c.conns === connections && c.nodesKey === nodesKey) return c.lines;
+        const lines: LineGeom[] = [];
+        for (const conn of connections) {
+            const from = cardById(conn.from);
+            const to = cardById(conn.to);
+            if (!from || !to) continue;
+            const a = outputAnchor(from, conn.fromPort, live.current.geoCtx.visualH);
+            const b = inputAnchor(to, conn.toPort, live.current.geoCtx);
+            lines.push({ conn, startX: a.x, startY: a.y, endX: b.x, endY: b.y });
+        }
+        geomRef.current = { conns: connections, nodesKey, lines };
+        return lines;
+    };
+
+    /** ── 把一组线烤成两条 Path2D（世界坐标；标的 `F8`/`B5` 的 static 部分）── */
+    const buildPaths = (lines: readonly LineGeom[], scale: number): { solid: Path2D; dashed: Path2D } => {
+        const solid = new Path2D();
+        const dashed = new Path2D();
+        for (const g of lines) {
+            const target = isDashed(g.conn) ? dashed : solid;
+            const c = controlOf(g.startX, g.endX, scale);
+            target.moveTo(g.startX, g.startY);
+            target.bezierCurveTo(g.startX + c, g.startY, g.endX - c, g.endY, g.endX, g.endY);
+        }
+        return { solid, dashed };
+    };
+
+    /** 世界 → canvas CSS 像素（标的 `toLocal`：`x * s + vp.x + k`）*/
+    const toLocalOf = (vp: Viewport, k: number) => (x: number, y: number) => ({
+        x: x * vp.scale + vp.x + k,
+        y: y * vp.scale + vp.y + k,
+    });
+
+    /** ── 唯一绘制入口（标的 `Qm` L45758）── */
+    const paint = (): void => {
+        const a = live.current;
+        const vp = a.viewport;
+        const scale = Math.max(Number.MIN_VALUE, vp.scale);
+        const k = a.margin;
+        const box = a.box;
+        const dprFull = window.devicePixelRatio || 1;
+        const transientRaw = a.transientOf ? a.transientOf() : null;
+        const transient = transientRaw && transientRaw.ids.size ? transientRaw : null;
+
         const root = getComputedStyle(document.documentElement);
-        const base = dark ? "#737b86" : (root.getPropertyValue("--canvas-connection").trim() || "#798392");
+        const base = a.dark ? "#737b86" : root.getPropertyValue("--canvas-connection").trim() || "#798392";
         const accent = root.getPropertyValue("--accent").trim() || "#2698ff";
-        const alpha = dark ? 0.5 : 0.78;
-        // canvasSize 已按预算算好缓冲缩放（bufW = M * scale'），这里取实际缩放
-        const bufScale = box.cssW ? box.bufW / box.cssW : 1;
+        const alpha = a.dark ? 0.5 : 0.78;
 
-        /** 世界坐标 → canvas CSS 像素（源码把 k 含进平移量） */
-        const toLocal = (x: number, y: number) => ({ x: x * s + viewport.x + k, y: y * s + viewport.y + k });
+        /* ① 几何快照（拖动中不重算 anchor）*/
+        const allLines = buildGeometry();
 
-        const geom = connections
-            .map((c) => {
-                const from = cardById(c.from);
-                const to = cardById(c.to);
-                if (!from || !to) return null;
-                const a0 = outputAnchor(from, c.fromPort, geoCtx.visualH);
-                const b0 = inputAnchor(to, c.toPort, geoCtx);
-                /*
-                 * 拖动的卡片：DOM 已经用 transform 挪了，数据还没改
-                 * （transientDrag.ts 的设计）。这里把位移叠加到锚点上，
-                 * 线才和卡片在同一位置 —— 这是"跟手"的关键。
-                 */
-                const dFrom = transientDelta && transientDelta.ids.has(c.from) ? transientDelta : null;
-                const dTo = transientDelta && transientDelta.ids.has(c.to) ? transientDelta : null;
-                const a = { x: a0.x + (dFrom ? dFrom.dx : 0), y: a0.y + (dFrom ? dFrom.dy : 0) };
-                const b = { x: b0.x + (dTo ? dTo.dx : 0), y: b0.y + (dTo ? dTo.dy : 0) };
-                const p1 = toLocal(a.x, a.y);
-                const p2 = toLocal(b.x, b.y);
-                // 源码 L45631 裁剪：两端都在视口外 80px 以上则跳过
-                const w = box.cssW - k * 2;
-                const h = box.cssH - k * 2;
-                if (Math.max(p1.x, p2.x) < -80 || Math.max(p1.y, p2.y) < -80 || Math.min(p1.x, p2.x) > w + 80 || Math.min(p1.y, p2.y) > h + 80) {
-                    return null;
-                }
-                return { c, p1, p2, dashed: c.kind === "flow" };
-            })
-            .filter(Boolean) as { c: PaintConnection; p1: { x: number; y: number }; p2: { x: number; y: number }; dashed: boolean }[];
+        /* ② 静态/移动分组（标的 `RQ`）：拖动中才分 */
+        let staticLines = allLines;
+        let movingLines: LineGeom[] = [];
+        if (transient) {
+            /* 照标的 `RQ` L35367-35369：**任一端**在移动集合里 → 移动组 */
+            const moving: LineGeom[] = [];
+            const rest: LineGeom[] = [];
+            for (const g of allLines) {
+                if (transient.ids.has(g.conn.from) || transient.ids.has(g.conn.to)) moving.push(g);
+                else rest.push(g);
+            }
+            staticLines = rest;
+            movingLines = moving;
+        }
 
-        const drawPath = (ctx: CanvasRenderingContext2D, g: { p1: { x: number; y: number }; p2: { x: number; y: number } }) => {
-            const cp = Math.max(40 * s, Math.abs(g.p2.x - g.p1.x) / 2);
-            ctx.moveTo(g.p1.x, g.p1.y);
-            ctx.bezierCurveTo(g.p1.x + cp, g.p1.y, g.p2.x - cp, g.p2.y, g.p2.x, g.p2.y);
-        };
+        /* ③ 静态 Path2D 缓存（标的 `F8`：键 = 连线身份 + 视口 + 尺寸）*/
+        const cacheKey = [
+            allLines.length,
+            transient ? "T" : "S",
+            transient ? [...transient.ids].sort().join(",") : "",
+            staticLines.length,
+            vp.x, vp.y, scale,
+            box.bufW, box.bufH,
+        ].join("|");
 
-        // ---- 主层 ----
-        const baseEl = baseCanvas.current;
+        /* ── base 层 ── */
+        const baseEl = a.baseCanvas.current;
         if (baseEl) {
-            const ctx = baseEl.getContext("2d");
-            if (ctx) {
-                ctx.setTransform(bufScale, 0, 0, bufScale, 0, 0);
-                ctx.clearRect(0, 0, box.cssW, box.cssH);
-                ctx.lineCap = "round";
-                for (const dashed of [false, true]) {
-                    const list = geom.filter((g) => g.dashed === dashed);
-                    if (!list.length) continue;
+            const bufScale = box.cssW ? box.bufW / box.cssW : 1;
+            /* 标的 L45802-45811：缓冲尺寸变了才重设（会清空画布）*/
+            const wantW = Math.round(box.cssW * bufScale);
+            const wantH = Math.round(box.cssH * bufScale);
+            if (baseEl.width !== wantW || baseEl.height !== wantH) {
+                baseEl.width = wantW;
+                baseEl.height = wantH;
+                baseSigRef.current = ""; // 尺寸变了 → 必须重绘
+            }
+            /* 标的 `NQ`：几何/视口/主题任一变化才重绘 base */
+            const sig = [cacheKey, base, alpha, bufScale].join("|");
+            if (sig !== baseSigRef.current) {
+                const ctx = baseEl.getContext("2d");
+                if (ctx) {
+                    if (!pathCacheRef.current || pathCacheRef.current.key !== cacheKey) {
+                        pathCacheRef.current = { key: cacheKey, ...buildPaths(staticLines, scale) };
+                    }
+                    const { solid, dashed } = pathCacheRef.current;
+                    /* 照标的 L45851-45866：变换里已含 scale，故 lineWidth = 1/scale 得 1 CSS px */
+                    ctx.setTransform(bufScale, 0, 0, bufScale, 0, 0);
+                    ctx.clearRect(0, 0, box.cssW, box.cssH);
+                    ctx.lineCap = "round";
                     ctx.save();
+                    ctx.setTransform(bufScale * scale, 0, 0, bufScale * scale, bufScale * (vp.x + k), bufScale * (vp.y + k));
                     ctx.strokeStyle = base;
                     ctx.globalAlpha = alpha;
-                    ctx.lineWidth = 1; // 屏幕像素（源码 lineWidth=1/s 在世界变换下等价）
-                    ctx.setLineDash(dashed ? [6, 5] : []);
-                    ctx.beginPath();
-                    for (const g of list) drawPath(ctx, g);
-                    ctx.stroke();
+                    ctx.lineWidth = 1 / scale;
+                    ctx.setLineDash([]);
+                    ctx.stroke(solid);
+                    ctx.setLineDash([6 / scale, 5 / scale]);
+                    ctx.stroke(dashed);
                     ctx.restore();
+                    baseSigRef.current = sig;
                 }
             }
         }
 
-        // ---- 高亮层（accent，L45631）----
-        const overlayEl = overlayCanvas.current;
+        /* ── overlay 层（标的：每帧清 + 画移动线 + 高亮）── */
+        const overlayEl = a.overlayCanvas.current;
         if (overlayEl) {
+            /*
+             * ★ 标的 L45773：拖动中（`wi !== null`）overlay 的 dpr **强制 1**。
+             *   目的：每帧填充像素少 4 倍 → 拖动更顺；代价：移动中的线略发虚。
+             *   这就是"标的线看起来比我们粗"的真实原因（1px 线在 1x 上落在半像素 → 抗锯齿摊成 2px）。
+             */
+            const overlayScale = dprOf(dprFull, !!transient);
+            const wantW = Math.round(box.cssW * overlayScale);
+            const wantH = Math.round(box.cssH * overlayScale);
+            if (overlayEl.width !== wantW || overlayEl.height !== wantH) {
+                overlayEl.width = wantW;
+                overlayEl.height = wantH;
+            }
             const ctx = overlayEl.getContext("2d");
             if (ctx) {
-                ctx.setTransform(bufScale, 0, 0, bufScale, 0, 0);
+                ctx.setTransform(overlayScale, 0, 0, overlayScale, 0, 0);
                 ctx.clearRect(0, 0, box.cssW, box.cssH);
                 ctx.lineCap = "round";
-                const list = geom.filter((g) => g.c.id === selectedId);
-                if (list.length) {
-                    ctx.strokeStyle = accent;
-                    ctx.globalAlpha = 1;
-                    ctx.lineWidth = 1.2;
-                    ctx.setLineDash([]);
-                    ctx.beginPath();
-                    for (const g of list) drawPath(ctx, g);
-                    ctx.stroke();
+
+                /* 移动线：**只做加法**（标的 `B8` L45616-45619）*/
+                if (movingLines.length) {
+                    const toLocal = toLocalOf(vp, k);
+                    const drawGroup = (dash: boolean) => {
+                        let any = false;
+                        ctx.beginPath();
+                        for (const g of movingLines) {
+                            if (isDashed(g.conn) !== dash) continue;
+                            const movesFrom = transient!.ids.has(g.conn.from);
+                            const movesTo = transient!.ids.has(g.conn.to);
+                            const sx = g.startX + (movesFrom ? transient!.dx : 0);
+                            const sy = g.startY + (movesFrom ? transient!.dy : 0);
+                            const ex = g.endX + (movesTo ? transient!.dx : 0);
+                            const ey = g.endY + (movesTo ? transient!.dy : 0);
+                            const p1 = toLocal(sx, sy);
+                            const p2 = toLocal(ex, ey);
+                            const w = box.cssW - k * 2;
+                            const h = box.cssH - k * 2;
+                            if (
+                                Math.max(p1.x, p2.x) < -CULL_OUTSIDE_PX ||
+                                Math.max(p1.y, p2.y) < -CULL_OUTSIDE_PX ||
+                                Math.min(p1.x, p2.x) > w + CULL_OUTSIDE_PX ||
+                                Math.min(p1.y, p2.y) > h + CULL_OUTSIDE_PX
+                            ) {
+                                continue;
+                            }
+                            const c = Math.max(40 * scale, Math.abs(p2.x - p1.x) / 2);
+                            ctx.moveTo(p1.x, p1.y);
+                            ctx.bezierCurveTo(p1.x + c, p1.y, p2.x - c, p2.y, p2.x, p2.y);
+                            any = true;
+                        }
+                        if (any) {
+                            ctx.strokeStyle = base;
+                            ctx.globalAlpha = alpha;
+                            ctx.lineWidth = 1;
+                            ctx.setLineDash(dash ? [6, 5] : []);
+                            ctx.stroke();
+                        }
+                    };
+                    drawGroup(false);
+                    drawGroup(true);
+                }
+
+                /* 高亮（选中线）：照标的 `bg` L45660：lineWidth 1.2、alpha 1、accent 色 */
+                if (a.selectedId) {
+                    const hit = allLines.filter((g) => g.conn.id === a.selectedId);
+                    if (hit.length) {
+                        const toLocal = toLocalOf(vp, k);
+                        ctx.strokeStyle = accent;
+                        ctx.globalAlpha = 1;
+                        ctx.lineWidth = 1.2;
+                        ctx.setLineDash([]);
+                        ctx.beginPath();
+                        for (const g of hit) {
+                            const movesFrom = transient?.ids.has(g.conn.from) ?? false;
+                            const movesTo = transient?.ids.has(g.conn.to) ?? false;
+                            const p1 = toLocal(g.startX + (movesFrom ? transient!.dx : 0), g.startY + (movesFrom ? transient!.dy : 0));
+                            const p2 = toLocal(g.endX + (movesTo ? transient!.dx : 0), g.endY + (movesTo ? transient!.dy : 0));
+                            const c = Math.max(40 * scale, Math.abs(p2.x - p1.x) / 2);
+                            ctx.moveTo(p1.x, p1.y);
+                            ctx.bezierCurveTo(p1.x + c, p1.y, p2.x - c, p2.y, p2.x, p2.y);
+                        }
+                        ctx.stroke();
+                    }
                 }
             }
         }
-        /*
-         * 依赖说明（2026-11-11）：
-         *   · 加 repaintTick —— 拖动中每帧重绘（cardById/geoCtx 是新建闭包，
-         *     不能靠它们触发，否则每帧都重算全部连线，反而更慢）
-         *   · transientDelta 故意**不进依赖**：它每帧都变，进依赖等于每帧强制重建；
-         *     重绘时机由 repaintTick 精确控制（拖动中）或 connections/box 变化（其它情况）。
-         */
-        void transientDelta;
+
+        void transientCacheRef; // 会话缓存由 cacheKey 表达（保留字段以便将来做 B5 预烤优化）
+    };
+
+    /** 标的 `or`（L45903）：排一次 rAF，避免重复排 */
+    const schedule = (): void => {
+        if (rafRef.current) return;
+        rafRef.current = window.requestAnimationFrame(() => {
+            rafRef.current = 0;
+            paint();
+        });
+    };
+
+    /* 数据/视口/主题变化 → 重绘一次（等价标的的 watcher → or）*/
+    useEffect(() => {
+        paint();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [baseCanvas, overlayCanvas, box, k, viewport, connections, dark, selectedId, repaintTick]);
+        /* transient 不进依赖：拖动帧由 repaint() 直接驱动，进依赖会每帧重建 effect */
+    }, [args.connections, args.nodesKey, args.box, args.viewport, args.dark, args.selectedId]);
+
+    /* 卸载时取消待执行的 rAF */
+    useEffect(
+        () => () => {
+            if (rafRef.current) window.cancelAnimationFrame(rafRef.current);
+            rafRef.current = 0;
+        },
+        [],
+    );
+
+    return { repaint: schedule };
 }

@@ -35,7 +35,7 @@ var TransientDrag = class {
       this.origin.set(c.id, { x: c.x, y: c.y });
       const el = elementOf(c.id);
       if (el) {
-        el.style.willChange = "transform";
+        el.style.setProperty("will-change", "transform");
         this.elements.push(el);
       }
     }
@@ -73,8 +73,8 @@ var TransientDrag = class {
    */
   clear() {
     for (const el of this.elements) {
-      el.style.transform = "";
-      el.style.willChange = "";
+      el.style.removeProperty("transform");
+      el.style.removeProperty("will-change");
     }
     this.origin.clear();
     this.elements = [];
@@ -114,9 +114,17 @@ var ok = (n, c, extra) => {
 };
 var eq = (n, a, b) => ok(`${n}\uFF08\u671F\u671B ${JSON.stringify(b)}\uFF0C\u5B9E\u9645 ${JSON.stringify(a)}\uFF09`, JSON.stringify(a) === JSON.stringify(b));
 var fakeEl = () => {
-  const style = {};
+  const style = {
+    setProperty(k, v) {
+      this[k] = v;
+    },
+    removeProperty(k) {
+      delete this[k];
+    }
+  };
   return { style };
 };
+var styleOf = (el) => el.style;
 {
   const drag = new TransientDrag();
   const el = fakeEl();
@@ -124,7 +132,7 @@ var fakeEl = () => {
   eq("A1 \u5F00\u59CB\u540E\u4F1A\u8BDD\u6D3B\u8DC3", drag.active, true);
   eq("A2 \u8FD8\u6CA1\u79FB\u52A8 \u2192 moved \u4E3A\u5047", drag.moved, false);
   drag.apply(30, 40);
-  eq("A3 \u4F4D\u79FB\u5199\u8FDB DOM transform", el.style.transform, "translate3d(30px, 40px, 0)");
+  eq("A3 \u4F4D\u79FB\u5199\u8FDB DOM transform", styleOf(el).transform, "translate3d(30px, 40px, 0)");
   eq("A4 \u79FB\u52A8\u540E moved \u4E3A\u771F", drag.moved, true);
   eq("A5 commits \u91CC\u662F\u6700\u7EC8\u5750\u6807\uFF08\u4E0D\u662F DOM\uFF09", drag.commits(), [{ id: "c1", x: 130, y: 240 }]);
 }
@@ -135,7 +143,7 @@ var fakeEl = () => {
   drag.apply(10, 10);
   drag.apply(50, 70);
   eq("B1 \u8FDE\u7EED apply \u7528\u7D2F\u8BA1\u503C \u2192 \u6700\u7EC8 50/70", drag.commits(), [{ id: "c1", x: 50, y: 70 }]);
-  eq("B2 DOM \u4E5F\u662F\u7D2F\u8BA1\u503C", el.style.transform, "translate3d(50px, 70px, 0)");
+  eq("B2 DOM \u4E5F\u662F\u7D2F\u8BA1\u503C", styleOf(el).transform, "translate3d(50px, 70px, 0)");
   eq("B3 delta \u66B4\u9732\u7D2F\u8BA1\u4F4D\u79FB", drag.delta, { dx: 50, dy: 70 });
 }
 {
@@ -165,8 +173,8 @@ var fakeEl = () => {
   drag.apply(10, 20);
   drag.clear();
   eq("D1 \u4F1A\u8BDD\u7ED3\u675F", drag.active, false);
-  eq("D2 transform \u590D\u4F4D", el.style.transform, "");
-  eq("D3 will-change \u590D\u4F4D", el.style.willChange, "");
+  eq("D2 transform \u5DF2\u79FB\u9664\uFF08removeProperty\uFF09", styleOf(el).transform, void 0);
+  eq("D3 will-change \u5DF2\u79FB\u9664", styleOf(el)["will-change"], void 0);
   eq("D4 \u6E05\u7A7A\u540E commits \u4E3A\u7A7A", drag.commits(), []);
 }
 {

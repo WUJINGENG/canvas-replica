@@ -80,7 +80,7 @@ export class TransientDrag {
             const el = elementOf(c.id);
             if (el) {
                 /* 标的 jP 依赖 will-change 提前提升图层；只在会话期间加，结束后移除 */
-                el.style.willChange = "transform";
+                el.style.setProperty("will-change", "transform");
                 this.elements.push(el);
             }
         }
@@ -122,8 +122,9 @@ export class TransientDrag {
      */
     clear(): void {
         for (const el of this.elements) {
-            el.style.transform = "";
-            el.style.willChange = "";
+            /* 照标的 qh L41046-41047：用 removeProperty，不是赋空串（标的原文如此）*/
+            el.style.removeProperty("transform");
+            el.style.removeProperty("will-change");
         }
         this.origin.clear();
         this.elements = [];

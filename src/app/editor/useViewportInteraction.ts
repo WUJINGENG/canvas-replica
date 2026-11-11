@@ -184,6 +184,11 @@ export function useViewportInteraction(
             window.addEventListener("pointercancel", endGesture);
         };
         const untrackPointer = () => {
+            if (moveRaf) {
+                window.cancelAnimationFrame(moveRaf);
+                moveRaf = 0;
+            }
+            pendingMove = null;
             window.removeEventListener("pointermove", onPointerMove);
             window.removeEventListener("pointerup", endGesture);
             window.removeEventListener("pointercancel", endGesture);
@@ -394,7 +399,7 @@ export function useViewportInteraction(
             activePointer = e.pointerId;
         };
 
-        const onPointerMove = (e: PointerEvent) => {
+        const runMove = (e: PointerEvent) => {
             /*
              * 源码 F7 L61682 → B7 L61691：**只要鼠标在画布上移动**就刷新端口磁吸，
              * 不需要按下、也不需要拖线。这是"靠近端口 → 端口滑过来并变蓝"的效果来源。
@@ -469,6 +474,45 @@ export function useViewportInteraction(
             }
         };
 
+        /*
+         * ★ pointermove 的 rAF 节流 —— 照标的 hC（L64882-64900）。
+         *
+         * 标的：move 手势下只保留**最新事件**（ep），未排程才排（nr），每帧只跑一次 s0。
+         * 于是 s0 里可以直接调 Qm 而不会重复绘制。
+         *
+         * 我们之前每个 pointermove 都全跑一遍，等于把节流交给了浏览器事件频率。
+         * 注意：pan / marquee **不节流**（标的同样直接调 s0）。
+         */
+        let moveRaf = 0;
+        let pendingMove: PointerEvent | null = null;
+
+        /** 标的 VP（L41078-41087）：松手前把最后一帧补上，否则会丢最后一帧位移 */
+        const flushPendingMove = () => {
+            if (moveRaf) {
+                window.cancelAnimationFrame(moveRaf);
+                moveRaf = 0;
+            }
+            const ev = pendingMove;
+            pendingMove = null;
+            if (ev && drag) runMove(ev);
+        };
+
+        const onPointerMove = (e: PointerEvent) => {
+            if (drag) {
+                pendingMove = e;
+                if (!moveRaf) {
+                    moveRaf = window.requestAnimationFrame(() => {
+                        moveRaf = 0;
+                        const ev = pendingMove;
+                        pendingMove = null;
+                        if (ev) runMove(ev);
+                    });
+                }
+                return;
+            }
+            runMove(e);
+        };
+
         const endGesture = (e: PointerEvent) => {
             if (activePointer !== e.pointerId) return;
             if (multi) {
@@ -478,6 +522,12 @@ export function useViewportInteraction(
                 optRef.current.onResizeEnd(resize.start.id);
                 resize = null;
             } else if (drag) {
+                /*
+                 * ★ 照标的 Mw L65010-65012：松手时先补跑最后一帧移动
+                 *   （`if (t.type === "pointerup" && rt.type === "move") s0(t)`）。
+                 *   否则 rAF 里那一帧会被丢掉 → 最终位置差一帧的位移。
+                 */
+                flushPendingMove();
                 const moved = dragMoved(drag.origin, e.clientX, e.clientY);
                 /*
                  * ★ 松手才提交（照标的 EQ L35203-35220）
