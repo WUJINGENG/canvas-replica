@@ -102,6 +102,17 @@ const derive: Deriver = (node, sources, _ctx) => {
         const src = { nodeId: seed.fromNodeId, identity: `${seed.fromNodeId}|${seed.rowId}` };
         const at = next.findIndex((x) => x.rid === seed.rid);
         if (at >= 0) {
+            /*
+             * ★ 2026-11-11 修：**自有行是真身，上游再变也不覆盖它**。
+             *   本文件头的模型写着"自有行任何重算都不会删它"，
+             *   但这里原先只按 rid 匹配就整行覆盖 —— 于是用户手填的备注/利用率
+             *   会被上游数据打回原样（实测：填完一刷新就丢）。
+             *   现在：自有行原样保留（内容、位置都不动）。
+             */
+            if (next[at].src?.nodeId === selfId) {
+                usedRids.add(seed.rid);
+                continue;
+            }
             next[at] = {
                 ...next[at],
                 c: columns.map((_c, i) => String(seed.c[i] ?? "")),

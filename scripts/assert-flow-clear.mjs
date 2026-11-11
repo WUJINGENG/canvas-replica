@@ -1752,6 +1752,10 @@ var derive = (node, sources, _ctx) => {
     const src = { nodeId: seed.fromNodeId, identity: `${seed.fromNodeId}|${seed.rowId}` };
     const at = next.findIndex((x) => x.rid === seed.rid);
     if (at >= 0) {
+      if (next[at].src?.nodeId === selfId) {
+        usedRids.add(seed.rid);
+        continue;
+      }
       next[at] = {
         ...next[at],
         c: columns.map((_c, i) => String(seed.c[i] ?? "")),
