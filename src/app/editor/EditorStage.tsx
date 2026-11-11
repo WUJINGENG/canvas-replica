@@ -309,6 +309,13 @@ export function EditorStage({
      *   这里存 painter 暴露的函数，拖动帧直接调它（内部自己排 rAF）。
      */
     const dragRepaintRef = useRef<(() => void) | null>(null);
+    /**
+     * running 连线集合的 ref。
+     *
+     * 为什么用 ref + 取值函数：`runningConnIds` 在本组件里声明得比 painter 更晚，
+     *   直接传值会撞上"变量在声明前使用"。用取值函数后，绘制时再去读最新值。
+     */
+    const runningConnIdsRef = useRef<ReadonlySet<string> | null>(null);
     /** 9 张卡的真实几何（见 nodes/demoNodes.ts） */
     const [cards] = useState<StageCard[]>(DEMO_NODES);
 
@@ -356,6 +363,8 @@ export function EditorStage({
          * 用 useMemo 稳定引用：否则每次渲染都是新 Set，painter 的效应会白跑一遍。
          */
         selectedCardIds: selectedCardIdSet,
+        /* 运行中的连线（flow 层给）；画布据此画流动虚线，替代原来的 SVG */
+        runningIdsOf: () => runningConnIdsRef.current,
         /* 几何快照（标的 ku）的失效键：nodes 引用变了才重算 anchor */
         nodesKey: nodes,
         /*
@@ -992,6 +1001,13 @@ export function EditorStage({
         for (const id of flowPulse) merged.add(id);
         return merged;
     }, [connections, nodes, flowPulse]);
+
+    /* 同步给 painter（它用取值函数读），集合变了就重绘一次 */
+    runningConnIdsRef.current = runningConnIds;
+    useEffect(() => {
+        connPainter.repaint();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [runningConnIds]);
     /**
      * ══════════ **连线 = 数据传递**（唯一入口，2026-11-07 统一）══════════
      *

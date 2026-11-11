@@ -901,12 +901,21 @@
 }
 
 /* running（运行中）：虚线 [8,7] + 逐帧流动 —— 对应标的 `setLineDash([8,7]) + lineDashOffset=-(k/21.7%30)` */
+/*
+ * ★ running 流动虚线**不再由 SVG 画**，改由画布画（标的做法）。
+ *
+ * 原因与 related 相同：SVG 路径由 React 用节点坐标算，拖动中节点坐标不变，
+ *   线会停在卡片原位置，松手才追上去（实测现象）。
+ *
+ * 标的里这条线由 `bg` 的第二趟绘制（L45660-45666）：
+ *   alpha 0.82、lineWidth 1.15、dash [8,7]、lineDashOffset = -(t/21.7 % 30)
+ * 画布侧等价实现已就位（useConnectionPainter 的 running 块 + 动画自循环）。
+ */
 .connection-group .conn.conn-flowing[data-v-11564ed9] {
-    stroke: var(--accent) !important;
-    stroke-width: 2 !important;
-    opacity: 0.82 !important;
-    stroke-dasharray: 8 7 !important;
-    animation: conn-dash-flow-11564ed9 0.65s linear infinite !important;
+    stroke: transparent !important;
+    opacity: 0 !important;
+    stroke-dasharray: none !important;
+    animation: none !important;
 }
 
 /* 视口正在交互（拖动/缩放）时暂停流动 —— 标的 L45611 的同一考虑：省帧、避免视觉抖动 */

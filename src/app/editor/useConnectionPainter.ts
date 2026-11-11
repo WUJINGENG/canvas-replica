@@ -110,6 +110,14 @@ export function useConnectionPainter(args: {
      *   拖动中节点坐标不变 → 蓝线留在原地、松手才跳。标的把它们统一交给 canvas。
      */
     selectedCardIds?: ReadonlySet<string> | null;
+    /**
+     * 运行中的连线 id 集合（flow 层给的，不在此判定）。
+     *
+     * 标的 `bg` L45637 用 `L.connectionRunning !== g` 分两趟画：
+     *   related 实线一趟、running 虚线一趟。所以这里同样单独一趟，
+     *   并且 **running 优先**（related 那趟要跳过 running 的线，避免画两条）。
+     */
+    runningIdsOf?: () => ReadonlySet<string> | null;
     /** 节点数组引用 —— 用于让几何快照（`ku`）在数据变化时失效 */
     nodesKey?: unknown;
     /**
@@ -154,6 +162,14 @@ export function useConnectionPainter(args: {
      * 否则 base 上会留着"拖动前画的那条线"，而 overlay 又画了移动中的线 → 视觉上两条线。
      */
     const prevTransientRef = useRef<boolean | null>(null);
+    /**
+     * 本帧是否画了"需要持续动画"的东西（running 流动虚线）。
+     *
+     * 对应标的 `Qm` 的返回值：`G8` 用它决定要不要接着排下一帧（L45899-45901）。
+     */
+    const needsAnimRef = useRef(false);
+    /** 动画循环的 rAF 句柄（0 = 未排）*/
+    const animRafRef = useRef(0);
 
     /** ── 几何快照：只在连线/节点变化时重算（标的 `ku` L45438）── */
     const buildGeometry = (): LineGeom[] => {
@@ -210,6 +226,8 @@ export function useConnectionPainter(args: {
 
     /** ── 唯一绘制入口（标的 `Qm` L45758）── */
     const paint = (): void => {
+        /* 每帧重新判定：本帧是否有需要持续动画的内容（标的 Qm 的返回值）*/
+        needsAnimRef.current = false;
         const t0 = performance.now();
         const a = live.current;
         const vp = a.viewport;
@@ -429,7 +447,9 @@ export function useConnectionPainter(args: {
                 const isRelated = (g: { conn: { id: string; from: string; to: string } }): boolean =>
                     g.conn.id === a.selectedId ||
                     (selCards ? selCards.has(g.conn.from) || selCards.has(g.conn.to) : false);
-                const highlight = allLines.filter(isRelated);
+                /* 照标的 `bg` L45637：related 那趟要求 `connectionRunning === false` */
+                const runSet = a.runningIdsOf?.() ?? null;
+                const highlight = allLines.filter((g) => isRelated(g) && !(runSet ? runSet.has(g.conn.id) : false));
                 if (highlight.length) {
                     const toLocal = toLocalOf(vp, k);
                     ctx.strokeStyle = accent;
@@ -447,6 +467,44 @@ export function useConnectionPainter(args: {
                         ctx.bezierCurveTo(p1.x + c, p1.y, p2.x - c, p2.y, p2.x, p2.y);
                     }
                     ctx.stroke();
+                }
+
+                /*
+                 * ── running：流动虚线（照标的 `bg` 的第二趟，c=false / g=true）──
+                 *
+                 * 参数逐条对应 L45660-45666：
+                 *   globalAlpha   = 0.82
+                 *   lineWidth     = 1.15（CSS 像素）
+                 *   setLineDash   = [8, 7]
+                 *   lineDashOffset= -(t / 21.7 % 30)   ← 逐帧推进 = 流动
+                 * 端点同样叠加拖动位移（L45645-45650），所以拖卡时它也跟随。
+                 * 画到 overlay：它必须每帧变，且拖动中要跟手。
+                 */
+                const runningLines = runSet ? allLines.filter((g) => runSet.has(g.conn.id)) : [];
+                if (runningLines.length) {
+                    const toLocal = toLocalOf(vp, k);
+                    const nowMs = performance.now();
+                    ctx.strokeStyle = accent;
+                    ctx.globalAlpha = 0.82;
+                    ctx.lineWidth = 1.15;
+                    ctx.setLineDash([8, 7]);
+                    ctx.lineDashOffset = -(nowMs / 21.7 % 30);
+                    ctx.beginPath();
+                    for (const g of runningLines) {
+                        const mf = transient ? transient.ids.has(g.conn.from) : false;
+                        const mt = transient ? transient.ids.has(g.conn.to) : false;
+                        const p1 = toLocal(g.startX + (mf ? (transient?.dx ?? 0) : 0), g.startY + (mf ? (transient?.dy ?? 0) : 0));
+                        const p2 = toLocal(g.endX + (mt ? (transient?.dx ?? 0) : 0), g.endY + (mt ? (transient?.dy ?? 0) : 0));
+                        const c = Math.max(40 * scale, Math.abs(p2.x - p1.x) / 2);
+                        ctx.moveTo(p1.x, p1.y);
+                        ctx.bezierCurveTo(p1.x + c, p1.y, p2.x - c, p2.y, p2.x, p2.y);
+                    }
+                    ctx.stroke();
+                    /* 复原，避免影响后续绘制 */
+                    ctx.setLineDash([]);
+                    ctx.lineDashOffset = 0;
+                    ctx.globalAlpha = alpha;
+                    needsAnimRef.current = true;
                 }
             }
         }
@@ -555,12 +613,40 @@ export function useConnectionPainter(args: {
         }
     };
 
+    /*
+     * ── 动画自循环（照标的 `G8` L45893-45901）──
+     * 标的是：Qm 返回 true → 继续 requestAnimationFrame(G8)。
+     * 我们用 needsAnimRef 表达同一件事：本帧画了 running 虚线就续排下一帧。
+     */
+    const tick = (): void => {
+        animRafRef.current = 0;
+        paint();
+        if (needsAnimRef.current) {
+            animRafRef.current = window.requestAnimationFrame(tick);
+        }
+    };
+    /** 画一次，并在需要时启动/续接动画循环 */
+    const paintAndDrive = (): void => {
+        paint();
+        if (needsAnimRef.current && !animRafRef.current) {
+            animRafRef.current = window.requestAnimationFrame(tick);
+        }
+    };
+
     /* 数据/视口/主题变化 → 重绘一次（等价标的的 watcher → or）*/
     useEffect(() => {
-        paint();
+        paintAndDrive();
         // eslint-disable-next-line react-hooks/exhaustive-deps
         /* transient 不进依赖：拖动帧由 repaint() 直接驱动，进依赖会每帧重建 effect */
     }, [args.connections, args.nodesKey, args.box, args.viewport, args.dark, args.selectedId]);
 
-    return { repaint: paint };
+    /* 卸载时停掉动画循环 */
+    useEffect(() => () => {
+        if (animRafRef.current) {
+            window.cancelAnimationFrame(animRafRef.current);
+            animRafRef.current = 0;
+        }
+    }, []);
+
+    return { repaint: paintAndDrive };
 }
