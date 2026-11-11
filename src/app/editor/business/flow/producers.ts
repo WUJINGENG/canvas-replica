@@ -260,9 +260,6 @@ const nestingProducer: SourceProducer = (node, ctx) => {
     const results = layout?.results ?? {};
     const bucketKeys = Object.keys(results);
 
-    /* 【临时诊断】收集每个桶的跳过原因，最后打一行字符串（不折叠）*/
-    const diagSkips: Record<string, unknown>[] = [];
-
     if (bucketKeys.length) {
         /*
          * 二维的行取自**核对表**（rows 口）—— 用户 2026-11-11 确认：
@@ -288,16 +285,8 @@ const nestingProducer: SourceProducer = (node, ctx) => {
             const rowsOfBucket = tableRows.filter(
                 (r) => String(r[COL.category] ?? "").trim() === category,
             );
-            /* 【临时诊断】桶有结果但匹配不到行 → 说明"上游行"没到这个口或类别名不一致 */
-            if (!rowsOfBucket.length) {
-                diagSkips.push({
-                    类别: category,
-                    原因: "没有匹配的行",
-                    上游行数: tableRows.length,
-                    行类别样例: [...new Set(tableRows.map((r) => String(r[COL.category] ?? "").trim()))].slice(0, 6),
-                });
-                continue;
-            }
+            /* 该类别在核对表里没有行 → 算不出实际用量，跳过（不猜）*/
+            if (!rowsOfBucket.length) continue;
 
             /* 牛皮版本数 = 该桶各行备注括号第一个数的平均（源项目 usageRidIndex.js:104）*/
             const vers = rowsOfBucket
@@ -323,25 +312,8 @@ const nestingProducer: SourceProducer = (node, ctx) => {
 
             const solved = solveUtilization2D({ category, rows: rowsOfBucket, usage });
             /* 反推不出（净用量 0 / 排版用量 0）→ 不产出，绝不拿 0 顶替 */
-            /* 【临时诊断】把跳过原因和关键输入打出来 */
-            if (!solved.ok || !(solved.util! > 0)) {
-                diagSkips.push({
-                    类别: category,
-                    原因: solved.reason,
-                    Σ实际用量: solved.actualSum,
-                    排版用量: usage.value,
-                    排版口径: usage.formula,
-                    行数: rowsOfBucket.length,
-                    板长: materialLengthMm || (result as { costproPlateL?: number }).costproPlateL,
-                    sheets: (result as { sheets?: number }).sheets,
-                    costproSheets: (result as { costproSheets?: number }).costproSheets,
-                    有costproPlates: Array.isArray((result as { costproPlates?: unknown[] }).costproPlates)
-                        ? (result as { costproPlates: unknown[] }).costproPlates.length
-                        : 0,
-                    mode: (result as { mode?: string }).mode,
-                });
-                continue;
-            }
+            /* 反推不出（净用量 0 / 排版用量 0 / 没有结果）→ 不产出，绝不拿 0 顶替 */
+            if (!solved.ok || !(solved.util! > 0)) continue;
             out.push({
                 fromNodeId: node.id,
                 fromPort: "",
@@ -352,26 +324,6 @@ const nestingProducer: SourceProducer = (node, ctx) => {
             });
         }
     }
-
-    /* 【临时诊断】一行字符串（console 不会折叠，方便整行复制）*/
-    console.warn(
-        "[排版利用率] " +
-            JSON.stringify({
-                一维: out.length,
-                桶: bucketKeys,
-                核对表行数: sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows").filter((x) => x.sourceKind === "rows").length,
-                参数: layout?.params
-                    ? { binLength: (layout.params as { binLength?: number }).binLength, binWidth: (layout.params as { binWidth?: number }).binWidth }
-                    : null,
-                跳过: diagSkips,
-                产出: out
-                    .filter((x) => x.sourceKind === "layoutUtil")
-                    .map((x) => {
-                        const p = x.payload as { category?: string; name?: string; util?: number };
-                        return (p.category ?? "") + "/" + (p.name ?? "整类别") + "=" + Number(p.util).toFixed(4);
-                    }),
-            }),
-    );
 
     return out;
 };

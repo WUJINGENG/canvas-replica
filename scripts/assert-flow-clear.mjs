@@ -3298,7 +3298,6 @@ var nestingProducer = (node, ctx2) => {
   }
   const results = layout?.results ?? {};
   const bucketKeys = Object.keys(results);
-  const diagSkips = [];
   if (bucketKeys.length) {
     const tableRows = sourcesAtPort(ctx2.nodes, ctx2.connections, node.id, ctx2.producers, "rows").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
     const materialLengthMm = Number(layout?.params?.binLength) || 0;
@@ -3312,15 +3311,7 @@ var nestingProducer = (node, ctx2) => {
       const rowsOfBucket = tableRows.filter(
         (r) => String(r[COL.category] ?? "").trim() === category
       );
-      if (!rowsOfBucket.length) {
-        diagSkips.push({
-          \u7C7B\u522B: category,
-          \u539F\u56E0: "\u6CA1\u6709\u5339\u914D\u7684\u884C",
-          \u4E0A\u6E38\u884C\u6570: tableRows.length,
-          \u884C\u7C7B\u522B\u6837\u4F8B: [...new Set(tableRows.map((r) => String(r[COL.category] ?? "").trim()))].slice(0, 6)
-        });
-        continue;
-      }
+      if (!rowsOfBucket.length) continue;
       const vers = rowsOfBucket.map((r) => parseRemarkParams(String(r[COL.remark] ?? ""), category).v1).filter((v) => v > 0);
       const hideVersion = vers.length ? vers.reduce((a, b) => a + b, 0) / vers.length : 0;
       const usage = layoutUsageOf({
@@ -3335,22 +3326,7 @@ var nestingProducer = (node, ctx2) => {
         sets: 1
       });
       const solved = solveUtilization2D({ category, rows: rowsOfBucket, usage });
-      if (!solved.ok || !(solved.util > 0)) {
-        diagSkips.push({
-          \u7C7B\u522B: category,
-          \u539F\u56E0: solved.reason,
-          \u03A3\u5B9E\u9645\u7528\u91CF: solved.actualSum,
-          \u6392\u7248\u7528\u91CF: usage.value,
-          \u6392\u7248\u53E3\u5F84: usage.formula,
-          \u884C\u6570: rowsOfBucket.length,
-          \u677F\u957F: materialLengthMm || result.costproPlateL,
-          sheets: result.sheets,
-          costproSheets: result.costproSheets,
-          \u6709costproPlates: Array.isArray(result.costproPlates) ? result.costproPlates.length : 0,
-          mode: result.mode
-        });
-        continue;
-      }
+      if (!solved.ok || !(solved.util > 0)) continue;
       out.push({
         fromNodeId: node.id,
         fromPort: "",
@@ -3361,19 +3337,6 @@ var nestingProducer = (node, ctx2) => {
       });
     }
   }
-  console.warn(
-    "[\u6392\u7248\u5229\u7528\u7387] " + JSON.stringify({
-      \u4E00\u7EF4: out.length,
-      \u6876: bucketKeys,
-      \u6838\u5BF9\u8868\u884C\u6570: sourcesAtPort(ctx2.nodes, ctx2.connections, node.id, ctx2.producers, "rows").filter((x) => x.sourceKind === "rows").length,
-      \u53C2\u6570: layout?.params ? { binLength: layout.params.binLength, binWidth: layout.params.binWidth } : null,
-      \u8DF3\u8FC7: diagSkips,
-      \u4EA7\u51FA: out.filter((x) => x.sourceKind === "layoutUtil").map((x) => {
-        const p = x.payload;
-        return (p.category ?? "") + "/" + (p.name ?? "\u6574\u7C7B\u522B") + "=" + Number(p.util).toFixed(4);
-      })
-    })
-  );
   return out;
 };
 var SOURCE_PRODUCERS = /* @__PURE__ */ new Map([
