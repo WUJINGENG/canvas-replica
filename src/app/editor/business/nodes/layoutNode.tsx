@@ -336,35 +336,40 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const expanded = doc.expandedCardId === node.id;
 
     /** 图区（排版画布）—— 全项目唯一一处（展开态与普通态共用，避免改一处漏一处）*/
-    const stageSlot = dim === "1d" ? (
-        /* 一维：切割图（每根料条上依次排开的几段 + 余料）*/
+    /*
+     * 图区（卡片下方的预览）—— **一个容器，里面按排版方式换内容**。
+     * 二维 = LayoutStage（排样图），一维 = Wood1DStage（切割图）；
+     * 外壳 div、DropPanel、放大态都只有一份（之前 div 被三元复制了两遍，
+     * 改一处容易漏另一处 —— 用户 2026-11-11 要求"共用一个容器"就是这个意思）。
+     */
+    const stageSlot = (
         <div className="layout-panel-canvas" {...V}>
-            <Wood1DStage
-                plan={wood1d.plan}
-                emptyText={
-                    !model.hasRows
-                        ? "等待接料 · 连用料表或核对表（只处理「类别 = 木方」的行）"
-                        : "上游用料表里没有「木方」行"
-                }
-            />
-        </div>
-    ) : (
-        <div className="layout-panel-canvas" {...V}>
-            <LayoutStage
-                onMovePlacements={movePlacements}
-                group={group}
-                params={params}
-                result={savedResult}
-                preview={livePreview}
-                containers={containers}
-                emptyText={
-                    !model.hasRows
-                        ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
-                        : !model.hasGeometry
-                          ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
-                          : "这组零件还没有可用几何"
-                }
-            />
+            {dim === "1d" ? (
+                <Wood1DStage
+                    plan={wood1d.plan}
+                    emptyText={
+                        !model.hasRows
+                            ? "等待接料 · 连用料表或核对表（只处理「类别 = 木方」的行）"
+                            : "上游用料表里没有「木方」行"
+                    }
+                />
+            ) : (
+                <LayoutStage
+                    onMovePlacements={movePlacements}
+                    group={group}
+                    params={params}
+                    result={savedResult}
+                    preview={livePreview}
+                    containers={containers}
+                    emptyText={
+                        !model.hasRows
+                            ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
+                            : !model.hasGeometry
+                              ? "有数据、缺几何 · 把 DXF 或轮廓连进来"
+                              : "这组零件还没有可用几何"
+                    }
+                />
+            )}
         </div>
     );
 
