@@ -151,8 +151,6 @@ export function useConnectionPainter(args: {
     } | null>(null);
     /** 主题色缓存（标的 `Zm`）*/
     const themeCacheRef = useRef<{ dark: boolean; base: string; accent: string } | null>(null);
-    /** 诊断：拖动中移动线为 0 只报一次 */
-    const warnedEmptyMovingRef = useRef(false);
     /** base 层上次绘制签名（标的 `fy` + `NQ`）*/
     const baseSigRef = useRef<string>("");
     /**
@@ -209,26 +207,10 @@ export function useConnectionPainter(args: {
         y: y * vp.scale + vp.y + k,
     });
 
-    /**
-     * 诊断探针：拖动中统计**实际帧率**。
-     * 60fps 预算 16.7ms；如果这里显示 30 左右 → 掉帧 → 手感一定发涩。
-     */
-    const fpsProbeRef = useRef({
-        frames: 0,
-        since: 0,
-        basePaints: 0,
-        totalMs: 0,
-        maxMs: 0,
-        lastRenders: 0,
-    });
-    /** 诊断：绘制耗时（连续超预算就告警一次）*/
-    const slowFramesRef = useRef(0);
-
     /** ── 唯一绘制入口（标的 `Qm` L45758）── */
     const paint = (): void => {
         /* 每帧重新判定：本帧是否有需要持续动画的内容（标的 Qm 的返回值）*/
         needsAnimRef.current = false;
-        const t0 = performance.now();
         const a = live.current;
         const vp = a.viewport;
         const scale = Math.max(Number.MIN_VALUE, vp.scale);
@@ -291,24 +273,6 @@ export function useConnectionPainter(args: {
             box.bufW, box.bufH,
         ].join("|");
 
-        /*
-         * ── 诊断 ──
-         * 拖动中如果一条"移动线"都没有，说明 transient.ids 与连线端点对不上：
-         *   那样 base 层还画着线在旧位置、卡片却在动 → 视觉上"线离开了卡"。
-         *   只报一次，避免刷屏。
-         */
-        if (transient && movingLines.length === 0 && allLines.length > 0) {
-            if (!warnedEmptyMovingRef.current) {
-                warnedEmptyMovingRef.current = true;
-                console.warn("[连线诊断] 拖动中移动线为 0", {
-                    transientIds: [...transient.ids].slice(0, 6),
-                    lineCount: allLines.length,
-                    lineFromTo: allLines.slice(0, 4).map((g) => [g.conn.from, g.conn.to]),
-                });
-            }
-        } else if (!transient) {
-            warnedEmptyMovingRef.current = false;
-        }
 
         /* ── base 层 ── */
         const baseEl = a.baseCanvas.current;
@@ -364,7 +328,6 @@ export function useConnectionPainter(args: {
                     ctx.stroke(dashed);
                     ctx.restore();
                     baseSigRef.current = sig;
-                    fpsProbeRef.current.basePaints += 1;
                 }
             }
         }
@@ -511,106 +474,6 @@ export function useConnectionPainter(args: {
 
         void transientCacheRef; // 会话缓存由 cacheKey 表达（保留字段以便将来做 B5 预烤优化）
 
-        /*
-         * ── 诊断：单帧绘制耗时 ──
-         *   >10ms 说明这一帧大概率掉了（60fps 预算 16.7ms）。连续 5 帧只报一次。
-         */
-        const cost = performance.now() - t0;
-
-        /* ── 帧率探针：只在拖动期间统计，每 1 秒报一次 ── */
-        if (transient) {
-            const probe = fpsProbeRef.current;
-            probe.totalMs += cost;
-            if (cost > probe.maxMs) probe.maxMs = cost;
-            if (!probe.since) probe.since = performance.now();
-            probe.frames += 1;
-            const span = performance.now() - probe.since;
-            if (span >= 600) {
-                const win = window as unknown as { __esRenders?: number };
-                const renders = win.__esRenders ?? 0;
-                const renderDelta = renders - (fpsProbeRef.current.lastRenders ?? renders);
-                fpsProbeRef.current.lastRenders = renders;
-                const st = (window as unknown as {
-                    __dragStats?: { pointerMoves: number; rafRuns: number; sumInterval: number; maxInterval: number; lastRafAt: number };
-                }).__dragStats;
-                const pm = st ? st.pointerMoves : -1;
-                const avgInterval = st && st.rafRuns > 0 ? Math.round((st.sumInterval / st.rafRuns) * 10) / 10 : -1;
-                const maxInterval = st ? Math.round(st.maxInterval * 10) / 10 : -1;
-                if (st) {
-                    st.pointerMoves = 0;
-                    st.rafRuns = 0;
-                    st.sumInterval = 0;
-                    st.maxInterval = 0;
-                }
-                const causes = (window as unknown as { __renderCauses?: Record<string, number> }).__renderCauses ?? {};
-                const causeText = Object.entries(causes)
-                    .filter(([, v]) => v > 0)
-                    .map(([k, v]) => k + "=" + v)
-                    .join(" ");
-                (window as unknown as { __renderCauses?: Record<string, number> }).__renderCauses = {};
-                console.warn("[拖动探针] 每秒汇总", {
-                    fps: Math.round((probe.frames * 1000) / span),
-                    renderCauses: causeText || "(无)",
-                    pointerMoves: pm,      // ← 浏览器给了多少 pointermove
-                    rafAvgIntervalMs: avgInterval, // ← rAF 实际间隔（16.7=60fps）
-                    rafMaxIntervalMs: maxInterval,
-                    reactRendersPerSec: renderDelta,
-                    baseRepaints: probe.basePaints,
-                    paints: probe.frames,
-                    avgMs: Math.round((probe.totalMs / Math.max(1, probe.frames)) * 10) / 10,
-                    maxMs: Math.round(probe.maxMs * 10) / 10,
-                    movingLines: movingLines.length,
-                    overlayScale,
-                });
-                probe.frames = 0;
-                probe.basePaints = 0;
-                probe.totalMs = 0;
-                probe.maxMs = 0;
-                probe.since = performance.now();
-            }
-        } else {
-            /*
-             * 拖动结束 —— 补报这一窗（短拖动不足 600ms 时也能看到数据）。
-             * 否则用户快速拖几下，Console 里一条汇总都没有。
-             */
-            const probe = fpsProbeRef.current;
-            if (probe.frames > 0 && probe.since) {
-                const span = performance.now() - probe.since;
-                const win = window as unknown as { __esRenders?: number };
-                const renders = win.__esRenders ?? 0;
-                const renderDelta = renders - (probe.lastRenders ?? renders);
-                probe.lastRenders = renders;
-                console.warn("[拖动探针] 拖动结束汇总", {
-                    durationMs: Math.round(span),
-                    fps: Math.round((probe.frames * 1000) / Math.max(1, span)),
-                    reactRendersPerSec: Math.round((renderDelta * 1000) / Math.max(1, span)),
-                    baseRepaints: probe.basePaints,
-                    paints: probe.frames,
-                    avgMs: Math.round((probe.totalMs / Math.max(1, probe.frames)) * 10) / 10,
-                    maxMs: Math.round(probe.maxMs * 10) / 10,
-                });
-            }
-            probe.since = 0;
-            probe.frames = 0;
-            probe.basePaints = 0;
-            probe.totalMs = 0;
-            probe.maxMs = 0;
-        }
-
-        if (cost > 10) {
-            slowFramesRef.current += 1;
-            if (slowFramesRef.current === 5) {
-                console.warn("[连线诊断] 单帧绘制持续超预算", {
-                    lastMs: Math.round(cost * 10) / 10,
-                    movingLines: movingLines.length,
-                    staticLines: staticLines.length,
-                    overlayScale,
-                    transient: !!transient,
-                });
-            }
-        } else if (slowFramesRef.current > 0) {
-            slowFramesRef.current = 0;
-        }
     };
 
     /*

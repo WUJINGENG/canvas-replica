@@ -31,7 +31,6 @@ import { deriveMultiBounds, derivePositions, deriveSelectedItems } from "./state
 import { V, cssVars } from "@/shared/scopes";
 import { canvasBox, canvasMargin } from "./canvasSize";
 import { useConnectionPainter } from "./useConnectionPainter";
-import { installLongFrameProbe } from "./longFrameProbe";
 import { useConnectionDrag } from "./useConnectionDrag";
 import type { GeoCard } from "./connectionGeometry";
 import { deriveTableInputs } from "./deriveTableInputs";
@@ -242,50 +241,7 @@ export function EditorStage({
     /** 按 id 取当前坐标（拖卡基准用） */
     const positions = derivePositions(nodes);
     /** 拖卡起点快照（**多张卡**的起点表；源码 L64773-64786 origin 就是选中集合的起点表） */
-    /*
-     * ── 渲染来源计数（临时诊断）──
-     * 每次渲染统计"哪些状态引用变了"；一个都没变 → 说明是**父组件**带着重渲染。
-     * 结果挂在 window.__renderCauses，供连线探针按窗口汇总输出，不刷屏。
-     */
-    const renderProbeRef = useRef<Record<string, unknown>>({});
-    useEffect(() => {
-        const cur: Record<string, unknown> = {
-            nodes,
-            connections,
-            selection,
-            viewport,
-            marquee,
-            spaceHeld,
-            cursorPoint,
-            placementPoint,
-            selectedConnection,
-            runningConnIds,
-        };
-        const prev = renderProbeRef.current;
-        const first = Object.keys(prev).length === 0;
-        const changed = Object.keys(cur).filter((k) => !first && prev[k] !== cur[k]);
-        renderProbeRef.current = cur;
-        if (first) return;
-        const win = window as unknown as { __renderCauses?: Record<string, number> };
-        win.__renderCauses = win.__renderCauses ?? {};
-        if (changed.length === 0) {
-            win.__renderCauses.__parent = (win.__renderCauses.__parent ?? 0) + 1;
-        } else {
-            for (const k of changed) win.__renderCauses[k] = (win.__renderCauses[k] ?? 0) + 1;
-        }
-    });
 
-    /*
-     * 长帧归因探针（临时）：只开发环境启用。
-     * 让浏览器自报"这一帧的时间花在 JS / 样式布局 / 绘制栅格 哪一段"。
-     */
-    useEffect(() => installLongFrameProbe({ thresholdMs: 50 }), []);
-
-    /* 探针：累计本组件渲染次数（拖动掉帧时用来判断是否每帧重渲染）*/
-    if (typeof window !== "undefined") {
-        const w = window as unknown as { __esRenders?: number };
-        w.__esRenders = (w.__esRenders ?? 0) + 1;
-    }
 
     /** 选中卡的集合（给连线高亮用；用 memo 稳定引用）*/
     const selectedCardIdSet = useMemo(() => new Set(selection), [selection]);
