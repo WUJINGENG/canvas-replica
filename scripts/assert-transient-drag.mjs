@@ -10,6 +10,10 @@ var TransientDrag = class {
     this.lastDy = 0;
     /** 是否已经 apply 过（决定 clear 时要不要复位）*/
     this.applied = false;
+    /** 诊断：本次拖动是否已报告过 */
+    this.probed = false;
+    /** 诊断：begin 时的卡片屏幕矩形（用于核对是否真的移动）*/
+    this.probeRect = null;
   }
   /** 会话是否活跃 */
   get active() {
@@ -31,6 +35,8 @@ var TransientDrag = class {
     this.lastDx = 0;
     this.lastDy = 0;
     this.applied = false;
+    this.probed = false;
+    this.probeRect = null;
     let missing = 0;
     for (const c of cards) {
       this.origin.set(c.id, { x: c.x, y: c.y });
@@ -39,6 +45,7 @@ var TransientDrag = class {
       if (el) {
         el.style.setProperty("will-change", "transform");
         this.elements.push(el);
+        if (!this.probeRect) this.probeRect = el.getBoundingClientRect();
       }
     }
     if (missing) {
@@ -58,6 +65,21 @@ var TransientDrag = class {
     this.lastDx = dx;
     this.lastDy = dy;
     this.applied = true;
+    if (!this.probed && this.elements.length) {
+      this.probed = true;
+      const rectBefore = this.probeRect;
+      const rectNow = this.elements[0].getBoundingClientRect();
+      console.warn("[\u62D6\u52A8\u63A2\u9488] \u5361\u7247\u4F4D\u79FB\u6838\u5BF9", {
+        cards: this.origin.size,
+        domElements: this.elements.length,
+        worldDelta: { dx: Math.round(dx), dy: Math.round(dy) },
+        transform: this.elements[0].style.transform || "(\u7A7A)",
+        screenMovedPx: rectBefore ? {
+          x: Math.round(rectNow.left - rectBefore.left),
+          y: Math.round(rectNow.top - rectBefore.top)
+        } : "(\u65E0\u8D77\u70B9\u5FEB\u7167)"
+      });
+    }
     const s = `translate3d(${dx}px, ${dy}px, 0)`;
     for (const el of this.elements) el.style.transform = s;
   }

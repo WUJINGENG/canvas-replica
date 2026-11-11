@@ -376,7 +376,7 @@ export function useViewportInteraction(
                      */
                     transient.begin(
                         moving.map((c) => ({ id: c.id, x: c.x, y: c.y })),
-                        (id) => el.querySelector<HTMLElement>('[data-card-id="' + id + '"]'),
+                        (id) => el.querySelector<HTMLElement>('.node[data-card-id="' + id + '"]'),
                     );
                     optRef.current.onDragStart(effective);
                     return;

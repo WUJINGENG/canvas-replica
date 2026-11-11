@@ -174,6 +174,11 @@ export function useConnectionPainter(args: {
         y: y * vp.scale + vp.y + k,
     });
 
+    /**
+     * 诊断探针：拖动中统计**实际帧率**。
+     * 60fps 预算 16.7ms；如果这里显示 30 左右 → 掉帧 → 手感一定发涩。
+     */
+    const fpsProbeRef = useRef({ frames: 0, since: 0, logged: false });
     /** 诊断：绘制耗时（连续超预算就告警一次）*/
     const slowFramesRef = useRef(0);
 
@@ -378,6 +383,26 @@ export function useConnectionPainter(args: {
          * ── 诊断：单帧绘制耗时 ──
          *   >10ms 说明这一帧大概率掉了（60fps 预算 16.7ms）。连续 5 帧只报一次。
          */
+        /* ── 帧率探针：只在拖动期间统计，每 1 秒报一次 ── */
+        if (transient) {
+            const probe = fpsProbeRef.current;
+            if (!probe.since) probe.since = performance.now();
+            probe.frames += 1;
+            const span = performance.now() - probe.since;
+            if (span >= 1000) {
+                console.warn("[拖动探针] 帧率", {
+                    fps: Math.round((probe.frames * 1000) / span),
+                    movingLines: movingLines.length,
+                    overlayScale,
+                });
+                probe.frames = 0;
+                probe.since = performance.now();
+            }
+        } else {
+            fpsProbeRef.current.since = 0;
+            fpsProbeRef.current.frames = 0;
+        }
+
         const cost = performance.now() - t0;
         if (cost > 10) {
             slowFramesRef.current += 1;
