@@ -260,33 +260,8 @@ const nestingProducer: SourceProducer = (node, ctx) => {
     const results = layout?.results ?? {};
     const bucketKeys = Object.keys(results);
 
-    /* 【临时诊断】每次产出都打一行摘要 —— 即使 results 为空也能定位 */
-    {
-        const rowsAtRowsPort = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows")
-            .filter((x) => x.sourceKind === "rows").length;
-        const rowsAtSheetPort = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "sheet")
-            .filter((x) => x.sourceKind === "rows").length;
-        const first = bucketKeys.length ? (results[bucketKeys[0]] as Record<string, unknown>) : null;
-        const plates = first ? (first.costproPlates as unknown[] | undefined) : undefined;
-        console.warn("[排版利用率] 本次产出", {
-            一维木方条数: out.length,
-            二维结果桶: bucketKeys,
-            核对表行数: rowsAtRowsPort,
-            用料表行数: rowsAtSheetPort,
-            参数: layout?.params
-                ? { binLength: (layout.params as { binLength?: number }).binLength, binWidth: (layout.params as { binWidth?: number }).binWidth }
-                : null,
-            首桶: first
-                ? {
-                      mode: first.mode,
-                      sheets: first.sheets,
-                      costproSheets: first.costproSheets,
-                      costproPlateL: first.costproPlateL,
-                      有costproPlates: Array.isArray(plates) ? plates.length : 0,
-                  }
-                : null,
-        });
-    }
+    /* 【临时诊断】收集每个桶的跳过原因，最后打一行字符串（不折叠）*/
+    const diagSkips: Record<string, unknown>[] = [];
 
     if (bucketKeys.length) {
         /*
@@ -315,14 +290,12 @@ const nestingProducer: SourceProducer = (node, ctx) => {
             );
             /* 【临时诊断】桶有结果但匹配不到行 → 说明"上游行"没到这个口或类别名不一致 */
             if (!rowsOfBucket.length) {
-                console.warn(
-                    "[排版利用率] 桶「" + category + "」跳过：没有匹配的行",
-                    {
-                        结果键: rawKey,
-                        上游行数: tableRows.length,
-                        上行类别样例: [...new Set(tableRows.map((r) => String(r[COL.category] ?? "").trim()))].slice(0, 8),
-                    },
-                );
+                diagSkips.push({
+                    类别: category,
+                    原因: "没有匹配的行",
+                    上游行数: tableRows.length,
+                    行类别样例: [...new Set(tableRows.map((r) => String(r[COL.category] ?? "").trim()))].slice(0, 6),
+                });
                 continue;
             }
 
@@ -352,17 +325,20 @@ const nestingProducer: SourceProducer = (node, ctx) => {
             /* 反推不出（净用量 0 / 排版用量 0）→ 不产出，绝不拿 0 顶替 */
             /* 【临时诊断】把跳过原因和关键输入打出来 */
             if (!solved.ok || !(solved.util! > 0)) {
-                console.warn("[排版利用率] 桶「" + category + "」算出失败", {
+                diagSkips.push({
+                    类别: category,
                     原因: solved.reason,
                     Σ实际用量: solved.actualSum,
                     排版用量: usage.value,
                     排版口径: usage.formula,
                     行数: rowsOfBucket.length,
-                    板长: materialLengthMm || result.costproPlateL,
-                    sheets: result.sheets,
-                    costproSheets: result.costproSheets,
-                    有costproPlates: Array.isArray(result.costproPlates) ? result.costproPlates.length : 0,
-                    mode: result.mode,
+                    板长: materialLengthMm || (result as { costproPlateL?: number }).costproPlateL,
+                    sheets: (result as { sheets?: number }).sheets,
+                    costproSheets: (result as { costproSheets?: number }).costproSheets,
+                    有costproPlates: Array.isArray((result as { costproPlates?: unknown[] }).costproPlates)
+                        ? (result as { costproPlates: unknown[] }).costproPlates.length
+                        : 0,
+                    mode: (result as { mode?: string }).mode,
                 });
                 continue;
             }
@@ -376,6 +352,20 @@ const nestingProducer: SourceProducer = (node, ctx) => {
             });
         }
     }
+
+    /* 【临时诊断】一行字符串（console 不会折叠，方便整行复制）*/
+    console.warn(
+        "[排版利用率] " +
+            JSON.stringify({
+                一维: out.length,
+                桶: bucketKeys,
+                核对表行数: sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows").filter((x) => x.sourceKind === "rows").length,
+                参数: layout?.params
+                    ? { binLength: (layout.params as { binLength?: number }).binLength, binWidth: (layout.params as { binWidth?: number }).binWidth }
+                    : null,
+                跳过: diagSkips,
+            }),
+    );
 
     return out;
 };
