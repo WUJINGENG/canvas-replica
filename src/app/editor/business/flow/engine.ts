@@ -160,6 +160,82 @@ function runTasks(ops: CanvasOps, canvasId: string, modelNumber: string | undefi
 }
 
 /**
+ * 从这些节点出发，沿连线收集**全部下游节点**（多级）。
+ *
+ * 用途：内容变化（用户改表）时只重算受影响的那一片，而不是整图全量。
+ * 只看 `from → to` 方向；起点自身不算下游（它自己的内容就是用户刚改的）。
+ */
+export function downstreamOf(
+    connections: readonly ConnectionModel[],
+    startIds: Iterable<string>,
+): Set<string> {
+    const frontier = new Set(startIds);
+    const out = new Set<string>();
+    /* 防环：每轮只把"新发现"的节点加入前沿 */
+    let guard = 0;
+    while (frontier.size && guard < 64) {
+        guard += 1;
+        const next = new Set<string>();
+        for (const conn of connections) {
+            if (!frontier.has(conn.from)) continue;
+            if (out.has(conn.to)) continue;
+            out.add(conn.to);
+            next.add(conn.to);
+        }
+        frontier.clear();
+        for (const id of next) frontier.add(id);
+    }
+    out.forEach((id) => {
+        /* 起点若同时是别人的下游，不该把自己算进来 */
+        if (startIds instanceof Set && (startIds as Set<string>).has(id)) out.delete(id);
+    });
+    return out;
+}
+
+/**
+ * **定向重算**：只重算 startIds 的下游，且迭代到收敛（最多 8 轮兜底）。
+ *
+ * 为什么需要它（2026-11-11）：
+ *   `runFlowEngine` 只吃连线变化、`recomputeAll` 只在载入时跑一次 ——
+ *   于是「不断线、只改上游表内容」时，**落库型派生**（用料表的行、BOM 结果）不会更新，
+ *   而它们本该跟着上游走（sheet.ts 文件头：「派生行与核对表改一起改」）。
+ *
+ * 与 recomputeAll 的区别只有一个：候选节点被限制在下游集合里。
+ * derive 逻辑、写入方式、生产请求执行**完全复用**，不另写一套。
+ */
+export function recomputeDownstream(
+    ops: CanvasOps,
+    startIds: readonly string[],
+    ctx?: { canvasId?: string; modelNumber?: string },
+): boolean {
+    if (!startIds.length) return false;
+    const targets = downstreamOf(ops.getConnections(), startIds);
+    if (!targets.size) return false;
+
+    let anyChange = false;
+    for (let round = 0; round < 8; round += 1) {
+        const nodes = ops.getNodes();
+        const connections = ops.getConnections();
+        const deriveCtx: DeriveContext = { nodes, connections };
+        const writes: NodeModel[] = [];
+        const tasks: FlowTask[] = [];
+        for (const node of nodes) {
+            if (!targets.has(node.id)) continue;
+            const sources = collectInboundSources(nodes, connections, node.id, SOURCE_PRODUCERS);
+            const result = deriveNode(node, sources, deriveCtx);
+            if (result?.tasks?.length) tasks.push(...result.tasks);
+            if (!result || result.node === node) continue;
+            writes.push(result.node);
+        }
+        if (tasks.length && ctx?.canvasId) runTasks(ops, ctx.canvasId, ctx.modelNumber, tasks);
+        if (!writes.length) break; // 收敛（幂等：无变化即停，不会自激）
+        anyChange = true;
+        ops.patchNodes((prev) => prev.map((n) => writes.find((w) => w.id === n.id) ?? n));
+    }
+    return anyChange;
+}
+
+/**
  * 全量重算：画布**加载完成后**跑一次，让所有接收节点按当前来源收敛到正确状态。
  *
  * 为什么必须有：
