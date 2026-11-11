@@ -124,19 +124,36 @@ export type ConsumeSource = {
  * 两种排版模式（见 BusinessLayoutResult.mode）：
  *   · sheets 固定板材：张数 × 板长 × 板宽
  *   · strip  条带：已排总长 × 材料宽
- * 两者有哪个用哪个；都算不出 → 返回 0（调用方据此不产出，绝不拿 0 顶替）。
  *
- * @param materialWidthMm 材料宽（条带模式的分母；板材模式用结果里的板宽）
+ * ⚠ 板材模式下**不能**拿 stripWidth 当"已排总长"：place.ts:359 写明
+ *   「stripWidth = 后端条带总长（条带模式）；**板材模式下它是单板宽**」。
+ *   拿它乘材料宽 = 只算了一张板的面积，不是总消耗 → 利用率会虚高。
+ *   所以板材模式缺板尺寸时，优先用调用方给的**排版参数板尺寸**兜底（fallbackPlate），
+ *   而不是退回条带口径。
+ *
+ * @param materialWidthMm 材料宽（条带模式的分母）
+ * @param fallbackPlate   排版参数里的板尺寸（板材模式缺 result 字段时兜底）
  */
-export function consumeAreaOf(result: ConsumeSource | null | undefined, materialWidthMm: number): number {
+export function consumeAreaOf(
+    result: ConsumeSource | null | undefined,
+    materialWidthMm: number,
+    fallbackPlate?: { lengthMm?: number; widthMm?: number },
+): number {
     if (!result) return 0;
     const sheets = num(result.sheets);
-    const plateL = num(result.costproPlateL) || num(result.plateL);
-    const plateW = num(result.costproPlateW) || num(result.plateW);
-    if (sheets > 0 && plateL > 0 && plateW > 0) return sheets * plateL * plateW;
 
+    /* ① 板材模式：张数 × 板面积（缺板尺寸就用参数里的板尺寸兜底）*/
+    if (sheets > 0) {
+        const plateL = num(result.costproPlateL) || num(result.plateL) || num(fallbackPlate?.lengthMm);
+        const plateW = num(result.costproPlateW) || num(result.plateW) || num(fallbackPlate?.widthMm) || num(materialWidthMm);
+        if (plateL > 0 && plateW > 0) return sheets * plateL * plateW;
+        /* 板材模式但连板尺寸都不知道 → 不给面积（宁可不产出，也不拿单板宽冒充总长）*/
+        return 0;
+    }
+
+    /* ② 条带模式：已排总长 × 材料宽 */
     const stripW = num(result.stripWidth);
-    const wid = num(materialWidthMm) || plateW;
+    const wid = num(materialWidthMm) || num(result.plateW) || num(fallbackPlate?.widthMm);
     if (stripW > 0 && wid > 0) return stripW * wid;
     return 0;
 }

@@ -127,6 +127,33 @@ const row = (cat: string, size: string, qty: string, util: string) => {
     eq("F4 什么都没有 → 0", consumeAreaOf({}, 0), 0);
     eq("F5 null → 0", consumeAreaOf(null, 1220), 0);
     eq("F6 条带缺材料宽 → 0（不猜）", consumeAreaOf({ stripWidth: 5000 }, 0), 0);
+
+    /*
+     * ★ 2026-11-11 修的真实缺陷：板材模式下 stripWidth 是**单板宽**（place.ts:359），
+     *   不是"已排总长"。之前拿它乘材料宽 = 只算一张板 → 利用率虚高。
+     */
+    eq(
+        "F7 板材模式缺板尺寸且无兜底 → 0（绝不拿单板宽冒充总长）",
+        consumeAreaOf({ sheets: 2, stripWidth: 1220 }, 1220),
+        0,
+    );
+    near(
+        "F8 板材模式缺板尺寸 → 用排版参数的板尺寸兜底",
+        consumeAreaOf({ sheets: 2, stripWidth: 1220 }, 1220, { lengthMm: 2440, widthMm: 1220 }),
+        2 * 2440 * 1220,
+    );
+    /* 兜底存在时，结果里的板尺寸仍然优先（更准）*/
+    near(
+        "F9 结果板尺寸优先于兜底",
+        consumeAreaOf({ sheets: 1, costproPlateL: 1000, costproPlateW: 800 }, 1220, { lengthMm: 2440, widthMm: 1220 }),
+        1000 * 800,
+    );
+    /* 条带模式（无张数）不受兜底影响 */
+    near(
+        "F10 条带模式仍用 已排长×材料宽",
+        consumeAreaOf({ stripWidth: 5000 }, 1220, { lengthMm: 2440, widthMm: 1220 }),
+        5000 * 1220,
+    );
 }
 
 /* ══════ G 拒绝条件（与一维 solveUtilization 同族：算不出就不产出）══════ */

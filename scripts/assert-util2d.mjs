@@ -72,14 +72,17 @@ function solveUtilization2D(rows, consumeAreaMm2) {
   if (!(util > 0)) return { ok: false, reason: "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387" };
   return { ok: true, util };
 }
-function consumeAreaOf(result, materialWidthMm) {
+function consumeAreaOf(result, materialWidthMm, fallbackPlate) {
   if (!result) return 0;
   const sheets = num(result.sheets);
-  const plateL = num(result.costproPlateL) || num(result.plateL);
-  const plateW = num(result.costproPlateW) || num(result.plateW);
-  if (sheets > 0 && plateL > 0 && plateW > 0) return sheets * plateL * plateW;
+  if (sheets > 0) {
+    const plateL = num(result.costproPlateL) || num(result.plateL) || num(fallbackPlate?.lengthMm);
+    const plateW = num(result.costproPlateW) || num(result.plateW) || num(fallbackPlate?.widthMm) || num(materialWidthMm);
+    if (plateL > 0 && plateW > 0) return sheets * plateL * plateW;
+    return 0;
+  }
   const stripW = num(result.stripWidth);
-  const wid = num(materialWidthMm) || plateW;
+  const wid = num(materialWidthMm) || num(result.plateW) || num(fallbackPlate?.widthMm);
   if (stripW > 0 && wid > 0) return stripW * wid;
   return 0;
 }
@@ -185,6 +188,26 @@ var row = (cat, size, qty, util) => {
   eq("F4 \u4EC0\u4E48\u90FD\u6CA1\u6709 \u2192 0", consumeAreaOf({}, 0), 0);
   eq("F5 null \u2192 0", consumeAreaOf(null, 1220), 0);
   eq("F6 \u6761\u5E26\u7F3A\u6750\u6599\u5BBD \u2192 0\uFF08\u4E0D\u731C\uFF09", consumeAreaOf({ stripWidth: 5e3 }, 0), 0);
+  eq(
+    "F7 \u677F\u6750\u6A21\u5F0F\u7F3A\u677F\u5C3A\u5BF8\u4E14\u65E0\u515C\u5E95 \u2192 0\uFF08\u7EDD\u4E0D\u62FF\u5355\u677F\u5BBD\u5192\u5145\u603B\u957F\uFF09",
+    consumeAreaOf({ sheets: 2, stripWidth: 1220 }, 1220),
+    0
+  );
+  near(
+    "F8 \u677F\u6750\u6A21\u5F0F\u7F3A\u677F\u5C3A\u5BF8 \u2192 \u7528\u6392\u7248\u53C2\u6570\u7684\u677F\u5C3A\u5BF8\u515C\u5E95",
+    consumeAreaOf({ sheets: 2, stripWidth: 1220 }, 1220, { lengthMm: 2440, widthMm: 1220 }),
+    2 * 2440 * 1220
+  );
+  near(
+    "F9 \u7ED3\u679C\u677F\u5C3A\u5BF8\u4F18\u5148\u4E8E\u515C\u5E95",
+    consumeAreaOf({ sheets: 1, costproPlateL: 1e3, costproPlateW: 800 }, 1220, { lengthMm: 2440, widthMm: 1220 }),
+    1e3 * 800
+  );
+  near(
+    "F10 \u6761\u5E26\u6A21\u5F0F\u4ECD\u7528 \u5DF2\u6392\u957F\xD7\u6750\u6599\u5BBD",
+    consumeAreaOf({ stripWidth: 5e3 }, 1220, { lengthMm: 2440, widthMm: 1220 }),
+    5e3 * 1220
+  );
 }
 {
   const rows = [row("\u73AF\u4FDD\u677F\u6750", "100\xD750", "1", "0.9")];

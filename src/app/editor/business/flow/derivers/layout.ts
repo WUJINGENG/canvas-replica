@@ -50,7 +50,15 @@ registerDeriver("nesting", (node, sources) => {
     const geoSources = sourcesOfPort(sources, "parts");
 
     const hasData = rowSources.some((s) => s.sourceKind === "rows");
-    const hasGeo = geoSources.some((s) => s.sourceKind === "dxf" || s.sourceKind === "parts");
+    /*
+     * ★ 几何有两个来源，缺一不可地只看端口会误清（2026-11-11 自查修）：
+     *   ① parts 口 —— DXF / 轮廓节点连进来
+     *   ② **节点自己的容器轮廓**（layout.containers，用户手绘/导入的不规则皮张）
+     *      这条路不需要连几何口：二维可以只用「核对表行 + 容器」跑出结果。
+     *   只认端口的话，"接了核对表 + 画了容器"的画布每次派生都会被清空。
+     */
+    const hasContainers = (businessOf(node)?.layout?.containers?.length ?? 0) > 0;
+    const hasGeo = hasContainers || geoSources.some((s) => s.sourceKind === "dxf" || s.sourceKind === "parts");
 
     /* 两样都在 → 结果仍有效，不动（返回同一引用，引擎据此跳过写入）*/
     if (hasData && hasGeo) return { node };

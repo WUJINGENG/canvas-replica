@@ -2343,14 +2343,17 @@ function solveUtilization2D(rows, consumeAreaMm2) {
   if (!(util > 0)) return { ok: false, reason: "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387" };
   return { ok: true, util };
 }
-function consumeAreaOf(result, materialWidthMm) {
+function consumeAreaOf(result, materialWidthMm, fallbackPlate) {
   if (!result) return 0;
   const sheets = num2(result.sheets);
-  const plateL = num2(result.costproPlateL) || num2(result.plateL);
-  const plateW = num2(result.costproPlateW) || num2(result.plateW);
-  if (sheets > 0 && plateL > 0 && plateW > 0) return sheets * plateL * plateW;
+  if (sheets > 0) {
+    const plateL = num2(result.costproPlateL) || num2(result.plateL) || num2(fallbackPlate?.lengthMm);
+    const plateW = num2(result.costproPlateW) || num2(result.plateW) || num2(fallbackPlate?.widthMm) || num2(materialWidthMm);
+    if (plateL > 0 && plateW > 0) return sheets * plateL * plateW;
+    return 0;
+  }
   const stripW = num2(result.stripWidth);
-  const wid = num2(materialWidthMm) || plateW;
+  const wid = num2(materialWidthMm) || num2(result.plateW) || num2(fallbackPlate?.widthMm);
   if (stripW > 0 && wid > 0) return stripW * wid;
   return 0;
 }
@@ -2881,12 +2884,16 @@ var nestingProducer = (node, ctx) => {
   if (categories.length) {
     const tableRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
     const materialWidthMm = Number(layout?.params?.binWidth) || 0;
+    const materialLengthMm = Number(layout?.params?.binLength) || 0;
     for (const category of categories) {
       const result = results[category];
       if (!result) continue;
       const rowsOfCat = tableRows.filter((r) => String(r[COL.category] ?? "").trim() === category);
       if (!rowsOfCat.length) continue;
-      const consume = consumeAreaOf(result, materialWidthMm);
+      const consume = consumeAreaOf(result, materialWidthMm, {
+        lengthMm: materialLengthMm,
+        widthMm: materialWidthMm
+      });
       const solved = solveUtilization2D(rowsOfCat, consume);
       if (!solved.ok || !(solved.util > 0)) continue;
       out.push({

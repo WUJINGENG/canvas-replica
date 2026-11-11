@@ -2190,14 +2190,17 @@ function solveUtilization2D(rows, consumeAreaMm2) {
   if (!(util > 0)) return { ok: false, reason: "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387" };
   return { ok: true, util };
 }
-function consumeAreaOf(result, materialWidthMm) {
+function consumeAreaOf(result, materialWidthMm, fallbackPlate) {
   if (!result) return 0;
   const sheets = num2(result.sheets);
-  const plateL = num2(result.costproPlateL) || num2(result.plateL);
-  const plateW = num2(result.costproPlateW) || num2(result.plateW);
-  if (sheets > 0 && plateL > 0 && plateW > 0) return sheets * plateL * plateW;
+  if (sheets > 0) {
+    const plateL = num2(result.costproPlateL) || num2(result.plateL) || num2(fallbackPlate?.lengthMm);
+    const plateW = num2(result.costproPlateW) || num2(result.plateW) || num2(fallbackPlate?.widthMm) || num2(materialWidthMm);
+    if (plateL > 0 && plateW > 0) return sheets * plateL * plateW;
+    return 0;
+  }
   const stripW = num2(result.stripWidth);
-  const wid = num2(materialWidthMm) || plateW;
+  const wid = num2(materialWidthMm) || num2(result.plateW) || num2(fallbackPlate?.widthMm);
   if (stripW > 0 && wid > 0) return stripW * wid;
   return 0;
 }
@@ -3126,12 +3129,16 @@ var nestingProducer = (node, ctx2) => {
   if (categories.length) {
     const tableRows = sourcesAtPort(ctx2.nodes, ctx2.connections, node.id, ctx2.producers, "rows").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
     const materialWidthMm = Number(layout?.params?.binWidth) || 0;
+    const materialLengthMm = Number(layout?.params?.binLength) || 0;
     for (const category of categories) {
       const result = results[category];
       if (!result) continue;
       const rowsOfCat = tableRows.filter((r) => String(r[COL.category] ?? "").trim() === category);
       if (!rowsOfCat.length) continue;
-      const consume = consumeAreaOf(result, materialWidthMm);
+      const consume = consumeAreaOf(result, materialWidthMm, {
+        lengthMm: materialLengthMm,
+        widthMm: materialWidthMm
+      });
       const solved = solveUtilization2D(rowsOfCat, consume);
       if (!solved.ok || !(solved.util > 0)) continue;
       out.push({
@@ -3255,7 +3262,8 @@ registerDeriver("nesting", (node, sources) => {
   const rowSources = sourcesOfPort(sources, "rows");
   const geoSources = sourcesOfPort(sources, "parts");
   const hasData = rowSources.some((s) => s.sourceKind === "rows");
-  const hasGeo = geoSources.some((s) => s.sourceKind === "dxf" || s.sourceKind === "parts");
+  const hasContainers = (businessOf(node)?.layout?.containers?.length ?? 0) > 0;
+  const hasGeo = hasContainers || geoSources.some((s) => s.sourceKind === "dxf" || s.sourceKind === "parts");
   if (hasData && hasGeo) return { node };
   const layout = businessOf(node)?.layout;
   if (!layout?.results || !Object.keys(layout.results).length) return { node };
@@ -6105,7 +6113,7 @@ var ctx = { nodes: [], connections: [] };
     role: "nesting",
     layout: {
       params: { engine: "nestfab", binWidth: 1220 },
-      containers: [{ points: [[0, 0]] }],
+      containers: [],
       results: { \u73AF\u4FDD\u677F\u6750: { category: "\u73AF\u4FDD\u677F\u6750", sheets: 2 } }
     }
   });
@@ -6140,6 +6148,31 @@ var ctx = { nodes: [], connections: [] };
   const r4 = deriveNode(layoutNode, [sheetSource, partsSource], ctx);
   const lay4 = r4?.node?.params?.business?.layout;
   eq("D5 \u7528\u6599\u8868\u63A5 sheet \u53E3 \u2192 \u4E0D\u7B97\u4E8C\u7EF4\u7684\u884C\uFF0Cresults \u6E05\u7A7A", lay4?.results, {});
+  const withContainers = mkNode("infinite-canvas.nesting", {
+    role: "nesting",
+    layout: {
+      params: { engine: "nestfab", binWidth: 1220 },
+      containers: [{ points: [[0, 0], [100, 0], [100, 100]] }],
+      results: { \u73AF\u4FDD\u677F\u6750: { category: "\u73AF\u4FDD\u677F\u6750", sheets: 2 } }
+    }
+  });
+  const r5 = deriveNode(withContainers, [rowsSource()], ctx);
+  ok("D6 \u6709\u884C + \u5BB9\u5668\u8F6E\u5ED3\uFF08\u672A\u8FDE\u51E0\u4F55\u53E3\uFF09\u2192 \u7ED3\u679C\u4E0D\u52A8", r5?.node === withContainers);
+  const noGeo = mkNode("infinite-canvas.nesting", {
+    role: "nesting",
+    layout: {
+      params: { engine: "nestfab", binWidth: 1220 },
+      containers: [],
+      results: { \u73AF\u4FDD\u677F\u6750: { category: "\u73AF\u4FDD\u677F\u6750", sheets: 2 } }
+    }
+  });
+  const r6 = deriveNode(noGeo, [rowsSource()], ctx);
+  const lay6 = r6?.node?.params?.business?.layout;
+  eq("D7 \u6709\u884C\u3001\u4F46\u65E0\u51E0\u4F55\u4E14\u65E0\u5BB9\u5668 \u2192 results \u6E05\u7A7A", lay6?.results, {});
+  const r7 = deriveNode(withContainers, [], ctx);
+  const lay7 = r7?.node?.params?.business?.layout;
+  eq("D8 \u65AD\u7EBF\u6E05\u7ED3\u679C\u65F6 containers \u4FDD\u7559", lay7?.containers?.length, 1);
+  eq("D8b \u540C\u65F6 results \u88AB\u6E05\u7A7A", lay7?.results, {});
 }
 {
   const layoutNode = mkNode("infinite-canvas.nesting", {

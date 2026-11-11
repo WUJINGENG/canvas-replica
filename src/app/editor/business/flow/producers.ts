@@ -259,6 +259,7 @@ const nestingProducer: SourceProducer = (node, ctx) => {
             .filter((s) => s.sourceKind === "rows")
             .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
         const materialWidthMm = Number(layout?.params?.binWidth) || 0;
+        const materialLengthMm = Number(layout?.params?.binLength) || 0;
 
         for (const category of categories) {
             const result = results[category];
@@ -266,7 +267,12 @@ const nestingProducer: SourceProducer = (node, ctx) => {
             /* 该类别参与排样的行（类别列精确匹配；二维一个桶一料，不跨类别）*/
             const rowsOfCat = tableRows.filter((r) => String(r[COL.category] ?? "").trim() === category);
             if (!rowsOfCat.length) continue;
-            const consume = consumeAreaOf(result, materialWidthMm);
+            /* 消耗面积：结果里有板尺寸就用结果的，缺了用排版参数的板尺寸兜底
+               （板材模式绝不能拿 stripWidth 冒充总长，见 util2d.consumeAreaOf 注释）*/
+            const consume = consumeAreaOf(result, materialWidthMm, {
+                lengthMm: materialLengthMm,
+                widthMm: materialWidthMm,
+            });
             const solved = solveUtilization2D(rowsOfCat, consume);
             if (!solved.ok || !(solved.util! > 0)) continue;
             out.push({

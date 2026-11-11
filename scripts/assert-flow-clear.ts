@@ -89,11 +89,15 @@ const ctx = { nodes: [] as never, connections: [] as never };
 
 /* ══════ D 排版 ══════ */
 {
+    /*
+     * ⚠ 这里**故意不带容器轮廓**（containers: []）：
+     *   容器轮廓也算"有几何"（见 D6），带上它 D1/D2 就不再是"缺几何"的场景了。
+     */
     const layoutNode = mkNode("infinite-canvas.nesting", {
         role: "nesting",
         layout: {
             params: { engine: "nestfab", binWidth: 1220 },
-            containers: [{ points: [[0, 0]] }],
+            containers: [],
             results: { 环保板材: { category: "环保板材", sheets: 2 } },
         },
     });
@@ -131,7 +135,7 @@ const ctx = { nodes: [] as never, connections: [] as never };
 
     /*
      * D5 用料表接在 sheet 口**不能**冒充"行还在"（这正是旧规则漏掉的那种串味）。
-     * service: sheet 口是一维的源，二维结果要看 rows 口。
+     * sheet 口是一维的源，二维结果要看 rows 口。
      */
     const sheetSource: FlowSource = {
         fromNodeId: "up3", fromPort: "", toPort: "sheet", sourceKind: "rows", identity: "s1",
@@ -140,6 +144,41 @@ const ctx = { nodes: [] as never, connections: [] as never };
     const r4 = deriveNode(layoutNode, [sheetSource, partsSource], ctx as never);
     const lay4 = ((r4?.node?.params as never) as { business?: { layout?: { results: unknown } } })?.business?.layout;
     eq("D5 用料表接 sheet 口 → 不算二维的行，results 清空", lay4?.results, {});
+
+    /*
+     * D6 ★ 二维的几何还可以来自**节点自己的容器轮廓**（layout.containers，
+     *   用户手绘/导入的不规则皮张）—— 那条路不需要连几何口。
+     *   只认端口的话，"核对表 + 容器"的画布每次派生都会被清空（真实回归）。
+     */
+    const withContainers = mkNode("infinite-canvas.nesting", {
+        role: "nesting",
+        layout: {
+            params: { engine: "nestfab", binWidth: 1220 },
+            containers: [{ points: [[0, 0], [100, 0], [100, 100]] }],
+            results: { 环保板材: { category: "环保板材", sheets: 2 } },
+        },
+    });
+    const r5 = deriveNode(withContainers, [rowsSource()], ctx as never);
+    ok("D6 有行 + 容器轮廓（未连几何口）→ 结果不动", r5?.node === withContainers);
+
+    /* D7 反向：既无几何口、也无容器 → 照样清 */
+    const noGeo = mkNode("infinite-canvas.nesting", {
+        role: "nesting",
+        layout: {
+            params: { engine: "nestfab", binWidth: 1220 },
+            containers: [],
+            results: { 环保板材: { category: "环保板材", sheets: 2 } },
+        },
+    });
+    const r6 = deriveNode(noGeo, [rowsSource()], ctx as never);
+    const lay6 = ((r6?.node?.params as never) as { business?: { layout?: { results: unknown } } })?.business?.layout;
+    eq("D7 有行、但无几何且无容器 → results 清空", lay6?.results, {});
+
+    /* D8 清 results 时**容器轮廓必须保留**（用户手绘的数据不是派生物）*/
+    const r7 = deriveNode(withContainers, [], ctx as never);
+    const lay7 = ((r7?.node?.params as never) as { business?: { layout?: { containers?: unknown[]; results: unknown } } })?.business?.layout;
+    eq("D8 断线清结果时 containers 保留", lay7?.containers?.length, 1);
+    eq("D8b 同时 results 被清空", lay7?.results, {});
 }
 
 /* ══════ E 排版：params / containers 不被清 ══════ */
