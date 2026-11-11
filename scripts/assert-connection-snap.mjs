@@ -17297,9 +17297,9 @@ function boxBlurChannel(src, width, height, opts = {}) {
 
 // src/app/editor/business/contour/algo/vision.ts
 function pointLineDistance(p, p1, p2) {
-  const num8 = Math.abs((p2.y - p1.y) * p.x - (p2.x - p1.x) * p.y + p2.x * p1.y - p2.y * p1.x);
+  const num9 = Math.abs((p2.y - p1.y) * p.x - (p2.x - p1.x) * p.y + p2.x * p1.y - p2.y * p1.x);
   const den = Math.sqrt(Math.pow(p2.y - p1.y, 2) + Math.pow(p2.x - p1.x, 2));
-  return den === 0 ? Math.sqrt(Math.pow(p.x - p1.x, 2) + Math.pow(p.y - p1.y, 2)) : num8 / den;
+  return den === 0 ? Math.sqrt(Math.pow(p.x - p1.x, 2) + Math.pow(p.y - p1.y, 2)) : num9 / den;
 }
 function simplifyPoints(points, epsilon) {
   if (points.length < 3) return points;
@@ -20114,6 +20114,99 @@ function nodeTypeOf(node) {
   return String(node.nodeType || "").split(".").pop() ?? "";
 }
 
+// src/app/editor/business/layout/contourParts.ts
+var CURVE_STEPS = 4;
+var num2 = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+function bboxOf3(points) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x2, y] of points) {
+    if (x2 < minX) minX = x2;
+    if (y < minY) minY = y;
+    if (x2 > maxX) maxX = x2;
+    if (y > maxY) maxY = y;
+  }
+  if (!Number.isFinite(minX)) return { minX: 0, minY: 0, w: 0, h: 0 };
+  return { minX, minY, w: maxX - minX, h: maxY - minY };
+}
+function sampleSegment(a, b, steps) {
+  const hox = num2(a.handleOut?.x);
+  const hoy = num2(a.handleOut?.y);
+  const hix = num2(b.handleIn?.x);
+  const hiy = num2(b.handleIn?.y);
+  const hasCp1 = hox !== 0 || hoy !== 0;
+  const hasCp2 = hix !== 0 || hiy !== 0;
+  if (!hasCp1 && !hasCp2) return [];
+  const cp1 = hasCp1 ? { x: a.x + hox, y: a.y + hoy } : { x: a.x, y: a.y };
+  const cp2 = hasCp2 ? { x: b.x + hix, y: b.y + hiy } : { x: b.x, y: b.y };
+  const out = [];
+  for (let i2 = 1; i2 < steps; i2 += 1) {
+    const t = i2 / steps;
+    const mt = 1 - t;
+    out.push([
+      mt * mt * mt * a.x + 3 * mt * mt * t * cp1.x + 3 * mt * t * t * cp2.x + t * t * t * b.x,
+      mt * mt * mt * a.y + 3 * mt * mt * t * cp1.y + 3 * mt * t * t * cp2.y + t * t * t * b.y
+    ]);
+  }
+  return out;
+}
+function flattenContour(points) {
+  const list = Array.isArray(points) ? points : [];
+  const n = list.length;
+  if (n < 3) return [];
+  const out = [];
+  for (let i2 = 0; i2 < n; i2 += 1) {
+    const a = list[i2];
+    const b = list[(i2 + 1) % n];
+    if (!a || !b) continue;
+    out.push([num2(a.x), num2(a.y)]);
+    out.push(...sampleSegment({ x: num2(a.x), y: num2(a.y), handleOut: a.handleOut }, { x: num2(b.x), y: num2(b.y), handleIn: b.handleIn }, CURVE_STEPS));
+  }
+  return out;
+}
+function contourToPart(c) {
+  if (!c) return null;
+  if (c.visible === false) return null;
+  const flat = flattenContour(c.points);
+  if (flat.length < 3) return null;
+  const raw = flat.map(([x2, y]) => [x2, -y]);
+  const rbb = bboxOf3(raw);
+  if (!(rbb.w > 0) || !(rbb.h > 0)) return null;
+  const targetWmm = num2(c.physicalWidth);
+  const k = targetWmm > 0 ? targetWmm / rbb.w : 1;
+  const scaled = raw.map(([x2, y]) => [(x2 - rbb.minX) * k, (y - rbb.minY) * k]);
+  const sbb = bboxOf3(scaled);
+  if (!(sbb.w > 0) || !(sbb.h > 0)) return null;
+  return {
+    /* 匹配核对表「子部件名称」列（DXF 那条路用的是 pieceName，同名同口径）*/
+    pieceName: String(c.partName || c.label || "").trim(),
+    sizeCm: String(c.sizeText ?? ""),
+    /* 材质标记：源项目从 partName/label 取 "9MM" 这类；我们只作参考，不参与分桶 */
+    material: String(c.partCategory ?? "").trim(),
+    spec: String(c.partCategory ?? "").trim(),
+    qty: Math.max(1, Math.round(num2(c.copyCount) || 1)),
+    points: scaled,
+    wMm: sbb.w,
+    hMm: sbb.h,
+    /* 外接矩形面积（与 DXF 同口径，源项目 :148）*/
+    areaM2: sbb.w * sbb.h / 1e6
+  };
+}
+function contoursToParts(list) {
+  const arr = Array.isArray(list) ? list : [];
+  const out = [];
+  for (const c of arr) {
+    const p = contourToPart(c);
+    if (p) out.push(p);
+  }
+  return out;
+}
+
 // src/app/editor/business/layout/metrics.ts
 function netAreaOf(points) {
   if (!points || points.length < 3) return 0;
@@ -20154,7 +20247,7 @@ var DEFAULT_STOCK_CM = 200;
 var DEFAULT_KERF_MM = 3;
 var MAX_SETS = 50;
 var FLAT_THRESHOLD = 5e-3;
-var num2 = (v) => {
+var num3 = (v) => {
   const n = parseFloat(String(v ?? ""));
   return Number.isFinite(n) ? n : 0;
 };
@@ -20183,11 +20276,11 @@ function buildWoodGroups(rows) {
     if (!Array.isArray(row)) continue;
     if (safeString(row[SHEET_CATEGORY]) !== "\u6728\u65B9") continue;
     const seg = splitSize2(safeString(row[SHEET_SIZE]));
-    const lenCm = num2(seg[0]);
-    const qty = num2(row[SHEET_QTY]);
+    const lenCm = num3(seg[0]);
+    const qty = num3(row[SHEET_QTY]);
     if (!(lenCm > 0) || !(qty > 0)) continue;
-    const widthMm = num2(seg[1]) * 10;
-    const heightMm = num2(seg[2]) * 10;
+    const widthMm = num3(seg[1]) * 10;
+    const heightMm = num3(seg[2]) * 10;
     const stockMm = remarkStockMm(safeString(row[SHEET_REMARK]));
     const key = `${stockMm}*${widthMm}*${heightMm}`;
     const desc = key;
@@ -20209,7 +20302,7 @@ function buildWoodGroups(rows) {
     }
     const g = map.get(key);
     g.partsMap.set(lenCm, (g.partsMap.get(lenCm) || 0) + qty);
-    g.lines.push({ lenCm, qty, util: num2(row[SHEET_UTIL]) });
+    g.lines.push({ lenCm, qty, util: num3(row[SHEET_UTIL]) });
     if (lenCm > g.maxLenCm) g.maxLenCm = lenCm;
   }
   const out = [];
@@ -20239,7 +20332,7 @@ function buildWoodGroups(rows) {
   return out;
 }
 function piecesOf(qty, sets) {
-  const n = num2(qty) * (sets > 0 ? sets : 1);
+  const n = num3(qty) * (sets > 0 ? sets : 1);
   return Math.max(0, Math.round(n));
 }
 function packGroup(parts, setsToCut, stockCm, kerfCm) {
@@ -20276,8 +20369,8 @@ function packGroup(parts, setsToCut, stockCm, kerfCm) {
   return { stocks, oversizeCount };
 }
 function solveUtilization(netQty, targetQty) {
-  const net = num2(netQty);
-  const target = num2(targetQty);
+  const net = num3(netQty);
+  const target = num3(targetQty);
   if (!(net > 0)) return { ok: false, reason: "\u8BE5\u89C4\u683C\u51C0\u7528\u91CF\u4E3A 0\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387" };
   if (!(target > 0)) return { ok: false, reason: "\u6392\u7248\u7528\u91CF\u5FC5\u987B\u5927\u4E8E 0" };
   const util = net / target;
@@ -20287,16 +20380,16 @@ function solveUtilization(netQty, targetQty) {
 function woodActualQtyPerSet(lines, stockCm) {
   if (!(stockCm > 0)) return 0;
   return lines.reduce((s, l) => {
-    const net = num2(l.lenCm) * num2(l.qty) / stockCm;
-    return s + net / (num2(l.util) > 0 ? num2(l.util) : 1);
+    const net = num3(l.lenCm) * num3(l.qty) / stockCm;
+    return s + net / (num3(l.util) > 0 ? num3(l.util) : 1);
   }, 0);
 }
 function woodAvgUtil(lines) {
   let sum = 0;
   let n = 0;
   for (const l of lines) {
-    const q = num2(l.qty);
-    const u = num2(l.util);
+    const q = num3(l.qty);
+    const u = num3(l.util);
     if (q > 0 && u > 0) {
       sum += u;
       n += 1;
@@ -20305,8 +20398,8 @@ function woodAvgUtil(lines) {
   return n > 0 ? sum / n : 0;
 }
 function layoutWood(groups, sets, kerfMm = DEFAULT_KERF_MM) {
-  const kerfCm = num2(kerfMm) / 10;
-  const nSets = num2(sets) > 0 ? num2(sets) : 1;
+  const kerfCm = num3(kerfMm) / 10;
+  const nSets = num3(sets) > 0 ? num3(sets) : 1;
   const out = [];
   for (const g of groups) {
     const { stocks, oversizeCount } = packGroup(g.parts, nSets, g.stockCm, kerfCm);
@@ -20370,12 +20463,12 @@ function prepareWoodLayout(rows, kerfMm = DEFAULT_KERF_MM, opts = {}) {
   return { groups, autoSets: flat?.sets ?? 1, issues };
 }
 function cm2mm(cm2) {
-  return Math.round(num2(cm2) * 10 * 100) / 100;
+  return Math.round(num3(cm2) * 10 * 100) / 100;
 }
 function buildOneDPlan(rows, opts = {}) {
-  const kerfMm = num2(opts.kerfMm) > 0 ? num2(opts.kerfMm) : DEFAULT_KERF_MM;
+  const kerfMm = num3(opts.kerfMm) > 0 ? num3(opts.kerfMm) : DEFAULT_KERF_MM;
   const prepared = prepareWoodLayout(rows, kerfMm);
-  const useSets = num2(opts.sets) > 0 ? num2(opts.sets) : prepared.autoSets;
+  const useSets = num3(opts.sets) > 0 ? num3(opts.sets) : prepared.autoSets;
   if (!prepared.groups.length) {
     return { kerfMm, sets: useSets, sectionMissingCount: 0, issues: prepared.issues, groups: [] };
   }
@@ -20391,13 +20484,13 @@ function buildOneDPlan(rows, opts = {}) {
       return {
         key: r2.key,
         name: g?.name || r2.name || r2.key,
-        wMm: num2(g?.widthMm),
-        hMm: num2(g?.heightMm),
+        wMm: num3(g?.widthMm),
+        hMm: num3(g?.heightMm),
         stockMm: cm2mm(r2.stockCm),
         count: r2.stockCount,
         utilization: Number(r2.utilization) || 0,
         stocks: r2.stocks.map((s) => ({
-          cuts: s.cuts.map((lenCm) => ({ lenMm: cm2mm(lenCm), name: String(num2(lenCm)) })),
+          cuts: s.cuts.map((lenCm) => ({ lenMm: cm2mm(lenCm), name: String(num3(lenCm)) })),
           /* free 是剩余可用长度（cm），×10 → 余料 mm */
           wasteMm: cm2mm(s.free)
         }))
@@ -20407,7 +20500,7 @@ function buildOneDPlan(rows, opts = {}) {
 }
 
 // src/app/editor/business/layout/util2d.ts
-var num3 = (v) => {
+var num4 = (v) => {
   const n = parseFloat(String(v ?? ""));
   return Number.isFinite(n) ? n : 0;
 };
@@ -20422,13 +20515,13 @@ function polygonAreaMm2(points) {
   return Math.abs(sum / 2);
 }
 function rowUtil(row) {
-  return num3(row[COL.utilization]);
+  return num4(row[COL.utilization]);
 }
 function avgUtilOf(rows) {
   let sum = 0;
   let n = 0;
   for (const r2 of rows) {
-    if (num3(r2[COL.qty]) > 0 && rowUtil(r2) > 0) {
+    if (num4(r2[COL.qty]) > 0 && rowUtil(r2) > 0) {
       sum += rowUtil(r2);
       n += 1;
     }
@@ -20451,7 +20544,7 @@ function solveUtilization2D(input) {
   if (!(actualSum > 0)) {
     return { ok: false, reason: "\u8BE5\u6876\u51C0\u7528\u91CF\u4E3A 0\uFF08\u5C3A\u5BF8\u7F3A\u5BBD/\u7F3A\u957F\u6216\u6570\u91CF\u4E3A 0\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387", actualSum };
   }
-  const consume = num3(input.usage?.value);
+  const consume = num4(input.usage?.value);
   if (!(consume > 0)) {
     return { ok: false, reason: "\u6392\u7248\u7528\u91CF\u4E3A 0\uFF08\u62FF\u4E0D\u5230\u5F20\u6570/\u957F\u5EA6/\u9762\u79EF\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387", actualSum };
   }
@@ -22201,7 +22294,14 @@ function layoutModelOf(nodes, connections, nodeId) {
       }
       if ((payload.parts ?? []).length) sawDxf = true;
     } else if (s.sourceKind === "parts") {
-      sawContour = true;
+      const payload = s.payload;
+      const parts = contoursToParts(payload.contours);
+      for (const part of parts) {
+        const name = String(part.pieceName ?? "").trim();
+        if (!name || part.points.length < 3) continue;
+        if (!geoByName.has(name)) geoByName.set(name, { points: part.points });
+      }
+      if (parts.length) sawContour = true;
     }
   }
   const groups = /* @__PURE__ */ new Map();
@@ -23160,7 +23260,7 @@ function ringsPathData(rings) {
     return d ? d + "Z" : "";
   }).filter(Boolean).join(" ");
 }
-function bboxOf3(points) {
+function bboxOf4(points) {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -23263,7 +23363,7 @@ function LayoutStage({
     () => containers && containers.length ? containers.map((c) => ({ ...c, points: normalizePolygonToOrigin(c.points) })) : null,
     [containers]
   );
-  const cBoxes = (0, import_react7.useMemo)(() => outlinePolys ? outlinePolys.map((c) => bboxOf3(c.points)) : null, [outlinePolys]);
+  const cBoxes = (0, import_react7.useMemo)(() => outlinePolys ? outlinePolys.map((c) => bboxOf4(c.points)) : null, [outlinePolys]);
   const cWidths = cBoxes?.map((b) => b.w) ?? null;
   const sheetOffsets = (0, import_react7.useMemo)(() => {
     if (!outlinePolys) return null;
@@ -25123,7 +25223,7 @@ function filterGroupsBySystem(grouping, systems) {
 }
 
 // src/app/editor/business/bom/bomExportData.ts
-var num4 = (v) => {
+var num5 = (v) => {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
 };
@@ -25131,9 +25231,9 @@ var round6 = (n) => Math.round(n * 1e6) / 1e6;
 function buildBomExportGroups(groups) {
   return groups.map((g) => {
     const items = g.items.map((it) => {
-      const quantity = num4(it.quantity);
-      const price = num4(it.price);
-      const amount = Number.isFinite(Number(it.amount)) && Number(it.amount) !== 0 ? num4(it.amount) : round6(quantity * price);
+      const quantity = num5(it.quantity);
+      const price = num5(it.price);
+      const amount = Number.isFinite(Number(it.amount)) && Number(it.amount) !== 0 ? num5(it.amount) : round6(quantity * price);
       return {
         system: String(g.sys ?? ""),
         process: String(it.process ?? ""),
@@ -26871,9 +26971,9 @@ function BomNode({ node }) {
             /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: it.name }) }),
             /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell", title: it.desc, ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: it.desc }) }),
             /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: it.unit }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: num5(it.quantity) }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: num5(it.price) }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: num5(it.amount) }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: num6(it.quantity) }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: num6(it.price) }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "review-cell-value", ...V, children: num6(it.amount) }) }),
             /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell", ...V })
           ] }, it.__seq)
         )) : null,
@@ -26901,7 +27001,7 @@ function BomNode({ node }) {
               /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell", ...V }),
               /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { colSpan: 2, className: "review-cell", ...V }),
               /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell sub-lb num", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "cn", ...V, children: "\u603B\u8BA1" }) }),
-              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num sub-val", ...V, children: num5(g.total) }),
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num sub-val", ...V, children: num6(g.total) }),
               /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("td", { className: "review-cell num sub-pct", ...V, children: g.pct.toFixed(1) + "%" })
             ]
           }
@@ -27097,7 +27197,7 @@ function money(n) {
   const v = Number(n) || 0;
   return v >= 100 ? v.toFixed(2) : v.toFixed(4);
 }
-function num5(n) {
+function num6(n) {
   const v = Number(n) || 0;
   return v === 0 ? "\u2014" : String(Math.round(v * 1e4) / 1e4);
 }
@@ -28244,15 +28344,15 @@ async function computeWasteForParts(parts, {
 var import_react15 = __toESM(require_react(), 1);
 
 // src/app/editor/business/dxf/svg-path.js
-var num6 = (n) => Math.round(n * 100) / 100;
+var num7 = (n) => Math.round(n * 100) / 100;
 function toPathAttr(points, tf) {
   if (!points || points.length < 2) return "";
   const at = tf || ((x2, y) => [x2, -y]);
   const [x0, y0] = at(points[0][0], points[0][1]);
-  let d = `M${num6(x0)} ${num6(y0)}`;
+  let d = `M${num7(x0)} ${num7(y0)}`;
   for (let i2 = 1; i2 < points.length; i2++) {
     const [x2, y] = at(points[i2][0], points[i2][1]);
-    d += `L${num6(x2)} ${num6(y)}`;
+    d += `L${num7(x2)} ${num7(y)}`;
   }
   return `${d}Z`;
 }
@@ -28279,7 +28379,7 @@ var import_jsx_runtime16 = __toESM(require_jsx_runtime(), 1);
 var STROKE_PX = 1;
 var ACTIVE_STROKE_PX = 2;
 var HIT_STROKE_PX = 12;
-var num7 = (n) => Math.round(n * 100) / 100;
+var num8 = (n) => Math.round(n * 100) / 100;
 function boundsOf(parts) {
   let minX = Infinity;
   let minY = Infinity;
@@ -28327,7 +28427,7 @@ function DxfVectorCanvas({
     /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { ref: canvasRef, className: "biz-dxf-vector-canvas", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
       "svg",
       {
-        viewBox: `${num7(viewBox.x)} ${num7(viewBox.y)} ${num7(viewBox.w)} ${num7(viewBox.h)}`,
+        viewBox: `${num8(viewBox.x)} ${num8(viewBox.y)} ${num8(viewBox.w)} ${num8(viewBox.h)}`,
         preserveAspectRatio: "xMidYMid meet",
         shapeRendering: "geometricPrecision",
         style: {
@@ -28393,9 +28493,9 @@ function DxfVectorCanvas({
             (part) => part.pieceName ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
               "text",
               {
-                x: num7(part.bbox.cx),
-                y: num7(-part.bbox.cy),
-                fontSize: num7(Math.max(part.bbox.h * 0.16, 4)),
+                x: num8(part.bbox.cx),
+                y: num8(-part.bbox.cy),
+                fontSize: num8(Math.max(part.bbox.h * 0.16, 4)),
                 textAnchor: "middle",
                 dominantBaseline: "middle",
                 fill: "var(--ink-faint)",

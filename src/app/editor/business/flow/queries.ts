@@ -22,6 +22,7 @@ import {
     bucketKeyOf,
 } from "../layout/materialRules";
 import { collectInboundSources, nodeTypeOf, sourcesAtPort, type FlowSource } from "./source";
+import { contoursToParts } from "../layout/contourParts";
 import { SOURCE_PRODUCERS } from "./producers";
 
 /** 某节点当前的全部上游原始数据 */
@@ -343,9 +344,38 @@ export function layoutModelOf(
             }
             if ((payload.parts ?? []).length) sawDxf = true;
         } else if (s.sourceKind === "parts") {
-            /* 轮廓：几何是**底图像素坐标**，要按帧尺寸换 mm 才能排 —— 换算在排样调用那一步做；
-               这里只记下"有轮廓几何"，不假装它是可用的 mm 点集。 */
-            sawContour = true;
+            /*
+             * ★ 2026-11-11 补齐（用户：「轮廓节点到排版节点」这条链原来是断的）。
+             *
+             * 轮廓的几何是**贝塞尔锚点 + 图片坐标(y 向下) + 像素**，
+             * 排样要的是**折线 + 数学坐标(y 向上) + mm**。
+             * 三步换算逐条搬源项目 wood-layout/contourParts.js（见 layout/contourParts.ts）：
+             *   ① 贝塞尔离散 ② y 翻转 ③ 按 physicalWidth 缩放
+             * 换算好之后按**零件名**（partName ↔ 核对表「子部件名称」列）进索引，
+             * 与 DXF 那条路同一个键，于是"轮廓也能真的排出来"。
+             */
+            const payload = s.payload as {
+                contours?: Array<{
+                    id?: string;
+                    label?: string;
+                    points?: unknown[];
+                    physicalWidth?: number;
+                    physicalHeight?: number;
+                    copyCount?: number;
+                    partName?: string;
+                    partCategory?: string;
+                    sizeText?: string;
+                    visible?: boolean;
+                }>;
+            };
+            const parts = contoursToParts(payload.contours as never);
+            for (const part of parts) {
+                const name = String(part.pieceName ?? "").trim();
+                if (!name || part.points.length < 3) continue;
+                /* DXF 优先：同一片名既有 DXF 又有轮廓时，用先到的（DXF 是 CAD 坐标，更准）*/
+                if (!geoByName.has(name)) geoByName.set(name, { points: part.points });
+            }
+            if (parts.length) sawContour = true;
         }
     }
 
