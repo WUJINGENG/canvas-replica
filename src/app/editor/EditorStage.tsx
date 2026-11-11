@@ -227,9 +227,9 @@ export function EditorStage({
     const positions = derivePositions(nodes);
     /** 拖卡起点快照（**多张卡**的起点表；源码 L64773-64786 origin 就是选中集合的起点表） */
     /*
-     * ── 渲染来源探针（临时）──
-     * 拖动中如果发生重渲染，报告**哪些状态的引用变了**。
-     * 每次渲染都跑，没有依赖数组。
+     * ── 渲染来源计数（临时诊断）──
+     * 每次渲染统计"哪些状态引用变了"；一个都没变 → 说明是**父组件**带着重渲染。
+     * 结果挂在 window.__renderCauses，供连线探针按窗口汇总输出，不刷屏。
      */
     const renderProbeRef = useRef<Record<string, unknown>>({});
     useEffect(() => {
@@ -246,15 +246,16 @@ export function EditorStage({
             runningConnIds,
         };
         const prev = renderProbeRef.current;
-        const changed = Object.keys(cur).filter((k) => prev[k] !== undefined && prev[k] !== cur[k]);
+        const first = Object.keys(prev).length === 0;
+        const changed = Object.keys(cur).filter((k) => !first && prev[k] !== cur[k]);
         renderProbeRef.current = cur;
-        if (dragTransientRef.current && changed.length) {
-            const win = window as unknown as { __renderLog?: number };
-            win.__renderLog = (win.__renderLog ?? 0) + 1;
-            /* 每秒最多报 3 次，避免刷屏 */
-            if (win.__renderLog % 12 === 1) {
-                console.warn("[渲染来源] 拖动中变化：", changed.join(", "));
-            }
+        if (first) return;
+        const win = window as unknown as { __renderCauses?: Record<string, number> };
+        win.__renderCauses = win.__renderCauses ?? {};
+        if (changed.length === 0) {
+            win.__renderCauses.__parent = (win.__renderCauses.__parent ?? 0) + 1;
+        } else {
+            for (const k of changed) win.__renderCauses[k] = (win.__renderCauses[k] ?? 0) + 1;
         }
     });
 

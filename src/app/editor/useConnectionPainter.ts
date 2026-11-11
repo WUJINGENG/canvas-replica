@@ -438,8 +438,15 @@ export function useConnectionPainter(args: {
                     st.sumInterval = 0;
                     st.maxInterval = 0;
                 }
+                const causes = (window as unknown as { __renderCauses?: Record<string, number> }).__renderCauses ?? {};
+                const causeText = Object.entries(causes)
+                    .filter(([, v]) => v > 0)
+                    .map(([k, v]) => k + "=" + v)
+                    .join(" ");
+                (window as unknown as { __renderCauses?: Record<string, number> }).__renderCauses = {};
                 console.warn("[拖动探针] 每秒汇总", {
                     fps: Math.round((probe.frames * 1000) / span),
+                    renderCauses: causeText || "(无)",
                     pointerMoves: pm,      // ← 浏览器给了多少 pointermove
                     rafAvgIntervalMs: avgInterval, // ← rAF 实际间隔（16.7=60fps）
                     rafMaxIntervalMs: maxInterval,

@@ -540,7 +540,8 @@ export function useViewportInteraction(
         };
 
         /* 把统计对象挂到 window，供连线探针读取 */
-        (window as unknown as { __dragStats?: unknown }).__dragStats = dragStatsRef;
+        /* 注意：传的是 .current（普通对象），传 ref 本身会让读取方拿到 { current: ... } */
+        (window as unknown as { __dragStats?: unknown }).__dragStats = dragStatsRef.current;
 
         const onPointerMove = (e: PointerEvent) => {
             if (drag) {
