@@ -103,22 +103,26 @@ const derive: Deriver = (node, sources, _ctx) => {
         const at = next.findIndex((x) => x.rid === seed.rid);
         if (at >= 0) {
             /*
-             * ★ 2026-11-11 修：**自有行是真身，上游再变也不覆盖它**。
-             *   本文件头的模型写着"自有行任何重算都不会删它"，
-             *   但这里原先只按 rid 匹配就整行覆盖 —— 于是用户手填的备注/利用率
-             *   会被上游数据打回原样（实测：填完一刷新就丢）。
-             *   现在：自有行原样保留（内容、位置都不动）。
+             * ★ 2026-11-11 定稿：核对表"**只认行**"（用户口径）。
+             *
+             *   上游（DXF / 图片识别）只提供 **行身份 + 绑定关系**：有哪些行、对应哪条上游数据。
+             *   **内容不归上游管** —— 这两类结果都必须人工核对，内容是人定的。
+             *   所以行已存在时：**不覆盖单元格内容**，只确保来源标记正确、
+             *   并在还缺 box 时补上（box 是"这行在原图哪里"，属于绑定关系）。
+             *
+             *   后果（都是要的）：
+             *     · 用户填的备注/利用率，刷新、上游变化都不会被打回
+             *     · 上游断线 → 这行照旧消失（因为它仍只是"存不存在"的投影）
+             *     · 上游新增一行 → 第一次出现时才灌内容（下面 else 分支）
              */
-            if (next[at].src?.nodeId === selfId) {
-                usedRids.add(seed.rid);
-                continue;
-            }
-            next[at] = {
-                ...next[at],
-                c: columns.map((_c, i) => String(seed.c[i] ?? "")),
+            const cur = next[at];
+            const nextCard = {
+                ...cur,
                 src,
-                ...(seed.box ? { box: seed.box } : {}),
+                ...(cur.box ? {} : seed.box ? { box: seed.box } : {}),
             };
+            next[at] = nextCard;
+            usedRids.add(seed.rid);
         } else {
             next.push({
                 rid: seed.rid,

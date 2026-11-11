@@ -1752,16 +1752,14 @@ var derive = (node, sources, _ctx) => {
     const src = { nodeId: seed.fromNodeId, identity: `${seed.fromNodeId}|${seed.rowId}` };
     const at = next.findIndex((x) => x.rid === seed.rid);
     if (at >= 0) {
-      if (next[at].src?.nodeId === selfId) {
-        usedRids.add(seed.rid);
-        continue;
-      }
-      next[at] = {
-        ...next[at],
-        c: columns.map((_c, i) => String(seed.c[i] ?? "")),
+      const cur = next[at];
+      const nextCard = {
+        ...cur,
         src,
-        ...seed.box ? { box: seed.box } : {}
+        ...cur.box ? {} : seed.box ? { box: seed.box } : {}
       };
+      next[at] = nextCard;
+      usedRids.add(seed.rid);
     } else {
       next.push({
         rid: seed.rid,

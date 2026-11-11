@@ -133,12 +133,9 @@ function setCell(node, rowIndex, colIndex, value) {
   return writeCards(
     node,
     cfg.columns,
-    cfg.rowCards.map((card, i) => {
-      if (i !== rowIndex) return card;
-      const c = card.c.map((v, j) => j === colIndex ? value : v);
-      if (card.src && card.src.nodeId === node.id) return { ...card, c };
-      return { ...card, c, src: { nodeId: node.id, identity: `${node.id}|${card.rid}` } };
-    })
+    cfg.rowCards.map(
+      (card, i) => i === rowIndex ? { ...card, c: card.c.map((v, j) => j === colIndex ? value : v) } : card
+    )
   );
 }
 
@@ -210,16 +207,14 @@ var derive = (node, sources, _ctx) => {
     const src = { nodeId: seed.fromNodeId, identity: `${seed.fromNodeId}|${seed.rowId}` };
     const at = next.findIndex((x) => x.rid === seed.rid);
     if (at >= 0) {
-      if (next[at].src?.nodeId === selfId) {
-        usedRids.add(seed.rid);
-        continue;
-      }
-      next[at] = {
-        ...next[at],
-        c: columns.map((_c, i) => String(seed.c[i] ?? "")),
+      const cur = next[at];
+      const nextCard = {
+        ...cur,
         src,
-        ...seed.box ? { box: seed.box } : {}
+        ...cur.box ? {} : seed.box ? { box: seed.box } : {}
       };
+      next[at] = nextCard;
+      usedRids.add(seed.rid);
     } else {
       next.push({
         rid: seed.rid,
@@ -270,69 +265,65 @@ var reviewNode = (cards) => ({
   }
 });
 var cardsOf = (n) => n.params?.protocolParams?.table?.rowCards ?? [];
-var upstreamSource = () => ({
+var upstreamSource = (rows) => ({
   fromNodeId: UP,
   fromPort: "rows",
   toPort: "rows",
   sourceKind: "dxf",
-  identity: `${UP}|dxf-0`,
-  payload: { rows: [mkCells("(1220*2440)", "0.50")] }
+  identity: UP_IDENTITY,
+  payload: { rows: rows ?? [mkCells("(1220*2440)", "0.50")] }
 });
 var ctx = { nodes: [], connections: [] };
+var projectedCard = (remark, util) => ({
+  rid: UP_RID,
+  c: mkCells(remark, util),
+  src: { nodeId: UP, identity: UP_IDENTITY }
+});
 {
-  const projected = reviewNode([
-    { rid: UP_RID, c: mkCells("", ""), src: { nodeId: UP, identity: `${UP}|dxf-0` } }
-  ]);
-  const edited = setCell(projected, 0, 7, "(1920*920)");
+  const n = reviewNode([projectedCard("", "")]);
+  const edited = setCell(n, 0, 7, "(1920*920)");
   const card = cardsOf(edited)[0];
-  eq("A1 \u6539\u5907\u6CE8\u540E\u5F52\u5C5E\u53D8\u6210\u81EA\u5DF1", card.src?.nodeId, SELF);
-  eq("A2 \u5F52\u5C5E\u8EAB\u4EFD = \u672C\u8282\u70B9|rid", card.src?.identity, `${SELF}|${UP_RID}`);
-  eq("A3 \u5185\u5BB9\u5DF2\u5199\u5165", card.c[7], "(1920*920)");
-  const owned = reviewNode([
-    { rid: "r1", c: mkCells("", ""), src: { nodeId: SELF, identity: `${SELF}|r1` } }
-  ]);
-  const e2 = setCell(owned, 0, 8, "0.8");
-  eq("A4 \u81EA\u6709\u884C\u518D\u6539\u4ECD\u662F\u81EA\u5DF1", cardsOf(e2)[0].src?.nodeId, SELF);
-  eq("A5 \u5185\u5BB9\u5DF2\u5199\u5165", cardsOf(e2)[0].c[8], "0.8");
-  const legacy = reviewNode([{ rid: "old1", c: mkCells("", "") }]);
-  const e3 = setCell(legacy, 0, 7, "x");
-  eq("A6 \u65E0\u5F52\u5C5E\u7684\u65E7\u884C\u6539\u540E\u5F52\u81EA\u5DF1", cardsOf(e3)[0].src?.nodeId, SELF);
+  eq("A1 \u5185\u5BB9\u5DF2\u5199\u5165", card.c[7], "(1920*920)");
+  eq("A2 \u5F52\u5C5E\u4ECD\u662F\u4E0A\u6E38\uFF08\u4E0D\u8131\u94A9\uFF09", card.src?.nodeId, UP);
+  eq("A3 \u7ED1\u5B9A\u8EAB\u4EFD\u4E0D\u53D8", card.src?.identity, UP_IDENTITY);
+  eq("A4 rid \u4E0D\u53D8\uFF08\u7A33\u5B9A\u8EAB\u4EFD\uFF09", card.rid, UP_RID);
 }
 {
-  const edited = reviewNode([
-    {
-      rid: UP_RID,
-      c: mkCells("(1920*920)", "0.8"),
-      src: { nodeId: SELF, identity: `${SELF}|${UP_RID}` }
-    }
-  ]);
-  const r = derive(edited, [upstreamSource()], ctx);
+  const n = reviewNode([projectedCard("(1920*920)", "0.8")]);
+  const r = derive(n, [upstreamSource()], ctx);
   const card = cardsOf(r.node)[0];
-  eq("B1 \u624B\u586B\u7684\u5907\u6CE8\u6CA1\u88AB\u4E0A\u6E38\u6253\u56DE", card.c[7], "(1920*920)");
-  eq("B2 \u624B\u586B\u7684\u5229\u7528\u7387\u6CA1\u88AB\u4E0A\u6E38\u6253\u56DE", card.c[8], "0.8");
-  eq("B3 \u5F52\u5C5E\u4ECD\u662F\u81EA\u5DF1", card.src?.nodeId, SELF);
-  ok("B4 \u8FD4\u56DE\u540C\u4E00\u5F15\u7528\uFF08\u65E0\u53D8\u5316\uFF0C\u4E0D\u89E6\u53D1\u5199\u76D8\uFF09", r.node === edited);
+  eq("B1 \u624B\u586B\u5907\u6CE8\u6CA1\u88AB\u4E0A\u6E38\u6253\u56DE", card.c[7], "(1920*920)");
+  eq("B2 \u624B\u586B\u5229\u7528\u7387\u6CA1\u88AB\u4E0A\u6E38\u6253\u56DE", card.c[8], "0.8");
+  eq("B3 \u5F52\u5C5E\u4ECD\u662F\u4E0A\u6E38", card.src?.nodeId, UP);
+  ok("B4 \u65E0\u53D8\u5316 \u2192 \u8FD4\u56DE\u540C\u4E00\u5F15\u7528\uFF08\u4E0D\u89E6\u53D1\u5199\u76D8\uFF09", r.node === n);
 }
 {
-  const projected = reviewNode([
-    { rid: UP_RID, c: mkCells("", ""), src: { nodeId: UP, identity: `${UP}|dxf-0` } }
-  ]);
-  const r = derive(projected, [upstreamSource()], ctx);
+  const n = reviewNode([projectedCard("(1920*920)", "0.8")]);
+  const r = derive(n, [], ctx);
+  eq("C1 \u65AD\u7EBF\u540E\u8FD9\u4E00\u884C\u6D88\u5931\uFF08\u54EA\u6015\u586B\u8FC7\u5185\u5BB9\uFF09", cardsOf(r.node).length, 0);
+}
+{
+  const n = reviewNode([]);
+  const r = derive(n, [upstreamSource()], ctx);
   const card = cardsOf(r.node)[0];
-  eq("C1 \u6295\u5F71\u884C\u5185\u5BB9\u6765\u81EA\u4E0A\u6E38", card.c[7], "(1220*2440)");
-  eq("C2 \u6295\u5F71\u884C\u5229\u7528\u7387\u6765\u81EA\u4E0A\u6E38", card.c[8], "0.50");
-  eq("C3 \u5F52\u5C5E\u4ECD\u662F\u4E0A\u6E38", card.src?.nodeId, UP);
+  eq("D1 \u65B0\u884C rid \u6765\u81EA\u4E0A\u6E38\u8EAB\u4EFD", card.rid, UP_RID);
+  eq("D2 \u65B0\u884C\u5185\u5BB9\u6765\u81EA\u4E0A\u6E38", card.c[7], "(1220*2440)");
+  eq("D3 \u65B0\u884C\u5F52\u5C5E\u4E0A\u6E38", card.src?.nodeId, UP);
 }
 {
-  const mixed = reviewNode([
-    { rid: UP_RID, c: mkCells("", ""), src: { nodeId: UP, identity: `${UP}|dxf-0` } },
-    { rid: "mine", c: mkCells("(1920*920)", "0.8"), src: { nodeId: SELF, identity: `${SELF}|mine` } }
-  ]);
-  const r = derive(mixed, [], ctx);
-  const cards = cardsOf(r.node);
-  eq("D1 \u53EA\u5269\u81EA\u6709\u884C", cards.map((c) => c.rid), ["mine"]);
-  eq("D2 \u81EA\u6709\u884C\u5185\u5BB9\u5B8C\u6574", cards[0].c[7], "(1920*920)");
+  const own = { rid: "mine", c: mkCells("(1920*920)", "0.8") };
+  const n = reviewNode([own]);
+  const r1 = derive(n, [upstreamSource()], ctx);
+  const cards1 = cardsOf(r1.node);
+  ok("E1 \u81EA\u6709\u884C\u4FDD\u7559", cards1.some((c) => c.rid === "mine"));
+  ok("E2 \u540C\u65F6\u94FA\u4E0A\u4E0A\u6E38\u7684\u65B0\u884C", cards1.some((c) => c.rid === UP_RID));
+  const r2 = derive(n, [], ctx);
+  eq("E3 \u65AD\u7EBF\u540E\u81EA\u6709\u884C\u4ECD\u5728", cardsOf(r2.node).map((c) => c.rid), ["mine"]);
+  eq("E4 \u81EA\u6709\u884C\u5185\u5BB9\u5B8C\u597D", cardsOf(r2.node)[0].c[7], "(1920*920)");
+  const selfOwned = { rid: "mine2", c: mkCells("x", "y"), src: { nodeId: SELF, identity: `${SELF}|mine2` } };
+  const r3 = derive(reviewNode([selfOwned]), [], ctx);
+  eq("E5 src \u6307\u5411\u81EA\u5DF1\u7684\u884C\u4E5F\u4FDD\u7559", cardsOf(r3.node).map((c) => c.rid), ["mine2"]);
 }
 console.log(`
-[\u6838\u5BF9\u8868\u81EA\u6709\u884C] \u901A\u8FC7 ${pass} \u6761` + (fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : "\uFF0C\u5168\u90E8\u901A\u8FC7 \u2705"));
+[\u6838\u5BF9\u8868\u53EA\u8BA4\u884C] \u901A\u8FC7 ${pass} \u6761` + (fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : "\uFF0C\u5168\u90E8\u901A\u8FC7 \u2705"));
 if (fail) process.exit(1);

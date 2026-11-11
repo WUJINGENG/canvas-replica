@@ -138,27 +138,25 @@ export function addColumn(node: NodeModel): NodeModel {
 }
 
 /**
- * 写单元格（textarea onUpdate）：只改指定卡片的内容。
+ * 写单元格（textarea onUpdate）：只改指定卡片的内容，**归属不变**。
  *
- * ★ 2026-11-11 修：**用户一改，这行就归自己**（src 指向本节点）。
+ * ★ 2026-11-11 定稿：核对表"**只认行**"（用户口径）。
  *
- * 为什么必须这样：核对表的行有"投影行"和"自有行"两种（见 business/flow/derivers/review.ts 文件头）——
- *   投影行的内容随时会被上游数据刷新（DXF/识别结果一变就重铺）。
- *   如果手改后仍标成投影行，用户填的备注、利用率会在下一次派生时被**打回原样**
- *   （实测：填完一刷新就丢）。改成自有行 = 脱钩，此后上游再变也不覆盖这一行。
+ *   上游（DXF / 图片识别）提供的是 **行身份 + 绑定关系**（有哪些行、对应哪条上游数据），
+ *   **不提供内容** —— 因为这两类上游的结果都必须人工核对，内容是人定的。
+ *   所以：改格子就只是改内容，不脱钩、不改 src；
+ *         上游刷新时也**不会**回头覆盖内容（见 flow/derivers/review.ts 第 ③ 步）。
+ *
+ *   （曾一度改成"一改就归自己"，那会让行脱离数据流、断线也不消失 —— 违背架构，已撤销。）
  */
 export function setCell(node: NodeModel, rowIndex: number, colIndex: number, value: string): NodeModel {
     const cfg = tableConfigOf(node);
     return writeCards(
         node,
         cfg.columns,
-        cfg.rowCards.map((card, i) => {
-            if (i !== rowIndex) return card;
-            const c = card.c.map((v, j) => (j === colIndex ? value : v));
-            /* 已经是自有行 → 只改内容；是投影行/没身份 → 转成自有行（真身）*/
-            if (card.src && card.src.nodeId === node.id) return { ...card, c };
-            return { ...card, c, src: { nodeId: node.id, identity: `${node.id}|${card.rid}` } };
-        }),
+        cfg.rowCards.map((card, i) =>
+            i === rowIndex ? { ...card, c: card.c.map((v, j) => (j === colIndex ? value : v)) } : card,
+        ),
     );
 }
 

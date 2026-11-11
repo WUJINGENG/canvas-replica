@@ -1,15 +1,16 @@
 /**
- * assert-review-own-rows.ts —— 核对表：用户手改的行必须留住（2026-11-11 实测 bug）
+ * assert-review-own-rows.ts —— 核对表"**只认行**"契约（用户 2026-11-11 定稿）
  *
- * 现象：在核对表里手填「备注 / 利用率」→ 一刷新就丢。
- * 根因两处：
- *   ① `setCell` 只改内容、不改归属 → 这行仍算"投影行"
- *   ② `review` 派生器第 ③ 步按 rid 匹配就整行覆盖 → 连"自有行"也被上游数据打回
+ * ══════════ 口径 ══════════
+ *   上游（DXF / 图片识别）提供的是 **行身份 + 绑定关系**：有哪些行、对应哪条上游数据。
+ *   **内容不归上游管** —— 这两类结果都必须人工核对，内容是人定的。
  *
- * 模型（review.ts 文件头）：行分两种
- *   · 投影行 src.nodeId = 上游节点 → 上游在就在、上游断开就消失
- *   · 自有行 src.nodeId = 本节点   → **真身**，任何重算都不覆盖
- * 所以"用户一改 = 这行归自己"，这是模型本来就该有的行为。
+ *   于是三条行为必须同时成立（缺一条就是架构被挖穿）：
+ *     A 改格子只改内容，**不改归属**（行仍是上游投影）
+ *     B 行已存在时，上游刷新**不覆盖内容**（手填的备注/利用率留得住）
+ *     C 上游**断线**时，投影行**照旧消失**（"只认行"的必然结果）
+ *     D 上游**新增行**时，第一次出现才灌内容
+ *     E 自有行（用户自己插入/导入，无 src）不参与投影，任何重算都不删
  */
 import { deriveReview } from "@/app/editor/business/flow/derivers/review";
 import { setCell } from "@/app/editor/nodes/table/tableOps";
@@ -30,12 +31,10 @@ const eq = (n: string, a: unknown, b: unknown) =>
 
 const SELF = "n-review";
 const UP = "n-dxf";
-/** 上游 dxf 源的 identity（与下方 upstreamSource 一致）*/
 const UP_IDENTITY = UP + "|dxf-0";
 /** 核对表给这条上游行发的 rid —— 必须用同一个函数，不能手写 */
 const UP_RID = ridOfTaskRow(UP_IDENTITY, 0);
 
-/** 12 列行 */
 const mkCells = (remark: string, util: string) => {
     const c = new Array<string>(12).fill("");
     c[0] = "环保板材"; c[1] = "9MM"; c[3] = "60×50"; c[4] = "2";
@@ -52,90 +51,84 @@ const reviewNode = (cards: unknown[]) => ({
     },
 }) as unknown as NodeModel;
 
+type Card = { rid: string; c: string[]; src?: { nodeId: string; identity: string }; box?: number[] };
 const cardsOf = (n: NodeModel) =>
-    ((n.params as { protocolParams?: { table?: { rowCards?: unknown[] } } })?.protocolParams?.table?.rowCards ?? []) as {
-        rid: string; c: string[]; src?: { nodeId: string; identity: string };
-    }[];
+    (((n.params as { protocolParams?: { table?: { rowCards?: unknown[] } } })?.protocolParams?.table?.rowCards ?? []) as Card[]);
 
 /** 上游 DXF 送来的行（内容与用户手填不同）*/
-const upstreamSource = (): FlowSource => ({
+const upstreamSource = (rows?: string[][]): FlowSource => ({
     fromNodeId: UP,
     fromPort: "rows",
     toPort: "rows",
     sourceKind: "dxf",
-    identity: `${UP}|dxf-0`,
-    payload: { rows: [mkCells("(1220*2440)", "0.50")] },
+    identity: UP_IDENTITY,
+    payload: { rows: rows ?? [mkCells("(1220*2440)", "0.50")] },
 });
 
 const ctx = { nodes: [], connections: [] } as never;
+/** 已存在的投影行（内容已被用户改过）*/
+const projectedCard = (remark: string, util: string): Card => ({
+    rid: UP_RID,
+    c: mkCells(remark, util),
+    src: { nodeId: UP, identity: UP_IDENTITY },
+});
 
-/* ══════ A setCell：一改就归自己 ══════ */
+/* ══════ A 改格子只改内容，不改归属 ══════ */
 {
-    /* 投影行（src 指向上游）*/
-    const projected = reviewNode([
-        { rid: UP_RID, c: mkCells("", ""), src: { nodeId: UP, identity: `${UP}|dxf-0` } },
-    ]);
-    const edited = setCell(projected, 0, 7, "(1920*920)");
+    const n = reviewNode([projectedCard("", "")]);
+    const edited = setCell(n, 0, 7, "(1920*920)");
     const card = cardsOf(edited)[0];
-    eq("A1 改备注后归属变成自己", card.src?.nodeId, SELF);
-    eq("A2 归属身份 = 本节点|rid", card.src?.identity, `${SELF}|${UP_RID}`);
-    eq("A3 内容已写入", card.c[7], "(1920*920)");
-
-    /* 自有行再改 → 只改内容，归属不变 */
-    const owned = reviewNode([
-        { rid: "r1", c: mkCells("", ""), src: { nodeId: SELF, identity: `${SELF}|r1` } },
-    ]);
-    const e2 = setCell(owned, 0, 8, "0.8");
-    eq("A4 自有行再改仍是自己", cardsOf(e2)[0].src?.nodeId, SELF);
-    eq("A5 内容已写入", cardsOf(e2)[0].c[8], "0.8");
-
-    /* 没 src 的旧行（导入的历史数据）→ 改一下也归自己 */
-    const legacy = reviewNode([{ rid: "old1", c: mkCells("", "") }]);
-    const e3 = setCell(legacy, 0, 7, "x");
-    eq("A6 无归属的旧行改后归自己", cardsOf(e3)[0].src?.nodeId, SELF);
+    eq("A1 内容已写入", card.c[7], "(1920*920)");
+    eq("A2 归属仍是上游（不脱钩）", card.src?.nodeId, UP);
+    eq("A3 绑定身份不变", card.src?.identity, UP_IDENTITY);
+    eq("A4 rid 不变（稳定身份）", card.rid, UP_RID);
 }
 
-/* ══════ B 派生：自有行不被上游覆盖（本次核心修复）══════ */
+/* ══════ B 上游刷新不覆盖内容 ══════ */
 {
-    /* 用户手填过的行（自有）+ 上游又送来同 rid、不同内容 */
-    const edited = reviewNode([
-        {
-            rid: UP_RID,
-            c: mkCells("(1920*920)", "0.8"),
-            src: { nodeId: SELF, identity: `${SELF}|${UP_RID}` },
-        },
-    ]);
-    const r = deriveReview(edited, [upstreamSource()], ctx);
+    const n = reviewNode([projectedCard("(1920*920)", "0.8")]);
+    const r = deriveReview(n, [upstreamSource()], ctx);
     const card = cardsOf(r.node)[0];
-    eq("B1 手填的备注没被上游打回", card.c[7], "(1920*920)");
-    eq("B2 手填的利用率没被上游打回", card.c[8], "0.8");
-    eq("B3 归属仍是自己", card.src?.nodeId, SELF);
-    ok("B4 返回同一引用（无变化，不触发写盘）", r.node === edited);
+    eq("B1 手填备注没被上游打回", card.c[7], "(1920*920)");
+    eq("B2 手填利用率没被上游打回", card.c[8], "0.8");
+    eq("B3 归属仍是上游", card.src?.nodeId, UP);
+    ok("B4 无变化 → 返回同一引用（不触发写盘）", r.node === n);
 }
 
-/* ══════ C 派生：投影行照旧被上游刷新（别把功能改死）══════ */
+/* ══════ C 上游断线 → 投影行照旧消失（架构原则）══════ */
 {
-    const projected = reviewNode([
-        { rid: UP_RID, c: mkCells("", ""), src: { nodeId: UP, identity: `${UP}|dxf-0` } },
-    ]);
-    const r = deriveReview(projected, [upstreamSource()], ctx);
+    const n = reviewNode([projectedCard("(1920*920)", "0.8")]);
+    const r = deriveReview(n, [], ctx);
+    eq("C1 断线后这一行消失（哪怕填过内容）", cardsOf(r.node).length, 0);
+}
+
+/* ══════ D 上游新增行 → 第一次出现才灌内容 ══════ */
+{
+    const n = reviewNode([]);
+    const r = deriveReview(n, [upstreamSource()], ctx);
     const card = cardsOf(r.node)[0];
-    eq("C1 投影行内容来自上游", card.c[7], "(1220*2440)");
-    eq("C2 投影行利用率来自上游", card.c[8], "0.50");
-    eq("C3 归属仍是上游", card.src?.nodeId, UP);
+    eq("D1 新行 rid 来自上游身份", card.rid, UP_RID);
+    eq("D2 新行内容来自上游", card.c[7], "(1220*2440)");
+    eq("D3 新行归属上游", card.src?.nodeId, UP);
 }
 
-/* ══════ D 派生：上游断开 → 投影行消失、自有行留下 ══════ */
+/* ══════ E 自有行（无 src）不参与投影 ══════ */
 {
-    const mixed = reviewNode([
-        { rid: UP_RID, c: mkCells("", ""), src: { nodeId: UP, identity: `${UP}|dxf-0` } },
-        { rid: "mine", c: mkCells("(1920*920)", "0.8"), src: { nodeId: SELF, identity: `${SELF}|mine` } },
-    ]);
-    const r = deriveReview(mixed, [], ctx);
-    const cards = cardsOf(r.node);
-    eq("D1 只剩自有行", cards.map((c) => c.rid), ["mine"]);
-    eq("D2 自有行内容完整", cards[0].c[7], "(1920*920)");
+    const own: Card = { rid: "mine", c: mkCells("(1920*920)", "0.8") };
+    const n = reviewNode([own]);
+    const r1 = deriveReview(n, [upstreamSource()], ctx);
+    const cards1 = cardsOf(r1.node);
+    ok("E1 自有行保留", cards1.some((c) => c.rid === "mine"));
+    ok("E2 同时铺上上游的新行", cards1.some((c) => c.rid === UP_RID));
+    /* 断线后自有行仍留着（它不是投影）*/
+    const r2 = deriveReview(n, [], ctx);
+    eq("E3 断线后自有行仍在", cardsOf(r2.node).map((c) => c.rid), ["mine"]);
+    eq("E4 自有行内容完好", cardsOf(r2.node)[0].c[7], "(1920*920)");
+    /* 自有行有 src 指向自己时同样保留（历史数据兼容）*/
+    const selfOwned: Card = { rid: "mine2", c: mkCells("x", "y"), src: { nodeId: SELF, identity: `${SELF}|mine2` } };
+    const r3 = deriveReview(reviewNode([selfOwned]), [], ctx);
+    eq("E5 src 指向自己的行也保留", cardsOf(r3.node).map((c) => c.rid), ["mine2"]);
 }
 
-console.log(`\n[核对表自有行] 通过 ${pass} 条` + (fail ? `，失败 ${fail} 条` : "，全部通过 ✅"));
+console.log(`\n[核对表只认行] 通过 ${pass} 条` + (fail ? `，失败 ${fail} 条` : "，全部通过 ✅"));
 if (fail) process.exit(1);
