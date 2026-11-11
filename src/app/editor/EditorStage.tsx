@@ -31,6 +31,7 @@ import { deriveMultiBounds, derivePositions, deriveSelectedItems } from "./state
 import { V, cssVars } from "@/shared/scopes";
 import { canvasBox, canvasMargin } from "./canvasSize";
 import { useConnectionPainter } from "./useConnectionPainter";
+import { installLongFrameProbe } from "./longFrameProbe";
 import { useConnectionDrag } from "./useConnectionDrag";
 import type { GeoCard } from "./connectionGeometry";
 import { deriveTableInputs } from "./deriveTableInputs";
@@ -258,6 +259,12 @@ export function EditorStage({
             for (const k of changed) win.__renderCauses[k] = (win.__renderCauses[k] ?? 0) + 1;
         }
     });
+
+    /*
+     * 长帧归因探针（临时）：只开发环境启用。
+     * 让浏览器自报"这一帧的时间花在 JS / 样式布局 / 绘制栅格 哪一段"。
+     */
+    useEffect(() => installLongFrameProbe({ thresholdMs: 50 }), []);
 
     /* 探针：累计本组件渲染次数（拖动掉帧时用来判断是否每帧重渲染）*/
     if (typeof window !== "undefined") {
