@@ -54,12 +54,16 @@ type LineGeom = {
 /** 拖动会话（标的 `wi`）*/
 export type TransientState = { ids: ReadonlySet<string>; dx: number; dy: number } | null;
 
-/** 裁剪外扩（标的 L45631：两端都在视口外 80px 以上就跳过）*/
-const CULL_OUTSIDE_PX = 80;
-
-/** 贝塞尔控制点（标的 `j8` L45516）*/
-function controlOf(ax: number, bx: number, scale: number): number {
-    return Math.max(40 * scale, Math.abs(bx - ax) / 2);
+/**
+ * 贝塞尔控制点 —— 照标的 `j8` L45516 **逐字**：`Math.max(40, |Δx|/2)`。
+ *
+ * ⚠ 这里的 40 是"当前坐标空间的单位"，不是屏幕像素：
+ *   · base 层传的是**世界坐标** → 40 世界单位（变换时自然乘上 scale）
+ *   · overlay 层传的是 **CSS 像素** → 40 CSS 像素
+ *   我上一版写成 `40 * scale`，在世界坐标里等于多乘一次缩放 → 曲线被拉成极长的抛物线。
+ */
+function controlOf(ax: number, bx: number): number {
+    return Math.max(40, Math.abs(bx - ax) / 2);
 }
 
 /** flow 且没结果 → 虚线（标的 `O8` L45512 / `B8` L45611 同一判据）*/
@@ -109,6 +113,8 @@ export function useConnectionPainter(args: {
         nodesKey: null,
         lines: [],
     });
+    /** 几何版本：每次重建快照 +1，让 Path2D 缓存失效（等价标的用 `ku.value` 引用做键）*/
+    const geomVersionRef = useRef(0);
     /** 静态 Path2D 缓存（标的 `F8` 的 `D8`）*/
     const pathCacheRef = useRef<{ key: string; solid: Path2D; dashed: Path2D } | null>(null);
     /** 拖动会话几何（标的 `wi` + `B5`）*/
@@ -138,16 +144,17 @@ export function useConnectionPainter(args: {
             lines.push({ conn, startX: a.x, startY: a.y, endX: b.x, endY: b.y });
         }
         geomRef.current = { conns: connections, nodesKey, lines };
+        geomVersionRef.current += 1; // 几何变了 → Path2D 缓存必须失效
         return lines;
     };
 
     /** ── 把一组线烤成两条 Path2D（世界坐标；标的 `F8`/`B5` 的 static 部分）── */
-    const buildPaths = (lines: readonly LineGeom[], scale: number): { solid: Path2D; dashed: Path2D } => {
+    const buildPaths = (lines: readonly LineGeom[]): { solid: Path2D; dashed: Path2D } => {
         const solid = new Path2D();
         const dashed = new Path2D();
         for (const g of lines) {
             const target = isDashed(g.conn) ? dashed : solid;
-            const c = controlOf(g.startX, g.endX, scale);
+            const c = controlOf(g.startX, g.endX);
             target.moveTo(g.startX, g.startY);
             target.bezierCurveTo(g.startX + c, g.startY, g.endX - c, g.endY, g.endX, g.endY);
         }
@@ -195,7 +202,14 @@ export function useConnectionPainter(args: {
         }
 
         /* ③ 静态 Path2D 缓存（标的 `F8`：键 = 连线身份 + 视口 + 尺寸）*/
+        /*
+         * ★ 缓存键必须包含**几何版本**。
+         * 上一版只放了"线数 + 视口 + 尺寸" —— 卡片移动后 nodesKey 变了、几何重算了，
+         *   但键没变 → 复用旧 Path2D → 线画在卡片的旧位置（截图里线横穿卡片就是这个）。
+         * 标的用 `ku.value` 的**数组引用**做键（F8 L45538），引用变就重建；这里用版本号等价表达。
+         */
         const cacheKey = [
+            geomVersionRef.current,
             allLines.length,
             transient ? "T" : "S",
             transient ? [...transient.ids].sort().join(",") : "",
@@ -222,7 +236,7 @@ export function useConnectionPainter(args: {
                 const ctx = baseEl.getContext("2d");
                 if (ctx) {
                     if (!pathCacheRef.current || pathCacheRef.current.key !== cacheKey) {
-                        pathCacheRef.current = { key: cacheKey, ...buildPaths(staticLines, scale) };
+                        pathCacheRef.current = { key: cacheKey, ...buildPaths(staticLines) };
                     }
                     const { solid, dashed } = pathCacheRef.current;
                     /* 照标的 L45851-45866：变换里已含 scale，故 lineWidth = 1/scale 得 1 CSS px */
@@ -265,10 +279,20 @@ export function useConnectionPainter(args: {
                 ctx.clearRect(0, 0, box.cssW, box.cssH);
                 ctx.lineCap = "round";
 
-                /* 移动线：**只做加法**（标的 `B8` L45616-45619）*/
+                /*
+                 * 移动线：**只做加法**（标的 `B8` L45614-45619）。
+                 *
+                 * ⚠ 坐标空间是世界坐标，与 base 层同一个变换（`setTransform(overlayScale*scale, …)`）。
+                 *   我上一版按 CSS 像素画 —— 那是把 `B8` 里的局部变量 M（"终点是否在动"）
+                 *   误当成缩放系数导致的，曲线因此被拉长。
+                 */
                 if (movingLines.length) {
-                    const toLocal = toLocalOf(vp, k);
-                    const drawGroup = (dash: boolean) => {
+                    ctx.save();
+                    ctx.setTransform(overlayScale * scale, 0, 0, overlayScale * scale, overlayScale * (vp.x + k), overlayScale * (vp.y + k));
+                    ctx.strokeStyle = base;
+                    ctx.globalAlpha = alpha;
+                    ctx.lineWidth = 1 / scale;
+                    for (const dash of [false, true]) {
                         let any = false;
                         ctx.beginPath();
                         for (const g of movingLines) {
@@ -279,33 +303,17 @@ export function useConnectionPainter(args: {
                             const sy = g.startY + (movesFrom ? transient!.dy : 0);
                             const ex = g.endX + (movesTo ? transient!.dx : 0);
                             const ey = g.endY + (movesTo ? transient!.dy : 0);
-                            const p1 = toLocal(sx, sy);
-                            const p2 = toLocal(ex, ey);
-                            const w = box.cssW - k * 2;
-                            const h = box.cssH - k * 2;
-                            if (
-                                Math.max(p1.x, p2.x) < -CULL_OUTSIDE_PX ||
-                                Math.max(p1.y, p2.y) < -CULL_OUTSIDE_PX ||
-                                Math.min(p1.x, p2.x) > w + CULL_OUTSIDE_PX ||
-                                Math.min(p1.y, p2.y) > h + CULL_OUTSIDE_PX
-                            ) {
-                                continue;
-                            }
-                            const c = Math.max(40 * scale, Math.abs(p2.x - p1.x) / 2);
-                            ctx.moveTo(p1.x, p1.y);
-                            ctx.bezierCurveTo(p1.x + c, p1.y, p2.x - c, p2.y, p2.x, p2.y);
+                            const c = controlOf(sx, ex);
+                            ctx.moveTo(sx, sy);
+                            ctx.bezierCurveTo(sx + c, sy, ex - c, ey, ex, ey);
                             any = true;
                         }
                         if (any) {
-                            ctx.strokeStyle = base;
-                            ctx.globalAlpha = alpha;
-                            ctx.lineWidth = 1;
-                            ctx.setLineDash(dash ? [6, 5] : []);
+                            ctx.setLineDash(dash ? [6 / scale, 5 / scale] : []);
                             ctx.stroke();
                         }
-                    };
-                    drawGroup(false);
-                    drawGroup(true);
+                    }
+                    ctx.restore();
                 }
 
                 /* 高亮（选中线）：照标的 `bg` L45660：lineWidth 1.2、alpha 1、accent 色 */
