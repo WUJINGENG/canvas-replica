@@ -324,6 +324,16 @@ var projectedCard = (remark, util) => ({
   const r3 = derive(reviewNode([selfOwned]), [], ctx);
   eq("E5 src \u6307\u5411\u81EA\u5DF1\u7684\u884C\u4E5F\u4FDD\u7559", cardsOf(r3.node).map((c) => c.rid), ["mine2"]);
 }
+{
+  const filled = reviewNode([projectedCard("(1920*920)", "0.8")]);
+  const afterCut = derive(filled, [], ctx);
+  eq("F1 \u65AD\u7EBF\u540E\u884C\u6CA1\u4E86", cardsOf(afterCut.node).length, 0);
+  const afterBack = derive(afterCut.node, [upstreamSource()], ctx);
+  const card = cardsOf(afterBack.node)[0];
+  eq("F2 \u91CD\u8FDE\u540E\u884C\u56DE\u6765\u4E86", card?.rid, UP_RID);
+  eq("F3 \u5185\u5BB9\u56DE\u5230\u4E0A\u6E38\u503C\uFF08\u624B\u586B\u4E0D\u6B8B\u7559\uFF09", card?.c[7], "(1220*2440)");
+  eq("F4 \u5229\u7528\u7387\u4E5F\u662F\u4E0A\u6E38\u503C", card?.c[8], "0.50");
+}
 console.log(`
 [\u6838\u5BF9\u8868\u53EA\u8BA4\u884C] \u901A\u8FC7 ${pass} \u6761` + (fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : "\uFF0C\u5168\u90E8\u901A\u8FC7 \u2705"));
 if (fail) process.exit(1);

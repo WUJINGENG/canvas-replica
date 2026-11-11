@@ -130,5 +130,20 @@ const projectedCard = (remark: string, util: string): Card => ({
     eq("E5 src 指向自己的行也保留", cardsOf(r3.node).map((c) => c.rid), ["mine2"]);
 }
 
+/* ══════ F 断线再重连：内容回到上游值（证明没有幽灵内容残留）══════ */
+{
+    /* 用户填过的行 → 断线（行与内容一起消失）→ 重连（行按上游内容重新灌）*/
+    const filled = reviewNode([projectedCard("(1920*920)", "0.8")]);
+    const afterCut = deriveReview(filled, [], ctx);
+    eq("F1 断线后行没了", cardsOf(afterCut.node).length, 0);
+
+    /* 重连：拿断线后的状态继续派生，再喂一次上游 */
+    const afterBack = deriveReview(afterCut.node, [upstreamSource()], ctx);
+    const card = cardsOf(afterBack.node)[0];
+    eq("F2 重连后行回来了", card?.rid, UP_RID);
+    eq("F3 内容回到上游值（手填不残留）", card?.c[7], "(1220*2440)");
+    eq("F4 利用率也是上游值", card?.c[8], "0.50");
+}
+
 console.log(`\n[核对表只认行] 通过 ${pass} 条` + (fail ? `，失败 ${fail} 条` : "，全部通过 ✅"));
 if (fail) process.exit(1);
