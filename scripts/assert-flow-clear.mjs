@@ -3293,7 +3293,9 @@ var nestingProducer = (node, ctx2) => {
   const results = layout?.results ?? {};
   const bucketKeys = Object.keys(results);
   if (bucketKeys.length) {
-    const tableRows = sourcesAtPort(ctx2.nodes, ctx2.connections, node.id, ctx2.producers, "rows").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
+    const sheetRows = sourcesAtPort(ctx2.nodes, ctx2.connections, node.id, ctx2.producers, "sheet").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
+    const rowPortRows = sourcesAtPort(ctx2.nodes, ctx2.connections, node.id, ctx2.producers, "rows").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
+    const tableRows = sheetRows.length ? sheetRows : rowPortRows;
     const materialLengthMm = Number(layout?.params?.binLength) || 0;
     const containerAreasM2 = (layout?.containers ?? []).map(
       (c) => polygonAreaMm2(c?.points ?? []) / 1e6
@@ -3305,7 +3307,17 @@ var nestingProducer = (node, ctx2) => {
       const rowsOfBucket = tableRows.filter(
         (r) => String(r[COL.category] ?? "").trim() === category
       );
-      if (!rowsOfBucket.length) continue;
+      if (!rowsOfBucket.length) {
+        console.warn(
+          "[\u6392\u7248\u5229\u7528\u7387] \u6876\u300C" + category + "\u300D\u8DF3\u8FC7\uFF1A\u6CA1\u6709\u5339\u914D\u7684\u884C",
+          {
+            \u7ED3\u679C\u952E: rawKey,
+            \u4E0A\u6E38\u884C\u6570: tableRows.length,
+            \u4E0A\u884C\u7C7B\u522B\u6837\u4F8B: [...new Set(tableRows.map((r) => String(r[COL.category] ?? "").trim()))].slice(0, 8)
+          }
+        );
+        continue;
+      }
       const vers = rowsOfBucket.map((r) => parseRemarkParams(String(r[COL.remark] ?? ""), category).v1).filter((v) => v > 0);
       const hideVersion = vers.length ? vers.reduce((a, b) => a + b, 0) / vers.length : 0;
       const usage = layoutUsageOf({
@@ -3320,7 +3332,21 @@ var nestingProducer = (node, ctx2) => {
         sets: 1
       });
       const solved = solveUtilization2D({ category, rows: rowsOfBucket, usage });
-      if (!solved.ok || !(solved.util > 0)) continue;
+      if (!solved.ok || !(solved.util > 0)) {
+        console.warn("[\u6392\u7248\u5229\u7528\u7387] \u6876\u300C" + category + "\u300D\u7B97\u51FA\u5931\u8D25", {
+          \u539F\u56E0: solved.reason,
+          \u03A3\u5B9E\u9645\u7528\u91CF: solved.actualSum,
+          \u6392\u7248\u7528\u91CF: usage.value,
+          \u6392\u7248\u53E3\u5F84: usage.formula,
+          \u884C\u6570: rowsOfBucket.length,
+          \u677F\u957F: materialLengthMm || result.costproPlateL,
+          sheets: result.sheets,
+          costproSheets: result.costproSheets,
+          \u6709costproPlates: Array.isArray(result.costproPlates) ? result.costproPlates.length : 0,
+          mode: result.mode
+        });
+        continue;
+      }
       out.push({
         fromNodeId: node.id,
         fromPort: "",

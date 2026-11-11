@@ -1,48 +1,148 @@
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __esm = (fn, res, err) => function __init() {
+  if (err) throw err[0];
+  try {
+    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+  } catch (e) {
+    throw err = [e], e;
+  }
+};
+var __commonJS = (cb, mod) => function __require() {
+  try {
+    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  } catch (e) {
+    throw mod = 0, e;
+  }
+};
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+  // If the importer is in node compatibility mode or this is not an ESM
+  // file that has been converted to a CommonJS file using a Babel-
+  // compatible transform (i.e. "__esModule" has not been set), then set
+  // "default" to the CommonJS "module.exports" for node compatibility.
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+  mod
+));
+
+// src/app/editor/nodes/table/tableModel.ts
+function protocolParamsOf(node) {
+  return node.params?.protocolParams ?? {};
+}
+function normalizeBox(raw) {
+  if (!Array.isArray(raw) || raw.length !== 4) return void 0;
+  const nums = raw.map((v) => Number(v));
+  if (nums.some((n) => !Number.isFinite(n))) return void 0;
+  const c = (n) => Math.min(Math.max(n, 0), 1);
+  const box = [c(nums[0]), c(nums[1]), c(nums[2]), c(nums[3])];
+  if (box[2] - box[0] <= 1e-3 || box[3] - box[1] <= 1e-3) return void 0;
+  return box;
+}
+function tableConfigOf(node) {
+  const raw = protocolParamsOf(node).table;
+  const fromData = node.data;
+  const usable = (cand) => !!cand && Array.isArray(cand.columns) && Array.isArray(cand.rowCards);
+  const src = usable(raw) ? raw : usable(fromData) ? fromData : { columns: [], rowCards: [] };
+  const columns = src.columns.slice(0, TABLE_MAX_COLUMNS).map((c) => String(c ?? "").trim() || "\u672A\u547D\u540D\u5217");
+  const normalizeCells = (cells) => columns.map((_x, i) => String(cells[i] ?? "").slice(0, TABLE_MAX_CELL_CHARS));
+  const rawCards = Array.isArray(src.rowCards) ? src.rowCards : [];
+  const rowCards = [];
+  const used = /* @__PURE__ */ new Set();
+  for (const card of rawCards.slice(0, TABLE_MAX_ROWS)) {
+    const o = card && typeof card === "object" ? card : {};
+    const rid = String(o.rid ?? "").trim();
+    if (!rid) continue;
+    if (used.has(rid)) continue;
+    used.add(rid);
+    const box = normalizeBox(card.box);
+    const srcRaw = card.src;
+    const src2 = srcRaw && typeof srcRaw === "object" ? {
+      nodeId: String(srcRaw.nodeId ?? ""),
+      identity: String(srcRaw.identity ?? "")
+    } : void 0;
+    const originRaw = card.origin;
+    const origin = originRaw && typeof originRaw === "object" ? {
+      reviewNodeId: String(originRaw.reviewNodeId ?? ""),
+      rid: String(originRaw.rid ?? "")
+    } : void 0;
+    rowCards.push({
+      rid,
+      c: normalizeCells(Array.isArray(o.c) ? o.c : []),
+      ...box ? { box } : {},
+      ...src2 && src2.nodeId && src2.identity ? { src: src2 } : {},
+      ...origin && origin.reviewNodeId && origin.rid ? { origin } : {}
+    });
+  }
+  return {
+    kind: "table",
+    version: 1,
+    columns,
+    rows: rowCards.map((card) => card.c),
+    rowCards,
+    columnWidths: src.columnWidths,
+    inputColumnWidths: src.inputColumnWidths,
+    rowHeights: src.rowHeights,
+    selectedRows: Array.isArray(src.selectedRows) ? src.selectedRows : [],
+    mergedGroups: Array.isArray(src.mergedGroups) ? src.mergedGroups : []
+  };
+}
+var TABLE_MAX_COLUMNS, TABLE_MAX_ROWS, TABLE_MAX_CELL_CHARS;
+var init_tableModel = __esm({
+  "src/app/editor/nodes/table/tableModel.ts"() {
+    "use strict";
+    TABLE_MAX_COLUMNS = 200;
+    TABLE_MAX_ROWS = 5e3;
+    TABLE_MAX_CELL_CHARS = 2e4;
+  }
+});
+
 // src/app/editor/business/reviewRows.ts
-var REVIEW_COLUMNS = [
-  // 列顺序 = **老项目（CostPro-AI）的 12 列口径**（`AIAssistant.jsx:224`）：
-  // 类别 名称 子部件名称 尺寸 数量 包板 等份 备注 利用率 单价 拆分 **工艺**
-  // 工艺必须放最后一列 —— 后面核算函数按这个顺序取值（用户口径 2026-11-02：顺序不能改，老项目就是这个）。
-  { key: "category", zh: "\u7C7B\u522B", recognized: true },
-  { key: "name", zh: "\u540D\u79F0", recognized: true },
-  { key: "subPart", zh: "\u5B50\u90E8\u4EF6\u540D\u79F0", recognized: true },
-  { key: "size", zh: "\u5C3A\u5BF8", recognized: true },
-  { key: "qty", zh: "\u6570\u91CF", recognized: true },
-  { key: "board", zh: "\u5305\u677F", recognized: false },
-  { key: "portions", zh: "\u7B49\u4EFD", recognized: false },
-  { key: "remark", zh: "\u5907\u6CE8", recognized: false },
-  { key: "utilization", zh: "\u5229\u7528\u7387", recognized: false },
-  { key: "unitPrice", zh: "\u5355\u4EF7", recognized: false },
-  { key: "split", zh: "\u62C6\u5206", recognized: false },
-  { key: "process", zh: "\u5DE5\u827A", recognized: true }
-];
-var REVIEW_COLUMN_COUNT = REVIEW_COLUMNS.length;
-var COL = Object.fromEntries(REVIEW_COLUMNS.map((column, index) => [column.key, index]));
-var REVIEW_HEADERS = REVIEW_COLUMNS.map((column) => column.zh);
-var FIELD_ORDER = REVIEW_COLUMNS.filter((column) => column.recognized).map((column) => column.key);
+var REVIEW_COLUMNS, REVIEW_COLUMN_COUNT, COL, REVIEW_HEADERS, FIELD_ORDER;
+var init_reviewRows = __esm({
+  "src/app/editor/business/reviewRows.ts"() {
+    "use strict";
+    init_tableModel();
+    init_tableModel();
+    REVIEW_COLUMNS = [
+      // 列顺序 = **老项目（CostPro-AI）的 12 列口径**（`AIAssistant.jsx:224`）：
+      // 类别 名称 子部件名称 尺寸 数量 包板 等份 备注 利用率 单价 拆分 **工艺**
+      // 工艺必须放最后一列 —— 后面核算函数按这个顺序取值（用户口径 2026-11-02：顺序不能改，老项目就是这个）。
+      { key: "category", zh: "\u7C7B\u522B", recognized: true },
+      { key: "name", zh: "\u540D\u79F0", recognized: true },
+      { key: "subPart", zh: "\u5B50\u90E8\u4EF6\u540D\u79F0", recognized: true },
+      { key: "size", zh: "\u5C3A\u5BF8", recognized: true },
+      { key: "qty", zh: "\u6570\u91CF", recognized: true },
+      { key: "board", zh: "\u5305\u677F", recognized: false },
+      { key: "portions", zh: "\u7B49\u4EFD", recognized: false },
+      { key: "remark", zh: "\u5907\u6CE8", recognized: false },
+      { key: "utilization", zh: "\u5229\u7528\u7387", recognized: false },
+      { key: "unitPrice", zh: "\u5355\u4EF7", recognized: false },
+      { key: "split", zh: "\u62C6\u5206", recognized: false },
+      { key: "process", zh: "\u5DE5\u827A", recognized: true }
+    ];
+    REVIEW_COLUMN_COUNT = REVIEW_COLUMNS.length;
+    COL = Object.fromEntries(REVIEW_COLUMNS.map((column, index) => [column.key, index]));
+    REVIEW_HEADERS = REVIEW_COLUMNS.map((column) => column.zh);
+    FIELD_ORDER = REVIEW_COLUMNS.filter((column) => column.recognized).map((column) => column.key);
+  }
+});
 
 // src/app/editor/business/layout/materialRules.ts
-var REMARK_DEFAULTS = {
-  \u73AF\u4FDD\u677F\u6750: { v1: 1220, v2: 2440 },
-  \u5C01\u677F: { v1: 1920, v2: 920 },
-  \u5939\u677F: { v1: 1920, v2: 920 },
-  \u6728\u65B9: { v1: 2e3 },
-  \u5934\u5C42\u725B\u76AE: { v1: 95 },
-  \u4EBA\u9020\u9769: { v1: 1.4 },
-  \u5E03\u7C7B: { v1: 1.42 },
-  \u8F85\u5E03: { v1: 1.55 },
-  \u5377\u68C9: { v1: 2.16 },
-  \u5305\u88C5\u7EB8: { v1: 2.16 },
-  \u4E1D\u68C9: { v1: 2.16 },
-  /* ② 内联默认值（materials[] 块内，不是全局表）*/
-  \u6D77\u7EF5: { v1: 1500 },
-  \u4E73\u80F6: { v1: 1500 },
-  \u8BB0\u5FC6\u68C9: { v1: 1500 }
-};
-var num = (v) => {
-  const n = parseFloat(String(v ?? ""));
-  return Number.isFinite(n) ? n : 0;
-};
 function parenthesisContent(remark) {
   const s = String(remark ?? "");
   const m = s.match(/[（(]([^（）()]*)[）)]/);
@@ -130,12 +230,36 @@ function widthOrZero(w) {
 function bucketKeyOf(category, name, desc) {
   return [category, name, desc].map((x) => String(x ?? "").trim()).join("|");
 }
+var REMARK_DEFAULTS, num;
+var init_materialRules = __esm({
+  "src/app/editor/business/layout/materialRules.ts"() {
+    "use strict";
+    init_reviewRows();
+    REMARK_DEFAULTS = {
+      \u73AF\u4FDD\u677F\u6750: { v1: 1220, v2: 2440 },
+      \u5C01\u677F: { v1: 1920, v2: 920 },
+      \u5939\u677F: { v1: 1920, v2: 920 },
+      \u6728\u65B9: { v1: 2e3 },
+      \u5934\u5C42\u725B\u76AE: { v1: 95 },
+      \u4EBA\u9020\u9769: { v1: 1.4 },
+      \u5E03\u7C7B: { v1: 1.42 },
+      \u8F85\u5E03: { v1: 1.55 },
+      \u5377\u68C9: { v1: 2.16 },
+      \u5305\u88C5\u7EB8: { v1: 2.16 },
+      \u4E1D\u68C9: { v1: 2.16 },
+      /* ② 内联默认值（materials[] 块内，不是全局表）*/
+      \u6D77\u7EF5: { v1: 1500 },
+      \u4E73\u80F6: { v1: 1500 },
+      \u8BB0\u5FC6\u68C9: { v1: 1500 }
+    };
+    num = (v) => {
+      const n = parseFloat(String(v ?? ""));
+      return Number.isFinite(n) ? n : 0;
+    };
+  }
+});
 
 // src/app/editor/business/layout/util2d.ts
-var num2 = (v) => {
-  const n = parseFloat(String(v ?? ""));
-  return Number.isFinite(n) ? n : 0;
-};
 function polygonAreaMm2(points) {
   if (!points || points.length < 3) return 0;
   let sum = 0;
@@ -187,8 +311,2489 @@ function solveUtilization2D(input) {
   if (!(util > 0)) return { ok: false, reason: "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387", actualSum };
   return { ok: true, util, actualSum, ...avgFallback ? { avgFallback } : {} };
 }
+var num2;
+var init_util2d = __esm({
+  "src/app/editor/business/layout/util2d.ts"() {
+    "use strict";
+    init_reviewRows();
+    init_materialRules();
+    num2 = (v) => {
+      const n = parseFloat(String(v ?? ""));
+      return Number.isFinite(n) ? n : 0;
+    };
+  }
+});
+
+// src/app/editor/business/types.ts
+function businessOf(node) {
+  const params = node.params;
+  const biz = params?.business;
+  if (!biz || typeof biz !== "object" || Array.isArray(biz)) return null;
+  const data = biz;
+  return typeof data.role === "string" && data.role ? data : null;
+}
+var init_types = __esm({
+  "src/app/editor/business/types.ts"() {
+    "use strict";
+  }
+});
+
+// src/app/editor/business/flow/source.ts
+function inboundConnections(connections, nodeId) {
+  return connections.filter((c) => c.to === nodeId);
+}
+function collectInboundSources(nodes, connections, nodeId, producers) {
+  const ctx = { nodes, connections, producers };
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const out = [];
+  for (const conn of inboundConnections(connections, nodeId)) {
+    const upstream = byId.get(conn.from);
+    if (!upstream) continue;
+    const produce = producers.get(nodeTypeOf(upstream));
+    if (!produce) continue;
+    for (const source of produce(upstream, ctx)) {
+      out.push({
+        ...source,
+        // 端口记录**这条线**的端口（同一节点被不同端口连时语义不同）
+        fromPort: String(conn.fromPort || source.fromPort || ""),
+        // 落在接收方的哪个入口（端口契约据此过滤）
+        toPort: String(conn.toPort ?? "")
+      });
+    }
+  }
+  return out;
+}
+function sourcesOfPort(sources, portId) {
+  return sources.filter((s) => String(s.toPort ?? "") === portId);
+}
+function sourcesAtPort(nodes, connections, nodeId, producers, portId) {
+  return sourcesOfPort(collectInboundSources(nodes, connections, nodeId, producers), portId);
+}
+function nodeTypeOf(node) {
+  return String(node.nodeType || "").split(".").pop() ?? "";
+}
+var init_source = __esm({
+  "src/app/editor/business/flow/source.ts"() {
+    "use strict";
+  }
+});
+
+// src/app/editor/business/layout/metrics.ts
+function utilIdentityKey(category, name) {
+  return `${String(category ?? "").trim()}${NUL}${String(name ?? "").trim()}`;
+}
+var NUL;
+var init_metrics = __esm({
+  "src/app/editor/business/layout/metrics.ts"() {
+    "use strict";
+    NUL = String.fromCharCode(0);
+  }
+});
+
+// src/app/editor/business/layout/wood1d.ts
+function splitSize2(size) {
+  return safeString(size).replace(/\s/g, "").split(/[*×/]/);
+}
+function remarkStockMm(remark) {
+  const raw = safeString(remark);
+  const m = raw.match(/[（(]([^）)]*)[）)]/);
+  const content = m ? m[1] : raw;
+  const nums = content.match(/\d+(?:\.\d+)?/g);
+  const v1 = nums && nums.length ? parseFloat(nums[0]) : 0;
+  return v1 > 0 ? v1 : DEFAULT_STOCK_CM * 10;
+}
+function buildWoodGroups(rows) {
+  const map = /* @__PURE__ */ new Map();
+  for (let i = 0; i < rows.length; i += 1) {
+    const row2 = rows[i];
+    if (!Array.isArray(row2)) continue;
+    if (safeString(row2[SHEET_CATEGORY]) !== "\u6728\u65B9") continue;
+    const seg = splitSize2(safeString(row2[SHEET_SIZE]));
+    const lenCm = num3(seg[0]);
+    const qty = num3(row2[SHEET_QTY]);
+    if (!(lenCm > 0) || !(qty > 0)) continue;
+    const widthMm = num3(seg[1]) * 10;
+    const heightMm = num3(seg[2]) * 10;
+    const stockMm = remarkStockMm(safeString(row2[SHEET_REMARK]));
+    const key = `${stockMm}*${widthMm}*${heightMm}`;
+    const desc = key;
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        desc,
+        /* 显示名用原始「名称」（落叶松3.7×3.7），用户认这个 */
+        name: safeString(row2[SHEET_NAME]),
+        lenRaw: stockMm,
+        widthMm,
+        heightMm,
+        /* 截面缺失（尺寸只写了一段）→ 界面提示，不静默兜底 */
+        sectionMissing: !(widthMm > 0) || !(heightMm > 0),
+        partsMap: /* @__PURE__ */ new Map(),
+        lines: [],
+        maxLenCm: 0
+      });
+    }
+    const g = map.get(key);
+    g.partsMap.set(lenCm, (g.partsMap.get(lenCm) || 0) + qty);
+    g.lines.push({ lenCm, qty, util: num3(row2[SHEET_UTIL]) });
+    if (lenCm > g.maxLenCm) g.maxLenCm = lenCm;
+  }
+  const out = [];
+  for (const g of map.values()) {
+    let stockCm = g.lenRaw / 10;
+    if (!(stockCm >= g.maxLenCm) && g.lenRaw > 0 && g.lenRaw <= 1e3) stockCm = g.lenRaw;
+    let stockFromDefault = false;
+    if (!(stockCm >= g.maxLenCm)) {
+      stockCm = DEFAULT_STOCK_CM;
+      stockFromDefault = true;
+    }
+    const parts = [...g.partsMap.entries()].map(([lenCm, qty]) => ({ lenCm, qty })).sort((a, b) => b.lenCm - a.lenCm);
+    out.push({
+      key: g.key,
+      desc: g.desc,
+      name: g.name,
+      stockCm,
+      stockFromDefault,
+      widthMm: g.widthMm,
+      heightMm: g.heightMm,
+      sectionMissing: g.sectionMissing,
+      maxLenCm: g.maxLenCm,
+      parts,
+      lines: g.lines
+    });
+  }
+  return out;
+}
+function piecesOf(qty, sets) {
+  const n = num3(qty) * (sets > 0 ? sets : 1);
+  return Math.max(0, Math.round(n));
+}
+function packGroup(parts, setsToCut, stockCm, kerfCm) {
+  const list = [];
+  for (const p of parts) {
+    const n = piecesOf(p.qty, setsToCut);
+    for (let i = 0; i < n; i += 1) list.push(p.lenCm);
+  }
+  list.sort((a, b) => b - a);
+  const stocks = [];
+  let oversizeCount = 0;
+  for (const lenCm of list) {
+    if (lenCm > stockCm) oversizeCount += 1;
+    let bestIdx = -1;
+    let minFree = Number.MAX_VALUE;
+    for (let i = 0; i < stocks.length; i += 1) {
+      if (stocks[i].free >= lenCm) {
+        const freeAfter = stocks[i].free - lenCm - kerfCm;
+        if (freeAfter < minFree) {
+          minFree = freeAfter;
+          bestIdx = i;
+        }
+      }
+    }
+    if (bestIdx >= 0) {
+      const s = stocks[bestIdx];
+      s.cuts.push(lenCm);
+      s.used += lenCm + kerfCm;
+      s.free -= lenCm + kerfCm;
+    } else {
+      stocks.push({ cuts: [lenCm], used: lenCm + kerfCm, free: stockCm - lenCm - kerfCm });
+    }
+  }
+  return { stocks, oversizeCount };
+}
+function solveUtilization(netQty, targetQty) {
+  const net = num3(netQty);
+  const target = num3(targetQty);
+  if (!(net > 0)) return { ok: false, reason: "\u8BE5\u89C4\u683C\u51C0\u7528\u91CF\u4E3A 0\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387" };
+  if (!(target > 0)) return { ok: false, reason: "\u6392\u7248\u7528\u91CF\u5FC5\u987B\u5927\u4E8E 0" };
+  const util = net / target;
+  if (!(util > 0)) return { ok: false, reason: "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387" };
+  return { ok: true, util };
+}
+function woodActualQtyPerSet(lines, stockCm) {
+  if (!(stockCm > 0)) return 0;
+  return lines.reduce((s, l) => {
+    const net = num3(l.lenCm) * num3(l.qty) / stockCm;
+    return s + net / (num3(l.util) > 0 ? num3(l.util) : 1);
+  }, 0);
+}
+function woodAvgUtil(lines) {
+  let sum = 0;
+  let n = 0;
+  for (const l of lines) {
+    const q = num3(l.qty);
+    const u = num3(l.util);
+    if (q > 0 && u > 0) {
+      sum += u;
+      n += 1;
+    }
+  }
+  return n > 0 ? sum / n : 0;
+}
+function layoutWood(groups, sets, kerfMm = DEFAULT_KERF_MM) {
+  const kerfCm = num3(kerfMm) / 10;
+  const nSets = num3(sets) > 0 ? num3(sets) : 1;
+  const out = [];
+  for (const g of groups) {
+    const { stocks, oversizeCount } = packGroup(g.parts, nSets, g.stockCm, kerfCm);
+    const totalStockCm = stocks.length * g.stockCm;
+    const usedLengthCm = stocks.reduce((n, s) => n + s.used, 0);
+    const layoutQtyPerSet = stocks.length / nSets;
+    const actualQtyPerSet = woodActualQtyPerSet(g.lines, g.stockCm);
+    const avgUtil = woodAvgUtil(g.lines);
+    const solved = solveUtilization(actualQtyPerSet * avgUtil, layoutQtyPerSet);
+    out.push({
+      key: g.key,
+      desc: g.desc,
+      name: g.name,
+      stockCm: g.stockCm,
+      stockCount: stocks.length,
+      utilization: solved.ok ? solved.util : 0,
+      fillRate: totalStockCm > 0 ? usedLengthCm / totalStockCm : 0,
+      actualQtyPerSet,
+      avgUtil,
+      layoutQtyPerSet,
+      stocks,
+      usedLengthCm,
+      oversizeCount
+    });
+  }
+  return out;
+}
+var DEFAULT_STOCK_CM, DEFAULT_KERF_MM, num3, safeString, SHEET_CATEGORY, SHEET_NAME, SHEET_SIZE, SHEET_QTY, SHEET_REMARK, SHEET_UTIL;
+var init_wood1d = __esm({
+  "src/app/editor/business/layout/wood1d.ts"() {
+    "use strict";
+    init_reviewRows();
+    DEFAULT_STOCK_CM = 200;
+    DEFAULT_KERF_MM = 3;
+    num3 = (v) => {
+      const n = parseFloat(String(v ?? ""));
+      return Number.isFinite(n) ? n : 0;
+    };
+    safeString = (v) => v === null || v === void 0 ? "" : String(v);
+    SHEET_CATEGORY = COL.category;
+    SHEET_NAME = COL.name;
+    SHEET_SIZE = COL.size;
+    SHEET_QTY = COL.qty;
+    SHEET_REMARK = COL.remark;
+    SHEET_UTIL = COL.utilization;
+  }
+});
+
+// src/app/editor/business/layout/usage.ts
+function genericUsage(input) {
+  if (input.mode === "strip") {
+    const used = Number(input.stripUsedMm) || 0;
+    if (!(used > 0)) return null;
+    return {
+      value: used / 1e3,
+      formula: `\u5377\u6750\u6392\u7248\u957F\u5EA6 ${Math.round(used)} mm \u2192 ${(used / 1e3).toFixed(3)} \u7C73\uFF08\xF71000 \u662F\u6BEB\u7C73\u6362\u7C73\uFF0C\u4E0D\u662F\u5BBD\u5E45\uFF1B\u5BBD\u5E45\u4E0D\u53C2\u4E0E\uFF09`
+    };
+  }
+  const L = Number(input.plateL) || 0;
+  if (!(L > 0)) return null;
+  const n = Number(input.sheets) || input.plates.length || 0;
+  if (n <= 0) return null;
+  const last = input.plates.length ? Number(input.plates[input.plates.length - 1].usedMm) || 0 : 0;
+  return {
+    value: n - 1 + last / L,
+    formula: `${n} \u5F20 = \u524D ${Math.max(0, n - 1)} \u5F20\u6574\u5F20 + \u672B\u5F20\u5B9E\u6392 ${Math.round(last)} mm \xF7 \u677F\u957F ${Math.round(L)} mm`
+  };
+}
+function layoutUsageOf(input) {
+  const n = Number(input.sets) > 0 ? Number(input.sets) : 1;
+  if (input.category === "\u5934\u5C42\u725B\u76AE" && input.mode === "sheets") {
+    const plates = input.plates;
+    const areas = input.containersAreaM2;
+    const version = Number(input.hideVersion) || 0;
+    if (plates.length && areas && areas.length === plates.length && version > 0) {
+      const full = HIDE_BASE / (version * HIDE_VERSION_SCALE);
+      let sum = 0;
+      let ok2 = true;
+      const flags = [];
+      plates.forEach((p, i) => {
+        const areaM22 = Number(areas[i]) || 0;
+        if (!(areaM22 > 0)) {
+          ok2 = false;
+          return;
+        }
+        const last = typeof p.isLast === "boolean" ? p.isLast : i === plates.length - 1;
+        const fill = Number(p.fillDensity) || 0;
+        const denom = last && fill > 0 ? full / (fill / 100) : full;
+        sum += areaM22 * M2_TO_SF / denom;
+        flags[i] = last && fill > 0;
+      });
+      if (ok2 && sum > 0) {
+        return {
+          value: sum / n,
+          formula: `\u725B\u76AE\u9010\u5F20\uFF1A\u7248\u672C\u6570 ${version}\uFF5C\u6EE1\u76AE\u5F53\u91CF ${full.toFixed(4)}\uFF5C` + plates.map(
+            (p, i) => `#${i + 1} ${(Number(areas[i]) || 0).toFixed(3)}m\xB2${flags[i] ? `\xD7\u5BC6\u5EA6${Number(p.fillDensity).toFixed(1)}%\uFF08\u5B98\u65B9\u6700\u540E\u4E00\u5F20\uFF09` : "\uFF08\u6EE1\u76AE\uFF09"}`
+          ).join(" ")
+        };
+      }
+    }
+  }
+  if (STRIP_LENGTH_CATEGORIES.includes(input.category)) {
+    let usedMm = 0;
+    let how = "";
+    if (input.mode === "strip") {
+      usedMm = Number(input.stripUsedMm) || 0;
+      how = "\u5377\u6750\u6392\u7248\u957F\u5EA6";
+    } else {
+      const L = Number(input.plateL) || 0;
+      const sheetN = Number(input.sheets) || input.plates.length || 0;
+      if (L > 0 && sheetN > 0) {
+        const lastUsed = input.plates.length ? Number(input.plates[input.plates.length - 1].usedMm) || 0 : 0;
+        usedMm = (sheetN - 1) * L + lastUsed;
+        how = `\u56FA\u5B9A\u677F\u6750 ${sheetN} \u5F20 \xD7 \u677F\u957F ${Math.round(L)} mm\uFF08\u672B\u5F20\u5B9E\u6392 ${Math.round(lastUsed)} mm\uFF09`;
+      }
+    }
+    if (usedMm > 0) {
+      return {
+        value: usedMm / 1e3 / n,
+        formula: `${input.category} \u6392\u7248\u957F\u5EA6 ${Math.round(usedMm)} mm \u2192 ${(usedMm / 1e3).toFixed(3)} \u7C73\uFF08${how}\uFF1B\xF71000 \u662F\u6BEB\u7C73\u6362\u7C73\uFF0C\u4E0D\u662F\u5BBD\u5E45\uFF1B\u5BBD\u5E45\u4E0D\u53C2\u4E0E\uFF09`
+      };
+    }
+  }
+  const u = genericUsage(input);
+  if (!u || !(u.value > 0)) return { value: 0, formula: "" };
+  return { value: u.value / n, formula: `${u.formula}\uFF5C\xF7 \u5957\u6570 ${n}` };
+}
+var STRIP_LENGTH_CATEGORIES, HIDE_BASE, HIDE_VERSION_SCALE, M2_TO_SF;
+var init_usage = __esm({
+  "src/app/editor/business/layout/usage.ts"() {
+    "use strict";
+    STRIP_LENGTH_CATEGORIES = ["\u4EBA\u9020\u9769", "\u5E03\u7C7B", "\u8F85\u5E03"];
+    HIDE_BASE = 825;
+    HIDE_VERSION_SCALE = 10;
+    M2_TO_SF = 10.76;
+  }
+});
+
+// src/app/editor/business/transform/transformSpec.ts
+function splitSpecs(splitField) {
+  return String(splitField == null ? "" : splitField).split(SPEC_SPLIT_RE).map((s) => s.replace(/\s+/g, "")).filter(Boolean);
+}
+function sortLeftRight(list) {
+  const slots = [];
+  const keyed = [];
+  list.forEach((s, i) => {
+    if (rankNoMid(s) <= 2) {
+      slots.push(i);
+      keyed.push(s);
+    }
+  });
+  if (keyed.length < 2) return list.slice();
+  const sorted = keyed.slice().sort((a, b) => rankNoMid(a) - rankNoMid(b));
+  const out = list.slice();
+  slots.forEach((pos, i) => {
+    out[pos] = sorted[i];
+  });
+  return out;
+}
+function sortSpecs(list) {
+  const src = Array.isArray(list) ? list : [];
+  if (src.length < 2) return src.slice();
+  const mids = src.filter((s) => specRank(s) === 1);
+  if (mids.length) {
+    const others = sortLeftRight(src.filter((s) => specRank(s) !== 1));
+    const p = Math.floor(others.length / 2);
+    return [...others.slice(0, p), ...mids, ...others.slice(p)];
+  }
+  return sortLeftRight(src);
+}
+function expandSpecList(list, spec, factor, overrideSpecs) {
+  const src = Array.isArray(list) ? list.slice() : [];
+  const idx = src.indexOf(spec);
+  if (idx < 0) return { list: src, matched: false, changed: false };
+  const before = src.join("");
+  const f = Number.isFinite(Number(factor)) && Number(factor) > 1 ? Math.floor(Number(factor)) : 1;
+  let insertion;
+  if (Array.isArray(overrideSpecs) && overrideSpecs.length) {
+    insertion = overrideSpecs.slice();
+  } else if (f <= 1) {
+    insertion = [spec];
+  } else if (/左|右/.test(spec)) {
+    const partner = /左/.test(spec) ? spec.replace("\u5DE6", "\u53F3") : spec.replace("\u53F3", "\u5DE6");
+    insertion = f === 2 ? /左/.test(spec) ? [spec, partner] : [partner, spec] : Array(f).fill(spec);
+  } else {
+    insertion = Array(f).fill(spec);
+  }
+  const rest = src.filter((_, i) => i !== idx);
+  const merged = [...rest.slice(0, idx), ...insertion, ...rest.slice(idx)];
+  const next = sortSpecs(merged);
+  return { list: next, matched: true, changed: next.join("") !== before };
+}
+var trim, joinLenBase, SPEC_SPLIT_RE, specRank, rankNoMid, SPEC_COL;
+var init_transformSpec = __esm({
+  "src/app/editor/business/transform/transformSpec.ts"() {
+    "use strict";
+    init_reviewRows();
+    trim = (s) => String(s == null ? "" : s).trim();
+    joinLenBase = (len, base) => Number(base) > 0 ? `${len}#${base}` : String(len);
+    SPEC_SPLIT_RE = /\s*[+、,，]\s*/;
+    specRank = (s) => /左/.test(s) ? 0 : /中/.test(s) ? 1 : /右/.test(s) ? 2 : -1;
+    rankNoMid = (s) => /左/.test(s) ? 0 : /右/.test(s) ? 2 : 3;
+    SPEC_COL = {
+      /** 拆分字段（规格列表所在列）*/
+      split: COL.split,
+      /** 尺寸 */
+      size: COL.size,
+      /** 数量 */
+      qty: COL.qty,
+      /** 包板 */
+      board: COL.board,
+      /** 等份 */
+      portions: COL.portions,
+      /** 利用率 */
+      utilization: COL.utilization,
+      /** 单价 */
+      unitPrice: COL.unitPrice,
+      /** 类别 */
+      category: COL.category,
+      /** 名称 */
+      name: COL.name,
+      /** 子部件名称 */
+      subPart: COL.subPart
+    };
+  }
+});
+
+// src/app/editor/business/transform/transformModel.ts
+function mapDataRows(data, fn) {
+  const out = [];
+  for (let i = 0; i < data.length; i += 1) {
+    const r = data[i];
+    if (isPassthroughRow(r, i)) {
+      out.push(r);
+      continue;
+    }
+    const next = fn(r);
+    if (next) out.push(next);
+  }
+  return out;
+}
+function expandSpecRows(data) {
+  const out = [];
+  for (let i = 0; i < data.length; i += 1) {
+    const r = data[i];
+    if (isPassthroughRow(r, i)) {
+      out.push(r);
+      continue;
+    }
+    const splits = splitSpecs(r[COL.split]);
+    if (splits.length <= 1) {
+      out.push(r);
+      continue;
+    }
+    const Q = parseFloat(r[COL.qty]) || 0;
+    const per = Q / splits.length;
+    for (const s of splits) {
+      const row2 = cloneRow(r);
+      row2[COL.qty] = String(per);
+      row2[COL.split] = s;
+      out.push(row2);
+    }
+  }
+  return out;
+}
+function classifyPart(subPartName) {
+  const sub = trim(subPartName);
+  if (sub.includes("\u5C4F") || sub.includes("\u62FC") || sub.includes("\u5E76") || sub.includes("\u5934\u6795") || sub.includes("\u5E8A\u5934")) return "\u5C4F\u67B6";
+  if (sub.includes("\u5EA7") || sub.includes("\u5750") || sub.includes("\u5E95\u67B6")) return "\u5EA7\u67B6";
+  if (sub.includes("\u624B") || sub.includes("\u6276")) return "\u624B\u67B6";
+  return "";
+}
+function deleteSpec(data, spec) {
+  return mapDataRows(data, (r) => {
+    const splits = splitSpecs(r[COL.split]);
+    if (splits.length === 0 || !splits.includes(spec)) return r;
+    const rest = splits.filter((s) => s !== spec);
+    if (rest.length === 0) return null;
+    const row2 = cloneRow(r);
+    const Q = parseFloat(row2[COL.qty]) || 0;
+    if (Q > 0 && splits.length > 1) row2[COL.qty] = String(Q * (rest.length / splits.length));
+    row2[COL.split] = sortSpecs(rest).join("\uFF0C");
+    return row2;
+  });
+}
+function multiplySpec(data, spec, factor, overrideSpecs) {
+  return mapDataRows(data, (r) => {
+    const splits = splitSpecs(r[COL.split]);
+    if (!splits.includes(spec)) return r;
+    const grown = expandSpecList(splits, spec, factor, overrideSpecs);
+    if (!grown.matched || !grown.changed) return r;
+    const Q = parseFloat(r[COL.qty]) || 0;
+    const row2 = cloneRow(r);
+    row2[COL.split] = grown.list.join("\uFF0C");
+    row2[COL.qty] = String(Q / splits.length * grown.list.length);
+    return row2;
+  });
+}
+function filterPart(data, part) {
+  if (!part) return data;
+  return mapDataRows(data, (r) => {
+    const splits = splitSpecs(r[COL.split]);
+    if (splits.includes("\u5168\u5957")) return r;
+    if (classifyPart(r[COL.subPart]) === part) return r;
+    return null;
+  });
+}
+function adjustSize(data, delta, spec) {
+  if (!delta) return data;
+  const source = spec ? expandSpecRows(data) : data;
+  return mapDataRows(source, (r) => {
+    if (spec && !splitSpecs(r[COL.split]).includes(spec)) return r;
+    const bb = trim(r[COL.board]);
+    if (bb === "G" || !bb) return r;
+    const row2 = cloneRow(r);
+    const fen = parseFloat(row2[COL.portions]) || 1;
+    const unifyLen = parseFloat(bb) || 83;
+    const E = -delta;
+    const cat = trim(row2[COL.category]);
+    const size = String(row2[COL.size] == null ? "" : row2[COL.size]);
+    if (PROP_SCALE_CATEGORIES.has(cat)) {
+      row2[COL.size] = size.replace(
+        /^(\d+(?:\.\d+)?)(#\d+(?:\.\d+)?)?/,
+        (_m, cur, marked) => {
+          const curLen = parseFloat(cur);
+          const srcLen = parseFloat(marked ? marked.slice(1) : cur);
+          const newLen = curLen / unifyLen * (unifyLen - E / fen);
+          return joinLenBase(newLen, srcLen);
+        }
+      );
+    } else {
+      row2[COL.size] = size.replace(/^(\d+(?:\.\d+)?)/, (m) => String(parseFloat(m) + delta / fen));
+    }
+    return row2;
+  });
+}
+function setPrice(data, category, name, price) {
+  const cat = trim(category);
+  const nm = trim(name);
+  const p = parseFloat(String(price));
+  if (!cat || !Number.isFinite(p)) return data;
+  return mapDataRows(data, (r) => {
+    if (trim(r[COL.category]) !== cat) return r;
+    if (nm && trim(r[COL.name]) !== nm) return r;
+    const row2 = cloneRow(r);
+    row2[COL.unitPrice] = String(p);
+    return row2;
+  });
+}
+function setUtilization(data, category, util, name) {
+  const cat = trim(category);
+  const nm = trim(name ?? "");
+  const u = parseFloat(String(util));
+  if (!cat || !Number.isFinite(u)) return data;
+  return mapDataRows(data, (r) => {
+    if (trim(r[COL.category]) !== cat) return r;
+    if (nm && trim(r[COL.name]) !== nm) return r;
+    const row2 = cloneRow(r);
+    row2[COL.utilization] = String(u);
+    return row2;
+  });
+}
+function applyTransforms(table1Data, transforms) {
+  let data = table1Data;
+  for (const t of transforms ?? []) {
+    if (!t) continue;
+    if (t.type === "deleteSpec" && t.spec) data = deleteSpec(data, t.spec);
+    else if (t.type === "multiplySpec" && t.spec) data = multiplySpec(data, t.spec, t.factor, t.overrideSpecs);
+    else if (t.type === "filterPart" && t.part) data = filterPart(data, t.part);
+    else if (t.type === "adjustSize" && t.delta) data = adjustSize(data, t.delta, t.spec);
+    else if (t.type === "adjustSizeBySpec" && t.delta) data = adjustSize(data, t.delta, t.spec);
+    else if (t.type === "setPrice" && t.category) data = setPrice(data, t.category, t.name, t.price);
+    else if (t.type === "setUtil" && t.category) data = setUtilization(data, t.category, t.util, t.name);
+  }
+  return data;
+}
+var PROP_SCALE_CATEGORIES, isPassthroughRow, cloneRow;
+var init_transformModel = __esm({
+  "src/app/editor/business/transform/transformModel.ts"() {
+    "use strict";
+    init_reviewRows();
+    init_transformSpec();
+    PROP_SCALE_CATEGORIES = /* @__PURE__ */ new Set([
+      "\u5145\u5305\u68C9",
+      "\u8BB0\u53F7\u7B14",
+      "\u8F66\u7F1D\u7EBF",
+      "\u8017\u6750",
+      "\u9489\u67B6\u67AA\u9489",
+      "\u6253\u5E95\u67AA\u9489",
+      "\u626A\u5DE5\u67AA\u9489",
+      "\u80F6\u6C34",
+      "\u87BA\u4E1D",
+      "\u5F39\u7C27"
+    ]);
+    isPassthroughRow = (r, i) => i === 0 || !r || r.length < 10;
+    cloneRow = (r) => r.slice();
+  }
+});
+
+// src/app/editor/business/transform/transformParams.ts
+function transformOpsOf(node) {
+  const data = businessOf(node);
+  const ops = data?.transform?.ops;
+  return Array.isArray(ops) ? ops : [];
+}
+var init_transformParams = __esm({
+  "src/app/editor/business/transform/transformParams.ts"() {
+    "use strict";
+    init_types();
+  }
+});
+
+// src/app/editor/business/transform/transformLayoutUtil.ts
+function itemKey(category, name) {
+  return `${category}${String.fromCharCode(0)}${name}`;
+}
+function layoutUtilsOf(sources) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const s of sources) {
+    if (s.sourceKind !== "layoutUtil") continue;
+    const p = s.payload;
+    const category = String(p?.category ?? "").trim();
+    const name = String(p?.name ?? "").trim();
+    const util = Number(p?.util);
+    if (!category || !(util > 0)) continue;
+    if (util >= 1) continue;
+    const k = itemKey(category, name);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ category, name, util });
+  }
+  return out;
+}
+function layoutUtilOpsOf(sources) {
+  return layoutUtilsOf(sources).map((u) => ({
+    type: "setUtil",
+    category: u.category,
+    ...u.name ? { name: u.name } : {},
+    util: u.util,
+    fromLayout: true
+  }));
+}
+function isFromLayout(op) {
+  return op.type === "setUtil" && op.fromLayout === true;
+}
+function utilKeyOf(op) {
+  return itemKey(op.category, String(op.name ?? "").trim());
+}
+function mergeLayoutUtils(current, layoutUtils) {
+  const manual = current.filter((t) => !isFromLayout(t));
+  const manualKeys = new Set(
+    manual.filter((t) => t.type === "setUtil").map(utilKeyOf)
+  );
+  const fresh = [];
+  for (const u of layoutUtils) {
+    const name = String(u.name ?? "").trim();
+    if (!u.category || !(u.util > 0) || u.util >= 1) continue;
+    if (manualKeys.has(itemKey(u.category, name))) continue;
+    fresh.push({ type: "setUtil", category: u.category, ...name ? { name } : {}, util: u.util, fromLayout: true });
+  }
+  return [...manual, ...fresh];
+}
+var init_transformLayoutUtil = __esm({
+  "src/app/editor/business/transform/transformLayoutUtil.ts"() {
+    "use strict";
+  }
+});
+
+// src/app/editor/business/flow/transformProducer.ts
+function rowsOf(sources) {
+  const table = [];
+  const rids = [];
+  for (const s of sources) {
+    if (s.sourceKind !== "rows") continue;
+    const payload = s.payload;
+    table.push((payload.c ?? []).slice());
+    rids.push(String(payload.rid ?? s.identity ?? ""));
+  }
+  if (!table.length) return null;
+  return { table, rids };
+}
+function reattachRids(transformed, original) {
+  const fp = (r) => `${r[0] ?? ""}\0${r[1] ?? ""}\0${r[2] ?? ""}`;
+  const pool = /* @__PURE__ */ new Map();
+  for (let i = 0; i < original.table.length; i += 1) {
+    const k = fp(original.table[i]);
+    if (!pool.has(k)) pool.set(k, []);
+    pool.get(k).push(original.rids[i] ?? "");
+  }
+  const out = [];
+  let fresh = 0;
+  for (const row2 of transformed) {
+    const q = pool.get(fp(row2));
+    if (q && q.length) out.push(q.shift());
+    else {
+      out.push(`t-new-${fresh}`);
+      fresh += 1;
+    }
+  }
+  return out;
+}
+var transformProducer;
+var init_transformProducer = __esm({
+  "src/app/editor/business/flow/transformProducer.ts"() {
+    "use strict";
+    init_transformModel();
+    init_source();
+    init_transformParams();
+    init_transformLayoutUtil();
+    transformProducer = (node, ctx) => {
+      const rowSources = ctx ? sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows") : [];
+      const utilSources = ctx ? sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "util") : [];
+      const layoutUtils = layoutUtilOpsOf(utilSources);
+      const ops = mergeLayoutUtils(transformOpsOf(node), layoutUtils);
+      const upstream = rowsOf(rowSources);
+      if (!upstream) return [];
+      const HEAD = new Array(12).fill("");
+      const transformedAll = applyTransforms([HEAD, ...upstream.table], ops);
+      const transformed = transformedAll.slice(1);
+      const rids = reattachRids(transformed, upstream);
+      return transformed.map((cells, i) => ({
+        fromNodeId: node.id,
+        fromPort: "",
+        sourceKind: "rows",
+        identity: rids[i],
+        payload: { rid: rids[i], c: cells.slice() }
+      }));
+    };
+  }
+});
+
+// node_modules/react/cjs/react.production.js
+var require_react_production = __commonJS({
+  "node_modules/react/cjs/react.production.js"(exports) {
+    "use strict";
+    var REACT_ELEMENT_TYPE = /* @__PURE__ */ Symbol.for("react.transitional.element");
+    var REACT_PORTAL_TYPE = /* @__PURE__ */ Symbol.for("react.portal");
+    var REACT_FRAGMENT_TYPE = /* @__PURE__ */ Symbol.for("react.fragment");
+    var REACT_STRICT_MODE_TYPE = /* @__PURE__ */ Symbol.for("react.strict_mode");
+    var REACT_PROFILER_TYPE = /* @__PURE__ */ Symbol.for("react.profiler");
+    var REACT_CONSUMER_TYPE = /* @__PURE__ */ Symbol.for("react.consumer");
+    var REACT_CONTEXT_TYPE = /* @__PURE__ */ Symbol.for("react.context");
+    var REACT_FORWARD_REF_TYPE = /* @__PURE__ */ Symbol.for("react.forward_ref");
+    var REACT_SUSPENSE_TYPE = /* @__PURE__ */ Symbol.for("react.suspense");
+    var REACT_MEMO_TYPE = /* @__PURE__ */ Symbol.for("react.memo");
+    var REACT_LAZY_TYPE = /* @__PURE__ */ Symbol.for("react.lazy");
+    var REACT_ACTIVITY_TYPE = /* @__PURE__ */ Symbol.for("react.activity");
+    var MAYBE_ITERATOR_SYMBOL = Symbol.iterator;
+    function getIteratorFn(maybeIterable) {
+      if (null === maybeIterable || "object" !== typeof maybeIterable) return null;
+      maybeIterable = MAYBE_ITERATOR_SYMBOL && maybeIterable[MAYBE_ITERATOR_SYMBOL] || maybeIterable["@@iterator"];
+      return "function" === typeof maybeIterable ? maybeIterable : null;
+    }
+    var ReactNoopUpdateQueue = {
+      isMounted: function() {
+        return false;
+      },
+      enqueueForceUpdate: function() {
+      },
+      enqueueReplaceState: function() {
+      },
+      enqueueSetState: function() {
+      }
+    };
+    var assign = Object.assign;
+    var emptyObject = {};
+    function Component(props, context, updater) {
+      this.props = props;
+      this.context = context;
+      this.refs = emptyObject;
+      this.updater = updater || ReactNoopUpdateQueue;
+    }
+    Component.prototype.isReactComponent = {};
+    Component.prototype.setState = function(partialState, callback) {
+      if ("object" !== typeof partialState && "function" !== typeof partialState && null != partialState)
+        throw Error(
+          "takes an object of state variables to update or a function which returns an object of state variables."
+        );
+      this.updater.enqueueSetState(this, partialState, callback, "setState");
+    };
+    Component.prototype.forceUpdate = function(callback) {
+      this.updater.enqueueForceUpdate(this, callback, "forceUpdate");
+    };
+    function ComponentDummy() {
+    }
+    ComponentDummy.prototype = Component.prototype;
+    function PureComponent(props, context, updater) {
+      this.props = props;
+      this.context = context;
+      this.refs = emptyObject;
+      this.updater = updater || ReactNoopUpdateQueue;
+    }
+    var pureComponentPrototype = PureComponent.prototype = new ComponentDummy();
+    pureComponentPrototype.constructor = PureComponent;
+    assign(pureComponentPrototype, Component.prototype);
+    pureComponentPrototype.isPureReactComponent = true;
+    var isArrayImpl = Array.isArray;
+    function noop() {
+    }
+    var ReactSharedInternals = { H: null, A: null, T: null, S: null };
+    var hasOwnProperty = Object.prototype.hasOwnProperty;
+    function ReactElement(type, key, props) {
+      var refProp = props.ref;
+      return {
+        $$typeof: REACT_ELEMENT_TYPE,
+        type,
+        key,
+        ref: void 0 !== refProp ? refProp : null,
+        props
+      };
+    }
+    function cloneAndReplaceKey(oldElement, newKey) {
+      return ReactElement(oldElement.type, newKey, oldElement.props);
+    }
+    function isValidElement(object) {
+      return "object" === typeof object && null !== object && object.$$typeof === REACT_ELEMENT_TYPE;
+    }
+    function escape(key) {
+      var escaperLookup = { "=": "=0", ":": "=2" };
+      return "$" + key.replace(/[=:]/g, function(match) {
+        return escaperLookup[match];
+      });
+    }
+    var userProvidedKeyEscapeRegex = /\/+/g;
+    function getElementKey(element, index) {
+      return "object" === typeof element && null !== element && null != element.key ? escape("" + element.key) : index.toString(36);
+    }
+    function resolveThenable(thenable) {
+      switch (thenable.status) {
+        case "fulfilled":
+          return thenable.value;
+        case "rejected":
+          throw thenable.reason;
+        default:
+          switch ("string" === typeof thenable.status ? thenable.then(noop, noop) : (thenable.status = "pending", thenable.then(
+            function(fulfilledValue) {
+              "pending" === thenable.status && (thenable.status = "fulfilled", thenable.value = fulfilledValue);
+            },
+            function(error) {
+              "pending" === thenable.status && (thenable.status = "rejected", thenable.reason = error);
+            }
+          )), thenable.status) {
+            case "fulfilled":
+              return thenable.value;
+            case "rejected":
+              throw thenable.reason;
+          }
+      }
+      throw thenable;
+    }
+    function mapIntoArray(children, array, escapedPrefix, nameSoFar, callback) {
+      var type = typeof children;
+      if ("undefined" === type || "boolean" === type) children = null;
+      var invokeCallback = false;
+      if (null === children) invokeCallback = true;
+      else
+        switch (type) {
+          case "bigint":
+          case "string":
+          case "number":
+            invokeCallback = true;
+            break;
+          case "object":
+            switch (children.$$typeof) {
+              case REACT_ELEMENT_TYPE:
+              case REACT_PORTAL_TYPE:
+                invokeCallback = true;
+                break;
+              case REACT_LAZY_TYPE:
+                return invokeCallback = children._init, mapIntoArray(
+                  invokeCallback(children._payload),
+                  array,
+                  escapedPrefix,
+                  nameSoFar,
+                  callback
+                );
+            }
+        }
+      if (invokeCallback)
+        return callback = callback(children), invokeCallback = "" === nameSoFar ? "." + getElementKey(children, 0) : nameSoFar, isArrayImpl(callback) ? (escapedPrefix = "", null != invokeCallback && (escapedPrefix = invokeCallback.replace(userProvidedKeyEscapeRegex, "$&/") + "/"), mapIntoArray(callback, array, escapedPrefix, "", function(c) {
+          return c;
+        })) : null != callback && (isValidElement(callback) && (callback = cloneAndReplaceKey(
+          callback,
+          escapedPrefix + (null == callback.key || children && children.key === callback.key ? "" : ("" + callback.key).replace(
+            userProvidedKeyEscapeRegex,
+            "$&/"
+          ) + "/") + invokeCallback
+        )), array.push(callback)), 1;
+      invokeCallback = 0;
+      var nextNamePrefix = "" === nameSoFar ? "." : nameSoFar + ":";
+      if (isArrayImpl(children))
+        for (var i = 0; i < children.length; i++)
+          nameSoFar = children[i], type = nextNamePrefix + getElementKey(nameSoFar, i), invokeCallback += mapIntoArray(
+            nameSoFar,
+            array,
+            escapedPrefix,
+            type,
+            callback
+          );
+      else if (i = getIteratorFn(children), "function" === typeof i)
+        for (children = i.call(children), i = 0; !(nameSoFar = children.next()).done; )
+          nameSoFar = nameSoFar.value, type = nextNamePrefix + getElementKey(nameSoFar, i++), invokeCallback += mapIntoArray(
+            nameSoFar,
+            array,
+            escapedPrefix,
+            type,
+            callback
+          );
+      else if ("object" === type) {
+        if ("function" === typeof children.then)
+          return mapIntoArray(
+            resolveThenable(children),
+            array,
+            escapedPrefix,
+            nameSoFar,
+            callback
+          );
+        array = String(children);
+        throw Error(
+          "Objects are not valid as a React child (found: " + ("[object Object]" === array ? "object with keys {" + Object.keys(children).join(", ") + "}" : array) + "). If you meant to render a collection of children, use an array instead."
+        );
+      }
+      return invokeCallback;
+    }
+    function mapChildren(children, func, context) {
+      if (null == children) return children;
+      var result = [], count = 0;
+      mapIntoArray(children, result, "", "", function(child) {
+        return func.call(context, child, count++);
+      });
+      return result;
+    }
+    function lazyInitializer(payload) {
+      if (-1 === payload._status) {
+        var ctor = payload._result;
+        ctor = ctor();
+        ctor.then(
+          function(moduleObject) {
+            if (0 === payload._status || -1 === payload._status)
+              payload._status = 1, payload._result = moduleObject;
+          },
+          function(error) {
+            if (0 === payload._status || -1 === payload._status)
+              payload._status = 2, payload._result = error;
+          }
+        );
+        -1 === payload._status && (payload._status = 0, payload._result = ctor);
+      }
+      if (1 === payload._status) return payload._result.default;
+      throw payload._result;
+    }
+    var reportGlobalError = "function" === typeof reportError ? reportError : function(error) {
+      if ("object" === typeof window && "function" === typeof window.ErrorEvent) {
+        var event = new window.ErrorEvent("error", {
+          bubbles: true,
+          cancelable: true,
+          message: "object" === typeof error && null !== error && "string" === typeof error.message ? String(error.message) : String(error),
+          error
+        });
+        if (!window.dispatchEvent(event)) return;
+      } else if ("object" === typeof process && "function" === typeof process.emit) {
+        process.emit("uncaughtException", error);
+        return;
+      }
+      console.error(error);
+    };
+    var Children = {
+      map: mapChildren,
+      forEach: function(children, forEachFunc, forEachContext) {
+        mapChildren(
+          children,
+          function() {
+            forEachFunc.apply(this, arguments);
+          },
+          forEachContext
+        );
+      },
+      count: function(children) {
+        var n = 0;
+        mapChildren(children, function() {
+          n++;
+        });
+        return n;
+      },
+      toArray: function(children) {
+        return mapChildren(children, function(child) {
+          return child;
+        }) || [];
+      },
+      only: function(children) {
+        if (!isValidElement(children))
+          throw Error(
+            "React.Children.only expected to receive a single React element child."
+          );
+        return children;
+      }
+    };
+    exports.Activity = REACT_ACTIVITY_TYPE;
+    exports.Children = Children;
+    exports.Component = Component;
+    exports.Fragment = REACT_FRAGMENT_TYPE;
+    exports.Profiler = REACT_PROFILER_TYPE;
+    exports.PureComponent = PureComponent;
+    exports.StrictMode = REACT_STRICT_MODE_TYPE;
+    exports.Suspense = REACT_SUSPENSE_TYPE;
+    exports.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE = ReactSharedInternals;
+    exports.__COMPILER_RUNTIME = {
+      __proto__: null,
+      c: function(size) {
+        return ReactSharedInternals.H.useMemoCache(size);
+      }
+    };
+    exports.cache = function(fn) {
+      return function() {
+        return fn.apply(null, arguments);
+      };
+    };
+    exports.cacheSignal = function() {
+      return null;
+    };
+    exports.cloneElement = function(element, config, children) {
+      if (null === element || void 0 === element)
+        throw Error(
+          "The argument must be a React element, but you passed " + element + "."
+        );
+      var props = assign({}, element.props), key = element.key;
+      if (null != config)
+        for (propName in void 0 !== config.key && (key = "" + config.key), config)
+          !hasOwnProperty.call(config, propName) || "key" === propName || "__self" === propName || "__source" === propName || "ref" === propName && void 0 === config.ref || (props[propName] = config[propName]);
+      var propName = arguments.length - 2;
+      if (1 === propName) props.children = children;
+      else if (1 < propName) {
+        for (var childArray = Array(propName), i = 0; i < propName; i++)
+          childArray[i] = arguments[i + 2];
+        props.children = childArray;
+      }
+      return ReactElement(element.type, key, props);
+    };
+    exports.createContext = function(defaultValue) {
+      defaultValue = {
+        $$typeof: REACT_CONTEXT_TYPE,
+        _currentValue: defaultValue,
+        _currentValue2: defaultValue,
+        _threadCount: 0,
+        Provider: null,
+        Consumer: null
+      };
+      defaultValue.Provider = defaultValue;
+      defaultValue.Consumer = {
+        $$typeof: REACT_CONSUMER_TYPE,
+        _context: defaultValue
+      };
+      return defaultValue;
+    };
+    exports.createElement = function(type, config, children) {
+      var propName, props = {}, key = null;
+      if (null != config)
+        for (propName in void 0 !== config.key && (key = "" + config.key), config)
+          hasOwnProperty.call(config, propName) && "key" !== propName && "__self" !== propName && "__source" !== propName && (props[propName] = config[propName]);
+      var childrenLength = arguments.length - 2;
+      if (1 === childrenLength) props.children = children;
+      else if (1 < childrenLength) {
+        for (var childArray = Array(childrenLength), i = 0; i < childrenLength; i++)
+          childArray[i] = arguments[i + 2];
+        props.children = childArray;
+      }
+      if (type && type.defaultProps)
+        for (propName in childrenLength = type.defaultProps, childrenLength)
+          void 0 === props[propName] && (props[propName] = childrenLength[propName]);
+      return ReactElement(type, key, props);
+    };
+    exports.createRef = function() {
+      return { current: null };
+    };
+    exports.forwardRef = function(render) {
+      return { $$typeof: REACT_FORWARD_REF_TYPE, render };
+    };
+    exports.isValidElement = isValidElement;
+    exports.lazy = function(ctor) {
+      return {
+        $$typeof: REACT_LAZY_TYPE,
+        _payload: { _status: -1, _result: ctor },
+        _init: lazyInitializer
+      };
+    };
+    exports.memo = function(type, compare) {
+      return {
+        $$typeof: REACT_MEMO_TYPE,
+        type,
+        compare: void 0 === compare ? null : compare
+      };
+    };
+    exports.startTransition = function(scope) {
+      var prevTransition = ReactSharedInternals.T, currentTransition = {};
+      ReactSharedInternals.T = currentTransition;
+      try {
+        var returnValue = scope(), onStartTransitionFinish = ReactSharedInternals.S;
+        null !== onStartTransitionFinish && onStartTransitionFinish(currentTransition, returnValue);
+        "object" === typeof returnValue && null !== returnValue && "function" === typeof returnValue.then && returnValue.then(noop, reportGlobalError);
+      } catch (error) {
+        reportGlobalError(error);
+      } finally {
+        null !== prevTransition && null !== currentTransition.types && (prevTransition.types = currentTransition.types), ReactSharedInternals.T = prevTransition;
+      }
+    };
+    exports.unstable_useCacheRefresh = function() {
+      return ReactSharedInternals.H.useCacheRefresh();
+    };
+    exports.use = function(usable) {
+      return ReactSharedInternals.H.use(usable);
+    };
+    exports.useActionState = function(action, initialState, permalink) {
+      return ReactSharedInternals.H.useActionState(action, initialState, permalink);
+    };
+    exports.useCallback = function(callback, deps) {
+      return ReactSharedInternals.H.useCallback(callback, deps);
+    };
+    exports.useContext = function(Context) {
+      return ReactSharedInternals.H.useContext(Context);
+    };
+    exports.useDebugValue = function() {
+    };
+    exports.useDeferredValue = function(value, initialValue) {
+      return ReactSharedInternals.H.useDeferredValue(value, initialValue);
+    };
+    exports.useEffect = function(create, deps) {
+      return ReactSharedInternals.H.useEffect(create, deps);
+    };
+    exports.useEffectEvent = function(callback) {
+      return ReactSharedInternals.H.useEffectEvent(callback);
+    };
+    exports.useId = function() {
+      return ReactSharedInternals.H.useId();
+    };
+    exports.useImperativeHandle = function(ref, create, deps) {
+      return ReactSharedInternals.H.useImperativeHandle(ref, create, deps);
+    };
+    exports.useInsertionEffect = function(create, deps) {
+      return ReactSharedInternals.H.useInsertionEffect(create, deps);
+    };
+    exports.useLayoutEffect = function(create, deps) {
+      return ReactSharedInternals.H.useLayoutEffect(create, deps);
+    };
+    exports.useMemo = function(create, deps) {
+      return ReactSharedInternals.H.useMemo(create, deps);
+    };
+    exports.useOptimistic = function(passthrough, reducer) {
+      return ReactSharedInternals.H.useOptimistic(passthrough, reducer);
+    };
+    exports.useReducer = function(reducer, initialArg, init) {
+      return ReactSharedInternals.H.useReducer(reducer, initialArg, init);
+    };
+    exports.useRef = function(initialValue) {
+      return ReactSharedInternals.H.useRef(initialValue);
+    };
+    exports.useState = function(initialState) {
+      return ReactSharedInternals.H.useState(initialState);
+    };
+    exports.useSyncExternalStore = function(subscribe, getSnapshot, getServerSnapshot) {
+      return ReactSharedInternals.H.useSyncExternalStore(
+        subscribe,
+        getSnapshot,
+        getServerSnapshot
+      );
+    };
+    exports.useTransition = function() {
+      return ReactSharedInternals.H.useTransition();
+    };
+    exports.version = "19.2.5";
+  }
+});
+
+// node_modules/react/cjs/react.development.js
+var require_react_development = __commonJS({
+  "node_modules/react/cjs/react.development.js"(exports, module) {
+    "use strict";
+    "production" !== process.env.NODE_ENV && (function() {
+      function defineDeprecationWarning(methodName, info) {
+        Object.defineProperty(Component.prototype, methodName, {
+          get: function() {
+            console.warn(
+              "%s(...) is deprecated in plain JavaScript React classes. %s",
+              info[0],
+              info[1]
+            );
+          }
+        });
+      }
+      function getIteratorFn(maybeIterable) {
+        if (null === maybeIterable || "object" !== typeof maybeIterable)
+          return null;
+        maybeIterable = MAYBE_ITERATOR_SYMBOL && maybeIterable[MAYBE_ITERATOR_SYMBOL] || maybeIterable["@@iterator"];
+        return "function" === typeof maybeIterable ? maybeIterable : null;
+      }
+      function warnNoop(publicInstance, callerName) {
+        publicInstance = (publicInstance = publicInstance.constructor) && (publicInstance.displayName || publicInstance.name) || "ReactClass";
+        var warningKey = publicInstance + "." + callerName;
+        didWarnStateUpdateForUnmountedComponent[warningKey] || (console.error(
+          "Can't call %s on a component that is not yet mounted. This is a no-op, but it might indicate a bug in your application. Instead, assign to `this.state` directly or define a `state = {};` class property with the desired state in the %s component.",
+          callerName,
+          publicInstance
+        ), didWarnStateUpdateForUnmountedComponent[warningKey] = true);
+      }
+      function Component(props, context, updater) {
+        this.props = props;
+        this.context = context;
+        this.refs = emptyObject;
+        this.updater = updater || ReactNoopUpdateQueue;
+      }
+      function ComponentDummy() {
+      }
+      function PureComponent(props, context, updater) {
+        this.props = props;
+        this.context = context;
+        this.refs = emptyObject;
+        this.updater = updater || ReactNoopUpdateQueue;
+      }
+      function noop() {
+      }
+      function testStringCoercion(value) {
+        return "" + value;
+      }
+      function checkKeyStringCoercion(value) {
+        try {
+          testStringCoercion(value);
+          var JSCompiler_inline_result = false;
+        } catch (e) {
+          JSCompiler_inline_result = true;
+        }
+        if (JSCompiler_inline_result) {
+          JSCompiler_inline_result = console;
+          var JSCompiler_temp_const = JSCompiler_inline_result.error;
+          var JSCompiler_inline_result$jscomp$0 = "function" === typeof Symbol && Symbol.toStringTag && value[Symbol.toStringTag] || value.constructor.name || "Object";
+          JSCompiler_temp_const.call(
+            JSCompiler_inline_result,
+            "The provided key is an unsupported type %s. This value must be coerced to a string before using it here.",
+            JSCompiler_inline_result$jscomp$0
+          );
+          return testStringCoercion(value);
+        }
+      }
+      function getComponentNameFromType(type) {
+        if (null == type) return null;
+        if ("function" === typeof type)
+          return type.$$typeof === REACT_CLIENT_REFERENCE ? null : type.displayName || type.name || null;
+        if ("string" === typeof type) return type;
+        switch (type) {
+          case REACT_FRAGMENT_TYPE:
+            return "Fragment";
+          case REACT_PROFILER_TYPE:
+            return "Profiler";
+          case REACT_STRICT_MODE_TYPE:
+            return "StrictMode";
+          case REACT_SUSPENSE_TYPE:
+            return "Suspense";
+          case REACT_SUSPENSE_LIST_TYPE:
+            return "SuspenseList";
+          case REACT_ACTIVITY_TYPE:
+            return "Activity";
+        }
+        if ("object" === typeof type)
+          switch ("number" === typeof type.tag && console.error(
+            "Received an unexpected object in getComponentNameFromType(). This is likely a bug in React. Please file an issue."
+          ), type.$$typeof) {
+            case REACT_PORTAL_TYPE:
+              return "Portal";
+            case REACT_CONTEXT_TYPE:
+              return type.displayName || "Context";
+            case REACT_CONSUMER_TYPE:
+              return (type._context.displayName || "Context") + ".Consumer";
+            case REACT_FORWARD_REF_TYPE:
+              var innerType = type.render;
+              type = type.displayName;
+              type || (type = innerType.displayName || innerType.name || "", type = "" !== type ? "ForwardRef(" + type + ")" : "ForwardRef");
+              return type;
+            case REACT_MEMO_TYPE:
+              return innerType = type.displayName || null, null !== innerType ? innerType : getComponentNameFromType(type.type) || "Memo";
+            case REACT_LAZY_TYPE:
+              innerType = type._payload;
+              type = type._init;
+              try {
+                return getComponentNameFromType(type(innerType));
+              } catch (x) {
+              }
+          }
+        return null;
+      }
+      function getTaskName(type) {
+        if (type === REACT_FRAGMENT_TYPE) return "<>";
+        if ("object" === typeof type && null !== type && type.$$typeof === REACT_LAZY_TYPE)
+          return "<...>";
+        try {
+          var name = getComponentNameFromType(type);
+          return name ? "<" + name + ">" : "<...>";
+        } catch (x) {
+          return "<...>";
+        }
+      }
+      function getOwner() {
+        var dispatcher = ReactSharedInternals.A;
+        return null === dispatcher ? null : dispatcher.getOwner();
+      }
+      function UnknownOwner() {
+        return Error("react-stack-top-frame");
+      }
+      function hasValidKey(config) {
+        if (hasOwnProperty.call(config, "key")) {
+          var getter = Object.getOwnPropertyDescriptor(config, "key").get;
+          if (getter && getter.isReactWarning) return false;
+        }
+        return void 0 !== config.key;
+      }
+      function defineKeyPropWarningGetter(props, displayName) {
+        function warnAboutAccessingKey() {
+          specialPropKeyWarningShown || (specialPropKeyWarningShown = true, console.error(
+            "%s: `key` is not a prop. Trying to access it will result in `undefined` being returned. If you need to access the same value within the child component, you should pass it as a different prop. (https://react.dev/link/special-props)",
+            displayName
+          ));
+        }
+        warnAboutAccessingKey.isReactWarning = true;
+        Object.defineProperty(props, "key", {
+          get: warnAboutAccessingKey,
+          configurable: true
+        });
+      }
+      function elementRefGetterWithDeprecationWarning() {
+        var componentName = getComponentNameFromType(this.type);
+        didWarnAboutElementRef[componentName] || (didWarnAboutElementRef[componentName] = true, console.error(
+          "Accessing element.ref was removed in React 19. ref is now a regular prop. It will be removed from the JSX Element type in a future release."
+        ));
+        componentName = this.props.ref;
+        return void 0 !== componentName ? componentName : null;
+      }
+      function ReactElement(type, key, props, owner, debugStack, debugTask) {
+        var refProp = props.ref;
+        type = {
+          $$typeof: REACT_ELEMENT_TYPE,
+          type,
+          key,
+          props,
+          _owner: owner
+        };
+        null !== (void 0 !== refProp ? refProp : null) ? Object.defineProperty(type, "ref", {
+          enumerable: false,
+          get: elementRefGetterWithDeprecationWarning
+        }) : Object.defineProperty(type, "ref", { enumerable: false, value: null });
+        type._store = {};
+        Object.defineProperty(type._store, "validated", {
+          configurable: false,
+          enumerable: false,
+          writable: true,
+          value: 0
+        });
+        Object.defineProperty(type, "_debugInfo", {
+          configurable: false,
+          enumerable: false,
+          writable: true,
+          value: null
+        });
+        Object.defineProperty(type, "_debugStack", {
+          configurable: false,
+          enumerable: false,
+          writable: true,
+          value: debugStack
+        });
+        Object.defineProperty(type, "_debugTask", {
+          configurable: false,
+          enumerable: false,
+          writable: true,
+          value: debugTask
+        });
+        Object.freeze && (Object.freeze(type.props), Object.freeze(type));
+        return type;
+      }
+      function cloneAndReplaceKey(oldElement, newKey) {
+        newKey = ReactElement(
+          oldElement.type,
+          newKey,
+          oldElement.props,
+          oldElement._owner,
+          oldElement._debugStack,
+          oldElement._debugTask
+        );
+        oldElement._store && (newKey._store.validated = oldElement._store.validated);
+        return newKey;
+      }
+      function validateChildKeys(node) {
+        isValidElement(node) ? node._store && (node._store.validated = 1) : "object" === typeof node && null !== node && node.$$typeof === REACT_LAZY_TYPE && ("fulfilled" === node._payload.status ? isValidElement(node._payload.value) && node._payload.value._store && (node._payload.value._store.validated = 1) : node._store && (node._store.validated = 1));
+      }
+      function isValidElement(object) {
+        return "object" === typeof object && null !== object && object.$$typeof === REACT_ELEMENT_TYPE;
+      }
+      function escape(key) {
+        var escaperLookup = { "=": "=0", ":": "=2" };
+        return "$" + key.replace(/[=:]/g, function(match) {
+          return escaperLookup[match];
+        });
+      }
+      function getElementKey(element, index) {
+        return "object" === typeof element && null !== element && null != element.key ? (checkKeyStringCoercion(element.key), escape("" + element.key)) : index.toString(36);
+      }
+      function resolveThenable(thenable) {
+        switch (thenable.status) {
+          case "fulfilled":
+            return thenable.value;
+          case "rejected":
+            throw thenable.reason;
+          default:
+            switch ("string" === typeof thenable.status ? thenable.then(noop, noop) : (thenable.status = "pending", thenable.then(
+              function(fulfilledValue) {
+                "pending" === thenable.status && (thenable.status = "fulfilled", thenable.value = fulfilledValue);
+              },
+              function(error) {
+                "pending" === thenable.status && (thenable.status = "rejected", thenable.reason = error);
+              }
+            )), thenable.status) {
+              case "fulfilled":
+                return thenable.value;
+              case "rejected":
+                throw thenable.reason;
+            }
+        }
+        throw thenable;
+      }
+      function mapIntoArray(children, array, escapedPrefix, nameSoFar, callback) {
+        var type = typeof children;
+        if ("undefined" === type || "boolean" === type) children = null;
+        var invokeCallback = false;
+        if (null === children) invokeCallback = true;
+        else
+          switch (type) {
+            case "bigint":
+            case "string":
+            case "number":
+              invokeCallback = true;
+              break;
+            case "object":
+              switch (children.$$typeof) {
+                case REACT_ELEMENT_TYPE:
+                case REACT_PORTAL_TYPE:
+                  invokeCallback = true;
+                  break;
+                case REACT_LAZY_TYPE:
+                  return invokeCallback = children._init, mapIntoArray(
+                    invokeCallback(children._payload),
+                    array,
+                    escapedPrefix,
+                    nameSoFar,
+                    callback
+                  );
+              }
+          }
+        if (invokeCallback) {
+          invokeCallback = children;
+          callback = callback(invokeCallback);
+          var childKey = "" === nameSoFar ? "." + getElementKey(invokeCallback, 0) : nameSoFar;
+          isArrayImpl(callback) ? (escapedPrefix = "", null != childKey && (escapedPrefix = childKey.replace(userProvidedKeyEscapeRegex, "$&/") + "/"), mapIntoArray(callback, array, escapedPrefix, "", function(c) {
+            return c;
+          })) : null != callback && (isValidElement(callback) && (null != callback.key && (invokeCallback && invokeCallback.key === callback.key || checkKeyStringCoercion(callback.key)), escapedPrefix = cloneAndReplaceKey(
+            callback,
+            escapedPrefix + (null == callback.key || invokeCallback && invokeCallback.key === callback.key ? "" : ("" + callback.key).replace(
+              userProvidedKeyEscapeRegex,
+              "$&/"
+            ) + "/") + childKey
+          ), "" !== nameSoFar && null != invokeCallback && isValidElement(invokeCallback) && null == invokeCallback.key && invokeCallback._store && !invokeCallback._store.validated && (escapedPrefix._store.validated = 2), callback = escapedPrefix), array.push(callback));
+          return 1;
+        }
+        invokeCallback = 0;
+        childKey = "" === nameSoFar ? "." : nameSoFar + ":";
+        if (isArrayImpl(children))
+          for (var i = 0; i < children.length; i++)
+            nameSoFar = children[i], type = childKey + getElementKey(nameSoFar, i), invokeCallback += mapIntoArray(
+              nameSoFar,
+              array,
+              escapedPrefix,
+              type,
+              callback
+            );
+        else if (i = getIteratorFn(children), "function" === typeof i)
+          for (i === children.entries && (didWarnAboutMaps || console.warn(
+            "Using Maps as children is not supported. Use an array of keyed ReactElements instead."
+          ), didWarnAboutMaps = true), children = i.call(children), i = 0; !(nameSoFar = children.next()).done; )
+            nameSoFar = nameSoFar.value, type = childKey + getElementKey(nameSoFar, i++), invokeCallback += mapIntoArray(
+              nameSoFar,
+              array,
+              escapedPrefix,
+              type,
+              callback
+            );
+        else if ("object" === type) {
+          if ("function" === typeof children.then)
+            return mapIntoArray(
+              resolveThenable(children),
+              array,
+              escapedPrefix,
+              nameSoFar,
+              callback
+            );
+          array = String(children);
+          throw Error(
+            "Objects are not valid as a React child (found: " + ("[object Object]" === array ? "object with keys {" + Object.keys(children).join(", ") + "}" : array) + "). If you meant to render a collection of children, use an array instead."
+          );
+        }
+        return invokeCallback;
+      }
+      function mapChildren(children, func, context) {
+        if (null == children) return children;
+        var result = [], count = 0;
+        mapIntoArray(children, result, "", "", function(child) {
+          return func.call(context, child, count++);
+        });
+        return result;
+      }
+      function lazyInitializer(payload) {
+        if (-1 === payload._status) {
+          var ioInfo = payload._ioInfo;
+          null != ioInfo && (ioInfo.start = ioInfo.end = performance.now());
+          ioInfo = payload._result;
+          var thenable = ioInfo();
+          thenable.then(
+            function(moduleObject) {
+              if (0 === payload._status || -1 === payload._status) {
+                payload._status = 1;
+                payload._result = moduleObject;
+                var _ioInfo = payload._ioInfo;
+                null != _ioInfo && (_ioInfo.end = performance.now());
+                void 0 === thenable.status && (thenable.status = "fulfilled", thenable.value = moduleObject);
+              }
+            },
+            function(error) {
+              if (0 === payload._status || -1 === payload._status) {
+                payload._status = 2;
+                payload._result = error;
+                var _ioInfo2 = payload._ioInfo;
+                null != _ioInfo2 && (_ioInfo2.end = performance.now());
+                void 0 === thenable.status && (thenable.status = "rejected", thenable.reason = error);
+              }
+            }
+          );
+          ioInfo = payload._ioInfo;
+          if (null != ioInfo) {
+            ioInfo.value = thenable;
+            var displayName = thenable.displayName;
+            "string" === typeof displayName && (ioInfo.name = displayName);
+          }
+          -1 === payload._status && (payload._status = 0, payload._result = thenable);
+        }
+        if (1 === payload._status)
+          return ioInfo = payload._result, void 0 === ioInfo && console.error(
+            "lazy: Expected the result of a dynamic import() call. Instead received: %s\n\nYour code should look like: \n  const MyComponent = lazy(() => import('./MyComponent'))\n\nDid you accidentally put curly braces around the import?",
+            ioInfo
+          ), "default" in ioInfo || console.error(
+            "lazy: Expected the result of a dynamic import() call. Instead received: %s\n\nYour code should look like: \n  const MyComponent = lazy(() => import('./MyComponent'))",
+            ioInfo
+          ), ioInfo.default;
+        throw payload._result;
+      }
+      function resolveDispatcher() {
+        var dispatcher = ReactSharedInternals.H;
+        null === dispatcher && console.error(
+          "Invalid hook call. Hooks can only be called inside of the body of a function component. This could happen for one of the following reasons:\n1. You might have mismatching versions of React and the renderer (such as React DOM)\n2. You might be breaking the Rules of Hooks\n3. You might have more than one copy of React in the same app\nSee https://react.dev/link/invalid-hook-call for tips about how to debug and fix this problem."
+        );
+        return dispatcher;
+      }
+      function releaseAsyncTransition() {
+        ReactSharedInternals.asyncTransitions--;
+      }
+      function enqueueTask(task) {
+        if (null === enqueueTaskImpl)
+          try {
+            var requireString = ("require" + Math.random()).slice(0, 7);
+            enqueueTaskImpl = (module && module[requireString]).call(
+              module,
+              "timers"
+            ).setImmediate;
+          } catch (_err) {
+            enqueueTaskImpl = function(callback) {
+              false === didWarnAboutMessageChannel && (didWarnAboutMessageChannel = true, "undefined" === typeof MessageChannel && console.error(
+                "This browser does not have a MessageChannel implementation, so enqueuing tasks via await act(async () => ...) will fail. Please file an issue at https://github.com/facebook/react/issues if you encounter this warning."
+              ));
+              var channel = new MessageChannel();
+              channel.port1.onmessage = callback;
+              channel.port2.postMessage(void 0);
+            };
+          }
+        return enqueueTaskImpl(task);
+      }
+      function aggregateErrors(errors) {
+        return 1 < errors.length && "function" === typeof AggregateError ? new AggregateError(errors) : errors[0];
+      }
+      function popActScope(prevActQueue, prevActScopeDepth) {
+        prevActScopeDepth !== actScopeDepth - 1 && console.error(
+          "You seem to have overlapping act() calls, this is not supported. Be sure to await previous act() calls before making a new one. "
+        );
+        actScopeDepth = prevActScopeDepth;
+      }
+      function recursivelyFlushAsyncActWork(returnValue, resolve, reject) {
+        var queue = ReactSharedInternals.actQueue;
+        if (null !== queue)
+          if (0 !== queue.length)
+            try {
+              flushActQueue(queue);
+              enqueueTask(function() {
+                return recursivelyFlushAsyncActWork(returnValue, resolve, reject);
+              });
+              return;
+            } catch (error) {
+              ReactSharedInternals.thrownErrors.push(error);
+            }
+          else ReactSharedInternals.actQueue = null;
+        0 < ReactSharedInternals.thrownErrors.length ? (queue = aggregateErrors(ReactSharedInternals.thrownErrors), ReactSharedInternals.thrownErrors.length = 0, reject(queue)) : resolve(returnValue);
+      }
+      function flushActQueue(queue) {
+        if (!isFlushing) {
+          isFlushing = true;
+          var i = 0;
+          try {
+            for (; i < queue.length; i++) {
+              var callback = queue[i];
+              do {
+                ReactSharedInternals.didUsePromise = false;
+                var continuation = callback(false);
+                if (null !== continuation) {
+                  if (ReactSharedInternals.didUsePromise) {
+                    queue[i] = callback;
+                    queue.splice(0, i);
+                    return;
+                  }
+                  callback = continuation;
+                } else break;
+              } while (1);
+            }
+            queue.length = 0;
+          } catch (error) {
+            queue.splice(0, i + 1), ReactSharedInternals.thrownErrors.push(error);
+          } finally {
+            isFlushing = false;
+          }
+        }
+      }
+      "undefined" !== typeof __REACT_DEVTOOLS_GLOBAL_HOOK__ && "function" === typeof __REACT_DEVTOOLS_GLOBAL_HOOK__.registerInternalModuleStart && __REACT_DEVTOOLS_GLOBAL_HOOK__.registerInternalModuleStart(Error());
+      var REACT_ELEMENT_TYPE = /* @__PURE__ */ Symbol.for("react.transitional.element"), REACT_PORTAL_TYPE = /* @__PURE__ */ Symbol.for("react.portal"), REACT_FRAGMENT_TYPE = /* @__PURE__ */ Symbol.for("react.fragment"), REACT_STRICT_MODE_TYPE = /* @__PURE__ */ Symbol.for("react.strict_mode"), REACT_PROFILER_TYPE = /* @__PURE__ */ Symbol.for("react.profiler"), REACT_CONSUMER_TYPE = /* @__PURE__ */ Symbol.for("react.consumer"), REACT_CONTEXT_TYPE = /* @__PURE__ */ Symbol.for("react.context"), REACT_FORWARD_REF_TYPE = /* @__PURE__ */ Symbol.for("react.forward_ref"), REACT_SUSPENSE_TYPE = /* @__PURE__ */ Symbol.for("react.suspense"), REACT_SUSPENSE_LIST_TYPE = /* @__PURE__ */ Symbol.for("react.suspense_list"), REACT_MEMO_TYPE = /* @__PURE__ */ Symbol.for("react.memo"), REACT_LAZY_TYPE = /* @__PURE__ */ Symbol.for("react.lazy"), REACT_ACTIVITY_TYPE = /* @__PURE__ */ Symbol.for("react.activity"), MAYBE_ITERATOR_SYMBOL = Symbol.iterator, didWarnStateUpdateForUnmountedComponent = {}, ReactNoopUpdateQueue = {
+        isMounted: function() {
+          return false;
+        },
+        enqueueForceUpdate: function(publicInstance) {
+          warnNoop(publicInstance, "forceUpdate");
+        },
+        enqueueReplaceState: function(publicInstance) {
+          warnNoop(publicInstance, "replaceState");
+        },
+        enqueueSetState: function(publicInstance) {
+          warnNoop(publicInstance, "setState");
+        }
+      }, assign = Object.assign, emptyObject = {};
+      Object.freeze(emptyObject);
+      Component.prototype.isReactComponent = {};
+      Component.prototype.setState = function(partialState, callback) {
+        if ("object" !== typeof partialState && "function" !== typeof partialState && null != partialState)
+          throw Error(
+            "takes an object of state variables to update or a function which returns an object of state variables."
+          );
+        this.updater.enqueueSetState(this, partialState, callback, "setState");
+      };
+      Component.prototype.forceUpdate = function(callback) {
+        this.updater.enqueueForceUpdate(this, callback, "forceUpdate");
+      };
+      var deprecatedAPIs = {
+        isMounted: [
+          "isMounted",
+          "Instead, make sure to clean up subscriptions and pending requests in componentWillUnmount to prevent memory leaks."
+        ],
+        replaceState: [
+          "replaceState",
+          "Refactor your code to use setState instead (see https://github.com/facebook/react/issues/3236)."
+        ]
+      };
+      for (fnName in deprecatedAPIs)
+        deprecatedAPIs.hasOwnProperty(fnName) && defineDeprecationWarning(fnName, deprecatedAPIs[fnName]);
+      ComponentDummy.prototype = Component.prototype;
+      deprecatedAPIs = PureComponent.prototype = new ComponentDummy();
+      deprecatedAPIs.constructor = PureComponent;
+      assign(deprecatedAPIs, Component.prototype);
+      deprecatedAPIs.isPureReactComponent = true;
+      var isArrayImpl = Array.isArray, REACT_CLIENT_REFERENCE = /* @__PURE__ */ Symbol.for("react.client.reference"), ReactSharedInternals = {
+        H: null,
+        A: null,
+        T: null,
+        S: null,
+        actQueue: null,
+        asyncTransitions: 0,
+        isBatchingLegacy: false,
+        didScheduleLegacyUpdate: false,
+        didUsePromise: false,
+        thrownErrors: [],
+        getCurrentStack: null,
+        recentlyCreatedOwnerStacks: 0
+      }, hasOwnProperty = Object.prototype.hasOwnProperty, createTask = console.createTask ? console.createTask : function() {
+        return null;
+      };
+      deprecatedAPIs = {
+        react_stack_bottom_frame: function(callStackForError) {
+          return callStackForError();
+        }
+      };
+      var specialPropKeyWarningShown, didWarnAboutOldJSXRuntime;
+      var didWarnAboutElementRef = {};
+      var unknownOwnerDebugStack = deprecatedAPIs.react_stack_bottom_frame.bind(
+        deprecatedAPIs,
+        UnknownOwner
+      )();
+      var unknownOwnerDebugTask = createTask(getTaskName(UnknownOwner));
+      var didWarnAboutMaps = false, userProvidedKeyEscapeRegex = /\/+/g, reportGlobalError = "function" === typeof reportError ? reportError : function(error) {
+        if ("object" === typeof window && "function" === typeof window.ErrorEvent) {
+          var event = new window.ErrorEvent("error", {
+            bubbles: true,
+            cancelable: true,
+            message: "object" === typeof error && null !== error && "string" === typeof error.message ? String(error.message) : String(error),
+            error
+          });
+          if (!window.dispatchEvent(event)) return;
+        } else if ("object" === typeof process && "function" === typeof process.emit) {
+          process.emit("uncaughtException", error);
+          return;
+        }
+        console.error(error);
+      }, didWarnAboutMessageChannel = false, enqueueTaskImpl = null, actScopeDepth = 0, didWarnNoAwaitAct = false, isFlushing = false, queueSeveralMicrotasks = "function" === typeof queueMicrotask ? function(callback) {
+        queueMicrotask(function() {
+          return queueMicrotask(callback);
+        });
+      } : enqueueTask;
+      deprecatedAPIs = Object.freeze({
+        __proto__: null,
+        c: function(size) {
+          return resolveDispatcher().useMemoCache(size);
+        }
+      });
+      var fnName = {
+        map: mapChildren,
+        forEach: function(children, forEachFunc, forEachContext) {
+          mapChildren(
+            children,
+            function() {
+              forEachFunc.apply(this, arguments);
+            },
+            forEachContext
+          );
+        },
+        count: function(children) {
+          var n = 0;
+          mapChildren(children, function() {
+            n++;
+          });
+          return n;
+        },
+        toArray: function(children) {
+          return mapChildren(children, function(child) {
+            return child;
+          }) || [];
+        },
+        only: function(children) {
+          if (!isValidElement(children))
+            throw Error(
+              "React.Children.only expected to receive a single React element child."
+            );
+          return children;
+        }
+      };
+      exports.Activity = REACT_ACTIVITY_TYPE;
+      exports.Children = fnName;
+      exports.Component = Component;
+      exports.Fragment = REACT_FRAGMENT_TYPE;
+      exports.Profiler = REACT_PROFILER_TYPE;
+      exports.PureComponent = PureComponent;
+      exports.StrictMode = REACT_STRICT_MODE_TYPE;
+      exports.Suspense = REACT_SUSPENSE_TYPE;
+      exports.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE = ReactSharedInternals;
+      exports.__COMPILER_RUNTIME = deprecatedAPIs;
+      exports.act = function(callback) {
+        var prevActQueue = ReactSharedInternals.actQueue, prevActScopeDepth = actScopeDepth;
+        actScopeDepth++;
+        var queue = ReactSharedInternals.actQueue = null !== prevActQueue ? prevActQueue : [], didAwaitActCall = false;
+        try {
+          var result = callback();
+        } catch (error) {
+          ReactSharedInternals.thrownErrors.push(error);
+        }
+        if (0 < ReactSharedInternals.thrownErrors.length)
+          throw popActScope(prevActQueue, prevActScopeDepth), callback = aggregateErrors(ReactSharedInternals.thrownErrors), ReactSharedInternals.thrownErrors.length = 0, callback;
+        if (null !== result && "object" === typeof result && "function" === typeof result.then) {
+          var thenable = result;
+          queueSeveralMicrotasks(function() {
+            didAwaitActCall || didWarnNoAwaitAct || (didWarnNoAwaitAct = true, console.error(
+              "You called act(async () => ...) without await. This could lead to unexpected testing behaviour, interleaving multiple act calls and mixing their scopes. You should - await act(async () => ...);"
+            ));
+          });
+          return {
+            then: function(resolve, reject) {
+              didAwaitActCall = true;
+              thenable.then(
+                function(returnValue) {
+                  popActScope(prevActQueue, prevActScopeDepth);
+                  if (0 === prevActScopeDepth) {
+                    try {
+                      flushActQueue(queue), enqueueTask(function() {
+                        return recursivelyFlushAsyncActWork(
+                          returnValue,
+                          resolve,
+                          reject
+                        );
+                      });
+                    } catch (error$0) {
+                      ReactSharedInternals.thrownErrors.push(error$0);
+                    }
+                    if (0 < ReactSharedInternals.thrownErrors.length) {
+                      var _thrownError = aggregateErrors(
+                        ReactSharedInternals.thrownErrors
+                      );
+                      ReactSharedInternals.thrownErrors.length = 0;
+                      reject(_thrownError);
+                    }
+                  } else resolve(returnValue);
+                },
+                function(error) {
+                  popActScope(prevActQueue, prevActScopeDepth);
+                  0 < ReactSharedInternals.thrownErrors.length ? (error = aggregateErrors(
+                    ReactSharedInternals.thrownErrors
+                  ), ReactSharedInternals.thrownErrors.length = 0, reject(error)) : reject(error);
+                }
+              );
+            }
+          };
+        }
+        var returnValue$jscomp$0 = result;
+        popActScope(prevActQueue, prevActScopeDepth);
+        0 === prevActScopeDepth && (flushActQueue(queue), 0 !== queue.length && queueSeveralMicrotasks(function() {
+          didAwaitActCall || didWarnNoAwaitAct || (didWarnNoAwaitAct = true, console.error(
+            "A component suspended inside an `act` scope, but the `act` call was not awaited. When testing React components that depend on asynchronous data, you must await the result:\n\nawait act(() => ...)"
+          ));
+        }), ReactSharedInternals.actQueue = null);
+        if (0 < ReactSharedInternals.thrownErrors.length)
+          throw callback = aggregateErrors(ReactSharedInternals.thrownErrors), ReactSharedInternals.thrownErrors.length = 0, callback;
+        return {
+          then: function(resolve, reject) {
+            didAwaitActCall = true;
+            0 === prevActScopeDepth ? (ReactSharedInternals.actQueue = queue, enqueueTask(function() {
+              return recursivelyFlushAsyncActWork(
+                returnValue$jscomp$0,
+                resolve,
+                reject
+              );
+            })) : resolve(returnValue$jscomp$0);
+          }
+        };
+      };
+      exports.cache = function(fn) {
+        return function() {
+          return fn.apply(null, arguments);
+        };
+      };
+      exports.cacheSignal = function() {
+        return null;
+      };
+      exports.captureOwnerStack = function() {
+        var getCurrentStack = ReactSharedInternals.getCurrentStack;
+        return null === getCurrentStack ? null : getCurrentStack();
+      };
+      exports.cloneElement = function(element, config, children) {
+        if (null === element || void 0 === element)
+          throw Error(
+            "The argument must be a React element, but you passed " + element + "."
+          );
+        var props = assign({}, element.props), key = element.key, owner = element._owner;
+        if (null != config) {
+          var JSCompiler_inline_result;
+          a: {
+            if (hasOwnProperty.call(config, "ref") && (JSCompiler_inline_result = Object.getOwnPropertyDescriptor(
+              config,
+              "ref"
+            ).get) && JSCompiler_inline_result.isReactWarning) {
+              JSCompiler_inline_result = false;
+              break a;
+            }
+            JSCompiler_inline_result = void 0 !== config.ref;
+          }
+          JSCompiler_inline_result && (owner = getOwner());
+          hasValidKey(config) && (checkKeyStringCoercion(config.key), key = "" + config.key);
+          for (propName in config)
+            !hasOwnProperty.call(config, propName) || "key" === propName || "__self" === propName || "__source" === propName || "ref" === propName && void 0 === config.ref || (props[propName] = config[propName]);
+        }
+        var propName = arguments.length - 2;
+        if (1 === propName) props.children = children;
+        else if (1 < propName) {
+          JSCompiler_inline_result = Array(propName);
+          for (var i = 0; i < propName; i++)
+            JSCompiler_inline_result[i] = arguments[i + 2];
+          props.children = JSCompiler_inline_result;
+        }
+        props = ReactElement(
+          element.type,
+          key,
+          props,
+          owner,
+          element._debugStack,
+          element._debugTask
+        );
+        for (key = 2; key < arguments.length; key++)
+          validateChildKeys(arguments[key]);
+        return props;
+      };
+      exports.createContext = function(defaultValue) {
+        defaultValue = {
+          $$typeof: REACT_CONTEXT_TYPE,
+          _currentValue: defaultValue,
+          _currentValue2: defaultValue,
+          _threadCount: 0,
+          Provider: null,
+          Consumer: null
+        };
+        defaultValue.Provider = defaultValue;
+        defaultValue.Consumer = {
+          $$typeof: REACT_CONSUMER_TYPE,
+          _context: defaultValue
+        };
+        defaultValue._currentRenderer = null;
+        defaultValue._currentRenderer2 = null;
+        return defaultValue;
+      };
+      exports.createElement = function(type, config, children) {
+        for (var i = 2; i < arguments.length; i++)
+          validateChildKeys(arguments[i]);
+        i = {};
+        var key = null;
+        if (null != config)
+          for (propName in didWarnAboutOldJSXRuntime || !("__self" in config) || "key" in config || (didWarnAboutOldJSXRuntime = true, console.warn(
+            "Your app (or one of its dependencies) is using an outdated JSX transform. Update to the modern JSX transform for faster performance: https://react.dev/link/new-jsx-transform"
+          )), hasValidKey(config) && (checkKeyStringCoercion(config.key), key = "" + config.key), config)
+            hasOwnProperty.call(config, propName) && "key" !== propName && "__self" !== propName && "__source" !== propName && (i[propName] = config[propName]);
+        var childrenLength = arguments.length - 2;
+        if (1 === childrenLength) i.children = children;
+        else if (1 < childrenLength) {
+          for (var childArray = Array(childrenLength), _i = 0; _i < childrenLength; _i++)
+            childArray[_i] = arguments[_i + 2];
+          Object.freeze && Object.freeze(childArray);
+          i.children = childArray;
+        }
+        if (type && type.defaultProps)
+          for (propName in childrenLength = type.defaultProps, childrenLength)
+            void 0 === i[propName] && (i[propName] = childrenLength[propName]);
+        key && defineKeyPropWarningGetter(
+          i,
+          "function" === typeof type ? type.displayName || type.name || "Unknown" : type
+        );
+        var propName = 1e4 > ReactSharedInternals.recentlyCreatedOwnerStacks++;
+        return ReactElement(
+          type,
+          key,
+          i,
+          getOwner(),
+          propName ? Error("react-stack-top-frame") : unknownOwnerDebugStack,
+          propName ? createTask(getTaskName(type)) : unknownOwnerDebugTask
+        );
+      };
+      exports.createRef = function() {
+        var refObject = { current: null };
+        Object.seal(refObject);
+        return refObject;
+      };
+      exports.forwardRef = function(render) {
+        null != render && render.$$typeof === REACT_MEMO_TYPE ? console.error(
+          "forwardRef requires a render function but received a `memo` component. Instead of forwardRef(memo(...)), use memo(forwardRef(...))."
+        ) : "function" !== typeof render ? console.error(
+          "forwardRef requires a render function but was given %s.",
+          null === render ? "null" : typeof render
+        ) : 0 !== render.length && 2 !== render.length && console.error(
+          "forwardRef render functions accept exactly two parameters: props and ref. %s",
+          1 === render.length ? "Did you forget to use the ref parameter?" : "Any additional parameter will be undefined."
+        );
+        null != render && null != render.defaultProps && console.error(
+          "forwardRef render functions do not support defaultProps. Did you accidentally pass a React component?"
+        );
+        var elementType = { $$typeof: REACT_FORWARD_REF_TYPE, render }, ownName;
+        Object.defineProperty(elementType, "displayName", {
+          enumerable: false,
+          configurable: true,
+          get: function() {
+            return ownName;
+          },
+          set: function(name) {
+            ownName = name;
+            render.name || render.displayName || (Object.defineProperty(render, "name", { value: name }), render.displayName = name);
+          }
+        });
+        return elementType;
+      };
+      exports.isValidElement = isValidElement;
+      exports.lazy = function(ctor) {
+        ctor = { _status: -1, _result: ctor };
+        var lazyType = {
+          $$typeof: REACT_LAZY_TYPE,
+          _payload: ctor,
+          _init: lazyInitializer
+        }, ioInfo = {
+          name: "lazy",
+          start: -1,
+          end: -1,
+          value: null,
+          owner: null,
+          debugStack: Error("react-stack-top-frame"),
+          debugTask: console.createTask ? console.createTask("lazy()") : null
+        };
+        ctor._ioInfo = ioInfo;
+        lazyType._debugInfo = [{ awaited: ioInfo }];
+        return lazyType;
+      };
+      exports.memo = function(type, compare) {
+        null == type && console.error(
+          "memo: The first argument must be a component. Instead received: %s",
+          null === type ? "null" : typeof type
+        );
+        compare = {
+          $$typeof: REACT_MEMO_TYPE,
+          type,
+          compare: void 0 === compare ? null : compare
+        };
+        var ownName;
+        Object.defineProperty(compare, "displayName", {
+          enumerable: false,
+          configurable: true,
+          get: function() {
+            return ownName;
+          },
+          set: function(name) {
+            ownName = name;
+            type.name || type.displayName || (Object.defineProperty(type, "name", { value: name }), type.displayName = name);
+          }
+        });
+        return compare;
+      };
+      exports.startTransition = function(scope) {
+        var prevTransition = ReactSharedInternals.T, currentTransition = {};
+        currentTransition._updatedFibers = /* @__PURE__ */ new Set();
+        ReactSharedInternals.T = currentTransition;
+        try {
+          var returnValue = scope(), onStartTransitionFinish = ReactSharedInternals.S;
+          null !== onStartTransitionFinish && onStartTransitionFinish(currentTransition, returnValue);
+          "object" === typeof returnValue && null !== returnValue && "function" === typeof returnValue.then && (ReactSharedInternals.asyncTransitions++, returnValue.then(releaseAsyncTransition, releaseAsyncTransition), returnValue.then(noop, reportGlobalError));
+        } catch (error) {
+          reportGlobalError(error);
+        } finally {
+          null === prevTransition && currentTransition._updatedFibers && (scope = currentTransition._updatedFibers.size, currentTransition._updatedFibers.clear(), 10 < scope && console.warn(
+            "Detected a large number of updates inside startTransition. If this is due to a subscription please re-write it to use React provided hooks. Otherwise concurrent mode guarantees are off the table."
+          )), null !== prevTransition && null !== currentTransition.types && (null !== prevTransition.types && prevTransition.types !== currentTransition.types && console.error(
+            "We expected inner Transitions to have transferred the outer types set and that you cannot add to the outer Transition while inside the inner.This is a bug in React."
+          ), prevTransition.types = currentTransition.types), ReactSharedInternals.T = prevTransition;
+        }
+      };
+      exports.unstable_useCacheRefresh = function() {
+        return resolveDispatcher().useCacheRefresh();
+      };
+      exports.use = function(usable) {
+        return resolveDispatcher().use(usable);
+      };
+      exports.useActionState = function(action, initialState, permalink) {
+        return resolveDispatcher().useActionState(
+          action,
+          initialState,
+          permalink
+        );
+      };
+      exports.useCallback = function(callback, deps) {
+        return resolveDispatcher().useCallback(callback, deps);
+      };
+      exports.useContext = function(Context) {
+        var dispatcher = resolveDispatcher();
+        Context.$$typeof === REACT_CONSUMER_TYPE && console.error(
+          "Calling useContext(Context.Consumer) is not supported and will cause bugs. Did you mean to call useContext(Context) instead?"
+        );
+        return dispatcher.useContext(Context);
+      };
+      exports.useDebugValue = function(value, formatterFn) {
+        return resolveDispatcher().useDebugValue(value, formatterFn);
+      };
+      exports.useDeferredValue = function(value, initialValue) {
+        return resolveDispatcher().useDeferredValue(value, initialValue);
+      };
+      exports.useEffect = function(create, deps) {
+        null == create && console.warn(
+          "React Hook useEffect requires an effect callback. Did you forget to pass a callback to the hook?"
+        );
+        return resolveDispatcher().useEffect(create, deps);
+      };
+      exports.useEffectEvent = function(callback) {
+        return resolveDispatcher().useEffectEvent(callback);
+      };
+      exports.useId = function() {
+        return resolveDispatcher().useId();
+      };
+      exports.useImperativeHandle = function(ref, create, deps) {
+        return resolveDispatcher().useImperativeHandle(ref, create, deps);
+      };
+      exports.useInsertionEffect = function(create, deps) {
+        null == create && console.warn(
+          "React Hook useInsertionEffect requires an effect callback. Did you forget to pass a callback to the hook?"
+        );
+        return resolveDispatcher().useInsertionEffect(create, deps);
+      };
+      exports.useLayoutEffect = function(create, deps) {
+        null == create && console.warn(
+          "React Hook useLayoutEffect requires an effect callback. Did you forget to pass a callback to the hook?"
+        );
+        return resolveDispatcher().useLayoutEffect(create, deps);
+      };
+      exports.useMemo = function(create, deps) {
+        return resolveDispatcher().useMemo(create, deps);
+      };
+      exports.useOptimistic = function(passthrough, reducer) {
+        return resolveDispatcher().useOptimistic(passthrough, reducer);
+      };
+      exports.useReducer = function(reducer, initialArg, init) {
+        return resolveDispatcher().useReducer(reducer, initialArg, init);
+      };
+      exports.useRef = function(initialValue) {
+        return resolveDispatcher().useRef(initialValue);
+      };
+      exports.useState = function(initialState) {
+        return resolveDispatcher().useState(initialState);
+      };
+      exports.useSyncExternalStore = function(subscribe, getSnapshot, getServerSnapshot) {
+        return resolveDispatcher().useSyncExternalStore(
+          subscribe,
+          getSnapshot,
+          getServerSnapshot
+        );
+      };
+      exports.useTransition = function() {
+        return resolveDispatcher().useTransition();
+      };
+      exports.version = "19.2.5";
+      "undefined" !== typeof __REACT_DEVTOOLS_GLOBAL_HOOK__ && "function" === typeof __REACT_DEVTOOLS_GLOBAL_HOOK__.registerInternalModuleStop && __REACT_DEVTOOLS_GLOBAL_HOOK__.registerInternalModuleStop(Error());
+    })();
+  }
+});
+
+// node_modules/react/index.js
+var require_react = __commonJS({
+  "node_modules/react/index.js"(exports, module) {
+    "use strict";
+    if (process.env.NODE_ENV === "production") {
+      module.exports = require_react_production();
+    } else {
+      module.exports = require_react_development();
+    }
+  }
+});
+
+// src/shared/canvasGraphWire.ts
+var init_canvasGraphWire = __esm({
+  "src/shared/canvasGraphWire.ts"() {
+    "use strict";
+  }
+});
+
+// src/app/editor/state/canvasDocContract.ts
+var init_canvasDocContract = __esm({
+  "src/app/editor/state/canvasDocContract.ts"() {
+    "use strict";
+    init_canvasGraphWire();
+  }
+});
+
+// src/app/platform/backend.ts
+var init_backend = __esm({
+  "src/app/platform/backend.ts"() {
+    "use strict";
+    init_canvasDocContract();
+    init_reviewRows();
+  }
+});
+
+// src/app/editor/business/dxf/dxf-parser.js
+var init_dxf_parser = __esm({
+  "src/app/editor/business/dxf/dxf-parser.js"() {
+    "use strict";
+  }
+});
+
+// src/app/editor/business/dxf/units.js
+var init_units = __esm({
+  "src/app/editor/business/dxf/units.js"() {
+    "use strict";
+  }
+});
+
+// src/app/editor/business/dxf/piece-id.js
+var init_piece_id = __esm({
+  "src/app/editor/business/dxf/piece-id.js"() {
+    "use strict";
+  }
+});
+
+// src/app/editor/business/dxf/name-category.js
+var init_name_category = __esm({
+  "src/app/editor/business/dxf/name-category.js"() {
+    "use strict";
+  }
+});
+
+// src/app/editor/business/dxf/geometry.js
+var init_geometry = __esm({
+  "src/app/editor/business/dxf/geometry.js"() {
+    "use strict";
+  }
+});
+
+// src/app/editor/business/dxf/parts.js
+var init_parts = __esm({
+  "src/app/editor/business/dxf/parts.js"() {
+    "use strict";
+    init_dxf_parser();
+    init_units();
+    init_piece_id();
+    init_name_category();
+    init_geometry();
+  }
+});
+
+// src/app/editor/business/dxf/use-dxf-parts.ts
+function cachedDxfParts(path) {
+  if (!path) return null;
+  return cache.get(path) ?? null;
+}
+var import_react, cache;
+var init_use_dxf_parts = __esm({
+  "src/app/editor/business/dxf/use-dxf-parts.ts"() {
+    "use strict";
+    import_react = __toESM(require_react(), 1);
+    init_backend();
+    init_parts();
+    cache = /* @__PURE__ */ new Map();
+  }
+});
+
+// src/app/editor/business/flow/producers.ts
+var producers_exports = {};
+__export(producers_exports, {
+  SOURCE_PRODUCERS: () => SOURCE_PRODUCERS,
+  isSourceNode: () => isSourceNode
+});
+function isSourceNode(node) {
+  return SOURCE_PRODUCERS.has(nodeTypeOf(node));
+}
+var WOOD_CATEGORY, imageProducer, dxfProducer, contourProducer, rowsProducer, nestingProducer, SOURCE_PRODUCERS;
+var init_producers = __esm({
+  "src/app/editor/business/flow/producers.ts"() {
+    "use strict";
+    init_types();
+    init_tableModel();
+    init_source();
+    init_metrics();
+    init_source();
+    init_wood1d();
+    init_util2d();
+    init_usage();
+    init_reviewRows();
+    init_transformProducer();
+    init_use_dxf_parts();
+    WOOD_CATEGORY = "\u6728\u65B9";
+    imageProducer = (node) => {
+      const biz = businessOf(node);
+      const out = [];
+      const path = String(biz?.attachment?.path ?? "").trim();
+      if (path) {
+        out.push({
+          fromNodeId: node.id,
+          fromPort: "",
+          sourceKind: "image",
+          identity: path,
+          payload: { path, mimeType: String(biz?.attachment?.mimeType ?? "image/png") }
+        });
+      }
+      for (const row2 of biz?.rows ?? []) {
+        const rid = String(row2?.rid ?? "").trim();
+        if (!rid) continue;
+        out.push({
+          fromNodeId: node.id,
+          fromPort: "",
+          sourceKind: "rows",
+          identity: rid,
+          payload: {
+            rid,
+            c: (row2.c ?? []).map((x) => String(x ?? "")),
+            ...Array.isArray(row2.box) && row2.box.length === 4 ? { box: row2.box } : {}
+          }
+        });
+      }
+      return out;
+    };
+    dxfProducer = (node) => {
+      const biz = businessOf(node);
+      const sha = String(biz?.dxf?.sourceSha256 ?? "").trim();
+      if (!sha) return [];
+      const rows = (biz?.rows ?? []).map((r) => Array.isArray(r?.c) ? r.c.map((x) => String(x ?? "")) : []);
+      const path = String(biz?.attachment?.path ?? "");
+      const parts = path ? cachedDxfParts(path) : null;
+      return [
+        {
+          fromNodeId: node.id,
+          fromPort: "",
+          sourceKind: "dxf",
+          identity: sha,
+          payload: { sha256: sha, rows, path, parts: parts ?? [] }
+        }
+      ];
+    };
+    contourProducer = (node) => {
+      const biz = businessOf(node);
+      const frames = biz?.contour?.frames ?? [];
+      const out = [];
+      for (const frame of frames) {
+        const path = String(frame?.source?.path ?? "").trim();
+        const contours = frame?.contours;
+        if (!path || !Array.isArray(contours) || contours.length === 0) continue;
+        out.push({
+          fromNodeId: node.id,
+          fromPort: "",
+          sourceKind: "parts",
+          identity: String(frame?.id ?? path),
+          payload: {
+            path,
+            imageWidth: Number(frame?.imageWidth) || 0,
+            imageHeight: Number(frame?.imageHeight) || 0,
+            contours
+          }
+        });
+      }
+      return out;
+    };
+    rowsProducer = (node) => {
+      const cards = tableConfigOf(node).rowCards;
+      return cards.map((card) => ({
+        fromNodeId: node.id,
+        fromPort: "",
+        sourceKind: "rows",
+        identity: String(card.rid ?? ""),
+        payload: { rid: String(card.rid ?? ""), c: card.c.slice(), ...card.box ? { box: card.box } : {} }
+      }));
+    };
+    nestingProducer = (node, ctx) => {
+      if (!ctx) return [];
+      const layout = businessOf(node)?.layout;
+      const out = [];
+      const wood = layout?.wood;
+      const sets = Math.max(1, Math.round(Number(wood?.sets) || 1));
+      const kerfMm = Number(wood?.kerfMm) > 0 ? Number(wood?.kerfMm) : DEFAULT_KERF_MM;
+      const woodRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "sheet").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
+      if (woodRows.length) {
+        for (const r of layoutWood(buildWoodGroups(woodRows), sets, kerfMm)) {
+          if (!(r.utilization > 0)) continue;
+          const name = String(r.name ?? "").trim();
+          out.push({
+            fromNodeId: node.id,
+            fromPort: "",
+            sourceKind: "layoutUtil",
+            /* 身份 = 类别+规格名：一维同类别多个原料规格要分开对齐 */
+            identity: utilIdentityKey(WOOD_CATEGORY, name),
+            payload: { category: WOOD_CATEGORY, ...name ? { name } : {}, util: r.utilization }
+          });
+        }
+      }
+      const results = layout?.results ?? {};
+      const bucketKeys = Object.keys(results);
+      if (bucketKeys.length) {
+        const sheetRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "sheet").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
+        const rowPortRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows").filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
+        const tableRows = sheetRows.length ? sheetRows : rowPortRows;
+        const materialLengthMm = Number(layout?.params?.binLength) || 0;
+        const containerAreasM2 = (layout?.containers ?? []).map(
+          (c) => polygonAreaMm2(c?.points ?? []) / 1e6
+        );
+        for (const rawKey of bucketKeys) {
+          const result = results[rawKey];
+          if (!result) continue;
+          const category = rawKey.trim();
+          const rowsOfBucket = tableRows.filter(
+            (r) => String(r[COL.category] ?? "").trim() === category
+          );
+          if (!rowsOfBucket.length) {
+            console.warn(
+              "[\u6392\u7248\u5229\u7528\u7387] \u6876\u300C" + category + "\u300D\u8DF3\u8FC7\uFF1A\u6CA1\u6709\u5339\u914D\u7684\u884C",
+              {
+                \u7ED3\u679C\u952E: rawKey,
+                \u4E0A\u6E38\u884C\u6570: tableRows.length,
+                \u4E0A\u884C\u7C7B\u522B\u6837\u4F8B: [...new Set(tableRows.map((r) => String(r[COL.category] ?? "").trim()))].slice(0, 8)
+              }
+            );
+            continue;
+          }
+          const vers = rowsOfBucket.map((r) => parseRemarkParams(String(r[COL.remark] ?? ""), category).v1).filter((v) => v > 0);
+          const hideVersion = vers.length ? vers.reduce((a, b) => a + b, 0) / vers.length : 0;
+          const usage = layoutUsageOf({
+            category,
+            mode: result.mode === "strip" ? "strip" : "sheets",
+            stripUsedMm: Number(result.stripWidth) || 0,
+            plateL: materialLengthMm || Number(result.costproPlateL) || 0,
+            sheets: Number(result.sheets) || Number(result.costproSheets) || (result.costproPlates?.length ?? 0),
+            plates: result.costproPlates ?? [],
+            ...containerAreasM2.length ? { containersAreaM2: containerAreasM2 } : {},
+            hideVersion,
+            sets: 1
+          });
+          const solved = solveUtilization2D({ category, rows: rowsOfBucket, usage });
+          if (!solved.ok || !(solved.util > 0)) {
+            console.warn("[\u6392\u7248\u5229\u7528\u7387] \u6876\u300C" + category + "\u300D\u7B97\u51FA\u5931\u8D25", {
+              \u539F\u56E0: solved.reason,
+              \u03A3\u5B9E\u9645\u7528\u91CF: solved.actualSum,
+              \u6392\u7248\u7528\u91CF: usage.value,
+              \u6392\u7248\u53E3\u5F84: usage.formula,
+              \u884C\u6570: rowsOfBucket.length,
+              \u677F\u957F: materialLengthMm || result.costproPlateL,
+              sheets: result.sheets,
+              costproSheets: result.costproSheets,
+              \u6709costproPlates: Array.isArray(result.costproPlates) ? result.costproPlates.length : 0,
+              mode: result.mode
+            });
+            continue;
+          }
+          out.push({
+            fromNodeId: node.id,
+            fromPort: "",
+            sourceKind: "layoutUtil",
+            /* 二维按类别整体（name 留空 = 整类别，见 utilIdentityKey 注释）*/
+            identity: utilIdentityKey(category),
+            payload: { category, util: solved.util }
+          });
+        }
+      }
+      return out;
+    };
+    SOURCE_PRODUCERS = /* @__PURE__ */ new Map([
+      ["product-image", imageProducer],
+      ["template-image", imageProducer],
+      ["dxf", dxfProducer],
+      ["review", rowsProducer],
+      ["sheet", rowsProducer],
+      ["contour", contourProducer],
+      /* 排版：产出每类物料的利用率（用户 2026-11-10 定稿，接入变换）*/
+      ["nesting", nestingProducer],
+      /*
+       * 变换：产出「变换后的用料表行」（用料表 → 变换 → BOM 的唯一通路）。
+       * 用户 2026-11-11 定稿：变换只作用在用料表上，输出仍是用料表 → BOM 调引擎。
+       */
+      ["transform", transformProducer]
+    ]);
+  }
+});
 
 // scripts/assert-util2d.ts
+init_util2d();
+init_materialRules();
 var pass = 0;
 var fail = 0;
 var ok = (n, c, extra) => {
@@ -346,6 +2951,112 @@ var row = (o) => {
   near("F1 \u77E9\u5F62\u9762\u79EF", polygonAreaMm2([[0, 0], [1e3, 0], [1e3, 500], [0, 500]]), 5e5);
   eq("F2 \u5C11\u4E8E\u4E09\u70B9 \u2192 0", polygonAreaMm2([[0, 0], [1, 1]]), 0);
 }
+{
+  const COLS = ["\u7C7B\u522B", "\u540D\u79F0", "\u5B50\u90E8\u4EF6\u540D\u79F0", "\u5C3A\u5BF8", "\u6570\u91CF", "\u5305\u677F", "\u7B49\u4EFD", "\u5907\u6CE8", "\u5229\u7528\u7387", "\u5355\u4EF7", "\u62C6\u5206", "\u5DE5\u827A"];
+  const tableNode = (id, role, rows) => ({
+    id,
+    nodeType: "infinite-canvas." + role,
+    params: {
+      business: { role },
+      protocolParams: {
+        table: { kind: "table", columns: COLS, rowCards: rows.map((c, i) => ({ rid: "r" + i, c })) }
+      }
+    }
+  });
+  const reviewRow = new Array(12).fill("");
+  reviewRow[0] = "\u73AF\u4FDD\u677F\u6750";
+  reviewRow[1] = "9MM";
+  reviewRow[3] = "60\xD750";
+  reviewRow[4] = "2";
+  const sheetRow = new Array(12).fill("");
+  sheetRow[0] = "\u73AF\u4FDD\u677F\u6750";
+  sheetRow[1] = "9MM";
+  sheetRow[3] = "60\xD750";
+  sheetRow[4] = "2";
+  sheetRow[7] = "(1920*920)";
+  sheetRow[8] = "0.8";
+  const nestNode = {
+    id: "n-nest",
+    nodeType: "infinite-canvas.nesting",
+    params: {
+      business: {
+        role: "nesting",
+        layout: {
+          params: { engine: "sparbow", binWidth: 1220, binLength: 2440 },
+          results: {
+            \u73AF\u4FDD\u677F\u6750: {
+              category: "\u73AF\u4FDD\u677F\u6750",
+              mode: "sheets",
+              sheets: 2,
+              stripWidth: 1220,
+              costproPlateL: 2440,
+              costproPlateW: 1220,
+              costproPlates: [
+                { index: 1, usedMm: 2440, sheetAreaMm2: 2440 * 1220, isLast: false },
+                { index: 2, usedMm: 156, sheetAreaMm2: 2440 * 1220, isLast: true }
+              ],
+              placements: [],
+              at: Date.now()
+            }
+          }
+        }
+      }
+    }
+  };
+  const conns = [
+    { id: "c1", from: "n-review", to: "n-nest", fromPort: "rows", toPort: "rows", kind: "flow" },
+    { id: "c2", from: "n-sheet", to: "n-nest", fromPort: "table", toPort: "sheet", kind: "flow" }
+  ];
+  const { SOURCE_PRODUCERS: SOURCE_PRODUCERS2 } = await Promise.resolve().then(() => (init_producers(), producers_exports));
+  const producer = SOURCE_PRODUCERS2.get("nesting");
+  ok("G0 \u6392\u7248 producer \u5DF2\u6CE8\u518C", typeof producer === "function");
+  const run = (withSheet2) => {
+    const nodes = [
+      tableNode("n-review", "review", [reviewRow]),
+      ...withSheet2 ? [tableNode("n-sheet", "sheet", [sheetRow])] : [],
+      nestNode
+    ];
+    const list = producer(nestNode, { nodes, connections: withSheet2 ? conns : [conns[0]], producers: SOURCE_PRODUCERS2 });
+    return list.filter((x) => x.sourceKind === "layoutUtil");
+  };
+  const withSheet = run(true);
+  ok("G1 \u63A5\u4E86\u7528\u6599\u8868 \u2192 \u4EA7\u51FA\u4E8C\u7EF4\u5229\u7528\u7387", withSheet.length > 0, withSheet.length);
+  const ent = withSheet.find((x) => String(x.payload && x.payload.category) === "\u73AF\u4FDD\u677F\u6750");
+  ok("G2 \u6709\u300C\u73AF\u4FDD\u677F\u6750\u300D\u8FD9\u4E00\u9879", !!ent);
+  if (ent) {
+    const util = Number(ent.payload.util);
+    ok("G3 \u5229\u7528\u7387\u662F\u6B63\u6570", util > 0, util);
+    const expect = 0.6 / 1.7664 / 0.8 * 0.8 / (1 + 156 / 2440);
+    near("G4 \u6570\u503C\u4E0E\u624B\u7B97\u4E00\u81F4", util, expect, 1e-9);
+  }
+  const noSheet = run(false);
+  const ent2 = noSheet.find((x) => String(x.payload && x.payload.category) === "\u73AF\u4FDD\u677F\u6750");
+  ok("G5 \u53EA\u6709\u6838\u5BF9\u8868 \u2192 \u4E5F\u80FD\u7B97\uFF08\u515C\u5E95\u9ED8\u8BA4\u7CFB\u6570\uFF09", !!ent2);
+}
 console.log(`
 [\u4E8C\u7EF4\u53CD\u63A8\u5229\u7528\u7387] \u901A\u8FC7 ${pass} \u6761` + (fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : "\uFF0C\u5168\u90E8\u901A\u8FC7 \u2705"));
 if (fail) process.exit(1);
+/*! Bundled license information:
+
+react/cjs/react.production.js:
+  (**
+   * @license React
+   * react.production.js
+   *
+   * Copyright (c) Meta Platforms, Inc. and affiliates.
+   *
+   * This source code is licensed under the MIT license found in the
+   * LICENSE file in the root directory of this source tree.
+   *)
+
+react/cjs/react.development.js:
+  (**
+   * @license React
+   * react.development.js
+   *
+   * Copyright (c) Meta Platforms, Inc. and affiliates.
+   *
+   * This source code is licensed under the MIT license found in the
+   * LICENSE file in the root directory of this source tree.
+   *)
+*/

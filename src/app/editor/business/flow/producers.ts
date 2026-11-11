@@ -260,9 +260,24 @@ const nestingProducer: SourceProducer = (node, ctx) => {
     const results = layout?.results ?? {};
     const bucketKeys = Object.keys(results);
     if (bucketKeys.length) {
-        const tableRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows")
+        /*
+         * ★ 成本数据的行来自**用料表**（sheet 口），不是核对表（2026-11-11 用户确认）。
+         *
+         * 为什么：反推利用率需要两样东西 —— **备注**（解析板规格→系数）和**利用率列**，
+         *   这两样只在用料表里有；核对表是 DXF/AI 识别的行，没有备注、利用率也常空。
+         *   核对表的职责是**分桶 + 排样**（layoutModelOf 读 rows 口），
+         *   用料表的职责是**成本数据**（这里读 sheet 口）。
+         *
+         * 兜底：没接用料表时退回核对表行 —— 这样只接核对表的画布仍能算（用类别默认系数、
+         *   利用率空按 1）。这是一次**显式的来源优先级**，不是暗中猜测。
+         */
+        const sheetRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "sheet")
             .filter((s) => s.sourceKind === "rows")
             .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
+        const rowPortRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows")
+            .filter((s) => s.sourceKind === "rows")
+            .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
+        const tableRows = sheetRows.length ? sheetRows : rowPortRows;
         /* ⚠ 不再需要材料宽：布类/革类的门幅已含在 fabricCoeff 里，板材看板长板宽（layout/usage.ts 内部取）*/
         const materialLengthMm = Number(layout?.params?.binLength) || 0;
         /* 容器轮廓真实面积（m²，牛皮口径要它；鞋带公式，不是外接框）*/
@@ -278,7 +293,18 @@ const nestingProducer: SourceProducer = (node, ctx) => {
             const rowsOfBucket = tableRows.filter(
                 (r) => String(r[COL.category] ?? "").trim() === category,
             );
-            if (!rowsOfBucket.length) continue;
+            /* 【临时诊断】桶有结果但匹配不到行 → 说明"上游行"没到这个口或类别名不一致 */
+            if (!rowsOfBucket.length) {
+                console.warn(
+                    "[排版利用率] 桶「" + category + "」跳过：没有匹配的行",
+                    {
+                        结果键: rawKey,
+                        上游行数: tableRows.length,
+                        上行类别样例: [...new Set(tableRows.map((r) => String(r[COL.category] ?? "").trim()))].slice(0, 8),
+                    },
+                );
+                continue;
+            }
 
             /* 牛皮版本数 = 该桶各行备注括号第一个数的平均（源项目 usageRidIndex.js:104）*/
             const vers = rowsOfBucket
@@ -304,7 +330,22 @@ const nestingProducer: SourceProducer = (node, ctx) => {
 
             const solved = solveUtilization2D({ category, rows: rowsOfBucket, usage });
             /* 反推不出（净用量 0 / 排版用量 0）→ 不产出，绝不拿 0 顶替 */
-            if (!solved.ok || !(solved.util! > 0)) continue;
+            /* 【临时诊断】把跳过原因和关键输入打出来 */
+            if (!solved.ok || !(solved.util! > 0)) {
+                console.warn("[排版利用率] 桶「" + category + "」算出失败", {
+                    原因: solved.reason,
+                    Σ实际用量: solved.actualSum,
+                    排版用量: usage.value,
+                    排版口径: usage.formula,
+                    行数: rowsOfBucket.length,
+                    板长: materialLengthMm || result.costproPlateL,
+                    sheets: result.sheets,
+                    costproSheets: result.costproSheets,
+                    有costproPlates: Array.isArray(result.costproPlates) ? result.costproPlates.length : 0,
+                    mode: result.mode,
+                });
+                continue;
+            }
             out.push({
                 fromNodeId: node.id,
                 fromPort: "",

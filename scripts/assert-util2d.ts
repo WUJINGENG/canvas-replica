@@ -209,5 +209,99 @@ const row = (o: { cat?: string; name?: string; size?: string; qty?: string; rema
     eq("F2 少于三点 → 0", polygonAreaMm2([[0, 0], [1, 1]]), 0);
 }
 
+/* ══════ G 端到端：二维反推真的能流到变换（用户实测场景）══════
+ * 场景还原：**核对表没有备注/利用率**（DXF 识别的行），**用料表有**。
+ * 二维的行必须取自用料表，否则反推不出（这就是"没去到变换"的根因）。
+ */
+{
+    const COLS = ["类别", "名称", "子部件名称", "尺寸", "数量", "包板", "等份", "备注", "利用率", "单价", "拆分", "工艺"];
+    const tableNode = (id: string, role: string, rows: string[][]) => ({
+        id,
+        nodeType: "infinite-canvas." + role,
+        params: {
+            business: { role },
+            protocolParams: {
+                table: { kind: "table", columns: COLS, rowCards: rows.map((c, i) => ({ rid: "r" + i, c })) },
+            },
+        },
+    }) as never;
+
+    /* 核对表：只有类别/尺寸/数量，**没有备注和利用率** */
+    const reviewRow = new Array<string>(12).fill("");
+    reviewRow[0] = "环保板材"; reviewRow[1] = "9MM"; reviewRow[3] = "60×50"; reviewRow[4] = "2";
+    /* 用料表：同样两行数据，但带备注（板规格）和利用率 */
+    const sheetRow = new Array<string>(12).fill("");
+    sheetRow[0] = "环保板材"; sheetRow[1] = "9MM"; sheetRow[3] = "60×50"; sheetRow[4] = "2";
+    sheetRow[7] = "(1920*920)"; sheetRow[8] = "0.8";
+
+    const nestNode = {
+        id: "n-nest",
+        nodeType: "infinite-canvas.nesting",
+        params: {
+            business: {
+                role: "nesting",
+                layout: {
+                    params: { engine: "sparbow", binWidth: 1220, binLength: 2440 },
+                    results: {
+                        环保板材: {
+                            category: "环保板材",
+                            mode: "sheets",
+                            sheets: 2,
+                            stripWidth: 1220,
+                            costproPlateL: 2440,
+                            costproPlateW: 1220,
+                            costproPlates: [
+                                { index: 1, usedMm: 2440, sheetAreaMm2: 2440 * 1220, isLast: false },
+                                { index: 2, usedMm: 156, sheetAreaMm2: 2440 * 1220, isLast: true },
+                            ],
+                            placements: [],
+                            at: Date.now(),
+                        },
+                    },
+                },
+            },
+        },
+    } as never;
+
+    const conns = [
+        { id: "c1", from: "n-review", to: "n-nest", fromPort: "rows", toPort: "rows", kind: "flow" },
+        { id: "c2", from: "n-sheet", to: "n-nest", fromPort: "table", toPort: "sheet", kind: "flow" },
+    ];
+
+    /* 动态 import 避免顶端循环 */
+    const { SOURCE_PRODUCERS } = await import("@/app/editor/business/flow/producers");
+    const producer = SOURCE_PRODUCERS.get("nesting");
+    ok("G0 排版 producer 已注册", typeof producer === "function");
+
+    const run = (withSheet: boolean) => {
+        const nodes = [
+            tableNode("n-review", "review", [reviewRow]),
+            ...(withSheet ? [tableNode("n-sheet", "sheet", [sheetRow])] : []),
+            nestNode,
+        ] as never;
+        const list = producer!(nestNode, { nodes, connections: withSheet ? conns : [conns[0]], producers: SOURCE_PRODUCERS } as never);
+        return list.filter((x) => x.sourceKind === "layoutUtil");
+    };
+
+    const withSheet = run(true);
+    ok("G1 接了用料表 → 产出二维利用率", withSheet.length > 0, withSheet.length);
+    const ent = withSheet.find((x) => String(x.payload && (x.payload as { category?: string }).category) === "环保板材");
+    ok("G2 有「环保板材」这一项", !!ent);
+    if (ent) {
+        const util = Number((ent.payload as { util?: number }).util);
+        ok("G3 利用率是正数", util > 0, util);
+        /* 手算：净 = 60×50×2/10000 = 0.6㎡；系数 1920×920/1e6 = 1.7664；U=0.8
+           实际 = 0.6/1.7664/0.8 = 0.4246 张；×avgU 0.8 = 0.3397
+           排版用量 = 1 整张 + 156/2440 = 1.06393 张 → 利用率 ≈ 0.3193 */
+        const expect = ((0.6 / 1.7664 / 0.8) * 0.8) / (1 + 156 / 2440);
+        near("G4 数值与手算一致", util, expect, 1e-9);
+    }
+
+    /* 只有核对表（没备注）→ 仍能算（用类别默认系数、利用率空按 1），证明兜底也在 */
+    const noSheet = run(false);
+    const ent2 = noSheet.find((x) => String(x.payload && (x.payload as { category?: string }).category) === "环保板材");
+    ok("G5 只有核对表 → 也能算（兜底默认系数）", !!ent2);
+}
+
 console.log(`\n[二维反推利用率] 通过 ${pass} 条` + (fail ? `，失败 ${fail} 条` : "，全部通过 ✅"));
 if (fail) process.exit(1);
