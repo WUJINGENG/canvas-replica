@@ -15,7 +15,7 @@
  *     · EditorStage 只消费 `canEdit` 与 `onSave`，不再自己建账号体系。
  *   切换画布靠 `<EditorShell key={canvasId}>` 重挂载（state 天然重置，无"旧画布闪现"）。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import { V } from "@/shared/scopes";
 import type { CanvasAccess, CanvasMeta } from "../platform/backend";
 import type { CanvasGraph } from "./state/canvasDocContract";
@@ -28,6 +28,8 @@ import { useCanvasPersistence } from "./state/useCanvasPersistence";
 import type { ReportCanvasUpdate } from "./business/reviewReport";
 import { registerAllKinds } from "./kinds";
 import { bootstrapBusinessNodes } from "./business/bootstrap";
+import { repairBusinessNodeTypes } from "./business/repair";
+
 
 // 注册全部节点类型（执行一次；Map 赋值幂等）
 registerAllKinds();
@@ -77,8 +79,19 @@ export function EditorShell({
     /**
      * 画布文档状态在这里持有 —— Agent 面板与 EditorStage 是兄弟节点，
      * 提升到共同父级后两边共享同一份（Agent 才能往画布加节点）。
+     *
+     * ★ 2026-11-11 载入即自愈：旧版 normalizeNode 会把业务类型重推导成 builtin.table，
+     *   坏值被存进了画布（症状：用料表显示成「多维表格」、多出「输入 1」列）。
+     *   这里在进状态前修一次（只动"有业务角色且类型是 builtin.table"的节点，
+     *   规则见 business/repair.ts）。不改数据内容，只改卡类型。
      */
-    const doc = useCanvasDoc(initialGraph);
+    const repairedGraph = useMemo(() => {
+        if (!initialGraph) return initialGraph;
+        const cards = repairBusinessNodeTypes(initialGraph.cards);
+        return cards === initialGraph.cards ? initialGraph : { ...initialGraph, cards };
+    }, [initialGraph]);
+
+    const doc = useCanvasDoc(repairedGraph);
 
     /** 当前图的快照（防抖保存时读它；用 ref 避免把频繁变化的数组塞进依赖） */
     const graphRef = useRef<CanvasGraph>({ cards: doc.nodes, connections: doc.connections, viewport: initialGraph?.viewport });

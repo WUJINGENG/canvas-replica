@@ -259,6 +259,35 @@ const nestingProducer: SourceProducer = (node, ctx) => {
      */
     const results = layout?.results ?? {};
     const bucketKeys = Object.keys(results);
+
+    /* 【临时诊断】每次产出都打一行摘要 —— 即使 results 为空也能定位 */
+    {
+        const rowsAtRowsPort = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows")
+            .filter((x) => x.sourceKind === "rows").length;
+        const rowsAtSheetPort = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "sheet")
+            .filter((x) => x.sourceKind === "rows").length;
+        const first = bucketKeys.length ? (results[bucketKeys[0]] as Record<string, unknown>) : null;
+        const plates = first ? (first.costproPlates as unknown[] | undefined) : undefined;
+        console.warn("[排版利用率] 本次产出", {
+            一维木方条数: out.length,
+            二维结果桶: bucketKeys,
+            核对表行数: rowsAtRowsPort,
+            用料表行数: rowsAtSheetPort,
+            参数: layout?.params
+                ? { binLength: (layout.params as { binLength?: number }).binLength, binWidth: (layout.params as { binWidth?: number }).binWidth }
+                : null,
+            首桶: first
+                ? {
+                      mode: first.mode,
+                      sheets: first.sheets,
+                      costproSheets: first.costproSheets,
+                      costproPlateL: first.costproPlateL,
+                      有costproPlates: Array.isArray(plates) ? plates.length : 0,
+                  }
+                : null,
+        });
+    }
+
     if (bucketKeys.length) {
         /*
          * 二维的行取自**核对表**（rows 口）—— 用户 2026-11-11 确认：
