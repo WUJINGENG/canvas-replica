@@ -2824,7 +2824,7 @@ button.bom-alert:disabled {
 
 .transform-btn.accent:hover:not(:disabled) {
     color: var(--accent);
-    background: var(--canvas-param-hover);}
+    background: color-mix(in srgb, var(--accent) 10%, transparent);}
 
 /* ── 语义：减（danger）── */
 .transform-btn.danger {
@@ -2832,7 +2832,7 @@ button.bom-alert:disabled {
 
 .transform-btn.danger:hover:not(:disabled) {
     color: var(--danger);
-    background: var(--canvas-param-hover);}
+    background: color-mix(in srgb, var(--danger) 10%, transparent);}
 
 /* ── 语义：收窄（warn）── */
 .transform-btn.warn {
@@ -2840,7 +2840,7 @@ button.bom-alert:disabled {
 
 .transform-btn.warn:hover:not(:disabled) {
     color: var(--warn);
-    background: var(--canvas-param-hover);}
+    background: color-mix(in srgb, var(--warn) 10%, transparent);}
 
 /* ── 方形小按钮（±尺寸用，成对出现）── */
 .transform-btn.sq {

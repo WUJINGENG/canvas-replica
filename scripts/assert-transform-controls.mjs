@@ -466,6 +466,42 @@ var OPS = [
     "setUtil"
   ]);
 }
+{
+  const src = readFileSync("src/app/editor/business/transform/transformControls.tsx", "utf8");
+  const CSS = readFileSync("src/styles/canvas-app.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const ruleBody = (needle) => {
+    const i = CSS.indexOf(needle);
+    if (i < 0) return "";
+    const open = CSS.indexOf("{", i);
+    const close = CSS.indexOf("}", open);
+    return CSS.slice(open + 1, close).replace(/\s+/g, " ");
+  };
+  ok(
+    "F1 \u5C3A\u5BF8\u7EC4\u6709\u6B65\u957F\u8F93\u5165\u6846",
+    /const \[sizeStep, setSizeStep\] = useState\("10"\)/.test(src) && /value=\{sizeStep\}/.test(src)
+  );
+  ok(
+    "F2 \u2212 / + \u7528\u6B65\u957F\u53D8\u91CF\uFF0C\u4E0D\u518D\u5199\u6B7B 10",
+    /delta: -sizeStepNum/.test(src) && /delta: sizeStepNum/.test(src) && !/delta: -10 \}/.test(src) && !/delta: 10 \}/.test(src)
+  );
+  ok(
+    "F3 \u6B65\u957F\u53D6\u7EDD\u5BF9\u503C\u5E76\u8D70 round2 \u5355\u70B9\u5B9E\u73B0",
+    /round2\(Math\.abs\(Number\(sizeStep\)\)\)/.test(src) && /import \{ splitSpecs, round2 \}/.test(src)
+  );
+  ok(
+    "F4 \u6B65\u957F\u65E0\u6548\u65F6\u4E24\u4E2A\u6309\u94AE\u90FD\u7981\u7528",
+    (src.match(/disabled=\{disabled \|\| !sizeStepOk\}/g) || []).length === 2
+  );
+  const wrong = [];
+  for (const k of ["accent", "danger", "warn"]) {
+    const b = ruleBody(`.transform-btn.${k}:hover:not(:disabled)`);
+    if (!b.includes(`var(--${k})`) || !b.includes("color-mix") || b.includes("param-hover")) wrong.push(k);
+  }
+  ok("F5 \u8BED\u4E49\u6309\u94AE hover = \u8BED\u4E49\u4EE4\u724C\u6DE1\u5E95\uFF08\u9879\u76EE\u5199\u6CD5\uFF09", wrong.length === 0, wrong);
+  const decOp = { type: "adjustSize", delta: 7.5 };
+  const n = setTransformOps(mk(), [decOp]);
+  eq("F6 \u5C0F\u6570\u6B65\u957F\u80FD\u5B58\u80FD\u8BFB", transformOpsOf(n), [decOp]);
+}
 console.log(`
 [\u53D8\u6362\u63A7\u4EF6] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
 if (fail) process.exit(1);

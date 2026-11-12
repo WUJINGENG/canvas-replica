@@ -10,6 +10,7 @@
  *   C setTransformOps 能存、transformOpsOf 能读（往返一致）
  *   D 存进去的 op 能被 applyTransforms 执行（端到端）
  *   E 胶囊删除（removeOp 语义）后 op 消失
+ *   F 尺寸步长可手动输入 + 语义按钮 hover 走语义令牌
  */
 import { readFileSync } from "node:fs";
 import { setTransformOps, transformOpsOf } from "@/app/editor/business/transform/transformParams";
@@ -100,6 +101,49 @@ const OPS: TransformOp[] = [
     eq("E2 删掉的是第 2 条（multiplySpec）", transformOpsOf(after).map((o) => o.type), [
         "deleteSpec", "filterPart", "adjustSize", "setPrice", "setUtil",
     ]);
+}
+
+/* ══════ F 尺寸步长可手动 + 语义按钮走语义令牌（用户 2026-11-12）══════
+ *
+ * F1-F4 尺寸组：不再是"只会 ±10"，步长由用户输入（允许小数），方向由 − / + 决定。
+ * F5 语义按钮：项目里语义按钮的 hover 是"语义色淡底 + 语义色字"
+ *   （.table-delete-column:hover / .agent-files button:hover / .cloud-sync-error button 等），
+ *   不是中性灰 param-hover。
+ * F6 小数步长能存能读（纯数据链；点击效果交用户手测）。
+ */
+{
+    const src = readFileSync("src/app/editor/business/transform/transformControls.tsx", "utf8");
+    const CSS = readFileSync("src/styles/canvas-app.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const ruleBody = (needle: string): string => {
+        const i = CSS.indexOf(needle);
+        if (i < 0) return "";
+        const open = CSS.indexOf("{", i);
+        const close = CSS.indexOf("}", open);
+        return CSS.slice(open + 1, close).replace(/\s+/g, " ");
+    };
+
+    ok("F1 尺寸组有步长输入框",
+        /const \[sizeStep, setSizeStep\] = useState\("10"\)/.test(src) && /value=\{sizeStep\}/.test(src));
+    ok("F2 − / + 用步长变量，不再写死 10",
+        /delta: -sizeStepNum/.test(src) && /delta: sizeStepNum/.test(src)
+        && !/delta: -10 \}/.test(src) && !/delta: 10 \}/.test(src));
+    ok("F3 步长取绝对值并走 round2 单点实现",
+        /round2\(Math\.abs\(Number\(sizeStep\)\)\)/.test(src) && /import \{ splitSpecs, round2 \}/.test(src));
+    ok("F4 步长无效时两个按钮都禁用",
+        (src.match(/disabled=\{disabled \|\| !sizeStepOk\}/g) || []).length === 2);
+
+    const wrong: string[] = [];
+    for (const k of ["accent", "danger", "warn"]) {
+        const b = ruleBody(`.transform-btn.${k}:hover:not(:disabled)`);
+        /* 期望：语义令牌淡底 + 语义令牌字；不该再用中性灰 param-hover */
+        if (!b.includes(`var(--${k})`) || !b.includes("color-mix") || b.includes("param-hover")) wrong.push(k);
+    }
+    ok("F5 语义按钮 hover = 语义令牌淡底（项目写法）", wrong.length === 0, wrong);
+
+    /* F6 小数步长的 op 能存能读 */
+    const decOp: TransformOp = { type: "adjustSize", delta: 7.5 };
+    const n = setTransformOps(mk(), [decOp]);
+    eq("F6 小数步长能存能读", transformOpsOf(n), [decOp]);
 }
 
 console.log(`\n[变换控件] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);

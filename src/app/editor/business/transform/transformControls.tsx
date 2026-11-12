@@ -27,7 +27,7 @@ import { V } from "@/shared/scopes";
 import type { NodeModel } from "../../nodes/nodeModel";
 import type { TransformOp } from "./transformModel";
 import { transformOpsOf } from "./transformParams";
-import { splitSpecs } from "./transformSpec";
+import { splitSpecs, round2 } from "./transformSpec";
 import { classifyPart } from "./transformModel";
 
 type Props = {
@@ -123,6 +123,11 @@ export function TransformControls({ node, rows, onAdd, editable }: Props) {
     const [name, setName] = useState("");
     const [price, setPrice] = useState("");
     const [util, setUtil] = useState("");
+    /*
+     * 尺寸步长（用户 2026-11-12：加减尺寸不能只会 ±10，实际有 +7、-3.5 这种）。
+     * 存字符串：与 factor 同一写法，输入中途（空、"-"）不会把数字吞掉。
+     */
+    const [sizeStep, setSizeStep] = useState("10");
 
     /**
      * 已加减的尺寸量：从现有 ops 里累加（adjustSize/BySpec 是**可累加**的）。
@@ -138,6 +143,13 @@ export function TransformControls({ node, rows, onAdd, editable }: Props) {
 
     const disabled = !editable || rows.length <= 1;
     const noSpec = !spec;
+
+    /**
+     * 步长取**绝对值**：方向由 − / + 决定。
+     * 若允许负步长，"负步长 × 减号"就变成加 —— 反直觉，且胶囊里会出现两条互相抵消的操作。
+     */
+    const sizeStepNum = round2(Math.abs(Number(sizeStep)));
+    const sizeStepOk = Number.isFinite(sizeStepNum) && sizeStepNum > 0;
 
     /* 类别页签（照标的 .mj-mode-tabs）：一次只显示一组控件。
        360 宽下 6 组全展开会挤成一片 —— 标的用同一手法收纳 Imagine/Edit/Blend。 */
@@ -248,20 +260,33 @@ export function TransformControls({ node, rows, onAdd, editable }: Props) {
                     </div>
                 ) : null}
 
-                {/* ── 尺寸：± 累加 ── */}
+                {/* ── 尺寸：按输入步长 ± 累加（步长可小数；用户 2026-11-12 要求可手动输入）── */}
                 {tab === "size" ? (
                     <div className="transform-row" {...V}>
                         <div className="transform-group size" {...V}>
                             <span className="transform-label" {...V}>
                                 尺寸
                             </span>
+                            {/* 手动步长：允许小数（0.1），方向由 − / + 决定 */}
+                            <input
+                                className="transform-input"
+                                type="number"
+                                min={0.1}
+                                step="0.1"
+                                value={sizeStep}
+                                disabled={disabled}
+                                title="每步加减多少（可小数，如 7 或 0.5）"
+                                onChange={(e) => setSizeStep(e.target.value)}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                {...V}
+                            />
                             <button
                                 type="button"
                                 className="transform-btn danger sq"
-                                title="所有包板非 G 的行，长度减 10"
-                                disabled={disabled}
+                                title={`所有包板非 G 的行，长度减 ${sizeStepOk ? sizeStepNum : "?"}`}
+                                disabled={disabled || !sizeStepOk}
                                 onPointerDown={(e) => e.stopPropagation()}
-                                onClick={() => onAdd({ type: "adjustSize", delta: -10 })}
+                                onClick={() => onAdd({ type: "adjustSize", delta: -sizeStepNum })}
                                 {...V}
                             >
                                 −
@@ -272,16 +297,16 @@ export function TransformControls({ node, rows, onAdd, editable }: Props) {
                             <button
                                 type="button"
                                 className="transform-btn accent sq"
-                                title="所有包板非 G 的行，长度加 10"
-                                disabled={disabled}
+                                title={`所有包板非 G 的行，长度加 ${sizeStepOk ? sizeStepNum : "?"}`}
+                                disabled={disabled || !sizeStepOk}
                                 onPointerDown={(e) => e.stopPropagation()}
-                                onClick={() => onAdd({ type: "adjustSize", delta: 10 })}
+                                onClick={() => onAdd({ type: "adjustSize", delta: sizeStepNum })}
                                 {...V}
                             >
                                 +
                             </button>
                             <span className="transform-unit" {...V}>
-                                每步 10
+                                {sizeStepOk ? `每步 ${sizeStepNum}` : "步长无效"}
                             </span>
                         </div>
                     </div>

@@ -27176,6 +27176,7 @@ function TransformControls({ node, rows, onAdd, editable }) {
   const [name, setName] = (0, import_react12.useState)("");
   const [price, setPrice2] = (0, import_react12.useState)("");
   const [util, setUtil] = (0, import_react12.useState)("");
+  const [sizeStep, setSizeStep] = (0, import_react12.useState)("10");
   const sizeDelta = (0, import_react12.useMemo)(() => {
     let sum = 0;
     for (const op of transformOpsOf(node)) {
@@ -27185,6 +27186,8 @@ function TransformControls({ node, rows, onAdd, editable }) {
   }, [node]);
   const disabled = !editable || rows.length <= 1;
   const noSpec = !spec;
+  const sizeStepNum = round22(Math.abs(Number(sizeStep)));
+  const sizeStepOk = Number.isFinite(sizeStepNum) && sizeStepNum > 0;
   const TABS = [
     { id: "spec", label: "\u89C4\u683C" },
     { id: "part", label: "\u90E8\u4EF6" },
@@ -27286,14 +27289,29 @@ function TransformControls({ node, rows, onAdd, editable }) {
       tab === "size" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "transform-row", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "transform-group size", ...V, children: [
         /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "transform-label", ...V, children: "\u5C3A\u5BF8" }),
         /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          "input",
+          {
+            className: "transform-input",
+            type: "number",
+            min: 0.1,
+            step: "0.1",
+            value: sizeStep,
+            disabled,
+            title: "\u6BCF\u6B65\u52A0\u51CF\u591A\u5C11\uFF08\u53EF\u5C0F\u6570\uFF0C\u5982 7 \u6216 0.5\uFF09",
+            onChange: (e) => setSizeStep(e.target.value),
+            onPointerDown: (e) => e.stopPropagation(),
+            ...V
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
           "button",
           {
             type: "button",
             className: "transform-btn danger sq",
-            title: "\u6240\u6709\u5305\u677F\u975E G \u7684\u884C\uFF0C\u957F\u5EA6\u51CF 10",
-            disabled,
+            title: `\u6240\u6709\u5305\u677F\u975E G \u7684\u884C\uFF0C\u957F\u5EA6\u51CF ${sizeStepOk ? sizeStepNum : "?"}`,
+            disabled: disabled || !sizeStepOk,
             onPointerDown: (e) => e.stopPropagation(),
-            onClick: () => onAdd({ type: "adjustSize", delta: -10 }),
+            onClick: () => onAdd({ type: "adjustSize", delta: -sizeStepNum }),
             ...V,
             children: "\u2212"
           }
@@ -27304,15 +27322,15 @@ function TransformControls({ node, rows, onAdd, editable }) {
           {
             type: "button",
             className: "transform-btn accent sq",
-            title: "\u6240\u6709\u5305\u677F\u975E G \u7684\u884C\uFF0C\u957F\u5EA6\u52A0 10",
-            disabled,
+            title: `\u6240\u6709\u5305\u677F\u975E G \u7684\u884C\uFF0C\u957F\u5EA6\u52A0 ${sizeStepOk ? sizeStepNum : "?"}`,
+            disabled: disabled || !sizeStepOk,
             onPointerDown: (e) => e.stopPropagation(),
-            onClick: () => onAdd({ type: "adjustSize", delta: 10 }),
+            onClick: () => onAdd({ type: "adjustSize", delta: sizeStepNum }),
             ...V,
             children: "+"
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "transform-unit", ...V, children: "\u6BCF\u6B65 10" })
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "transform-unit", ...V, children: sizeStepOk ? `\u6BCF\u6B65 ${sizeStepNum}` : "\u6B65\u957F\u65E0\u6548" })
       ] }) }) : null,
       tab === "price" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "transform-row", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "transform-group", ...V, children: [
         categorySelect,
