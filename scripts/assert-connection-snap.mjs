@@ -18815,6 +18815,24 @@ function createCostProBackend(fetchImpl = fetch) {
     async deleteCanvas(canvasId) {
       await api(`/canvas/${encodeURIComponent(canvasId)}`, { method: "DELETE" });
     },
+    async listTrash() {
+      const res = await api("/canvas/trash");
+      const rows = res?.canvases ?? res?.data ?? [];
+      return rows.map((r2) => ({
+        id: r2.id,
+        name: r2.title,
+        mine: true,
+        updatedAt: r2.updated_at,
+        cardCount: Number(r2.card_count) || 0,
+        thumbnailPath: ""
+      }));
+    },
+    async restoreCanvas(canvasId) {
+      await api(`/canvas/${encodeURIComponent(canvasId)}/restore`, { method: "POST" });
+    },
+    async purgeCanvas(canvasId) {
+      await api(`/canvas/${encodeURIComponent(canvasId)}/purge`, { method: "DELETE" });
+    },
     async renameCanvas(canvasId, title) {
       const self = this;
       const doc = await self.loadCanvas(canvasId);

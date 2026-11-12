@@ -3031,7 +3031,52 @@ var mk = (nodeType, role, extra = {}) => ({
   ok("F8 \u58F3\u628A\u5B83\u4F20\u7ED9\u821E\u53F0", /onOpenCanvas=\{onOpenCanvas\}/.test(SHELL));
   ok("F9 \u821E\u53F0\u6536\u5230\u540E\u4EA4\u7ED9\u9762\u677F\uFF08\u9762\u677F\u70B9\u51FB\u624D\u8C03\uFF09", /onOpenCanvas\?: \(canvasId: string\) => void/.test(STAGE) && /<CanvasHistoryPanel[\s\S]{0,300}onOpen=/.test(STAGE) && /onOpenCanvas\?\.\(id\)/.test(STAGE));
   ok("F10 \u9762\u677F\u70B9\u51FB\u8C03 onOpen(p.id)", /onOpen\(p\.id\)/.test(PANEL) && /disabled=\{here\}/.test(PANEL));
-  ok("F11 \u9996\u9875\u5361\u7247\u70B9\u5C01\u9762\u8FDB\u753B\u5E03", /className="thumb"\s+onClick=\{onOpen\}/.test(CARD));
+  ok("F11 \u9996\u9875\u5361\u7247\u70B9\u5C01\u9762\u8FDB\u753B\u5E03", /className="thumb"\s+onClick=\{trash \? undefined : onOpen\}/.test(CARD));
+}
+{
+  const CTRL = readFileSync("D:/\u5E94\u7528\u76D8/CostPro-Backend-V2/src/controllers/v2/canvasController.js", "utf8");
+  const ROUTES = readFileSync("D:/\u5E94\u7528\u76D8/CostPro-Backend-V2/src/routes/api-v2.js", "utf8");
+  const SCHEMA = readFileSync("D:/\u5E94\u7528\u76D8/CostPro-Backend-V2/src/config/initSchemaV2.js", "utf8");
+  const BE = readFileSync("src/app/platform/backend.ts", "utf8");
+  const CARD = readFileSync("src/app/gallery/ProjectCard.tsx", "utf8");
+  const VIEW = readFileSync("src/app/gallery/GalleryView.tsx", "utf8");
+  const ROOT = readFileSync("src/app/CanvasAppRoot.tsx", "utf8");
+  const EXTRA = readFileSync("src/app/gallery/galleryExtraIcons.ts", "utf8");
+  const CSS = readFileSync("src/styles/canvas-app.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  ok("G1 \u8868\u6709 deleted_at\uFF08\u8F6F\u5220\uFF09", /ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ/.test(SCHEMA));
+  ok(
+    "G2 DELETE \u6539\u8F6F\u5220\uFF08UPDATE \u800C\u975E DELETE FROM\uFF09",
+    /UPDATE canvas_documents SET deleted_at = NOW\(\)/.test(CTRL) && !/DELETE FROM canvas_documents WHERE id = \$1 AND user_id = \$2 RETURNING id/.test(CTRL)
+  );
+  ok("G3 \u4E3B\u5217\u8868\u8FC7\u6EE4\u5DF2\u5220\u753B\u5E03", /WHERE user_id = \$1\s*\n\s*AND deleted_at IS NULL/.test(CTRL));
+  ok("G4 \u6709\u56DE\u6536\u7AD9\u5217\u8868\u63A5\u53E3", /export const listTrash/.test(CTRL) && /router\.get\('\/canvas\/trash'/.test(ROUTES));
+  ok("G5 \u6709\u6062\u590D\u63A5\u53E3", /export const restoreCanvas/.test(CTRL) && /canvas\/:id\/restore/.test(ROUTES));
+  ok(
+    "G6 purge \u53EA\u5220\u56DE\u6536\u7AD9\u91CC\u7684\uFF08deleted_at IS NOT NULL\uFF09",
+    /export const purgeCanvas/.test(CTRL) && /DELETE FROM canvas_documents[\s\S]{0,120}deleted_at IS NOT NULL/.test(CTRL)
+  );
+  ok(
+    "G7 trash \u8DEF\u7531\u5728 :id \u4E4B\u524D\uFF08\u5426\u5219\u88AB\u5403\u6389\uFF09",
+    ROUTES.indexOf("'/canvas/trash'") < ROUTES.indexOf("'/canvas/:id'")
+  );
+  ok(
+    "G8 \u524D\u7AEF\u6709 listTrash/restoreCanvas/purgeCanvas",
+    /listTrash\(\): Promise<Project\[\]>/.test(BE) && /restoreCanvas\(canvasId: string\): Promise<void>/.test(BE) && /purgeCanvas\(canvasId: string\): Promise<void>/.test(BE)
+  );
+  ok("G9 \u5220\u9664\u786E\u8BA4\u8BF4\u53EF\u6062\u590D\uFF08\u4E0D\u662F\u4E0D\u53EF\u6062\u590D\uFF09", /移入回收站？之后仍可恢复/.test(ROOT));
+  ok("G9b \u6C38\u4E45\u5220\u9664\u6709\u4E8C\u6B21\u786E\u8BA4\u4E14\u8BF4\u4E0D\u53EF\u6062\u590D", /永久删除「\$\{name\}」/.test(ROOT) && /这一步不可恢复/.test(ROOT));
+  ok("G10 \u5361\u7247\u6709 trash \u6A21\u5F0F + project-trash \u7C7B", /trash\?: boolean/.test(CARD) && /"project-trash"/.test(CARD));
+  ok("G11 \u7F29\u7565\u56FE\u4E0A\u663E\u793A\u300C\u5DF2\u5220\u9664 \u65F6\u95F4\u300D", /已删除 /.test(CARD) && /project-deleted-at/.test(CARD));
+  ok(
+    "G12 \u56DE\u6536\u7AD9\u6309\u94AE\u53EA\u6709\u6062\u590D/\u6C38\u4E45\u5220\u9664\uFF08\u56FE\u6807\u8D70\u6807\u7684\u5E38\u91CF\uFF09",
+    /title: "恢复项目"/.test(CARD) && /GALLERY_EXTRA_ICONS\.RESTORE/.test(CARD) && /title: "永久删除"/.test(CARD)
+  );
+  ok("G13 \u6062\u590D\u56FE\u6807\u662F\u6807\u7684 wQ \u539F\u6587", /M224,128a96,96,0,0,1-94\.71,96H128/.test(EXTRA));
+  ok("G14 \u56DE\u6536\u7AD9\u91CC\u70B9\u7F29\u7565\u56FE\u4E0D\u6253\u5F00", /onClick=\{trash \? undefined : onOpen\}/.test(CARD));
+  ok("G15 \u56DE\u6536\u7AD9\u91CC\u6807\u9898\u4E0D\u53EF\u7F16\u8F91", /trash \? "project-title" : "project-title editable"/.test(CARD));
+  ok("G16 \u4FA7\u680F trash \u8BA1\u6570\u7528\u771F\u5B9E\u6570\u636E\uFF08\u4E0D\u662F\u5199\u6B7B 0\uFF09", /trash: trashProjects\.length/.test(VIEW));
+  ok("G17 \u56DE\u6536\u7AD9\u89C6\u56FE\u7528 trashProjects \u4E14\u6807\u9898\u662F\u300C\u56DE\u6536\u7AD9\u300D", /active === "trash"/.test(VIEW) && /title="回收站"/.test(VIEW) && /projects=\{trashProjects\}/.test(VIEW));
+  ok("G18 \u6807\u7684 .project-trash / .restore \u6837\u5F0F\u5728", /\.project-trash/.test(CSS) && /\.project-icon-action\.restore/.test(CSS));
 }
 console.log(`
 [\u56FE\u7247\u5361\u4E0A\u4F20\u4E0E\u8BC6\u522B] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);

@@ -29,8 +29,17 @@ export type GalleryMainProps = {
     onCloneProject?: (id: string) => void;
     /** 重命名画布 */
     onRenameProject?: (id: string, title: string) => void;
-    /** 删除画布 */
+    /** 删除画布（= 移入回收站）*/
     onDeleteProject?: (id: string) => void;
+    /**
+     * 视图模式：normal = 全部画布；trash = 回收站。
+     * 回收站里卡片只给「恢复项目 / 永久删除」，且点卡片不打开（照标的）。
+     */
+    mode?: "normal" | "trash";
+    /** 从回收站恢复 */
+    onRestoreProject?: (id: string) => void;
+    /** 永久删除（不可恢复）*/
+    onPurgeProject?: (id: string) => void;
     /** 正在执行动作的画布 id（禁用该卡按钮防连点） */
     busyProjectId?: string | null;
     /** 当前外观（唯一来源仍是 CanvasAppRoot，这里只透传） */
@@ -49,6 +58,9 @@ export function GalleryMain({
     onCloneProject,
     onRenameProject,
     onDeleteProject,
+    mode = "normal",
+    onRestoreProject,
+    onPurgeProject,
     busyProjectId,
     appearance,
     onAppearanceToggle,
@@ -70,7 +82,7 @@ export function GalleryMain({
                     </p>
                 </div>
 
-                <div className="gallery-head-actions" {...V}>
+                <div className="gallery-head-actions" {...V} data-mode={mode}>
                     {/* 外观切换：占据原「云端画布」的位置；样式走现有 .ghost，不新造 */}
                     <button
                         type="button"
@@ -101,10 +113,13 @@ export function GalleryMain({
                     <ProjectCard
                         key={p.id}
                         project={p}
+                        trash={mode === "trash"}
                         onOpen={() => onOpenProject(p.id)}
                         onClone={onCloneProject ? () => onCloneProject(p.id) : undefined}
                         onRename={onRenameProject ? (title) => onRenameProject(p.id, title) : undefined}
                         onDelete={onDeleteProject ? () => onDeleteProject(p.id) : undefined}
+                        onRestore={onRestoreProject ? () => onRestoreProject(p.id) : undefined}
+                        onPurge={onPurgeProject ? () => onPurgeProject(p.id) : undefined}
                         busy={busyProjectId === p.id}
                     />
                 ))}

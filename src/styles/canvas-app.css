@@ -3457,3 +3457,18 @@ button.bom-alert:disabled {
  * 有主图才渲染（组件里取不到就不出图），所以这里只管"出图时怎么摆"：
  * 撑满卡片上方、等比裁切、圆角跟随卡片。没有图时卡片自然只剩文字，不需要占位块。 */
 
+
+/* 回收站卡片上的「已删除 时间」标记（标的 L67220 有这个 span，但样式未随图标一起收录）。
+ * 位置：缩略图左上角（与 .vis-badge 同一层），颜色走令牌，深浅模式一致。 */
+.project-deleted-at[data-v-11564ed9] {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--solid) 82%, transparent);
+    color: var(--ink-faint);
+    font-size: 9px;
+    line-height: 1.4;
+    pointer-events: none;
+}

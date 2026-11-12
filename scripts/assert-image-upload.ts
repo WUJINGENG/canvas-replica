@@ -12,6 +12,7 @@
  *   D 一个上传入口同时收图片与评审报告（标的只有一个图标）
  *   E 落点纯函数 nextFreePosition
  *   F 首页/历史的封面主图 + 历史点卡片跳转链路（四层都要通）
+ *   G 回收站与标的逐条对应（软删 + 恢复 + 永久删 + UI）
  */
 import { readFileSync } from "node:fs";
 import { imagesNeedingRecognition } from "@/app/editor/business/flow/queries";
@@ -222,8 +223,71 @@ const mk = (nodeType: string, role: string, extra: Record<string, unknown> = {})
     /* F10 面板点卡片确实调 onOpen（关面板由父级 onOpen 回调负责，见 F9）*/
     ok("F10 面板点击调 onOpen(p.id)", /onOpen\(p\.id\)/.test(PANEL) && /disabled=\{here\}/.test(PANEL));
 
-    /* F11 首页卡片点 thumb 也能进（这条本来就有，防回归）*/
-    ok("F11 首页卡片点封面进画布", /className="thumb"\s+onClick=\{onOpen\}/.test(CARD));
+    /* F11 首页卡片点 thumb 也能进（正常态；回收站态不打开由 G14 锁）*/
+    ok("F11 首页卡片点封面进画布", /className="thumb"\s+onClick=\{trash \? undefined : onOpen\}/.test(CARD));
+}
+/* ══════ G 回收站与标的逐条对应（后端软删 + 前端全套 UI）══════
+ *
+ * 标的逻辑（app-deobfuscated.js L67215-67360 / L9173-9189）：
+ *   · 删除 = 移入回收站（可恢复），不是物理删
+ *   · 回收站卡片：project-trash 类、缩略图上「已删除 时间」、
+ *     按钮只有「恢复项目」(.restore) 与「永久删除」(.danger)
+ *   · 回收站里点卡片不打开、标题不可改名
+ *   · 侧栏显示回收站真实计数
+ */
+{
+    const CTRL = readFileSync("D:/应用盘/CostPro-Backend-V2/src/controllers/v2/canvasController.js", "utf8");
+    const ROUTES = readFileSync("D:/应用盘/CostPro-Backend-V2/src/routes/api-v2.js", "utf8");
+    const SCHEMA = readFileSync("D:/应用盘/CostPro-Backend-V2/src/config/initSchemaV2.js", "utf8");
+    const BE = readFileSync("src/app/platform/backend.ts", "utf8");
+    const CARD = readFileSync("src/app/gallery/ProjectCard.tsx", "utf8");
+    const VIEW = readFileSync("src/app/gallery/GalleryView.tsx", "utf8");
+    const ROOT = readFileSync("src/app/CanvasAppRoot.tsx", "utf8");
+    const EXTRA = readFileSync("src/app/gallery/galleryExtraIcons.ts", "utf8");
+    const CSS = readFileSync("src/styles/canvas-app.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+    /* G1-G3 后端：软删字段 + 三个接口 + 主列表过滤 */
+    ok("G1 表有 deleted_at（软删）", /ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ/.test(SCHEMA));
+    ok("G2 DELETE 改软删（UPDATE 而非 DELETE FROM）",
+        /UPDATE canvas_documents SET deleted_at = NOW\(\)/.test(CTRL) && !/DELETE FROM canvas_documents WHERE id = \$1 AND user_id = \$2 RETURNING id/.test(CTRL));
+    ok("G3 主列表过滤已删画布", /WHERE user_id = \$1\s*\n\s*AND deleted_at IS NULL/.test(CTRL));
+
+    /* G4-G6 三个接口只在 trash 里生效（保护正常画布）*/
+    ok("G4 有回收站列表接口", /export const listTrash/.test(CTRL) && /router\.get\('\/canvas\/trash'/.test(ROUTES));
+    ok("G5 有恢复接口", /export const restoreCanvas/.test(CTRL) && /canvas\/:id\/restore/.test(ROUTES));
+    ok("G6 purge 只删回收站里的（deleted_at IS NOT NULL）",
+        /export const purgeCanvas/.test(CTRL) && /DELETE FROM canvas_documents[\s\S]{0,120}deleted_at IS NOT NULL/.test(CTRL));
+
+    /* G7 路由顺序：/canvas/trash 必须在 /canvas/:id 之前 */
+    ok("G7 trash 路由在 :id 之前（否则被吃掉）",
+        ROUTES.indexOf("'/canvas/trash'") < ROUTES.indexOf("'/canvas/:id'"));
+
+    /* G8 前端 API 三件套 */
+    ok("G8 前端有 listTrash/restoreCanvas/purgeCanvas",
+        /listTrash\(\): Promise<Project\[\]>/.test(BE) && /restoreCanvas\(canvasId: string\): Promise<void>/.test(BE) && /purgeCanvas\(canvasId: string\): Promise<void>/.test(BE));
+
+    /* G9 删除确认文案改为「可恢复」（标的原文）*/
+    ok("G9 删除确认说可恢复（不是不可恢复）", /移入回收站？之后仍可恢复/.test(ROOT));
+    ok("G9b 永久删除有二次确认且说不可恢复", /永久删除「\$\{name\}」/.test(ROOT) && /这一步不可恢复/.test(ROOT));
+
+    /* G10-G13 卡片与标的逐条对应 */
+    ok("G10 卡片有 trash 模式 + project-trash 类", /trash\?: boolean/.test(CARD) && /"project-trash"/.test(CARD));
+    ok("G11 缩略图上显示「已删除 时间」", /已删除 /.test(CARD) && /project-deleted-at/.test(CARD));
+    ok("G12 回收站按钮只有恢复/永久删除（图标走标的常量）",
+        /title: "恢复项目"/.test(CARD) && /GALLERY_EXTRA_ICONS\.RESTORE/.test(CARD) && /title: "永久删除"/.test(CARD));
+    ok("G13 恢复图标是标的 wQ 原文", /M224,128a96,96,0,0,1-94\.71,96H128/.test(EXTRA));
+
+    /* G14-G15 回收站里不打开/不改名 */
+    ok("G14 回收站里点缩略图不打开", /onClick=\{trash \? undefined : onOpen\}/.test(CARD));
+    ok("G15 回收站里标题不可编辑", /trash \? "project-title" : "project-title editable"/.test(CARD));
+
+    /* G16 侧栏真实计数 + 回收站视图用 trash 数据 */
+    ok("G16 侧栏 trash 计数用真实数据（不是写死 0）", /trash: trashProjects\.length/.test(VIEW));
+    ok("G17 回收站视图用 trashProjects 且标题是「回收站」", /active === "trash"/.test(VIEW) && /title="回收站"/.test(VIEW)
+        && /projects=\{trashProjects\}/.test(VIEW));
+
+    /* G18 标的自带样式在（不是我们新造）*/
+    ok("G18 标的 .project-trash / .restore 样式在", /\.project-trash/.test(CSS) && /\.project-icon-action\.restore/.test(CSS));
 }
 console.log(`\n[图片卡上传与识别] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);
 if (fail) process.exit(1);

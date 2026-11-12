@@ -86,6 +86,11 @@ export function CanvasAppRoot() {
 
     /** 画廊列表（来自后端；失败给空列表，不崩） */
     const [projects, setProjects] = useState<GalleryProject[]>([]);
+    /**
+     * 回收站（软删除的画布）—— 对齐源项目：删除只是移入回收站，可恢复。
+     * 单独一份数据，与主列表互不混杂（源项目 L45218：trash 视图直接读 x.trash）。
+     */
+    const [trashProjects, setTrashProjects] = useState<GalleryProject[]>([]);
     /** 当前打开的画布文档（null = 没在编辑任何画布，演示直达除外） */
     const [session, setSession] = useState<CanvasDoc | null>(null);
     /** 打开/新建进行中（禁用按钮，防连点建出两张） */
@@ -222,17 +227,25 @@ export function CanvasAppRoot() {
         [busyProjectId, refreshProjects],
     );
 
-    /** 删除画布（二次确认在调用处，防误删） */
+    /**
+     * 删除画布 = **移入回收站**（对齐源项目 L48591-48599 的确认框与语义）。
+     *
+     * 源项目原文：
+     *   title: "移入回收站"
+     *   body:  确定将「标题」移入回收站？之后仍可恢复。
+     *   okLabel: "移入回收站"
+     * 所以确认文案必须说"可恢复"—— 之前那句「删除后不可恢复」是错的（后端已是软删）。
+     */
     const deleteProject = useCallback(
         async (id: string) => {
             if (busyProjectId) return;
             const target = projects.find((p) => p.id === id);
             const name = target?.title ?? "这张画布";
-            if (!window.confirm(`删除画布「${name}」？\n删除后不可恢复。`)) return;
+            if (!window.confirm(`确定将「${name}」移入回收站？之后仍可恢复。`)) return;
             setBusyProjectId(id);
             try {
                 await getBackend().deleteCanvas(id);
-                await refreshProjects();
+                await Promise.all([refreshProjects(), refreshTrash()]);
                 setError(null);
             } catch (e) {
                 setError(e instanceof Error ? e.message : String(e));
@@ -240,8 +253,69 @@ export function CanvasAppRoot() {
                 setBusyProjectId(null);
             }
         },
+        // eslint-disable-next-line react-hooks/exhaustive-deps
         [busyProjectId, projects, refreshProjects],
     );
+
+    /**
+     * 拉回收站列表。
+     * 源项目有缓存节流（trashFetchedAt + 时间窗内不重拉，L9028-9035）；
+     * 我们这里由调用方决定何时刷新（删除/恢复/永久删除之后各拉一次）——
+     * 列表很小（最多 200 条），多拉一次比"删完看不到变化"体验更划算。
+     */
+    const refreshTrash = useCallback(async () => {
+        try {
+            const rows = await getBackend().listTrash();
+            setTrashProjects(rows.map(toGalleryProject));
+        } catch {
+            /* 拉不到就当空，不打断主流程 */
+            setTrashProjects([]);
+        }
+    }, []);
+
+    /** 从回收站恢复（源项目 L9179 restore）*/
+    const restoreTrashProject = useCallback(
+        async (id: string) => {
+            if (busyProjectId) return;
+            setBusyProjectId(id);
+            try {
+                await getBackend().restoreCanvas(id);
+                await Promise.all([refreshProjects(), refreshTrash()]);
+                setError(null);
+            } catch (e) {
+                setError(e instanceof Error ? e.message : String(e));
+            } finally {
+                setBusyProjectId(null);
+            }
+        },
+        [busyProjectId, refreshProjects, refreshTrash],
+    );
+
+    /** 永久删除（源项目 L9185 purge）—— 这一步不可恢复，必须二次确认 */
+    const purgeTrashProject = useCallback(
+        async (id: string) => {
+            if (busyProjectId) return;
+            const target = trashProjects.find((p) => p.id === id);
+            const name = target?.title ?? "这张画布";
+            if (!window.confirm(`永久删除「${name}」？\n这一步不可恢复，画布和它的附件都会被删掉。`)) return;
+            setBusyProjectId(id);
+            try {
+                await getBackend().purgeCanvas(id);
+                await refreshTrash();
+                setError(null);
+            } catch (e) {
+                setError(e instanceof Error ? e.message : String(e));
+            } finally {
+                setBusyProjectId(null);
+            }
+        },
+        [busyProjectId, trashProjects, refreshTrash],
+    );
+
+    /** 首次加载顺便拉一次回收站（侧栏要显示真实计数）*/
+    useEffect(() => {
+        void refreshTrash();
+    }, [refreshTrash]);
 
     /** 返回画廊（标的 `Ny` L48560–L48590：关 Agent、清临时态、Z.value="gallery"），并刷新列表 */
     const backToGallery = useCallback(() => {
@@ -271,6 +345,9 @@ export function CanvasAppRoot() {
                     onCloneProject={(id) => void cloneProject(id)}
                     onRenameProject={(id, title) => void renameProject(id, title)}
                     onDeleteProject={(id) => void deleteProject(id)}
+                    trashProjects={trashProjects}
+                    onRestoreProject={(id) => void restoreTrashProject(id)}
+                    onPurgeProject={(id) => void purgeTrashProject(id)}
                     busyProjectId={busyProjectId}
                     appearance={appearance}
                     onAppearanceToggle={() => setMode(appearance === "dark" ? "light" : "dark")}

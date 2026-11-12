@@ -29,6 +29,12 @@ export type GalleryViewProps = {
     onRenameProject?: (id: string, title: string) => void;
     /** 删除画布 */
     onDeleteProject?: (id: string) => void;
+    /** 回收站里的画布（软删除，可恢复/永久删）*/
+    trashProjects?: GalleryProject[];
+    /** 从回收站恢复 */
+    onRestoreProject?: (id: string) => void;
+    /** 永久删除（不可恢复）*/
+    onPurgeProject?: (id: string) => void;
     /** 正在执行动作的画布 id */
     busyProjectId?: string | null;
     /** 当前外观（唯一来源仍是 CanvasAppRoot） */
@@ -69,6 +75,9 @@ export function GalleryView({
     onCloneProject,
     onRenameProject,
     onDeleteProject,
+    trashProjects = [],
+    onRestoreProject,
+    onPurgeProject,
     busyProjectId,
     appearance,
     onAppearanceToggle,
@@ -81,7 +90,7 @@ export function GalleryView({
                     all: projects.length,
                     local: 1,
                     shared: 0,
-                    trash: 0,
+                    trash: trashProjects.length,
                 }}
                 active={active}
                 onNav={onNav}
@@ -96,6 +105,26 @@ export function GalleryView({
                 <AssetLibraryPage />
             ) : active === "newApi" ? (
                 <NewSitePage onDone={() => onNav("all")} />
+            ) : active === "trash" ? (
+                /*
+                 * 回收站视图 —— 照标的：
+                 *   标题「回收站」+ 副题「移入回收站的项目可以恢复或永久删除。」
+                 *   卡片同一套网格，但不给打开/复制/重命名，只给「恢复」「永久删除」。
+                 */
+                <GalleryMain
+                    eyebrow="TRASH"
+                    title="回收站"
+                    subtitle="移入回收站的项目可以恢复或永久删除。"
+                    projects={trashProjects}
+                    mode="trash"
+                    onOpenProject={() => {}}
+                    onRestoreProject={onRestoreProject}
+                    onPurgeProject={onPurgeProject}
+                    onCreateCanvas={() => {}}
+                    busyProjectId={busyProjectId}
+                    appearance={appearance}
+                    onAppearanceToggle={onAppearanceToggle}
+                />
             ) : (
                 <GalleryMain
                     eyebrow="WORKSPACE"

@@ -89,9 +89,21 @@ export type ProjectCardProps = {
     onDelete?: () => void;
     /** 该卡正在执行动作（复制/删除中）→ 禁用按钮防连点 */
     busy?: boolean;
+    /**
+     * 卡片处于回收站里（对齐标的回收站视图）。差异逐条照标的：
+     *   - 加 project-trash 类
+     *   - 缩略图上显示「已删除 时间」
+     *   - 按钮只剩两个：恢复项目 / 永久删除
+     *   - 点卡片不打开、标题不可编辑
+     */
+    trash?: boolean;
+    /** 从回收站恢复（trash 模式专用）*/
+    onRestore?: () => void;
+    /** 永久删除（trash 模式专用，不可恢复）*/
+    onPurge?: () => void;
 };
 
-export function ProjectCard({ project, onOpen, onClone, onRename, onDelete, busy }: ProjectCardProps) {
+export function ProjectCard({ project, onOpen, onClone, onRename, onDelete, busy, trash = false, onRestore, onPurge }: ProjectCardProps) {
     /** 标题就地编辑态 */
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState(project.title);
@@ -117,17 +129,24 @@ export function ProjectCard({ project, onOpen, onClone, onRename, onDelete, busy
         onRename?.(next);
     };
 
-    const actions = [
-        { key: "export", title: "导出完整画布", icon: GALLERY_ICONS.EXPORT, danger: false, onClick: undefined as (() => void) | undefined, disabled: true },
-        { key: "folder", title: "打开项目文件夹", icon: GALLERY_ICONS.OPEN_FOLDER, danger: false, onClick: undefined, disabled: true },
-        // 「共享设置」→ 「复制画布」（用户口径 2026-11-07）
-        { key: "clone", title: "复制画布", icon: GALLERY_EXTRA_ICONS.COPY, danger: false, onClick: onClone, disabled: !onClone },
-        { key: "trash", title: "移入回收站", icon: GALLERY_ICONS.MOVE_TO_TRASH, danger: true, onClick: onDelete, disabled: !onDelete },
-    ];
+    /** 按钮组（照标的两个分支）：正常态 4 个；回收站态只有「恢复项目」「永久删除」*/
+    const actions = trash
+        ? [
+              { key: "restore", title: "恢复项目", icon: GALLERY_EXTRA_ICONS.RESTORE, danger: false, restore: true, onClick: onRestore, disabled: !onRestore },
+              { key: "purge", title: "永久删除", icon: GALLERY_ICONS.MOVE_TO_TRASH, danger: true, restore: false, onClick: onPurge, disabled: !onPurge },
+          ]
+        : [
+              { key: "export", title: "导出完整画布", icon: GALLERY_ICONS.EXPORT, danger: false, restore: false, onClick: undefined as (() => void) | undefined, disabled: true },
+              { key: "folder", title: "打开项目文件夹", icon: GALLERY_ICONS.OPEN_FOLDER, danger: false, restore: false, onClick: undefined, disabled: true },
+              // 「共享设置」→ 「复制画布」（用户口径 2026-11-07）
+              { key: "clone", title: "复制画布", icon: GALLERY_EXTRA_ICONS.COPY, danger: false, restore: false, onClick: onClone, disabled: !onClone },
+              { key: "trash", title: "移入回收站", icon: GALLERY_ICONS.MOVE_TO_TRASH, danger: true, restore: false, onClick: onDelete, disabled: !onDelete },
+          ];
 
     return (
-        <article className="project" {...V}>
-            <div className="thumb" onClick={onOpen} {...V}>
+        <article className={["project", trash ? "project-trash" : ""].filter(Boolean).join(" ")} {...V}>
+            {/* 回收站里点缩略图不打开画布（标的同一处先判是否为 trash）*/}
+            <div className="thumb" onClick={trash ? undefined : onOpen} {...V}>
                 {/*
                  * 有产品主图 → <img>（标的「有图」分支）；没有 → 标的原样的 .thumb-empty（✦ + 空项目）。
                  * 取图中先不闪空态（loading），取失败才落空态，避免"有主图却显示空项目"。
@@ -147,12 +166,14 @@ export function ProjectCard({ project, onOpen, onClone, onRename, onDelete, busy
                 <span className={`vis-badge ${project.visibility}`} {...V}>
                     {VISIBILITY_LABEL[project.visibility]}
                 </span>
+                {/* 回收站里显示删除时间（标的原样：已删除 + 时间）*/}
+                {trash ? <span className="project-deleted-at" {...V}>{project.dateLabel ? "已删除 " + project.dateLabel : "已删除"}</span> : null}
                 <div className="project-actions" {...V}>
                     {actions.map((a) => (
                         <button
                             key={a.key}
                             type="button"
-                            className={["project-icon-action", a.danger ? "danger" : ""].filter(Boolean).join(" ")}
+                            className={["project-icon-action", a.danger ? "danger" : "", a.restore ? "restore" : ""].filter(Boolean).join(" ")}
                             title={a.title}
                             aria-label={a.title}
                             disabled={a.disabled || busy}
@@ -196,10 +217,11 @@ export function ProjectCard({ project, onOpen, onClone, onRename, onDelete, busy
                     </span>
                 ) : (
                     <strong
-                        className="project-title editable"
-                        title="双击重命名"
+                        className={trash ? "project-title" : "project-title editable"}
+                        title={trash ? project.title : "双击重命名"}
                         onDoubleClick={(e) => {
                             e.stopPropagation();
+                            if (trash) return;
                             setDraft(project.title);
                             setEditing(true);
                         }}

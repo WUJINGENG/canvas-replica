@@ -220,8 +220,18 @@ export interface Backend {
      * 数据一字不变。**前端不要自己深拷贝整张画布** —— 那是第二份实现。
      */
     cloneCanvas(canvasId: string): Promise<CanvasDoc>;
-    /** 删除画布（DELETE /canvas/:id） */
+    /**
+     * 删除画布 = **移入回收站**（DELETE /canvas/:id，软删除，可恢复）。
+     * 对齐源项目口径（app-deobfuscated.js L9173-9178）：之后仍可恢复，不是真删。
+     * 要真删请用 purgeCanvas（只在回收站里的画布上生效）。
+     */
     deleteCanvas(canvasId: string): Promise<void>;
+    /** 回收站列表（GET /canvas/trash）：只含已软删的画布 */
+    listTrash(): Promise<Project[]>;
+    /** 从回收站恢复（POST /canvas/:id/restore） */
+    restoreCanvas(canvasId: string): Promise<void>;
+    /** 永久删除（DELETE /canvas/:id/purge）—— 这一步才真的删数据，不可恢复 */
+    purgeCanvas(canvasId: string): Promise<void>;
     /**
      * 重命名画布。
      * 实现方式：后端「保存」接口强制要求 graph + revision（不能只传 title），
@@ -472,6 +482,12 @@ export function createMockBackend(): Backend {
             return copy;
         },
         deleteCanvas: async (canvasId) => {
+            /* 演示模式：直接删（没有回收站持久层）*/
+            mockCanvasDocs.delete(canvasId);
+        },
+        listTrash: async () => [],
+        restoreCanvas: async () => {},
+        purgeCanvas: async (canvasId) => {
             mockCanvasDocs.delete(canvasId);
         },
         renameCanvas: async (canvasId, title) => {
@@ -881,7 +897,41 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
         },
 
         async deleteCanvas(canvasId: string) {
+            /* 软删除：后端只打 deleted_at，画布还在库里（可恢复） */
             await api(`/canvas/${encodeURIComponent(canvasId)}`, { method: "DELETE" });
+        },
+
+        async listTrash() {
+            /*
+             * 源项目返回 { canvases: [...] }（app-deobfuscated.js L9043），
+             * 后端两种形状都给了，这里按 canvases 优先、data 兜底。
+             */
+            const res = await api<{
+                data?: Array<{ id: string; title: string; updated_at?: string; card_count?: number }>;
+                canvases?: Array<{ id: string; title: string; updated_at?: string; card_count?: number }>;
+            }>("/canvas/trash");
+            const rows = (res?.canvases ?? res?.data ?? []) as Array<{
+                id: string;
+                title: string;
+                updated_at?: string;
+                card_count?: number;
+            }>;
+            return rows.map((r) => ({
+                id: r.id,
+                name: r.title,
+                mine: true,
+                updatedAt: r.updated_at,
+                cardCount: Number(r.card_count) || 0,
+                thumbnailPath: "",
+            }));
+        },
+
+        async restoreCanvas(canvasId: string) {
+            await api(`/canvas/${encodeURIComponent(canvasId)}/restore`, { method: "POST" });
+        },
+
+        async purgeCanvas(canvasId: string) {
+            await api(`/canvas/${encodeURIComponent(canvasId)}/purge`, { method: "DELETE" });
         },
 
         async renameCanvas(canvasId: string, title: string) {
