@@ -518,3 +518,126 @@
 .menu-surface button:hover {
     background: var(--canvas-param-hover);
 }
+/* ══════════ 类别配置表（资产库页签里的「类别配置表」视图）══════════
+   数值出处全部是标的原文，没有自己发明：
+     · 控件与按钮同一行 → 标的范例 .prompt-batch-toolbar :is(input,select,button)
+         height:30px / padding:0 9px / border:1px var(--canvas-composer-line) /
+         border-radius:8px / background:var(--canvas-composer-surface) / color:var(--ink)
+       —— 三者等高，所以文字天然在同一水平线上（这就是"字对齐"的正确做法）
+     · 主操作 → .project-commandbar .primary
+         border-color:transparent / background:var(--accent) / color:var(--on-accent,#fff)
+     · 行内小动作 → .asset-item footer button
+         border:0 / border-radius:7px / background:transparent / color:var(--ink-soft)
+         :hover → background var(--canvas-param-hover) + color var(--accent)
+
+   2026-11-12 教训：曾误以为本页在 .asset-workspace 下、照抄那套按钮规则，实测全项目
+   0 处渲染 asset-workspace，那条规则一条都没生效（蓝色主按钮其实来自我自己的配置）。 */
+.category-rule-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px 14px;
+    padding: 0 0 12px;
+}
+.category-rule-form > label {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+}
+.category-rule-form > label > span {
+    color: var(--ink-faint);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .04em;
+    line-height: 1;
+}
+/* 输入框 / 下拉：与按钮同一套值（等高 30px） */
+.category-rule-form input,
+.category-rule-form select {
+    height: 30px;
+    box-sizing: border-box;
+    padding: 0 9px;
+    border: 1px solid var(--canvas-composer-line);
+    border-radius: 8px;
+    outline: 0;
+    background: var(--canvas-composer-surface);
+    color: var(--ink);
+    font: inherit;
+    font-size: 11px;
+}
+.category-rule-form input:focus,
+.category-rule-form select:focus {
+    border-color: var(--accent);
+    outline: none;
+}
+/* 定宽：只决定占多宽，不影响高度与文字对齐 */
+.category-rule-form input[name="category"] { width: 170px; }
+.category-rule-form input[name="system"] { width: 150px; }
+.category-rule-form input[name="unit"] { width: 90px; }
+.category-rule-form select { width: 200px; }
+/* 按钮：与控件同高、同圆角、同底色 */
+.category-rule-form button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 30px;
+    box-sizing: border-box;
+    padding: 0 11px;
+    border: 1px solid var(--canvas-composer-line);
+    border-radius: 8px;
+    background: var(--canvas-composer-surface);
+    color: var(--ink);
+    font: inherit;
+    font-size: 11px;
+}
+.category-rule-form button:hover:not(:disabled) {
+    background: var(--control-hover, color-mix(in srgb, var(--ink) 7%, transparent));
+    color: var(--ink);
+}
+.category-rule-form button:disabled {
+    opacity: .5;
+    cursor: default;
+}
+/* 主操作：标的 .project-commandbar .primary 的值 */
+.category-rule-form button.primary {
+    border-color: transparent;
+    background: var(--accent);
+    color: var(--on-accent, #fff);
+}
+.category-rule-form button.primary:hover:not(:disabled) {
+    background: var(--accent-hover, var(--accent));
+    color: var(--on-accent, #fff);
+}
+/* 按钮组：与右侧控件底边对齐（同高 30px → 底对齐即同一水平线） */
+.category-rule-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    align-self: flex-end;
+}
+/* 表格行内「改 / 撤销」：标的 .asset-item footer button 的语言，高度压到 24px（表格行 26px） */
+.category-rule-row-ops {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+.category-rule-row-ops button {
+    height: 24px;
+    min-height: 0;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--ink-soft);
+    font: inherit;
+    font-size: 11px;
+}
+.category-rule-row-ops button:hover:not(:disabled) {
+    background: var(--canvas-param-hover);
+    color: var(--accent);
+}
+.category-rule-row-ops button:disabled {
+    opacity: .45;
+    cursor: default;
+}
