@@ -27839,7 +27839,7 @@ function ImageBizNode({ node }) {
           children: statusText
         }
       ),
-      attachment?.path && doc.reRecognize ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+      attachment?.path && !isProduct && doc.reRecognize ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
         "button",
         {
           type: "button",
@@ -27856,38 +27856,61 @@ function ImageBizNode({ node }) {
         }
       ) : null
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
-      "div",
-      {
-        className: "asset-card-body",
-        onPointerDown: (e) => e.stopPropagation(),
-        onClick: () => void onPick(),
-        title: attachment?.path ? "\u70B9\u51FB\u66F4\u6362\u56FE\u7247" : "\u70B9\u51FB\u4E0A\u4F20\u56FE\u7247",
-        ...V,
-        children: src ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("span", { className: "asset-card-image-wrap", ...V, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("img", { src, alt: attachment?.fileName || node.title, ...V }),
-          highlightBox ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
-            "span",
-            {
-              className: "image-highlight-box",
-              style: {
-                left: `${highlightBox[0] * 100}%`,
-                top: `${highlightBox[1] * 100}%`,
-                width: `${Math.max(0, highlightBox[2] - highlightBox[0]) * 100}%`,
-                height: `${Math.max(0, highlightBox[3] - highlightBox[1]) * 100}%`
-              },
-              ...V
-            }
-          ) : null
-        ] }) : (
-          /* 空态：中间一个上传图标（浅蓝圆角底），图标本身就是"点这里上传"的提示 */
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("span", { className: "asset-card-empty", ...V, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "asset-empty-icon", dangerouslySetInnerHTML: { __html: UPLOAD_ICON }, ...V }),
-            error ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("small", { className: "asset-empty-error", ...V, children: `\u53D6\u56FE\u5931\u8D25\uFF1A${error}` }) : null
-          ] })
-        )
-      }
-    ),
+    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "asset-card-body", ...V, children: src ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("span", { className: "asset-card-image-wrap", ...V, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("img", { src, alt: attachment?.fileName || node.title, ...V }),
+      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+        "button",
+        {
+          type: "button",
+          className: "asset-card-replace",
+          title: "\u66F4\u6362\u56FE\u7247",
+          "aria-label": "\u66F4\u6362\u56FE\u7247",
+          disabled: uploading || busy || !editable,
+          onPointerDown: (e) => e.stopPropagation(),
+          onClick: (e) => {
+            e.stopPropagation();
+            void onPick();
+          },
+          dangerouslySetInnerHTML: { __html: UPLOAD_ICON },
+          ...V
+        }
+      ),
+      highlightBox ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+        "span",
+        {
+          className: "image-highlight-box",
+          style: {
+            left: `${highlightBox[0] * 100}%`,
+            top: `${highlightBox[1] * 100}%`,
+            width: `${Math.max(0, highlightBox[2] - highlightBox[0]) * 100}%`,
+            height: `${Math.max(0, highlightBox[3] - highlightBox[1]) * 100}%`
+          },
+          ...V
+        }
+      ) : null
+    ] }) : (
+      /* 空态：中间一个上传图标（浅蓝圆角底），图标本身就是"点这里上传"的提示 */
+      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("span", { className: "asset-card-empty", ...V, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "asset-empty-icon",
+            title: "\u4E0A\u4F20\u56FE\u7247",
+            "aria-label": "\u4E0A\u4F20\u56FE\u7247",
+            disabled: uploading || busy || !editable,
+            onPointerDown: (e) => e.stopPropagation(),
+            onClick: (e) => {
+              e.stopPropagation();
+              void onPick();
+            },
+            dangerouslySetInnerHTML: { __html: UPLOAD_ICON },
+            ...V
+          }
+        ),
+        error ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("small", { className: "asset-empty-error", ...V, children: `\u53D6\u56FE\u5931\u8D25\uFF1A${error}` }) : null
+      ] })
+    ) }),
     notice ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("small", { className: "asset-card-notice", ...V, children: notice }) : null
   ] });
 }

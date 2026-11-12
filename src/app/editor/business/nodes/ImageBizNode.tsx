@@ -14,7 +14,11 @@
  *   "图标 + 文件名 + 小字"，没有设置区/按钮区/底部 —— 套错骨架整个卡形就不对
  *   （用户实测指出：产品主图卡片长成了面板卡的样子）。
  *
- * 【上传入口】点击图片区 / 头部 icon 旁的「上传」都可触发；空态提示写在图片区中央。
+ * 【上传入口】只有**卡片内的上传图标**能上传（用户 2026-11-12 对齐标的）：
+ *   · 空态 → 正中的上传图标是按钮
+ *   · 有图 → 右上角出现「更换图片」角标按钮（照项目 .thumb-x 的角标写法）
+ *   卡体本身不响应上传、也不吞 pointerdown —— 否则点卡片选中/拖动会弹出文件框，
+ *   而且从图片区拖不动卡片（标的这两样都是正常的）。
  * 【取图】走 attachmentPreviewUrl（带 Bearer 取字节），不能直连 /uploads（<img> 带不了 token）。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -229,7 +233,8 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                   自动发起只在"上传后第一次"发生；之后想重跑必须用户点这里。
                   状态用颜色表达：busy=强调色（识别中）/ failed=危险色（上次失败，可重试）。
                 */}
-                {attachment?.path && doc.reRecognize ? (
+                {/* 重新识别只属于图纸链：产品主图的行来自评审报告，不该重识别（用户 2026-11-12）*/}
+                {attachment?.path && !isProduct && doc.reRecognize ? (
                     <button
                         type="button"
                         className={["asset-meta-retry", recognizing ? "busy" : "", recog?.status === "failed" ? "failed" : ""]
@@ -255,16 +260,25 @@ export function ImageBizNode({ node }: NodeBodyProps) {
             </div>
 
             {/* 图片区：有图显示图（+ 高亮框），无图显示空态并可点击上传 */}
-            <div
-                className="asset-card-body"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => void onPick()}
-                title={attachment?.path ? "点击更换图片" : "点击上传图片"}
-                {...V}
-            >
+            <div className="asset-card-body" {...V}>
                 {src ? (
                     <span className="asset-card-image-wrap" {...V}>
                         <img src={src} alt={attachment?.fileName || node.title} {...V} />
+                        {/* 更换图片：右上角标，hover 才显形（照项目 .thumb-x 一族的做法）*/}
+                        <button
+                            type="button"
+                            className="asset-card-replace"
+                            title="更换图片"
+                            aria-label="更换图片"
+                            disabled={uploading || busy || !editable}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                void onPick();
+                            }}
+                            dangerouslySetInnerHTML={{ __html: UPLOAD_ICON }}
+                            {...V}
+                        />
                         {highlightBox ? (
                             <span
                                 className="image-highlight-box"
@@ -281,7 +295,21 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                 ) : (
                     /* 空态：中间一个上传图标（浅蓝圆角底），图标本身就是"点这里上传"的提示 */
                     <span className="asset-card-empty" {...V}>
-                        <span className="asset-empty-icon" dangerouslySetInnerHTML={{ __html: UPLOAD_ICON }} {...V} />
+                        {/* 上传入口 = 图标本身（标的口径：点图标才上传）*/}
+                        <button
+                            type="button"
+                            className="asset-empty-icon"
+                            title="上传图片"
+                            aria-label="上传图片"
+                            disabled={uploading || busy || !editable}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                void onPick();
+                            }}
+                            dangerouslySetInnerHTML={{ __html: UPLOAD_ICON }}
+                            {...V}
+                        />
                         {error ? <small className="asset-empty-error" {...V}>{`取图失败：${error}`}</small> : null}
                     </span>
                 )}

@@ -158,7 +158,12 @@ export function contourMismatchOf(
 /**
  * 哪些图片节点"该去识别"（纯数据判断，界面层直接用）。
  *
- * 判据（三条同时满足）：
+ * 判据（四条同时满足）：
+ *   ⓪ 它**不是产品主图**（role = "product"）—— 产品主图只是"这张产品长什么样"的参照图，
+ *     它的行数据来自**评审报告解析**（后端一次解析出 7 项，含主图内嵌图），
+ *     不是来自把主图再喂一遍视觉模型。用户 2026-11-12 实测指出：上传主图也触发了提取，
+ *     那是多花一次模型调用、且提出来的是产品照片的"零件行"（本来就是报告里有的东西）。
+ *     要识别的是**图纸**（模板图片 / DXF 那条链）。
  *   ① 它能产出 image 形态（= 带附件的图片节点，按注册表判断，不硬编码类型）
  *   ② 它还没有任何 rows 形态（= 真身里没有识别结果）
  *   ③ 它**不在调用方给的"忙碌集合"里**
@@ -176,6 +181,8 @@ export function imagesNeedingRecognition(
     const out: { nodeId: string; imagePath: string }[] = [];
     for (const node of nodes) {
         if (skipNodeIds.has(node.id)) continue;
+        /* ⓪ 产品主图不参与识别（见上方判据）*/
+        if (businessOf(node)?.role === "product") continue;
         const produce = SOURCE_PRODUCERS.get(nodeTypeOf(node));
         if (!produce) continue;
         const sources = produce(node);

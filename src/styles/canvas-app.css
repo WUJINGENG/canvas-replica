@@ -937,7 +937,7 @@
     inset: 0;
     overflow: hidden;
     border-radius: inherit;
-    cursor: pointer;
+    cursor: default;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1012,7 +1012,75 @@
     border-radius: 10px;
     background: color-mix(in srgb, var(--accent, var(--review-selection)) 10%, transparent);
     color: var(--accent, var(--review-selection));
+
+    /* 空态图标现在是**上传按钮**（标的：只有点图标才上传）：
+       父级 .asset-card-empty 是 pointer-events:none，这里必须自己接回事件 */
+    border: 0;
+    padding: 0;
+    font: inherit;
+    cursor: pointer;
+    pointer-events: auto;
+    transition: background 0.12s ease, transform 0.12s ease;
 }
+
+.asset-empty-icon[data-v-11564ed9]:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent, var(--review-selection)) 16%, transparent);
+}
+
+.asset-empty-icon[data-v-11564ed9]:disabled {
+    cursor: default;
+    opacity: 0.45;
+}
+
+/*
+ * 更换图片角标（有图时右上角，hover 才显形）。
+ * 几何与底色照项目已有的角标按钮 .thumb-x（position/尺寸/strong 底 + strong-text 图标），
+ * 只有 hover 色不同：.thumb-x 是删除 → danger，这里是"更换" → accent。
+ * 该 hover 色项目里没有上传角标的先例，取强调色是**推**（已在提交说明中标注）。
+ */
+.asset-card-replace[data-v-11564ed9] {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    z-index: 4;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--strong) 86%, transparent);
+    color: var(--strong-text);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .22);
+    opacity: 0;
+    pointer-events: none;
+    transform: scale(.86);
+    transition: opacity .14s ease, transform .14s ease, background .12s ease;
+}
+
+.asset-card-replace[data-v-11564ed9] svg {
+    width: 12px;
+    height: 12px;
+    fill: currentColor;
+}
+
+.asset-card-body[data-v-11564ed9]:hover .asset-card-replace[data-v-11564ed9],
+.asset-card-replace[data-v-11564ed9]:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
+    transform: scale(1);
+}
+
+.asset-card-replace[data-v-11564ed9]:hover:not(:disabled) {
+    background: var(--accent);
+    color: var(--on-accent);
+}
+
+.asset-card-replace[data-v-11564ed9]:disabled {
+    cursor: default;
+}
+
 .asset-empty-icon[data-v-11564ed9] svg {
     width: 22px;
     height: 22px;
