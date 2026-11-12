@@ -2,6 +2,101 @@
 import { readFileSync, existsSync } from "node:fs";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
+
+// scripts/lib/cssCascade.ts
+function parseRules(css2) {
+  const src = css2.replace(/\/\*[\s\S]*?\*\//g, "");
+  const out = [];
+  const stack = [];
+  let buf = "";
+  let bodyStart = -1;
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src[i];
+    if (ch === "{") {
+      const head = buf.trim();
+      buf = "";
+      if (head.startsWith("@")) {
+        stack.push(head);
+        bodyStart = -1;
+      } else {
+        const bodyEnd = matchingBrace(src, i);
+        const body = src.slice(i + 1, bodyEnd);
+        for (const one of head.split(",").map((s) => s.trim())) {
+          if (!one) continue;
+          out.push({
+            sel: one.replace(/\s+/g, " "),
+            body: body.replace(/\s+/g, " ").trim(),
+            at: stack.join(" "),
+            pos: i,
+            spec: specificity(one)
+          });
+        }
+        i = bodyEnd;
+        if (stack.length) buf = "";
+      }
+      continue;
+    }
+    if (ch === "}") {
+      stack.pop();
+      buf = "";
+      continue;
+    }
+    buf += ch;
+  }
+  return out;
+}
+function matchingBrace(s, open) {
+  let d = 0;
+  for (let i = open; i < s.length; i += 1) {
+    if (s[i] === "{") d += 1;
+    else if (s[i] === "}") {
+      d -= 1;
+      if (!d) return i;
+    }
+  }
+  return s.length - 1;
+}
+function specificity(sel) {
+  const ids = (sel.match(/#[\w-]+/g) || []).length;
+  const cls = (sel.match(/\.[\w-]+/g) || []).length;
+  const attr = (sel.match(/\[[^\]]+\]/g) || []).length;
+  const pseudo = (sel.match(/::?[\w-]+/g) || []).length - (sel.match(/::[\w-]+/g) || []).length;
+  const el = (sel.match(/(^|[\s>+~])([a-z][a-z0-9-]*)/gi) || []).length;
+  return ids * 1e4 + (cls + attr + pseudo) * 100 + el;
+}
+function matches(sel, own, anc) {
+  const parts = sel.split(/[\s>+~]+/).filter(Boolean);
+  const last = parts[parts.length - 1];
+  const needCls = [...last.matchAll(/\.([\w-]+)/g)].map((x) => x[1]);
+  if (!needCls.every((c) => own.has(c))) return false;
+  const needAttrs = [...last.matchAll(/\[([\w-]+)/g)].map((x) => x[1]);
+  if (!needAttrs.every((a) => own.has(a))) return false;
+  const elName = /^([a-z][\w-]*)/i.exec(last)?.[1];
+  if (elName && !own.has(`@${elName}`)) return false;
+  for (const a of parts.slice(0, -1)) {
+    const ac = [...a.matchAll(/\.([\w-]+)/g)].map((x) => x[1]);
+    const aEl = /^([a-z][\w-]*)/i.exec(a)?.[1];
+    if (aEl && !anc.has(`@${aEl}`)) return false;
+    if (ac.length && !ac.every((c) => anc.has(c))) return false;
+  }
+  return true;
+}
+function effective(rules, prop, own, anc) {
+  let best = null;
+  const re = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`);
+  for (const r of rules) {
+    if (!matches(r.sel, own, anc)) continue;
+    const m = re.exec(r.body);
+    if (!m) continue;
+    const val = m[1].trim();
+    if (!best || r.spec > best.spec || r.spec === best.spec && r.pos > best.pos) {
+      best = { spec: r.spec, pos: r.pos, val, sel: r.sel, at: r.at };
+    }
+  }
+  return best ? { val: best.val, sel: best.sel, at: best.at } : { val: "", sel: "", at: "" };
+}
+
+// scripts/assert-bom-surface.ts
 var pass = 0;
 var fail = 0;
 var ok = (label, cond, extra) => {
@@ -132,6 +227,41 @@ function bodyStartingWith(prefix) {
   } else {
     ok("D0 \u6807\u7684 CSS \u76EE\u5F55\u5B58\u5728", false, TDIR);
   }
+}
+{
+  const rules = parseRules(css);
+  const panel = /* @__PURE__ */ new Set(["node-params", "bom-panel", "data-v-11564ed9", "@div"]);
+  const anc = /* @__PURE__ */ new Set(["canvas-app", "stage", "node", "kind-panel", "@div", "@section"]);
+  const card = /* @__PURE__ */ new Set(["biz-panel", "bom-card", "data-v-11564ed9", "@div"]);
+  const other = /* @__PURE__ */ new Set(["node-params", "data-v-11564ed9", "@div"]);
+  const win = (prop, own) => effective(rules, prop, own, anc);
+  const pBg = win("background", panel);
+  const cBg = win("background", card);
+  ok("E1 \u4E0B\u5361\u7247\u751F\u6548\u5E95\u8272 = \u4E0A\u5361\u7247\u751F\u6548\u5E95\u8272", pBg.val === cBg.val && pBg.val.length > 0, { \u9762\u677F: `${pBg.val} \u2190 ${pBg.sel}`, \u5361\u7247: `${cBg.val} \u2190 ${cBg.sel}` });
+  ok("E2 \u751F\u6548\u5E95\u8272\u5C31\u662F\u6807\u51C6\u5361\u9762\u4EE4\u724C", /--canvas-unified-node-surface/.test(pBg.val), pBg);
+  const pGlass = win("backdrop-filter", panel);
+  ok("E3 \u6BDB\u73BB\u7483\u771F\u7684\u88AB\u5173\u6389\uFF08\u504F\u9EC4/\u504F\u7070\u7684\u6765\u6E90\uFF09", /none/.test(pGlass.val), pGlass);
+  const pBorder = win("border", panel);
+  const cBorder = win("border", card);
+  ok("E4 \u8FB9\u6846\u4E0E\u6807\u51C6\u5361\u4E00\u81F4", pBorder.val.replace(/\s+/g, "") === cBorder.val.replace(/\s+/g, ""), { \u9762\u677F: pBorder.val, \u5361\u7247: cBorder.val });
+  const pShadow = win("box-shadow", panel);
+  const cShadow = win("box-shadow", card);
+  ok("E5 \u9634\u5F71\u4E0E\u6807\u51C6\u5361\u4E00\u81F4", pShadow.val.replace(/\s+/g, "") === cShadow.val.replace(/\s+/g, ""), { \u9762\u677F: pShadow.val, \u5361\u7247: cShadow.val });
+  const pRadius = win("border-radius", panel);
+  const cRadius = win("border-radius", card);
+  ok("E6 \u5706\u89D2\u4E0E\u6807\u51C6\u5361\u4E00\u81F4", pRadius.val.replace(/\s+/g, "") === cRadius.val.replace(/\s+/g, ""), { \u9762\u677F: pRadius.val, \u5361\u7247: cRadius.val });
+  const thOwn = /* @__PURE__ */ new Set(["data-v-11564ed9", "@th"]);
+  const thAnc = /* @__PURE__ */ new Set([...anc, "table-node-grid", "bom-ftable-wrap"]);
+  const thWin = effective(rules, "background", thOwn, thAnc);
+  ok("E7 BOM \u8868\u5934\u5E26\u57FA\u4E8E\u6807\u51C6\u5361\u9762\u7B97", /--canvas-unified-node-surface/.test(thWin.val), thWin);
+  const oBg = win("background", other);
+  const oGlass = win("backdrop-filter", other);
+  ok("E8 \u522B\u7684\u5361\u4E0B\u9762\u677F\u4ECD\u662F\u6807\u7684\u7684 composer", /--canvas-composer-surface/.test(oBg.val), oBg);
+  ok("E9 \u522B\u7684\u5361\u4E0B\u9762\u677F\u6BDB\u73BB\u7483\u4ECD\u5728\uFF08\u6211\u6CA1\u5168\u5C40\u5173\uFF09", /blur/.test(oGlass.val), oGlass);
+  ok(
+    "E10 \u6807\u7684\u539F\u6BDB\u73BB\u7483\u89C4\u5219\u672A\u5220\uFF08\u53EA\u88AB\u8986\u76D6\uFF09",
+    rules.some((r) => r.sel === ".node-params[data-v-11564ed9]" && /blur\(20px\)/.test(r.body))
+  );
 }
 console.log(`
 [BOM \u5E95\u8272\u4E0E\u4EE4\u724C] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);

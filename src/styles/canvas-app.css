@@ -2559,8 +2559,34 @@
  *   —— 标的自己就把 params 面板改成标准卡面。这里按同一口径，只作用在 BOM 的下卡片，
  *   不动其他卡的 .node-params（它们保持标的原样）。
  */
+/*
+ * ══ 下卡片表面统一（用户 2026-11-12 二次反馈：浅色下卡偏黄、深色偏灰）══
+ *
+ * 【根因不在底色令牌，在「毛玻璃」】标的那条 .node-params 原文（实测解析）：
+ *     background: color-mix(in srgb, var(--canvas-composer-surface) 94%, transparent)  ← 94% 半透
+ *     backdrop-filter: blur(20px)                                                      ← 模糊背后画布
+ *     border: 1px solid var(--canvas-composer-line)
+ *     box-shadow: 0 20px 56px #0f172a14
+ *   而上卡片 .biz-panel 是**实底**：
+ *     background: var(--canvas-unified-node-surface)｜border: 1px solid var(--line)｜box-shadow: var(--canvas-card-shadow)
+ *   → 半透 + 模糊 = 这块面板**透出画布背景**：浅色透出暖灰（看着偏黄）、
+ *     深色透出冷灰（看着偏灰）。上一版只换了 background 一个属性，模糊没关，
+ *     所以颜色令牌"对齐"了、观感仍然不一样 —— 那是治标没治根。
+ *
+ * 【做法】把 BOM 的下卡片面板整体换成标准卡表面：实底色 + 关模糊 + 标准边 + 标准阴影。
+ *   只作用在 .node-params.bom-panel（BOM 专属类），标的原规则一字不改；
+ *   其他卡的下面板保持标的的毛玻璃 composer 外观。
+ *   特异性 (0,2,0) 与标的那条相同，靠**文件靠后**取胜 —— 这条必须排在标的规则之后。
+ */
 .node-params.bom-panel {
     background: var(--canvas-unified-node-surface);
+    /* 关掉毛玻璃：这是"偏黄/偏灰"的真正来源，不是色号 */
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    /* 边框与阴影也统一到标准卡，否则同一底色配不同边/影还是会看着是两种面 */
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    box-shadow: var(--canvas-card-shadow);
 }
 
 /*

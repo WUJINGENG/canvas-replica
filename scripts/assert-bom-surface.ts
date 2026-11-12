@@ -12,6 +12,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
+import { parseRules, effective } from "./lib/cssCascade";
 
 let pass = 0;
 let fail = 0;
@@ -146,5 +147,64 @@ function bodyStartingWith(prefix: string): string {
     }
 }
 
+/* ══════ E 级联求解：算「这个元素最终生效的是哪条声明」══════
+ *
+ * 为什么必须这么验：上一轮我只查了「规则写了没」，结果规则被更靠后的标的规则压住
+ * 而没人发现（用户实测：浅色偏黄、深色偏灰 —— 因为毛玻璃没关）。
+ * 查字面不等于生效，只有把特异性 + 文件顺序算出来才知道屏幕上是什么。
+ * 解析器见 scripts/lib/cssCascade.ts（正确处理 @media 嵌套 —— 早先用正则拆会把
+ * 选择器和声明配错对，验出来的"生效值"是假的）。
+ */
+{
+    const rules = parseRules(css);
+
+    /* BOM 下卡片面板：div.node-params.bom-panel[data-v]，祖先 .canvas-app > .stage > .node.kind-panel */
+    const panel = new Set(["node-params", "bom-panel", "data-v-11564ed9", "@div"]);
+    const anc = new Set(["canvas-app", "stage", "node", "kind-panel", "@div", "@section"]);
+    /* BOM 上卡片本体：div.biz-panel.bom-card[data-v] */
+    const card = new Set(["biz-panel", "bom-card", "data-v-11564ed9", "@div"]);
+    /* 普通卡的下面板（没有 bom-panel）*/
+    const other = new Set(["node-params", "data-v-11564ed9", "@div"]);
+
+    const win = (prop: string, own: Set<string>) => effective(rules, prop, own, anc);
+
+    const pBg = win("background", panel);
+    const cBg = win("background", card);
+    ok("E1 下卡片生效底色 = 上卡片生效底色", pBg.val === cBg.val && pBg.val.length > 0, { 面板: `${pBg.val} ← ${pBg.sel}`, 卡片: `${cBg.val} ← ${cBg.sel}` });
+    ok("E2 生效底色就是标准卡面令牌", /--canvas-unified-node-surface/.test(pBg.val), pBg);
+
+    const pGlass = win("backdrop-filter", panel);
+    ok("E3 毛玻璃真的被关掉（偏黄/偏灰的来源）", /none/.test(pGlass.val), pGlass);
+
+    const pBorder = win("border", panel);
+    const cBorder = win("border", card);
+    ok("E4 边框与标准卡一致", pBorder.val.replace(/\s+/g, "") === cBorder.val.replace(/\s+/g, ""), { 面板: pBorder.val, 卡片: cBorder.val });
+
+    const pShadow = win("box-shadow", panel);
+    const cShadow = win("box-shadow", card);
+    ok("E5 阴影与标准卡一致", pShadow.val.replace(/\s+/g, "") === cShadow.val.replace(/\s+/g, ""), { 面板: pShadow.val, 卡片: cShadow.val });
+
+    const pRadius = win("border-radius", panel);
+    const cRadius = win("border-radius", card);
+    ok("E6 圆角与标准卡一致", pRadius.val.replace(/\s+/g, "") === cRadius.val.replace(/\s+/g, ""), { 面板: pRadius.val, 卡片: cRadius.val });
+
+    /* 表头带：生效值必须基于同一个面 */
+    const thOwn = new Set(["data-v-11564ed9", "@th"]);
+    const thAnc = new Set([...anc, "table-node-grid", "bom-ftable-wrap"]);
+    const thWin = effective(rules, "background", thOwn, thAnc);
+    ok("E7 BOM 表头带基于标准卡面算", /--canvas-unified-node-surface/.test(thWin.val), thWin);
+
+    /* 其他卡必须完全不受影响（只作用在 BOM 那条）*/
+    const oBg = win("background", other);
+    const oGlass = win("backdrop-filter", other);
+    ok("E8 别的卡下面板仍是标的的 composer", /--canvas-composer-surface/.test(oBg.val), oBg);
+    ok("E9 别的卡下面板毛玻璃仍在（我没全局关）", /blur/.test(oGlass.val), oGlass);
+
+    /* 标的原毛玻璃规则必须还在文件里（只是被压住，不是被我删）*/
+    ok("E10 标的原毛玻璃规则未删（只被覆盖）",
+        rules.some((r) => r.sel === ".node-params[data-v-11564ed9]" && /blur\(20px\)/.test(r.body)));
+}
+
 console.log(`\n[BOM 底色与令牌] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);
 if (fail) process.exit(1);
+
