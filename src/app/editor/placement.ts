@@ -53,6 +53,21 @@ export function isPlacementTool(tool: ToolId): boolean {
     return typeof TOOL_KIND[tool] === "string";
 }
 
+/**
+ * 自动落点（唯一实现）：放在已有节点的右侧，避免新卡叠在旧卡上。
+ *
+ * 原先这条规则内联在 AgentPanel（上传图纸/DXF/报告建卡时算一次）。
+ * 现在产品主图卡也要建卡（上传评审报告），两处必须落在同一个位置规则上 ——
+ * 所以提上来，调用方只传"现有节点的 x/w"。
+ *
+ * @param nodes 画布上已有节点（只需要 x 与 w）
+ * @returns 新卡左上角坐标；空画布落在 (120, 120)
+ */
+export function nextFreePosition(nodes: readonly { x: number; w: number }[]): { x: number; y: number } {
+    const rightmost = nodes.reduce((m, n) => Math.max(m, n.x + n.w), 0);
+    return { x: rightmost ? rightmost + 120 : 120, y: 120 };
+}
+
 /** 工具对应的卡片 kind */
 export function kindOfTool(tool: ToolId): string | null {
     return TOOL_KIND[tool] ?? null;

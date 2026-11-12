@@ -31,6 +31,8 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { PromptRichEditor } from "./nodes/prompt/PromptRichEditor";
+import { nextFreePosition } from "./placement";
+import { kindOfPicked, REPORT_ACCEPT } from "./business/upload";
 import { AVATAR, CHEVRON, CLOSE, FILE, IMAGE, PLUS, SEND, WELCOME } from "./nodes/agentIcons";
 import { extractModelNumber } from "./business/extractModelNumber";
 import { buildDxfBusiness } from "./business/dxf/dxf-business";
@@ -68,27 +70,8 @@ type Attach = {
 
 const newId = () => crypto.randomUUID?.() || `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
-/** 按文件名判类型 */
-function kindOf(file: File): Attach["kind"] {
-    const name = file.name.toLowerCase();
-    if (/\.dxf$/.test(name)) return "dxf";
-    /**
-     * 评审报告（.xlsx/.xls）：解析出型号/供应商/规格/尺寸/类别 + **产品主图**（不建报告卡）。
-     * 判定不只看扩展名 —— 有些系统导出无扩展名或改了名，只能靠 MIME 认：
-     *   .xlsx → application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
-     *   .xls  → application/vnd.ms-excel
-     * 两样都不中才落到 "file"（提示不支持）。
-     */
-    if (
-        /\.xlsx?$/.test(name) ||
-        file.type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
-        file.type === "application/vnd.ms-excel"
-    ) {
-        return "report";
-    }
-    if (file.type.startsWith("image/")) return "image";
-    return "file";
-}
+/* 类型判定已提到公共口 business/upload.kindOfPicked —— 产品主图卡的"一个上传入口"
+   也要按同一把尺子分流（图片 / 报告），这里不再留第二份。 */
 
 /** 读图片原始像素尺寸（照源项目 lib/image-utils.ts readImageMeta 的口径） */
 function readImageMeta(url: string): Promise<{ width: number; height: number }> {
@@ -168,7 +151,7 @@ export function AgentPanel({ open, onClose, doc, canvasId, onReportCanvasUpdated
         if (!files?.length) return;
         const next: Attach[] = [];
         for (const file of Array.from(files)) {
-            const kind = kindOf(file);
+            const kind = kindOfPicked(file);
             if (onlyImage && kind !== "image") continue;
             if (!onlyImage && kind === "image") continue;
             const url = kind === "image" ? URL.createObjectURL(file) : "";
@@ -185,11 +168,8 @@ export function AgentPanel({ open, onClose, doc, canvasId, onReportCanvasUpdated
         });
     };
 
-    /** 画布落点：放在已有节点右侧，避免叠在一起 */
-    const nextPosition = () => {
-        const rightmost = doc.nodes.reduce((m, n) => Math.max(m, n.x + n.w), 0);
-        return { x: rightmost ? rightmost + 120 : 120, y: 120 };
-    };
+    /** 画布落点：规则本身在 placement.nextFreePosition（与卡片入口共用同一份）*/
+    const nextPosition = () => nextFreePosition(doc.nodes);
 
     /**
      * 上传图片 → 建「模板图片」业务节点（照源项目 `builtin-agent.ts`）：
@@ -479,7 +459,7 @@ export function AgentPanel({ open, onClose, doc, canvasId, onReportCanvasUpdated
                                 {a.url ? (
                                     <img src={a.url} alt="" {...S} />
                                 ) : (
-                                    <i {...S}>{a.kind === "dxf" ? "DXF" : "FILE"}</i>
+                                    <i {...S}>{a.kind === "dxf" ? "DXF" : a.kind === "report" ? "报告" : "FILE"}</i>
                                 )}
                                 <button
                                     type="button"
@@ -522,7 +502,7 @@ export function AgentPanel({ open, onClose, doc, canvasId, onReportCanvasUpdated
                         <span dangerouslySetInnerHTML={{ __html: IMAGE }} {...S} />
                     </button>
                     {/* 上传文件（DXF 等） */}
-                    <button type="button" title="上传文件（DXF）" onClick={() => fileInputRef.current?.click()} {...S}>
+                    <button type="button" title="上传文件（DXF / 评审报告 xlsx）" onClick={() => fileInputRef.current?.click()} {...S}>
                         <span dangerouslySetInnerHTML={{ __html: FILE }} {...S} />
                     </button>
                     <i className="agent-toolbar-spacer" {...S} />
@@ -585,10 +565,14 @@ export function AgentPanel({ open, onClose, doc, canvasId, onReportCanvasUpdated
                         e.target.value = "";
                     }}
                 />
+                {/*
+                  * 评审报告（.xlsx/.xls）以前选不到：kindOf 认它、发送链也处理它，
+                  * 但这个 input 的 accept 只写 .dxf → 文件框里根本点不中报告（用户 2026-11-12 指出入口没做）。
+                  */}
                 <input
                     ref={fileInputRef}
                     type="file"
-                    accept=".dxf"
+                    accept={`.dxf,${REPORT_ACCEPT}`}
                     multiple
                     hidden
                     onChange={(e) => {

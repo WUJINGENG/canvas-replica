@@ -75,7 +75,9 @@ import { useViewportInteraction } from "./useViewportInteraction";
 import { AlignmentGuides } from "./view/AlignmentGuides";
 import type { MarqueeRect } from "./marquee";
 import { MENU_TOOL, QuickCreatePanel } from "./QuickCreatePanel";
-import { kindOfTool, previewClassName, previewMetaOf, previewRect } from "./placement";
+import { kindOfTool, nextFreePosition, previewClassName, previewMetaOf, previewRect } from "./placement";
+/* 评审报告：解析链的唯一实现在 business/reviewReport，这里只做"卡片入口"的薄接线（不重写解析）*/
+import { applyReviewReport, type ReportCanvasUpdate } from "./business/reviewReport";
 import { PREVIEW_ICONS } from "./previewIcons";
 import { createCardAt, createCardByMenu, createCardOfRegisteredType, isMenuAction } from "./creation";
 import { canvasNodeRegistry } from "./canvasNodeRegistry";
@@ -119,6 +121,7 @@ export function EditorStage({
     meta,
     canEdit,
     onSave,
+    onReportCanvasUpdated,
 }: {
     doc: CanvasDocState;
     /** 画布 id —— 识别任务的归属（连线触发识别时提交给后端） */
@@ -133,6 +136,11 @@ export function EditorStage({
     canEdit: boolean;
     /** 排一次保存（防抖 600ms，由 EditorShell 的持久化层落盘） */
     onSave: () => void;
+    /**
+     * 评审报告解析成功后的画布级同步（revision / 身份 / 标题）。
+     * 唯一持有者是 EditorShell 的持久化层 —— Agent 窗口与卡片入口都汇到它那一份，这里只往下传。
+     */
+    onReportCanvasUpdated?: (u: ReportCanvasUpdate) => void;
 }) {
     const stageRef = useRef<HTMLDivElement | null>(null);
     /**
@@ -705,6 +713,36 @@ export function EditorStage({
             startRecognition([imageNodeId]);
         },
         [startRecognition],
+    );
+
+    /**
+     * 产品主图卡上的「上传评审报告」入口。
+     *
+     * 只做三件事：给 ops、给落点、把画布级同步回调转给 EditorShell ——
+     * 解析、建/更新主图节点、自动连线全在 business/reviewReport 那一处（Agent 窗口用的是同一个函数），
+     * 这里不重写第二份。
+     */
+    const uploadReviewReport = useCallback(
+        async (file: File): Promise<{ ok: boolean; message: string }> => {
+            try {
+                return await applyReviewReport({
+                    file,
+                    canvasId,
+                    ops: {
+                        getNodes: () => nodes,
+                        getConnections: () => connections,
+                        patchNodes: (fn) => setNodes((prev) => fn(prev)),
+                        patchConnections: (fn) => setConnections((prev) => fn(prev) as ConnectionModel[]),
+                    },
+                    /* 落点规则与 Agent 建卡同源（placement.nextFreePosition 单点实现）*/
+                    position: nextFreePosition(nodes),
+                    onCanvasUpdated: (u) => onReportCanvasUpdated?.(u),
+                });
+            } catch (reason) {
+                return { ok: false, message: `评审报告解析失败：${reason instanceof Error ? reason.message : String(reason)}` };
+            }
+        },
+        [canvasId, nodes, connections, onReportCanvasUpdated],
     );
 
     /* 上传即识别：有附件、还没结果、且不在跑/没失败 → 自动发起（纯数据判据）*/
@@ -1546,6 +1584,7 @@ export function EditorStage({
                     onPatchNodes={(fn) => setNodes((prev) => fn(prev))}
                     recognizeState={recognizeUi}
                     onReRecognize={reRecognize}
+                    onUploadReviewReport={uploadReviewReport}
                     nestingUi={nestingUi}
                     onStartNesting={startNesting}
                     onStopNesting={stopNesting}

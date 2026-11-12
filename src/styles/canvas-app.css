@@ -960,14 +960,7 @@
     display: block;
 }
 /* 空态：与标的空资产卡的提示同款（居中、次要色、虚线无边框） */
-.asset-card-empty[data-v-11564ed9] {
-    padding: 0 14px;
-    text-align: center;
-    font-size: 11px;
-    line-height: 1.5;
-    color: var(--ink-faint, var(--ink-soft));
-    pointer-events: none;
-}
+
 /* 点行高亮框：描边 + 淡底（与用料表联动用） */
 /* 点行后在图片上亮出的文字框。
    ★ 用项目真实令牌 --accent（此前写的是不存在的 --status-warn，等于死值橙色 #f5a623）；
@@ -995,42 +988,7 @@
 }
 /* 空态上传图标：浅蓝圆角底 + 蓝图标（用户截图口径 2026-11-08）
  * 底色用 accent 的 10% 淡色，图标用 accent —— 与项目其它"可点击操作"同一色系。 */
-.asset-card-empty[data-v-11564ed9] {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    width: 100%;
-    height: 100%;
-}
-.asset-empty-icon[data-v-11564ed9] {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 10px;
-    background: color-mix(in srgb, var(--accent, var(--review-selection)) 10%, transparent);
-    color: var(--accent, var(--review-selection));
 
-    /* 空态图标现在是**上传按钮**（标的：只有点图标才上传）：
-       父级 .asset-card-empty 是 pointer-events:none，这里必须自己接回事件 */
-    border: 0;
-    padding: 0;
-    font: inherit;
-    cursor: pointer;
-    pointer-events: auto;
-    transition: background 0.12s ease, transform 0.12s ease;
-}
-
-.asset-empty-icon[data-v-11564ed9]:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--accent, var(--review-selection)) 16%, transparent);
-}
-
-.asset-empty-icon[data-v-11564ed9]:disabled {
-    cursor: default;
-    opacity: 0.45;
-}
 
 /*
  * 更换图片角标（有图时右上角，hover 才显形）。
@@ -1081,17 +1039,7 @@
     cursor: default;
 }
 
-.asset-empty-icon[data-v-11564ed9] svg {
-    width: 22px;
-    height: 22px;
-    fill: currentColor;
-}
-.asset-empty-error[data-v-11564ed9] {
-    font-size: 10px;
-    color: var(--status-danger, #e5484d);
-    text-align: center;
-    padding: 0 10px;
-}
+
 /* ══════════════════════════════════════════════════════════════
  * 轮廓预览（卡片态与全屏态共用同一个组件 ContourPreview）
  *
@@ -3331,8 +3279,6 @@ button.bom-alert:disabled {
        （排版节点的「快速/标准/深度」用的就是它）—— 这里只声明"5 个页签"这一处差异。
        列宽用 minmax(0,1fr)：5 列时 9px 字才不会撑破容器。 */
     grid-template-columns: repeat(5, minmax(0, 1fr));}
-
-
 
 
 /* 已应用操作（照 .mj-actions）*/

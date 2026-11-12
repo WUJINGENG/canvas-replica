@@ -33,6 +33,36 @@ export function pickFiles(accept: string, multiple = false): Promise<File[]> {
     });
 }
 
+/** 选中的文件属于哪一类（Agent 窗口与卡片上传入口共用这一份判定）*/
+export type PickedKind = "image" | "dxf" | "report" | "file";
+
+/**
+ * 按文件名 / MIME 判类型。原先这份判定内联在 AgentPanel，
+ * 现在产品主图卡的"一个上传入口"也要按类型分流（图片→传附件，报告→解析），
+ * 两处必须同一把尺子，所以提到公共口。
+ *
+ * 评审报告判定不只看扩展名 —— 有些系统导出无扩展名或改了名，只能靠 MIME 认：
+ *   .xlsx → application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+ *   .xls  → application/vnd.ms-excel
+ * 两样都不中才落到 "file"（调用方据此提示不支持）。
+ */
+export function kindOfPicked(file: File): PickedKind {
+    const name = file.name.toLowerCase();
+    if (/\.dxf$/.test(name)) return "dxf";
+    if (
+        /\.xlsx?$/.test(name) ||
+        file.type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
+        file.type === "application/vnd.ms-excel"
+    ) {
+        return "report";
+    }
+    if (file.type.startsWith("image/")) return "image";
+    return "file";
+}
+
+/** 报告的文件选择符（入口 accept 与上面的判定共用同一份口径）*/
+export const REPORT_ACCEPT = ".xlsx,.xls";
+
 /** 图片元数据（宽高）；src 可以是 blob:/data: URL。读失败返回 0×0（调用方自己兜底显示）。 */
 export function readImageMeta(url: string): Promise<{ width: number; height: number }> {
     return new Promise((resolve) => {

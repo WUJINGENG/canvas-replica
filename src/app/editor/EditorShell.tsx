@@ -174,6 +174,7 @@ export function EditorShell({
                     meta={identity.meta as Record<string, unknown> | undefined}
                     canEdit={persistence.canEdit}
                     onSave={requestSave}
+                    onReportCanvasUpdated={handleReportCanvasUpdated}
                 />
             {/*
               Agent 面板（外壳）—— 源码 L76025 的挂载条件 `Yo.value && C.value && !bi.value`；

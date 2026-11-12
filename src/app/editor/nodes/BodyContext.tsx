@@ -69,6 +69,14 @@ export type BodyDoc = {
     /** 让某张图重新识别（用户点"重新识别"按钮 → 走这里，唯一起点）*/
     reRecognize?: (imageNodeId: string) => void;
     /**
+     * 上传评审报告（.xlsx）→ 解析出型号/供应商/规格/尺寸/类别 + **产品主图**。
+     *
+     * 为什么是回调而不是卡片自己做完：解析要写**画布级**数据（revision、身份、标题），
+     * 那是 EditorShell 持久化层的东西；正文只负责"选一个文件"。
+     * 实现处 = EditorStage.uploadReviewReport（薄接线，内部调 business/reviewReport 唯一实现）。
+     */
+    uploadReviewReport?: (file: File) => Promise<{ ok: boolean; message: string }>;
+    /**
      * 排样运行态（**界面内存态**，按 nodeId 查）。
      *
      * 和 recognizeState 同构：刷新页面自然为空、不进撤销栈、不进节点文档。
@@ -189,6 +197,7 @@ export function BodyDocProvider({
     highlightedRid,
     recognizeState,
     onReRecognize,
+    onUploadReviewReport,
     nestingUi,
     onStartNesting,
     onStopNesting,
@@ -230,6 +239,8 @@ export function BodyDocProvider({
     onHighlightRid?: (rid: string) => void;
     recognizeState?: Record<string, { status: string; done: number; total: number; error?: string }>;
     onReRecognize?: (imageNodeId: string) => void;
+    /** 卡片上的「上传评审报告」入口走这里（见 BodyDoc.uploadReviewReport）*/
+    onUploadReviewReport?: (file: File) => Promise<{ ok: boolean; message: string }>;
     nestingUi?: NestingUiMap;
     onStartNesting?: (nodeId: string, bucketKey?: string) => void;
     onStopNesting?: (nodeId: string) => void;
@@ -292,6 +303,7 @@ export function BodyDocProvider({
         highlightedRid,
         recognizeState,
         reRecognize: onReRecognize,
+        uploadReviewReport: onUploadReviewReport,
         nestingUi,
         onStartNesting,
         onStopNesting,

@@ -2753,6 +2753,90 @@ var init_producers = __esm({
   }
 });
 
+// src/app/editor/placement.ts
+var placement_exports = {};
+__export(placement_exports, {
+  defaultSize: () => defaultSize,
+  isPlacementTool: () => isPlacementTool,
+  kindOfTool: () => kindOfTool,
+  nextFreePosition: () => nextFreePosition,
+  previewClassName: () => previewClassName,
+  previewLabel: () => previewLabel,
+  previewMetaOf: () => previewMetaOf,
+  previewRect: () => previewRect
+});
+function isPlacementTool(tool) {
+  return typeof TOOL_KIND[tool] === "string";
+}
+function nextFreePosition(nodes) {
+  const rightmost = nodes.reduce((m, n) => Math.max(m, n.x + n.w), 0);
+  return { x: rightmost ? rightmost + 120 : 120, y: 120 };
+}
+function kindOfTool(tool) {
+  return TOOL_KIND[tool] ?? null;
+}
+function defaultSize(kind) {
+  return SIZES[kind] ?? FALLBACK;
+}
+function previewRect(point, size, scale) {
+  const w = size.w * scale;
+  const h = size.h * scale;
+  return { left: point.x - w / 2, top: point.y - h / 2, width: w, height: h };
+}
+function previewLabel(kind) {
+  return PREVIEW_LABEL[kind] ?? "\u751F\u6210\u5361\u7247";
+}
+function previewMetaOf(def, kind) {
+  if (def?.defaultSize && def.title) {
+    return { label: def.title, size: { w: def.defaultSize.width, h: def.defaultSize.height } };
+  }
+  return { label: previewLabel(kind), size: defaultSize(kind) };
+}
+function previewClassName(kind) {
+  return `placement-preview preview-${kind}`;
+}
+var TOOL_KIND, SIZES, FALLBACK, PREVIEW_LABEL;
+var init_placement = __esm({
+  "src/app/editor/placement.ts"() {
+    "use strict";
+    TOOL_KIND = {
+      prompt: "prompt",
+      image: "image",
+      "image-compare": "image-compare",
+      group: "group",
+      junction: "junction",
+      sticky: "sticky",
+      generator: "generator",
+      llm: "llm",
+      table: "table"
+    };
+    SIZES = {
+      sticky: { w: 240, h: 220 },
+      prompt: { w: 300, h: 180 },
+      "image-compare": { w: 520, h: 340 },
+      mosaic: { w: 380, h: 300 },
+      group: { w: 560, h: 380 },
+      junction: { w: 68, h: 42 },
+      generator: { w: 300, h: 380 },
+      llm: { w: 360, h: 310 },
+      table: { w: 520, h: 320 }
+    };
+    FALLBACK = { w: 300, h: 220 };
+    PREVIEW_LABEL = {
+      sticky: "\u4FBF\u7B7E",
+      prompt: "\u6587\u672C\u8282\u70B9",
+      image: "\u4E0A\u4F20",
+      "image-compare": "\u56FE\u50CF\u5BF9\u6BD4",
+      mosaic: "\u56FE\u7247\u62FC\u63A5",
+      group: "\u5206\u7EC4",
+      junction: "\u8F6C\u63A5\u70B9",
+      llm: "LLM \u8282\u70B9",
+      table: "\u591A\u7EF4\u8868\u683C",
+      generator: "\u751F\u6210\u5361\u7247"
+    };
+  }
+});
+
 // scripts/assert-image-upload.ts
 import { readFileSync } from "node:fs";
 
@@ -2859,12 +2943,14 @@ var mk = (nodeType, role, extra = {}) => ({
   const src = readFileSync("src/app/editor/business/nodes/ImageBizNode.tsx", "utf8");
   ok("B1 \u5361\u4F53\u6CA1\u6709 onClick \u4E0A\u4F20", !/className="asset-card-body"[\s\S]{0,200}onClick=\{\(\) => void onPick\(\)\}/.test(src));
   ok("B2 \u5361\u4F53\u4E0D\u518D\u541E pointerdown\uFF08\u5426\u5219\u56FE\u7247\u533A\u62D6\u4E0D\u52A8\u5361\u7247\uFF09", !/className="asset-card-body"\s*\n\s*onPointerDown/.test(src));
-  ok("B3 \u7A7A\u6001\u56FE\u6807\u662F button", /className="asset-empty-icon"[\s\S]{0,400}onClick=/.test(src));
-  ok("B4 \u7A7A\u6001\u56FE\u6807\u70B9\u51FB\u8C03 onPick", /className="asset-empty-icon"[\s\S]{0,600}void onPick\(\)/.test(src));
+  ok("B3 \u4E0A\u4F20\u5165\u53E3\u662F button\uFF08\u6807\u7684\u4E5F\u662F button\uFF09", /className="image-node-empty"[\s\S]{0,400}onClick=/.test(src));
+  ok("B3b \u4E0A\u4F20\u6309\u94AE\u7528\u6807\u7684\u7C7B image-node-empty", /className="image-node-empty"/.test(src));
+  ok("B4 \u8BE5\u6309\u94AE\u70B9\u51FB\u8C03 onPick", /className="image-node-empty"[\s\S]{0,700}void onPick\(\)/.test(src));
+  ok("B4b \u56FE\u6807\u7528\u6807\u7684\u5E38\u91CF pv\uFF08\u9010\u5B57\uFF0C\u542B xmlns\uFF09", /const UPLOAD_ICON =\s*\n?\s*'<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 256 256"/.test(src));
   ok("B5 \u6709\u56FE\u65F6\u6709\u300C\u66F4\u6362\u56FE\u7247\u300D\u89D2\u6807\u6309\u94AE", /className="asset-card-replace"[\s\S]{0,600}void onPick\(\)/.test(src));
   ok("B6 \u4EA7\u54C1\u4E3B\u56FE\u4E0D\u6E32\u67D3\u300C\u91CD\u65B0\u8BC6\u522B\u300D", /attachment\?\.path && !isProduct && doc\.reRecognize/.test(src));
   ok("B8 \u4E0A\u4F20\u53EA\u6709\u4E00\u4E2A\u5165\u53E3\u51FD\u6570 onPick", (src.match(/const onPick = async/g) || []).length === 1);
-  ok("B9 \u4E0A\u4F20\u8D70\u516C\u5171\u53E3 upload.ts", /from "\.\.\/upload"/.test(src) && /pickFiles\("image\/\*"\)/.test(src));
+  ok("B9 \u4E0A\u4F20\u8D70\u516C\u5171\u53E3 upload.ts", /from "\.\.\/upload"/.test(src) && /pickFiles\(/.test(src));
 }
 {
   const css = readFileSync("src/styles/canvas-app.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -2875,11 +2961,43 @@ var mk = (nodeType, role, extra = {}) => ({
     return css.slice(open + 1, css.indexOf("}", open)).replace(/\s+/g, " ");
   };
   ok("C1 \u5361\u4F53\u5149\u6807\u4E0D\u662F\u624B\u578B", !/cursor:\s*pointer/.test(body(".asset-card-body[data-v-11564ed9]")));
-  const icon = body(".asset-empty-icon[data-v-11564ed9]");
-  ok("C2 \u7A7A\u6001\u56FE\u6807\u80FD\u63A5\u56DE\u70B9\u51FB\uFF08\u7236\u7EA7 pointer-events:none\uFF09", /pointer-events:\s*auto/.test(icon) && /border:\s*0/.test(icon));
-  ok("C3 \u56FE\u6807 hover \u6709\u53CD\u9988", /asset-empty-icon\[data-v-11564ed9\]:hover/.test(css));
+  const emptyBtn = body(".image-node-empty[data-v-11564ed9]");
+  ok("C2 \u4E0A\u4F20\u6309\u94AE = \u6807\u7684 .image-node-empty \u6837\u5F0F", /width:42px/.test(emptyBtn) && /height:42px/.test(emptyBtn) && /border-radius:11px/.test(emptyBtn), emptyBtn.slice(0, 120));
+  ok("C3 \u6309\u94AE\u5E95\u8272/\u6587\u5B57\u8D70 accent \u4EE4\u724C", /var\(--accent\)/.test(emptyBtn));
+  ok("C3b \u6309\u94AE hover \u6709\u53CD\u9988\uFF08\u6807\u7684\u539F\u6837 17% + scale\uFF09", /image-node-empty\[data-v-11564ed9\]:hover/.test(css) && /scale\(1\.05\)/.test(css));
+  ok("C3c \u81EA\u9020\u7684 .asset-empty-* \u5DF2\u6E05\u5E72\u51C0", !/\.asset-empty-|\.asset-card-empty/.test(css));
   ok("C4 \u89D2\u6807\u6309\u94AE\u5B58\u5728\u4E14\u9ED8\u8BA4\u9690\u85CF\u3001hover \u663E\u5F62", /asset-card-replace\[data-v-11564ed9\] \{[^}]*opacity:\s*0/.test(css) && /asset-card-body\[data-v-11564ed9\]:hover \.asset-card-replace/.test(css));
   ok("C5 \u89D2\u6807\u5E95\u8272\u8D70\u4EE4\u724C\uFF08\u7167 .thumb-x \u7684 strong/strong-text\uFF09", /var\(--strong\)/.test(body(".asset-card-replace[data-v-11564ed9]")));
+}
+{
+  const CARD = readFileSync("src/app/editor/business/nodes/ImageBizNode.tsx", "utf8");
+  const AGENT = readFileSync("src/app/editor/AgentPanel.tsx", "utf8");
+  const STAGE = readFileSync("src/app/editor/EditorStage.tsx", "utf8");
+  const SHELL = readFileSync("src/app/editor/EditorShell.tsx", "utf8");
+  const UPLOAD = readFileSync("src/app/editor/business/upload.ts", "utf8");
+  const CSS = readFileSync("src/styles/canvas-app.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  ok("D1 \u6CA1\u6709\u7B2C\u4E8C\u4E2A\u4E0A\u4F20\u56FE\u6807\uFF08\u8868\u683C\u56FE\u6807\u5DF2\u64A4\uFF09", !CARD.includes("REPORT_ICON") && !CARD.includes("asset-card-report"));
+  ok("D2 CSS \u91CC\u62A5\u544A\u89D2\u6807/\u53CC\u56FE\u6807\u5BB9\u5668\u5DF2\u5220", !CSS.includes(".asset-card-report") && !CSS.includes(".asset-empty-actions"));
+  const iconButtons = (CARD.match(/className="image-node-empty"/g) || []).length;
+  ok("D3 \u4E0A\u4F20\u6309\u94AE\u53EA\u6709 1 \u4E2A", iconButtons === 1, iconButtons);
+  ok("D4 \u5165\u53E3 accept \u540C\u65F6\u542B\u56FE\u7247\u4E0E\u62A5\u544A", /pickFiles\(canReport \? `image\/\*,\$\{REPORT_ACCEPT\}` : "image\/\*"\)/.test(CARD));
+  ok("D5 \u5206\u6D41\u7528\u516C\u5171\u53E3\u5224\u5B9A\uFF0C\u5361\u91CC\u4E0D\u91CD\u5199\u89C4\u5219", /kindOfPicked\(file\) === "report"/.test(CARD) && !/xlsx\?\$/.test(CARD));
+  ok("D6 \u53EA\u6709\u4EA7\u54C1\u4E3B\u56FE\u5361\u6536\u62A5\u544A", /const canReport = isProduct && Boolean\(doc\.uploadReviewReport\)/.test(CARD));
+  ok("D7 \u5224\u5B9A\u5B9E\u73B0\u53EA\u5728 upload.ts", /export function kindOfPicked/.test(UPLOAD) && !/function kindOf\(/.test(AGENT));
+  ok("D8 \u843D\u70B9\u89C4\u5219\u53EA\u5728 placement.ts", /export function nextFreePosition/.test(readFileSync("src/app/editor/placement.ts", "utf8")) && !/rightmost \+ 120/.test(AGENT));
+  const implFiles = [
+    ["business/reviewReport.ts", /export async function applyReviewReport/]
+  ];
+  ok("D10 \u89E3\u6790\u5B9E\u73B0\u552F\u4E00", implFiles.every(([f, re]) => new RegExp(re.source).test(readFileSync(`src/app/editor/${f}`, "utf8"))));
+  ok("D11 \u5361\u7247\u56DE\u8C03\u8D70\u540C\u4E00\u5B9E\u73B0\uFF08EditorStage \u4E0D\u91CD\u5199\u89E3\u6790\uFF09", /await applyReviewReport\(\{/.test(STAGE) && !/uploadReviewReport\(canvasId/.test(STAGE));
+  ok("D12 \u753B\u5E03\u7EA7\u540C\u6B65\u4ECD\u6C47\u5230 EditorShell \u90A3\u4E00\u4EFD", /onReportCanvasUpdated=\{handleReportCanvasUpdated\}/.test(SHELL));
+}
+{
+  const { nextFreePosition: nextFreePosition2 } = await Promise.resolve().then(() => (init_placement(), placement_exports));
+  const empty = nextFreePosition2([]);
+  ok("E1 \u7A7A\u753B\u5E03\u843D\u70B9 (120,120)", JSON.stringify(empty) === JSON.stringify({ x: 120, y: 120 }), empty);
+  const busy = nextFreePosition2([{ x: 0, w: 300 }, { x: 500, w: 360 }, { x: 100, w: 200 }]);
+  ok("E2 \u843D\u70B9 = \u6700\u53F3\u8FB9\u754C + 120", JSON.stringify(busy) === JSON.stringify({ x: 980, y: 120 }), busy);
 }
 console.log(`
 [\u56FE\u7247\u5361\u4E0A\u4F20\u4E0E\u8BC6\u522B] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);

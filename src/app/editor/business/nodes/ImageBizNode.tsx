@@ -28,7 +28,7 @@ import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { BUSINESS_NODE_TYPES } from "../plugin";
 import { businessOf, withBusiness } from "../types";
-import { attachmentPreviewUrl, pickFiles, readImageMeta } from "../upload";
+import { attachmentPreviewUrl, kindOfPicked, pickFiles, readImageMeta, REPORT_ACCEPT } from "../upload";
 import { getBackend } from "../../../platform/backend";
 import { isNodeBusy } from "../run";
 
@@ -41,12 +41,17 @@ const ASSET_ICON =
     '<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H216V154.69l-41.37-41.38a16,16,0,0,0-22.63,0L92,173.37,68,149.37a16,16,0,0,0-22.63,0L40,154.69ZM40,200V175.31l16-16,35.31,35.32a8,8,0,0,0,11.32,0L164,133l52,52v15Z"/></svg>';
 
 /**
- * 空态上传图标（用户截图口径 2026-11-08）：文件 + 向上箭头。
- * 只在"还没上传图片"时显示在卡片正中，配浅蓝圆角底 —— 图标本身就是"点这里上传"的提示，
- * 不再在卡里放大段说明文字（那样卡片像说明书，不像资产卡）。
+ * 上传图标 = 标的常量 `pv`（app-deobfuscated.js L70288 的 `image-node-empty` 分支用的就是它，
+ * 逐字照抄，含 xmlns）。
+ *
+ * 查证过程（都写过脚本、读过原文，不是猜）：
+ *   · 标的"文件"形状的图标常量只有三个：pv / $Q / Ka
+ *   · $Q → "导入完整画布包"按钮（L67130），不是资产卡
+ *   · Ka → 文件类占位（canvas-node-overview-placeholder 等）
+ *   · pv  → **image-node-empty**（图片卡空态）← 就是本卡该用的这个
  */
 const UPLOAD_ICON =
-    '<svg viewBox="0 0 256 256" fill="currentColor"><path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Zm-42.34-61.66a8,8,0,0,1,0,11.32L136,187.31V144a8,8,0,0,0-16,0v43.31l-21.66-21.65a8,8,0,0,1,11.32-11.32L120,164.69l10.34-10.35A8,8,0,0,1,157.66,154.34Z"/></svg>';
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Zm-42.34-77.66a8,8,0,0,1-11.32,11.32L136,139.31V184a8,8,0,0,1-16,0V139.31l-10.34,10.35a8,8,0,0,1-11.32-11.32l24-24a8,8,0,0,1,11.32,0Z"/></svg>';
 
 export function ImageBizNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
@@ -57,11 +62,17 @@ export function ImageBizNode({ node }: NodeBodyProps) {
     const attachment = biz?.attachment;
     const isProduct = node.nodeType === BUSINESS_NODE_TYPES.productImage;
     const busy = isNodeBusy(node);
+    /**
+     * 这一个上传入口能不能收评审报告：只有产品主图卡能（报告里带着主图，是它的正路来源）。
+     * 模板图卡收了报告没有意义，所以它的入口只收图片。
+     */
+    const canReport = isProduct && Boolean(doc.uploadReviewReport);
 
     const [src, setSrc] = useState("");
-    const [error, setError] = useState("");
     const [uploading, setUploading] = useState(false);
     const [notice, setNotice] = useState("");
+    /** 报告解析中（后端解析 + 建/更新主图节点，期间入口禁用，避免连点建两张）*/
+    const [reportBusy, setReportBusy] = useState(false);
     /** 文件名就地编辑（标的：input 聚焦才可改，失焦/回车落库） */
     const [nameDraft, setNameDraft] = useState<string | null>(null);
     const objectUrlRef = useRef("");
@@ -73,7 +84,6 @@ export function ImageBizNode({ node }: NodeBodyProps) {
             return;
         }
         let alive = true;
-        setError("");
         attachmentPreviewUrl(path, attachment?.mimeType || "image/png")
             .then((url) => {
                 if (!alive) {
@@ -85,7 +95,8 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                 setSrc(url);
             })
             .catch((reason: unknown) => {
-                if (alive) setError(reason instanceof Error ? reason.message : String(reason));
+                /* 取图失败写到 notice（标的没有单独的取图错误位，避免造第二个提示区）*/
+                if (alive) setNotice(`取图失败：${reason instanceof Error ? reason.message : String(reason)}`);
             });
         return () => {
             alive = false;
@@ -118,11 +129,8 @@ export function ImageBizNode({ node }: NodeBodyProps) {
         return hit?.box ?? null;
     }, [doc, node]);
 
-    /** 上传/换图：走公共口（upload.ts）；成功后写回节点 */
-    const onPick = async () => {
-        if (!editable || uploading || busy) return;
-        const [file] = await pickFiles("image/*");
-        if (!file) return;
+    /** 上传图片/换图：走公共口（upload.ts）；成功后写回节点 */
+    const uploadImage = async (file: File) => {
         setUploading(true);
         setNotice("");
         try {
@@ -160,6 +168,44 @@ export function ImageBizNode({ node }: NodeBodyProps) {
         }
     };
 
+    /**
+     * 解析评审报告 → 型号/供应商/规格/尺寸/类别 + **产品主图**（不建报告卡）。
+     *
+     * 与 Agent 窗口那条是同一条实现（business/reviewReport.applyReviewReport），
+     * 卡这里只负责"把结果念出来"；解析与写画布由注入的回调做（它才有 canvasId 与持久化同步）。
+     */
+    const parseReport = async (file: File) => {
+        setReportBusy(true);
+        setNotice("");
+        try {
+            const done = await doc.uploadReviewReport?.(file);
+            if (done) setNotice(done.message);
+        } catch (reason) {
+            setNotice(`报告解析失败：${reason instanceof Error ? reason.message : String(reason)}`);
+        } finally {
+            setReportBusy(false);
+        }
+    };
+
+    /**
+     * **唯一**上传入口（标的口径：卡上只有这一个上传图标）。
+     *
+     * 选一次文件，按类型分流：
+     *   · 评审报告（xlsx/xls）→ 解析（只有产品主图卡收报告 —— 模板图卡的报告没有意义）
+     *   · 其它 → 当图片上传
+     * 判定用公共口 kindOfPicked（与 Agent 窗口同一把尺子），不在这里再写一遍规则。
+     */
+    const onPick = async () => {
+        if (!editable || uploading || reportBusy || busy) return;
+        const [file] = await pickFiles(canReport ? `image/*,${REPORT_ACCEPT}` : "image/*");
+        if (!file) return;
+        if (canReport && kindOfPicked(file) === "report") {
+            await parseReport(file);
+            return;
+        }
+        await uploadImage(file);
+    };
+
     /** 文件名落库（标的 M9 的等价：失焦/回车时写 title） */
     const commitName = () => {
         const next = (nameDraft ?? "").trim();
@@ -177,6 +223,8 @@ export function ImageBizNode({ node }: NodeBodyProps) {
     const recognizing = recog?.status === "running" || recog?.status === "pending";
     const statusText = uploading
         ? "上传中…"
+        : reportBusy
+          ? "报告解析中…"
         : recognizing
           ? `识别中 ${recog?.done ?? 0}/${recog?.total ?? 0}`
           : recog?.status === "failed"
@@ -268,8 +316,8 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                         <button
                             type="button"
                             className="asset-card-replace"
-                            title="更换图片"
-                            aria-label="更换图片"
+                            title={canReport ? "更换主图 / 上传评审报告" : "更换图片"}
+                            aria-label={canReport ? "更换主图或上传评审报告" : "更换图片"}
                             disabled={uploading || busy || !editable}
                             onPointerDown={(e) => e.stopPropagation()}
                             onClick={(e) => {
@@ -293,25 +341,31 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                         ) : null}
                     </span>
                 ) : (
-                    /* 空态：中间一个上传图标（浅蓝圆角底），图标本身就是"点这里上传"的提示 */
-                    <span className="asset-card-empty" {...V}>
-                        {/* 上传入口 = 图标本身（标的口径：点图标才上传）*/}
-                        <button
-                            type="button"
-                            className="asset-empty-icon"
-                            title="上传图片"
-                            aria-label="上传图片"
-                            disabled={uploading || busy || !editable}
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                void onPick();
-                            }}
-                            dangerouslySetInnerHTML={{ __html: UPLOAD_ICON }}
-                            {...V}
-                        />
-                        {error ? <small className="asset-empty-error" {...V}>{`取图失败：${error}`}</small> : null}
-                    </span>
+                    /*
+                     * 上传按钮 —— **逐字照标的**（app-deobfuscated.js L70277-70290）：
+                     *   c("button", { class: "image-node-empty", onPointerdown: stop, onClick: 上传 },
+                     *     [ i("span", { innerHTML: ee(pv) }) ])
+                     * 标的这里就是一个 <button>，不是"空态提示块"：点它即上传。
+                     * 样式也直接用标的类 .image-node-empty（42×42 / radius 11 / accent 10% 底 /
+                     * hover 17% + scale 1.05），不再用我自己造的 .asset-empty-*。
+                     *
+                     * 本卡只多一件事：产品主图的按钮同时收「评审报告」，选完按类型分流。
+                     */
+                    <button
+                        type="button"
+                        className="image-node-empty"
+                        title={canReport ? "上传主图或评审报告（xlsx）" : "上传图片"}
+                        aria-label={canReport ? "上传主图或评审报告" : "上传图片"}
+                        disabled={uploading || busy || reportBusy || !editable}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            void onPick();
+                        }}
+                        {...V}
+                    >
+                        <span dangerouslySetInnerHTML={{ __html: UPLOAD_ICON }} {...V} />
+                    </button>
                 )}
             </div>
             {notice ? (

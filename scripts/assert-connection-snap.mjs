@@ -18977,6 +18977,16 @@ function pickFiles(accept, multiple = false) {
     input.click();
   });
 }
+function kindOfPicked(file) {
+  const name = file.name.toLowerCase();
+  if (/\.dxf$/.test(name)) return "dxf";
+  if (/\.xlsx?$/.test(name) || file.type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" || file.type === "application/vnd.ms-excel") {
+    return "report";
+  }
+  if (file.type.startsWith("image/")) return "image";
+  return "file";
+}
+var REPORT_ACCEPT = ".xlsx,.xls";
 function readImageMeta(url) {
   return new Promise((resolve) => {
     const img = new Image();
@@ -27788,7 +27798,7 @@ var import_react14 = __toESM(require_react(), 1);
 var import_jsx_runtime15 = __toESM(require_jsx_runtime(), 1);
 var RETRY_ICON = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,128a96,96,0,1,1-28.12-67.88V32a8,8,0,0,1,16,0v48a8,8,0,0,1-8,8H156a8,8,0,0,1,0-16h27.42A80,80,0,1,0,208,128a8,8,0,0,1,16,0Z"/></svg>';
 var ASSET_ICON = '<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H216V154.69l-41.37-41.38a16,16,0,0,0-22.63,0L92,173.37,68,149.37a16,16,0,0,0-22.63,0L40,154.69ZM40,200V175.31l16-16,35.31,35.32a8,8,0,0,0,11.32,0L164,133l52,52v15Z"/></svg>';
-var UPLOAD_ICON = '<svg viewBox="0 0 256 256" fill="currentColor"><path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Zm-42.34-61.66a8,8,0,0,1,0,11.32L136,187.31V144a8,8,0,0,0-16,0v43.31l-21.66-21.65a8,8,0,0,1,11.32-11.32L120,164.69l10.34-10.35A8,8,0,0,1,157.66,154.34Z"/></svg>';
+var UPLOAD_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Zm-42.34-77.66a8,8,0,0,1-11.32,11.32L136,139.31V184a8,8,0,0,1-16,0V139.31l-10.34,10.35a8,8,0,0,1-11.32-11.32l24-24a8,8,0,0,1,11.32,0Z"/></svg>';
 function ImageBizNode({ node }) {
   const doc = useBodyDoc();
   const editable = doc.editable(node.id);
@@ -27796,10 +27806,11 @@ function ImageBizNode({ node }) {
   const attachment = biz?.attachment;
   const isProduct = node.nodeType === BUSINESS_NODE_TYPES.productImage;
   const busy = isNodeBusy(node);
+  const canReport = isProduct && Boolean(doc.uploadReviewReport);
   const [src, setSrc] = (0, import_react14.useState)("");
-  const [error, setError] = (0, import_react14.useState)("");
   const [uploading, setUploading] = (0, import_react14.useState)(false);
   const [notice, setNotice] = (0, import_react14.useState)("");
+  const [reportBusy, setReportBusy] = (0, import_react14.useState)(false);
   const [nameDraft, setNameDraft] = (0, import_react14.useState)(null);
   const objectUrlRef = (0, import_react14.useRef)("");
   (0, import_react14.useEffect)(() => {
@@ -27809,7 +27820,6 @@ function ImageBizNode({ node }) {
       return;
     }
     let alive = true;
-    setError("");
     attachmentPreviewUrl(path, attachment?.mimeType || "image/png").then((url) => {
       if (!alive) {
         URL.revokeObjectURL(url);
@@ -27819,7 +27829,7 @@ function ImageBizNode({ node }) {
       objectUrlRef.current = url;
       setSrc(url);
     }).catch((reason) => {
-      if (alive) setError(reason instanceof Error ? reason.message : String(reason));
+      if (alive) setNotice(`\u53D6\u56FE\u5931\u8D25\uFF1A${reason instanceof Error ? reason.message : String(reason)}`);
     });
     return () => {
       alive = false;
@@ -27838,10 +27848,7 @@ function ImageBizNode({ node }) {
     const hit = own.find((r2) => r2.rid === rid);
     return hit?.box ?? null;
   }, [doc, node]);
-  const onPick = async () => {
-    if (!editable || uploading || busy) return;
-    const [file] = await pickFiles("image/*");
-    if (!file) return;
+  const uploadImage = async (file) => {
     setUploading(true);
     setNotice("");
     try {
@@ -27877,6 +27884,28 @@ function ImageBizNode({ node }) {
       setUploading(false);
     }
   };
+  const parseReport = async (file) => {
+    setReportBusy(true);
+    setNotice("");
+    try {
+      const done = await doc.uploadReviewReport?.(file);
+      if (done) setNotice(done.message);
+    } catch (reason) {
+      setNotice(`\u62A5\u544A\u89E3\u6790\u5931\u8D25\uFF1A${reason instanceof Error ? reason.message : String(reason)}`);
+    } finally {
+      setReportBusy(false);
+    }
+  };
+  const onPick = async () => {
+    if (!editable || uploading || reportBusy || busy) return;
+    const [file] = await pickFiles(canReport ? `image/*,${REPORT_ACCEPT}` : "image/*");
+    if (!file) return;
+    if (canReport && kindOfPicked(file) === "report") {
+      await parseReport(file);
+      return;
+    }
+    await uploadImage(file);
+  };
   const commitName = () => {
     const next = (nameDraft ?? "").trim();
     setNameDraft(null);
@@ -27885,7 +27914,7 @@ function ImageBizNode({ node }) {
   };
   const recog = doc.recognizeState?.[node.id];
   const recognizing = recog?.status === "running" || recog?.status === "pending";
-  const statusText = uploading ? "\u4E0A\u4F20\u4E2D\u2026" : recognizing ? `\u8BC6\u522B\u4E2D ${recog?.done ?? 0}/${recog?.total ?? 0}` : recog?.status === "failed" ? "\u8BC6\u522B\u5931\u8D25" : recog?.status === "done" ? "\u5DF2\u8BC6\u522B" : attachment?.path ? "\u5C31\u7EEA" : "\u672A\u4E0A\u4F20";
+  const statusText = uploading ? "\u4E0A\u4F20\u4E2D\u2026" : reportBusy ? "\u62A5\u544A\u89E3\u6790\u4E2D\u2026" : recognizing ? `\u8BC6\u522B\u4E2D ${recog?.done ?? 0}/${recog?.total ?? 0}` : recog?.status === "failed" ? "\u8BC6\u522B\u5931\u8D25" : recog?.status === "done" ? "\u5DF2\u8BC6\u522B" : attachment?.path ? "\u5C31\u7EEA" : "\u672A\u4E0A\u4F20";
   return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "asset-card-meta", onPointerDown: (e) => e.stopPropagation(), ...V, children: [
       /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "asset-meta-icon", dangerouslySetInnerHTML: { __html: ASSET_ICON }, ...V }),
@@ -27947,8 +27976,8 @@ function ImageBizNode({ node }) {
         {
           type: "button",
           className: "asset-card-replace",
-          title: "\u66F4\u6362\u56FE\u7247",
-          "aria-label": "\u66F4\u6362\u56FE\u7247",
+          title: canReport ? "\u66F4\u6362\u4E3B\u56FE / \u4E0A\u4F20\u8BC4\u5BA1\u62A5\u544A" : "\u66F4\u6362\u56FE\u7247",
+          "aria-label": canReport ? "\u66F4\u6362\u4E3B\u56FE\u6216\u4E0A\u4F20\u8BC4\u5BA1\u62A5\u544A" : "\u66F4\u6362\u56FE\u7247",
           disabled: uploading || busy || !editable,
           onPointerDown: (e) => e.stopPropagation(),
           onClick: (e) => {
@@ -27973,27 +28002,33 @@ function ImageBizNode({ node }) {
         }
       ) : null
     ] }) : (
-      /* 空态：中间一个上传图标（浅蓝圆角底），图标本身就是"点这里上传"的提示 */
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("span", { className: "asset-card-empty", ...V, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
-          "button",
-          {
-            type: "button",
-            className: "asset-empty-icon",
-            title: "\u4E0A\u4F20\u56FE\u7247",
-            "aria-label": "\u4E0A\u4F20\u56FE\u7247",
-            disabled: uploading || busy || !editable,
-            onPointerDown: (e) => e.stopPropagation(),
-            onClick: (e) => {
-              e.stopPropagation();
-              void onPick();
-            },
-            dangerouslySetInnerHTML: { __html: UPLOAD_ICON },
-            ...V
-          }
-        ),
-        error ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("small", { className: "asset-empty-error", ...V, children: `\u53D6\u56FE\u5931\u8D25\uFF1A${error}` }) : null
-      ] })
+      /*
+       * 上传按钮 —— **逐字照标的**（app-deobfuscated.js L70277-70290）：
+       *   c("button", { class: "image-node-empty", onPointerdown: stop, onClick: 上传 },
+       *     [ i("span", { innerHTML: ee(pv) }) ])
+       * 标的这里就是一个 <button>，不是"空态提示块"：点它即上传。
+       * 样式也直接用标的类 .image-node-empty（42×42 / radius 11 / accent 10% 底 /
+       * hover 17% + scale 1.05），不再用我自己造的 .asset-empty-*。
+       *
+       * 本卡只多一件事：产品主图的按钮同时收「评审报告」，选完按类型分流。
+       */
+      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+        "button",
+        {
+          type: "button",
+          className: "image-node-empty",
+          title: canReport ? "\u4E0A\u4F20\u4E3B\u56FE\u6216\u8BC4\u5BA1\u62A5\u544A\uFF08xlsx\uFF09" : "\u4E0A\u4F20\u56FE\u7247",
+          "aria-label": canReport ? "\u4E0A\u4F20\u4E3B\u56FE\u6216\u8BC4\u5BA1\u62A5\u544A" : "\u4E0A\u4F20\u56FE\u7247",
+          disabled: uploading || busy || reportBusy || !editable,
+          onPointerDown: (e) => e.stopPropagation(),
+          onClick: (e) => {
+            e.stopPropagation();
+            void onPick();
+          },
+          ...V,
+          children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { dangerouslySetInnerHTML: { __html: UPLOAD_ICON }, ...V })
+        }
+      )
     ) }),
     notice ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("small", { className: "asset-card-notice", ...V, children: notice }) : null
   ] });
