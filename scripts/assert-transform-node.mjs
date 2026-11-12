@@ -3215,64 +3215,87 @@ function TransformControls({ node, rows, onAdd, editable }) {
   }, [node]);
   const disabled = !editable || rows.length <= 1;
   const noSpec = !spec2;
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "transform-controls", ...V, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "transform-row", ...V, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "transform-group", ...V, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Select, { value: spec2, onChange: setSpec, placeholder: "\u9009\u89C4\u683C", options: specs, disabled }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-          "button",
-          {
-            type: "button",
-            className: "transform-btn danger",
-            title: noSpec ? "\u5148\u9009\u8981\u5220\u9664\u7684\u89C4\u683C" : `\u5220\u9664\u300C${spec2}\u300D\u8FD9\u4E2A\u89C4\u683C\uFF08\u6574\u884C\u53EA\u4E3A\u5B83\u670D\u52A1\u65F6\u6574\u884C\u5220\u6389\uFF09`,
-            disabled: disabled || noSpec,
-            onPointerDown: (e) => e.stopPropagation(),
-            onClick: () => {
-              if (noSpec) return;
-              onAdd({ type: "deleteSpec", spec: spec2 });
-            },
-            ...V,
-            children: "\u5220\u89C4\u683C"
-          }
-        )
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "transform-group", ...V, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-          "input",
-          {
-            className: "transform-input num",
-            type: "number",
-            min: 2,
-            max: 9,
-            value: factor,
-            disabled,
-            onChange: (e) => setFactor(e.target.value),
-            onPointerDown: (e) => e.stopPropagation(),
-            ...V
-          }
-        ),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
-          "button",
-          {
-            type: "button",
-            className: "transform-btn accent",
-            title: noSpec ? "\u5148\u9009\u8981\u590D\u5236\u7684\u89C4\u683C" : `\u628A\u300C${spec2}\u300D\u590D\u5236\u6210 ${factor} \u4EFD`,
-            disabled: disabled || noSpec,
-            onPointerDown: (e) => e.stopPropagation(),
-            onClick: () => {
-              const f = Math.max(2, Math.min(9, Math.round(Number(factor) || 2)));
-              if (noSpec) return;
-              onAdd({ type: "multiplySpec", spec: spec2, factor: f });
-            },
-            ...V,
-            children: [
-              "\xD7",
-              factor
-            ]
-          }
-        )
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "transform-group", ...V, children: [
+  const TABS = [
+    { id: "spec", label: "\u89C4\u683C" },
+    { id: "part", label: "\u90E8\u4EF6" },
+    { id: "size", label: "\u5C3A\u5BF8" },
+    { id: "price", label: "\u4EF7\u683C" },
+    { id: "util", label: "\u5229\u7528\u7387" }
+  ];
+  const [tab, setTab] = (0, import_react3.useState)("spec");
+  const categorySelect = /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Select, { value: category, onChange: setCategory, placeholder: "\u9009\u7C7B\u522B", options: categories, disabled });
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "tf-tabs", ...V, children: TABS.map((t) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+      "button",
+      {
+        type: "button",
+        className: tab === t.id ? "on" : "",
+        onPointerDown: (e) => e.stopPropagation(),
+        onClick: () => setTab(t.id),
+        ...V,
+        children: t.label
+      },
+      t.id
+    )) }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "transform-controls", ...V, children: [
+      tab === "spec" ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "transform-row", ...V, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "transform-group", ...V, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Select, { value: spec2, onChange: setSpec, placeholder: "\u9009\u89C4\u683C", options: specs, disabled }),
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "transform-btn danger",
+              title: noSpec ? "\u5148\u9009\u8981\u5220\u9664\u7684\u89C4\u683C" : `\u5220\u9664\u300C${spec2}\u300D\u8FD9\u4E2A\u89C4\u683C\uFF08\u6574\u884C\u53EA\u4E3A\u5B83\u670D\u52A1\u65F6\u6574\u884C\u5220\u6389\uFF09`,
+              disabled: disabled || noSpec,
+              onPointerDown: (e) => e.stopPropagation(),
+              onClick: () => {
+                if (noSpec) return;
+                onAdd({ type: "deleteSpec", spec: spec2 });
+              },
+              ...V,
+              children: "\u5220\u89C4\u683C"
+            }
+          )
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "transform-group", ...V, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+            "input",
+            {
+              className: "transform-input num",
+              type: "number",
+              min: 2,
+              max: 9,
+              value: factor,
+              disabled,
+              onChange: (e) => setFactor(e.target.value),
+              onPointerDown: (e) => e.stopPropagation(),
+              ...V
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+            "button",
+            {
+              type: "button",
+              className: "transform-btn accent",
+              title: noSpec ? "\u5148\u9009\u8981\u590D\u5236\u7684\u89C4\u683C" : `\u628A\u300C${spec2}\u300D\u590D\u5236\u6210 ${factor} \u4EFD`,
+              disabled: disabled || noSpec,
+              onPointerDown: (e) => e.stopPropagation(),
+              onClick: () => {
+                const f = Math.max(2, Math.min(9, Math.round(Number(factor) || 2)));
+                if (noSpec) return;
+                onAdd({ type: "multiplySpec", spec: spec2, factor: f });
+              },
+              ...V,
+              children: [
+                "\xD7",
+                factor
+              ]
+            }
+          )
+        ] })
+      ] }) : null,
+      tab === "part" ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "transform-row", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "transform-group", ...V, children: [
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Select, { value: part, onChange: setPart, placeholder: "\u9009\u90E8\u4EF6", options: parts, disabled }),
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
           "button",
@@ -3289,42 +3312,40 @@ function TransformControls({ node, rows, onAdd, editable }) {
             children: "\u53EA\u7559"
           }
         )
-      ] })
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "transform-row", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "transform-group size", ...V, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "transform-label", ...V, children: "\u5C3A\u5BF8" }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-        "button",
-        {
-          type: "button",
-          className: "transform-btn danger sq",
-          title: "\u6240\u6709\u5305\u677F\u975E G \u7684\u884C\uFF0C\u957F\u5EA6\u51CF 10",
-          disabled,
-          onPointerDown: (e) => e.stopPropagation(),
-          onClick: () => onAdd({ type: "adjustSize", delta: -10 }),
-          ...V,
-          children: "\u2212"
-        }
-      ),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: `transform-delta${sizeDelta === 0 ? "" : sizeDelta > 0 ? " up" : " down"}`, ...V, children: sizeDelta === 0 ? "0" : `${sizeDelta > 0 ? "+" : ""}${sizeDelta}` }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-        "button",
-        {
-          type: "button",
-          className: "transform-btn accent sq",
-          title: "\u6240\u6709\u5305\u677F\u975E G \u7684\u884C\uFF0C\u957F\u5EA6\u52A0 10",
-          disabled,
-          onPointerDown: (e) => e.stopPropagation(),
-          onClick: () => onAdd({ type: "adjustSize", delta: 10 }),
-          ...V,
-          children: "+"
-        }
-      ),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "transform-unit", ...V, children: "\u6BCF\u6B65 10" })
-    ] }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "transform-row", ...V, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "transform-group", ...V, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Select, { value: category, onChange: setCategory, placeholder: "\u9009\u7C7B\u522B", options: categories, disabled }),
+      ] }) }) : null,
+      tab === "size" ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "transform-row", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "transform-group size", ...V, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "transform-label", ...V, children: "\u5C3A\u5BF8" }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "transform-btn danger sq",
+            title: "\u6240\u6709\u5305\u677F\u975E G \u7684\u884C\uFF0C\u957F\u5EA6\u51CF 10",
+            disabled,
+            onPointerDown: (e) => e.stopPropagation(),
+            onClick: () => onAdd({ type: "adjustSize", delta: -10 }),
+            ...V,
+            children: "\u2212"
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: `transform-delta${sizeDelta === 0 ? "" : sizeDelta > 0 ? " up" : " down"}`, ...V, children: sizeDelta === 0 ? "0" : `${sizeDelta > 0 ? "+" : ""}${sizeDelta}` }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "transform-btn accent sq",
+            title: "\u6240\u6709\u5305\u677F\u975E G \u7684\u884C\uFF0C\u957F\u5EA6\u52A0 10",
+            disabled,
+            onPointerDown: (e) => e.stopPropagation(),
+            onClick: () => onAdd({ type: "adjustSize", delta: 10 }),
+            ...V,
+            children: "+"
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "transform-unit", ...V, children: "\u6BCF\u6B65 10" })
+      ] }) }) : null,
+      tab === "price" ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "transform-row", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "transform-group", ...V, children: [
+        categorySelect,
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Select, { value: name, onChange: setName, placeholder: "\u5168\u90E8\u540D\u79F0", options: names, disabled }),
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
           "input",
@@ -3359,8 +3380,9 @@ function TransformControls({ node, rows, onAdd, editable }) {
             children: "\u6539\u4EF7"
           }
         )
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "transform-group", ...V, children: [
+      ] }) }) : null,
+      tab === "util" ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "transform-row", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "transform-group", ...V, children: [
+        categorySelect,
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
           "input",
           {
@@ -3395,7 +3417,7 @@ function TransformControls({ node, rows, onAdd, editable }) {
             children: "\u6539\u7387"
           }
         )
-      ] })
+      ] }) }) : null
     ] })
   ] });
 }

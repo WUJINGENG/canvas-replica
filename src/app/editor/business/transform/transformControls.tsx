@@ -139,183 +139,230 @@ export function TransformControls({ node, rows, onAdd, editable }: Props) {
     const disabled = !editable || rows.length <= 1;
     const noSpec = !spec;
 
+    /* 类别页签（照标的 .mj-mode-tabs）：一次只显示一组控件。
+       360 宽下 6 组全展开会挤成一片 —— 标的用同一手法收纳 Imagine/Edit/Blend。 */
+    const TABS = [
+        { id: "spec", label: "规格" },
+        { id: "part", label: "部件" },
+        { id: "size", label: "尺寸" },
+        { id: "price", label: "价格" },
+        { id: "util", label: "利用率" },
+    ] as const;
+    type TabId = (typeof TABS)[number]["id"];
+    const [tab, setTab] = useState<TabId>("spec");
+
+    /** 改价 / 改率 共用的类别选择器（两个页签各放一个，state 共享）*/
+    const categorySelect = (
+        <Select value={category} onChange={setCategory} placeholder="选类别" options={categories} disabled={disabled} />
+    );
+
     return (
-        <div className="transform-controls" {...V}>
-            {/* ══ 第一行：删规格 / ×N / 只留部件 —— 三个「按规格动」的 ══ */}
-            <div className="transform-row" {...V}>
-                {/* 删规格：danger 描边（移除语义）*/}
-                <div className="transform-group" {...V}>
-                    <Select value={spec} onChange={setSpec} placeholder="选规格" options={specs} disabled={disabled} />
+        <>
+            <div className="tf-tabs" {...V}>
+                {TABS.map((t) => (
                     <button
+                        key={t.id}
                         type="button"
-                        className="transform-btn danger"
-                        title={noSpec ? "先选要删除的规格" : `删除「${spec}」这个规格（整行只为它服务时整行删掉）`}
-                        disabled={disabled || noSpec}
+                        className={tab === t.id ? "on" : ""}
                         onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() => {
-                            if (noSpec) return;
-                            onAdd({ type: "deleteSpec", spec });
-                        }}
+                        onClick={() => setTab(t.id)}
                         {...V}
                     >
-                        删规格
+                        {t.label}
                     </button>
-                </div>
-
-                {/* ×N：accent 系（增加语义），数字用输入框 + 提交 */}
-                <div className="transform-group" {...V}>
-                    <input
-                        className="transform-input num"
-                        type="number"
-                        min={2}
-                        max={9}
-                        value={factor}
-                        disabled={disabled}
-                        onChange={(e) => setFactor(e.target.value)}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        {...V}
-                    />
-                    <button
-                        type="button"
-                        className="transform-btn accent"
-                        title={noSpec ? "先选要复制的规格" : `把「${spec}」复制成 ${factor} 份`}
-                        disabled={disabled || noSpec}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() => {
-                            const f = Math.max(2, Math.min(9, Math.round(Number(factor) || 2)));
-                            if (noSpec) return;
-                            onAdd({ type: "multiplySpec", spec, factor: f });
-                        }}
-                        {...V}
-                    >
-                        ×{factor}
-                    </button>
-                </div>
-
-                {/* 只留部件：warn 描边（收窄范围，有丢失风险）*/}
-                <div className="transform-group" {...V}>
-                    <Select value={part} onChange={setPart} placeholder="选部件" options={parts} disabled={disabled} />
-                    <button
-                        type="button"
-                        className="transform-btn warn"
-                        title={part ? `只保留「${part}」类部件，其余行删除` : "先选要保留的部件"}
-                        disabled={disabled || !part}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() => {
-                            if (part) onAdd({ type: "filterPart", part });
-                        }}
-                        {...V}
-                    >
-                        只留
-                    </button>
-                </div>
+                ))}
             </div>
 
-            {/* ══ 第二行：加减尺寸（可累加，中间显示累计值）══ */}
-            <div className="transform-row" {...V}>
-                <div className="transform-group size" {...V}>
-                    <span className="transform-label" {...V}>
-                        尺寸
-                    </span>
-                    <button
-                        type="button"
-                        className="transform-btn danger sq"
-                        title="所有包板非 G 的行，长度减 10"
-                        disabled={disabled}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() => onAdd({ type: "adjustSize", delta: -10 })}
-                        {...V}
-                    >
-                        −
-                    </button>
-                    {/* 累计量：看得见"已经改了这么多"，这比一个静态标签有用 */}
-                    <span className={`transform-delta${sizeDelta === 0 ? "" : sizeDelta > 0 ? " up" : " down"}`} {...V}>
-                        {sizeDelta === 0 ? "0" : `${sizeDelta > 0 ? "+" : ""}${sizeDelta}`}
-                    </span>
-                    <button
-                        type="button"
-                        className="transform-btn accent sq"
-                        title="所有包板非 G 的行，长度加 10"
-                        disabled={disabled}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() => onAdd({ type: "adjustSize", delta: 10 })}
-                        {...V}
-                    >
-                        +
-                    </button>
-                    <span className="transform-unit" {...V}>
-                        每步 10
-                    </span>
-                </div>
-            </div>
+            <div className="transform-controls" {...V}>
+                {/* ── 规格：删规格 / ×N ── */}
+                {tab === "spec" ? (
+                    <div className="transform-row" {...V}>
+                        <div className="transform-group" {...V}>
+                            <Select value={spec} onChange={setSpec} placeholder="选规格" options={specs} disabled={disabled} />
+                            <button
+                                type="button"
+                                className="transform-btn danger"
+                                title={noSpec ? "先选要删除的规格" : `删除「${spec}」这个规格（整行只为它服务时整行删掉）`}
+                                disabled={disabled || noSpec}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={() => {
+                                    if (noSpec) return;
+                                    onAdd({ type: "deleteSpec", spec });
+                                }}
+                                {...V}
+                            >
+                                删规格
+                            </button>
+                        </div>
 
-            {/* ══ 第三行：改单价 / 改利用率（覆盖语义，ink 系，输入框 + 提交）══ */}
-            <div className="transform-row" {...V}>
-                <div className="transform-group" {...V}>
-                    <Select value={category} onChange={setCategory} placeholder="选类别" options={categories} disabled={disabled} />
-                    <Select value={name} onChange={setName} placeholder="全部名称" options={names} disabled={disabled} />
-                    <input
-                        className="transform-input"
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        placeholder="单价"
-                        value={price}
-                        disabled={disabled}
-                        onChange={(e) => setPrice(e.target.value)}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        {...V}
-                    />
-                    <button
-                        type="button"
-                        className="transform-btn"
-                        title={category ? `把「${category}${name ? " / " + name : ""}」的单价改成 ${price || "?"}` : "先选类别"}
-                        disabled={disabled || !category || price === ""}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() => {
-                            const p = Number(price);
-                            if (!category || !Number.isFinite(p)) return;
-                            onAdd({ type: "setPrice", category, ...(name ? { name } : {}), price: p });
-                            setPrice("");
-                        }}
-                        {...V}
-                    >
-                        改价
-                    </button>
-                </div>
+                        <div className="transform-group" {...V}>
+                            <input
+                                className="transform-input num"
+                                type="number"
+                                min={2}
+                                max={9}
+                                value={factor}
+                                disabled={disabled}
+                                onChange={(e) => setFactor(e.target.value)}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                {...V}
+                            />
+                            <button
+                                type="button"
+                                className="transform-btn accent"
+                                title={noSpec ? "先选要复制的规格" : `把「${spec}」复制成 ${factor} 份`}
+                                disabled={disabled || noSpec}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={() => {
+                                    const f = Math.max(2, Math.min(9, Math.round(Number(factor) || 2)));
+                                    if (noSpec) return;
+                                    onAdd({ type: "multiplySpec", spec, factor: f });
+                                }}
+                                {...V}
+                            >
+                                ×{factor}
+                            </button>
+                        </div>
+                    </div>
+                ) : null}
 
-                <div className="transform-group" {...V}>
-                    <input
-                        className="transform-input"
-                        type="number"
-                        min={1}
-                        max={100}
-                        step="1"
-                        placeholder="利用率%"
-                        value={util}
-                        disabled={disabled}
-                        onChange={(e) => setUtil(e.target.value)}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        {...V}
-                    />
-                    <button
-                        type="button"
-                        className="transform-btn"
-                        title={category ? `把「${category}」的利用率改成 ${util || "?"}%` : "先选类别"}
-                        disabled={disabled || !category || util === ""}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() => {
-                            const u = Number(util);
-                            if (!category || !Number.isFinite(u) || u <= 0) return;
-                            onAdd({ type: "setUtil", category, util: u / 100 });
-                            setUtil("");
-                        }}
-                        {...V}
-                    >
-                        改率
-                    </button>
-                </div>
+                {/* ── 部件：只留 ── */}
+                {tab === "part" ? (
+                    <div className="transform-row" {...V}>
+                        <div className="transform-group" {...V}>
+                            <Select value={part} onChange={setPart} placeholder="选部件" options={parts} disabled={disabled} />
+                            <button
+                                type="button"
+                                className="transform-btn warn"
+                                title={part ? `只保留「${part}」类部件，其余行删除` : "先选要保留的部件"}
+                                disabled={disabled || !part}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={() => {
+                                    if (part) onAdd({ type: "filterPart", part });
+                                }}
+                                {...V}
+                            >
+                                只留
+                            </button>
+                        </div>
+                    </div>
+                ) : null}
+
+                {/* ── 尺寸：± 累加 ── */}
+                {tab === "size" ? (
+                    <div className="transform-row" {...V}>
+                        <div className="transform-group size" {...V}>
+                            <span className="transform-label" {...V}>
+                                尺寸
+                            </span>
+                            <button
+                                type="button"
+                                className="transform-btn danger sq"
+                                title="所有包板非 G 的行，长度减 10"
+                                disabled={disabled}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={() => onAdd({ type: "adjustSize", delta: -10 })}
+                                {...V}
+                            >
+                                −
+                            </button>
+                            <span className={`transform-delta${sizeDelta === 0 ? "" : sizeDelta > 0 ? " up" : " down"}`} {...V}>
+                                {sizeDelta === 0 ? "0" : `${sizeDelta > 0 ? "+" : ""}${sizeDelta}`}
+                            </span>
+                            <button
+                                type="button"
+                                className="transform-btn accent sq"
+                                title="所有包板非 G 的行，长度加 10"
+                                disabled={disabled}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={() => onAdd({ type: "adjustSize", delta: 10 })}
+                                {...V}
+                            >
+                                +
+                            </button>
+                            <span className="transform-unit" {...V}>
+                                每步 10
+                            </span>
+                        </div>
+                    </div>
+                ) : null}
+
+                {/* ── 价格：类别 + 名称 + 单价 + 改价 ── */}
+                {tab === "price" ? (
+                    <div className="transform-row" {...V}>
+                        <div className="transform-group" {...V}>
+                            {categorySelect}
+                            <Select value={name} onChange={setName} placeholder="全部名称" options={names} disabled={disabled} />
+                            <input
+                                className="transform-input"
+                                type="number"
+                                min={0}
+                                step="0.01"
+                                placeholder="单价"
+                                value={price}
+                                disabled={disabled}
+                                onChange={(e) => setPrice(e.target.value)}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                {...V}
+                            />
+                            <button
+                                type="button"
+                                className="transform-btn"
+                                title={category ? `把「${category}${name ? " / " + name : ""}」的单价改成 ${price || "?"}` : "先选类别"}
+                                disabled={disabled || !category || price === ""}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={() => {
+                                    const p = Number(price);
+                                    if (!category || !Number.isFinite(p)) return;
+                                    onAdd({ type: "setPrice", category, ...(name ? { name } : {}), price: p });
+                                    setPrice("");
+                                }}
+                                {...V}
+                            >
+                                改价
+                            </button>
+                        </div>
+                    </div>
+                ) : null}
+
+                {/* ── 利用率：类别 + 利用率 + 改率 ── */}
+                {tab === "util" ? (
+                    <div className="transform-row" {...V}>
+                        <div className="transform-group" {...V}>
+                            {categorySelect}
+                            <input
+                                className="transform-input"
+                                type="number"
+                                min={1}
+                                max={100}
+                                step="1"
+                                placeholder="利用率%"
+                                value={util}
+                                disabled={disabled}
+                                onChange={(e) => setUtil(e.target.value)}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                {...V}
+                            />
+                            <button
+                                type="button"
+                                className="transform-btn"
+                                title={category ? `把「${category}」的利用率改成 ${util || "?"}%` : "先选类别"}
+                                disabled={disabled || !category || util === ""}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={() => {
+                                    const u = Number(util);
+                                    if (!category || !Number.isFinite(u) || u <= 0) return;
+                                    onAdd({ type: "setUtil", category, util: u / 100 });
+                                    setUtil("");
+                                }}
+                                {...V}
+                            >
+                                改率
+                            </button>
+                        </div>
+                    </div>
+                ) : null}
             </div>
-        </div>
+        </>
     );
 }
