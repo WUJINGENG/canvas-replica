@@ -36,9 +36,15 @@ ok("B5 有输出 rows（与输入同构）", spec?.definition.outputs?.[0]?.id =
  * 控件多时的做法改成"卡片内部滚动"（标的 .midjourney-card-body 就是 overflow:auto），
  * 所以不再是原来的 820×560。
  */
+/*
+ * B6 尺寸：360×470 —— 与标的 Midjourney 卡一致。
+ *   宽度 360：标的 @container (max-width:340px) 会把引擎行/设置行切成单列，
+ *     360-28=332 ≤ 340 才触发（实测截图是单列）；430 不会触发 → 430 不是设计基线。
+ *   高度 470：visualHeight.ts L80-83（无 mjTaskId → 470）。
+ */
 ok(
-    "B6 尺寸 430×470（对齐标的 MJ 卡；内容超出用内部滚动）",
-    spec?.definition.defaultSize?.width === 430 && spec?.definition.defaultSize?.height === 470,
+    "B6 尺寸 360×470（对齐标的 MJ 卡；内容超出用内部滚动）",
+    spec?.definition.defaultSize?.width === 360 && spec?.definition.defaultSize?.height === 470,
     spec?.definition.defaultSize,
 );
 ok("B7 有正文组件", typeof spec?.body === "function");

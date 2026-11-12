@@ -27592,9 +27592,19 @@ var TRANSFORM_BUSINESS_NODES = [
       stateVersion: 1,
       title: "\u53D8\u6362",
       category: "data",
-      /* 430×470 = 标的 Midjourney 卡的尺寸（L51790-51791）；
-         控件一多就靠卡片内部滚动，不再靠加宽加高（与标的同一种取舍）。*/
-      defaultSize: { width: 430, height: 470 },
+      /*
+       * 360 × 470 = 标的 Midjourney 卡的实际尺寸。
+       *
+       * 宽度 360 的证据（硬）：标的 CSS 有容器查询
+       *   @container (max-width:340px){ .mj-engine-row{grid-template-columns:1fr} }
+       *   360 - 2×14(内边距) = 332 ≤ 340 → 触发「平台/模型」上下堆叠（实测截图正是单列）。
+       *   若用 430，内容宽 402 > 340 → 不会触发单列，与截图矛盾。
+       *   （430 那个数出自 L51790 的专用创建函数 Jg，属另一条历史路径，不是设计基线。）
+       *
+       * 高度 470 的证据：visualHeight.ts L80-83（无 mjTaskId → 470，有 → 670）。
+       * 控件一多靠卡片内部滚动，与标的同一种取舍。
+       */
+      defaultSize: { width: 360, height: 470 },
       inputs: [
         { id: "rows", title: "\u6570\u636E", type: "table" },
         /* 第二个输入：排版算出的材料利用率（可选；不接就用上游行里的原值）*/
