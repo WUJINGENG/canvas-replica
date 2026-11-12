@@ -154,13 +154,18 @@ export function CategoryConfigTable() {
         [catalog],
     );
 
-    /** 说全的人话规则：系统/单位/工序 + 用量 + 实际用量 + 单价 + 描述 + 人工 */
+    /** 说全的人话规则：系统/单位/工序 + 用量 + 实际用量 + 单价 + 描述 + 人工
+     *
+     * ⚠ 全部走可选链：后端若是旧版本（没有 descriptionRules / processes 等新字段），
+     *   这里只应少显示一段文案，**绝不能整页白屏**（2026-11-12 踩过：展开 undefined 直接崩）。 */
     const draftSay = useMemo(() => {
         if (!catalog) return "";
         const net =
-            draft.netUsage === "crossRow" ? catalog.crossRow.say : catalog.labels.netUsage[draft.netUsage]?.say;
-        const actual = catalog.labels.actualUsage[draft.actualUsage]?.say;
-        const price = catalog.labels.unitPrice[draft.unitPrice]?.say;
+            draft.netUsage === "crossRow"
+                ? catalog.crossRow?.say
+                : catalog.labels?.netUsage?.[draft.netUsage]?.say;
+        const actual = catalog.labels?.actualUsage?.[draft.actualUsage]?.say;
+        const price = catalog.labels?.unitPrice?.[draft.unitPrice]?.say;
         const desc = catalog.descriptionRules?.[draft.descriptionRule]?.say;
         const parts = [
             `属于「${draft.system || "未分类"}」，单位「${draft.unit || "件"}」${draft.process ? `，工序「${draft.process}」` : ""}`,
@@ -295,7 +300,7 @@ export function CategoryConfigTable() {
                 <label {...V}>
                     <span {...V}>系统</span>
                     <select {...V} name="system" value={draft.system} onChange={(e) => set({ system: e.target.value })}>
-                        {[...new Set([draft.system, ...catalog.systems])].filter(Boolean).map((s) => (
+                        {[...new Set([draft.system, ...(catalog.systems || [])])].filter(Boolean).map((s) => (
                             <option key={s} value={s}>
                                 {s}
                             </option>
@@ -305,7 +310,7 @@ export function CategoryConfigTable() {
                 <label {...V}>
                     <span {...V}>单位</span>
                     <select {...V} name="unit" value={draft.unit} onChange={(e) => set({ unit: e.target.value })}>
-                        {[...new Set([draft.unit, ...catalog.units])].filter(Boolean).map((u) => (
+                        {[...new Set([draft.unit, ...(catalog.units || [])])].filter(Boolean).map((u) => (
                             <option key={u} value={u}>
                                 {u}
                             </option>
@@ -316,7 +321,7 @@ export function CategoryConfigTable() {
                     <span {...V}>工序</span>
                     <select {...V} name="process" value={draft.process} onChange={(e) => set({ process: e.target.value })}>
                         <option value="">—— 不指定 ——</option>
-                        {[...new Set([draft.process, ...catalog.processes])].filter(Boolean).map((p) => (
+                        {[...new Set([draft.process, ...(catalog.processes || [])])].filter(Boolean).map((p) => (
                             <option key={p} value={p}>
                                 {p}
                             </option>
@@ -327,8 +332,8 @@ export function CategoryConfigTable() {
                     <span {...V}>用量怎么算</span>
                     <select {...V} name="netUsage" value={draft.netUsage} onChange={(e) => set({ netUsage: e.target.value })}>
                         <option value="">—— 不由本行算 ——</option>
-                        <option value="crossRow">{catalog.crossRow.name}</option>
-                        {Object.entries(catalog.labels.netUsage)
+                        <option value="crossRow">{catalog.crossRow?.name ?? "由工序汇总"}</option>
+                        {Object.entries(catalog.labels?.netUsage || {})
                             .filter(([, o]) => o.basic)
                             .map(([id, o]) => (
                                 <option key={id} value={id}>
@@ -345,7 +350,7 @@ export function CategoryConfigTable() {
                         value={draft.actualUsage}
                         onChange={(e) => set({ actualUsage: e.target.value })}
                     >
-                        {Object.entries(catalog.labels.actualUsage).map(([id, o]) => (
+                        {Object.entries(catalog.labels?.actualUsage || {}).map(([id, o]) => (
                             <option key={id} value={id}>
                                 {o.name}
                             </option>
@@ -355,7 +360,7 @@ export function CategoryConfigTable() {
                 <label {...V}>
                     <span {...V}>单价怎么算</span>
                     <select {...V} name="unitPrice" value={draft.unitPrice} onChange={(e) => set({ unitPrice: e.target.value })}>
-                        {Object.entries(catalog.labels.unitPrice)
+                        {Object.entries(catalog.labels?.unitPrice || {})
                             .filter(([, o]) => o.basic)
                             .map(([id, o]) => (
                                 <option key={id} value={id}>
