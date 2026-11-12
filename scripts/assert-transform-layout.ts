@@ -1,201 +1,162 @@
 /**
- * assert-transform-layout.ts —— 排版利用率接入变换的断言
+ * assert-transform-layout.ts —— 排版利用率「上游建议」的断言
+ *
+ * ★ 用户 2026-11-12 两条定稿（本文件按它重写）：
+ *   ① 上游只把数据传过来展示，变换由用户手动操作 → **不自动生效**
+ *   ② 利用率身份 = 类别 + 名称 + 描述（描述=备注解析的物料描述）
  *
  * 覆盖：
- *   A 源头产出形状（sourceKind / 注册表，源码文本断言，避免拉起 React）
- *   B layoutUtilOpsOf：过滤 0 / 非法 / >=1 / 重复类别
- *   C mergeLayoutUtils：排版重跑只刷新自动；手工同类别优先；顺序稳定
- *   D sameLayoutUtils：一致判定（防渲染期反复写节点）
- *   E 操作键与文案区分"排版给的"与"手工填的"
+ *   A 源码文本：自动合并已删、卡上确有「采用」入口
+ *   B layoutSuggestionsOf：过滤非法、允许 >100%、三段身份去重、忽略其它来源
+ *   C suggestionToOp：形状正确（name/desc 有则带、空则省）
+ *   D 三段键：同类别同名称、描述不同 → 不是同一条（opKey）
+ *   E 文案：胶囊把三段都显示出来
+ *   F 按描述匹配行：setUtil 带 desc 只改描述相同的行；不带 desc = 不限定（兼容）
  */
 import { readFileSync } from "node:fs";
 import type { FlowSource } from "@/app/editor/business/flow/source";
-import {
-    layoutUtilOpsOf,
-    mergeLayoutUtils,
-    sameLayoutUtils,
-    isFromLayout,
-} from "@/app/editor/business/transform/transformLayoutUtil";
+import { layoutSuggestionsOf, suggestionToOp } from "@/app/editor/business/transform/transformLayoutUtil";
 import { opKey, transformLabel } from "@/app/editor/business/transform/transformOps";
-import type { TransformOp } from "@/app/editor/business/transform/transformModel";
+import { applyTransforms, type TransformOp } from "@/app/editor/business/transform/transformModel";
 
 let pass = 0;
 let fail = 0;
 const ok = (n: string, c: boolean, extra?: unknown) => {
     if (c) pass += 1;
-    else { fail += 1; console.log(`  ✗ ${n}${extra !== undefined ? "  " + JSON.stringify(extra) : ""}`); }
+    else {
+        fail += 1;
+        console.log(`  ✗ ${n}${extra !== undefined ? "  " + JSON.stringify(extra) : ""}`);
+    }
 };
 const eq = (n: string, a: unknown, b: unknown) => ok(n, JSON.stringify(a) === JSON.stringify(b), { actual: a, expect: b });
 
-/* ══════ A 源头形状（源码文本）══════ */
+/* ══════ A 源码文本（自动合并确实删了、采用入口确实在）══════ */
 const SRC = readFileSync("src/app/editor/business/flow/source.ts", "utf8");
 const PRO = readFileSync("src/app/editor/business/flow/producers.ts", "utf8");
-const ND = readFileSync("src/app/editor/business/nodes/transformNodes.tsx", "utf8");
-const BF = readFileSync("src/app/editor/business/businessFlow.ts", "utf8");
+const NODE = readFileSync("src/app/editor/business/nodes/transformNode.tsx", "utf8");
+const PRODUCER = readFileSync("src/app/editor/business/flow/transformProducer.ts", "utf8");
+const UTIL = readFileSync("src/app/editor/business/transform/transformLayoutUtil.ts", "utf8");
 
 ok("A1 sourceKind 含 layoutUtil", /"layoutUtil"/.test(SRC));
-ok("A2 payload 是 { category, util }", /layoutUtil" → \{ category: string; util: number \}/.test(SRC));
+ok("A2 payload 注释含 名称/描述（三段契约）", /"layoutUtil" → \{[^}]*desc/.test(SRC));
 ok("A3 producers 注册了 nesting", /\["nesting", nestingProducer\]/.test(PRO));
-/* 2026-11-11 反写改手动：producer 不再自己算利用率（算法 owner 上移到
-   metrics.resultUtilizationDecimal，由排版卡写回那一刻调用），只读 utilWritten 登记。*/
-ok("A4 producer 只读写回登记（不再自动算）", /utilWritten/.test(PRO) && !/utilizationOf\(/.test(PRO));
-ok("A4b producer 按身份键拆类别+规格", /utilIdentityKey|utilIdentityParse/.test(PRO));
-ok("A4c producer 不拿 0 顶替（反推不出就不产出）", /if \(!\(r\.utilization > 0\)\) continue;/.test(PRO));
-
-ok("A6 变换卡有 util 输入口", /id: "util"/.test(ND));
-ok("A7 连线 排版→变换", /\[FUTURE_NODE_TYPES\.nesting\]: \[BUSINESS_NODE_TYPES\.transform\]/.test(BF));
-ok("A8 排版不再直连 BOM", !/\[FUTURE_NODE_TYPES\.nesting\]: \[FUTURE_NODE_TYPES\.bom\]/.test(BF));
+/* 三段身份：二维产出用 bDesc、一维产出用 r.desc */
+ok("A4 二维身份带描述（utilIdentityKey(..., bDesc)）", /utilIdentityKey\(category, bName, bDesc\)/.test(PRO));
+ok("A5 一维身份带描述", /utilIdentityKey\(WOOD_CATEGORY, name, String\(r\.desc/.test(PRO));
+/* 只查"函数定义/导出"，不把注释里"旧版已删除"的字样算进来 */
+ok(
+    "A6 自动合并函数已删除（模块里没有定义 mergeLayoutUtils/sameLayoutUtils/layoutUtilOpsOf）",
+    !/export\s+function\s+(mergeLayoutUtils|sameLayoutUtils|layoutUtilOpsOf)\b/.test(UTIL) &&
+        !/\b(function|const)\s+(mergeLayoutUtils|sameLayoutUtils|layoutUtilOpsOf)\b/.test(UTIL),
+);
+ok("A7 transformProducer 不再合并建议", !/mergeLayoutUtils|layoutUtilOpsOf/.test(PRODUCER));
+ok("A8 变换卡展示建议 + 采用入口", /layoutSuggestionsOf/.test(NODE) && /suggestionToOp/.test(NODE) && /采用/.test(NODE));
+ok("A9 ops 只来自节点（不再合并）", /transformOpsOf\(node\)/.test(NODE));
 
 /* ══════ 造源 ══════ */
-const src = (category: string, util: number): FlowSource => ({
+const NUL = String.fromCharCode(0);
+const src = (category: string, name: string, desc: string, util: number): FlowSource => ({
     fromNodeId: "n-layout",
     fromPort: "",
     sourceKind: "layoutUtil",
-    identity: category,
-    payload: { category, util },
+    identity: `${category}${NUL}${name}${NUL}${desc}`,
+    payload: { category, ...(name ? { name } : {}), ...(desc ? { desc } : {}), util },
 });
 
-/* ══════ B layoutUtilOpsOf ══════ */
+/* ══════ B layoutSuggestionsOf ══════ */
 {
-    const ops = layoutUtilOpsOf([src("头层牛皮", 0.82), src("海绵", 0.65)]);
-    eq("B1 两条都转成 setUtil", ops.map((o) => o.type), ["setUtil", "setUtil"]);
-    eq("B2 类别与数值", ops.map((o) => [o.category, o.util]), [["头层牛皮", 0.82], ["海绵", 0.65]]);
-    ok("B3 都带 fromLayout 标记", ops.every((o) => o.fromLayout === true));
-}
-{
-    /*
-     * ★ 2026-11-11 改口径：**>100% 是合法的**（源码 materialUsage.js:193-196 明确不设上限：
-     *   排版比估算更省时，利用率就会超过 1）。原先这里面把 1.5 当"单位错了"丢掉，
-     *   结果合法的二维结果被静默丢弃 —— 真机上表现就是"二维数据过不去"。
-     *   现在只丢：0 / 负 / NaN，以及大到不像比率的（>=10，典型是把 87 写成了小数位）。
-     */
-    const ops = layoutUtilOpsOf([
-        src("甲", 0),
-        src("乙", -0.1),
-        src("丙", 1.5),
-        src("丁", Number.NaN),
-        src("戊", 0.7),
+    const out = layoutSuggestionsOf([
+        src("环保板材", "9MM", "1220*2440*9", 0.49),
+        src("木方", "落叶松3.7×3.7", "2000*37*37", 0.79),
     ]);
-    eq("B4 丢掉非法值，保留 >100% 的合法值", ops.map((o) => o.category), ["丙", "戊"]);
+    eq("B1 两条建议都抽出来", out.length, 2);
+    eq("B2 三段都带出来", out.map((u) => [u.category, u.name, u.desc]), [
+        ["环保板材", "9MM", "1220*2440*9"],
+        ["木方", "落叶松3.7×3.7", "2000*37*37"],
+    ]);
 }
 {
-    /* 明显是「百分数当小数」（87 而不是 0.87）→ 当单位错误丢掉 */
-    const ops = layoutUtilOpsOf([src("己", 87), src("庚", 0.88)]);
-    eq("B4b 百分数当小数 → 丢掉", ops.map((o) => o.category), ["庚"]);
+    const out = layoutSuggestionsOf([
+        src("甲", "", "", 0),
+        src("乙", "", "", -0.1),
+        src("丙", "", "", 1.5),
+        src("丁", "", "", Number.NaN),
+        src("戊", "", "", 0.7),
+        src("己", "", "", 87),
+    ]);
+    eq("B3 丢掉 0/负/NaN/87，保留 >100% 的 1.5", out.map((u) => u.category), ["丙", "戊"]);
 }
 {
-    /* 重复类别只认第一份 */
-    const ops = layoutUtilOpsOf([src("甲", 0.5), src("甲", 0.9)]);
-    eq("B5 同类去重", ops.map((o) => o.util), [0.5]);
+    const out = layoutSuggestionsOf([src("甲", "n", "d", 0.5), src("甲", "n", "d", 0.9)]);
+    eq("B4 同三段身份只认第一份", out.map((u) => u.util), [0.5]);
 }
 {
-    /* 非 layoutUtil 的源不参与 */
+    /* ★ 定稿②的核心：同类别同名称、描述不同 = 两个桶，不能互相顶掉 */
+    const out = layoutSuggestionsOf([
+        src("环保板材", "9MM", "1220*2440*9", 0.49),
+        src("环保板材", "9MM", "1920*920*9", 0.61),
+    ]);
+    eq("B5 同类别同名称、描述不同 → 两条都留", out.map((u) => u.desc), ["1220*2440*9", "1920*920*9"]);
+}
+{
     const other: FlowSource = { fromNodeId: "x", fromPort: "", sourceKind: "rows", identity: "r1", payload: {} };
-    eq("B6 忽略其它来源", layoutUtilOpsOf([other]), []);
+    eq("B6 忽略其它来源", layoutSuggestionsOf([other]), []);
 }
 
-/* ══════ C mergeLayoutUtils ══════ */
-const manualSize: TransformOp = { type: "adjustSize", delta: -5 };
-const manualUtil: TransformOp = { type: "setUtil", category: "海绵", util: 0.9 };
-
-/* C1 首次合并：手工在前、自动追加 */
+/* ══════ C suggestionToOp ══════ */
 {
-    const out = mergeLayoutUtils([manualSize], [{ category: "头层牛皮", util: 0.82 }]);
-    eq("C1 合并后条数", out.length, 2);
-    eq("C2 手工保持第一条", out[0], manualSize);
-    ok("C3 自动在末尾且带标记", out[1].type === "setUtil" && (out[1] as { fromLayout?: boolean }).fromLayout === true);
+    const op = suggestionToOp({ category: "环保板材", name: "9MM", desc: "1220*2440*9", util: 0.49 });
+    eq("C1 采用后是普通 setUtil", op.type, "setUtil");
+    eq("C2 三段齐全", [op.category, op.name, op.desc], ["环保板材", "9MM", "1220*2440*9"]);
+    ok("C3 数值保留", Math.abs(op.util - 0.49) < 1e-9);
+    ok("C4 没有 fromLayout 标记（不再有自动条目）", !("fromLayout" in op));
 }
-/* C4 排版重跑：只刷新自动那几条，手工一根不动 */
 {
-    const first = mergeLayoutUtils([manualSize], [{ category: "头层牛皮", util: 0.82 }]);
-    const second = mergeLayoutUtils(first, [{ category: "头层牛皮", util: 0.70 }]);
-    eq("C4 刷新后仍是 2 条", second.length, 2);
-    eq("C5 自动值被刷新", (second[1] as { util: number }).util, 0.70);
-    eq("C6 手工未被动", second[0], manualSize);
-}
-/* C7 手工设过同一类别 → 自动那条不插入 */
-{
-    const out = mergeLayoutUtils([manualUtil], [{ category: "海绵", util: 0.5 }]);
-    eq("C7 手工优先，不插自动", out.length, 1);
-    eq("C8 保留手工值", (out[0] as { util: number }).util, 0.9);
-    ok("C9 手工那条不带 fromLayout", out[0].type === "setUtil" && (out[0] as { fromLayout?: boolean }).fromLayout !== true);
-}
-/* C10 排版类别减少 → 旧的自动操作被清掉 */
-{
-    const two = mergeLayoutUtils([], [{ category: "甲", util: 0.5 }, { category: "乙", util: 0.6 }]);
-    const one = mergeLayoutUtils(two, [{ category: "甲", util: 0.5 }]);
-    eq("C10 只剩甲", one.length, 1);
-    eq("C11 剩下的是甲", (one[0] as { category: string }).category, "甲");
-}
-/* C12 排版结果为空 → 自动全清、手工全留 */
-{
-    const before = mergeLayoutUtils([manualSize, manualUtil], [{ category: "甲", util: 0.5 }]);
-    const after = mergeLayoutUtils(before, []);
-    eq("C12 自动清空后只剩手工", after.length, 2);
-    ok("C13 手工都在", after.includes(manualSize) && after.includes(manualUtil));
+    const op = suggestionToOp({ category: "环保板材", name: "", desc: "", util: 0.49 });
+    ok("C5 空名称/空描述不落字段", op.name === undefined && op.desc === undefined, op);
 }
 
-/* ══════ D sameLayoutUtils（防渲染期反复写节点）══════ */
+/* ══════ D 三段键 ══════ */
 {
-    const list = mergeLayoutUtils([], [{ category: "甲", util: 0.5 }]);
-    ok("D1 一致时返回 true", sameLayoutUtils(list, [{ category: "甲", util: 0.5 }]) === true);
-    ok("D2 数值不同返回 false", sameLayoutUtils(list, [{ category: "甲", util: 0.6 }]) === false);
-    ok("D3 类别不同返回 false", sameLayoutUtils(list, [{ category: "乙", util: 0.5 }]) === false);
-    ok("D4 数量不同返回 false", sameLayoutUtils(list, []) === false);
-}
-{
-    /* 手工占位时，期望集里不含该类别 */
-    const list = mergeLayoutUtils([manualUtil], [{ category: "海绵", util: 0.5 }]);
-    ok("D5 手工占位后仍一致", sameLayoutUtils(list, [{ category: "海绵", util: 0.5 }]) === true);
+    const a: TransformOp = { type: "setUtil", category: "环保板材", name: "9MM", desc: "1220*2440*9", util: 0.49 };
+    const b: TransformOp = { type: "setUtil", category: "环保板材", name: "9MM", desc: "1920*920*9", util: 0.61 };
+    const c: TransformOp = { type: "setUtil", category: "环保板材", name: "9MM", desc: "1220*2440*9", util: 0.55 };
+    ok("D1 描述不同 → 键不同（两个桶互不覆盖）", opKey(a) !== opKey(b));
+    ok("D2 三段相同 → 键相同（可原位覆盖）", opKey(a) === opKey(c));
 }
 
-/* ══════ E 键与文案 ══════ */
+/* ══════ E 文案 ══════ */
 {
-    const auto: TransformOp = { type: "setUtil", category: "海绵", util: 0.8, fromLayout: true };
-    const manual: TransformOp = { type: "setUtil", category: "海绵", util: 0.8 };
-    ok("E1 自动与手工键不同", opKey(auto) !== opKey(manual));
-    ok("E2 自动键含 layout", /layout$/.test(opKey(auto)));
-    ok("E3 手工键含 manual", /manual$/.test(opKey(manual)));
-    ok("E4 自动文案带（排版）", transformLabel(auto).includes("（排版）"));
-    ok("E5 手工文案不带", !transformLabel(manual).includes("（排版）"));
-    ok("E6 isFromLayout", isFromLayout(auto) === true && isFromLayout(manual) === false);
+    const op: TransformOp = { type: "setUtil", category: "环保板材", name: "9MM", desc: "1220*2440*9", util: 0.49 };
+    const label = transformLabel(op);
+    ok("E1 胶囊显示类别", label.includes("环保板材"), label);
+    ok("E2 胶囊显示名称", label.includes("9MM"), label);
+    ok("E3 胶囊显示描述", label.includes("1220*2440*9"), label);
+    ok("E4 胶囊带百分比", label.includes("49%"), label);
 }
 
-/* ══════ F 逐规格写回（一维：同类别不同原料规格分开，不互相顶替）══════ */
+/* ══════ F 按描述匹配行（定稿②落地）══════ */
 {
-    const src2 = (category: string, name: string, util: number): FlowSource => ({
-        fromNodeId: "n-layout", fromPort: "", sourceKind: "layoutUtil",
-        identity: category + "\u0000" + name, payload: { category, name, util },
-    });
-    const ops = layoutUtilOpsOf([src2("木方", "2000*17*27", 0.62), src2("木方", "2500*20*30", 0.55)]);
-    eq("F1 同类别两规格 → 两条 op", ops.length, 2);
-    eq("F2 op 带上规格名 name", ops.map((o) => o.name), ["2000*17*27", "2500*20*30"]);
-
-    /* 合并判据 = 类别+规格名：同 category 不同 name 不互相顶替 */
-    const merged = mergeLayoutUtils([], [
-        { category: "木方", name: "2000*17*27", util: 0.62 },
-        { category: "木方", name: "2500*20*30", util: 0.55 },
+    const HEAD = ["类别", "名称", "子部件名称", "尺寸", "数量", "包板", "等份", "备注", "利用率", "单价", "拆分", "工艺"];
+    const mk = (c: string[]) => {
+        const o = c.slice();
+        while (o.length < 12) o.push("");
+        return o;
+    };
+    /* 同类别同名称、备注不同 → 描述不同 = 两个桶 */
+    const table = [
+        HEAD,
+        mk(["环保板材", "9MM", "侧板", "95*66", "1", "", "", "(1220*2440)", "0.92", "10"]),
+        mk(["环保板材", "9MM", "底板", "80*50", "1", "", "", "(1920*920)", "0.92", "10"]),
+    ];
+    const withDesc = applyTransforms(table, [
+        { type: "setUtil", category: "环保板材", name: "9MM", desc: "1220*2440*9", util: 0.5 },
     ]);
-    eq("F3 合并保留两条不同规格", merged.length, 2);
+    eq("F1 只改描述对得上的那一行", withDesc[1][8], "0.5");
+    eq("F2 另一桶不动", withDesc[2][8], "0.92");
 
-    /* 手工设了某规格 → 该规格不再插自动，但另一规格仍插 */
-    const oneManual = mergeLayoutUtils(
-        [{ type: "setUtil", category: "木方", name: "2000*17*27", util: 0.9 } as TransformOp],
-        [{ category: "木方", name: "2000*17*27", util: 0.62 }],
-    );
-    eq("F4 手工规格优先（不插同名自动）", oneManual.length, 1);
-    ok("F5 手工那条不带 fromLayout", oneManual[0].type === "setUtil" && (oneManual[0] as { fromLayout?: boolean }).fromLayout !== true);
-
-    /* 同 category 不同 name：手工只占一个，另一个仍自动插入 */
-    const mixed = mergeLayoutUtils(
-        [{ type: "setUtil", category: "木方", name: "2000*17*27", util: 0.9 } as TransformOp],
-        [
-            { category: "木方", name: "2000*17*27", util: 0.62 },
-            { category: "木方", name: "2500*20*30", util: 0.55 },
-        ],
-    );
-    eq("F6 未手工的规格仍自动插入", mixed.length, 2);
-    ok("F7 第二条是自动（带 fromLayout）", mixed[1].type === "setUtil" && (mixed[1] as { fromLayout?: boolean }).fromLayout === true);
+    const withoutDesc = applyTransforms(table, [{ type: "setUtil", category: "环保板材", name: "9MM", util: 0.7 }]);
+    eq("F3 不带描述 = 不限定（两行都改，兼容手工整类别）", [withoutDesc[1][8], withoutDesc[2][8]], ["0.7", "0.7"]);
 }
 
 console.log(`\n[变换·排版利用率] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);

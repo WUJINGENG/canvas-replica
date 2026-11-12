@@ -20220,8 +20220,8 @@ function netAreaOf(points) {
   return Math.abs(sum / 2);
 }
 var NUL = String.fromCharCode(0);
-function utilIdentityKey(category, name) {
-  return `${String(category ?? "").trim()}${NUL}${String(name ?? "").trim()}`;
+function utilIdentityKey(category, name, desc) {
+  return `${String(category ?? "").trim()}${NUL}${String(name ?? "").trim()}${NUL}${String(desc ?? "").trim()}`;
 }
 function nestLabelOf(stat, i2 = 0) {
   const st = stat ?? {};
@@ -20865,14 +20865,19 @@ function setPrice(data, category, name, price) {
     return row;
   });
 }
-function setUtilization(data, category, util, name) {
+function setUtilization(data, category, util, name, desc) {
   const cat = trim(category);
   const nm = trim(name ?? "");
+  const ds = trim(desc ?? "");
   const u = parseFloat(String(util));
   if (!cat || !Number.isFinite(u)) return data;
   return mapDataRows(data, (r2) => {
     if (trim(r2[COL.category]) !== cat) return r2;
     if (nm && trim(r2[COL.name]) !== nm) return r2;
+    if (ds) {
+      const rp = parseRemarkParams(String(r2[COL.remark] ?? ""), cat);
+      if (materialDescOf(materialKindOf(cat), r2, rp) !== ds) return r2;
+    }
     const row = cloneRow(r2);
     row[COL.utilization] = String(u);
     return row;
@@ -20888,7 +20893,7 @@ function applyTransforms(table1Data, transforms) {
     else if (t.type === "adjustSize" && t.delta) data = adjustSize(data, t.delta, t.spec);
     else if (t.type === "adjustSizeBySpec" && t.delta) data = adjustSize(data, t.delta, t.spec);
     else if (t.type === "setPrice" && t.category) data = setPrice(data, t.category, t.name, t.price);
-    else if (t.type === "setUtil" && t.category) data = setUtilization(data, t.category, t.util, t.name);
+    else if (t.type === "setUtil" && t.category) data = setUtilization(data, t.category, t.util, t.name, t.desc);
   }
   return data;
 }
@@ -20942,62 +20947,6 @@ function setTransformOps(node, ops) {
   });
 }
 
-// src/app/editor/business/transform/transformLayoutUtil.ts
-function itemKey(category, name) {
-  return `${category}${String.fromCharCode(0)}${name}`;
-}
-var MAX_PLAUSIBLE_UTIL = 10;
-function isPlausibleUtil(u) {
-  return Number.isFinite(u) && u > 0 && u < MAX_PLAUSIBLE_UTIL;
-}
-function layoutUtilsOf(sources) {
-  const out = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const s of sources) {
-    if (s.sourceKind !== "layoutUtil") continue;
-    const p = s.payload;
-    const category = String(p?.category ?? "").trim();
-    const name = String(p?.name ?? "").trim();
-    const util = Number(p?.util);
-    if (!category || !isPlausibleUtil(util)) continue;
-    if (util >= 10) continue;
-    const k = itemKey(category, name);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push({ category, name, util });
-  }
-  return out;
-}
-function layoutUtilOpsOf(sources) {
-  return layoutUtilsOf(sources).map((u) => ({
-    type: "setUtil",
-    category: u.category,
-    ...u.name ? { name: u.name } : {},
-    util: u.util,
-    fromLayout: true
-  }));
-}
-function isFromLayout(op) {
-  return op.type === "setUtil" && op.fromLayout === true;
-}
-function utilKeyOf(op) {
-  return itemKey(op.category, String(op.name ?? "").trim());
-}
-function mergeLayoutUtils(current2, layoutUtils) {
-  const manual = current2.filter((t) => !isFromLayout(t));
-  const manualKeys = new Set(
-    manual.filter((t) => t.type === "setUtil").map(utilKeyOf)
-  );
-  const fresh = [];
-  for (const u of layoutUtils) {
-    const name = String(u.name ?? "").trim();
-    if (!u.category || !isPlausibleUtil(u.util)) continue;
-    if (manualKeys.has(itemKey(u.category, name))) continue;
-    fresh.push({ type: "setUtil", category: u.category, ...name ? { name } : {}, util: u.util, fromLayout: true });
-  }
-  return [...manual, ...fresh];
-}
-
 // src/app/editor/business/flow/transformProducer.ts
 function rowsOf(sources) {
   const table = [];
@@ -21033,9 +20982,7 @@ function reattachRids(transformed, original) {
 }
 var transformProducer = (node, ctx) => {
   const rowSources = ctx ? sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows") : [];
-  const utilSources = ctx ? sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "util") : [];
-  const layoutUtils = layoutUtilOpsOf(utilSources);
-  const ops = mergeLayoutUtils(transformOpsOf(node), layoutUtils);
+  const ops = transformOpsOf(node);
   const upstream = rowsOf(rowSources);
   if (!upstream) return [];
   const HEAD = new Array(12).fill("");
@@ -22069,9 +22016,15 @@ var nestingProducer = (node, ctx) => {
         fromNodeId: node.id,
         fromPort: "",
         sourceKind: "layoutUtil",
-        /* 身份 = 类别+规格名：一维同类别多个原料规格要分开对齐 */
-        identity: utilIdentityKey(WOOD_CATEGORY, name),
-        payload: { category: WOOD_CATEGORY, ...name ? { name } : {}, util: r2.utilization }
+        /* 身份 = 类别+名称+描述（用户 2026-11-12 定稿，与分桶键同一把尺子）。
+           一维的 desc = 组键 = 备注解析出的物料描述（woodGroupKey 同源）。 */
+        identity: utilIdentityKey(WOOD_CATEGORY, name, String(r2.desc ?? "")),
+        payload: {
+          category: WOOD_CATEGORY,
+          ...name ? { name } : {},
+          ...String(r2.desc ?? "").trim() ? { desc: String(r2.desc).trim() } : {},
+          util: r2.utilization
+        }
       });
     }
   }
@@ -22138,12 +22091,19 @@ var nestingProducer = (node, ctx) => {
         fromPort: "",
         sourceKind: "layoutUtil",
         /*
-         * 身份 = 类别 + 名称：二维一个桶一料，同类别不同名称必须分开登记，
-         * 否则 transformLayoutUtil 的"同类只认第一份"会把第二个桶吃掉。
-         * （描述不放进身份：transform 的 setUtil 只按 类别+规格名 对齐。）
+         * 身份 = 类别 + 名称 + 描述（用户 2026-11-12 定稿）：
+         * 二维一个桶一料，同类别同名称、板规格不同（描述不同）也是不同的桶，
+         * 必须分开登记 —— 与分桶键同一把尺子。
+         * payload 与身份一致（之前 payload 丢了 name/desc → 下游去重把不同桶顶掉、
+         * 胶囊也显示不出是哪种料）。
          */
-        identity: utilIdentityKey(category, bName),
-        payload: { category, util: solved.util }
+        identity: utilIdentityKey(category, bName, bDesc),
+        payload: {
+          category,
+          ...bName ? { name: bName } : {},
+          ...bDesc ? { desc: bDesc } : {},
+          util: solved.util
+        }
       });
     }
   }
@@ -27517,6 +27477,27 @@ function TransformControls({ node, rows, onAdd, editable }) {
 }
 
 // src/app/editor/business/transform/transformOps.ts
+function opKey(op) {
+  switch (op.type) {
+    case "deleteSpec":
+      return `deleteSpec|${op.spec}`;
+    case "multiplySpec":
+      return `multiplySpec|${op.spec}`;
+    case "filterPart":
+      return `filterPart|${op.part}`;
+    case "adjustSize":
+    case "adjustSizeBySpec":
+      return `adjustSize|${op.spec ?? ""}|${op.delta}`;
+    case "setPrice":
+      return `setPrice|${op.category}|${op.name ?? ""}`;
+    /* 自动（排版给的）与手工的 setUtil 是两类，键必须区分 ——
+       否则手工那条会被自动的当成"同键已存在"而互相覆盖 */
+    case "setUtil":
+      return `setUtil|${op.category}|${op.name ?? ""}|${op.desc ?? ""}`;
+    default:
+      return String(op.type ?? "");
+  }
+}
 function transformLabel(t) {
   switch (t.type) {
     case "deleteSpec":
@@ -27531,10 +27512,43 @@ function transformLabel(t) {
     case "setPrice":
       return `\u4EF7 ${t.category}${t.name ? "/" + t.name : ""} = ${t.price}`;
     case "setUtil":
-      return `\u5229\u7528\u7387 ${t.category}${t.name ? " / " + t.name : ""} = ${Math.round((Number(t.util) || 0) * 100)}%${t.fromLayout === true ? "\uFF08\u6392\u7248\uFF09" : ""}`;
+      return `\u5229\u7528\u7387 ${t.category}${t.name ? " / " + t.name : ""}${t.desc ? " / " + t.desc : ""} = ${Math.round((Number(t.util) || 0) * 100)}%`;
     default:
       return String(t.type ?? "");
   }
+}
+
+// src/app/editor/business/transform/transformLayoutUtil.ts
+var MAX_PLAUSIBLE_UTIL = 10;
+function isPlausibleUtil(u) {
+  return Number.isFinite(u) && u > 0 && u < MAX_PLAUSIBLE_UTIL;
+}
+function layoutSuggestionsOf(sources) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const s of sources) {
+    if (s.sourceKind !== "layoutUtil") continue;
+    const p = s.payload;
+    const category = String(p?.category ?? "").trim();
+    const name = String(p?.name ?? "").trim();
+    const desc = String(p?.desc ?? "").trim();
+    const util = Number(p?.util);
+    if (!category || !isPlausibleUtil(util)) continue;
+    const k = s.identity || `${category}\0${name}\0${desc}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ category, name, desc, util });
+  }
+  return out;
+}
+function suggestionToOp(s) {
+  return {
+    type: "setUtil",
+    category: s.category,
+    ...s.name ? { name: s.name } : {},
+    ...s.desc ? { desc: s.desc } : {},
+    util: s.util
+  };
 }
 
 // src/app/editor/business/nodes/transformNode.tsx
@@ -27558,13 +27572,11 @@ function TransformNode({ node }) {
       return { rid: String(payload.rid ?? s.identity), c: (payload.c ?? []).slice() };
     });
   }, [doc, conns, node.id]);
-  const layoutUtils = (0, import_react13.useMemo)(() => {
-    return layoutUtilOpsOf(sourcesAtPortOf(doc.allNodes(), conns, node.id, "util"));
-  }, [doc, conns, node.id]);
-  const ops = (0, import_react13.useMemo)(
-    () => mergeLayoutUtils(transformOpsOf(node), layoutUtils),
-    [node, layoutUtils]
+  const suggestions = (0, import_react13.useMemo)(
+    () => layoutSuggestionsOf(sourcesAtPortOf(doc.allNodes(), conns, node.id, "util")),
+    [doc, conns, node.id]
   );
+  const ops = (0, import_react13.useMemo)(() => transformOpsOf(node), [node]);
   const addOp = (0, import_react13.useCallback)(
     (op) => {
       doc.updateNode(node.id, (cur) => setTransformOps(cur, [...transformOpsOf(cur), op]));
@@ -27596,43 +27608,31 @@ function TransformNode({ node }) {
   const srcCount = upstream.length;
   const outCount = transformed ? Math.max(0, transformed.length - 1) : 0;
   const hasOps = ops.length > 0;
-  const utilCount = layoutUtils.length;
+  const utilCount = suggestions.length;
   const hasRows = srcCount > 0;
   const connected = hasRows || utilCount > 0;
-  const status = !connected ? "\u672A\u63A5\u4E0A\u6E38" : !hasRows ? `\u5DF2\u63A5\u6392\u7248 \xB7 ${utilCount} \u7C7B\u5229\u7528\u7387` : hasOps ? `${srcCount} \u2192 ${outCount} \u884C` : `${srcCount} \u884C \xB7 \u672A\u53D8\u6362`;
+  const status = !connected ? "\u672A\u63A5\u4E0A\u6E38" : !hasRows ? `\u5DF2\u63A5\u6392\u7248 \xB7 ${utilCount} \u6761\u5229\u7528\u7387\u5EFA\u8BAE` : hasOps ? `${srcCount} \u2192 ${outCount} \u884C` : `${srcCount} \u884C \xB7 \u672A\u53D8\u6362`;
   const statusTone = !connected ? "warn" : hasRows && hasOps ? "ok" : "muted";
   const chips = hasOps ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "tf-actions", ...V, children: [
     /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "tf-actions-title", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { ...V, children: "\u5DF2\u5E94\u7528\u64CD\u4F5C" }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "transform-chips", ...V, children: ops.map((t, i2) => {
-      const fromLayout = t.type === "setUtil" && t.fromLayout === true;
-      return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
-        "span",
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "transform-chips", ...V, children: ops.map((t, i2) => /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "transform-chip", title: "\u70B9 \xD7 \u64A4\u9500\u8FD9\u6761\u64CD\u4F5C", ...V, children: [
+      transformLabel(t),
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+        "button",
         {
-          className: `transform-chip${fromLayout ? " auto" : ""}`,
-          title: fromLayout ? "\u6765\u81EA\u6392\u7248\u8282\u70B9\uFF08\u5728\u6392\u7248\u90A3\u8FB9\u91CD\u6392\u5373\u53EF\u66F4\u65B0\uFF09" : "\u70B9 \xD7 \u64A4\u9500\u8FD9\u6761\u64CD\u4F5C",
+          type: "button",
+          className: "transform-chip-x",
+          title: "\u5220\u9664\u8FD9\u6761\u64CD\u4F5C",
+          onPointerDown: (e) => e.stopPropagation(),
+          onClick: (e) => {
+            e.stopPropagation();
+            removeOp(i2);
+          },
           ...V,
-          children: [
-            transformLabel(t),
-            fromLayout ? null : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "transform-chip-x",
-                title: "\u5220\u9664\u8FD9\u6761\u64CD\u4F5C",
-                onPointerDown: (e) => e.stopPropagation(),
-                onClick: (e) => {
-                  e.stopPropagation();
-                  removeOp(i2);
-                },
-                ...V,
-                children: "\xD7"
-              }
-            )
-          ]
-        },
-        `${t.type}-${i2}`
-      );
-    }) })
+          children: "\xD7"
+        }
+      )
+    ] }, `${t.type}-${i2}`)) })
   ] }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "tf-note", ...V, children: "\u8FD8\u6CA1\u6709\u53D8\u6362\u64CD\u4F5C\u3002" });
   const statusCls = statusTone === "ok" ? "tf-ok" : statusTone === "warn" ? "tf-warn" : "";
   return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "transform-card-body", ...V, children: [
@@ -27659,7 +27659,7 @@ function TransformNode({ node }) {
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "tf-stat", ...V, children: [
         /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("b", { ...V, children: utilCount }),
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("small", { ...V, children: utilCount ? "\u6392\u7248\u5229\u7528\u7387" : "\u65E0\u6392\u7248\u5229\u7528\u7387" })
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("small", { ...V, children: utilCount ? "\u5229\u7528\u7387\u5EFA\u8BAE" : "\u65E0\u5229\u7528\u7387\u5EFA\u8BAE" })
       ] })
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "tf-note", ...V, children: [
@@ -27678,11 +27678,42 @@ function TransformNode({ node }) {
           editable: doc.editable(node.id)
         }
       ),
+      suggestions.length ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "tf-actions", ...V, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "tf-actions-title", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { ...V, children: "\u4E0A\u6E38\u5EFA\u8BAE\uFF08\u70B9\u300C\u91C7\u7528\u300D\u624D\u751F\u6548\uFF09" }) }),
+        suggestions.map((g) => {
+          const op = suggestionToOp(g);
+          const adopted = ops.some((t) => opKey(t) === opKey(op));
+          return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "transform-row", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "transform-group", ...V, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "transform-label", ...V, children: [
+              g.category,
+              g.name ? " / " + g.name : "",
+              g.desc ? " / " + g.desc : ""
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "transform-delta", ...V, children: [
+              Math.round(g.util * 100),
+              "%"
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "transform-btn",
+                disabled: !doc.editable(node.id) || adopted,
+                title: adopted ? "\u8FD9\u6761\u5EFA\u8BAE\u5DF2\u7ECF\u662F\u64CD\u4F5C\u4E86\uFF08\u5728\u4E0B\u65B9\u80F6\u56CA\u91CC\u64A4\u9500\uFF09" : "\u91C7\u7528\u8FD9\u6761\u5EFA\u8BAE = \u52A0\u4E00\u6761\u6539\u5229\u7528\u7387\u64CD\u4F5C",
+                onPointerDown: (e) => e.stopPropagation(),
+                onClick: () => addOp(op),
+                ...V,
+                children: adopted ? "\u5DF2\u91C7\u7528" : "\u91C7\u7528"
+              }
+            )
+          ] }) }, `${g.category}|${g.name}|${g.desc}`);
+        })
+      ] }) : null,
       chips,
       !hasRows ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "tf-note", ...V, children: [
-        "\u5DF2\u6536\u5230\u6392\u7248\u5229\u7528\u7387 ",
+        "\u5DF2\u6536\u5230 ",
         utilCount,
-        " \u7C7B\uFF08\u89C1\u4E0A\u65B9\u6E05\u5355\uFF09\u3002\u8FD8\u8981\u628A\u300C\u7528\u6599\u8868\u300D\u6216\u300C\u6838\u5BF9\u8868\u300D\u8FDE\u5230\u5DE6\u8FB9\u300C\u6570\u636E\u300D\u8F93\u5165\u53E3\uFF0C\u624D\u80FD\u6539\u8FD9\u4E9B\u884C\u3002"
+        " \u6761\u6392\u7248\u5229\u7528\u7387\u5EFA\u8BAE\uFF08\u89C1\u4E0A\u65B9\uFF0C\u70B9\u300C\u91C7\u7528\u300D\u624D\u751F\u6548\uFF09\u3002\u8FD8\u8981\u628A\u300C\u7528\u6599\u8868\u300D\u6216\u300C\u6838\u5BF9\u8868\u300D\u8FDE\u5230\u5DE6\u8FB9\u300C\u6570\u636E\u300D\u8F93\u5165\u53E3\uFF0C\u624D\u80FD\u6539\u8FD9\u4E9B\u884C\u3002"
       ] }) : null
     ] }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "tf-note", ...V, children: "\u628A\u300C\u7528\u6599\u8868\u300D\u6216\u300C\u6838\u5BF9\u8868\u300D\u8FDE\u5230\u5DE6\u8FB9\u300C\u6570\u636E\u300D\u8F93\u5165\u53E3\uFF08\u6539\u884C\u6570\u636E\uFF09\uFF0C\u628A\u300C\u6392\u7248\u300D\u8FDE\u5230\u300C\u5229\u7528\u7387\u300D\u8F93\u5165\u53E3\uFF08\u5E26\u6750\u6599\u5229\u7528\u7387\uFF09\u3002" })
   ] });

@@ -2060,8 +2060,8 @@ function widthOrZero(w) {
 
 // src/app/editor/business/layout/metrics.ts
 var NUL = String.fromCharCode(0);
-function utilIdentityKey(category, name) {
-  return `${String(category ?? "").trim()}${NUL}${String(name ?? "").trim()}`;
+function utilIdentityKey(category, name, desc) {
+  return `${String(category ?? "").trim()}${NUL}${String(name ?? "").trim()}${NUL}${String(desc ?? "").trim()}`;
 }
 
 // src/app/editor/business/layout/wood1d.ts
@@ -2607,14 +2607,19 @@ function setPrice(data, category, name, price) {
     return row;
   });
 }
-function setUtilization(data, category, util, name) {
+function setUtilization(data, category, util, name, desc) {
   const cat = trim(category);
   const nm = trim(name ?? "");
+  const ds = trim(desc ?? "");
   const u = parseFloat(String(util));
   if (!cat || !Number.isFinite(u)) return data;
   return mapDataRows(data, (r) => {
     if (trim(r[COL.category]) !== cat) return r;
     if (nm && trim(r[COL.name]) !== nm) return r;
+    if (ds) {
+      const rp = parseRemarkParams(String(r[COL.remark] ?? ""), cat);
+      if (materialDescOf(materialKindOf(cat), r, rp) !== ds) return r;
+    }
     const row = cloneRow(r);
     row[COL.utilization] = String(u);
     return row;
@@ -2630,7 +2635,7 @@ function applyTransforms(table1Data, transforms) {
     else if (t.type === "adjustSize" && t.delta) data = adjustSize(data, t.delta, t.spec);
     else if (t.type === "adjustSizeBySpec" && t.delta) data = adjustSize(data, t.delta, t.spec);
     else if (t.type === "setPrice" && t.category) data = setPrice(data, t.category, t.name, t.price);
-    else if (t.type === "setUtil" && t.category) data = setUtilization(data, t.category, t.util, t.name);
+    else if (t.type === "setUtil" && t.category) data = setUtilization(data, t.category, t.util, t.name, t.desc);
   }
   return data;
 }
@@ -2640,62 +2645,6 @@ function transformOpsOf(node) {
   const data = businessOf(node);
   const ops = data?.transform?.ops;
   return Array.isArray(ops) ? ops : [];
-}
-
-// src/app/editor/business/transform/transformLayoutUtil.ts
-function itemKey(category, name) {
-  return `${category}${String.fromCharCode(0)}${name}`;
-}
-var MAX_PLAUSIBLE_UTIL = 10;
-function isPlausibleUtil(u) {
-  return Number.isFinite(u) && u > 0 && u < MAX_PLAUSIBLE_UTIL;
-}
-function layoutUtilsOf(sources) {
-  const out = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const s of sources) {
-    if (s.sourceKind !== "layoutUtil") continue;
-    const p = s.payload;
-    const category = String(p?.category ?? "").trim();
-    const name = String(p?.name ?? "").trim();
-    const util = Number(p?.util);
-    if (!category || !isPlausibleUtil(util)) continue;
-    if (util >= 10) continue;
-    const k = itemKey(category, name);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push({ category, name, util });
-  }
-  return out;
-}
-function layoutUtilOpsOf(sources) {
-  return layoutUtilsOf(sources).map((u) => ({
-    type: "setUtil",
-    category: u.category,
-    ...u.name ? { name: u.name } : {},
-    util: u.util,
-    fromLayout: true
-  }));
-}
-function isFromLayout(op) {
-  return op.type === "setUtil" && op.fromLayout === true;
-}
-function utilKeyOf(op) {
-  return itemKey(op.category, String(op.name ?? "").trim());
-}
-function mergeLayoutUtils(current2, layoutUtils) {
-  const manual = current2.filter((t) => !isFromLayout(t));
-  const manualKeys = new Set(
-    manual.filter((t) => t.type === "setUtil").map(utilKeyOf)
-  );
-  const fresh = [];
-  for (const u of layoutUtils) {
-    const name = String(u.name ?? "").trim();
-    if (!u.category || !isPlausibleUtil(u.util)) continue;
-    if (manualKeys.has(itemKey(u.category, name))) continue;
-    fresh.push({ type: "setUtil", category: u.category, ...name ? { name } : {}, util: u.util, fromLayout: true });
-  }
-  return [...manual, ...fresh];
 }
 
 // src/app/editor/business/flow/transformProducer.ts
@@ -2733,9 +2682,7 @@ function reattachRids(transformed, original) {
 }
 var transformProducer = (node, ctx2) => {
   const rowSources = ctx2 ? sourcesAtPort(ctx2.nodes, ctx2.connections, node.id, ctx2.producers, "rows") : [];
-  const utilSources = ctx2 ? sourcesAtPort(ctx2.nodes, ctx2.connections, node.id, ctx2.producers, "util") : [];
-  const layoutUtils = layoutUtilOpsOf(utilSources);
-  const ops = mergeLayoutUtils(transformOpsOf(node), layoutUtils);
+  const ops = transformOpsOf(node);
   const upstream = rowsOf(rowSources);
   if (!upstream) return [];
   const HEAD = new Array(12).fill("");
@@ -3306,9 +3253,15 @@ var nestingProducer = (node, ctx2) => {
         fromNodeId: node.id,
         fromPort: "",
         sourceKind: "layoutUtil",
-        /* 身份 = 类别+规格名：一维同类别多个原料规格要分开对齐 */
-        identity: utilIdentityKey(WOOD_CATEGORY, name),
-        payload: { category: WOOD_CATEGORY, ...name ? { name } : {}, util: r.utilization }
+        /* 身份 = 类别+名称+描述（用户 2026-11-12 定稿，与分桶键同一把尺子）。
+           一维的 desc = 组键 = 备注解析出的物料描述（woodGroupKey 同源）。 */
+        identity: utilIdentityKey(WOOD_CATEGORY, name, String(r.desc ?? "")),
+        payload: {
+          category: WOOD_CATEGORY,
+          ...name ? { name } : {},
+          ...String(r.desc ?? "").trim() ? { desc: String(r.desc).trim() } : {},
+          util: r.utilization
+        }
       });
     }
   }
@@ -3375,12 +3328,19 @@ var nestingProducer = (node, ctx2) => {
         fromPort: "",
         sourceKind: "layoutUtil",
         /*
-         * 身份 = 类别 + 名称：二维一个桶一料，同类别不同名称必须分开登记，
-         * 否则 transformLayoutUtil 的"同类只认第一份"会把第二个桶吃掉。
-         * （描述不放进身份：transform 的 setUtil 只按 类别+规格名 对齐。）
+         * 身份 = 类别 + 名称 + 描述（用户 2026-11-12 定稿）：
+         * 二维一个桶一料，同类别同名称、板规格不同（描述不同）也是不同的桶，
+         * 必须分开登记 —— 与分桶键同一把尺子。
+         * payload 与身份一致（之前 payload 丢了 name/desc → 下游去重把不同桶顶掉、
+         * 胶囊也显示不出是哪种料）。
          */
-        identity: utilIdentityKey(category, bName),
-        payload: { category, util: solved.util }
+        identity: utilIdentityKey(category, bName, bDesc),
+        payload: {
+          category,
+          ...bName ? { name: bName } : {},
+          ...bDesc ? { desc: bDesc } : {},
+          util: solved.util
+        }
       });
     }
   }

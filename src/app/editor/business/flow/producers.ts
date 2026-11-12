@@ -186,20 +186,6 @@ const rowsProducer: SourceProducer = (node) => {
  *   拿不到官方值（=0）就**不产出这一类**，绝不拿 0 顶替（0% 会把用量算成 0）。
  */
 /**
- * 排版节点 → 变换：**只产出用户手动写回过的利用率**。
- *
- * ★ 2026-11-11 用户定稿（反写从自动改手动）：
- *   以前排版一算完就把利用率塞给变换 —— 但排出来的数只是**建议值**
- *   （套数、刀口、余料策略一变它就变），自动生效等于替用户做决定。
- *   现在必须用户在排版卡点过「写回利用率」→ 登记进 business.layout.utilWritten → 这里才产出。
- *   重排后数字变了**不自动跟**：排版卡显示「已写回 X%（当前 Y%，点击更新）」，
- *   用户再点一次才更新 —— 每次变化都过用户的手。
- *
- * 利用率算法不在这里：读登记里的快照值就行。
- *   "从一份排版结果算利用率"的唯一 owner = layout/metrics.ts 的 resultUtilizationDecimal
- *   （排版卡写回那一刻调用它，把结果存进登记）。
- */
-/**
  * 排版节点 → 变换：**自动产出反推利用率**（排版算完就流下去，不等用户点）。
  *
  * ★ 2026-11-11 用户定稿（推翻上一版"排版卡点写回按钮"）：
@@ -241,9 +227,15 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                 fromNodeId: node.id,
                 fromPort: "",
                 sourceKind: "layoutUtil",
-                /* 身份 = 类别+规格名：一维同类别多个原料规格要分开对齐 */
-                identity: utilIdentityKey(WOOD_CATEGORY, name),
-                payload: { category: WOOD_CATEGORY, ...(name ? { name } : {}), util: r.utilization },
+                /* 身份 = 类别+名称+描述（用户 2026-11-12 定稿，与分桶键同一把尺子）。
+                   一维的 desc = 组键 = 备注解析出的物料描述（woodGroupKey 同源）。 */
+                identity: utilIdentityKey(WOOD_CATEGORY, name, String(r.desc ?? "")),
+                payload: {
+                    category: WOOD_CATEGORY,
+                    ...(name ? { name } : {}),
+                    ...(String(r.desc ?? "").trim() ? { desc: String(r.desc).trim() } : {}),
+                    util: r.utilization,
+                },
             });
         }
     }
@@ -369,12 +361,19 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                 fromPort: "",
                 sourceKind: "layoutUtil",
                 /*
-                 * 身份 = 类别 + 名称：二维一个桶一料，同类别不同名称必须分开登记，
-                 * 否则 transformLayoutUtil 的"同类只认第一份"会把第二个桶吃掉。
-                 * （描述不放进身份：transform 的 setUtil 只按 类别+规格名 对齐。）
+                 * 身份 = 类别 + 名称 + 描述（用户 2026-11-12 定稿）：
+                 * 二维一个桶一料，同类别同名称、板规格不同（描述不同）也是不同的桶，
+                 * 必须分开登记 —— 与分桶键同一把尺子。
+                 * payload 与身份一致（之前 payload 丢了 name/desc → 下游去重把不同桶顶掉、
+                 * 胶囊也显示不出是哪种料）。
                  */
-                identity: utilIdentityKey(category, bName),
-                payload: { category, util: solved.util! },
+                identity: utilIdentityKey(category, bName, bDesc),
+                payload: {
+                    category,
+                    ...(bName ? { name: bName } : {}),
+                    ...(bDesc ? { desc: bDesc } : {}),
+                    util: solved.util!,
+                },
             });
         }
     }

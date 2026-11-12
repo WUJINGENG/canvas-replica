@@ -13,6 +13,8 @@
  * ⚠ 数量规则（源注释原文）：**数量 ÷ 组件数 = 每个组件的需求量**，所有变换保持它不变。
  */
 import { COL } from "../reviewRows";
+/* 物料描述 = 备注解析出来的那把"桶键"的第三段（唯一实现，不在此重写规则）*/
+import { materialKindOf, parseRemarkParams, materialDescOf } from "../layout/materialRules";
 import {
     splitSpecs,
     sortSpecs,
@@ -244,15 +246,31 @@ function setPrice(data: Table1Data, category: string, name: string | undefined, 
  * 统一改利用率（源文件 L339-349）：只按「类别」定位，把这些行的**利用率列**改成给定值（小数，0.85=85%）。
  * 与 setPrice 同样的空操作保护。
  */
-function setUtilization(data: Table1Data, category: string, util: number, name?: string): Table1Data {
+function setUtilization(
+    data: Table1Data,
+    category: string,
+    util: number,
+    name?: string,
+    desc?: string,
+): Table1Data {
     const cat = trim(category);
     const nm = trim(name ?? "");
+    const ds = trim(desc ?? "");
     const u = parseFloat(String(util));
     if (!cat || !Number.isFinite(u)) return data;
     return mapDataRows(data, (r) => {
         if (trim(r[COL.category]) !== cat) return r;
         /* 限定规格名（一维排版逐原料规格写回）→ 只改同名行；不传 = 整类别 */
         if (nm && trim(r[COL.name]) !== nm) return r;
+        /*
+         * 限定物料描述（用户 2026-11-12 定稿：利用率一律按 类别+名称+描述 对齐）。
+         * 描述 = 备注现算的物料描述（materialDescOf），与排版分桶用的同一实现。
+         * 不传 desc = 该维度不限定（兼容手工"整类别改率"的旧操作）。
+         */
+        if (ds) {
+            const rp = parseRemarkParams(String(r[COL.remark] ?? ""), cat);
+            if (materialDescOf(materialKindOf(cat), r, rp) !== ds) return r;
+        }
         const row = cloneRow(r);
         row[COL.utilization] = String(u);
         return row;
@@ -270,10 +288,11 @@ export type TransformOp =
     | { type: "setPrice"; category: string; name?: string; price: number }
     /**
      * 统一改利用率。
-     * fromLayout=true 表示这条是**排版算出来的**（用户 2026-11-10 定稿的自动接入），
-     * 不是用户手工填的 —— 排版重跑时只刷新这类，手工的一根不动。
+     * 对齐粒度 = 类别 + 名称 + 描述（用户 2026-11-12 定稿；描述=备注解析的物料描述）。
+     * 排版利用率**不再自动生效**：它只是上游建议，用户在变换卡点「采用」才变成这条操作，
+     * 所以 fromLayout 标记已删除（不再有"自动条目"）。
      */
-    | { type: "setUtil"; category: string; name?: string; util: number; fromLayout?: boolean };
+    | { type: "setUtil"; category: string; name?: string; desc?: string; util: number };
 
 /**
  * 按序执行变换列表（源文件 L474-487）。
@@ -294,7 +313,7 @@ export function applyTransforms(
         else if (t.type === "adjustSize" && t.delta) data = adjustSize(data, t.delta, t.spec);
         else if (t.type === "adjustSizeBySpec" && t.delta) data = adjustSize(data, t.delta, t.spec);
         else if (t.type === "setPrice" && t.category) data = setPrice(data, t.category, t.name, t.price);
-        else if (t.type === "setUtil" && t.category) data = setUtilization(data, t.category, t.util, t.name);
+        else if (t.type === "setUtil" && t.category) data = setUtilization(data, t.category, t.util, t.name, t.desc);
     }
     return data;
 }

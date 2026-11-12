@@ -55,7 +55,12 @@ ok("B8 已并入总清单（源码含注册）", /TRANSFORM_BUSINESS_NODES/.test
 {
     const ND_SRC = readFileSyncNode("src/app/editor/business/nodes/transformNodes.tsx", "utf8");
     ok("B9 util 输入口 multiple=true（对齐排版输出）", /id: "util", title: "利用率", type: "table", multiple: true/.test(ND_SRC));
-    ok("B10 卡片显示收到几类排版利用率", /layoutUtils\.length/.test(readFileSyncNode("src/app/editor/business/nodes/transformNode.tsx", "utf8")));
+    /* 2026-11-12 定稿①：排版利用率只展示不自动生效 → 计数源从 layoutUtils 改为 suggestions */
+    ok(
+        "B10 卡片展示收到的排版利用率建议（suggestions）",
+        /suggestions/.test(readFileSyncNode("src/app/editor/business/nodes/transformNode.tsx", "utf8")) &&
+            /layoutSuggestionsOf/.test(readFileSyncNode("src/app/editor/business/nodes/transformNode.tsx", "utf8")),
+    );
 }
 
 /* ══════ 连线规则 ══════ */

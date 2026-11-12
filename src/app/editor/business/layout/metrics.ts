@@ -92,21 +92,28 @@ export function utilizationOf(
 const NUL = String.fromCharCode(0);
 
 /**
- * 写回登记的键 = 类别 + 规格名。
- * 一维排版一个类别下有多个原料规格（2000*17*27 / 2500*20*30…），必须分开登记；
- * 二维按类别整体写，name 传空 → 键退化为"类别+空"，代表整类别。
- * 用不可见字符连接：类别/名称里带 - * 等常见分隔符也不会撞键（与待排箱桶键同思路）。
+ * 利用率的身份键 = **类别 + 名称 + 描述**（用户 2026-11-12 定稿）。
+ *
+ * 描述 = 备注解析出来的物料描述（materialDescOf 的产物），不许掺别的信息。
+ * 与分桶键（materialRules.bucketKeyOf = 类别|名称|描述）**同一把尺子** ——
+ * 之前键只到"类别+名称"，同类别同名称、板规格不同（描述不同）的两个桶
+ * 会互相顶掉，利用率也就对不上桶。
+ *
+ * 兼容：老数据没有描述 → desc 传空，键退化为两段语义（解析端补空）。
+ * 用不可见字符连接：类别/名称/描述里带 - * 等常见分隔符也不会撞键。
  */
-export function utilIdentityKey(category: string, name?: string): string {
-    return `${String(category ?? "").trim()}${NUL}${String(name ?? "").trim()}`;
+export function utilIdentityKey(category: string, name?: string, desc?: string): string {
+    return `${String(category ?? "").trim()}${NUL}${String(name ?? "").trim()}${NUL}${String(desc ?? "").trim()}`;
 }
 
-/** 拆登记键 → { category, name }（name 空串 = 整类别）*/
-export function utilIdentityParse(key: string): { category: string; name: string } {
-    const s = String(key ?? "");
-    const at = s.indexOf(NUL);
-    if (at < 0) return { category: s.trim(), name: "" };
-    return { category: s.slice(0, at).trim(), name: s.slice(at + 1).trim() };
+/** 拆登记键 → { category, name, desc }（空串 = 该维度不限定）*/
+export function utilIdentityParse(key: string): { category: string; name: string; desc: string } {
+    const parts = String(key ?? "").split(NUL);
+    return {
+        category: String(parts[0] ?? "").trim(),
+        name: String(parts[1] ?? "").trim(),
+        desc: String(parts[2] ?? "").trim(),
+    };
 }
 
 /**

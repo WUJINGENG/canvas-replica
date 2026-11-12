@@ -129,6 +129,70 @@ var SPEC_COL = {
   subPart: COL.subPart
 };
 
+// src/app/editor/business/layout/materialRules.ts
+var REMARK_DEFAULTS = {
+  \u73AF\u4FDD\u677F\u6750: { v1: 1220, v2: 2440 },
+  \u5C01\u677F: { v1: 1920, v2: 920 },
+  \u5939\u677F: { v1: 1920, v2: 920 },
+  \u6728\u65B9: { v1: 2e3 },
+  \u5934\u5C42\u725B\u76AE: { v1: 95 },
+  \u4EBA\u9020\u9769: { v1: 1.4 },
+  \u5E03\u7C7B: { v1: 1.42 },
+  \u8F85\u5E03: { v1: 1.55 },
+  \u5377\u68C9: { v1: 2.16 },
+  \u5305\u88C5\u7EB8: { v1: 2.16 },
+  \u4E1D\u68C9: { v1: 2.16 },
+  /* ② 内联默认值（materials[] 块内，不是全局表）*/
+  \u6D77\u7EF5: { v1: 1500 },
+  \u4E73\u80F6: { v1: 1500 },
+  \u8BB0\u5FC6\u68C9: { v1: 1500 }
+};
+var num = (v) => {
+  const n = parseFloat(String(v ?? ""));
+  return Number.isFinite(n) ? n : 0;
+};
+function parenthesisContent(remark) {
+  const s = String(remark ?? "");
+  const m = s.match(/[（(]([^（）()]*)[）)]/);
+  return m ? m[1] : "";
+}
+function parseRemarkParams(remark, category) {
+  const text = parenthesisContent(remark);
+  const nums = text.match(/\d+(\.\d+)?/g) ?? [];
+  const d = REMARK_DEFAULTS[String(category ?? "").trim()] ?? {};
+  const v1 = nums.length > 0 ? parseFloat(nums[0] ?? "") : 0;
+  const v2 = nums.length > 1 ? parseFloat(nums[1] ?? "") : 0;
+  return { v1: v1 || d.v1 || 0, v2: v2 || d.v2 || 0, text };
+}
+function materialKindOf(category) {
+  const c = String(category ?? "").trim();
+  if (/板材|封板|夹板/.test(c)) return "board";
+  if (/海绵|乳胶|记忆棉/.test(c)) return "sponge";
+  if (/头层牛皮/.test(c)) return "leather";
+  if (/人造革|布类|辅布/.test(c)) return "fabric";
+  if (c === "\u6728\u65B9") return "wood";
+  return "generic";
+}
+function splitSize(size) {
+  return String(size ?? "").replace(/\s/g, "").split(/[*×/]/);
+}
+function materialDescOf(kind, row, ph) {
+  const seg = splitSize(String(row[COL.size] ?? ""));
+  const widCm = num(seg[1]);
+  const thickCm = num(seg[2]);
+  if (kind === "board") {
+    const nameNum = String(row[COL.name] ?? "").match(/\d+(\.\d+)?/);
+    const thick = nameNum ? nameNum[0] : "";
+    return [ph.v1, ph.v2, thick].filter((x) => String(x ?? "") !== "").join("*");
+  }
+  if (kind === "sponge") return `2000*${ph.v1}*${thickCm * 10}`;
+  if (kind === "wood") return `${ph.v1}*${widthOrZero(widCm) * 10}*${thickCm * 10}`;
+  return String(ph.text ?? "").trim();
+}
+function widthOrZero(w) {
+  return Number.isFinite(w) ? w : 0;
+}
+
 // src/app/editor/business/transform/transformModel.ts
 var PROP_SCALE_CATEGORIES = /* @__PURE__ */ new Set([
   "\u5145\u5305\u68C9",
@@ -265,14 +329,19 @@ function setPrice(data, category, name, price) {
     return row;
   });
 }
-function setUtilization(data, category, util, name) {
+function setUtilization(data, category, util, name, desc) {
   const cat = trim(category);
   const nm = trim(name ?? "");
+  const ds = trim(desc ?? "");
   const u = parseFloat(String(util));
   if (!cat || !Number.isFinite(u)) return data;
   return mapDataRows(data, (r) => {
     if (trim(r[COL.category]) !== cat) return r;
     if (nm && trim(r[COL.name]) !== nm) return r;
+    if (ds) {
+      const rp = parseRemarkParams(String(r[COL.remark] ?? ""), cat);
+      if (materialDescOf(materialKindOf(cat), r, rp) !== ds) return r;
+    }
     const row = cloneRow(r);
     row[COL.utilization] = String(u);
     return row;
@@ -288,7 +357,7 @@ function applyTransforms(table1Data, transforms) {
     else if (t.type === "adjustSize" && t.delta) data = adjustSize(data, t.delta, t.spec);
     else if (t.type === "adjustSizeBySpec" && t.delta) data = adjustSize(data, t.delta, t.spec);
     else if (t.type === "setPrice" && t.category) data = setPrice(data, t.category, t.name, t.price);
-    else if (t.type === "setUtil" && t.category) data = setUtilization(data, t.category, t.util, t.name);
+    else if (t.type === "setUtil" && t.category) data = setUtilization(data, t.category, t.util, t.name, t.desc);
   }
   return data;
 }

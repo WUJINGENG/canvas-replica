@@ -24,8 +24,8 @@ import { table1Of } from "../bom/table1";
 import { applyTransforms, applyReviewTransforms, type TransformOp } from "../transform/transformModel";
 import { transformOpsOf, setTransformOps } from "../transform/transformParams";
 import { TransformControls } from "../transform/transformControls";
-import { transformLabel } from "../transform/transformOps";
-import { layoutUtilOpsOf, mergeLayoutUtils } from "../transform/transformLayoutUtil";
+import { transformLabel, opKey } from "../transform/transformOps";
+import { layoutSuggestionsOf, suggestionToOp } from "../transform/transformLayoutUtil";
 
 export function TransformNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
@@ -59,28 +59,22 @@ export function TransformNode({ node }: NodeBodyProps) {
     }, [doc, conns, node.id]);
 
     /**
-     * 排版算出的材料利用率（来自上游排版节点的 layoutUtil 源）。
-     * 它是**派生数据**：节点里不存，断线就自然没有 —— 与项目既有原则一致。
+     * 排版传来的利用率「建议」（上游 layoutUtil 源）。
+     * ★ 2026-11-12 用户定稿①：**只展示，不自动生效** —— 用户点「采用」才变成操作。
+     * 仍是派生数据：节点里不存，断线就自然没有 —— 与项目既有原则一致。
      */
-    const layoutUtils = useMemo(() => {
-        /* 利用率口 ← 排版（只有这个口上的源才算利用率，不会和数据口串味）*/
-        return layoutUtilOpsOf(sourcesAtPortOf(doc.allNodes(), conns, node.id, "util"));
-    }, [doc, conns, node.id]);
+    const suggestions = useMemo(
+        () => layoutSuggestionsOf(sourcesAtPortOf(doc.allNodes(), conns, node.id, "util")),
+        [doc, conns, node.id],
+    );
 
     /**
-     * 已保存的变换操作（节点参数，顺序即执行顺序）
-     * + **自动合并**排版利用率。
+     * 已保存的变换操作（节点参数，顺序即执行顺序）。
      *
-     * ⚠ 合并结果只用于「显示与计算」，**不写回节点**：
-     *   渲染期间写节点会触发重渲染 → 可能死循环。
-     *   写回由阶段 4 的用户交互触发（那时才有"应用"这个动作）。
-     *   规则见 transformLayoutUtil.mergeLayoutUtils：排版重跑只刷新自动那几条，
-     *   手工设过的类别以手工为准。
+     * ★ 2026-11-12 用户定稿①：不再自动合并排版利用率 ——
+     *   ops 只包含用户亲手加的操作（含点「采用」生成的 setUtil）。
      */
-    const ops = useMemo<TransformOp[]>(
-        () => mergeLayoutUtils(transformOpsOf(node), layoutUtils),
-        [node, layoutUtils],
-    );
+    const ops = useMemo<TransformOp[]>(() => transformOpsOf(node), [node]);
 
     /**
      * 追加一个操作（控件的唯一写入口）。
@@ -127,10 +121,10 @@ export function TransformNode({ node }: NodeBodyProps) {
     const srcCount = upstream.length;
     const outCount = transformed ? Math.max(0, transformed.length - 1) : 0;
     const hasOps = ops.length > 0;
-    const utilCount = layoutUtils.length;
+    const utilCount = suggestions.length;
 
     /*
-     * 「已接上游」= 行数据 **或** 排版利用率，任一有就算接了。
+     * 「已接上游」= 行数据 **或** 利用率建议，任一有就算接了。
      * 之前只看 srcCount → 只连排版时判成"未接上游"，整块摘要不渲染，
      * 于是用户看到"排版结果没传过来"（其实传了，只是没显示）。
      */
@@ -140,16 +134,15 @@ export function TransformNode({ node }: NodeBodyProps) {
     const status = !connected
         ? "未接上游"
         : !hasRows
-          ? `已接排版 · ${utilCount} 类利用率`
+          ? `已接排版 · ${utilCount} 条利用率建议`
           : hasOps
             ? `${srcCount} → ${outCount} 行`
             : `${srcCount} 行 · 未变换`;
     const statusTone: "warn" | "ok" | "muted" = !connected ? "warn" : hasRows && hasOps ? "ok" : "muted";
 
-/*
-     * 胶囊：手工操作可删（×），排版自动的不给 ×。
-     * 为什么要区分：自动那几条是「排版算出利用率」派生的，删了也没用
-     * （下次渲染又合并回来），应当去排版那边重排 —— 所以不给删除键，避免误导。
+    /*
+     * 胶囊：所有操作都是用户亲手加的（含点「采用」生成的 setUtil），
+     * 每条都能点 × 撤销 —— 不再有"自动条目"（2026-11-12 定稿①）。
      */
     const chips = hasOps ? (
         <div className="tf-actions" {...V}>
@@ -157,34 +150,24 @@ export function TransformNode({ node }: NodeBodyProps) {
                 <span {...V}>已应用操作</span>
             </div>
             <div className="transform-chips" {...V}>
-            {ops.map((t, i) => {
-                const fromLayout = t.type === "setUtil" && t.fromLayout === true;
-                return (
-                    <span
-                        className={`transform-chip${fromLayout ? " auto" : ""}`}
-                        key={`${t.type}-${i}`}
-                        title={fromLayout ? "来自排版节点（在排版那边重排即可更新）" : "点 × 撤销这条操作"}
+            {ops.map((t, i) => (
+                <span className="transform-chip" key={`${t.type}-${i}`} title="点 × 撤销这条操作" {...V}>
+                    {transformLabel(t)}
+                    <button
+                        type="button"
+                        className="transform-chip-x"
+                        title="删除这条操作"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            removeOp(i);
+                        }}
                         {...V}
                     >
-                        {transformLabel(t)}
-                        {fromLayout ? null : (
-                            <button
-                                type="button"
-                                className="transform-chip-x"
-                                title="删除这条操作"
-                                onPointerDown={(e) => e.stopPropagation()}
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    removeOp(i);
-                                }}
-                                {...V}
-                            >
-                                ×
-                            </button>
-                        )}
-                    </span>
-                );
-            })}
+                        ×
+                    </button>
+                </span>
+            ))}
             </div>
         </div>
     ) : (
@@ -235,7 +218,7 @@ export function TransformNode({ node }: NodeBodyProps) {
                 </div>
                 <div className="tf-stat" {...V}>
                     <b {...V}>{utilCount}</b>
-                    <small {...V}>{utilCount ? "排版利用率" : "无排版利用率"}</small>
+                    <small {...V}>{utilCount ? "利用率建议" : "无利用率建议"}</small>
                 </div>
             </div>
 
@@ -252,11 +235,48 @@ export function TransformNode({ node }: NodeBodyProps) {
                         onAdd={addOp}
                         editable={doc.editable(node.id)}
                     />
+                    {/*
+                     * 上游建议（排版利用率）：只展示，点「采用」才生效（2026-11-12 定稿①）。
+                     * 每条 = 类别 / 名称 / 描述 = 百分比；三段身份与分桶键一致（定稿②）。
+                     * 采用 = 造一条普通手工 setUtil 写进节点（同一三段身份已存在 → 显示"已采用"）。
+                     */}
+                    {suggestions.length ? (
+                        <div className="tf-actions" {...V}>
+                            <div className="tf-actions-title" {...V}>
+                                <span {...V}>上游建议（点「采用」才生效）</span>
+                            </div>
+                            {suggestions.map((g) => {
+                                const op = suggestionToOp(g);
+                                const adopted = ops.some((t) => opKey(t) === opKey(op));
+                                return (
+                                    <div className="transform-row" key={`${g.category}|${g.name}|${g.desc}`} {...V}>
+                                        <div className="transform-group" {...V}>
+                                            <span className="transform-label" {...V}>
+                                                {g.category}{g.name ? " / " + g.name : ""}{g.desc ? " / " + g.desc : ""}
+                                            </span>
+                                            <span className="transform-delta" {...V}>{Math.round(g.util * 100)}%</span>
+                                            <button
+                                                type="button"
+                                                className="transform-btn"
+                                                disabled={!doc.editable(node.id) || adopted}
+                                                title={adopted ? "这条建议已经是操作了（在下方胶囊里撤销）" : "采用这条建议 = 加一条改利用率操作"}
+                                                onPointerDown={(e) => e.stopPropagation()}
+                                                onClick={() => addOp(op)}
+                                                {...V}
+                                            >
+                                                {adopted ? "已采用" : "采用"}
+                                            </button>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    ) : null}
                     {chips}
-                    {/* 有利用率但没行数据 → 说清还差什么，别让人以为"没生效" */}
+                    {/* 有建议但没行数据 → 说清还差什么，别让人以为"没生效" */}
                     {!hasRows ? (
                         <div className="tf-note" {...V}>
-                            已收到排版利用率 {utilCount} 类（见上方清单）。还要把「用料表」或「核对表」连到左边「数据」输入口，才能改这些行。
+                            已收到 {utilCount} 条排版利用率建议（见上方，点「采用」才生效）。还要把「用料表」或「核对表」连到左边「数据」输入口，才能改这些行。
                         </div>
                     ) : null}
                 </>

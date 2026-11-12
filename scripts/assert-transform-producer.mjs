@@ -1544,6 +1544,113 @@ var COL = Object.fromEntries(REVIEW_COLUMNS.map((column, index) => [column.key, 
 var REVIEW_HEADERS = REVIEW_COLUMNS.map((column) => column.zh);
 var FIELD_ORDER = REVIEW_COLUMNS.filter((column) => column.recognized).map((column) => column.key);
 
+// src/app/editor/business/layout/materialRules.ts
+var REMARK_DEFAULTS = {
+  \u73AF\u4FDD\u677F\u6750: { v1: 1220, v2: 2440 },
+  \u5C01\u677F: { v1: 1920, v2: 920 },
+  \u5939\u677F: { v1: 1920, v2: 920 },
+  \u6728\u65B9: { v1: 2e3 },
+  \u5934\u5C42\u725B\u76AE: { v1: 95 },
+  \u4EBA\u9020\u9769: { v1: 1.4 },
+  \u5E03\u7C7B: { v1: 1.42 },
+  \u8F85\u5E03: { v1: 1.55 },
+  \u5377\u68C9: { v1: 2.16 },
+  \u5305\u88C5\u7EB8: { v1: 2.16 },
+  \u4E1D\u68C9: { v1: 2.16 },
+  /* ② 内联默认值（materials[] 块内，不是全局表）*/
+  \u6D77\u7EF5: { v1: 1500 },
+  \u4E73\u80F6: { v1: 1500 },
+  \u8BB0\u5FC6\u68C9: { v1: 1500 }
+};
+var num = (v) => {
+  const n = parseFloat(String(v ?? ""));
+  return Number.isFinite(n) ? n : 0;
+};
+function parenthesisContent(remark) {
+  const s = String(remark ?? "");
+  const m = s.match(/[（(]([^（）()]*)[）)]/);
+  return m ? m[1] : "";
+}
+function parseRemarkParams(remark, category) {
+  const text = parenthesisContent(remark);
+  const nums = text.match(/\d+(\.\d+)?/g) ?? [];
+  const d = REMARK_DEFAULTS[String(category ?? "").trim()] ?? {};
+  const v1 = nums.length > 0 ? parseFloat(nums[0] ?? "") : 0;
+  const v2 = nums.length > 1 ? parseFloat(nums[1] ?? "") : 0;
+  return { v1: v1 || d.v1 || 0, v2: v2 || d.v2 || 0, text };
+}
+function placeholdersOf(v1, v2) {
+  return {
+    fabricCoeff: (v1 || 1.4) - 0.01,
+    boardCoeff: (v1 || 1220) * (v2 || 2440) / 1e6,
+    spongeDivisor: 2e3 * (v1 || 1500) / 1e6,
+    leatherCoeff: 825 / ((v1 || 95) * 10),
+    woodLengthDiv: (v1 || 2e3) / 10
+  };
+}
+function materialKindOf(category) {
+  const c = String(category ?? "").trim();
+  if (/板材|封板|夹板/.test(c)) return "board";
+  if (/海绵|乳胶|记忆棉/.test(c)) return "sponge";
+  if (/头层牛皮/.test(c)) return "leather";
+  if (/人造革|布类|辅布/.test(c)) return "fabric";
+  if (c === "\u6728\u65B9") return "wood";
+  return "generic";
+}
+function splitSize(size) {
+  return String(size ?? "").replace(/\s/g, "").split(/[*×/]/);
+}
+function netUsageOf(kind, row, ph) {
+  const seg = splitSize(String(row[COL.size] ?? ""));
+  const lenCm = num(seg[0]);
+  const widCm = num(seg[1]);
+  const qty = num(row[COL.qty]);
+  if (!(qty > 0)) return 0;
+  if (kind === "wood") {
+    if (!(lenCm > 0) || !(ph.woodLengthDiv > 0)) return 0;
+    return lenCm * qty / ph.woodLengthDiv;
+  }
+  if (kind === "generic") return qty;
+  if (!(lenCm > 0) || !(widCm > 0)) return 0;
+  return lenCm * widCm * qty / 1e4;
+}
+function actualUsageOf(kind, row, ph) {
+  const net = netUsageOf(kind, row, ph);
+  if (!(net > 0)) return 0;
+  const u = num(row[COL.utilization]);
+  const util = u > 0 ? u : 1;
+  switch (kind) {
+    case "board":
+      return ph.boardCoeff > 0 ? net / ph.boardCoeff / util : 0;
+    case "sponge":
+      return ph.spongeDivisor > 0 ? net / ph.spongeDivisor / util : 0;
+    case "leather":
+      return ph.leatherCoeff > 0 ? net * 10.7 / ph.leatherCoeff / util : 0;
+    case "fabric":
+      return ph.fabricCoeff > 0 ? net / ph.fabricCoeff / util : 0;
+    case "wood":
+      return net / util;
+    default:
+      return net / util;
+  }
+}
+function materialDescOf(kind, row, ph) {
+  const seg = splitSize(String(row[COL.size] ?? ""));
+  const widCm = num(seg[1]);
+  const thickCm = num(seg[2]);
+  if (kind === "board") {
+    const nameNum = String(row[COL.name] ?? "").match(/\d+(\.\d+)?/);
+    const thick = nameNum ? nameNum[0] : "";
+    return [ph.v1, ph.v2, thick].filter((x) => String(x ?? "") !== "").join("*");
+  }
+  if (kind === "sponge") return `2000*${ph.v1}*${thickCm * 10}`;
+  if (kind === "wood") return `${ph.v1}*${widthOrZero(widCm) * 10}*${thickCm * 10}`;
+  return String(ph.text ?? "").trim();
+}
+function widthOrZero(w) {
+  return Number.isFinite(w) ? w : 0;
+}
+
 // src/app/editor/business/transform/transformSpec.ts
 var trim = (s) => String(s == null ? "" : s).trim();
 var joinLenBase = (len, base) => Number(base) > 0 ? `${len}#${base}` : String(len);
@@ -1762,14 +1869,19 @@ function setPrice(data, category, name, price) {
     return row;
   });
 }
-function setUtilization(data, category, util, name) {
+function setUtilization(data, category, util, name, desc) {
   const cat = trim(category);
   const nm = trim(name ?? "");
+  const ds = trim(desc ?? "");
   const u = parseFloat(String(util));
   if (!cat || !Number.isFinite(u)) return data;
   return mapDataRows(data, (r) => {
     if (trim(r[COL.category]) !== cat) return r;
     if (nm && trim(r[COL.name]) !== nm) return r;
+    if (ds) {
+      const rp = parseRemarkParams(String(r[COL.remark] ?? ""), cat);
+      if (materialDescOf(materialKindOf(cat), r, rp) !== ds) return r;
+    }
     const row = cloneRow(r);
     row[COL.utilization] = String(u);
     return row;
@@ -1785,7 +1897,7 @@ function applyTransforms(table1Data, transforms) {
     else if (t.type === "adjustSize" && t.delta) data = adjustSize(data, t.delta, t.spec);
     else if (t.type === "adjustSizeBySpec" && t.delta) data = adjustSize(data, t.delta, t.spec);
     else if (t.type === "setPrice" && t.category) data = setPrice(data, t.category, t.name, t.price);
-    else if (t.type === "setUtil" && t.category) data = setUtilization(data, t.category, t.util, t.name);
+    else if (t.type === "setUtil" && t.category) data = setUtilization(data, t.category, t.util, t.name, t.desc);
   }
   return data;
 }
@@ -1841,62 +1953,6 @@ function transformOpsOf(node) {
   return Array.isArray(ops) ? ops : [];
 }
 
-// src/app/editor/business/transform/transformLayoutUtil.ts
-function itemKey(category, name) {
-  return `${category}${String.fromCharCode(0)}${name}`;
-}
-var MAX_PLAUSIBLE_UTIL = 10;
-function isPlausibleUtil(u) {
-  return Number.isFinite(u) && u > 0 && u < MAX_PLAUSIBLE_UTIL;
-}
-function layoutUtilsOf(sources) {
-  const out = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const s of sources) {
-    if (s.sourceKind !== "layoutUtil") continue;
-    const p = s.payload;
-    const category = String(p?.category ?? "").trim();
-    const name = String(p?.name ?? "").trim();
-    const util = Number(p?.util);
-    if (!category || !isPlausibleUtil(util)) continue;
-    if (util >= 10) continue;
-    const k = itemKey(category, name);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push({ category, name, util });
-  }
-  return out;
-}
-function layoutUtilOpsOf(sources) {
-  return layoutUtilsOf(sources).map((u) => ({
-    type: "setUtil",
-    category: u.category,
-    ...u.name ? { name: u.name } : {},
-    util: u.util,
-    fromLayout: true
-  }));
-}
-function isFromLayout(op) {
-  return op.type === "setUtil" && op.fromLayout === true;
-}
-function utilKeyOf(op) {
-  return itemKey(op.category, String(op.name ?? "").trim());
-}
-function mergeLayoutUtils(current, layoutUtils) {
-  const manual = current.filter((t) => !isFromLayout(t));
-  const manualKeys = new Set(
-    manual.filter((t) => t.type === "setUtil").map(utilKeyOf)
-  );
-  const fresh = [];
-  for (const u of layoutUtils) {
-    const name = String(u.name ?? "").trim();
-    if (!u.category || !isPlausibleUtil(u.util)) continue;
-    if (manualKeys.has(itemKey(u.category, name))) continue;
-    fresh.push({ type: "setUtil", category: u.category, ...name ? { name } : {}, util: u.util, fromLayout: true });
-  }
-  return [...manual, ...fresh];
-}
-
 // src/app/editor/business/flow/transformProducer.ts
 function rowsOf(sources) {
   const table = [];
@@ -1932,9 +1988,7 @@ function reattachRids(transformed, original) {
 }
 var transformProducer = (node, ctx) => {
   const rowSources = ctx ? sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows") : [];
-  const utilSources = ctx ? sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "util") : [];
-  const layoutUtils = layoutUtilOpsOf(utilSources);
-  const ops = mergeLayoutUtils(transformOpsOf(node), layoutUtils);
+  const ops = transformOpsOf(node);
   const upstream = rowsOf(rowSources);
   if (!upstream) return [];
   const HEAD = new Array(12).fill("");
@@ -1952,14 +2006,14 @@ var transformProducer = (node, ctx) => {
 
 // src/app/editor/business/layout/metrics.ts
 var NUL = String.fromCharCode(0);
-function utilIdentityKey(category, name) {
-  return `${String(category ?? "").trim()}${NUL}${String(name ?? "").trim()}`;
+function utilIdentityKey(category, name, desc) {
+  return `${String(category ?? "").trim()}${NUL}${String(name ?? "").trim()}${NUL}${String(desc ?? "").trim()}`;
 }
 
 // src/app/editor/business/layout/wood1d.ts
 var DEFAULT_STOCK_CM = 200;
 var DEFAULT_KERF_MM = 3;
-var num = (v) => {
+var num2 = (v) => {
   const n = parseFloat(String(v ?? ""));
   return Number.isFinite(n) ? n : 0;
 };
@@ -1970,7 +2024,7 @@ var SHEET_SIZE = COL.size;
 var SHEET_QTY = COL.qty;
 var SHEET_REMARK = COL.remark;
 var SHEET_UTIL = COL.utilization;
-function splitSize(size) {
+function splitSize2(size) {
   return safeString(size).replace(/\s/g, "").split(/[*×/]/);
 }
 function remarkStockMm(remark) {
@@ -1987,12 +2041,12 @@ function buildWoodGroups(rows) {
     const row = rows[i];
     if (!Array.isArray(row)) continue;
     if (safeString(row[SHEET_CATEGORY]) !== "\u6728\u65B9") continue;
-    const seg = splitSize(safeString(row[SHEET_SIZE]));
-    const lenCm = num(seg[0]);
-    const qty = num(row[SHEET_QTY]);
+    const seg = splitSize2(safeString(row[SHEET_SIZE]));
+    const lenCm = num2(seg[0]);
+    const qty = num2(row[SHEET_QTY]);
     if (!(lenCm > 0) || !(qty > 0)) continue;
-    const widthMm = num(seg[1]) * 10;
-    const heightMm = num(seg[2]) * 10;
+    const widthMm = num2(seg[1]) * 10;
+    const heightMm = num2(seg[2]) * 10;
     const stockMm = remarkStockMm(safeString(row[SHEET_REMARK]));
     const key = `${stockMm}*${widthMm}*${heightMm}`;
     const desc = key;
@@ -2014,7 +2068,7 @@ function buildWoodGroups(rows) {
     }
     const g = map.get(key);
     g.partsMap.set(lenCm, (g.partsMap.get(lenCm) || 0) + qty);
-    g.lines.push({ lenCm, qty, util: num(row[SHEET_UTIL]) });
+    g.lines.push({ lenCm, qty, util: num2(row[SHEET_UTIL]) });
     if (lenCm > g.maxLenCm) g.maxLenCm = lenCm;
   }
   const out = [];
@@ -2044,7 +2098,7 @@ function buildWoodGroups(rows) {
   return out;
 }
 function piecesOf(qty, sets) {
-  const n = num(qty) * (sets > 0 ? sets : 1);
+  const n = num2(qty) * (sets > 0 ? sets : 1);
   return Math.max(0, Math.round(n));
 }
 function packGroup(parts, setsToCut, stockCm, kerfCm) {
@@ -2081,8 +2135,8 @@ function packGroup(parts, setsToCut, stockCm, kerfCm) {
   return { stocks, oversizeCount };
 }
 function solveUtilization(netQty, targetQty) {
-  const net = num(netQty);
-  const target = num(targetQty);
+  const net = num2(netQty);
+  const target = num2(targetQty);
   if (!(net > 0)) return { ok: false, reason: "\u8BE5\u89C4\u683C\u51C0\u7528\u91CF\u4E3A 0\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387" };
   if (!(target > 0)) return { ok: false, reason: "\u6392\u7248\u7528\u91CF\u5FC5\u987B\u5927\u4E8E 0" };
   const util = net / target;
@@ -2092,16 +2146,16 @@ function solveUtilization(netQty, targetQty) {
 function woodActualQtyPerSet(lines, stockCm) {
   if (!(stockCm > 0)) return 0;
   return lines.reduce((s, l) => {
-    const net = num(l.lenCm) * num(l.qty) / stockCm;
-    return s + net / (num(l.util) > 0 ? num(l.util) : 1);
+    const net = num2(l.lenCm) * num2(l.qty) / stockCm;
+    return s + net / (num2(l.util) > 0 ? num2(l.util) : 1);
   }, 0);
 }
 function woodAvgUtil(lines) {
   let sum = 0;
   let n = 0;
   for (const l of lines) {
-    const q = num(l.qty);
-    const u = num(l.util);
+    const q = num2(l.qty);
+    const u = num2(l.util);
     if (q > 0 && u > 0) {
       sum += u;
       n += 1;
@@ -2110,8 +2164,8 @@ function woodAvgUtil(lines) {
   return n > 0 ? sum / n : 0;
 }
 function layoutWood(groups, sets, kerfMm = DEFAULT_KERF_MM) {
-  const kerfCm = num(kerfMm) / 10;
-  const nSets = num(sets) > 0 ? num(sets) : 1;
+  const kerfCm = num2(kerfMm) / 10;
+  const nSets = num2(sets) > 0 ? num2(sets) : 1;
   const out = [];
   for (const g of groups) {
     const { stocks, oversizeCount } = packGroup(g.parts, nSets, g.stockCm, kerfCm);
@@ -2138,113 +2192,6 @@ function layoutWood(groups, sets, kerfMm = DEFAULT_KERF_MM) {
     });
   }
   return out;
-}
-
-// src/app/editor/business/layout/materialRules.ts
-var REMARK_DEFAULTS = {
-  \u73AF\u4FDD\u677F\u6750: { v1: 1220, v2: 2440 },
-  \u5C01\u677F: { v1: 1920, v2: 920 },
-  \u5939\u677F: { v1: 1920, v2: 920 },
-  \u6728\u65B9: { v1: 2e3 },
-  \u5934\u5C42\u725B\u76AE: { v1: 95 },
-  \u4EBA\u9020\u9769: { v1: 1.4 },
-  \u5E03\u7C7B: { v1: 1.42 },
-  \u8F85\u5E03: { v1: 1.55 },
-  \u5377\u68C9: { v1: 2.16 },
-  \u5305\u88C5\u7EB8: { v1: 2.16 },
-  \u4E1D\u68C9: { v1: 2.16 },
-  /* ② 内联默认值（materials[] 块内，不是全局表）*/
-  \u6D77\u7EF5: { v1: 1500 },
-  \u4E73\u80F6: { v1: 1500 },
-  \u8BB0\u5FC6\u68C9: { v1: 1500 }
-};
-var num2 = (v) => {
-  const n = parseFloat(String(v ?? ""));
-  return Number.isFinite(n) ? n : 0;
-};
-function parenthesisContent(remark) {
-  const s = String(remark ?? "");
-  const m = s.match(/[（(]([^（）()]*)[）)]/);
-  return m ? m[1] : "";
-}
-function parseRemarkParams(remark, category) {
-  const text = parenthesisContent(remark);
-  const nums = text.match(/\d+(\.\d+)?/g) ?? [];
-  const d = REMARK_DEFAULTS[String(category ?? "").trim()] ?? {};
-  const v1 = nums.length > 0 ? parseFloat(nums[0] ?? "") : 0;
-  const v2 = nums.length > 1 ? parseFloat(nums[1] ?? "") : 0;
-  return { v1: v1 || d.v1 || 0, v2: v2 || d.v2 || 0, text };
-}
-function placeholdersOf(v1, v2) {
-  return {
-    fabricCoeff: (v1 || 1.4) - 0.01,
-    boardCoeff: (v1 || 1220) * (v2 || 2440) / 1e6,
-    spongeDivisor: 2e3 * (v1 || 1500) / 1e6,
-    leatherCoeff: 825 / ((v1 || 95) * 10),
-    woodLengthDiv: (v1 || 2e3) / 10
-  };
-}
-function materialKindOf(category) {
-  const c = String(category ?? "").trim();
-  if (/板材|封板|夹板/.test(c)) return "board";
-  if (/海绵|乳胶|记忆棉/.test(c)) return "sponge";
-  if (/头层牛皮/.test(c)) return "leather";
-  if (/人造革|布类|辅布/.test(c)) return "fabric";
-  if (c === "\u6728\u65B9") return "wood";
-  return "generic";
-}
-function splitSize2(size) {
-  return String(size ?? "").replace(/\s/g, "").split(/[*×/]/);
-}
-function netUsageOf(kind, row, ph) {
-  const seg = splitSize2(String(row[COL.size] ?? ""));
-  const lenCm = num2(seg[0]);
-  const widCm = num2(seg[1]);
-  const qty = num2(row[COL.qty]);
-  if (!(qty > 0)) return 0;
-  if (kind === "wood") {
-    if (!(lenCm > 0) || !(ph.woodLengthDiv > 0)) return 0;
-    return lenCm * qty / ph.woodLengthDiv;
-  }
-  if (kind === "generic") return qty;
-  if (!(lenCm > 0) || !(widCm > 0)) return 0;
-  return lenCm * widCm * qty / 1e4;
-}
-function actualUsageOf(kind, row, ph) {
-  const net = netUsageOf(kind, row, ph);
-  if (!(net > 0)) return 0;
-  const u = num2(row[COL.utilization]);
-  const util = u > 0 ? u : 1;
-  switch (kind) {
-    case "board":
-      return ph.boardCoeff > 0 ? net / ph.boardCoeff / util : 0;
-    case "sponge":
-      return ph.spongeDivisor > 0 ? net / ph.spongeDivisor / util : 0;
-    case "leather":
-      return ph.leatherCoeff > 0 ? net * 10.7 / ph.leatherCoeff / util : 0;
-    case "fabric":
-      return ph.fabricCoeff > 0 ? net / ph.fabricCoeff / util : 0;
-    case "wood":
-      return net / util;
-    default:
-      return net / util;
-  }
-}
-function materialDescOf(kind, row, ph) {
-  const seg = splitSize2(String(row[COL.size] ?? ""));
-  const widCm = num2(seg[1]);
-  const thickCm = num2(seg[2]);
-  if (kind === "board") {
-    const nameNum = String(row[COL.name] ?? "").match(/\d+(\.\d+)?/);
-    const thick = nameNum ? nameNum[0] : "";
-    return [ph.v1, ph.v2, thick].filter((x) => String(x ?? "") !== "").join("*");
-  }
-  if (kind === "sponge") return `2000*${ph.v1}*${thickCm * 10}`;
-  if (kind === "wood") return `${ph.v1}*${widthOrZero(widCm) * 10}*${thickCm * 10}`;
-  return String(ph.text ?? "").trim();
-}
-function widthOrZero(w) {
-  return Number.isFinite(w) ? w : 0;
 }
 
 // src/app/editor/business/layout/util2d.ts
@@ -2494,9 +2441,15 @@ var nestingProducer = (node, ctx) => {
         fromNodeId: node.id,
         fromPort: "",
         sourceKind: "layoutUtil",
-        /* 身份 = 类别+规格名：一维同类别多个原料规格要分开对齐 */
-        identity: utilIdentityKey(WOOD_CATEGORY, name),
-        payload: { category: WOOD_CATEGORY, ...name ? { name } : {}, util: r.utilization }
+        /* 身份 = 类别+名称+描述（用户 2026-11-12 定稿，与分桶键同一把尺子）。
+           一维的 desc = 组键 = 备注解析出的物料描述（woodGroupKey 同源）。 */
+        identity: utilIdentityKey(WOOD_CATEGORY, name, String(r.desc ?? "")),
+        payload: {
+          category: WOOD_CATEGORY,
+          ...name ? { name } : {},
+          ...String(r.desc ?? "").trim() ? { desc: String(r.desc).trim() } : {},
+          util: r.utilization
+        }
       });
     }
   }
@@ -2563,12 +2516,19 @@ var nestingProducer = (node, ctx) => {
         fromPort: "",
         sourceKind: "layoutUtil",
         /*
-         * 身份 = 类别 + 名称：二维一个桶一料，同类别不同名称必须分开登记，
-         * 否则 transformLayoutUtil 的"同类只认第一份"会把第二个桶吃掉。
-         * （描述不放进身份：transform 的 setUtil 只按 类别+规格名 对齐。）
+         * 身份 = 类别 + 名称 + 描述（用户 2026-11-12 定稿）：
+         * 二维一个桶一料，同类别同名称、板规格不同（描述不同）也是不同的桶，
+         * 必须分开登记 —— 与分桶键同一把尺子。
+         * payload 与身份一致（之前 payload 丢了 name/desc → 下游去重把不同桶顶掉、
+         * 胶囊也显示不出是哪种料）。
          */
-        identity: utilIdentityKey(category, bName),
-        payload: { category, util: solved.util }
+        identity: utilIdentityKey(category, bName, bDesc),
+        payload: {
+          category,
+          ...bName ? { name: bName } : {},
+          ...bDesc ? { desc: bDesc } : {},
+          util: solved.util
+        }
       });
     }
   }

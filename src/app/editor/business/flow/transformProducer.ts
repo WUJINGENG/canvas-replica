@@ -24,7 +24,6 @@ import { applyTransforms, type TransformOp } from "../transform/transformModel";
 import type { FlowSource, SourceProducer } from "./source";
 import { sourcesAtPort } from "./source";
 import { transformOpsOf } from "../transform/transformParams";
-import { layoutUtilOpsOf, mergeLayoutUtils } from "../transform/transformLayoutUtil";
 
 /**
  * 从「数据口」来的来源里取出全部 rows → 二维数组 + rid 列表。
@@ -100,11 +99,13 @@ export const transformProducer: SourceProducer = (node, ctx) => {
      * 与节点声明的 ports 契约一致；取不到就没有，不猜。
      */
     const rowSources = ctx ? sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows") : [];
-    const utilSources = ctx ? sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "util") : [];
 
-    /* 操作 = 节点里存的 + 排版自动送来的利用率（排版是数据源，这里只接收）*/
-    const layoutUtils = layoutUtilOpsOf(utilSources);
-    const ops: TransformOp[] = mergeLayoutUtils(transformOpsOf(node), layoutUtils);
+    /*
+     * 操作 = 节点里存的（用户亲手加的，含在「上游建议」里点过「采用」的 setUtil）。
+     * ★ 2026-11-12 用户定稿①：排版利用率**不再自动生效** ——
+     *   util 口的数据只由变换卡读取展示，不参与这里的计算，所以不再取。
+     */
+    const ops: TransformOp[] = transformOpsOf(node);
 
     const upstream = rowsOf(rowSources);
     if (!upstream) return [];                    // 没接上游 → 不产出（不猜、不传空壳）
