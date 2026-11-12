@@ -56,6 +56,8 @@ const MemoNodeCard = memo(NodeCard, (prev: Record<string, unknown>, next: Record
 }) as unknown as typeof NodeCard;
 import { BodyDocProvider } from "./nodes/BodyContext";
 import { TableFullscreenPanel } from "./view/TableFullscreenPanel";
+/* 历史入口的面板：列用户的历史画布（用户 2026-11-12 定稿，样式照标的 history-panel）*/
+import { CanvasHistoryPanel } from "./view/CanvasHistoryPanel";
 import { reparseDxfNode } from "./business/dxf/reparse";
 import { migrateAllBusiness } from "./business/migrate";
 import { businessOf } from "./business/types";
@@ -122,6 +124,7 @@ export function EditorStage({
     canEdit,
     onSave,
     onReportCanvasUpdated,
+    onOpenCanvas,
 }: {
     doc: CanvasDocState;
     /** 画布 id —— 识别任务的归属（连线触发识别时提交给后端） */
@@ -141,8 +144,15 @@ export function EditorStage({
      * 唯一持有者是 EditorShell 的持久化层 —— Agent 窗口与卡片入口都汇到它那一份，这里只往下传。
      */
     onReportCanvasUpdated?: (u: ReportCanvasUpdate) => void;
+    /**
+     * 打开另一张画布（历史面板点卡片时用）。
+     * 切画布涉及 id 与持久化层，属外壳职责 —— stage 只上报"用户点了哪个"，不自己换源。
+     */
+    onOpenCanvas?: (canvasId: string) => void;
 }) {
     const stageRef = useRef<HTMLDivElement | null>(null);
+    /** 历史面板（列画布）是否打开 —— 入口就是工具条那个「历史」按钮 */
+    const [canvasHistoryOpen, setCanvasHistoryOpen] = useState(false);
     /**
      * 源码把拖卡入口挂在卡片 article 上（L68105 onPointerdown: (_) => Ai(_, l)），
      * 而 Ai 第一句就 stopPropagation（L64748）→ 事件不会再到 stage。
@@ -1713,7 +1723,7 @@ export function EditorStage({
                 }}
                 createOpen={createOpen}
                 onCreate={() => (createOpen ? closeMenu() : setCreateOpen(true))}
-                onHistory={() => {}}
+                onHistory={() => setCanvasHistoryOpen((v) => !v)}
                 onAssetLibrary={() => {}}
             />
 
@@ -1875,7 +1885,19 @@ export function EditorStage({
                 />
             ) : null}
 
-                            {/* 素材查看器：源码 .history-viewer L75666（双击图卡打开、←/→ 切换、点背景/Esc 关闭） */}
+                            {/* 历史面板（列用户的历史画布）：样式照标的 .history-panel，数据 = listProjects() */}
+            {canvasHistoryOpen ? (
+                <CanvasHistoryPanel
+                    currentCanvasId={canvasId}
+                    onOpen={(id) => {
+                        setCanvasHistoryOpen(false);
+                        onOpenCanvas?.(id);
+                    }}
+                    onClose={() => setCanvasHistoryOpen(false)}
+                />
+            ) : null}
+
+            {/* 素材查看器：源码 .history-viewer L75666（双击图卡打开、←/→ 切换、点背景/Esc 关闭） */}
                 {viewer ? (
                     <MediaViewer
                         items={viewer.items}

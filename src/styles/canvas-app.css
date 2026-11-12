@@ -3329,3 +3329,128 @@ button.bom-alert:disabled {
 }
 .transform-card-body[data-v-11564ed9] .transform-chip[data-v-11564ed9] {
     font-size: 9px;}
+
+/* ══ 历史面板里的「画布卡片」（用户 2026-11-12：历史入口放用户的历史画布）══
+ * 面板骨架(.history-panel)、网格(.history-grid)、空态(.history-empty) 都是标的已有规则，不重写。
+ * 这里只补两样标的没有的：面板头部、以及格子里那张「画布卡」。
+ * 颜色全部走令牌，深浅模式自动一致。
+ */
+.history-panel[data-v-11564ed9] header.history-panel-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    flex: 0 0 auto;
+}
+
+.history-panel[data-v-11564ed9] header.history-panel-head b {
+    display: block;
+    color: var(--ink);
+    font: 650 13px/1.35 var(--font);
+}
+
+.history-panel[data-v-11564ed9] header.history-panel-head small {
+    display: block;
+    margin-top: 2px;
+    color: var(--ink-faint);
+    font-size: 10px;
+}
+
+/* 关闭键：与项目其它关闭键同一写法（无边框、hover 才显底色）*/
+.history-panel[data-v-11564ed9] header.history-panel-head > button {
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--ink-soft);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
+}
+
+.history-panel[data-v-11564ed9] header.history-panel-head > button:hover {
+    background: var(--canvas-param-hover);
+    color: var(--ink);
+}
+
+/* 画布卡：占标的网格的一格（列宽/间距由 .history-grid 决定，这里只管格内排版）*/
+.canvas-history-card[data-v-11564ed9] {
+    position: relative;
+    display: grid;
+    gap: 3px;
+    align-content: start;
+    aspect-ratio: 4 / 3;
+    padding: 10px;
+    box-sizing: border-box;
+    border: 1px solid var(--line-soft);
+    border-radius: var(--r-md);
+    background: var(--canvas-param-fill);
+    color: var(--ink);
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+    transition: background 0.12s ease, border-color 0.12s ease, transform 0.12s ease;
+}
+
+.canvas-history-card[data-v-11564ed9]:hover:not(:disabled) {
+    background: var(--canvas-param-hover);
+    border-color: var(--line);
+    transform: translateY(-1px);
+}
+
+.canvas-history-card[data-v-11564ed9] b {
+    color: var(--ink);
+    font: 650 11.5px/1.35 var(--font);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.canvas-history-card[data-v-11564ed9] small {
+    color: var(--ink-faint);
+    font-size: 9.5px;
+}
+
+.canvas-history-card[data-v-11564ed9] em {
+    margin-top: auto;
+    color: var(--ink-soft);
+    font-size: 9.5px;
+    font-style: normal;
+}
+
+/* 当前这张画布：高亮且不可点（避免"点自己"）*/
+.canvas-history-card[data-v-11564ed9].on {
+    border-color: var(--review-selection);
+    background: color-mix(in srgb, var(--review-selection) 10%, transparent);
+    cursor: default;
+}
+
+.canvas-history-card[data-v-11564ed9] > i {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--solid);
+    color: var(--ink);
+    font-size: 8.5px;
+    font-style: normal;
+}
+
+/* 画布封面 = 该画布的产品主图（用户 2026-11-12）。
+ * 有主图才渲染（组件里取不到就不出图），所以这里只管"出图时怎么摆"：
+ * 撑满卡片上方、等比裁切、圆角跟随卡片。没有图时卡片自然只剩文字，不需要占位块。 */
+.canvas-history-card[data-v-11564ed9] .canvas-history-cover {
+    /* 负 margin 让图盖住卡片内边距；宽度补回来；只圆上面两角（下面接着文字）*/
+    display: block;
+    width: calc(100% + 20px);
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+    margin: -10px -10px 6px;
+    border-radius: calc(var(--r-md) - 1px) calc(var(--r-md) - 1px) 0 0;
+    background: var(--canvas-param-fill);
+}

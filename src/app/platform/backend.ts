@@ -24,6 +24,14 @@ export type Project = {
     mine: boolean;
     updatedAt?: string;
     /**
+     * 画布封面图 = 该画布的**产品主图**附件相对路径（用户 2026-11-12 定稿）。
+     *
+     * 来源：后端列表 `GET /canvas` 的 `thumbnail_path`（库侧从 graph 里捞主图节点的
+     *   `params.business.attachment.path`，仍不返回 graph）。
+     * 空串/未定义 = 这张画布没有产品主图 → 列表渲染占位，不编图。
+     */
+    thumbnailPath?: string;
+    /**
      * 画布里的节点数（画廊卡片显示「N 张卡片」）。
      * 来源：GET /api/v2/canvas 的 card_count（后端只算数量、不返回 graph）。
      * 缺省 0 = "拿不到数量"，不是"确实是空画布"—— 组件里按 0 显示，与标的"空项目"一致。
@@ -778,7 +786,9 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
     return {
         async listProjects() {
             const res = await api("/canvas");
-            const rows = (res as { data?: Array<{ id: string; title: string; updated_at?: string; card_count?: number }> }).data ?? [];
+            const rows = (res as {
+                data?: Array<{ id: string; title: string; updated_at?: string; card_count?: number; thumbnail_path?: string | null }>;
+            }).data ?? [];
             return rows.map((r) => ({
                 id: r.id,
                 name: r.title,
@@ -786,6 +796,8 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
                 updatedAt: r.updated_at,
                 // 后端只给数量（不含 graph）；拿不到就当 0，不猜
                 cardCount: Number(r.card_count) || 0,
+                // 封面 = 该画布的产品主图路径；没有就是空（列表渲染占位）
+                thumbnailPath: String(r.thumbnail_path ?? ""),
             }));
         },
 
