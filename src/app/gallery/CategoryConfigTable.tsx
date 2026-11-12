@@ -234,6 +234,41 @@ export function CategoryConfigTable() {
         setSaved((prev) => prev.filter((x) => x.category !== category));
     }, []);
 
+    /**
+     * 点「改」时回填**待保存的那份**，没有再回填服务器版。
+     * 原来一律回填服务器值 → 用户以为在改待保存的版本，其实改的是已保存的版本（踩过）。
+     *
+     * ⚠ 这个 useCallback **必须放在下面两个提前 return 之前**：
+     *   React 要求 hook 每次渲染无条件、按同一顺序调用。上一版把它写在提前 return 之后，
+     *   首帧 rows 为 null 时提前 return（少一个 hook），数据到手后又多跑一个 →
+     *   报 "Rendered more hooks than during the previous render" → 整个页签白屏（2026-11-13 踩过）。
+     */
+    const editRow = useCallback(
+        (row: CategoryRuleRow) => {
+            const stagedItem = saved.find((s) => s.category === row.category);
+            if (stagedItem) {
+                setDraft({
+                    template: "",
+                    category: stagedItem.category,
+                    system: stagedItem.system || row.system,
+                    unit: stagedItem.unit || row.unit,
+                    process: stagedItem.process || "",
+                    netUsage: stagedItem.operators.netUsage || "",
+                    actualUsage: stagedItem.operators.actualUsage || "netDivUtil",
+                    unitPrice: stagedItem.operators.unitPrice || "asIs",
+                    descriptionRule: stagedItem.descriptionRule || "remark",
+                    remarkDefaultsKey: stagedItem.remarkDefaultsKey || "",
+                    labor: stagedItem.operators.labor || "",
+                });
+                setNotice(`已载入「${row.category}」的待保存版本（改完记得再点「加入待保存」）`);
+            } else {
+                fillFromRow(row, false);
+            }
+            setError(null);
+        },
+        [saved, fillFromRow],
+    );
+
     if (error && !rows) {
         return (
             <div className="material-table-wrap" {...V}>
@@ -280,36 +315,6 @@ export function CategoryConfigTable() {
             note: "新增待保存",
         }));
     const displayRows: CategoryRuleRow[] = [...stagedOnlyRows, ...rows];
-
-    /**
-     * 点「改」时回填**待保存的那份**，没有再回填服务器版。
-     * 原来一律回填服务器值 → 用户以为在改待保存的版本，其实改的是已保存的版本（踩过）。
-     */
-    const editRow = useCallback(
-        (row: CategoryRuleRow) => {
-            const stagedItem = saved.find((s) => s.category === row.category);
-            if (stagedItem) {
-                setDraft({
-                    template: "",
-                    category: stagedItem.category,
-                    system: stagedItem.system || row.system,
-                    unit: stagedItem.unit || row.unit,
-                    process: stagedItem.process || "",
-                    netUsage: stagedItem.operators.netUsage || "",
-                    actualUsage: stagedItem.operators.actualUsage || "netDivUtil",
-                    unitPrice: stagedItem.operators.unitPrice || "asIs",
-                    descriptionRule: stagedItem.descriptionRule || "remark",
-                    remarkDefaultsKey: stagedItem.remarkDefaultsKey || "",
-                    labor: stagedItem.operators.labor || "",
-                });
-                setNotice(`已载入「${row.category}」的待保存版本（改完记得再点「加入待保存」）`);
-            } else {
-                fillFromRow(row, false);
-            }
-            setError(null);
-        },
-        [saved, fillFromRow],
-    );
 
     return (
         <div className="material-table-wrap table-node-grid scrollable" {...V}>
