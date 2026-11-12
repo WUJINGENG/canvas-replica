@@ -201,9 +201,61 @@ function bodyStartingWith(prefix: string): string {
     ok("E9 别的卡下面板毛玻璃仍在（我没全局关）", /blur/.test(oGlass.val), oGlass);
 
     /* 标的原毛玻璃规则必须还在文件里（只是被压住，不是被我删）*/
+    /* 标的原毛玻璃规则必须还在文件里（只是被压在下面，不是被我删）*/
     ok("E10 标的原毛玻璃规则未删（只被覆盖）",
         rules.some((r) => r.sel === ".node-params[data-v-11564ed9]" && /blur\(20px\)/.test(r.body)));
 }
+
+/* ══════ F 卡面不透明 + 令牌声明真的存在（postcss 真解析器）══════
+ *
+ * 这一节存在的原因是我被骗过一次：用正则查「文件里有没有这行文字」会过，
+ * 但浏览器根本不认它是一条声明 —— 因为 :root / .theme-dark 尾巴上**少了分号**，
+ * 自定义属性的值可以是几乎任何文本，于是追加在后面的新令牌被整段吞进上一个属性里。
+ * 只有真解析器能看出区别。
+ */
+{
+    const postcss = (await import("postcss")).default;
+    const ast = postcss.parse(css, { from: "canvas-app.css" });
+
+    const declOf = (selWant: string, prop: string): string | null => {
+        let val: string | null = null;
+        ast.walkRules((rule) => {
+            if (rule.selector.replace(/\s+/g, "") !== selWant) return;
+            rule.walkDecls(prop, (d) => { val = d.value.trim(); });
+        });
+        return val;
+    };
+
+    ok("F1 :root 真的声明了 --canvas-card-face", declOf(":root", "--canvas-card-face") !== null, declOf(":root", "--canvas-card-face"));
+    ok("F2 .theme-dark 真的声明了 --canvas-card-face", declOf(".theme-dark", "--canvas-card-face") !== null, declOf(".theme-dark", "--canvas-card-face"));
+    ok("F3 卡面是不透明实色（六位 hex，不带 alpha）",
+        /^#[0-9a-f]{6}$/i.test(declOf(":root", "--canvas-card-face") || "") &&
+            /^#[0-9a-f]{6}$/i.test(declOf(".theme-dark", "--canvas-card-face") || ""),
+        [declOf(":root", "--canvas-card-face"), declOf(".theme-dark", "--canvas-card-face")]);
+    ok("F4 两个 surface 令牌都指向同一个 owner",
+        /var\(--canvas-card-face\)/.test(declOf(":root", "--canvas-unified-node-surface") || "") &&
+            /var\(--canvas-card-face\)/.test(declOf(":root", "--canvas-empty-surface") || "") &&
+            /var\(--canvas-card-face\)/.test(declOf(".theme-dark", "--canvas-unified-node-surface") || ""));
+
+    /* 缺分号的指纹：某个自定义属性的值里又出现了「--某属性:」 */
+    const swallowed: string[] = [];
+    ast.walkDecls((d) => {
+        if (!d.prop.startsWith("--")) return;
+        if (/--[\w-]+\s*:/.test(d.value)) swallowed.push(`${d.prop} = ${d.value.slice(0, 80)}`);
+    });
+    ok("F5 没有任何令牌被缺分号吞掉（全文件扫）", swallowed.length === 0, swallowed.slice(0, 3));
+
+    /* 颜色只写一处：除 owner 外不应再有硬编码的卡面色 */
+    const faceHex = (clean.match(/--canvas-card-face\s*:\s*#[0-9a-f]{6}/gi) || []).length;
+    ok("F6 卡面颜色只有两处定义（浅 + 深），别处不重复写死", faceHex === 2, faceHex);
+
+    /* 生效值：alpha 必须是 1（不透明才是"根治"，半透明永远取决于背后是什么）*/
+    const lightFace = declOf(":root", "--canvas-card-face") || "";
+    const darkFace = declOf(".theme-dark", "--canvas-card-face") || "";
+    ok("F7 生效卡面无 alpha 通道（不会透网格）",
+        lightFace.length === 7 && darkFace.length === 7, { lightFace, darkFace });
+}
+
 
 console.log(`\n[BOM 底色与令牌] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);
 if (fail) process.exit(1);

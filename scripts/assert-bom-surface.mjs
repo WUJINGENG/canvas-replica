@@ -65,11 +65,13 @@ function specificity(sel) {
   return ids * 1e4 + (cls + attr + pseudo) * 100 + el;
 }
 function matches(sel, own, anc) {
+  if (sel.includes(":")) return false;
   const parts = sel.split(/[\s>+~]+/).filter(Boolean);
   const last = parts[parts.length - 1];
   const needCls = [...last.matchAll(/\.([\w-]+)/g)].map((x) => x[1]);
   if (!needCls.every((c) => own.has(c))) return false;
   const needAttrs = [...last.matchAll(/\[([\w-]+)/g)].map((x) => x[1]);
+  if (!needCls.length && !needAttrs.length) return false;
   if (!needAttrs.every((a) => own.has(a))) return false;
   const elName = /^([a-z][\w-]*)/i.exec(last)?.[1];
   if (elName && !own.has(`@${elName}`)) return false;
@@ -261,6 +263,46 @@ function bodyStartingWith(prefix) {
   ok(
     "E10 \u6807\u7684\u539F\u6BDB\u73BB\u7483\u89C4\u5219\u672A\u5220\uFF08\u53EA\u88AB\u8986\u76D6\uFF09",
     rules.some((r) => r.sel === ".node-params[data-v-11564ed9]" && /blur\(20px\)/.test(r.body))
+  );
+}
+{
+  const postcss = (await import("postcss")).default;
+  const ast = postcss.parse(css, { from: "canvas-app.css" });
+  const declOf = (selWant, prop) => {
+    let val = null;
+    ast.walkRules((rule) => {
+      if (rule.selector.replace(/\s+/g, "") !== selWant) return;
+      rule.walkDecls(prop, (d) => {
+        val = d.value.trim();
+      });
+    });
+    return val;
+  };
+  ok("F1 :root \u771F\u7684\u58F0\u660E\u4E86 --canvas-card-face", declOf(":root", "--canvas-card-face") !== null, declOf(":root", "--canvas-card-face"));
+  ok("F2 .theme-dark \u771F\u7684\u58F0\u660E\u4E86 --canvas-card-face", declOf(".theme-dark", "--canvas-card-face") !== null, declOf(".theme-dark", "--canvas-card-face"));
+  ok(
+    "F3 \u5361\u9762\u662F\u4E0D\u900F\u660E\u5B9E\u8272\uFF08\u516D\u4F4D hex\uFF0C\u4E0D\u5E26 alpha\uFF09",
+    /^#[0-9a-f]{6}$/i.test(declOf(":root", "--canvas-card-face") || "") && /^#[0-9a-f]{6}$/i.test(declOf(".theme-dark", "--canvas-card-face") || ""),
+    [declOf(":root", "--canvas-card-face"), declOf(".theme-dark", "--canvas-card-face")]
+  );
+  ok(
+    "F4 \u4E24\u4E2A surface \u4EE4\u724C\u90FD\u6307\u5411\u540C\u4E00\u4E2A owner",
+    /var\(--canvas-card-face\)/.test(declOf(":root", "--canvas-unified-node-surface") || "") && /var\(--canvas-card-face\)/.test(declOf(":root", "--canvas-empty-surface") || "") && /var\(--canvas-card-face\)/.test(declOf(".theme-dark", "--canvas-unified-node-surface") || "")
+  );
+  const swallowed = [];
+  ast.walkDecls((d) => {
+    if (!d.prop.startsWith("--")) return;
+    if (/--[\w-]+\s*:/.test(d.value)) swallowed.push(`${d.prop} = ${d.value.slice(0, 80)}`);
+  });
+  ok("F5 \u6CA1\u6709\u4EFB\u4F55\u4EE4\u724C\u88AB\u7F3A\u5206\u53F7\u541E\u6389\uFF08\u5168\u6587\u4EF6\u626B\uFF09", swallowed.length === 0, swallowed.slice(0, 3));
+  const faceHex = (clean.match(/--canvas-card-face\s*:\s*#[0-9a-f]{6}/gi) || []).length;
+  ok("F6 \u5361\u9762\u989C\u8272\u53EA\u6709\u4E24\u5904\u5B9A\u4E49\uFF08\u6D45 + \u6DF1\uFF09\uFF0C\u522B\u5904\u4E0D\u91CD\u590D\u5199\u6B7B", faceHex === 2, faceHex);
+  const lightFace = declOf(":root", "--canvas-card-face") || "";
+  const darkFace = declOf(".theme-dark", "--canvas-card-face") || "";
+  ok(
+    "F7 \u751F\u6548\u5361\u9762\u65E0 alpha \u901A\u9053\uFF08\u4E0D\u4F1A\u900F\u7F51\u683C\uFF09",
+    lightFace.length === 7 && darkFace.length === 7,
+    { lightFace, darkFace }
   );
 }
 console.log(`

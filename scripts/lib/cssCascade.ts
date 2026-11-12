@@ -81,15 +81,24 @@ export function specificity(sel: string): number {
 /**
  * 选择器命中某元素吗（own = 该元素自己的类/属性，anc = 祖先类集合）。
  * 只处理本工程实际会出现的形式：末尾复合 + 可选祖先/父级复合。
+ *
+ * ⚠ 伪类/伪元素规则（:hover、::-webkit-scrollbar…）一律不参与基础态求解：
+ *   它们要么依赖交互状态，要么根本不带类名 —— 带不了类名的话会被误判成
+ *   "匹配一切元素"，把无关声明（比如滚动条颜色）当成卡片底色（真踩过这个坑）。
  */
 export function matches(sel: string, own: Set<string>, anc: Set<string>): boolean {
+    if (sel.includes(":")) return false;
     const parts = sel.split(/[\s>+~]+/).filter(Boolean);
     const last = parts[parts.length - 1];
     /* 末尾复合里声明的类必须全在 own 上 */
     const needCls = [...last.matchAll(/\.([\w-]+)/g)].map((x) => x[1]);
     if (!needCls.every((c) => own.has(c))) return false;
-    /* 末尾如果是属性选择器（如 [data-v-…]），own 要带同名标记 */
+    /*
+     * 末尾既没有类也没有属性、只有裸元素名（如 `th`、`table td`）：
+     * 这种选择器要按**元素名**判，绝不能因为"没有类要检查"就算命中。
+     */
     const needAttrs = [...last.matchAll(/\[([\w-]+)/g)].map((x) => x[1]);
+    if (!needCls.length && !needAttrs.length) return false;
     if (!needAttrs.every((a) => own.has(a))) return false;
     /* 末尾的裸元素名（如 th、div）：own 里以 "@元素名" 记 */
     const elName = /^([a-z][\w-]*)/i.exec(last)?.[1];
