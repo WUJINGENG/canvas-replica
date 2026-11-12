@@ -25,17 +25,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { V } from "@/shared/scopes";
 import { ASSET_ICONS } from "./assetIcons";
 import { MaterialConfigTable } from "./MaterialConfigTable";
+import { CategoryConfigTable } from "./CategoryConfigTable";
 import type { CanvasAssetFile, CanvasAssetGroup } from "../platform/backend";
 /* 取附件字节的唯一入口（与图片卡、首页封面同一个） */
 import { attachmentPreviewUrl } from "../editor/business/upload";
 
-/** 分类标签：只显示看得懂的四类 + 材料配置表 */
+/** 分类标签：只显示看得懂的四类 + 材料配置表 + 类别配置表 */
 const TABS: Array<{ key: string; label: string; icon: string; kind: "all" | CanvasAssetFile["kind"] }> = [
     { key: "all", label: "全部", icon: ASSET_ICONS.GRID, kind: "all" },
     { key: "image", label: "图片", icon: ASSET_ICONS.IMAGE, kind: "image" },
     { key: "dxf", label: "DXF", icon: ASSET_ICONS.FILE, kind: "dxf" },
     { key: "document", label: "文档", icon: ASSET_ICONS.FILE, kind: "document" },
     { key: "materials", label: "材料配置表", icon: ASSET_ICONS.GRID, kind: "all" },
+    /* 用户口径 2026-11-12：加在材料配置表后面，叫「类别配置表」 */
+    { key: "categories", label: "类别配置表", icon: ASSET_ICONS.GRID, kind: "all" },
 ];
 
 /** 字节 → 人能读的大小 */
@@ -219,6 +222,8 @@ export function AssetLibraryPage({
 
                 {tab === "materials" ? (
                     <MaterialConfigTable />
+                ) : tab === "categories" ? (
+                    <CategoryConfigTable />
                 ) : loading ? (
                     <div className="asset-library-empty" {...V}>加载中…</div>
                 ) : error ? (

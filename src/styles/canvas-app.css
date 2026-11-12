@@ -3642,3 +3642,75 @@ button.bom-alert:disabled {
     color: var(--ink-faint);
     font-size: 9.5px;
 }
+
+/* ══════════ 类别配置表（资产库页签）══════════
+   用户口径 2026-11-12：「直接在底上面，不要加一个外框和另外颜色」
+   → 表格容器与「材料配置表」完全同一套类（.material-table-wrap / .material-table-head / table.material-table），
+     这里只补编辑区的**布局**；输入控件用透明底 + 现有描边色，不引入新颜色。 */
+.material-table-wrap .category-rule-form[data-v-11564ed9] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px 14px;
+    padding: 0 0 12px;
+}
+.category-rule-form > label[data-v-11564ed9] {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+}
+.category-rule-form > label > span[data-v-11564ed9] {
+    color: var(--ink-soft);
+    font-size: 11px;
+    font-weight: 600;
+}
+.category-rule-form input[data-v-11564ed9],
+.category-rule-form select[data-v-11564ed9] {
+    height: 30px;
+    min-width: 120px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    outline: 0;
+    background: transparent;
+    color: var(--ink);
+    font-size: 12px;
+}
+.category-rule-form select[data-v-11564ed9] {
+    min-width: 180px;
+}
+.category-rule-actions[data-v-11564ed9] {
+    display: flex;
+    gap: 8px;
+}
+.category-rule-actions button[data-v-11564ed9] {
+    height: 30px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--ink);
+    font-size: 12px;
+}
+.category-rule-actions button.primary[data-v-11564ed9] {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+.category-rule-actions button:disabled[data-v-11564ed9] {
+    opacity: .45;
+    cursor: default;
+}
+.category-rule-row-ops[data-v-11564ed9] {
+    display: inline-flex;
+    gap: 6px;
+}
+.category-rule-row-ops button[data-v-11564ed9] {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    font-size: 12px;
+}
+.category-rule-row-ops button.danger[data-v-11564ed9] {
+    color: var(--danger);
+}

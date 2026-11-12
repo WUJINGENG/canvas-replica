@@ -396,7 +396,72 @@ export interface Backend {
      * 不建新表 —— 用户口径 2026-11-07：「后端都有表的，不用重复建表」。
      */
     listMaterials(): Promise<MaterialRule[]>;
+
+    /* ══════════════ 类别计算规则（用量/单价算法）══════════════
+     * 后端：routes/api-v2.js `/category-rules*`（categoryRulesController）
+     * 与 listMaterials 的区别：那个是"材料清单字典"（按型号补全用），
+     * 这个是"某个类别怎么算"（用量/单价算法），全局生效、改完立即影响核算。
+     */
+    /** 生效中的全部类别（内置 + 自定义），带 custom 标记 */
+    listCategoryRules(): Promise<CategoryRuleRow[]>;
+    /** 下拉选项：算子中文标签（人话）+ 系统/单位候选 */
+    getCategoryRulesCatalog(): Promise<OperatorCatalog>;
+    /** 覆盖式保存自定义规则（同名覆盖内置），返回保存条数 */
+    saveCategoryRules(rules: CategoryRuleSaveItem[]): Promise<{ count: number }>;
 }
+
+/** 一条类别计算规则（后端 listCategoryRules 返回的同形结构） */
+export type CategoryRuleRow = {
+    category: string;
+    system: string;
+    unit: string;
+    /** exact = 精确匹配；includes = 按包含匹配 */
+    matchMode: string;
+    /** 用量/单价算法 id；空串表示"没有行级算法" */
+    netUsage: string;
+    actualUsage: string;
+    unitPrice: string;
+    /** 只有 'zero'（行级人工恒 0）或空 */
+    labor: string;
+    /** 是否是用户自定义（含覆盖内置） */
+    custom: boolean;
+    note: string;
+};
+
+/** 一个算子选项的"人话"描述 */
+export type OperatorOption = {
+    name: string;
+    say: string;
+    basic?: boolean;
+    example?: string;
+};
+
+/** 下拉选项清单（后端 OPERATOR_LABELS + 系统/单位候选） */
+export type OperatorCatalog = {
+    labels: {
+        netUsage: Record<string, OperatorOption>;
+        actualUsage: Record<string, OperatorOption>;
+        unitPrice: Record<string, OperatorOption>;
+    };
+    crossRow: OperatorOption;
+    systems: string[];
+    units: string[];
+};
+
+/** 保存时提交的一条（字段可省，后端有默认：actualUsage=netDivUtil、unitPrice=asIs） */
+export type CategoryRuleSaveItem = {
+    category: string;
+    system?: string;
+    unit?: string;
+    matchMode?: "exact" | "includes";
+    operators: {
+        netUsage?: string;
+        actualUsage?: string;
+        unitPrice?: string;
+        labor?: "zero";
+    };
+    note?: string;
+};
 
 /**
  * 一条材料规则 —— 与后端 materialsController 返回同形、
@@ -644,6 +709,9 @@ export function createMockBackend(): Backend {
         getRecognitionTask: async (taskId) => ({ id: taskId, status: "done" }),
         cancelRecognition: async () => {},
         listMaterials: async () => [],
+        listCategoryRules: async () => [],
+        getCategoryRulesCatalog: async () => ({ labels: { netUsage: {}, actualUsage: {}, unitPrice: {} }, crossRow: { id: "crossRow", name: "", say: "" }, systems: [], units: [] }),
+        saveCategoryRules: async () => ({ count: 0 }),
     };
 }
 
@@ -1301,6 +1369,29 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
             // 返回信封 { success, data } —— 与源项目 materials-api.ts listMaterials 同口径
             const res = await api<{ data?: MaterialRule[] }>("/materials");
             return Array.isArray(res?.data) ? res.data : [];
+        },
+
+        /* ── 类别计算规则：GET/PUT /category-rules*（categoryRulesController）──
+         * 注意：保存是**覆盖式**（把整份自定义列表替换掉），所以前端必须提交完整列表，
+         * 不能只提交改动的那一条。 */
+        async listCategoryRules() {
+            const res = await api<{ data?: CategoryRuleRow[] }>("/category-rules");
+            return Array.isArray(res?.data) ? res.data : [];
+        },
+
+        async getCategoryRulesCatalog() {
+            const res = await api<{ data?: OperatorCatalog }>("/category-rules/catalog");
+            if (!res?.data) throw new CanvasApiError("后端未返回算子清单", 500);
+            return res.data;
+        },
+
+        async saveCategoryRules(rules) {
+            // 400 的校验错误由 requestBase 抛 CanvasApiError（message 就是后端原文），调用方直接显示
+            const res = await api<{ data?: { count?: number } }>("/category-rules", {
+                method: "PUT",
+                body: JSON.stringify({ rules }),
+            });
+            return { count: res?.data?.count ?? 0 };
         },
     };
 }
