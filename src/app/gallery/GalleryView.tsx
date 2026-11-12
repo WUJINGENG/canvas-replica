@@ -22,7 +22,7 @@ import { NewSitePage } from "./NewSitePage";
 import { AssetLibraryPage } from "./AssetLibraryPage";
 import { LoginPage } from "./LoginPage";
 import type { GalleryProject } from "./types";
-import type { CanvasGroup } from "../platform/backend";
+import type { CanvasAssetGroup, CanvasGroup } from "../platform/backend";
 
 export type GalleryViewProps = {
     version: string;
@@ -45,6 +45,14 @@ export type GalleryViewProps = {
     onPurgeProject?: (id: string) => void;
     /** 正在执行动作的画布 id */
     busyProjectId?: string | null;
+    /**
+     * 资产库数据（后端 listCanvasAssets）。
+     * ★ 由根组件拉一次后下传：侧栏计数和资产库页面用的是**同一份**，
+     *   不让页面自己再 fetch 一次（同一数据两个 owner，数字迟早对不上）。
+     */
+    assets?: CanvasAssetGroup[];
+    assetsLoading?: boolean;
+    assetsError?: string;
     /** 分组列表（后端 canvas_groups） */
     groups?: CanvasGroup[];
     /** 当前选中的分组 id（标的 me.value；空 = 不过滤） */
@@ -110,6 +118,9 @@ export function GalleryView({
     onRestoreProject,
     onPurgeProject,
     busyProjectId,
+    assets = [],
+    assetsLoading = false,
+    assetsError = "",
     groups = [],
     activeGroupId = "",
     onSelectGroup,
@@ -135,7 +146,8 @@ export function GalleryView({
                 version={version}
                 counts={{
                     all: projects.length,
-                    local: 1,
+                    /* 侧栏「资产库」后面的数字 = 所有文件夹里的文件合计 */
+                    local: assets.reduce((s, g) => s + g.files.length, 0),
                     shared: 0,
                     trash: trashProjects.length,
                 }}
@@ -150,8 +162,12 @@ export function GalleryView({
             />
             {active === "shared" ? (
                 <LoginPage />
-            ) : active === "local" ? (
-                <AssetLibraryPage />
+            ) : active === "assets" ? (
+                <AssetLibraryPage
+                    assets={assets}
+                    loading={assetsLoading}
+                    error={assetsError}
+                />
             ) : active === "newApi" ? (
                 <NewSitePage onDone={() => onNav("all")} />
             ) : active === "trash" ? (

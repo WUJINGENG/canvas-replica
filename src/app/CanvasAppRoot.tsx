@@ -24,7 +24,7 @@ import { V } from "@/shared/scopes";
 import { GalleryView } from "./gallery/GalleryView";
 import type { GalleryProject } from "./gallery/types";
 import type { NavKey } from "./gallery/GallerySidebar";
-import type { CanvasGroup } from "./platform/backend";
+import type { CanvasAssetGroup, CanvasGroup } from "./platform/backend";
 import { toGalleryProject } from "./gallery/projectAdapter";
 import { EditorShell } from "./editor/EditorShell";
 import { getBackend, type CanvasDoc } from "./platform/backend";
@@ -108,6 +108,45 @@ export function CanvasAppRoot() {
     const [activeGroupId, setActiveGroupId] = useState("");
     /** 画布分组（后端 canvas_groups；默认分组永远存在、不可改名不可删） */
     const [groups, setGroups] = useState<CanvasGroup[]>([]);
+    /**
+     * 资产库文件清单（按画布分组的文件夹）。
+     *
+     * ★ 由根组件拉一次，同时供两处用：
+     *   · 侧栏「资产库」后面的计数
+     *   · 资产库页面的内容
+     * 不在页面里再 fetch 一次 —— 同一份数据两个 owner 迟早数字对不上。
+     */
+    const [assets, setAssets] = useState<CanvasAssetGroup[]>([]);
+    const [assetsLoading, setAssetsLoading] = useState(true);
+    const [assetsError, setAssetsError] = useState("");
+
+    const refreshAssets = useCallback(async () => {
+        setAssetsLoading(true);
+        setAssetsError("");
+        try {
+            setAssets(await getBackend().listCanvasAssets());
+        } catch (e) {
+            setAssets([]);
+            setAssetsError(e instanceof Error ? e.message : String(e));
+        } finally {
+            setAssetsLoading(false);
+        }
+    }, []);
+
+    /**
+     * 从画布编辑器里点「资产库」按钮 → 回首页并打开资产库。
+     * 用户口径：工具条那个按钮和侧栏「资产库」是**同一个入口**。
+     */
+    const openAssetLibrary = useCallback(() => {
+        setAgentOpen(false);
+        setView("gallery");
+        setSession(null);
+        setUrlCanvas(null);
+        setActiveGroupId("");
+        setNav("assets");
+        void refreshAssets();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [refreshAssets]);
 
     /** 拉列表（唯一实现：打开返回、新建返回、回到首页都调它） */
     const refreshProjects = useCallback(async () => {
@@ -409,7 +448,8 @@ export function CanvasAppRoot() {
 
     useEffect(() => {
         void refreshGroups();
-    }, [refreshGroups]);
+        void refreshAssets();
+    }, [refreshGroups, refreshAssets]);
 
     /** 返回画廊（标的 `Ny` L48560–L48590：关 Agent、清临时态、Z.value="gallery"），并刷新列表 */
     const backToGallery = useCallback(() => {
@@ -450,6 +490,9 @@ export function CanvasAppRoot() {
                     onRestoreProject={(id) => void restoreTrashProject(id)}
                     onPurgeProject={(id) => void purgeTrashProject(id)}
                     busyProjectId={busyProjectId}
+                    assets={assets}
+                    assetsLoading={assetsLoading}
+                    assetsError={assetsError}
                     groups={groups}
                     activeGroupId={activeGroupId}
                     onSelectGroup={(id) => {
@@ -483,6 +526,7 @@ export function CanvasAppRoot() {
                     onBack={backToGallery}
                     /* 历史面板点画布 → 真的切过去（openProject 已经会 loadCanvas + 更新地址栏）*/
                     onOpenCanvas={(id) => void openProject(id)}
+                    onOpenAssetLibrary={openAssetLibrary}
                 />
             ) : (
                 /**
@@ -502,6 +546,7 @@ export function CanvasAppRoot() {
                     onBack={backToGallery}
                     /* 历史面板点画布 → 真的切过去（openProject 已经会 loadCanvas + 更新地址栏）*/
                     onOpenCanvas={(id) => void openProject(id)}
+                    onOpenAssetLibrary={openAssetLibrary}
                 />
             )}
             {/* 失败提示：不弹窗、不阻塞，画布区顶部一条（后端不可达时用户能知道原因） */}

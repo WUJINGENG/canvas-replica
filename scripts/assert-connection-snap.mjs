@@ -18790,6 +18790,15 @@ function createCostProBackend(fetchImpl = fetch) {
       });
       return { moved: Number(res?.data?.moved) || 0 };
     },
+    async listCanvasAssets() {
+      const res = await api("/canvas/assets");
+      return (res?.data ?? []).map((g) => ({
+        canvasId: g.canvasId,
+        canvasTitle: g.canvasTitle || "\u672A\u547D\u540D\u753B\u5E03",
+        updatedAt: g.updatedAt,
+        files: g.files ?? []
+      }));
+    },
     async createCanvas(input) {
       const res = await api("/canvas", {
         method: "POST",

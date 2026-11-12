@@ -125,6 +125,7 @@ export function EditorStage({
     onSave,
     onReportCanvasUpdated,
     onOpenCanvas,
+    onOpenAssetLibrary,
 }: {
     doc: CanvasDocState;
     /** 画布 id —— 识别任务的归属（连线触发识别时提交给后端） */
@@ -149,6 +150,8 @@ export function EditorStage({
      * 切画布涉及 id 与持久化层，属外壳职责 —— stage 只上报"用户点了哪个"，不自己换源。
      */
     onOpenCanvas?: (canvasId: string) => void;
+    /** 工具条「资产库」按钮（原来是空函数）*/
+    onOpenAssetLibrary?: () => void;
 }) {
     const stageRef = useRef<HTMLDivElement | null>(null);
     /** 历史面板（列画布）是否打开 —— 入口就是工具条那个「历史」按钮 */
@@ -1724,7 +1727,7 @@ export function EditorStage({
                 createOpen={createOpen}
                 onCreate={() => (createOpen ? closeMenu() : setCreateOpen(true))}
                 onHistory={() => setCanvasHistoryOpen((v) => !v)}
-                onAssetLibrary={() => {}}
+                onAssetLibrary={() => onOpenAssetLibrary?.()}
             />
 
             {/* 放置预览：结构与几何均照抄活体（控件类名实测 + 源码 OP 公式） */}

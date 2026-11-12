@@ -1,144 +1,180 @@
 /**
- * 资产库页面（静态版）—— 对应标的 `CanvasAssetLibraryWorkspace`（`Yw`）。
+ * 资产库页面 —— 真实数据版（用户 2026-11-12 定稿）。
  *
- * 【源码依据】反编译 app-deobfuscated.js
- *   组件定义   L15482  const yW = Do({ __name: "CanvasAssetLibraryWorkspace" ... })
- *   模板根     L16544  div「project-layout」> main「project-main」
- *   顶栏       L16545–16685  div「project-commandbar」
- *                button.icon-button.project-back（← 返回）
- *                div.project-identity > h1(项目名) + span(共享项目 · N 项资产)
- *                div.browser-controls
- *                  button「生成资产」（plus）
- *                  label.search-box > input placeholder="搜索名称、提示词…"
- *                  button.primary「上传素材」（upload）
- *                  button「新建」（plus）
- *                  button「⋯」（more）
- *   分类标签   L16686–16704  nav「asset-type-tabs asset-category-tabs」
- *                7 项（L16000-16029 的 An 数组）：全部/图片/视频/提示词/工作流/关联图片/音频
- *                每项 = 图标 + span(名称) + small(计数)
- *   工具栏     L16705–16794  div「workspace-toolbar category-toolbar」
- *                nav（全部分类）
- *                div.collection-heading（N 项资产 + 管理分类）
- *                div.browser-controls（排序 select + density-toggle + select-all）
- *   卡片区     L16916–17053   div.asset-items[.compact] > article.asset-item
- *                label.select-item（checkbox + 「系统」）
- *                button.item-preview > div（PROMPT + pre 正文 + prompt-preview-lines 渐隐）
- *                footer > b(标题) + small(类型图标 + 类型名) + button「编辑」
+ * 【这页现在是什么】
+ *   一张画布 = 一个文件夹，文件夹名 = **画布名称**（不显示 id 之类看不懂的东西）。
+ *   画布重命名后，这里下次拉取就是新名字 —— 后端每次都实时读 canvas_documents.title，
+ *   前端不存副本（已连库实测：改名立刻生效、还原也立刻生效）。
  *
- * 【卡片数据】先用用户截图里的两条（系统 · 图片提示词反推 / 系统 · 生成提示词润色），
- *   正文就是截图原文。真实数据将来自 /canvas/asset-libraries（本轮不接）。
+ * 【只显示看得懂的】用户原话：「图片，DXF，文件，其他看不懂不要」。
+ *   白名单与类型判定只在后端一处（CostPro-Backend-V2/src/services/assetKinds.js），
+ *   接口返回的已经是过滤过的，前端不再按扩展名重判（避免第二个口径）。
  *
- * 【本轮范围】只做静态外观：分类标签可切换、密度可切换，其余按钮点击无功能。
+ * 【源码依据】页面外壳仍照标的 CanvasAssetLibraryWorkspace（app-deobfuscated.js L16544 起）：
+ *   div.project-layout > main.project-main
+ *     div.project-commandbar（返回 / 项目身份 / browser-controls）
+ *     nav.asset-type-tabs.asset-category-tabs（分类标签）
+ *     div.workspace-toolbar.category-toolbar（计数 + 排序 + 密度）
+ *     div.asset-items > 卡片
+ *   「材料配置表」标签保留（用户 2026-11-07 口径：后端有表就不重复建，前端在这页改造）。
+ *
+ * 【规模】实测 584 个文件夹 / 2269 个文件。缩略图**不能一次全取**（那是 2269 次请求），
+ *   所以图片卡片进视口才取字节（IntersectionObserver），没进视口不发请求。
  */
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { V } from "@/shared/scopes";
 import { ASSET_ICONS } from "./assetIcons";
 import { MaterialConfigTable } from "./MaterialConfigTable";
+import type { CanvasAssetFile, CanvasAssetGroup } from "../platform/backend";
+/* 取附件字节的唯一入口（与图片卡、首页封面同一个） */
+import { attachmentPreviewUrl } from "../editor/business/upload";
 
-/** 分类标签（源码 L16000-16029 的 An 数组原文） */
-const TABS: { key: string; label: string; icon: string; count: number }[] = [
-    { key: "all", label: "全部", icon: ASSET_ICONS.GRID, count: 2 },
-    { key: "image", label: "图片", icon: ASSET_ICONS.IMAGE, count: 0 },
-    { key: "video", label: "视频", icon: ASSET_ICONS.VIDEO, count: 0 },
-    { key: "prompt", label: "提示词", icon: ASSET_ICONS.PROMPT, count: 2 },
-    { key: "workflow", label: "工作流", icon: ASSET_ICONS.WORKFLOW, count: 0 },
-    { key: "related", label: "关联图片", icon: ASSET_ICONS.RELATED, count: 0 },
-    { key: "audio", label: "音频", icon: ASSET_ICONS.AUDIO, count: 0 },
-    // 材料配置表（用户 2026-11-07：「后端都有表的，不用重复建表，前端表就这个页面改造」）
-    // 图标用 GRID（网格=表格；标的图标词汇里没有专门的表类图标）
-    { key: "materials", label: "材料配置表", icon: ASSET_ICONS.GRID, count: -1 },
+/** 分类标签：只显示看得懂的四类 + 材料配置表 */
+const TABS: Array<{ key: string; label: string; icon: string; kind: "all" | CanvasAssetFile["kind"] }> = [
+    { key: "all", label: "全部", icon: ASSET_ICONS.GRID, kind: "all" },
+    { key: "image", label: "图片", icon: ASSET_ICONS.IMAGE, kind: "image" },
+    { key: "dxf", label: "DXF", icon: ASSET_ICONS.FILE, kind: "dxf" },
+    { key: "document", label: "文档", icon: ASSET_ICONS.FILE, kind: "document" },
+    { key: "materials", label: "材料配置表", icon: ASSET_ICONS.GRID, kind: "all" },
 ];
 
-/** 演示资产（正文取自用户截图原文） */
-const DEMO_ITEMS = [
-    {
-        id: "demo-prompt-1",
-        title: "系统 · 图片提示词反推",
-        kind: "提示词",
-        prompt:
-            "你是专业的视觉提示词反推专家。请仔细分析输入图片的主体、人物或物体特征、环境、构图、镜头、光线、色彩、材质、风格、氛围与关键细节，整理为可直接用于图像生成或图像编辑模型的高质量中文提示词。忠实描述可见内容，不虚构品牌、文字或现实世界中不存在的信息；若提供了图片，必须逐项核对后输出。",
-    },
-    {
-        id: "demo-prompt-2",
-        title: "系统 · 生成提示词润色",
-        kind: "提示词",
-        prompt:
-            "你是专业的生成式媒体提示词导演。请在不改变用户核心意图的前提下，把简短需求扩写为信息丰富、结构清晰、可直接执行的中文提示词，补足主体特征、动作、场景、构图、镜头、光线、色彩、材质、风格、氛围和必要约束；若提供了图片，必须逐项核对后输出。",
-    },
-];
+/** 字节 → 人能读的大小 */
+function sizeText(bytes: number): string {
+    if (!bytes || bytes <= 0) return "";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
 
-export function AssetLibraryPage() {
+/** 时间 → 「11/12 17:20」 */
+function timeText(iso?: string): string {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const p = (n: number) => String(n).padStart(2, "0");
+    return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/**
+ * 图片缩略图：**进视口才取字节**。
+ *
+ * 为什么必须懒加载：实测库里 2269 个文件，一次性取就是 2269 个请求，
+ * 页面会直接卡死。IntersectionObserver 只让可见的那几张去取。
+ */
+function LazyImage({ file, title }: { file: CanvasAssetFile; title: string }) {
+    const ref = useRef<HTMLDivElement | null>(null);
+    const [seen, setSeen] = useState(false);
+    const [url, setUrl] = useState("");
+
+    useEffect(() => {
+        const el = ref.current;
+        if (!el || seen) return;
+        /* 浏览器不支持时直接加载（宁可少优化，不要什么都不显示） */
+        if (typeof IntersectionObserver === "undefined") {
+            setSeen(true);
+            return;
+        }
+        const io = new IntersectionObserver(
+            (entries) => {
+                if (entries.some((e) => e.isIntersecting)) {
+                    setSeen(true);
+                    io.disconnect();
+                }
+            },
+            { rootMargin: "240px" },
+        );
+        io.observe(el);
+        return () => io.disconnect();
+    }, [seen]);
+
+    useEffect(() => {
+        if (!seen) return;
+        let alive = true;
+        let made = "";
+        attachmentPreviewUrl(file.relPath, "image/png")
+            .then((u) => {
+                if (!alive) {
+                    URL.revokeObjectURL(u);
+                    return;
+                }
+                made = u;
+                setUrl(u);
+            })
+            .catch(() => {
+                /* 取不到就留空底，不显示破图 */
+            });
+        return () => {
+            alive = false;
+            if (made) URL.revokeObjectURL(made);
+        };
+    }, [seen, file.relPath]);
+
+    return (
+        <div className="asset-file-thumb" ref={ref} title={title} {...V}>
+            {url ? <img src={url} alt={title} loading="lazy" draggable={false} {...V} /> : null}
+        </div>
+    );
+}
+
+/**
+ * 资产库页面是**受控视图**：数据、加载态、错误都由父级（GalleryView ← CanvasAppRoot）给。
+ * 这样侧栏计数和这页内容永远是同一份数。
+ */
+export function AssetLibraryPage({
+    assets,
+    loading,
+    error,
+}: {
+    assets: CanvasAssetGroup[];
+    loading: boolean;
+    error: string;
+}) {
     const [tab, setTab] = useState("all");
     const [density, setDensity] = useState(false);
+    const [query, setQuery] = useState("");
 
-    const visible = tab === "all" ? DEMO_ITEMS : tab === "prompt" ? DEMO_ITEMS : [];
+    /** 当前标签要按哪种类型筛（kind=all 就是不过滤） */
+    const kindFilter = TABS.find((t) => t.key === tab)?.kind ?? "all";
+    const q = query.trim().toLowerCase();
+
+    /**
+     * 过滤：先按类型筛文件，再按搜索词筛（命中文件夹名或文件名都留）。
+     * 空文件夹不显示 —— 显示一个空文件夹只会让人以为坏了。
+     */
+    const visible = useMemo(() => {
+        const out: CanvasAssetGroup[] = [];
+        for (const g of assets) {
+            const files = g.files.filter((f) => kindFilter === "all" || f.kind === kindFilter);
+            if (!files.length) continue;
+            if (q && !g.canvasTitle.toLowerCase().includes(q) && !files.some((f) => f.name.toLowerCase().includes(q))) continue;
+            out.push({ ...g, files });
+        }
+        return out;
+    }, [assets, kindFilter, q]);
+
+    const totalFiles = visible.reduce((s, g) => s + g.files.length, 0);
 
     return (
         <div className="project-layout" {...V}>
             <main className="project-main" {...V}>
-                {/* 顶栏 */}
+                {/* 顶栏（外壳照标的，不动样式） */}
                 <div className="project-commandbar" {...V}>
-                    <button type="button" className="icon-button project-back" aria-label="← 资产项目" title="返回资产项目" {...V}>
-                        <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.BACK }} {...V} />
-                    </button>
                     <div className="project-identity" {...V}>
-                        <h1 {...V}>我的资产库</h1>
-                        <span {...V}>
-                            <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.SHARE }} {...V} />
-                            共享项目<i {...V} />
-                            {`${DEMO_ITEMS.length} 项资产`}
-                        </span>
+                        <h1 {...V}>资产库</h1>
+                        <span {...V}>{`${assets.length} 个画布文件夹 · ${assets.reduce((s, g) => s + g.files.length, 0)} 个文件`}</span>
                     </div>
                     <div className="browser-controls" {...V}>
-                        <button type="button" {...V}>
-                            <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.PLUS }} {...V} />
-                            生成资产
-                        </button>
                         <label className="search-box" {...V}>
                             <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.SEARCH }} {...V} />
-                            <input type="search" aria-label="搜索项目资产" placeholder="搜索名称、提示词…" {...V} />
+                            <input
+                                type="search"
+                                placeholder="搜索画布名称或文件名…"
+                                value={query}
+                                onChange={(e) => setQuery(e.target.value)}
+                                aria-label="搜索资产"
+                                {...V}
+                            />
                         </label>
-                        <button type="button" className="primary" aria-label="批量上传" {...V}>
-                            <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.UPLOAD }} {...V} />
-                            上传素材
-                        </button>
-                        {/* 源码 L16609：details.action-menu.create-asset-menu > summary + div.menu-surface */}
-                        <details className="action-menu create-asset-menu" {...V}>
-                            <summary aria-label="新建资产" {...V}>
-                                <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.PLUS }} {...V} />
-                                <span {...V}>新建</span>
-                            </summary>
-                            <div className="menu-surface" {...V}>
-                                <button type="button" {...V}>
-                                    <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.PROMPT }} {...V} />
-                                    ＋ 提示词
-                                </button>
-                                <button type="button" {...V}>
-                                    <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.WORKFLOW }} {...V} />
-                                    ＋ 工作流
-                                </button>
-                            </div>
-                        </details>
-                        {/* 源码 L16637：details.action-menu > summary + div.menu-surface（导入分享包/导出项目/重命名） */}
-                        <details className="action-menu" {...V}>
-                            <summary aria-label="项目更多操作" {...V}>
-                                <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.MORE }} {...V} />
-                            </summary>
-                            <div className="menu-surface" {...V}>
-                                <button type="button" {...V}>
-                                    <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.UPLOAD }} {...V} />
-                                    导入分享包
-                                </button>
-                                <button type="button" {...V}>
-                                    <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.SORT }} {...V} />
-                                    导出项目
-                                </button>
-                                <button type="button" {...V}>
-                                    <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.EDIT }} {...V} />
-                                    重命名
-                                </button>
-                            </div>
-                        </details>
                     </div>
                 </div>
 
@@ -156,35 +192,16 @@ export function AssetLibraryPage() {
                         >
                             <span className="library-icon" dangerouslySetInnerHTML={{ __html: t.icon }} {...V} />
                             <span {...V}>{t.label}</span>
-                            {/* count 为 -1 = 数量要现取（材料表由后端决定），标签上不猜数 */}
-                            {t.count >= 0 ? <small {...V}>{t.count}</small> : null}
                         </button>
                     ))}
                 </nav>
 
-                {/* 工具栏 */}
+                {/* 工具栏：计数 + 密度（排序/全选那些是标的装饰，本轮不接） */}
                 <div className="workspace-toolbar category-toolbar" {...V}>
-                    <nav {...V}>
-                        <button type="button" className="on" aria-pressed="true" {...V}>
-                            全部分类
-                        </button>
-                    </nav>
                     <div className="collection-heading" {...V}>
-                        <span {...V}>{`${visible.length} 项资产`}</span>
-                        <button type="button" className="group-settings" aria-label="管理分类" title="新建、重命名或删除分类" {...V}>
-                            <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.EDIT }} {...V} />
-                            管理分类
-                        </button>
+                        <span {...V}>{`${visible.length} 个文件夹 · ${totalFiles} 个文件`}</span>
                     </div>
                     <div className="browser-controls" {...V}>
-                        <label {...V}>
-                            <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.SORT }} {...V} />
-                            <select aria-label="资产排序" defaultValue="recent" {...V}>
-                                <option value="recent">最近更新</option>
-                                <option value="oldest">最早更新</option>
-                                <option value="name">名称排序</option>
-                            </select>
-                        </label>
                         <button
                             type="button"
                             className="density-toggle"
@@ -197,49 +214,54 @@ export function AssetLibraryPage() {
                             <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.GRID }} {...V} />
                             <span {...V}>{density ? "紧凑" : "舒适"}</span>
                         </button>
-                        <button type="button" className="select-all" aria-label="全选 / 取消全选" {...V}>
-                            <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.CHECK }} {...V} />
-                            选择
-                        </button>
                     </div>
                 </div>
 
-                {/* 卡片区 / 材料配置表（切到该标签时整块换成表格，用户口径：不另建表，就这页改造） */}
                 {tab === "materials" ? (
                     <MaterialConfigTable />
+                ) : loading ? (
+                    <div className="asset-library-empty" {...V}>加载中…</div>
+                ) : error ? (
+                    <div className="asset-library-empty" {...V}>{`读取失败：${error}`}</div>
+                ) : visible.length === 0 ? (
+                    <div className="asset-library-empty" {...V}>
+                        {assets.length === 0 ? "还没有文件：在画布里上传图片或 DXF 后，这里会出现对应的文件夹" : "没有匹配的文件"}
+                    </div>
                 ) : (
-                <div className={density ? "asset-items compact" : "asset-items"} {...V}>
-                    {visible.map((item) => (
-                        <article className="asset-item prompt-item" key={item.id} {...V}>
-                            <label className="select-item protected" {...V}>
-                                <input type="checkbox" aria-label={`选择 ${item.title}`} disabled {...V} />
-                                <span {...V}>系统</span>
-                            </label>
-                            <button type="button" className="item-preview" aria-label={`预览 ${item.title}`} {...V}>
-                                <div {...V}>
-                                    <span {...V}>
-                                        <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.PROMPT }} {...V} />
-                                        PROMPT
-                                    </span>
-                                    <pre {...V}>{item.prompt}</pre>
-                                    <span className="prompt-preview-lines" {...V} />
+                    <div className="asset-folders" {...V}>
+                        {visible.map((g) => (
+                            <section className="asset-folder" key={g.canvasId} {...V}>
+                                {/* 文件夹标题 = 画布名称（用户看得懂的唯一标识；id 不给看） */}
+                                <header className="asset-folder-head" {...V}>
+                                    <b title={g.canvasTitle} {...V}>
+                                        {g.canvasTitle}
+                                    </b>
+                                    <small {...V}>{`${g.files.length} 个文件`}</small>
+                                </header>
+                                <div className={density ? "asset-items compact" : "asset-items"} {...V}>
+                                    {g.files.map((f) => (
+                                        <article className="asset-item asset-file-item" key={f.id} {...V}>
+                                            {f.kind === "image" ? (
+                                                <LazyImage file={f} title={f.name} />
+                                            ) : (
+                                                /* DXF / 文档：没有缩略图可渲染，给标的的文件图标 + 扩展名 */
+                                                <div className="asset-file-symbol" title={f.name} {...V}>
+                                                    <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.FILE }} {...V} />
+                                                    <em {...V}>{String(f.ext || "").replace(/^\./, "").toUpperCase()}</em>
+                                                </div>
+                                            )}
+                                            <footer {...V}>
+                                                <b title={f.name} {...V}>
+                                                    {f.name}
+                                                </b>
+                                                <small {...V}>{[sizeText(f.bytes), timeText(f.createdAt)].filter(Boolean).join(" · ")}</small>
+                                            </footer>
+                                        </article>
+                                    ))}
                                 </div>
-                            </button>
-                            <footer {...V}>
-                                <b title={item.title} {...V}>
-                                    {item.title}
-                                </b>
-                                <small {...V}>
-                                    <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.PROMPT }} {...V} />
-                                    {item.kind}
-                                </small>
-                                <button type="button" aria-label={`编辑 ${item.title}`} title="编辑" {...V}>
-                                    <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.EDIT }} {...V} />
-                                </button>
-                            </footer>
-                        </article>
-                    ))}
-                </div>
+                            </section>
+                        ))}
+                    </div>
                 )}
             </main>
         </div>

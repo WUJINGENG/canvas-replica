@@ -67,6 +67,11 @@ export type EditorShellProps = {
      *   与持久化同步），所以由外壳提供这个回调。
      */
     onOpenCanvas?: (canvasId: string) => void;
+    /**
+     * 打开资产库（画布工具条那个「资产库」按钮）。
+     * 用户口径：它和侧栏「资产库」是同一个入口，所以交给根组件统一切视图。
+     */
+    onOpenAssetLibrary?: () => void;
 };
 
 export function EditorShell({
@@ -82,6 +87,7 @@ export function EditorShell({
     onAgentToggle,
     onBack,
     onOpenCanvas,
+    onOpenAssetLibrary,
     appearanceMode,
     onAppearanceToggle,
 }: EditorShellProps) {
@@ -185,6 +191,7 @@ export function EditorShell({
                     onSave={requestSave}
                     onReportCanvasUpdated={handleReportCanvasUpdated}
                     onOpenCanvas={onOpenCanvas}
+                    onOpenAssetLibrary={onOpenAssetLibrary}
                 />
             {/*
               Agent 面板（外壳）—— 源码 L76025 的挂载条件 `Yo.value && C.value && !bi.value`；

@@ -33,6 +33,37 @@ export type CanvasGroup = {
     canvasCount: number;
 };
 
+/**
+ * 资产库里的一个文件（用户 2026-11-12：只显示看得懂的 —— 图片 / DXF / 文档）。
+ *
+ * kind 由后端 services/assetKinds.js 一处判定，前端不再按扩展名重判（避免第二个口径）。
+ * relPath 是附件相对路径，取字节走 attachmentPreviewUrl（要带 token，不能直接给 img src）。
+ */
+export type CanvasAssetFile = {
+    id: string;
+    name: string;
+    ext: string;
+    kind: "image" | "dxf" | "document";
+    relPath: string;
+    bytes: number;
+    createdAt?: string;
+};
+
+/**
+ * 资产库的一个文件夹 = **一张画布**（用户 2026-11-12 二次澄清）。
+ *
+ * 显示用 canvasTitle（画布名称），不显示 id；名称被重命名后下次拉就是新名字
+ * —— 后端每次都从 canvas_documents.title 实时读，前端不存副本。
+ */
+export type CanvasAssetGroup = {
+    /** 画布 id（只作 React key 与跳转用，不给用户看） */
+    canvasId: string;
+    /** 文件夹显示名 = 画布名称（实时） */
+    canvasTitle: string;
+    updatedAt?: string;
+    files: CanvasAssetFile[];
+};
+
 export type Project = {
     id: string;
     name: string;
@@ -278,6 +309,11 @@ export interface Backend {
     deleteGroup(groupId: string, mode?: "move" | "delete"): Promise<void>;
     /** 批量移动画布到分组（POST /canvas/move）；返回真正改归属的数量 */
     moveCanvases(canvasIds: string[], groupId: string): Promise<{ moved: number }>;
+    /**
+     * 资产库：按画布（型号）分组的文件清单（GET /canvas/assets）。
+     * 后端已按「看得懂的类型」过滤（services/assetKinds.js 是唯一白名单实现）。
+     */
+    listCanvasAssets(): Promise<CanvasAssetGroup[]>;
     /** 资产库（本地/在线素材） */
     listAssets(scope: "local" | "online"): Promise<Asset[]>;
     /** 上传媒体（单元格接图、卡片素材） */
@@ -560,6 +596,8 @@ export function createMockBackend(): Backend {
             });
             return { moved: canvasIds.length };
         },
+        /* 演示模式：没有附件账可查，返回空列表（页面显示"还没有文件"，不编假数据） */
+        listCanvasAssets: async () => [],
         renameCanvas: async (canvasId, title) => {
             const cur = mockCanvasDocs.get(canvasId);
             if (!cur) throw new CanvasApiError("画布不存在", 404);
@@ -937,6 +975,32 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
                 body: JSON.stringify({ ids: canvasIds, groupId }),
             });
             return { moved: Number(res?.data?.moved) || 0 };
+        },
+
+        async listCanvasAssets() {
+            const res = await api<{
+                data?: Array<{
+                    canvasId: string;
+                    canvasTitle: string;
+                    updatedAt?: string;
+                    files?: Array<{
+                        id: string;
+                        name: string;
+                        ext: string;
+                        kind: "image" | "dxf" | "document";
+                        relPath: string;
+                        bytes: number;
+                        createdAt?: string;
+                    }>;
+                }>;
+            }>("/canvas/assets");
+            /* 后端已按白名单过滤、按画布去重 —— 这里只补默认值，不再判类型（避免第二个口径） */
+            return (res?.data ?? []).map((g) => ({
+                canvasId: g.canvasId,
+                canvasTitle: g.canvasTitle || "未命名画布",
+                updatedAt: g.updatedAt,
+                files: g.files ?? [],
+            }));
         },
 
         async createCanvas(input) {

@@ -3472,3 +3472,115 @@ button.bom-alert:disabled {
     line-height: 1.4;
     pointer-events: none;
 }
+
+/* ══ 资产库（真实数据版，用户 2026-11-12）══
+ * 一个画布一个文件夹，文件夹名 = 画布名称；里面是该画布看得懂的文件。
+ * 卡片沿用标的已有的 .asset-items / .asset-item（列宽、间距不动），
+ * 这里只补"文件夹分组"和"文件缩略图/符号"这几段新结构。颜色全走令牌。
+ */
+.asset-folders[data-v-11564ed9] {
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    display: grid;
+    gap: 22px;
+    align-content: start;
+    padding: 2px 2px 96px;
+}
+
+.asset-folder[data-v-11564ed9] {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+}
+
+/* 文件夹标题行：名称 + 文件数（名称过长就截断，不撑破布局）*/
+.asset-folder-head[data-v-11564ed9] {
+    display: flex;
+    align-items: baseline;
+    gap: 9px;
+    min-width: 0;
+    padding-bottom: 2px;
+    border-bottom: 1px solid var(--line-soft);
+}
+
+.asset-folder-head b[data-v-11564ed9] {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ink);
+    font: 650 12.5px/1.4 var(--font);
+}
+
+.asset-folder-head small[data-v-11564ed9] {
+    flex: none;
+    color: var(--ink-faint);
+    font-size: 10px;
+}
+
+/* 图片缩略图：进视口才取字节（见 AssetLibraryPage 的 LazyImage）*/
+.asset-file-thumb[data-v-11564ed9] {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    overflow: hidden;
+    border-radius: var(--r-md);
+    background: var(--canvas-param-fill);
+}
+
+.asset-file-thumb img[data-v-11564ed9] {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+/* DXF / 文档：没有位图可看，给标的文件图标 + 扩展名 */
+.asset-file-symbol[data-v-11564ed9] {
+    display: grid;
+    place-items: center;
+    gap: 6px;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    border-radius: var(--r-md);
+    background: var(--canvas-param-fill);
+    color: var(--ink-soft);
+}
+
+.asset-file-symbol[data-v-11564ed9] > em {
+    font: 700 10px/1 var(--font);
+    font-style: normal;
+    letter-spacing: 0.04em;
+    color: var(--ink-faint);
+}
+
+/* 文件卡：正文（名称 + 大小 · 时间）比标的提示词卡更矮，一行就够 */
+.asset-file-item[data-v-11564ed9] {
+    display: grid;
+    gap: 6px;
+    padding-bottom: 0 !important;
+}
+
+.asset-file-item > footer[data-v-11564ed9] {
+    position: static;
+    display: grid;
+    gap: 2px;
+    padding: 0;
+}
+
+.asset-file-item > footer b[data-v-11564ed9] {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ink);
+    font: 600 11px/1.35 var(--font);
+}
+
+.asset-file-item > footer small[data-v-11564ed9] {
+    color: var(--ink-faint);
+    font-size: 9.5px;
+}

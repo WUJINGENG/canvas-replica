@@ -33,7 +33,7 @@ import { GALLERY_EXTRA_ICONS } from "./galleryExtraIcons";
 import { NEW_API_ICON } from "./newApiIcon";
 import type { CanvasGroup } from "../platform/backend";
 
-export type NavKey = "all" | "local" | "recent" | "shared" | "trash" | "newApi";
+export type NavKey = "all" | "assets" | "recent" | "shared" | "trash" | "newApi";
 
 export type GallerySidebarProps = {
     version: string;
@@ -116,7 +116,8 @@ export function GallerySidebar({
                 {(
                     [
                         ["all", GALLERY_ICONS.ALL_CANVASES, "全部画布", counts.all],
-                        ["local", GALLERY_ICONS.LOCAL_ASSETS, "本地配置表", counts.local],
+                        /* 这一项就是资产库入口（用户 2026-11-12：侧栏与画布工具条进同一个页面）*/
+                        ["assets", GALLERY_ICONS.LOCAL_ASSETS, "资产库", counts.local],
                         ["recent", GALLERY_ICONS.RECENT, "最近使用", undefined],
                     ] as const
                 ).map(([key, icon, label, count]) =>
