@@ -477,12 +477,19 @@
 .review-table-editor .review-cell-anchor[data-v-11564ed9] {
     background: transparent;
 }
-/* 锁定行：成功色文字（源项目 VERIFIED_ROW_COLOR 同值语义，用我们令牌表达） */
+/*
+ * 锁定行（已核对）：成功色文字。
+ * 2026-11-12 更正：这里的「已核对」概念与原来那个 #52992e **都不是标的的东西** ——
+ * 我上一版注释写「源项目 VERIFIED_ROW_COLOR 同值语义」，那是**编造的出处**：
+ * 标的里既没有这个常量名，也没有 #52992e 这个色（已全文检索确认）。
+ * 现在改用项目既有的成功色令牌 var(--good)，深浅模式自动适配，
+ * 并与下面 .review-row-menu button.danger 用 var(--danger) 成同一套语义色写法。
+ */
 .review-table-editor .review-cell-verified[data-v-11564ed9] {
-    color: #52992e;
+    color: var(--good);
 }
 .review-table-editor tr[data-verified="1"] .review-row-head[data-v-11564ed9] {
-    color: #52992e;
+    color: var(--good);
     font-weight: 650;
 }
 .review-table-editor .review-cell-value[data-v-11564ed9] {
@@ -614,7 +621,8 @@
     background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
 .review-row-menu button.on {
-    color: #52992e;
+    /* 语义色走令牌（与下面 .danger 用 --danger 成一套）*/
+    color: var(--good);
 }
 .review-row-menu button.danger {
     color: var(--danger);
@@ -2291,7 +2299,13 @@
     font-weight: 600;
 }
 
-/* ── 列表卡（← 「7 天预报」卡）── */
+/* ── 列表卡（← 「7 天预报」卡）──
+ * 外壳（边框/圆角/底色/阴影）**不在这里写**：这个元素同时带 .biz-panel，
+ * 而 .biz-panel[data-v-…] 的特异性 (0,2,0) 高于 .bom-card (0,1,0)，
+ * 写在这里的四行外壳从来没生效过，只会误导读代码的人（2026-11-12 删掉）。
+ * 卡片外观统一走标准卡 .biz-panel：1px --line / 16px / --canvas-unified-node-surface / --canvas-card-shadow。
+ * 这里只留卡片**内部**的网格排版（用户口径：内部排版与尺寸不参与统一）。
+ */
 .bom-card {
     /* 网格契约变量（原来在 .bom-card,.bom-full 合并块里；.bom-full 已随 BomFullscreen 删除，收回到卡片这一处）*/
     --bom-gap: 10px;
@@ -2301,10 +2315,6 @@
     display: grid;
     gap: 6px;
     padding: 10px 11px 11px;
-    border: 1px solid var(--line-soft);
-    border-radius: 14px;
-    background: var(--solid);
-    box-shadow: var(--shadow-sm);
 }
 
 .bom-card-title {
@@ -2527,6 +2537,39 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
+}
+
+/*
+ * ══ 下卡片底色统一（用户 2026-11-12：「下卡片统一成标准卡面」）══
+ *
+ * 【为什么会不一致（实测数值）】
+ *   下卡片外壳是 .node-params，它的底 = --canvas-composer-surface
+ *     浅色 rgba(255,255,255,.94)｜深色 rgba(36,37,41,.98)
+ *   而上卡片本体 .biz-panel 的底 = --canvas-unified-node-surface
+ *     浅色 rgba(255,255,255,.9)｜深色 #22242a
+ *   表头那一行照抄标的：color-mix(--ink 4.5%, --canvas-empty-surface)
+ *     深色 ≈ rgb(47,48,52)
+ *   → 同一张卡上叠了**三个不同的面**，表头带的基色还跟面板不同，看着就是"浮"在上面。
+ *
+ * 【标的为什么没这问题】标的的表格只放在 .table-node 卡里，那张卡的底就是
+ *   --canvas-empty-surface —— 表头带和它所在的面同基色，所以只是一体地深一档。
+ *
+ * 【做法（照标的自己的先例，不是我发明）】标的 L：
+ *   `.theme-dark .node.kind-generator>.node-params { background: var(--canvas-unified-node-surface) }`
+ *   —— 标的自己就把 params 面板改成标准卡面。这里按同一口径，只作用在 BOM 的下卡片，
+ *   不动其他卡的 .node-params（它们保持标的原样）。
+ */
+.node-params.bom-panel {
+    background: var(--canvas-unified-node-surface);
+}
+
+/*
+ * 表头带改为基于**它所在的那个面**算（原来固定基于 empty-surface）。
+ * 只覆盖 BOM 下卡片里的表格，标的原规则 .table-node-grid th 一字不改 ——
+ * 表格节点卡里的表头继续照标的。
+ */
+.bom-ftable-wrap .table-node-grid th[data-v-11564ed9] {
+    background: color-mix(in srgb, var(--ink) 4.5%, var(--canvas-unified-node-surface));
 }
 
 /* ── BOM 表格：直接用项目核对表的三层既有样式，本段只留 BOM 必要的 3 条 ──
