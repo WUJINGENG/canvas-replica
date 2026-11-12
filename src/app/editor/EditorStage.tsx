@@ -101,7 +101,7 @@ import { diffContent } from "./business/flow/canvasChange";
 import { imagesNeedingRecognition } from "./business/flow/queries";
 import { businessRoleOfType } from "./business/businessFlow";
 import { withBusiness } from "./business/types";
-import { runningConnectionIds } from "./business/connectionRun";
+import { nodeHasProduced, runningConnectionIds } from "./business/connectionRun";
 import { imageInputOfNode, runBatchRecognition, type CanvasOps } from "./business/recognition";
 
 export type Viewport = { x: number; y: number; scale: number };
@@ -351,6 +351,14 @@ export function EditorStage({
         runningIdsOf: () => runningConnIdsRef.current,
         /* 几何快照（标的 ku）的失效键：nodes 引用变了才重算 anchor */
         nodesKey: nodes,
+        /*
+         * 虚线判据里的「下游产出过没有」：判定规则在 connectionRun.nodeHasProduced（唯一 owner），
+         * 这里只做一次索引、把探针给绘制层。产出后 nodes 会换新数组 → nodesKey 变 → 路径缓存重建 → 线自动转实。
+         */
+        producedOf: (() => {
+            const byId = new Map(nodes.map((n) => [n.id, n]));
+            return (id: string) => nodeHasProduced(byId.get(id));
+        })(),
         /*
          * ★ 拖动会话（标的 wi）：用**取值函数**，因为 paint() 由 rAF 直接调，
          *   那时 React 还没重渲染，传值会读到旧快照。

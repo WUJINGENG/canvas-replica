@@ -1,3 +1,6 @@
+// scripts/assert-transient-drag.ts
+import { readFileSync } from "node:fs";
+
 // src/app/editor/transientDrag.ts
 var TransientDrag = class {
   constructor() {
@@ -207,6 +210,28 @@ var styleOf = (el) => el.style;
   const all = splitConnections(conns, /* @__PURE__ */ new Set());
   eq("F4 \u6CA1\u6709\u5361\u7247\u5728\u52A8 \u2192 \u5168\u9759\u6001", all.staticOnes.length, 3);
   eq("F5 \u79FB\u52A8\u7EC4\u4E3A\u7A7A", all.movingOnes.length, 0);
+}
+{
+  const read = (p) => readFileSync(`src/app/editor/${p}`, "utf8");
+  const PAINTER = read("useConnectionPainter.ts");
+  const STAGE = read("EditorStage.tsx");
+  const RUN = read("business/connectionRun.ts");
+  const MODEL = read("nodes/nodeModel.ts");
+  ok("G1 \u89C6\u53E3\u9A71\u52A8\u7684\u91CD\u7ED8\u7528 useLayoutEffect\uFF08\u4E0D\u662F useEffect\uFF09", /useLayoutEffect\(\(\) => \{\s*\n\s*paintAndDrive\(\);/.test(PAINTER));
+  ok("G2 \u90A3\u4E2A\u91CD\u7ED8\u4F9D\u8D56\u91CC\u4ECD\u542B viewport\uFF08\u7F29\u653E/\u5E73\u79FB\u90FD\u4F1A\u89E6\u53D1\uFF09", /\}, \[args\.connections, args\.nodesKey, args\.box, args\.viewport/.test(PAINTER));
+  ok("G3 \u4E0D\u50CF\u4E0A\u4E00\u7248\u90A3\u6837\u7528 useEffect \u9A71\u52A8\u89C6\u53E3\u91CD\u7ED8", !/\n    useEffect\(\(\) => \{\s*\n\s*paintAndDrive\(\);/.test(PAINTER));
+  ok("G4 \u865A\u7EBF\u5224\u636E\u4E0D\u53EA\u770B kind\uFF0C\u8FD8\u770B\u4E0B\u6E38\u6709\u6CA1\u6709\u4EA7\u51FA", /produced\(conn\.to\)|produced\?\(conn\.to\)/.test(PAINTER));
+  ok("G5 \u5224\u636E\u4ECE\u6CE8\u5165\u7684\u63A2\u9488\u53D6\uFF0C\u7ED8\u5236\u5C42\u4E0D\u81EA\u5DF1\u8BFB\u8282\u70B9\u5B57\u6BB5", !/node\.(result|textResult|data)/.test(PAINTER.replace(/\/\*[\s\S]*?\*\//g, "")));
+  ok("G6 EditorStage \u628A\u63A2\u9488\u4F20\u7ED9\u7ED8\u5236\u5C42", /producedOf:/.test(STAGE) && /nodeHasProduced/.test(STAGE));
+  const owners = [/export function nodeHasProduced/.test(RUN) ? "connectionRun" : "", /function nodeHasProduced/.test(STAGE) ? "EditorStage" : "", /function nodeHasProduced/.test(PAINTER) ? "painter" : ""].filter(Boolean);
+  ok("G7 \u300C\u6709\u6CA1\u6709\u4EA7\u51FA\u300D\u7684\u5224\u5B9A\u53EA\u6709\u4E00\u5904\u5B9E\u73B0", owners.length === 1 && owners[0] === "connectionRun", owners);
+  ok("G8 \u5224\u636E\u8BFB\u7684 result / textResult \u5728 NodeModel \u9876\u5C42", /^\s{4}result\?:/m.test(MODEL) && /^\s{4}textResult\?:/m.test(MODEL));
+  ok(
+    "G9 generationOutputs / chatMessages \u5728 NodeData\uFF08\u901A\u8FC7 data \u53D6\uFF09",
+    /generationOutputs\?:/.test(MODEL) && /chatMessages\?:/.test(MODEL) && /node\.data/.test(RUN)
+  );
+  ok("G10 \u9759\u6001\u8DEF\u5F84\u7F13\u5B58\u952E\u542B\u51E0\u4F55\u7248\u672C\uFF08\u4EA7\u51FA\u6362\u65B0\u6570\u7EC4 \u2192 \u5FC5\u91CD\u5EFA\uFF09", /geomVersionRef\.current/.test(PAINTER) && /const cacheKey = \[/.test(PAINTER));
+  ok("G11 nodesKey \u4F20\u7684\u662F nodes \u672C\u8EAB\uFF08\u6362\u6570\u7EC4\u5373\u5931\u6548\uFF09", /nodesKey: nodes,/.test(STAGE));
 }
 console.log(`
 [transient \u62D6\u52A8] \u901A\u8FC7 ${pass} \u6761` + (fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : "\uFF0C\u5168\u90E8\u901A\u8FC7 \u2705"));

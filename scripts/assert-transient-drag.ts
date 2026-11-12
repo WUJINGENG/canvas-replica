@@ -9,6 +9,7 @@
  *   C 松手提交的坐标 = origin + 累计位移（标的 EQ 口径）
  *   D 连线分组：一端在动 → 移动组；两端都不动 → 静态组
  */
+import { readFileSync } from "node:fs";
 import { TransientDrag, splitConnections } from "@/app/editor/transientDrag";
 
 let pass = 0;
@@ -131,6 +132,39 @@ const styleOf = (el: HTMLElement): Record<string, string | undefined> =>
     const all = splitConnections(conns, new Set());
     eq("F4 没有卡片在动 → 全静态", all.staticOnes.length, 3);
     eq("F5 移动组为空", all.movingOnes.length, 0);
+}
+
+
+/* ══════ G 视口同步 + 虚实判据（用户 2026-11-12：缩放时线跟不上卡片 / 完成后变实）══════ */
+{
+    const read = (p) => readFileSync(`src/app/editor/${p}`, "utf8");
+    const PAINTER = read("useConnectionPainter.ts");
+    const STAGE = read("EditorStage.tsx");
+    const RUN = read("business/connectionRun.ts");
+    const MODEL = read("nodes/nodeModel.ts");
+
+    /* ── G1 同步：视口/尺寸驱动的重绘必须在浏览器绘制之前跑 ── */
+    ok("G1 视口驱动的重绘用 useLayoutEffect（不是 useEffect）", /useLayoutEffect\(\(\) => \{\s*\n\s*paintAndDrive\(\);/.test(PAINTER));
+    ok("G2 那个重绘依赖里仍含 viewport（缩放/平移都会触发）", /\}, \[args\.connections, args\.nodesKey, args\.box, args\.viewport/.test(PAINTER));
+    ok("G3 不像上一版那样用 useEffect 驱动视口重绘", !/\n    useEffect\(\(\) => \{\s*\n\s*paintAndDrive\(\);/.test(PAINTER));
+
+    /* ── G2 虚实：flow 且下游没产出才画虚线（标的 L45641 同一判据）── */
+    ok("G4 虚线判据不只看 kind，还看下游有没有产出", /produced\(conn\.to\)|produced\?\(conn\.to\)/.test(PAINTER));
+    ok("G5 判据从注入的探针取，绘制层不自己读节点字段", !/node\.(result|textResult|data)/.test(PAINTER.replace(/\/\*[\s\S]*?\*\//g, "")));
+    ok("G6 EditorStage 把探针传给绘制层", /producedOf:/.test(STAGE) && /nodeHasProduced/.test(STAGE));
+
+    /* ── G3 判定只有一处 owner ── */
+    const owners = [/export function nodeHasProduced/.test(RUN) ? "connectionRun" : "", /function nodeHasProduced/.test(STAGE) ? "EditorStage" : "", /function nodeHasProduced/.test(PAINTER) ? "painter" : ""].filter(Boolean);
+    ok("G7 「有没有产出」的判定只有一处实现", owners.length === 1 && owners[0] === "connectionRun", owners);
+
+    /* ── G4 我上次踩过的坑：字段必须真的存在于 nodeModel ── */
+    ok("G8 判据读的 result / textResult 在 NodeModel 顶层", /^\s{4}result\?:/m.test(MODEL) && /^\s{4}textResult\?:/m.test(MODEL));
+    ok("G9 generationOutputs / chatMessages 在 NodeData（通过 data 取）",
+        /generationOutputs\?:/.test(MODEL) && /chatMessages\?:/.test(MODEL) && /node\.data/.test(RUN));
+
+    /* ── G5 产出后必须真的重绘（否则线一直是虚线）── */
+    ok("G10 静态路径缓存键含几何版本（产出换新数组 → 必重建）", /geomVersionRef\.current/.test(PAINTER) && /const cacheKey = \[/.test(PAINTER));
+    ok("G11 nodesKey 传的是 nodes 本身（换数组即失效）", /nodesKey: nodes,/.test(STAGE));
 }
 
 console.log(`\n[transient 拖动] 通过 ${pass} 条` + (fail ? `，失败 ${fail} 条` : "，全部通过 ✅"));

@@ -40,6 +40,36 @@ export function connectionRunStateOf(connection: ConnectionModel, nodesById: Map
 }
 
 /**
+ * 这个节点**已经产出过结果**了吗？—— 标的 `generatedResult || llmOutput` 在我方数据上的对应物。
+ *
+ * 标的原文（L45641）：`kind==='flow' && !generatedResult && !llmOutput` → 画静态虚线；
+ *   产出过之后同一条线转成实线。这就是用户说的「完成后变实」。
+ * 我方没有那两个字段名（推：按字段语义映射）——
+ *   generatedResult → `node.result`（生成卡结果）/ `node.generationOutputs`（生成卡输出列表）
+ *   llmOutput       → `node.textResult`（llm 运行结果）/ `node.chatMessages` 里的 assistant 正文
+ * 四个都只是「有没有产出」的证据，任一为真就算已产出。
+ */
+export function nodeHasProduced(node: NodeModel | undefined): boolean {
+    if (!node) return false;
+    /* 顶层：生成卡结果 / llm 运行结果（这两条是 NodeModel 的直接字段）*/
+    if (node.result?.url) return true;
+    if (node.textResult) return true;
+    /* 卡片 data：生成卡输出列表 / 会话消息（NodeData 里的字段，不在 NodeModel 顶层）*/
+    const d = node.data;
+    if (Array.isArray(d?.generationOutputs) && d.generationOutputs.length > 0) return true;
+    if (Array.isArray(d?.chatMessages) && d.chatMessages.some((m) => m.role === "assistant")) return true;
+    return false;
+}
+
+/**
+ * flow 线该不该画虚线（标的同一判据，**唯一实现**）。
+ * @param nodesById 调用方建一次的索引，别每条线各 find 一次
+ */
+export function flowLineShouldBeDashed(conn: ConnectionModel, nodesById: Map<string, NodeModel>): boolean {
+    return conn.kind === "flow" && !nodeHasProduced(nodesById.get(conn.to));
+}
+
+/**
  * 一次算出"所有正在跑的连线 id"（给连线层用）。
  *
  * 为什么要一个 Set：连线层每帧都在重渲染，若每条线内部各判一次、

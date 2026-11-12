@@ -27,9 +27,12 @@
  *   · 不做 `wg` 运行中连线的流动动画（`bg` L45660-45666 的 lineDashOffset）—— 本项目 run 状态另有实现
  *   · 不做 `W5` 高亮缓存（选中线高亮保持简单实现）
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { outputAnchor, inputAnchor, type GeoCard, type GeoCtx } from "./connectionGeometry";
 import type { CanvasBox } from "./canvasSize";
+
+/** 「这条线的下游产出过结果没有」—— 由调用方供给（判定的 owner 在 business/connectionRun.ts）*/
+export type ProducedProbe = (nodeId: string) => boolean;
 
 export type PaintConnection = {
     id: string;
@@ -66,9 +69,18 @@ function controlOf(ax: number, bx: number): number {
     return Math.max(40, Math.abs(bx - ax) / 2);
 }
 
-/** flow 且没结果 → 虚线（标的 `O8` L45512 / `B8` L45611 同一判据）*/
-function isDashed(conn: PaintConnection): boolean {
-    return conn.kind === "flow";
+/**
+ * 虚线判据（标的 `bg` L45641：`kind==='flow' && !generatedResult && !llmOutput`）。
+ *
+ * ⚠ 上一版这里只判了 `kind === "flow"`，**漏掉后半句「已经产出过结果」** ——
+ *   于是所有手动连的线永远是虚线，跑完也不会变实（用户 2026-11-12 指出的「完成后变实」）。
+ *   「有没有产出」不在这个文件判：那是数据规则，owner 在 connectionRun.nodeHasProduced，
+ *   这里只调用注入进来的探针；探针没给时退回旧行为（宁可虚也不误判成实）。
+ */
+function isDashed(conn: PaintConnection, produced?: ProducedProbe): boolean {
+    if (conn.kind !== "flow") return false;
+    if (!produced) return true;
+    return !produced(conn.to);
 }
 
 /** 标的 `B3` L35224：条件为真 → 1 */
@@ -120,6 +132,8 @@ export function useConnectionPainter(args: {
     runningIdsOf?: () => ReadonlySet<string> | null;
     /** 节点数组引用 —— 用于让几何快照（`ku`）在数据变化时失效 */
     nodesKey?: unknown;
+    /** 下游是否已产出（判定 owner 在 connectionRun）*/
+    producedOf?: ProducedProbe;
     /**
      * 拖动会话（`wi`）的**取值函数**。
      *
@@ -193,7 +207,7 @@ export function useConnectionPainter(args: {
         const solid = new Path2D();
         const dashed = new Path2D();
         for (const g of lines) {
-            const target = isDashed(g.conn) ? dashed : solid;
+            const target = isDashed(g.conn, live.current.producedOf) ? dashed : solid;
             const c = controlOf(g.startX, g.endX);
             target.moveTo(g.startX, g.startY);
             target.bezierCurveTo(g.startX + c, g.startY, g.endX - c, g.endY, g.endX, g.endY);
@@ -378,7 +392,7 @@ export function useConnectionPainter(args: {
                         let any = false;
                         ctx.beginPath();
                         for (const g of movingLines) {
-                            if (isDashed(g.conn) !== dash) continue;
+                            if (isDashed(g.conn, live.current.producedOf) !== dash) continue;
                             const movesFrom = transient!.ids.has(g.conn.from);
                             const movesTo = transient!.ids.has(g.conn.to);
                             const sx = g.startX + (movesFrom ? transient!.dx : 0);
@@ -496,8 +510,19 @@ export function useConnectionPainter(args: {
         }
     };
 
-    /* 数据/视口/主题变化 → 重绘一次（等价标的的 watcher → or）*/
-    useEffect(() => {
+    /*
+     * 数据/视口/主题变化 → 重绘一次（等价标的的 watcher → or）。
+     *
+     * ★ 必须用 useLayoutEffect，不能用 useEffect（用户 2026-11-12：缩放时线跟不上卡片）。
+     *   卡片的缩放/平移挂在 .world / .viewport-layer 的 CSS transform 上 —— 那是在**这次提交绘制之前**生效的；
+     *   而 useEffect 要等浏览器**画完之后**才跑。于是每一帧都是：卡片已经到新缩放、连线还停在上一帧。
+     *   表现就是用户说的"端口没钉住、卡片快一点、割裂"。
+     *   标的没这个问题：它每次绘制现场取视口（L45647-45650 `(worldX + dx) * scale + vp.x`），
+     *   线和新缩放出自同一帧。
+     *   拖动帧之所以一直是好的，是因为它绕开了这个 effect、由 repaint() 直接同步画（见上面 84-87 行的注释）——
+     *   本文件当初修的是拖动画布，视口变化这条路被漏下了，这次补上。
+     */
+    useLayoutEffect(() => {
         paintAndDrive();
         // eslint-disable-next-line react-hooks/exhaustive-deps
         /* transient 不进依赖：拖动帧由 repaint() 直接驱动，进依赖会每帧重建 effect */
