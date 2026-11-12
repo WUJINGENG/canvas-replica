@@ -648,9 +648,15 @@
     min-height: 0;
     margin: 0 20px 20px;
     padding: 0;
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    background: var(--canvas-unified-node-surface, var(--solid));
+    /*
+     * 用户口径 2026-11-12：「材料配置表和类别配置表就直接用背景底色，不要那个圆角外框」
+     * → 去掉描边 / 圆角 / 自己的底色，让表格直接铺在页面底色上。
+     *   （原来这三行是 border 1px + border-radius 12px + 节点卡面底色，像个独立卡片）
+     * 本类由「材料配置表」和「类别配置表」共用，改这一处两个表同时生效。
+     */
+    border: 0;
+    border-radius: 0;
+    background: transparent;
     display: flex;
     flex-direction: column;
 }
