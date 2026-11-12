@@ -25,7 +25,7 @@ import { applyTransforms, applyReviewTransforms, type TransformOp } from "../tra
 import { transformOpsOf, setTransformOps } from "../transform/transformParams";
 import { TransformControls } from "../transform/transformControls";
 import { transformLabel, opKey } from "../transform/transformOps";
-import { layoutSuggestionsOf, suggestionToOp } from "../transform/transformLayoutUtil";
+import { layoutSuggestionsOf, suggestionToOp, usageText } from "../transform/transformLayoutUtil";
 
 export function TransformNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
@@ -254,7 +254,21 @@ export function TransformNode({ node }: NodeBodyProps) {
                                             <span className="transform-label" {...V}>
                                                 {g.category}{g.name ? " / " + g.name : ""}{g.desc ? " / " + g.desc : ""}
                                             </span>
-                                            <span className="transform-delta" {...V}>{Math.round(g.util * 100)}%</span>
+                                            {/*
+                                             * 用量在前、利用率在后（用户 2026-11-12：
+                                             * 「利用率百分比前加用量，只要数值，不要单位」）。
+                                             * 单位随口径变（一维=条、二维=张/米/SF），所以不写单位，
+                                             * 改成悬停给出完整算式 —— 想知道是什么单位把鼠标放上去。
+                                             * 拿不到用量（旧数据）时只显百分比，不显示 0 或空占位。
+                                             */}
+                                            <span
+                                                className="transform-delta"
+                                                title={g.formula || (g.usage ? `排版用量 ${usageText(g.usage)}（暂无算式）` : "这条建议没带排版用量")}
+                                                {...V}
+                                            >
+                                                {g.usage ? `${usageText(g.usage)} · ` : ""}
+                                                {Math.round(g.util * 100)}%
+                                            </span>
                                             <button
                                                 type="button"
                                                 className="transform-btn"

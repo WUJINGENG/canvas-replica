@@ -235,6 +235,13 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                     ...(name ? { name } : {}),
                     ...(String(r.desc ?? "").trim() ? { desc: String(r.desc).trim() } : {}),
                     util: r.utilization,
+                    /*
+                     * 排版用量（条）= 总根数 ÷ 套数 —— 利用率就是用它反推的（上面那行
+                     * solveUtilization 的第二个参数），用户 2026-11-12 要求把它一起带出来显示，
+                     * 这样下游能看到"这个百分比是从多少用量算的"，不只是一个孤立的数。
+                     */
+                    usage: r.layoutQtyPerSet,
+                    usageFormula: `排版用量 = 总根数 ${r.stocks.length} 根 ÷ 套数 ${sets} = ${r.layoutQtyPerSet.toFixed(4)} 条`,
                 },
             });
         }
@@ -373,6 +380,12 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                     ...(bName ? { name: bName } : {}),
                     ...(bDesc ? { desc: bDesc } : {}),
                     util: solved.util!,
+                    /*
+                     * 排版用量（采购单位：张 / 米 / SF，随类别口径变）+ 它的算式。
+                     * 利用率就是 solveUtilization2D 用它反推的，一起带给下游（用户 2026-11-12）。
+                     */
+                    usage: usage.value,
+                    usageFormula: usage.formula,
                 },
             });
         }

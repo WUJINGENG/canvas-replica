@@ -20,7 +20,15 @@ function layoutSuggestionsOf(sources) {
     const k = s.identity || `${category}\0${name}\0${desc}`;
     if (seen.has(k)) continue;
     seen.add(k);
-    out.push({ category, name, desc, util });
+    const usage = Number(p?.usage);
+    out.push({
+      category,
+      name,
+      desc,
+      util,
+      usage: Number.isFinite(usage) && usage > 0 ? usage : 0,
+      formula: String(p?.usageFormula ?? "").trim()
+    });
   }
   return out;
 }

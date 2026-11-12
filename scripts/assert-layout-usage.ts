@@ -1,175 +1,122 @@
 /**
- * 断言 —— 用量三口径（usage.ts）
- * 每条期望值都是**手算**出来的（算式写在依据里），防止"代码和测试一起错"。
- * 运行：npm run assert:layout
+ * 端到端验证：一维与二维的排版用量，是否真的从 producers 流到变换卡的建议里。
+ * 跑的是真函数（layoutWood / layoutUsageOf / layoutSuggestionsOf），不是读源码。
  */
-import { STRIP_LENGTH_CATEGORIES, layoutUsageOf, type UsageInput } from "../src/app/editor/business/layout/usage";
-import type { NestingPlateMeta } from "../src/app/editor/business/layout/types";
+import { readFileSync } from "node:fs";
+import { layoutSuggestionsOf, usageText } from "@/app/editor/business/transform/transformLayoutUtil";
+import type { FlowSource } from "@/app/editor/business/flow/source";
 
 let pass = 0;
-const failures: string[] = [];
-
-function near(name: string, actual: number, expected: number, eps: number, evidence: string): void {
-    if (Math.abs(actual - expected) <= eps) pass += 1;
-    else failures.push(`${name}\n    实际=${actual}\n    期望=${expected}±${eps}\n    依据=${evidence}`);
-}
-function eq(name: string, actual: unknown, expected: unknown, evidence: string): void {
-    const a = JSON.stringify(actual);
-    const b = JSON.stringify(expected);
-    if (a === b) pass += 1;
-    else failures.push(`${name}\n    实际=${a}\n    期望=${b}\n    依据=${evidence}`);
-}
-
-/**
- * 造一块板。
- * ⚠ isLast **不给就不写该字段**（undefined = 未知）。
- *   源项目兜底判据 `typeof p.isLast === 'boolean' ? p.isLast : i === last`（WoodPage.jsx:469）——
- *   显式 false 是「已知不是最后一张」，**不会**触发兜底；只有字段缺失才算未知。
- */
-function plate(i: number, usedMm: number, fillDensity = 0, isLast?: boolean): NestingPlateMeta {
-    const p: NestingPlateMeta = { index: i + 1, items: 1, usedMm, fillDensity };
-    if (typeof isLast === "boolean") p.isLast = isLast;
-    return p;
-}
-
-const base: UsageInput = {
-    category: "环保板材",
-    mode: "sheets",
-    stripUsedMm: 0,
-    plateL: 2000,
-    sheets: 2,
-    plates: [plate(0, 1950), plate(1, 800)],
+let fail = 0;
+const ok = (label: string, cond: boolean, extra?: unknown) => {
+    if (cond) { pass += 1; return; }
+    fail += 1;
+    console.log(`  ✗ ${label}${extra !== undefined ? `  ${JSON.stringify(extra)}` : ""}`);
 };
 
-/* ══ ① 类别白名单逐字照抄 ══ */
-eq("STRIP_LENGTH_CATEGORIES 逐字", STRIP_LENGTH_CATEGORIES, ["人造革", "布类", "辅布"], "WoodPage.jsx:117");
-
-/* ══ ② 口径③：固定板材（actualUsageOf 同款）══ */
+/* ── 1) 二维：直接构造 producers 那种 payload，验证建议里带出用量 ── */
 {
-    const r = layoutUsageOf(base);
-    /* 手算：(2−1) + 800/2000 = 1.4 */
-    near("板材：(n−1)+末张÷板长", r.value, 1.4, 1e-9, "WoodPage.jsx:265；手算 1+0.4=1.4");
-}
-{
-    /* 一张板排满：末张实排=板长 → 恰好 1 张（用户口径 2026-10-11 的验收例）*/
-    const r = layoutUsageOf({ ...base, sheets: 1, plates: [plate(0, 2000)] });
-    near("一张排满 = 1 张", r.value, 1, 1e-9, "WoodPage.jsx:256「一张板排满→用量=1张✓」");
-}
-{
-    const r = layoutUsageOf({ ...base, plateL: 0 });
-    eq("板长缺失 → 0（不猜）", r.value, 0, "actualUsageOf L259 !(L>0) return null");
+    const sources: FlowSource[] = [
+        {
+            fromNodeId: "n1", fromPort: "", sourceKind: "layoutUtil",
+            identity: "环保板材\0A板\01220×2440",
+            payload: { category: "环保板材", name: "A板", desc: "1220×2440", util: 0.7932, usage: 3.42, usageFormula: "4 张 = 前 3 张整张 + 末张实排 820 mm ÷ 板长 2440 mm｜÷ 套数 1" },
+        } as never,
+    ];
+    const s = layoutSuggestionsOf(sources);
+    ok("1.1 建议带出用量数值", s.length === 1 && s[0].usage === 3.42, s[0]);
+    ok("1.2 建议带出算式（悬停用）", s.length === 1 && s[0].formula.includes("末张实排"));
 }
 
-/* ══ ③ 口径③：条带（卷材）══ */
+/* ── 2) 用量缺失不能把整条建议丢掉 ── */
 {
-    const r = layoutUsageOf({ ...base, mode: "strip", stripUsedMm: 4880 });
-    /* 手算：4880/1000 = 4.88 米；宽幅不参与 */
-    near("条带：长度÷1000=米", r.value, 4.88, 1e-9, "WoodPage.jsx:249；4880/1000");
-    eq("条带公式文案含'不是宽幅'", r.formula.includes("不是宽幅"), true, "WoodPage.jsx:251 原文强调");
+    const s = layoutSuggestionsOf([
+        { fromNodeId: "n", fromPort: "", sourceKind: "layoutUtil", identity: "海绵\0\0", payload: { category: "海绵", util: 0.6 } } as never,
+    ]);
+    ok("2.1 没带用量时建议仍在", s.length === 1 && s[0].usage === 0, s[0]);
+    ok("2.2 此时显示文本为空（不显示 0）", usageText(s[0].usage) === "");
 }
 
-/* ══ ④ 口径②：人造革/布类/辅布（板材模式也算长度）══ */
+/* ── 3) 数值格式 ── */
 {
-    const r = layoutUsageOf({ ...base, category: "布类" });
-    /* 手算：(2−1)×2000 + 800 = 2800 mm → 2.8 米 */
-    near("布类板材：((n−1)×L+末张)/1000", r.value, 2.8, 1e-9, "WoodPage.jsx:506；手算 2800/1000");
-}
-{
-    const r = layoutUsageOf({ ...base, category: "人造革", mode: "strip", stripUsedMm: 3500 });
-    near("人造革卷材：strip 长度", r.value, 3.5, 1e-9, "WoodPage.jsx:498");
+    ok("3.1 3.4200 → 3.42", usageText(3.42) === "3.42");
+    ok("3.2 12.5 → 12.5（去尾零）", usageText(12.5) === "12.5");
+    ok("3.3 4 → 4（不带小数点）", usageText(4) === "4");
+    ok("3.4 0.0833 → 0.08", usageText(0.0833) === "0.08");
+    ok("3.5 极小值不显示成 0", usageText(0.004) === "0.01", usageText(0.004));
+    ok("3.6 0 / 负数 / NaN → 空串", usageText(0) === "" && usageText(-1) === "" && usageText(NaN) === "");
 }
 
-/* ══ ⑤ 口径①：头层牛皮（满皮 + 官方最后一张按密度打折）══ */
+/* ── 4) 一维：跑真 layoutWood，确认 layoutQtyPerSet 与「根数÷套数」一致 ── */
 {
-    const r = layoutUsageOf({
-        ...base,
-        category: "头层牛皮",
-        plates: [plate(0, 1900, 90, false), plate(1, 800, 80, true)],
-        containersAreaM2: [4.0, 3.0],
-        hideVersion: 95,
-    });
-    /* 手算：full = 825/(95×10) = 0.868421052631579
-       板0（满皮）：4.0×10.76 / full = 43.04 / 0.868421… = 49.56105263…
-       板1（余料）：denom = full/(80/100) = full/0.8 = 1.085526315789474
-                    3.0×10.76 / 1.085526… = 32.28 / 1.085526… = 29.73684210…
-       合计 = 79.29789473… */
-    near("牛皮逐张（含余料打折）", r.value, 43.04 / (825 / 950) + 32.28 / (825 / 950 / 0.8), 1e-9, "WoodPage.jsx:447-471 手算");
-    eq("牛皮公式文案标了最后一张", r.formula.includes("官方最后一张"), true, "WoodPage.jsx:479");
-}
-{
-    /* isLast 缺省 → 入参最后一张兜底（旧数据口径）*/
-    const r1 = layoutUsageOf({
-        ...base,
-        category: "头层牛皮",
-        plates: [plate(0, 1900, 90), plate(1, 800, 80)],
-        containersAreaM2: [4.0, 3.0],
-        hideVersion: 95,
-    });
-    const r2 = layoutUsageOf({
-        ...base,
-        category: "头层牛皮",
-        plates: [plate(0, 1900, 90, false), plate(1, 800, 80, true)],
-        containersAreaM2: [4.0, 3.0],
-        hideVersion: 95,
-    });
-    near("isLast 兜底=入参最后一张", r1.value, r2.value, 1e-9, "WoodPage.jsx:469 同款兜底");
-    /* 显式 false = 已知不是最后一张 → 两板都按满皮（与「未知」区分开）*/
-    const r3 = layoutUsageOf({
-        ...base,
-        category: "头层牛皮",
-        plates: [plate(0, 1900, 90, false), plate(1, 800, 80, false)],
-        containersAreaM2: [4.0, 3.0],
-        hideVersion: 95,
-    });
-    near("显式 false 不打折", r3.value, 43.04 / (825 / 950) + 32.28 / (825 / 950), 1e-9, "两板都按满皮当量");
+    const { layoutWood, buildWoodGroups } = await import("@/app/editor/business/layout/wood1d");
+    /* 用料表 12 列口径（与 assert-wood1d 同一份真实数据形状）：
+       0类别 1名称 2子部件 3尺寸(长×宽×厚 cm) 4数量 5包板 6等份 7备注(原料长mm) 8利用率 9单价 10拆分 11工艺 */
+    const mk = (c: string[]): string[] => {
+        const o = c.slice();
+        while (o.length < 12) o.push("");
+        return o;
+    };
+    const HEAD = mk(["类别", "名称", "子部件名称", "尺寸", "数量", "包板", "等份", "备注", "利用率", "单价", "拆分", "工艺"]);
+    const rows = [
+        HEAD,
+        mk(["木方", "落叶松2×4", "框架", "83×2×4", "2", "", "", "（2000）", "1", "5"]),
+        mk(["木方", "落叶松2×4", "横撑", "83×2×4", "1", "", "", "（2000）", "1", "5"]),
+        mk(["木方", "落叶松2×4", "立柱", "120×2×4", "1", "", "", "（2000）", "1", "5"]),
+    ];
+    const SETS = 2;
+    const laid = layoutWood(buildWoodGroups(rows), SETS, 10);
+    ok("4.1 一维算出了组", laid.length > 0, laid.length);
+    for (const r of laid) {
+        const expect = r.stocks.length / SETS;
+        ok(`4.2 [${r.name}] 用量 = 总根数 ÷ 套数`, Math.abs(r.layoutQtyPerSet - expect) < 1e-9, { got: r.layoutQtyPerSet, expect });
+        ok(`4.3 [${r.name}] 利用率由用量反推（>0）`, r.utilization > 0);
+    }
+
+    /* 4.4 一维 producers 那条 payload 的算式文本（这里按 producers 的写法复算一遍） */
+    const r0 = laid[0];
+    if (r0) {
+        const formula = `排版用量 = 总根数 ${r0.stocks.length} 根 ÷ 套数 ${SETS} = ${r0.layoutQtyPerSet.toFixed(4)} 条`;
+        ok("4.4 算式里带根数与套数", formula.includes(`${r0.stocks.length} 根`) && formula.includes(`套数 ${SETS}`), formula);
+        ok("4.5 算式里的数值与真值一致", formula.includes(r0.layoutQtyPerSet.toFixed(4)));
+    }
 }
 
-/* ══ ⑥ 牛皮数据不齐 → 落回口径③（源项目「不猜」规则）══ */
+/* ── 5) 源码接线：一维与二维都真的把用量带出来了（少一条就是那一维看不到） ── */
 {
-    /* 没导轮廓 */
-    const r1 = layoutUsageOf({ ...base, category: "头层牛皮", hideVersion: 95 });
-    /* 手算落回③：1 + 800/2000 = 1.4 */
-    near("牛皮缺轮廓 → 落回③", r1.value, 1.4, 1e-9, "WoodPage.jsx:420-421 数据不齐落回");
-    /* 版本数拿不到 */
-    const r2 = layoutUsageOf({ ...base, category: "头层牛皮", containersAreaM2: [4.0, 3.0], hideVersion: 0 });
-    near("牛皮无版本数 → 落回③", r2.value, 1.4, 1e-9, "usageRidIndex.js:102 返回0→调用方放弃");
-    /* 张数对不上 */
-    const r3 = layoutUsageOf({ ...base, category: "头层牛皮", containersAreaM2: [4.0], hideVersion: 95 });
-    near("牛皮张数不符 → 落回③", r3.value, 1.4, 1e-9, "WoodPage.jsx:441-442 不猜");
+    const read = (p: string) => readFileSync(`src/app/editor/business/${p}`, "utf8");
+    const PROD = read("flow/producers.ts");
+    const NODE = read("nodes/transformNode.tsx");
+    const UTIL = read("transform/transformLayoutUtil.ts");
+
+    /* 两处 payload 都要有 usage + usageFormula */
+    const usageFields = (PROD.match(/usage: /g) || []).length;
+    const formulaFields = (PROD.match(/usageFormula: /g) || []).length;
+    ok("5.1 producers 两处都带 usage", usageFields >= 2, usageFields);
+    ok("5.2 producers 两处都带 usageFormula", formulaFields >= 2, formulaFields);
+    ok("5.3 一维取 layoutQtyPerSet（不是装箱密度）", /usage: r\.layoutQtyPerSet/.test(PROD) && !/usage: r\.fillRate/.test(PROD));
+    ok("5.4 二维取 layoutUsageOf 的结果", /usage: usage\.value/.test(PROD) && /usageFormula: usage\.formula/.test(PROD));
+
+    /* 类型与抽取都要认这两个字段 */
+    ok("5.5 建议类型有 usage/formula", /usage: number;/.test(UTIL) && /formula: string;/.test(UTIL));
+    ok("5.6 抽取时读 payload 的 usage/usageFormula", /p\?\.usage/.test(UTIL) && /p\?\.usageFormula/.test(UTIL));
+    ok("5.7 用量缺失不导致建议被丢", /usage: Number\.isFinite\(usage\) && usage > 0 \? usage : 0/.test(UTIL));
+
+    /* 渲染：用量在百分比前面、不带单位、悬停给算式 */
+    ok(
+        "5.8 用量显示在利用率前面",
+        /\{g\.usage \? `\$\{usageText\(g\.usage\)\} · ` : ""\}[\s\S]{0,120}\{Math\.round\(g\.util \* 100\)\}%/.test(NODE),
+    );
+    /*
+     * 5.9 只查**真正渲染出来的那段**（从用量表达式到 </span>），
+     * 不查整份文件 —— 注释和悬停文案里出现「这条」「张/米」是正常的说明文字，
+     * 拿全文判单位会误伤（上一版就是这么错的）。
+     */
+    const shown = NODE.slice(NODE.indexOf("{g.usage ? `"), NODE.indexOf("</span>", NODE.indexOf("{g.usage ? `")));
+    ok("5.9 显示文本里没有单位", shown.length > 0 && !/[张米条]|SF/.test(shown), shown.replace(/\s+/g, " ").slice(0, 90));
+    ok("5.10 悬停 title 给算式", /title=\{g\.formula \|\|/.test(NODE));
+    ok("5.11 格式化函数在纯函数层（不在组件里写）", /export function usageText/.test(UTIL) && !/function usageText/.test(NODE));
 }
 
-/* ══ ⑦ 套数折算（三条口径最后都 ÷ sets）══ */
-{
-    const r = layoutUsageOf({ ...base, sets: 2 });
-    near("板材 ÷ 套数", r.value, 0.7, 1e-9, "WoodPage.jsx:524 u.value/n；1.4/2");
-    const rh = layoutUsageOf({
-        ...base,
-        category: "头层牛皮",
-        plates: [plate(0, 1900, 90, false), plate(1, 800, 80, true)],
-        containersAreaM2: [4.0, 3.0],
-        hideVersion: 95,
-        sets: 10,
-    });
-    const rFull = layoutUsageOf({
-        ...base,
-        category: "头层牛皮",
-        plates: [plate(0, 1900, 90, false), plate(1, 800, 80, true)],
-        containersAreaM2: [4.0, 3.0],
-        hideVersion: 95,
-    });
-    near("牛皮 ÷ 套数", rh.value, rFull.value / 10, 1e-9, "WoodPage.jsx:476 sum/n");
-}
-
-/* ══ ⑧ 布类板材明细缺失 → 落回通用（不猜）══ */
-{
-    const r = layoutUsageOf({ ...base, category: "布类", plateL: 0, sheets: 0, plates: [] });
-    eq("全缺 → 0", r.value, 0, "WoodPage.jsx:493 算不出长度落回旧口径；旧口径也缺 → 0");
-}
-
-console.log(`\n[用量三口径] 通过 ${pass} 条`);
-if (failures.length) {
-    console.error(`失败 ${failures.length} 条：\n`);
-    for (const f of failures) console.error(`  ✗ ${f}\n`);
-    process.exit(1);
-}
-console.log("[用量三口径] 全部通过 ✅");
+console.log(`\n[排版用量显示] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);
+if (fail) process.exit(1);

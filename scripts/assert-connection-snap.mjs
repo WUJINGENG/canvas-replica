@@ -22101,7 +22101,14 @@ var nestingProducer = (node, ctx) => {
           category: WOOD_CATEGORY,
           ...name ? { name } : {},
           ...String(r2.desc ?? "").trim() ? { desc: String(r2.desc).trim() } : {},
-          util: r2.utilization
+          util: r2.utilization,
+          /*
+           * 排版用量（条）= 总根数 ÷ 套数 —— 利用率就是用它反推的（上面那行
+           * solveUtilization 的第二个参数），用户 2026-11-12 要求把它一起带出来显示，
+           * 这样下游能看到"这个百分比是从多少用量算的"，不只是一个孤立的数。
+           */
+          usage: r2.layoutQtyPerSet,
+          usageFormula: `\u6392\u7248\u7528\u91CF = \u603B\u6839\u6570 ${r2.stocks.length} \u6839 \xF7 \u5957\u6570 ${sets} = ${r2.layoutQtyPerSet.toFixed(4)} \u6761`
         }
       });
     }
@@ -22180,7 +22187,13 @@ var nestingProducer = (node, ctx) => {
           category,
           ...bName ? { name: bName } : {},
           ...bDesc ? { desc: bDesc } : {},
-          util: solved.util
+          util: solved.util,
+          /*
+           * 排版用量（采购单位：张 / 米 / SF，随类别口径变）+ 它的算式。
+           * 利用率就是 solveUtilization2D 用它反推的，一起带给下游（用户 2026-11-12）。
+           */
+          usage: usage.value,
+          usageFormula: usage.formula
         }
       });
     }
@@ -27633,9 +27646,23 @@ function layoutSuggestionsOf(sources) {
     const k = s.identity || `${category}\0${name}\0${desc}`;
     if (seen.has(k)) continue;
     seen.add(k);
-    out.push({ category, name, desc, util });
+    const usage = Number(p?.usage);
+    out.push({
+      category,
+      name,
+      desc,
+      util,
+      usage: Number.isFinite(usage) && usage > 0 ? usage : 0,
+      formula: String(p?.usageFormula ?? "").trim()
+    });
   }
   return out;
+}
+function usageText(value) {
+  if (!Number.isFinite(value) || value <= 0) return "";
+  const rounded = Math.round(value * 100) / 100;
+  const shown = rounded === 0 ? 0.01 : rounded;
+  return String(Number(shown.toFixed(2)));
 }
 function suggestionToOp(s) {
   return {
@@ -27785,10 +27812,19 @@ function TransformNode({ node }) {
               g.name ? " / " + g.name : "",
               g.desc ? " / " + g.desc : ""
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "transform-delta", ...V, children: [
-              Math.round(g.util * 100),
-              "%"
-            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
+              "span",
+              {
+                className: "transform-delta",
+                title: g.formula || (g.usage ? `\u6392\u7248\u7528\u91CF ${usageText(g.usage)}\uFF08\u6682\u65E0\u7B97\u5F0F\uFF09` : "\u8FD9\u6761\u5EFA\u8BAE\u6CA1\u5E26\u6392\u7248\u7528\u91CF"),
+                ...V,
+                children: [
+                  g.usage ? `${usageText(g.usage)} \xB7 ` : "",
+                  Math.round(g.util * 100),
+                  "%"
+                ]
+              }
+            ),
             /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
               "button",
               {

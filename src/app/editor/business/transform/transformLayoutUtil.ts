@@ -14,12 +14,22 @@
  */
 import type { FlowSource } from "../flow/source";
 
-/** 一条上游建议（name/desc 空串 = 该维度不限定；util 是小数，0.79 = 79%）*/
+/**
+ * 一条上游建议（name/desc 空串 = 该维度不限定；util 是小数，0.79 = 79%）
+ *
+ * usage = 排版用量（**采购单位**：一维=条、二维按口径=张/米/SF）。
+ *   用户 2026-11-12：变换卡的建议列表要在利用率前面显示这个数 ——
+ *   利用率是它反推出来的，只给百分比不给用量，人没法判断这个率是不是合理。
+ *   ⚠ 单位**不显示**（用户明确"只要数值，不要单位"），单位含义在 formula 里，悬停可见。
+ * formula = 那笔账怎么算的（悬停 title）。
+ */
 export type LayoutUtilSuggestion = {
     category: string;
     name: string;
     desc: string;
     util: number;
+    usage: number;
+    formula: string;
 };
 
 /**
@@ -45,7 +55,9 @@ export function layoutSuggestionsOf(sources: readonly FlowSource[]): LayoutUtilS
     const seen = new Set<string>();
     for (const s of sources) {
         if (s.sourceKind !== "layoutUtil") continue;
-        const p = s.payload as { category?: string; name?: string; desc?: string; util?: number } | undefined;
+        const p = s.payload as
+            | { category?: string; name?: string; desc?: string; util?: number; usage?: number; usageFormula?: string }
+            | undefined;
         const category = String(p?.category ?? "").trim();
         const name = String(p?.name ?? "").trim();
         const desc = String(p?.desc ?? "").trim();
@@ -55,9 +67,36 @@ export function layoutSuggestionsOf(sources: readonly FlowSource[]): LayoutUtilS
         const k = s.identity || `${category}\0${name}\0${desc}`;
         if (seen.has(k)) continue;
         seen.add(k);
-        out.push({ category, name, desc, util });
+        /*
+         * 用量：**不参与合法性校验**。利用率合法但用量缺失（旧数据、或算量程序没跑）时，
+         * 建议仍然显示，只是那一位留空 —— 不能因为少个用量就把整条利用率建议丢掉。
+         */
+        const usage = Number(p?.usage);
+        out.push({
+            category,
+            name,
+            desc,
+            util,
+            usage: Number.isFinite(usage) && usage > 0 ? usage : 0,
+            formula: String(p?.usageFormula ?? "").trim(),
+        });
     }
     return out;
+}
+
+/**
+ * 排版用量的显示文本（用户 2026-11-12：只要数值、不要单位）。
+ *
+ * 规则：最多两位小数，末尾的 0 去掉 ——
+ *   3.4200 → "3.42"｜12.500 → "12.5"｜4 → "4"｜0.0833 → "0.08"
+ * ⚠ 小于 0.01 的用量会显示成 "0.01" 而不是 "0"：显示 0 会让人以为"没用料"，
+ *   而实际是量很小（比如一套只用 0.004 张板）。宁显示下限也不显示成 0。
+ */
+export function usageText(value: number): string {
+    if (!Number.isFinite(value) || value <= 0) return "";
+    const rounded = Math.round(value * 100) / 100;
+    const shown = rounded === 0 ? 0.01 : rounded;
+    return String(Number(shown.toFixed(2)));
 }
 
 /**
