@@ -210,8 +210,10 @@ export function CategoryConfigTable() {
             return [...prev, item];
         });
         setError(null);
-        setNotice(`已加入待保存：${category}（点「保存」后才真正生效）`);
-        setDraft(EMPTY_DRAFT);
+        setNotice(`已加入待保存：${category}（点「保存」后才真正生效；表单保留原值，可继续微调）`);
+        /* ⚠ 这里**不再清空表单**：清空后小字提示会变成默认值（未分类/件），
+           和刚加入待保存的条目对不上（用户 2026-11-13 反馈"我输的是套，提示却写件"）。
+           要重置请点「清空」按钮。 */
     }, [draft]);
 
     /** 提交整份列表 */
@@ -467,7 +469,9 @@ export function CategoryConfigTable() {
 
             {/* 人话规则预览（说全 9 个字段） */}
             <div className="material-table-note" {...V}>
-                这条规则的读法：{draftSay}
+                {draft.category.trim()
+                    ? `当前表单「${draft.category.trim()}」的读法：${draftSay}`
+                    : "上面表单还是空的 —— 点某行的「改」载入规则，或选「参照类别」整套复制。"}
                 {notice ? `　·　${notice}` : ""}
                 {error ? `　·　${error}` : ""}
             </div>
