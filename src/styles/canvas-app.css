@@ -3677,12 +3677,20 @@ button.bom-alert:disabled {
     font-weight: 600;
     line-height: 1;
 }
-/* 只约束最小宽度，让这一行不至于挤成竖条；高度/内边距/底色全用标的的值 */
-.category-rule-form input[data-v-11564ed9] {
-    min-width: 140px;
+/* 定宽：只决定"占多宽"，高度/内边距/底色仍用标的的值。
+   不定宽的话，标的控件默认尺寸偏大，一行放不下 5 个字段 →
+   会把「单价怎么算」挤到第二行（2026-11-12 实测）。 */
+.category-rule-form input[name="category"][data-v-11564ed9] {
+    width: 160px;
+}
+.category-rule-form input[name="system"][data-v-11564ed9] {
+    width: 140px;
+}
+.category-rule-form input[name="unit"][data-v-11564ed9] {
+    width: 90px;
 }
 .category-rule-form select[data-v-11564ed9] {
-    min-width: 180px;
+    width: 190px;
 }
 /* 按钮组：与右侧控件底边对齐 —— 标的把按钮和输入框都定在 34px 这档，所以底对齐即同一水平线 */
 .category-rule-actions[data-v-11564ed9] {
@@ -3691,15 +3699,10 @@ button.bom-alert:disabled {
     gap: 8px;
     align-self: flex-end;
 }
-/* 主操作：照抄标的 .asset-workspace button.primary 的值 */
-.category-rule-form button.category-rule-primary[data-v-11564ed9] {
-    background: var(--aw-accent);
-    border-color: var(--aw-accent);
-    color: #fff;
-}
-.category-rule-form button.category-rule-primary:hover:not(:disabled)[data-v-11564ed9] {
-    background: var(--accent-hover);
-}
+/* 主操作按钮：**直接用标的自己的类名 primary**（组件里已改为 className="primary"），
+   由 .asset-workspace button.primary 负责上色 —— 不自造类、不自配色。
+   2026-11-12 教训：自造 category-rule-primary + var(--aw-accent) 时，该令牌在按钮上没解析出来，
+   结果是"背景透明 + 文字 #fff" = 白字看不见。 */
 /* 表格行内「改 / 撤销」：照抄标的 .resource-action（无边框/透明底/8px 圆角/hover 用参数悬停底色），
    但必须显式压掉资产库按钮的 34px 最小高度 —— 表格行只有 26px。 */
 .category-rule-row-ops[data-v-11564ed9] {

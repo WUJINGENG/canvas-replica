@@ -205,6 +205,7 @@ export function CategoryConfigTable() {
                     <span {...V}>类别</span>
                     <input
                         {...V}
+                        name="category"
                         value={draft.category}
                         placeholder="如 乳胶棉"
                         onChange={(e) => setDraft((d) => ({ ...d, category: e.target.value }))}
@@ -214,6 +215,7 @@ export function CategoryConfigTable() {
                     <span {...V}>系统</span>
                     <input
                         {...V}
+                        name="system"
                         list="category-rule-systems"
                         value={draft.system}
                         onChange={(e) => setDraft((d) => ({ ...d, system: e.target.value }))}
@@ -228,6 +230,7 @@ export function CategoryConfigTable() {
                     <span {...V}>单位</span>
                     <input
                         {...V}
+                        name="unit"
                         list="category-rule-units"
                         value={draft.unit}
                         onChange={(e) => setDraft((d) => ({ ...d, unit: e.target.value }))}
@@ -265,7 +268,7 @@ export function CategoryConfigTable() {
                     </select>
                 </label>
                 <div className="category-rule-actions" {...V}>
-                    <button type="button" className="category-rule-primary" disabled={busy} onClick={stageDraft} {...V}>
+                    <button type="button" className="primary" disabled={busy} onClick={stageDraft} {...V}>
                         加入待保存
                     </button>
                     <button type="button" disabled={busy || !saved.length} onClick={() => void commit()} {...V}>
