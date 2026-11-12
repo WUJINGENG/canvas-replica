@@ -6,7 +6,9 @@
  *   输入 util ← 排版节点（每类物料的材料利用率；可选）
  *   输出 rows → BOM（输出形状与输入同构，BOM 卡一行都不用改）
  *
- * 尺寸 760×420：中间工序卡，比 BOM 卡（760×560）矮一档。
+ * 尺寸 430×470 —— 与标的 Midjourney 卡一致（L51790-51791：w=430, h=470）。
+ *   用户 2026-11-12 定：变换卡外形按标的 MJ 卡来，尺寸也对齐。
+ *   内容超出时卡片内部滚动（标的 .midjourney-card-body 就是 overflow:auto）。
  */
 import type { BusinessNodeSpec } from "../register";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
@@ -22,8 +24,9 @@ export const TRANSFORM_BUSINESS_NODES: BusinessNodeSpec[] = [
             stateVersion: 1,
             title: "变换",
             category: "data",
-            /* 阶段 4：加入 6 组操作控件，需要更多纵向空间（原 420 放不下）*/
-        defaultSize: { width: 820, height: 560 },
+            /* 430×470 = 标的 Midjourney 卡的尺寸（L51790-51791）；
+               控件一多就靠卡片内部滚动，不再靠加宽加高（与标的同一种取舍）。*/
+            defaultSize: { width: 430, height: 470 },
             inputs: [
                 { id: "rows", title: "数据", type: "table" },
                 /* 第二个输入：排版算出的材料利用率（可选；不接就用上游行里的原值）*/

@@ -27579,86 +27579,91 @@ function TransformNode({ node }) {
   const connected = hasRows || utilCount > 0;
   const status = !connected ? "\u672A\u63A5\u4E0A\u6E38" : !hasRows ? `\u5DF2\u63A5\u6392\u7248 \xB7 ${utilCount} \u7C7B\u5229\u7528\u7387` : hasOps ? `${srcCount} \u2192 ${outCount} \u884C` : `${srcCount} \u884C \xB7 \u672A\u53D8\u6362`;
   const statusTone = !connected ? "warn" : hasRows && hasOps ? "ok" : "muted";
-  const summary = /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "transform-summary", ...V, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "transform-stat", ...V, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("b", { ...V, children: srcCount }),
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("small", { ...V, children: "\u4E0A\u6E38\u884C" })
+  const chips = hasOps ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "tf-actions", ...V, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "tf-actions-title", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { ...V, children: "\u5DF2\u5E94\u7528\u64CD\u4F5C" }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "transform-chips", ...V, children: ops.map((t, i2) => {
+      const fromLayout = t.type === "setUtil" && t.fromLayout === true;
+      return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
+        "span",
+        {
+          className: `transform-chip${fromLayout ? " auto" : ""}`,
+          title: fromLayout ? "\u6765\u81EA\u6392\u7248\u8282\u70B9\uFF08\u5728\u6392\u7248\u90A3\u8FB9\u91CD\u6392\u5373\u53EF\u66F4\u65B0\uFF09" : "\u70B9 \xD7 \u64A4\u9500\u8FD9\u6761\u64CD\u4F5C",
+          ...V,
+          children: [
+            transformLabel(t),
+            fromLayout ? null : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "transform-chip-x",
+                title: "\u5220\u9664\u8FD9\u6761\u64CD\u4F5C",
+                onPointerDown: (e) => e.stopPropagation(),
+                onClick: (e) => {
+                  e.stopPropagation();
+                  removeOp(i2);
+                },
+                ...V,
+                children: "\xD7"
+              }
+            )
+          ]
+        },
+        `${t.type}-${i2}`
+      );
+    }) })
+  ] }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "tf-note", ...V, children: "\u8FD8\u6CA1\u6709\u53D8\u6362\u64CD\u4F5C\u3002" });
+  const statusCls = statusTone === "ok" ? "tf-ok" : statusTone === "warn" ? "tf-warn" : "";
+  return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "transform-card-body", ...V, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("header", { className: "tf-head", title: "\u62D6\u52A8\u53D8\u6362\u5361\u7247", ...V, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { "aria-hidden": "true", dangerouslySetInnerHTML: { __html: QUICK_MENU_ICONS.GROUP }, ...V }),
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { ...V, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("b", { ...V, children: "\u53D8\u6362" }),
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("small", { ...V, children: "\u5B50\u90E8\u4EF6 / \u89C4\u683C / \u5C3A\u5BF8 / \u5229\u7528\u7387" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("i", { className: statusCls, ...V, children: status })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "transform-stat", ...V, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("b", { ...V, children: outCount }),
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("small", { ...V, children: "\u53D8\u6362\u540E" })
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "tf-stats", ...V, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "tf-stat", ...V, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("b", { ...V, children: srcCount }),
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("small", { ...V, children: "\u4E0A\u6E38\u884C" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "tf-stat", ...V, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("b", { ...V, children: outCount }),
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("small", { ...V, children: "\u53D8\u6362\u540E" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "tf-stat", ...V, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("b", { ...V, children: ops.length }),
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("small", { ...V, children: "\u64CD\u4F5C" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "tf-stat", ...V, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("b", { ...V, children: utilCount }),
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("small", { ...V, children: utilCount ? "\u6392\u7248\u5229\u7528\u7387" : "\u65E0\u6392\u7248\u5229\u7528\u7387" })
+      ] })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "transform-stat", ...V, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("b", { ...V, children: ops.length }),
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("small", { ...V, children: "\u64CD\u4F5C" })
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "tf-note", ...V, children: [
+      "\u89C4\u683C ",
+      String(review?.productSpec || "\u2014"),
+      " \xB7 \u5C3A\u5BF8 ",
+      String(review?.productSize || "\u2014")
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "transform-stat", ...V, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("b", { ...V, children: layoutUtils.length }),
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("small", { ...V, children: layoutUtils.length ? "\u6392\u7248\u5229\u7528\u7387" : "\u65E0\u6392\u7248\u5229\u7528\u7387" })
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "transform-stat wide", ...V, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("b", { ...V, children: String(review?.productSpec || "\u2014") }),
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("small", { ...V, children: String(review?.productSize || "\u89C4\u683C / \u5C3A\u5BF8") })
-    ] })
+    connected ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+        TransformControls,
+        {
+          node,
+          rows: upstream.map((r2) => r2.c),
+          onAdd: addOp,
+          editable: doc.editable(node.id)
+        }
+      ),
+      chips,
+      !hasRows ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "tf-note", ...V, children: [
+        "\u5DF2\u6536\u5230\u6392\u7248\u5229\u7528\u7387 ",
+        utilCount,
+        " \u7C7B\uFF08\u89C1\u4E0A\u65B9\u6E05\u5355\uFF09\u3002\u8FD8\u8981\u628A\u300C\u7528\u6599\u8868\u300D\u6216\u300C\u6838\u5BF9\u8868\u300D\u8FDE\u5230\u5DE6\u8FB9\u300C\u6570\u636E\u300D\u8F93\u5165\u53E3\uFF0C\u624D\u80FD\u6539\u8FD9\u4E9B\u884C\u3002"
+      ] }) : null
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "tf-note", ...V, children: "\u628A\u300C\u7528\u6599\u8868\u300D\u6216\u300C\u6838\u5BF9\u8868\u300D\u8FDE\u5230\u5DE6\u8FB9\u300C\u6570\u636E\u300D\u8F93\u5165\u53E3\uFF08\u6539\u884C\u6570\u636E\uFF09\uFF0C\u628A\u300C\u6392\u7248\u300D\u8FDE\u5230\u300C\u5229\u7528\u7387\u300D\u8F93\u5165\u53E3\uFF08\u5E26\u6750\u6599\u5229\u7528\u7387\uFF09\u3002" })
   ] });
-  const chips = hasOps ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "transform-chips", ...V, children: ops.map((t, i2) => {
-    const fromLayout = t.type === "setUtil" && t.fromLayout === true;
-    return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
-      "span",
-      {
-        className: `transform-chip${fromLayout ? " auto" : ""}`,
-        title: fromLayout ? "\u6765\u81EA\u6392\u7248\u8282\u70B9\uFF08\u5728\u6392\u7248\u90A3\u8FB9\u91CD\u6392\u5373\u53EF\u66F4\u65B0\uFF09" : "\u70B9 \xD7 \u64A4\u9500\u8FD9\u6761\u64CD\u4F5C",
-        ...V,
-        children: [
-          transformLabel(t),
-          fromLayout ? null : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-            "button",
-            {
-              type: "button",
-              className: "transform-chip-x",
-              title: "\u5220\u9664\u8FD9\u6761\u64CD\u4F5C",
-              onPointerDown: (e) => e.stopPropagation(),
-              onClick: (e) => {
-                e.stopPropagation();
-                removeOp(i2);
-              },
-              ...V,
-              children: "\xD7"
-            }
-          )
-        ]
-      },
-      `${t.type}-${i2}`
-    );
-  }) }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "transform-note", ...V, children: "\u8FD8\u6CA1\u6709\u53D8\u6362\u64CD\u4F5C\u3002" });
-  return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-    BizPanelShell,
-    {
-      className: "transform-card",
-      icon: QUICK_MENU_ICONS.GROUP,
-      title: "\u53D8\u6362",
-      status,
-      statusTone,
-      media: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "transform-panel", ...V, children: connected ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
-        summary,
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-          TransformControls,
-          {
-            node,
-            rows: upstream.map((r2) => r2.c),
-            onAdd: addOp,
-            editable: doc.editable(node.id)
-          }
-        ),
-        chips,
-        !hasRows ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "transform-note", ...V, children: [
-          "\u5DF2\u6536\u5230\u6392\u7248\u5229\u7528\u7387 ",
-          utilCount,
-          " \u7C7B\uFF08\u89C1\u4E0A\u65B9\u80F6\u56CA\uFF09\u3002\u8FD8\u8981\u628A\u300C\u7528\u6599\u8868\u300D\u6216\u300C\u6838\u5BF9\u8868\u300D\u8FDE\u5230\u5DE6\u8FB9\u300C\u6570\u636E\u300D\u8F93\u5165\u53E3\uFF0C\u624D\u80FD\u6539\u8FD9\u4E9B\u884C\u3002"
-        ] }) : null
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "transform-note", ...V, children: "\u628A\u300C\u7528\u6599\u8868\u300D\u6216\u300C\u6838\u5BF9\u8868\u300D\u8FDE\u5230\u5DE6\u8FB9\u300C\u6570\u636E\u300D\u8F93\u5165\u53E3\uFF08\u6539\u884C\u6570\u636E\uFF09\uFF0C\u628A\u300C\u6392\u7248\u300D\u8FDE\u5230\u300C\u5229\u7528\u7387\u300D\u8F93\u5165\u53E3\uFF08\u5E26\u6750\u6599\u5229\u7528\u7387\uFF09\u3002" }) })
-    }
-  );
 }
 
 // src/app/editor/business/nodes/transformNodes.tsx
@@ -27671,8 +27676,9 @@ var TRANSFORM_BUSINESS_NODES = [
       stateVersion: 1,
       title: "\u53D8\u6362",
       category: "data",
-      /* 阶段 4：加入 6 组操作控件，需要更多纵向空间（原 420 放不下）*/
-      defaultSize: { width: 820, height: 560 },
+      /* 430×470 = 标的 Midjourney 卡的尺寸（L51790-51791）；
+         控件一多就靠卡片内部滚动，不再靠加宽加高（与标的同一种取舍）。*/
+      defaultSize: { width: 430, height: 470 },
       inputs: [
         { id: "rows", title: "\u6570\u636E", type: "table" },
         /* 第二个输入：排版算出的材料利用率（可选；不接就用上游行里的原值）*/

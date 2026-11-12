@@ -30,7 +30,17 @@ ok("B3 kind=panel", spec?.definition.kind === "panel");
 ok("B4 有输入 rows", spec?.definition.inputs?.[0]?.id === "rows");
 ok("B5 有输出 rows（与输入同构）", spec?.definition.outputs?.[0]?.id === "rows");
 /* 阶段 4 加入 6 组操作控件后放宽加高（原 760×420 放不下控件）*/
-ok("B6 尺寸 820×560（控件需要空间）", spec?.definition.defaultSize?.width === 820 && spec?.definition.defaultSize?.height === 560);
+/*
+ * B6 尺寸：430×470 —— 与标的 Midjourney 卡一致（源码 L51790-51791 的 w:430, h:470）。
+ * 2026-11-12 用户定：变换卡外形按标的 MJ 卡来，尺寸也对齐；
+ * 控件多时的做法改成"卡片内部滚动"（标的 .midjourney-card-body 就是 overflow:auto），
+ * 所以不再是原来的 820×560。
+ */
+ok(
+    "B6 尺寸 430×470（对齐标的 MJ 卡；内容超出用内部滚动）",
+    spec?.definition.defaultSize?.width === 430 && spec?.definition.defaultSize?.height === 470,
+    spec?.definition.defaultSize,
+);
 ok("B7 有正文组件", typeof spec?.body === "function");
 ok("B8 已并入总清单（源码含注册）", /TRANSFORM_BUSINESS_NODES/.test(INDEX_SRC) && /import \{ TRANSFORM_BUSINESS_NODES \}/.test(INDEX_SRC));
 

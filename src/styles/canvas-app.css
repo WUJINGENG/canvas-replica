@@ -3217,3 +3217,226 @@ button.bom-alert:disabled {
     opacity: 0.42;
     cursor: default;
 }
+
+/* ======================================================================
+   变换卡 · MJ 式外形（照标的 Midjourney 卡的数值逐条搬）
+
+   依据（标的 app-deobfuscated.js 及其 CSS）：
+     · 卡尺寸 430x470，有任务时 670（L51790-51791、visualHeight L80-83）
+     · 容器 .midjourney-card-body：flex column / gap 10 / padding 14 / overflow auto
+     · 标题栏 .mj-head：gap 9 / min-height 30 / 图标 22 / 标题 12 / 副题 8.5
+     · 双列行 .mj-engine-row：grid 1fr 1.35fr / gap 7
+     · 页签 .mj-mode-tabs：gap 4 / padding 3 / radius 10 / 按钮 28 高 / 字号 9
+     · 控件 select/input：高 28 / radius 8 / 字号 9.5
+     · 主按钮 .mj-generate：高 32 / radius 9 / ink 底
+     · 操作区 .mj-actions：gap 7 / padding 9 / radius 11
+   类名用 .transform-card-body / .tf-*，**不覆盖标的任何 .mj- 规则**。
+   ====================================================================== */
+
+.transform-card-body[data-v-11564ed9] {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 8;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: inherit;
+    background: var(--canvas-empty-surface);
+    box-shadow: var(--canvas-card-shadow);
+    color: var(--ink);
+    box-sizing: border-box;
+}
+
+/* 标题栏（照 .mj-head）*/
+.tf-head[data-v-11564ed9] {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 30px;
+    cursor: grab;
+}
+.tf-head[data-v-11564ed9]:active {
+    cursor: grabbing;
+}
+.tf-head > span[data-v-11564ed9],
+.tf-head > span[data-v-11564ed9] svg {
+    display: grid;
+    width: 22px;
+    height: 22px;
+    color: var(--ink-soft);
+    fill: currentColor;
+}
+.tf-head > div[data-v-11564ed9] {
+    display: grid;
+    gap: 1px;
+}
+.tf-head b[data-v-11564ed9] {
+    font-size: 12px;
+}
+.tf-head small[data-v-11564ed9] {
+    color: var(--ink-faint);
+    font-size: 8.5px;
+}
+/* 状态胶囊（照 .mj-head>i）*/
+.tf-head > i[data-v-11564ed9] {
+    margin-left: auto;
+    padding: 4px 7px;
+    border-radius: 999px;
+    background: var(--canvas-param-fill);
+    color: var(--ink-faint);
+    font-size: 8px;
+    font-style: normal;
+    white-space: nowrap;
+}
+.tf-head > i.tf-ok[data-v-11564ed9] {
+    color: var(--accent);
+}
+.tf-head > i.tf-warn[data-v-11564ed9] {
+    color: var(--warn);
+}
+
+/* 统计行（照 .mj-engine-row 的两列）*/
+.tf-stats[data-v-11564ed9] {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+}
+.tf-stat[data-v-11564ed9] {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--canvas-input-line);
+    border-radius: 8px;
+    background: var(--canvas-param-fill);
+}
+.tf-stat b[data-v-11564ed9] {
+    font-size: 12px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.tf-stat small[data-v-11564ed9] {
+    color: var(--ink-faint);
+    font-size: 8.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 类别页签（照 .mj-mode-tabs）*/
+.tf-tabs[data-v-11564ed9] {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--canvas-param-fill);
+}
+.tf-tabs button[data-v-11564ed9] {
+    min-height: 28px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--ink-soft);
+    font: inherit;
+    font-size: 9px;
+    cursor: pointer;
+}
+.tf-tabs button.on[data-v-11564ed9] {
+    background: var(--canvas-param-active);
+    color: var(--canvas-param-active-text);
+    font-weight: 700;
+}
+
+/* 上游来源条（照 .mj-input-strip）*/
+.tf-strip[data-v-11564ed9] {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 46px;
+    overflow: hidden;
+}
+.tf-strip > div[data-v-11564ed9] {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    flex: 0 0 42px;
+    border: 1px solid var(--canvas-input-line);
+    border-radius: 9px;
+    background: var(--canvas-param-fill);
+    color: var(--ink-soft);
+    font-size: 9px;
+}
+.tf-strip > small[data-v-11564ed9] {
+    color: var(--ink-faint);
+    font-size: 9px;
+}
+
+/* 已应用操作（照 .mj-actions）*/
+.tf-actions[data-v-11564ed9] {
+    display: grid;
+    gap: 7px;
+    padding: 9px;
+    border: 1px solid var(--canvas-input-line);
+    border-radius: 11px;
+    background: var(--canvas-param-fill);
+}
+.tf-actions-title[data-v-11564ed9] {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+}
+.tf-actions-title > span[data-v-11564ed9] {
+    color: var(--ink-faint);
+    font-size: 8px;
+}
+
+/* 卡内说明文字*/
+.tf-note[data-v-11564ed9] {
+    color: var(--ink-faint);
+    font-size: 9px;
+    line-height: 1.7;
+}
+
+/* 卡内控件尺寸对齐 MJ（高 28 / radius 8 / 字号 9.5）。
+   只作用于本卡内部，不动其它业务卡（它们仍用 .biz-panel 那套）。*/
+.transform-card-body[data-v-11564ed9] .transform-select[data-v-11564ed9],
+.transform-card-body[data-v-11564ed9] .transform-input[data-v-11564ed9] {
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 8px;
+    font-size: 9.5px;
+}
+.transform-card-body[data-v-11564ed9] .transform-btn[data-v-11564ed9] {
+    min-height: 28px;
+    min-width: 28px;
+    border-radius: 7px;
+    font-size: 9px;
+}
+.transform-card-body[data-v-11564ed9] .transform-label[data-v-11564ed9] {
+    color: var(--ink-faint);
+    font-size: 8.5px;
+}
+.transform-card-body[data-v-11564ed9] .transform-controls[data-v-11564ed9] {
+    gap: 7px;
+    padding-top: 0;
+}
+.transform-card-body[data-v-11564ed9] .transform-row[data-v-11564ed9] {
+    gap: 7px;
+}
+.transform-card-body[data-v-11564ed9] .transform-chip[data-v-11564ed9] {
+    border-radius: 7px;
+    font-size: 9px;
+}

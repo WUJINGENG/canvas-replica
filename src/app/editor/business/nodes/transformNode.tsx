@@ -17,7 +17,6 @@ import { useCallback, useMemo } from "react";
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
-import { BizPanelShell } from "../panel/BizPanelShell";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
 import { sourcesAtPortOf } from "../flow/queries";
 import type { ReviewRow } from "../reviewRows";
@@ -147,40 +146,17 @@ export function TransformNode({ node }: NodeBodyProps) {
             : `${srcCount} 行 · 未变换`;
     const statusTone: "warn" | "ok" | "muted" = !connected ? "warn" : hasRows && hasOps ? "ok" : "muted";
 
-    const summary = (
-        <div className="transform-summary" {...V}>
-            <div className="transform-stat" {...V}>
-                <b {...V}>{srcCount}</b>
-                <small {...V}>上游行</small>
-            </div>
-            <div className="transform-stat" {...V}>
-                <b {...V}>{outCount}</b>
-                <small {...V}>变换后</small>
-            </div>
-            <div className="transform-stat" {...V}>
-                <b {...V}>{ops.length}</b>
-                <small {...V}>操作</small>
-            </div>
-            {/* 直接露出"收到了几类排版利用率"—— 没有这一格分不清是
-                「排版没算出利用率」「线没连上」还是「合并没生效」*/}
-            <div className="transform-stat" {...V}>
-                <b {...V}>{layoutUtils.length}</b>
-                <small {...V}>{layoutUtils.length ? "排版利用率" : "无排版利用率"}</small>
-            </div>
-            <div className="transform-stat wide" {...V}>
-                <b {...V}>{String(review?.productSpec || "—")}</b>
-                <small {...V}>{String(review?.productSize || "规格 / 尺寸")}</small>
-            </div>
-        </div>
-    );
-
-    /*
+/*
      * 胶囊：手工操作可删（×），排版自动的不给 ×。
      * 为什么要区分：自动那几条是「排版算出利用率」派生的，删了也没用
      * （下次渲染又合并回来），应当去排版那边重排 —— 所以不给删除键，避免误导。
      */
     const chips = hasOps ? (
-        <div className="transform-chips" {...V}>
+        <div className="tf-actions" {...V}>
+            <div className="tf-actions-title" {...V}>
+                <span {...V}>已应用操作</span>
+            </div>
+            <div className="transform-chips" {...V}>
             {ops.map((t, i) => {
                 const fromLayout = t.type === "setUtil" && t.fromLayout === true;
                 return (
@@ -209,44 +185,86 @@ export function TransformNode({ node }: NodeBodyProps) {
                     </span>
                 );
             })}
+            </div>
         </div>
     ) : (
-        <div className="transform-note" {...V}>还没有变换操作。</div>
+        <div className="tf-note" {...V}>还没有变换操作。</div>
     );
 
+    /*
+     * 外形照标的 Midjourney 卡（用户 2026-11-12：「变换卡完全按标的 MJ 卡 UI」）：
+     *   标题栏（图标 + 标题 + 副标题 + 状态胶囊）→ 统计双列 → 操作控件 → 已应用操作。
+     * 数值全部来自标的 CSS（.midjourney-card-body / .mj-head / .mj-engine-row /
+     *   .mj-actions），见 canvas-app.css 末尾那段注释。
+     *
+     * 为什么不再用 BizPanelShell：那个壳子被 6 张业务卡共用（BOM/轮廓/DXF/图片/排版/变换），
+     *   改它等于改全部；而 MJ 卡在标的里本就是**独立正文**（不走通用 node-visual），
+     *   所以这里照 MJ 独立写，壳子一行不动。
+     *
+     * 功能零改动：控件仍是 TransformControls，写入口仍是 addOp / removeOp。
+     */
+    const statusCls = statusTone === "ok" ? "tf-ok" : statusTone === "warn" ? "tf-warn" : "";
+
     return (
-        <BizPanelShell
-            className="transform-card"
-            icon={QUICK_MENU_ICONS.GROUP}
-            title="变换"
-            status={status}
-            statusTone={statusTone}
-            media={
-                <div className="transform-panel" {...V}>
-                    {connected ? (
-                        <>
-                            {summary}
-                            <TransformControls
-                                node={node}
-                                rows={upstream.map((r) => r.c)}
-                                onAdd={addOp}
-                                editable={doc.editable(node.id)}
-                            />
-                            {chips}
-                            {/* 有利用率但没行数据 → 说清还差什么，别让人以为"没生效" */}
-                            {!hasRows ? (
-                                <div className="transform-note" {...V}>
-                                    已收到排版利用率 {utilCount} 类（见上方胶囊）。还要把「用料表」或「核对表」连到左边「数据」输入口，才能改这些行。
-                                </div>
-                            ) : null}
-                        </>
-                    ) : (
-                        <div className="transform-note" {...V}>
-                            把「用料表」或「核对表」连到左边「数据」输入口（改行数据），把「排版」连到「利用率」输入口（带材料利用率）。
-                        </div>
-                    )}
+        <div className="transform-card-body" {...V}>
+            {/* 标题栏（照 .mj-head）：图标 22 + 标题 12 + 副题 8.5 + 状态胶囊 8 */}
+            <header className="tf-head" title="拖动变换卡片" {...V}>
+                <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: QUICK_MENU_ICONS.GROUP }} {...V} />
+                <div {...V}>
+                    <b {...V}>变换</b>
+                    <small {...V}>子部件 / 规格 / 尺寸 / 利用率</small>
                 </div>
-            }
-        />
+                <i className={statusCls} {...V}>
+                    {status}
+                </i>
+            </header>
+
+            {/* 统计（照 .mj-engine-row 的双列）：上游行 / 变换后 / 操作 / 排版利用率 */}
+            <div className="tf-stats" {...V}>
+                <div className="tf-stat" {...V}>
+                    <b {...V}>{srcCount}</b>
+                    <small {...V}>上游行</small>
+                </div>
+                <div className="tf-stat" {...V}>
+                    <b {...V}>{outCount}</b>
+                    <small {...V}>变换后</small>
+                </div>
+                <div className="tf-stat" {...V}>
+                    <b {...V}>{ops.length}</b>
+                    <small {...V}>操作</small>
+                </div>
+                <div className="tf-stat" {...V}>
+                    <b {...V}>{utilCount}</b>
+                    <small {...V}>{utilCount ? "排版利用率" : "无排版利用率"}</small>
+                </div>
+            </div>
+
+            {/* 变换后的规格 / 尺寸（review 是 BOM 抬头的将来数据源，不能只算不显示）*/}
+            <div className="tf-note" {...V}>
+                规格 {String(review?.productSpec || "—")} · 尺寸 {String(review?.productSize || "—")}
+            </div>
+
+            {connected ? (
+                <>
+                    <TransformControls
+                        node={node}
+                        rows={upstream.map((r) => r.c)}
+                        onAdd={addOp}
+                        editable={doc.editable(node.id)}
+                    />
+                    {chips}
+                    {/* 有利用率但没行数据 → 说清还差什么，别让人以为"没生效" */}
+                    {!hasRows ? (
+                        <div className="tf-note" {...V}>
+                            已收到排版利用率 {utilCount} 类（见上方清单）。还要把「用料表」或「核对表」连到左边「数据」输入口，才能改这些行。
+                        </div>
+                    ) : null}
+                </>
+            ) : (
+                <div className="tf-note" {...V}>
+                    把「用料表」或「核对表」连到左边「数据」输入口（改行数据），把「排版」连到「利用率」输入口（带材料利用率）。
+                </div>
+            )}
+        </div>
     );
 }
