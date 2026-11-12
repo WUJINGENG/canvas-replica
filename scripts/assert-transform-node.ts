@@ -157,10 +157,19 @@ ok("F3 colPercents 仍可用", colPercents([1, 1]).join(",") === "50.0000%,50.00
     ok("G5 卡面文字走 --ink", /(^|;)\s*color:\s*var\(--ink\)/.test(body));
 
     /* 页签选中态 = 项目标准（solid 底 + ink 字），不是蓝色 param-active */
-    const on = bodyOf(".tf-tabs button.on[data-v-11564ed9]");
-    ok("G6 页签选中态走 --solid/--ink", /background:\s*var\(--solid\)/.test(on) && /color:\s*var\(--ink\)/.test(on), on.slice(0, 120));
-    /* 页签要有 hover（深色模式也要有反馈）*/
-    ok("G7 页签有 hover（--canvas-param-hover）", /var\(--canvas-param-hover\)/.test(bodyOf(".tf-tabs button[data-v-11564ed9]:hover")));
+    /*
+     * G6/G7 —— 页签的选中态归标的已有的 .mj-mode-tabs（param-active 蓝）。
+     * 上一版这里锁的是 .biz-panel-seg 的 solid 灰 + 我自加的 hover；
+     * 用户 2026-11-12 对比排版节点后指出不一致 —— 排版节点的「快速/标准/深度」用的就是 .mj-mode-tabs。
+     * 现在锁"标准本体"，并由 I2/I3 保证变换卡没有另写一套去覆盖它。
+     */
+    const mjOn = bodyOf(".mj-mode-tabs button.on[data-v-11564ed9]");
+    ok(
+        "G6 页签选中态标准 = 标的 .mj-mode-tabs（param-active 蓝）",
+        /background:\s*var\(--canvas-param-active\)/.test(mjOn) && /color:\s*var\(--canvas-param-active-text\)/.test(mjOn),
+        mjOn.slice(0, 120),
+    );
+    ok("G7 变换卡不另造页签 hover（标的这套没有 hover）", bodyOf(".tf-tabs button[data-v-11564ed9]:hover") === "");
 
     /* 状态胶囊语义色走令牌 */
     ok("G8 就绪态走 --good", /color:\s*var\(--good\)/.test(bodyOf(".tf-head > i.tf-ok[data-v-11564ed9]")));
@@ -196,6 +205,54 @@ ok("F3 colPercents 仍可用", colPercents([1, 1]).join(",") === "50.0000%,50.00
     );
     /* 带 alpha 的写法已换成 color-mix（等价：hex alpha = 与 transparent 按 srgb 混合）*/
     ok("H6 无残留 #2698ffXX 带 alpha 写法", !/#2698ff[0-9a-fA-F]{2}\b/.test(CSS));
+}
+
+/* ══════ I 复用标的已有类，控件不另描边（用户 2026-11-12：对比排版节点发现不一致）══════
+ *
+ * 页签：标的已有 .mj-mode-tabs（排版节点「快速/标准/深度」用的就是它）。
+ *   变换卡必须挂同一个类，颜色/圆角/选中态只有一份实现，深浅模式不可能再分叉。
+ * 操作区：标的已有 .mj-actions。
+ * 控件：项目里所有按钮/下拉/输入/胶囊都是 border:0 + param-fill，
+ *   变换卡不许自己加描边（那正是"看着不像项目令牌"的来源）。
+ */
+{
+    const CSS = readFileSyncNode("src/styles/canvas-app.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const CTRL = readFileSyncNode("src/app/editor/business/transform/transformControls.tsx", "utf8");
+    const NODE = readFileSyncNode("src/app/editor/business/nodes/transformNode.tsx", "utf8");
+    const bodyOf = (sel: string): string => {
+        const want = sel.replace(/\s+/g, " ").trim();
+        let i = 0;
+        while (i < CSS.length) {
+            const open = CSS.indexOf("{", i);
+            if (open < 0) break;
+            let d = 0;
+            let close = -1;
+            for (let k = open; k < CSS.length; k += 1) {
+                if (CSS[k] === "{") d += 1;
+                else if (CSS[k] === "}") { d -= 1; if (!d) { close = k; break; } }
+            }
+            if (close < 0) break;
+            if (CSS.slice(i, open).replace(/\s+/g, " ").trim() === want) return CSS.slice(open + 1, close);
+            i = close + 1;
+        }
+        return "";
+    };
+
+    ok("I1 页签复用标的 .mj-mode-tabs", /className="mj-mode-tabs tf-tabs"/.test(CTRL), CTRL.match(/className="[^"]*tf-tabs[^"]*"/)?.[0]);
+    const tabsBody = bodyOf(".tf-tabs[data-v-11564ed9]");
+    ok("I2 .tf-tabs 只声明列数（颜色交给 mj-mode-tabs）", /grid-template-columns/.test(tabsBody) && !/background|color|border/.test(tabsBody), tabsBody);
+    ok("I3 页签按钮/选中态不再另写一套", bodyOf(".tf-tabs button[data-v-11564ed9]") === "" && bodyOf(".tf-tabs button.on[data-v-11564ed9]") === "");
+    ok("I4 操作区复用标的 .mj-actions", /className="mj-actions tf-actions"/.test(NODE) && bodyOf(".tf-actions[data-v-11564ed9]") === "");
+
+    /* 控件描边：项目标准 = border:0 */
+    const bordered: string[] = [];
+    for (const sel of [".transform-btn", ".transform-select", ".transform-input", ".transform-chip", ".tf-stat[data-v-11564ed9]"]) {
+        const b = bodyOf(sel);
+        if (b && /border:\s*1px/.test(b)) bordered.push(sel);
+    }
+    ok("I5 变换卡控件无描边（与项目一致）", bordered.length === 0, bordered);
+    ok("I6 语义按钮不再生造 border-color 混合", !/\.transform-btn\.(accent|danger|warn)\s*\{[^}]*border-color/.test(CSS));
+    ok("I7 hover 用项目令牌 --canvas-param-hover", /var\(--canvas-param-hover\)/.test(bodyOf(".transform-btn:hover:not(:disabled)")));
 }
 
 console.log(`\n[变换节点骨架] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);

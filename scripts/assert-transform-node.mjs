@@ -3185,7 +3185,7 @@ function TransformControls({ node, rows, onAdd, editable }) {
   const [tab, setTab] = (0, import_react3.useState)("spec");
   const categorySelect = /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Select, { value: category, onChange: setCategory, placeholder: "\u9009\u7C7B\u522B", options: categories, disabled });
   return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "tf-tabs", ...V, children: TABS.map((t) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mj-mode-tabs tf-tabs", ...V, children: TABS.map((t) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
       "button",
       {
         type: "button",
@@ -3519,7 +3519,7 @@ function TransformNode({ node }) {
   const connected = hasRows || utilCount > 0;
   const status = !connected ? "\u672A\u63A5\u4E0A\u6E38" : !hasRows ? `\u5DF2\u63A5\u6392\u7248 \xB7 ${utilCount} \u6761\u5229\u7528\u7387\u5EFA\u8BAE` : hasOps ? `${srcCount} \u2192 ${outCount} \u884C` : `${srcCount} \u884C \xB7 \u672A\u53D8\u6362`;
   const statusTone = !connected ? "warn" : hasRows && hasOps ? "ok" : "muted";
-  const chips = hasOps ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "tf-actions", ...V, children: [
+  const chips = hasOps ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "mj-actions tf-actions", ...V, children: [
     /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "tf-actions-title", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { ...V, children: "\u5DF2\u5E94\u7528\u64CD\u4F5C" }) }),
     /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "transform-chips", ...V, children: ops.map((t, i) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "transform-chip", title: "\u70B9 \xD7 \u64A4\u9500\u8FD9\u6761\u64CD\u4F5C", ...V, children: [
       transformLabel(t),
@@ -3584,7 +3584,7 @@ function TransformNode({ node }) {
           editable: doc.editable(node.id)
         }
       ),
-      suggestions.length ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "tf-actions", ...V, children: [
+      suggestions.length ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "mj-actions tf-actions", ...V, children: [
         /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "tf-actions-title", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { ...V, children: "\u4E0A\u6E38\u5EFA\u8BAE\uFF08\u70B9\u300C\u91C7\u7528\u300D\u624D\u751F\u6548\uFF09" }) }),
         suggestions.map((g) => {
           const op = suggestionToOp(g);
@@ -3790,9 +3790,13 @@ ok("F3 colPercents \u4ECD\u53EF\u7528", colPercents([1, 1]).join(",") === "50.00
   ok("G3 \u5361\u9762\u8FB9\u6846\u8D70 --line", /border:\s*1px solid var\(--line\)/.test(body));
   ok("G4 \u5361\u9762\u9634\u5F71\u8D70 --canvas-card-shadow", /box-shadow:\s*var\(--canvas-card-shadow\)/.test(body));
   ok("G5 \u5361\u9762\u6587\u5B57\u8D70 --ink", /(^|;)\s*color:\s*var\(--ink\)/.test(body));
-  const on = bodyOf(".tf-tabs button.on[data-v-11564ed9]");
-  ok("G6 \u9875\u7B7E\u9009\u4E2D\u6001\u8D70 --solid/--ink", /background:\s*var\(--solid\)/.test(on) && /color:\s*var\(--ink\)/.test(on), on.slice(0, 120));
-  ok("G7 \u9875\u7B7E\u6709 hover\uFF08--canvas-param-hover\uFF09", /var\(--canvas-param-hover\)/.test(bodyOf(".tf-tabs button[data-v-11564ed9]:hover")));
+  const mjOn = bodyOf(".mj-mode-tabs button.on[data-v-11564ed9]");
+  ok(
+    "G6 \u9875\u7B7E\u9009\u4E2D\u6001\u6807\u51C6 = \u6807\u7684 .mj-mode-tabs\uFF08param-active \u84DD\uFF09",
+    /background:\s*var\(--canvas-param-active\)/.test(mjOn) && /color:\s*var\(--canvas-param-active-text\)/.test(mjOn),
+    mjOn.slice(0, 120)
+  );
+  ok("G7 \u53D8\u6362\u5361\u4E0D\u53E6\u9020\u9875\u7B7E hover\uFF08\u6807\u7684\u8FD9\u5957\u6CA1\u6709 hover\uFF09", bodyOf(".tf-tabs button[data-v-11564ed9]:hover") === "");
   ok("G8 \u5C31\u7EEA\u6001\u8D70 --good", /color:\s*var\(--good\)/.test(bodyOf(".tf-head > i.tf-ok[data-v-11564ed9]")));
   ok("G9 \u8B66\u793A\u6001\u8D70 --warn", /color:\s*var\(--warn\)/.test(bodyOf(".tf-head > i.tf-warn[data-v-11564ed9]")));
   const literals = [];
@@ -3817,6 +3821,48 @@ ok("F3 colPercents \u4ECD\u53EF\u7528", colPercents([1, 1]).join(",") === "50.00
     /\.node\.selected \.transform-card-body[^}]*var\(--review-selection\)/.test(CSS)
   );
   ok("H6 \u65E0\u6B8B\u7559 #2698ffXX \u5E26 alpha \u5199\u6CD5", !/#2698ff[0-9a-fA-F]{2}\b/.test(CSS));
+}
+{
+  const CSS = readFileSyncNode("src/styles/canvas-app.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const CTRL = readFileSyncNode("src/app/editor/business/transform/transformControls.tsx", "utf8");
+  const NODE = readFileSyncNode("src/app/editor/business/nodes/transformNode.tsx", "utf8");
+  const bodyOf = (sel) => {
+    const want = sel.replace(/\s+/g, " ").trim();
+    let i = 0;
+    while (i < CSS.length) {
+      const open = CSS.indexOf("{", i);
+      if (open < 0) break;
+      let d = 0;
+      let close = -1;
+      for (let k = open; k < CSS.length; k += 1) {
+        if (CSS[k] === "{") d += 1;
+        else if (CSS[k] === "}") {
+          d -= 1;
+          if (!d) {
+            close = k;
+            break;
+          }
+        }
+      }
+      if (close < 0) break;
+      if (CSS.slice(i, open).replace(/\s+/g, " ").trim() === want) return CSS.slice(open + 1, close);
+      i = close + 1;
+    }
+    return "";
+  };
+  ok("I1 \u9875\u7B7E\u590D\u7528\u6807\u7684 .mj-mode-tabs", /className="mj-mode-tabs tf-tabs"/.test(CTRL), CTRL.match(/className="[^"]*tf-tabs[^"]*"/)?.[0]);
+  const tabsBody = bodyOf(".tf-tabs[data-v-11564ed9]");
+  ok("I2 .tf-tabs \u53EA\u58F0\u660E\u5217\u6570\uFF08\u989C\u8272\u4EA4\u7ED9 mj-mode-tabs\uFF09", /grid-template-columns/.test(tabsBody) && !/background|color|border/.test(tabsBody), tabsBody);
+  ok("I3 \u9875\u7B7E\u6309\u94AE/\u9009\u4E2D\u6001\u4E0D\u518D\u53E6\u5199\u4E00\u5957", bodyOf(".tf-tabs button[data-v-11564ed9]") === "" && bodyOf(".tf-tabs button.on[data-v-11564ed9]") === "");
+  ok("I4 \u64CD\u4F5C\u533A\u590D\u7528\u6807\u7684 .mj-actions", /className="mj-actions tf-actions"/.test(NODE) && bodyOf(".tf-actions[data-v-11564ed9]") === "");
+  const bordered = [];
+  for (const sel of [".transform-btn", ".transform-select", ".transform-input", ".transform-chip", ".tf-stat[data-v-11564ed9]"]) {
+    const b = bodyOf(sel);
+    if (b && /border:\s*1px/.test(b)) bordered.push(sel);
+  }
+  ok("I5 \u53D8\u6362\u5361\u63A7\u4EF6\u65E0\u63CF\u8FB9\uFF08\u4E0E\u9879\u76EE\u4E00\u81F4\uFF09", bordered.length === 0, bordered);
+  ok("I6 \u8BED\u4E49\u6309\u94AE\u4E0D\u518D\u751F\u9020 border-color \u6DF7\u5408", !/\.transform-btn\.(accent|danger|warn)\s*\{[^}]*border-color/.test(CSS));
+  ok("I7 hover \u7528\u9879\u76EE\u4EE4\u724C --canvas-param-hover", /var\(--canvas-param-hover\)/.test(bodyOf(".transform-btn:hover:not(:disabled)")));
 }
 console.log(`
 [\u53D8\u6362\u8282\u70B9\u9AA8\u67B6] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);

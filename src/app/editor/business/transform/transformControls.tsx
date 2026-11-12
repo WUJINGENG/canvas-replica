@@ -158,7 +158,7 @@ export function TransformControls({ node, rows, onAdd, editable }: Props) {
 
     return (
         <>
-            <div className="tf-tabs" {...V}>
+            <div className="mj-mode-tabs tf-tabs" {...V}>
                 {TABS.map((t) => (
                     <button
                         key={t.id}

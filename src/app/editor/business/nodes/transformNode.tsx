@@ -145,7 +145,7 @@ export function TransformNode({ node }: NodeBodyProps) {
      * 每条都能点 × 撤销 —— 不再有"自动条目"（2026-11-12 定稿①）。
      */
     const chips = hasOps ? (
-        <div className="tf-actions" {...V}>
+        <div className="mj-actions tf-actions" {...V}>
             <div className="tf-actions-title" {...V}>
                 <span {...V}>已应用操作</span>
             </div>
@@ -241,7 +241,7 @@ export function TransformNode({ node }: NodeBodyProps) {
                      * 采用 = 造一条普通手工 setUtil 写进节点（同一三段身份已存在 → 显示"已采用"）。
                      */}
                     {suggestions.length ? (
-                        <div className="tf-actions" {...V}>
+                        <div className="mj-actions tf-actions" {...V}>
                             <div className="tf-actions-title" {...V}>
                                 <span {...V}>上游建议（点「采用」才生效）</span>
                             </div>

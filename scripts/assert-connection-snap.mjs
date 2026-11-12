@@ -27279,7 +27279,7 @@ function TransformControls({ node, rows, onAdd, editable }) {
   const [tab, setTab] = (0, import_react12.useState)("spec");
   const categorySelect = /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Select, { value: category, onChange: setCategory, placeholder: "\u9009\u7C7B\u522B", options: categories, disabled });
   return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "tf-tabs", ...V, children: TABS.map((t) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "mj-mode-tabs tf-tabs", ...V, children: TABS.map((t) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
       "button",
       {
         type: "button",
@@ -27613,7 +27613,7 @@ function TransformNode({ node }) {
   const connected = hasRows || utilCount > 0;
   const status = !connected ? "\u672A\u63A5\u4E0A\u6E38" : !hasRows ? `\u5DF2\u63A5\u6392\u7248 \xB7 ${utilCount} \u6761\u5229\u7528\u7387\u5EFA\u8BAE` : hasOps ? `${srcCount} \u2192 ${outCount} \u884C` : `${srcCount} \u884C \xB7 \u672A\u53D8\u6362`;
   const statusTone = !connected ? "warn" : hasRows && hasOps ? "ok" : "muted";
-  const chips = hasOps ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "tf-actions", ...V, children: [
+  const chips = hasOps ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "mj-actions tf-actions", ...V, children: [
     /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "tf-actions-title", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { ...V, children: "\u5DF2\u5E94\u7528\u64CD\u4F5C" }) }),
     /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "transform-chips", ...V, children: ops.map((t, i2) => /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "transform-chip", title: "\u70B9 \xD7 \u64A4\u9500\u8FD9\u6761\u64CD\u4F5C", ...V, children: [
       transformLabel(t),
@@ -27678,7 +27678,7 @@ function TransformNode({ node }) {
           editable: doc.editable(node.id)
         }
       ),
-      suggestions.length ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "tf-actions", ...V, children: [
+      suggestions.length ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "mj-actions tf-actions", ...V, children: [
         /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "tf-actions-title", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { ...V, children: "\u4E0A\u6E38\u5EFA\u8BAE\uFF08\u70B9\u300C\u91C7\u7528\u300D\u624D\u751F\u6548\uFF09" }) }),
         suggestions.map((g) => {
           const op = suggestionToOp(g);

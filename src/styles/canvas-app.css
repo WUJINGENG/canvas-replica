@@ -2695,7 +2695,7 @@ button.bom-alert:disabled {
 
 .transform-chip {
     padding: 3px 9px;
-    border: 1px solid var(--line-soft);
+    border: 0;
     border-radius: 999px;
     background: var(--canvas-param-fill);
     color: var(--ink-soft);
@@ -2751,7 +2751,7 @@ button.bom-alert:disabled {
     flex: 1 1 64px;
     height: 22px;
     padding: 0 4px;
-    border: 1px solid var(--line-soft);
+    border: 0;
     border-radius: 8px;
     background: var(--canvas-param-fill);
     color: var(--ink);
@@ -2771,7 +2771,7 @@ button.bom-alert:disabled {
     flex: 0 0 auto;
     height: 22px;
     padding: 0 5px;
-    border: 1px solid var(--line-soft);
+    border: 0;
     border-radius: 8px;
     background: var(--canvas-param-fill);
     color: var(--ink);
@@ -2800,21 +2800,18 @@ button.bom-alert:disabled {
     flex: 0 0 auto;
     height: 22px;
     padding: 0 8px;
-    border: 1px solid var(--line-soft);
+    border: 0;
     border-radius: 8px;
     background: var(--canvas-param-fill);
     color: var(--ink-soft);
     font: 600 9.5px/1 var(--font);
     white-space: nowrap;
     cursor: pointer;
-    transition: color 0.12s, border-color 0.12s, background 0.12s;
-}
+    transition: color 0.12s, background 0.12s;}
 
 .transform-btn:hover:not(:disabled) {
     color: var(--ink);
-    border-color: var(--line);
-    background: var(--canvas-param-hover);
-}
+    background: var(--canvas-param-hover);}
 
 .transform-btn:disabled {
     opacity: 0.42;
@@ -2823,39 +2820,27 @@ button.bom-alert:disabled {
 
 /* ── 语义：增（accent）── */
 .transform-btn.accent {
-    color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 32%, var(--line-soft));
-}
+    color: var(--accent);}
 
 .transform-btn.accent:hover:not(:disabled) {
     color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 55%, var(--line-soft));
-    background: color-mix(in srgb, var(--accent) 9%, var(--canvas-param-fill));
-}
+    background: var(--canvas-param-hover);}
 
 /* ── 语义：减（danger）── */
 .transform-btn.danger {
-    color: var(--danger);
-    border-color: color-mix(in srgb, var(--danger) 30%, var(--line-soft));
-}
+    color: var(--danger);}
 
 .transform-btn.danger:hover:not(:disabled) {
     color: var(--danger);
-    border-color: color-mix(in srgb, var(--danger) 52%, var(--line-soft));
-    background: color-mix(in srgb, var(--danger) 9%, var(--canvas-param-fill));
-}
+    background: var(--canvas-param-hover);}
 
 /* ── 语义：收窄（warn）── */
 .transform-btn.warn {
-    color: var(--warn);
-    border-color: color-mix(in srgb, var(--warn) 32%, var(--line-soft));
-}
+    color: var(--warn);}
 
 .transform-btn.warn:hover:not(:disabled) {
     color: var(--warn);
-    border-color: color-mix(in srgb, var(--warn) 55%, var(--line-soft));
-    background: color-mix(in srgb, var(--warn) 10%, var(--canvas-param-fill));
-}
+    background: var(--canvas-param-hover);}
 
 /* ── 方形小按钮（±尺寸用，成对出现）── */
 .transform-btn.sq {
@@ -3252,7 +3237,7 @@ button.bom-alert:disabled {
     gap: 2px;
     min-width: 0;
     padding: 8px 10px;
-    border: 1px solid var(--line-soft);
+    border: 0;
     border-radius: 8px;
     background: var(--canvas-param-fill);
 }
@@ -3274,43 +3259,16 @@ button.bom-alert:disabled {
 
 /* 类别页签（照 .mj-mode-tabs）*/
 .tf-tabs[data-v-11564ed9] {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 4px;
-    padding: 3px;
-    border-radius: var(--r-md);
-    background: var(--canvas-param-fill);
-}
-.tf-tabs button[data-v-11564ed9] {
-    min-height: 28px;
-    border: 0;
-    border-radius: 8px;
-    background: transparent;
-    color: var(--ink-soft);
-    font: inherit;
-    font-size: 9px;
-    cursor: pointer;
-}
-.tf-tabs button.on[data-v-11564ed9] {
-    background: var(--solid);
-    color: var(--ink);
-    font-weight: 700;
-    box-shadow: 0 1px 4px color-mix(in srgb, var(--ink) 10%, transparent);
-}
-.tf-tabs button[data-v-11564ed9]:hover {
-    background: var(--canvas-param-hover);
-    color: var(--ink);
-}
+    /* 页签的颜色、圆角、按钮与选中态一律由标的已有的 .mj-mode-tabs 提供
+       （排版节点的「快速/标准/深度」用的就是它）—— 这里只声明"5 个页签"这一处差异。
+       列宽用 minmax(0,1fr)：5 列时 9px 字才不会撑破容器。 */
+    grid-template-columns: repeat(5, minmax(0, 1fr));}
+
+
+
 
 /* 已应用操作（照 .mj-actions）*/
-.tf-actions[data-v-11564ed9] {
-    display: grid;
-    gap: 7px;
-    padding: 9px;
-    border: 1px solid var(--line-soft);
-    border-radius: var(--r-md);
-    background: var(--canvas-param-fill);
-}
+
 .tf-actions-title[data-v-11564ed9] {
     display: flex;
     align-items: center;
@@ -3356,6 +3314,4 @@ button.bom-alert:disabled {
     gap: 7px;
 }
 .transform-card-body[data-v-11564ed9] .transform-chip[data-v-11564ed9] {
-    border-radius: 7px;
-    font-size: 9px;
-}
+    font-size: 9px;}
