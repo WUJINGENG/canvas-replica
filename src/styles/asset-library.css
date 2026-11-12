@@ -570,11 +570,18 @@
     border-color: var(--accent);
     outline: none;
 }
-/* 定宽：只决定占多宽，不影响高度与文字对齐 */
-.category-rule-form input[name="category"] { width: 170px; }
-.category-rule-form input[name="system"] { width: 150px; }
-.category-rule-form input[name="unit"] { width: 90px; }
-.category-rule-form select { width: 200px; }
+/* 定宽：只决定占多宽，不影响高度与文字对齐（system/unit 已改为下拉，故用 :is 同时覆盖） */
+.category-rule-form select { width: 140px; }
+.category-rule-form select[name="template"] { width: 220px; }
+.category-rule-form select[name="system"] { width: 120px; }
+.category-rule-form select[name="unit"] { width: 80px; }
+.category-rule-form select[name="process"] { width: 100px; }
+.category-rule-form select[name="netUsage"] { width: 180px; }
+.category-rule-form select[name="actualUsage"] { width: 170px; }
+.category-rule-form select[name="unitPrice"] { width: 150px; }
+.category-rule-form select[name="descriptionRule"] { width: 160px; }
+.category-rule-form select[name="labor"] { width: 120px; }
+.category-rule-form input[name="category"] { width: 160px; }
 /* 按钮：与控件同高、同圆角、同底色 */
 .category-rule-form button {
     display: inline-flex;

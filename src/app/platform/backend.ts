@@ -415,14 +415,20 @@ export type CategoryRuleRow = {
     category: string;
     system: string;
     unit: string;
+    /** 工序（裁工/车工/扪工/开料…），决定工时怎么分摊；空串=未指定 */
+    process: string;
     /** exact = 精确匹配；includes = 按包含匹配 */
     matchMode: string;
-    /** 用量/单价算法 id；空串表示"没有行级算法" */
+    /** 用量/实际用量/单价算法 id；空串表示"没有行级算法" */
     netUsage: string;
     actualUsage: string;
     unitPrice: string;
     /** 只有 'zero'（行级人工恒 0）或空 */
     labor: string;
+    /** 描述规则 id（descBeforeStar/remark/remarkRaw/board/wood/sponge）；空=按备注原样 */
+    descriptionRule: string;
+    /** 备注默认值键（如海绵门幅参数）；值本体仍在内置配置里 */
+    remarkDefaultsKey: string;
     /** 是否是用户自定义（含覆盖内置） */
     custom: boolean;
     note: string;
@@ -436,7 +442,7 @@ export type OperatorOption = {
     example?: string;
 };
 
-/** 下拉选项清单（后端 OPERATOR_LABELS + 系统/单位候选） */
+/** 下拉选项清单（后端 OPERATOR_LABELS + 系统/单位/工序候选） */
 export type OperatorCatalog = {
     labels: {
         netUsage: Record<string, OperatorOption>;
@@ -444,8 +450,11 @@ export type OperatorCatalog = {
         unitPrice: Record<string, OperatorOption>;
     };
     crossRow: OperatorOption;
+    /** 描述规则：物料描述怎么生成（descBeforeStar/remark/...） */
+    descriptionRules: Record<string, OperatorOption>;
     systems: string[];
     units: string[];
+    processes: string[];
 };
 
 /** 保存时提交的一条（字段可省，后端有默认：actualUsage=netDivUtil、unitPrice=asIs） */
@@ -453,7 +462,10 @@ export type CategoryRuleSaveItem = {
     category: string;
     system?: string;
     unit?: string;
+    process?: string;
     matchMode?: "exact" | "includes";
+    descriptionRule?: string;
+    remarkDefaultsKey?: string;
     operators: {
         netUsage?: string;
         actualUsage?: string;
@@ -710,7 +722,7 @@ export function createMockBackend(): Backend {
         cancelRecognition: async () => {},
         listMaterials: async () => [],
         listCategoryRules: async () => [],
-        getCategoryRulesCatalog: async () => ({ labels: { netUsage: {}, actualUsage: {}, unitPrice: {} }, crossRow: { id: "crossRow", name: "", say: "" }, systems: [], units: [] }),
+        getCategoryRulesCatalog: async () => ({ labels: { netUsage: {}, actualUsage: {}, unitPrice: {} }, crossRow: { name: "", say: "" }, descriptionRules: {}, systems: [], units: [], processes: [] }),
         saveCategoryRules: async () => ({ count: 0 }),
     };
 }
