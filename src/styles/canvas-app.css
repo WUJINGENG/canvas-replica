@@ -9,13 +9,13 @@
       于是"上卡偏白、下卡偏黄"。取**合成值**（0.9×白 + 0.1×画布底色）转成实色，
       这样平均观感不变，只是不再依赖背后是什么。
       ⚠ 颜色只写在这一处；--canvas-empty-surface / --canvas-unified-node-surface 都指向它。*/
-    --canvas-card-face: #fefefe; /* = rgba(255,255,255,.9) 压在画布 #f6f7f7 上的合成值 */
+    --canvas-card-face: #ffffff; /* 用户 2026-11-12：浅色要"干净" —— 之前 #fefefe 比页面 #f5f5f7 偏暖，看着发黄 */
     --canvas-unified-node-surface: var(--canvas-card-face);
     /* 数据表文字 / 强调字：标的只在暗色给值，亮色取同体系令牌保证读得清 */
     --data-table-text: var(--ink);
     --data-emphasis-text: var(--warn);
 }.theme-dark{color-scheme:dark;--ink: #e8eaee;--ink-soft: rgba(232, 234, 238, .6);--ink-faint: rgba(232, 234, 238, .35);--line: rgba(255, 255, 255, .12);--line-soft: rgba(255, 255, 255, .075);--glass: rgba(38, 39, 43, .68);--glass-2: rgba(35, 36, 40, .86);--glass-hi: rgba(255, 255, 255, .075);--solid: #25262a;--control: rgba(255, 255, 255, .058);--control-hover: rgba(255, 255, 255, .1);--control-option: #303136;--surface-subtle: rgba(255, 255, 255, .045);--media-surface: rgba(0, 0, 0, .28);--canvas-bg: #1c1f23;--canvas-grid: rgba(190, 195, 202, .11);--canvas-empty-surface: var(--canvas-card-face);--canvas-composer-surface: rgba(36, 37, 41, .98);--canvas-composer-line: rgba(255, 255, 255, .12);--canvas-toolbar-surface: rgba(40, 41, 45, .94);--canvas-toolbar-line: rgba(255, 255, 255, .13);--canvas-toolbar-highlight: rgba(255, 255, 255, .055);--canvas-param-popover: #292a2e;--canvas-param-fill: rgba(255, 255, 255, .06);--canvas-param-hover: rgba(255, 255, 255, .11);--canvas-param-active: rgba(64, 156, 255, .2);--canvas-param-active-text: #e4f2ff;--canvas-input-surface: rgba(32, 33, 37, .96);--canvas-input-line: rgba(255, 255, 255, .13);--canvas-minimap-surface: rgba(34, 35, 39, .96);--canvas-minimap-line: rgba(255, 255, 255, .12);--canvas-selection-glow: rgba(215, 218, 224, .16);--canvas-connection: rgba(245, 247, 250, .7);--canvas-card-shadow: 0 16px 36px -15px rgba(0, 0, 0, .68);--scrim: rgba(0, 0, 0, .45);--on-accent: #ffffff;--strong: #d7dae0;--strong-text:#2b2d33;--accent-hover: #409cff;--folder: #6bb8ff;--file: #d8dde6;--shadow-win: 0 22px 54px -26px rgba(0, 0, 0, .56), 0 8px 20px -14px rgba(0, 0, 0, .32);--shadow-sm: 0 10px 24px -16px rgba(0, 0, 0, .36);--shadow-lg: 0 14px 30px -18px rgba(0, 0, 0, .42);
-    --canvas-card-face: #26272b; /* = rgba(38,39,43,.96) 压在画布 #1c1f23 上的合成值；比原 #22242a 少一点蓝 */
+    --canvas-card-face: #22242a; /* 标的深色卡面原值（34,36,42，蓝比红高 8）—— 用户要的"带点蓝"就是它。上一版我换成 #26272b（蓝差只有 5）把蓝味弄没了 */
     --canvas-unified-node-surface: var(--canvas-card-face);
     --data-table-text: #fff;
     --data-emphasis-text: #ffd27a;
@@ -2567,44 +2567,6 @@
  *   —— 标的自己就把 params 面板改成标准卡面。这里按同一口径，只作用在 BOM 的下卡片，
  *   不动其他卡的 .node-params（它们保持标的原样）。
  */
-/*
- * ══ 下卡片表面统一（用户 2026-11-12 二次反馈：浅色下卡偏黄、深色偏灰）══
- *
- * 【根因不在底色令牌，在「毛玻璃」】标的那条 .node-params 原文（实测解析）：
- *     background: color-mix(in srgb, var(--canvas-composer-surface) 94%, transparent)  ← 94% 半透
- *     backdrop-filter: blur(20px)                                                      ← 模糊背后画布
- *     border: 1px solid var(--canvas-composer-line)
- *     box-shadow: 0 20px 56px #0f172a14
- *   而上卡片 .biz-panel 是**实底**：
- *     background: var(--canvas-unified-node-surface)｜border: 1px solid var(--line)｜box-shadow: var(--canvas-card-shadow)
- *   → 半透 + 模糊 = 这块面板**透出画布背景**：浅色透出暖灰（看着偏黄）、
- *     深色透出冷灰（看着偏灰）。上一版只换了 background 一个属性，模糊没关，
- *     所以颜色令牌"对齐"了、观感仍然不一样 —— 那是治标没治根。
- *
- * 【做法】把 BOM 的下卡片面板整体换成标准卡表面：实底色 + 关模糊 + 标准边 + 标准阴影。
- *   只作用在 .node-params.bom-panel（BOM 专属类），标的原规则一字不改；
- *   其他卡的下面板保持标的的毛玻璃 composer 外观。
- *   特异性 (0,2,0) 与标的那条相同，靠**文件靠后**取胜 —— 这条必须排在标的规则之后。
- */
-.node-params.bom-panel {
-    background: var(--canvas-unified-node-surface);
-    /* 关掉毛玻璃：这是"偏黄/偏灰"的真正来源，不是色号 */
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-    /* 边框与阴影也统一到标准卡，否则同一底色配不同边/影还是会看着是两种面 */
-    border: 1px solid var(--line);
-    border-radius: 16px;
-    box-shadow: var(--canvas-card-shadow);
-}
-
-/*
- * 表头带改为基于**它所在的那个面**算（原来固定基于 empty-surface）。
- * 只覆盖 BOM 下卡片里的表格，标的原规则 .table-node-grid th 一字不改 ——
- * 表格节点卡里的表头继续照标的。
- */
-.bom-ftable-wrap .table-node-grid th[data-v-11564ed9] {
-    background: color-mix(in srgb, var(--ink) 4.5%, var(--canvas-unified-node-surface));
-}
 
 /* ── BOM 表格：直接用项目核对表的三层既有样式，本段只留 BOM 必要的 3 条 ──
    结构（TSX）：
@@ -3548,6 +3510,25 @@ button.bom-alert:disabled {
     font-size: 9px;
     line-height: 1.4;
     pointer-events: none;
+}
+/*
+ * ══ 下卡片面板 = 标准卡面（用户 2026-11-12：「毛玻璃可以不要，每张卡都一致」）══
+ *
+ * 标的原本分两种质感：贴在画布上的节点卡**不**模糊，浮起来的面板**有** blur(20px)
+ * （实测标的 43 条 blur 规则里，.image-node/.table-node/.llm-node 都不在其中，只有 .node-params 有）。
+ * 结果是面板比卡片暗一截、还半透透出背后东西 —— 用户不要这个差别。
+ *
+ * 这里把所有卡的下卡片面板统一成与卡片同一个面（--canvas-card-face，不透明、无模糊），
+ * 并让表头带跟着基于同一个面算，于是一面到底、不再有特例。
+ * 弹层/菜单/modal/minimap 的模糊保持标的原样 —— 那些是浮层，不是卡片。
+ */
+.node-params[data-v-11564ed9] {
+    background: var(--canvas-card-face);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    box-shadow: var(--canvas-card-shadow);
 }
 
 /* ══ 资产库（真实数据版，用户 2026-11-12）══

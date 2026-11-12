@@ -97,6 +97,71 @@ function effective(rules, prop, own, anc) {
   }
   return best ? { val: best.val, sel: best.sel, at: best.at } : { val: "", sel: "", at: "" };
 }
+function tokenMap(rules, scopes) {
+  const map = /* @__PURE__ */ new Map();
+  for (const scope of scopes) {
+    for (const r of rules) {
+      if (r.sel.replace(/\s+/g, "") !== scope) continue;
+      for (const d of r.body.matchAll(/(--[\w-]+)\s*:\s*([^;]+)/g)) map.set(d[1], d[2].trim());
+    }
+  }
+  return map;
+}
+function tokenValue(name, map, depth = 0) {
+  const v = map.get(name);
+  if (v === void 0) return "";
+  const m = /^var\((--[\w-]+)(?:\s*,\s*([^)]*))?\)$/.exec(v.trim());
+  if (!m || depth > 8) return v.trim();
+  return tokenValue(m[1], map, depth + 1) || (m[2] ? m[2].trim() : "");
+}
+function toRgba(raw) {
+  const s = raw.trim().toLowerCase();
+  if (s === "transparent") return [0, 0, 0, 0];
+  if (s === "white") return [255, 255, 255, 1];
+  if (s === "black") return [0, 0, 0, 1];
+  let m = /^#([0-9a-f]{3,8})$/.exec(s);
+  if (m) {
+    let h = m[1];
+    if (h.length === 3) h = h.split("").map((c) => c + c).join("");
+    if (h.length === 6) h += "ff";
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), parseInt(h.slice(6, 8), 16) / 255];
+  }
+  m = /^rgba?\(([^)]+)\)$/.exec(s);
+  if (m) {
+    const p = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+    if (p.length < 3) return null;
+    return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
+  }
+  return null;
+}
+function resolveColor(value, map) {
+  const v = value.trim();
+  const vm = /^var\((--[\w-]+)(?:\s*,\s*([^)]*))?\)$/.exec(v);
+  if (vm) {
+    const got = tokenValue(vm[1], map) || vm[2] || "";
+    return got ? resolveColor(got, map) : null;
+  }
+  const cm = /^color-mix\(in srgb\s*,(.+)\)$/i.exec(v);
+  if (cm) {
+    const parts = cm[1].split(",").map((x) => x.trim());
+    const side = (x) => {
+      const m2 = /^(.*?)[\s]+([\d.]+)%$/.exec(x);
+      const raw = m2 ? m2[1].trim() : x;
+      const pct = m2 ? Number(m2[2]) / 100 : 0.5;
+      return { c: resolveColor(raw, map), p: pct };
+    };
+    const A = side(parts[0] ?? "");
+    const B = side(parts[1] ?? "");
+    if (!A.c || !B.c) return null;
+    const a = A.p, b = 1 - a;
+    return [A.c[0] * a + B.c[0] * b, A.c[1] * a + B.c[1] * b, A.c[2] * a + B.c[2] * b, A.c[3] * a + B.c[3] * b];
+  }
+  return toRgba(v);
+}
+function rgbaText(c) {
+  if (!c) return "(\u7B97\u4E0D\u51FA)";
+  return `rgb(${c.slice(0, 3).map((x) => Math.round(x)).join(",")}) \u03B1${c[3].toFixed(2)}`;
+}
 
 // scripts/assert-bom-surface.ts
 var pass = 0;
@@ -194,11 +259,14 @@ function bodyStartingWith(prefix) {
   );
 }
 {
-  const npBlocks = bodyStartingWith(".node-params.bom-panel");
-  ok("C1 \u4E0B\u5361\u7247\u9762\u677F\u6539\u7528\u6807\u51C6\u5361\u9762", /background: ?var\(--canvas-unified-node-surface\)/.test(npBlocks), npBlocks.slice(0, 90));
-  const thBlocks = bodyStartingWith(".bom-ftable-wrap .table-node-grid th");
-  ok("C2 BOM \u8868\u5934\u5E26\u57FA\u4E8E\u540C\u4E00\u4E2A\u9762\u7B97", /color-mix\(in srgb, ?var\(--ink\) 4\.5%, ?var\(--canvas-unified-node-surface\)\)/.test(thBlocks), thBlocks.slice(0, 110));
-  ok("C3 \u8986\u76D6\u53EA\u4F5C\u7528\u4E8E BOM \u4E0B\u5361\u7247\uFF08\u9009\u62E9\u5668\u5E26 bom \u524D\u7F00\uFF09", thBlocks.length > 0 && clean.includes(".bom-ftable-wrap .table-node-grid th"));
+  const panelBlocks = [...clean.matchAll(/\.node-params\[data-v-11564ed9\]\s*\{([^}]*)\}/g)].map((x) => x[1].replace(/\s+/g, " "));
+  const joined = panelBlocks.join(" ; ");
+  ok("C1 \u5168\u5C40\u9762\u677F\u89C4\u5219\u628A\u80CC\u666F\u6307\u5411\u552F\u4E00 owner", /background:\s*var\(--canvas-card-face\)/.test(joined), panelBlocks.length);
+  ok("C2 \u5168\u5C40\u9762\u677F\u89C4\u5219\u5173\u6389\u6BDB\u73BB\u7483", /backdrop-filter:\s*none/.test(joined));
+  ok(
+    "C3 \u6CA1\u6709\u4EFB\u4F55 BOM \u4E13\u5C5E\u7684\u9762\u8986\u76D6\uFF08\u96F6\u7279\u4F8B\uFF09",
+    !/\.node-params\.bom-panel\s*\{[^}]*(background|backdrop-filter)/.test(clean) && !clean.includes(".bom-ftable-wrap .table-node-grid th")
+  );
   const origTh = bodyStartingWith(".table-node-grid th[data-v-11564ed9]");
   ok(
     "C4 \u6807\u7684\u539F\u8868\u5934\u89C4\u5219\u4E00\u5B57\u672A\u6539\uFF08\u4ECD\u57FA\u4E8E empty-surface\uFF09",
@@ -237,29 +305,46 @@ function bodyStartingWith(prefix) {
   const card = /* @__PURE__ */ new Set(["biz-panel", "bom-card", "data-v-11564ed9", "@div"]);
   const other = /* @__PURE__ */ new Set(["node-params", "data-v-11564ed9", "@div"]);
   const win = (prop, own) => effective(rules, prop, own, anc);
+  const LIGHT = tokenMap(rules, [":root", ".stage[data-v-11564ed9]", ".stage"]);
+  const DARK = tokenMap(rules, [":root", ".theme-dark", ".stage[data-v-11564ed9]", ".stage", ".theme-dark .stage"]);
   const pBg = win("background", panel);
   const cBg = win("background", card);
-  ok("E1 \u4E0B\u5361\u7247\u751F\u6548\u5E95\u8272 = \u4E0A\u5361\u7247\u751F\u6548\u5E95\u8272", pBg.val === cBg.val && pBg.val.length > 0, { \u9762\u677F: `${pBg.val} \u2190 ${pBg.sel}`, \u5361\u7247: `${cBg.val} \u2190 ${cBg.sel}` });
-  ok("E2 \u751F\u6548\u5E95\u8272\u5C31\u662F\u6807\u51C6\u5361\u9762\u4EE4\u724C", /--canvas-unified-node-surface/.test(pBg.val), pBg);
+  ok(
+    "E1 \u4E0B\u5361\u7247\u751F\u6548\u5E95\u8272 = \u4E0A\u5361\u7247\u751F\u6548\u5E95\u8272\uFF08\u6BD4\u5F52\u7EA6\u540E\u7684 RGB\uFF09",
+    rgbaText(resolveColor(pBg.val, LIGHT)) === rgbaText(resolveColor(cBg.val, LIGHT)) && rgbaText(resolveColor(pBg.val, DARK)) === rgbaText(resolveColor(cBg.val, DARK)),
+    { \u6D45\u9762\u677F: rgbaText(resolveColor(pBg.val, LIGHT)), \u6D45\u5361\u7247: rgbaText(resolveColor(cBg.val, LIGHT)), \u6DF1\u9762\u677F: rgbaText(resolveColor(pBg.val, DARK)), \u6DF1\u5361\u7247: rgbaText(resolveColor(cBg.val, DARK)) }
+  );
+  ok(
+    "E2 \u751F\u6548\u5E95\u8272\u5B8C\u5168\u4E0D\u900F\u660E\uFF08\u03B1=1\uFF09",
+    Math.abs((resolveColor(pBg.val, LIGHT)?.[3] ?? 0) - 1) < 1e-3 && Math.abs((resolveColor(pBg.val, DARK)?.[3] ?? 0) - 1) < 1e-3,
+    { \u6D45: rgbaText(resolveColor(pBg.val, LIGHT)), \u6DF1: rgbaText(resolveColor(pBg.val, DARK)) }
+  );
   const pGlass = win("backdrop-filter", panel);
-  ok("E3 \u6BDB\u73BB\u7483\u771F\u7684\u88AB\u5173\u6389\uFF08\u504F\u9EC4/\u504F\u7070\u7684\u6765\u6E90\uFF09", /none/.test(pGlass.val), pGlass);
+  ok("E3 \u6BDB\u73BB\u7483\u771F\u7684\u88AB\u5173\u6389", pGlass.val === "" || /none/.test(pGlass.val), pGlass);
   const pBorder = win("border", panel);
   const cBorder = win("border", card);
   ok("E4 \u8FB9\u6846\u4E0E\u6807\u51C6\u5361\u4E00\u81F4", pBorder.val.replace(/\s+/g, "") === cBorder.val.replace(/\s+/g, ""), { \u9762\u677F: pBorder.val, \u5361\u7247: cBorder.val });
   const pShadow = win("box-shadow", panel);
   const cShadow = win("box-shadow", card);
   ok("E5 \u9634\u5F71\u4E0E\u6807\u51C6\u5361\u4E00\u81F4", pShadow.val.replace(/\s+/g, "") === cShadow.val.replace(/\s+/g, ""), { \u9762\u677F: pShadow.val, \u5361\u7247: cShadow.val });
-  const pRadius = win("border-radius", panel);
-  const cRadius = win("border-radius", card);
-  ok("E6 \u5706\u89D2\u4E0E\u6807\u51C6\u5361\u4E00\u81F4", pRadius.val.replace(/\s+/g, "") === cRadius.val.replace(/\s+/g, ""), { \u9762\u677F: pRadius.val, \u5361\u7247: cRadius.val });
-  const thOwn = /* @__PURE__ */ new Set(["data-v-11564ed9", "@th"]);
-  const thAnc = /* @__PURE__ */ new Set([...anc, "table-node-grid", "bom-ftable-wrap"]);
-  const thWin = effective(rules, "background", thOwn, thAnc);
-  ok("E7 BOM \u8868\u5934\u5E26\u57FA\u4E8E\u6807\u51C6\u5361\u9762\u7B97", /--canvas-unified-node-surface/.test(thWin.val), thWin);
+  const rOf = (v, t) => v.trim() === "" ? "" : v.startsWith("var(") ? tokenValue(/var\((--[\w-]+)/.exec(v)[1], t) || v : v;
+  const pRadius = rOf(win("border-radius", panel).val, LIGHT);
+  const cRadius = rOf(win("border-radius", card).val, LIGHT);
+  ok("E6 \u5706\u89D2\u4E0E\u6807\u51C6\u5361\u4E00\u81F4\uFF08\u5F52\u7EA6\u540E\uFF09", pRadius.replace(/\s+/g, "") === cRadius.replace(/\s+/g, ""), { \u9762\u677F: pRadius, \u5361\u7247: cRadius });
+  const thWin = effective(rules, "background", /* @__PURE__ */ new Set(["data-v-11564ed9", "@th"]), /* @__PURE__ */ new Set([...anc, "table-node-grid"]));
+  ok(
+    "E7 \u8868\u5934\u5E26\u57FA\u4E8E\u540C\u4E00\u4E2A\u9762\uFF08empty-surface \u6307\u5411 card-face\uFF09",
+    /--canvas-empty-surface|--canvas-card-face/.test(thWin.val) && /var\(--canvas-card-face\)/.test(tokenMap(rules, [":root"]).get("--canvas-empty-surface") ?? ""),
+    { \u89C4\u5219: thWin.sel, \u503C: thWin.val }
+  );
   const oBg = win("background", other);
+  ok(
+    "E8 \u5176\u4ED6\u5361\u7684\u4E0B\u5361\u7247\u4E0E BOM \u7684\u4E0B\u5361\u7247\u540C\u9762",
+    rgbaText(resolveColor(oBg.val, LIGHT)) === rgbaText(resolveColor(pBg.val, LIGHT)) && rgbaText(resolveColor(oBg.val, DARK)) === rgbaText(resolveColor(pBg.val, DARK)),
+    { \u5176\u4ED6: rgbaText(resolveColor(oBg.val, LIGHT)), BOM: rgbaText(resolveColor(pBg.val, LIGHT)) }
+  );
   const oGlass = win("backdrop-filter", other);
-  ok("E8 \u522B\u7684\u5361\u4E0B\u9762\u677F\u4ECD\u662F\u6807\u7684\u7684 composer", /--canvas-composer-surface/.test(oBg.val), oBg);
-  ok("E9 \u522B\u7684\u5361\u4E0B\u9762\u677F\u6BDB\u73BB\u7483\u4ECD\u5728\uFF08\u6211\u6CA1\u5168\u5C40\u5173\uFF09", /blur/.test(oGlass.val), oGlass);
+  ok("E9 \u5176\u4ED6\u5361\u7684\u4E0B\u5361\u7247\u4E5F\u5173\u4E86\u6BDB\u73BB\u7483\uFF08\u5168\u5C40\u4E00\u81F4\uFF09", oGlass.val === "" || /none/.test(oGlass.val), oGlass.val);
   ok(
     "E10 \u6807\u7684\u539F\u6BDB\u73BB\u7483\u89C4\u5219\u672A\u5220\uFF08\u53EA\u88AB\u8986\u76D6\uFF09",
     rules.some((r) => r.sel === ".node-params[data-v-11564ed9]" && /blur\(20px\)/.test(r.body))

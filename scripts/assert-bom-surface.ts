@@ -12,7 +12,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { parseRules, effective } from "./lib/cssCascade";
+import { parseRules, effective, tokenMap, resolveColor, rgbaText, tokenValue, type Rgba } from "./lib/cssCascade";
 
 let pass = 0;
 let fail = 0;
@@ -104,14 +104,18 @@ function bodyStartingWith(prefix: string): string {
             /className="bom-card"/.test(readFileSync("src/app/editor/business/bom/BomNode.tsx", "utf8")));
 }
 
-/* ══════ C 下卡片底色统一（做法照标的先例，且只在 BOM 作用域）══════ */
+/* ══════ C 下卡片 = 标准卡面（用户 2026-11-12 三次定稿后的做法：全局一条，零特例）══════
+ * 原先这里是「给 BOM 单独打补丁」的两条断言；改成全局统一后，
+ * 特例必须为 0，所以这里反过来验「不再有 BOM 专属的面覆盖」。
+ */
 {
-    /* 同名选择器可能有多块（一条管网格布局、一条管底色），所以看「是否存在某块」而不是取第一块 */
-    const npBlocks = bodyStartingWith(".node-params.bom-panel");
-    ok("C1 下卡片面板改用标准卡面", /background: ?var\(--canvas-unified-node-surface\)/.test(npBlocks), npBlocks.slice(0, 90));
-    const thBlocks = bodyStartingWith(".bom-ftable-wrap .table-node-grid th");
-    ok("C2 BOM 表头带基于同一个面算", /color-mix\(in srgb, ?var\(--ink\) 4\.5%, ?var\(--canvas-unified-node-surface\)\)/.test(thBlocks), thBlocks.slice(0, 110));
-    ok("C3 覆盖只作用于 BOM 下卡片（选择器带 bom 前缀）", thBlocks.length > 0 && clean.includes(".bom-ftable-wrap .table-node-grid th"));
+    const panelBlocks = [...clean.matchAll(/\.node-params\[data-v-11564ed9\]\s*\{([^}]*)\}/g)].map((x) => x[1].replace(/\s+/g, " "));
+    const joined = panelBlocks.join(" ; ");
+    ok("C1 全局面板规则把背景指向唯一 owner", /background:\s*var\(--canvas-card-face\)/.test(joined), panelBlocks.length);
+    ok("C2 全局面板规则关掉毛玻璃", /backdrop-filter:\s*none/.test(joined));
+    ok("C3 没有任何 BOM 专属的面覆盖（零特例）",
+        !/\.node-params\.bom-panel\s*\{[^}]*(background|backdrop-filter)/.test(clean) &&
+            !clean.includes(".bom-ftable-wrap .table-node-grid th"));
 
     /* 关键：标的原规则不能被顺手改掉 ——
        bodyStartingWith 只取「以该选择器开头」的块，所以我那条 .bom-ftable-wrap 前缀的覆盖不算 */
@@ -168,13 +172,26 @@ function bodyStartingWith(prefix: string): string {
 
     const win = (prop: string, own: Set<string>) => effective(rules, prop, own, anc);
 
+    /*
+     * ⚠ 这里比的是**归约后的具体颜色**，不是令牌名 ——
+     *   上一轮只比名字导致反复误判（var(--canvas-card-face) 与 var(--canvas-unified-node-surface)
+     *   名字不同、值相同，比名字会报"不一致"）。
+     */
+    const LIGHT = tokenMap(rules, [":root", ".stage[data-v-11564ed9]", ".stage"]);
+    const DARK = tokenMap(rules, [":root", ".theme-dark", ".stage[data-v-11564ed9]", ".stage", ".theme-dark .stage"]);
+
     const pBg = win("background", panel);
     const cBg = win("background", card);
-    ok("E1 下卡片生效底色 = 上卡片生效底色", pBg.val === cBg.val && pBg.val.length > 0, { 面板: `${pBg.val} ← ${pBg.sel}`, 卡片: `${cBg.val} ← ${cBg.sel}` });
-    ok("E2 生效底色就是标准卡面令牌", /--canvas-unified-node-surface/.test(pBg.val), pBg);
+    ok("E1 下卡片生效底色 = 上卡片生效底色（比归约后的 RGB）",
+        rgbaText(resolveColor(pBg.val, LIGHT)) === rgbaText(resolveColor(cBg.val, LIGHT)) &&
+            rgbaText(resolveColor(pBg.val, DARK)) === rgbaText(resolveColor(cBg.val, DARK)),
+        { 浅面板: rgbaText(resolveColor(pBg.val, LIGHT)), 浅卡片: rgbaText(resolveColor(cBg.val, LIGHT)), 深面板: rgbaText(resolveColor(pBg.val, DARK)), 深卡片: rgbaText(resolveColor(cBg.val, DARK)) });
+    ok("E2 生效底色完全不透明（α=1）",
+        Math.abs((resolveColor(pBg.val, LIGHT)?.[3] ?? 0) - 1) < 0.001 && Math.abs((resolveColor(pBg.val, DARK)?.[3] ?? 0) - 1) < 0.001,
+        { 浅: rgbaText(resolveColor(pBg.val, LIGHT)), 深: rgbaText(resolveColor(pBg.val, DARK)) });
 
     const pGlass = win("backdrop-filter", panel);
-    ok("E3 毛玻璃真的被关掉（偏黄/偏灰的来源）", /none/.test(pGlass.val), pGlass);
+    ok("E3 毛玻璃真的被关掉", pGlass.val === "" || /none/.test(pGlass.val), pGlass);
 
     const pBorder = win("border", panel);
     const cBorder = win("border", card);
@@ -184,21 +201,26 @@ function bodyStartingWith(prefix: string): string {
     const cShadow = win("box-shadow", card);
     ok("E5 阴影与标准卡一致", pShadow.val.replace(/\s+/g, "") === cShadow.val.replace(/\s+/g, ""), { 面板: pShadow.val, 卡片: cShadow.val });
 
-    const pRadius = win("border-radius", panel);
-    const cRadius = win("border-radius", card);
-    ok("E6 圆角与标准卡一致", pRadius.val.replace(/\s+/g, "") === cRadius.val.replace(/\s+/g, ""), { 面板: pRadius.val, 卡片: cRadius.val });
+    /* 圆角同样要归约（var(--r-lg) 就是 16px，比字符串会误报）*/
+    const rOf = (v: string, t: Map<string, string>) => (v.trim() === "" ? "" : v.startsWith("var(") ? tokenValue(/var\((--[\w-]+)/.exec(v)![1], t) || v : v);
+    const pRadius = rOf(win("border-radius", panel).val, LIGHT);
+    const cRadius = rOf(win("border-radius", card).val, LIGHT);
+    ok("E6 圆角与标准卡一致（归约后）", pRadius.replace(/\s+/g, "") === cRadius.replace(/\s+/g, ""), { 面板: pRadius, 卡片: cRadius });
 
-    /* 表头带：生效值必须基于同一个面 */
-    const thOwn = new Set(["data-v-11564ed9", "@th"]);
-    const thAnc = new Set([...anc, "table-node-grid", "bom-ftable-wrap"]);
-    const thWin = effective(rules, "background", thOwn, thAnc);
-    ok("E7 BOM 表头带基于标准卡面算", /--canvas-unified-node-surface/.test(thWin.val), thWin);
+    /* 表头带：现在没有 BOM 特例，标的原规则基于 empty-surface，而 empty-surface 就是卡面 */
+    const thWin = effective(rules, "background", new Set(["data-v-11564ed9", "@th"]), new Set([...anc, "table-node-grid"]));
+    ok("E7 表头带基于同一个面（empty-surface 指向 card-face）",
+        /--canvas-empty-surface|--canvas-card-face/.test(thWin.val) && /var\(--canvas-card-face\)/.test(tokenMap(rules, [":root"]).get("--canvas-empty-surface") ?? ""),
+        { 规则: thWin.sel, 值: thWin.val });
 
-    /* 其他卡必须完全不受影响（只作用在 BOM 那条）*/
+    /* 所有下卡片面板统一（不再区分 BOM 与其他）*/
     const oBg = win("background", other);
+    ok("E8 其他卡的下卡片与 BOM 的下卡片同面",
+        rgbaText(resolveColor(oBg.val, LIGHT)) === rgbaText(resolveColor(pBg.val, LIGHT)) &&
+            rgbaText(resolveColor(oBg.val, DARK)) === rgbaText(resolveColor(pBg.val, DARK)),
+        { 其他: rgbaText(resolveColor(oBg.val, LIGHT)), BOM: rgbaText(resolveColor(pBg.val, LIGHT)) });
     const oGlass = win("backdrop-filter", other);
-    ok("E8 别的卡下面板仍是标的的 composer", /--canvas-composer-surface/.test(oBg.val), oBg);
-    ok("E9 别的卡下面板毛玻璃仍在（我没全局关）", /blur/.test(oGlass.val), oGlass);
+    ok("E9 其他卡的下卡片也关了毛玻璃（全局一致）", oGlass.val === "" || /none/.test(oGlass.val), oGlass.val);
 
     /* 标的原毛玻璃规则必须还在文件里（只是被压住，不是被我删）*/
     /* 标的原毛玻璃规则必须还在文件里（只是被压在下面，不是被我删）*/
