@@ -3757,6 +3757,36 @@ ok("D1 TRANSFORM_ROLE = transform", TRANSFORM_ROLE === "transform");
 ok("F1 \u5176\u5B83\u8282\u70B9\u4ECD\u6CE8\u518C\u5728\u603B\u6E05\u5355", ["BOM_BUSINESS_NODES", "LAYOUT_BUSINESS_NODES", "CONTOUR_BUSINESS_NODES", "TABLE_BUSINESS_NODES", "PANEL_BUSINESS_NODES", "IMAGE_BUSINESS_NODES"].every((k) => INDEX_SRC.includes(k)));
 ok("F2 BOM \u8282\u70B9\u4ECD\u5728", INDEX_SRC.includes("BOM_BUSINESS_NODES"));
 ok("F3 colPercents \u4ECD\u53EF\u7528", colPercents([1, 1]).join(",") === "50.0000%,50.0000%");
+{
+  const CSS = readFileSyncNode("src/styles/canvas-app.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const bodyOf = (sel) => {
+    const i = CSS.indexOf(sel);
+    if (i < 0) return "";
+    const open = CSS.indexOf("{", i);
+    const close = CSS.indexOf("}", open);
+    return CSS.slice(open + 1, close);
+  };
+  const body = bodyOf(".transform-card-body[data-v-11564ed9]");
+  ok("G1 \u5361\u9762\u5706\u89D2\u7528\u4EE4\u724C --r-lg", /border-radius:\s*var\(--r-lg\)/.test(body), body.slice(0, 120));
+  ok("G2 \u5361\u9762\u5E95\u8272\u7528\u4EE4\u724C --canvas-unified-node-surface", /background:\s*var\(--canvas-unified-node-surface\)/.test(body));
+  ok("G3 \u5361\u9762\u8FB9\u6846\u8D70 --line", /border:\s*1px solid var\(--line\)/.test(body));
+  ok("G4 \u5361\u9762\u9634\u5F71\u8D70 --canvas-card-shadow", /box-shadow:\s*var\(--canvas-card-shadow\)/.test(body));
+  ok("G5 \u5361\u9762\u6587\u5B57\u8D70 --ink", /(^|;)\s*color:\s*var\(--ink\)/.test(body));
+  const on = bodyOf(".tf-tabs button.on[data-v-11564ed9]");
+  ok("G6 \u9875\u7B7E\u9009\u4E2D\u6001\u8D70 --solid/--ink", /background:\s*var\(--solid\)/.test(on) && /color:\s*var\(--ink\)/.test(on), on.slice(0, 120));
+  ok("G7 \u9875\u7B7E\u6709 hover\uFF08--canvas-param-hover\uFF09", /var\(--canvas-param-hover\)/.test(bodyOf(".tf-tabs button[data-v-11564ed9]:hover")));
+  ok("G8 \u5C31\u7EEA\u6001\u8D70 --good", /color:\s*var\(--good\)/.test(bodyOf(".tf-head > i.tf-ok[data-v-11564ed9]")));
+  ok("G9 \u8B66\u793A\u6001\u8D70 --warn", /color:\s*var\(--warn\)/.test(bodyOf(".tf-head > i.tf-warn[data-v-11564ed9]")));
+  const literals = [];
+  const re = /\.(transform-[a-z0-9-]+|tf-[a-z0-9-]+)[^{]*\{([^}]*)\}/g;
+  for (const m of CSS.matchAll(re)) {
+    for (const d of m[2].split(";")) {
+      if (!/^(color|background|background-color|border-color|border|box-shadow|fill|stroke)\b/.test(d.trim())) continue;
+      if (/[#][0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/.test(d)) literals.push(`${m[1].slice(0, 40)}: ${d.trim().slice(0, 60)}`);
+    }
+  }
+  ok("G10 \u53D8\u6362\u5361\u989C\u8272\u58F0\u660E\u65E0\u5B57\u9762\u8272\u503C", literals.length === 0, literals.slice(0, 6));
+}
 console.log(`
 [\u53D8\u6362\u8282\u70B9\u9AA8\u67B6] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
 if (fail) process.exit(1);

@@ -29,13 +29,6 @@ ok("B2 type 用常量", spec?.definition.type === BUSINESS_NODE_TYPES.transform)
 ok("B3 kind=panel", spec?.definition.kind === "panel");
 ok("B4 有输入 rows", spec?.definition.inputs?.[0]?.id === "rows");
 ok("B5 有输出 rows（与输入同构）", spec?.definition.outputs?.[0]?.id === "rows");
-/* 阶段 4 加入 6 组操作控件后放宽加高（原 760×420 放不下控件）*/
-/*
- * B6 尺寸：430×470 —— 与标的 Midjourney 卡一致（源码 L51790-51791 的 w:430, h:470）。
- * 2026-11-12 用户定：变换卡外形按标的 MJ 卡来，尺寸也对齐；
- * 控件多时的做法改成"卡片内部滚动"（标的 .midjourney-card-body 就是 overflow:auto），
- * 所以不再是原来的 820×560。
- */
 /*
  * B6 尺寸：360×470 —— 与标的 Midjourney 卡一致。
  *   宽度 360：标的 @container (max-width:340px) 会把引擎行/设置行切成单列，
@@ -117,6 +110,52 @@ import { REVIEW_HEADERS } from "@/app/editor/business/reviewRows";
 ok("F1 其它节点仍注册在总清单", ["BOM_BUSINESS_NODES", "LAYOUT_BUSINESS_NODES", "CONTOUR_BUSINESS_NODES", "TABLE_BUSINESS_NODES", "PANEL_BUSINESS_NODES", "IMAGE_BUSINESS_NODES"].every((k) => INDEX_SRC.includes(k)));
 ok("F2 BOM 节点仍在", INDEX_SRC.includes("BOM_BUSINESS_NODES"));
 ok("F3 colPercents 仍可用", colPercents([1, 1]).join(",") === "50.0000%,50.0000%");
+
+/* ══════ G 设计令牌对齐项目标准卡（防硬编码回归）══════
+ *
+ * 用户 2026-11-12：变换卡除了"内部排版布局"和"卡片尺寸"，
+ * 圆角 / 底色 / 文字色 / 交互态一律对齐项目标准卡（.biz-panel 那一套），
+ * 且颜色只能来自令牌（:root / .theme-dark 各自给值，深浅两套自然一致）。
+ */
+{
+    const CSS = readFileSyncNode("src/styles/canvas-app.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    /** 取某选择器的规则体（简单查找：选择器 + 到下一个 } 之间）*/
+    const bodyOf = (sel: string): string => {
+        const i = CSS.indexOf(sel);
+        if (i < 0) return "";
+        const open = CSS.indexOf("{", i);
+        const close = CSS.indexOf("}", open);
+        return CSS.slice(open + 1, close);
+    };
+
+    const body = bodyOf(".transform-card-body[data-v-11564ed9]");
+    ok("G1 卡面圆角用令牌 --r-lg", /border-radius:\s*var\(--r-lg\)/.test(body), body.slice(0, 120));
+    ok("G2 卡面底色用令牌 --canvas-unified-node-surface", /background:\s*var\(--canvas-unified-node-surface\)/.test(body));
+    ok("G3 卡面边框走 --line", /border:\s*1px solid var\(--line\)/.test(body));
+    ok("G4 卡面阴影走 --canvas-card-shadow", /box-shadow:\s*var\(--canvas-card-shadow\)/.test(body));
+    ok("G5 卡面文字走 --ink", /(^|;)\s*color:\s*var\(--ink\)/.test(body));
+
+    /* 页签选中态 = 项目标准（solid 底 + ink 字），不是蓝色 param-active */
+    const on = bodyOf(".tf-tabs button.on[data-v-11564ed9]");
+    ok("G6 页签选中态走 --solid/--ink", /background:\s*var\(--solid\)/.test(on) && /color:\s*var\(--ink\)/.test(on), on.slice(0, 120));
+    /* 页签要有 hover（深色模式也要有反馈）*/
+    ok("G7 页签有 hover（--canvas-param-hover）", /var\(--canvas-param-hover\)/.test(bodyOf(".tf-tabs button[data-v-11564ed9]:hover")));
+
+    /* 状态胶囊语义色走令牌 */
+    ok("G8 就绪态走 --good", /color:\s*var\(--good\)/.test(bodyOf(".tf-head > i.tf-ok[data-v-11564ed9]")));
+    ok("G9 警示态走 --warn", /color:\s*var\(--warn\)/.test(bodyOf(".tf-head > i.tf-warn[data-v-11564ed9]")));
+
+    /* 全局：变换卡规则里不许出现字面色值（transparent 除外）*/
+    const literals: string[] = [];
+    const re = /\.(transform-[a-z0-9-]+|tf-[a-z0-9-]+)[^{]*\{([^}]*)\}/g;
+    for (const m of CSS.matchAll(re)) {
+        for (const d of m[2].split(";")) {
+            if (!/^(color|background|background-color|border-color|border|box-shadow|fill|stroke)\b/.test(d.trim())) continue;
+            if (/[#][0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/.test(d)) literals.push(`${m[1].slice(0, 40)}: ${d.trim().slice(0, 60)}`);
+        }
+    }
+    ok("G10 变换卡颜色声明无字面色值", literals.length === 0, literals.slice(0, 6));
+}
 
 console.log(`\n[变换节点骨架] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);
 if (fail) process.exit(1);
