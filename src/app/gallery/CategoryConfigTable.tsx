@@ -265,7 +265,7 @@ export function CategoryConfigTable() {
                     </select>
                 </label>
                 <div className="category-rule-actions" {...V}>
-                    <button type="button" className="primary" disabled={busy} onClick={stageDraft} {...V}>
+                    <button type="button" className="category-rule-primary" disabled={busy} onClick={stageDraft} {...V}>
                         加入待保存
                     </button>
                     <button type="button" disabled={busy || !saved.length} onClick={() => void commit()} {...V}>
@@ -354,7 +354,7 @@ export function CategoryConfigTable() {
                                             改
                                         </button>
                                         {staged ? (
-                                            <button type="button" className="danger" {...V} onClick={() => dropStaged(r.category)}>
+                                            <button type="button" {...V} onClick={() => dropStaged(r.category)}>
                                                 撤销
                                             </button>
                                         ) : null}
