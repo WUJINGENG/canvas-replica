@@ -18662,7 +18662,9 @@ function createCostProBackend(fetchImpl = fetch) {
         mine: true,
         updatedAt: r2.updated_at,
         // 后端只给数量（不含 graph）；拿不到就当 0，不猜
-        cardCount: Number(r2.card_count) || 0
+        cardCount: Number(r2.card_count) || 0,
+        // 封面 = 该画布的产品主图路径；没有就是空（列表渲染占位）
+        thumbnailPath: String(r2.thumbnail_path ?? "")
       }));
     },
     async createCanvas(input) {
