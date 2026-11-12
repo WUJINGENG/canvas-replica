@@ -101,9 +101,31 @@ export type ProjectCardProps = {
     onRestore?: () => void;
     /** 永久删除（trash 模式专用，不可恢复）*/
     onPurge?: () => void;
+    /**
+     * 编辑（多选）模式中的这张卡（标的 Be.value）：
+     * 左上出现圆形勾选圈，点卡片 = 勾选/取消，不再打开画布。
+     */
+    selecting?: boolean;
+    /** 已被选中（标的 Oe.value.has(id)） */
+    selected?: boolean;
+    /** 勾选/取消（标的 W6） */
+    onToggleSelect?: () => void;
 };
 
-export function ProjectCard({ project, onOpen, onClone, onRename, onDelete, busy, trash = false, onRestore, onPurge }: ProjectCardProps) {
+export function ProjectCard({
+    project,
+    onOpen,
+    onClone,
+    onRename,
+    onDelete,
+    busy,
+    trash = false,
+    onRestore,
+    onPurge,
+    selecting = false,
+    selected = false,
+    onToggleSelect,
+}: ProjectCardProps) {
     /** 标题就地编辑态 */
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState(project.title);
@@ -144,9 +166,44 @@ export function ProjectCard({ project, onOpen, onClone, onRename, onDelete, busy
           ];
 
     return (
-        <article className={["project", trash ? "project-trash" : ""].filter(Boolean).join(" ")} {...V}>
-            {/* 回收站里点缩略图不打开画布（标的同一处先判是否为 trash）*/}
-            <div className="thumb" onClick={trash ? undefined : onOpen} {...V}>
+        <article
+            className={[
+                "project",
+                trash ? "project-trash" : "",
+                /* 标的 L67172-67173：选中加 project-selected，编辑中加 project-selecting */
+                selecting && selected ? "project-selected" : "",
+                selecting ? "project-selecting" : "",
+            ]
+                .filter(Boolean)
+                .join(" ")}
+            {...V}
+        >
+            {/*
+             * 缩略图点击（标的 L67178）：
+             *   回收站 → 什么都不做；编辑模式 → 勾选/取消；正常 → 打开画布。
+             */}
+            <div
+                className="thumb"
+                onClick={trash ? undefined : selecting ? onToggleSelect : onOpen}
+                {...V}
+            >
+                {/* 编辑模式的勾选圈（标的 L67183-67199：.gallery-select-toggle，选中加 .selected 并显示 ✓）*/}
+                {selecting ? (
+                    <button
+                        type="button"
+                        className={["gallery-select-toggle", selected ? "selected" : ""].filter(Boolean).join(" ")}
+                        aria-label={selected ? `取消选择${project.title}` : `选择${project.title}`}
+                        aria-pressed={selected}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleSelect?.();
+                        }}
+                        {...V}
+                    >
+                        {selected ? "✓" : ""}
+                    </button>
+                ) : null}
                 {/*
                  * 有产品主图 → <img>（标的「有图」分支）；没有 → 标的原样的 .thumb-empty（✦ + 空项目）。
                  * 取图中先不闪空态（loading），取失败才落空态，避免"有主图却显示空项目"。

@@ -26,6 +26,14 @@ export type GalleryProject = {
     thumbUrl?: string;
     /** 产品主图附件路径（要带 token 取字节；空 = 没主图）*/
     thumbPath?: string;
+    /**
+     * 原始更新时间（ISO）。
+     * 「最近使用」按它排序（标的 L45228-45232：updatedAt 倒序取 12 个）——
+     * 不能用 dateLabel（那是给人看的文本，拿来排序是第二个口径）。
+     */
+    updatedAt?: string;
+    /** 所属分组 id（侧栏「我的分组」过滤用；空 = 未归类）*/
+    groupId?: string;
 };
 
 /** 可见范围徽标文案（活体实测 private → 「仅自己」） */

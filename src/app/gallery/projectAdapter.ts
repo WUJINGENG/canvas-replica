@@ -49,5 +49,8 @@ export function toGalleryProject(p: Project): GalleryProject {
          * 由卡片自己换成 blob URL —— 与图片卡同一个取图口。
          */
         thumbPath: p.thumbnailPath || "",
+        /* 排序/过滤用的原始值（dateLabel 只给人看，不参与计算）*/
+        updatedAt: p.updatedAt,
+        groupId: p.groupId || "",
     };
 }

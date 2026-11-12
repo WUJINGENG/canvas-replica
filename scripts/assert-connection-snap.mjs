@@ -18748,8 +18748,47 @@ function createCostProBackend(fetchImpl = fetch) {
         // 后端只给数量（不含 graph）；拿不到就当 0，不猜
         cardCount: Number(r2.card_count) || 0,
         // 封面 = 该画布的产品主图路径；没有就是空（列表渲染占位）
-        thumbnailPath: String(r2.thumbnail_path ?? "")
+        thumbnailPath: String(r2.thumbnail_path ?? ""),
+        groupId: String(r2.group_id ?? "")
       }));
+    },
+    /* ── 画布分组（后端表 canvas_groups；口径见 controllers/v2/canvasController.js）── */
+    async listGroups() {
+      const res = await api("/canvas/groups");
+      return (res?.data ?? []).map((g) => ({
+        id: g.id,
+        name: g.name,
+        isDefault: Boolean(g.is_default),
+        canvasCount: Number(g.canvas_count) || 0
+      }));
+    },
+    async createGroup(name) {
+      const res = await api("/canvas/groups", { method: "POST", body: JSON.stringify({ name }) });
+      const g = res?.data;
+      if (!g?.id) throw new CanvasApiError("\u65B0\u5EFA\u5206\u7EC4\u6CA1\u62FF\u5230 id", 500);
+      return {
+        id: g.id,
+        name: g.name,
+        isDefault: Boolean(g.is_default),
+        canvasCount: Number(g.canvas_count) || 0
+      };
+    },
+    async renameGroup(groupId, name) {
+      await api(`/canvas/groups/${encodeURIComponent(groupId)}`, {
+        method: "PUT",
+        body: JSON.stringify({ name })
+      });
+    },
+    async deleteGroup(groupId, mode) {
+      const q = mode ? `?mode=${mode}` : "";
+      await api(`/canvas/groups/${encodeURIComponent(groupId)}${q}`, { method: "DELETE" });
+    },
+    async moveCanvases(canvasIds, groupId) {
+      const res = await api("/canvas/move", {
+        method: "POST",
+        body: JSON.stringify({ ids: canvasIds, groupId })
+      });
+      return { moved: Number(res?.data?.moved) || 0 };
     },
     async createCanvas(input) {
       const res = await api("/canvas", {

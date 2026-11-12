@@ -24,6 +24,7 @@ import { V } from "@/shared/scopes";
 import { GalleryView } from "./gallery/GalleryView";
 import type { GalleryProject } from "./gallery/types";
 import type { NavKey } from "./gallery/GallerySidebar";
+import type { CanvasGroup } from "./platform/backend";
 import { toGalleryProject } from "./gallery/projectAdapter";
 import { EditorShell } from "./editor/EditorShell";
 import { getBackend, type CanvasDoc } from "./platform/backend";
@@ -103,6 +104,10 @@ export function CanvasAppRoot() {
     const [agentOpen, setAgentOpen] = useState(false);
     /** 标的 J.value：侧栏当前导航项 */
     const [nav, setNav] = useState<NavKey>("all");
+    /** 标的 me.value：当前选中的分组 id（空 = 不按分组过滤，看全部画布） */
+    const [activeGroupId, setActiveGroupId] = useState("");
+    /** 画布分组（后端 canvas_groups；默认分组永远存在、不可改名不可删） */
+    const [groups, setGroups] = useState<CanvasGroup[]>([]);
 
     /** 拉列表（唯一实现：打开返回、新建返回、回到首页都调它） */
     const refreshProjects = useCallback(async () => {
@@ -317,6 +322,95 @@ export function CanvasAppRoot() {
         void refreshTrash();
     }, [refreshTrash]);
 
+    /**
+     * 拉分组列表。
+     * 与 refreshProjects 同一时机（进首页、增删改之后）—— 分组计数由后端算，
+     * 前端不自己数画布，避免两处口径（见后端 listCanvasGroups）。
+     */
+    const refreshGroups = useCallback(async () => {
+        try {
+            setGroups(await getBackend().listGroups());
+        } catch {
+            /* 拉不到就清空显示，不打断主流程（错误由列表那边统一报） */
+            setGroups([]);
+        }
+    }, []);
+
+    /** 新建分组（标的 fA：prompt 拿名字 → 建 → 选中新分组） */
+    const createGroup = useCallback(async () => {
+        const name = window.prompt("新建分组\n例如：沙发、软床");
+        const t = (name ?? "").trim();
+        if (!t) return;
+        try {
+            const g = await getBackend().createGroup(t);
+            await Promise.all([refreshGroups(), refreshProjects()]);
+            setActiveGroupId(g.id);
+            setNav("all");
+            setError(null);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : String(e));
+        }
+    }, [refreshGroups, refreshProjects]);
+
+    /** 重命名分组（标的 vA：默认分组直接 return，不给改） */
+    const renameGroup = useCallback(
+        async (id: string, current: string) => {
+            if (groups.find((x) => x.id === id)?.isDefault) return;
+            const name = window.prompt("重命名分组", current);
+            const t = (name ?? "").trim();
+            if (!t || t === current) return;
+            try {
+                await getBackend().renameGroup(id, t);
+                await refreshGroups();
+                setError(null);
+            } catch (e) {
+                setError(e instanceof Error ? e.message : String(e));
+            }
+        },
+        [groups, refreshGroups],
+    );
+
+    /**
+     * 删除分组（标的 gA + z6）。
+     * mode 由调用方（侧栏的对话框）决定：
+     *   · 分组里有画布 → "move" = 画布移到默认分组；"delete" = 画布一起进回收站
+     *   · 空分组 → 不传 mode，后端直接删
+     * 默认分组由后端拒绝（400），这里不重复判（口径唯一）。
+     */
+    const deleteGroup = useCallback(
+        async (id: string, mode?: "move" | "delete") => {
+            try {
+                await getBackend().deleteGroup(id, mode);
+                if (activeGroupId === id) setActiveGroupId("");
+                await Promise.all([refreshGroups(), refreshProjects(), refreshTrash()]);
+                setError(null);
+            } catch (e) {
+                setError(e instanceof Error ? e.message : String(e));
+            }
+        },
+        [activeGroupId, refreshGroups, refreshProjects, refreshTrash],
+    );
+
+    /** 批量移动画布到分组（标的 IA：移动后清选择、退出编辑，并回报 moved） */
+    const moveCanvases = useCallback(
+        async (ids: string[], groupId: string) => {
+            try {
+                const { moved } = await getBackend().moveCanvases(ids, groupId);
+                await Promise.all([refreshGroups(), refreshProjects()]);
+                setError(null);
+                return moved;
+            } catch (e) {
+                setError(e instanceof Error ? e.message : String(e));
+                return 0;
+            }
+        },
+        [refreshGroups, refreshProjects],
+    );
+
+    useEffect(() => {
+        void refreshGroups();
+    }, [refreshGroups]);
+
     /** 返回画廊（标的 `Ny` L48560–L48590：关 Agent、清临时态、Z.value="gallery"），并刷新列表 */
     const backToGallery = useCallback(() => {
         setAgentOpen(false);
@@ -338,7 +432,14 @@ export function CanvasAppRoot() {
                 <GalleryView
                     version="1.0.351"
                     active={nav}
-                    onNav={setNav}
+                    onNav={(k) => {
+                        /*
+                         * 标的 Yd(view, groupId=null)：切导航项同时清掉分组过滤。
+                         * 不清的话，点了「全部画布」却还停在某个分组里（第二个口径）。
+                         */
+                        setActiveGroupId("");
+                        setNav(k);
+                    }}
                     projects={projects}
                     onOpenProject={(id) => void openProject(id)}
                     onCreateCanvas={() => void createCanvas()}
@@ -349,6 +450,17 @@ export function CanvasAppRoot() {
                     onRestoreProject={(id) => void restoreTrashProject(id)}
                     onPurgeProject={(id) => void purgeTrashProject(id)}
                     busyProjectId={busyProjectId}
+                    groups={groups}
+                    activeGroupId={activeGroupId}
+                    onSelectGroup={(id) => {
+                        /* 标的 Yd("mine", id)：选分组同时把视图切回画布列表 */
+                        setActiveGroupId(id);
+                        setNav("all");
+                    }}
+                    onCreateGroup={() => void createGroup()}
+                    onRenameGroup={(id, name) => void renameGroup(id, name)}
+                    onDeleteGroup={(id, mode) => void deleteGroup(id, mode)}
+                    onMoveCanvases={moveCanvases}
                     appearance={appearance}
                     onAppearanceToggle={() => setMode(appearance === "dark" ? "light" : "dark")}
                 />

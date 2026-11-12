@@ -18,6 +18,21 @@
  *   本文件照抄：非 2xx 一律抛 CanvasApiError，由调用方决定怎么显示。
  */
 
+/**
+ * 画布分组（源项目 projectPages 口径，2026-11-12 接通后端真实表 canvas_groups）。
+ *
+ * 源项目规则（app-deobfuscated.js L49820-50010）：
+ *   · 每个用户有且只有一个 isDefault 的默认分组，不能改名、不能删除
+ *   · 删除有画布的分组时后端返回 409，要用户在「移到默认分组 / 一起删除」之间选
+ */
+export type CanvasGroup = {
+    id: string;
+    name: string;
+    isDefault: boolean;
+    /** 该分组下未删除的画布数（后端算好，前端不再数）*/
+    canvasCount: number;
+};
+
 export type Project = {
     id: string;
     name: string;
@@ -37,12 +52,22 @@ export type Project = {
      * 缺省 0 = "拿不到数量"，不是"确实是空画布"—— 组件里按 0 显示，与标的"空项目"一致。
      */
     cardCount?: number;
+    /**
+     * 所属分组 id（源项目 projectId）。
+     * 后端 listCanvases 的 group_id；空 = 还没归类（前端按默认分组处理）。
+     */
+    groupId?: string;
 };
 export type CanvasDocMeta = {
     id: string;
     projectId: string;
     title: string;
     updatedAt?: string;
+    /**
+     * 所属分组 id（演示模式内存表用；真实后端从 canvas_documents.group_id 读）。
+     * 只有 mock 的 moveCanvases 会写它，真实链路走 /canvas/move。
+     */
+    groupId?: string;
     /**
      * 乐观锁版本号（后端 canvas_documents.revision）。
      * ★ 保存必须回传它：后端 `saveCanvas` 缺 revision 直接 400，
@@ -239,6 +264,20 @@ export interface Backend {
      * 别处要改名请调这里，不要自己拼 PUT。
      */
     renameCanvas(canvasId: string, title: string): Promise<void>;
+    /** 分组列表（GET /canvas/groups）：后端保证默认分组存在 */
+    listGroups(): Promise<CanvasGroup[]>;
+    /** 新建分组（POST /canvas/groups） */
+    createGroup(name: string): Promise<CanvasGroup>;
+    /** 重命名分组（PUT /canvas/groups/:id）；默认分组后端会拒 */
+    renameGroup(groupId: string, name: string): Promise<void>;
+    /**
+     * 删除分组（DELETE /canvas/groups/:id?mode=）。
+     * mode 省略且分组里有画布 → 后端 409（GroupHasCanvasesError），调用方要弹二选一。
+     * mode=move 把画布移到默认分组；mode=delete 连画布一起进回收站。
+     */
+    deleteGroup(groupId: string, mode?: "move" | "delete"): Promise<void>;
+    /** 批量移动画布到分组（POST /canvas/move）；返回真正改归属的数量 */
+    moveCanvases(canvasIds: string[], groupId: string): Promise<{ moved: number }>;
     /** 资产库（本地/在线素材） */
     listAssets(scope: "local" | "online"): Promise<Asset[]>;
     /** 上传媒体（单元格接图、卡片素材） */
@@ -426,6 +465,8 @@ export function createMockBackend(): Backend {
     const tasks = new Map<string, GenerationTask>();
     /** 离线 mock 的画布表（与真实后端同构：id → 文档） */
     const mockCanvasDocs = new Map<string, CanvasDoc>();
+    /** 离线 mock 的分组表（与真实后端同构：默认分组永远存在且不可删/不可改名） */
+    const mockGroups: CanvasGroup[] = [{ id: "g-default", name: "默认分组", isDefault: true, canvasCount: 2 }];
     return {
         listProjects: async () => projects,
         /** 离线 mock：内存里维护画布表，行为与真实后端同构（新建/复制/删除/改名都能走通） */
@@ -489,6 +530,35 @@ export function createMockBackend(): Backend {
         restoreCanvas: async () => {},
         purgeCanvas: async (canvasId) => {
             mockCanvasDocs.delete(canvasId);
+        },
+        /*
+         * 演示模式分组：只有一个默认分组，新建/改名/删除都在内存里走一遍，
+         * 保证界面在没后端时也不报错（演示数据本来就不持久化）。
+         */
+        listGroups: async () => mockGroups.slice(),
+        createGroup: async (name) => {
+            const g = { id: `g-${Date.now()}`, name, isDefault: false, canvasCount: 0 };
+            mockGroups.push(g);
+            return g;
+        },
+        renameGroup: async (groupId, name) => {
+            const g = mockGroups.find((x) => x.id === groupId);
+            if (!g) throw new CanvasApiError("分组不存在", 404);
+            if (g.isDefault) throw new CanvasApiError("默认分组不能改名", 400);
+            g.name = name;
+        },
+        deleteGroup: async (groupId) => {
+            const g = mockGroups.find((x) => x.id === groupId);
+            if (g?.isDefault) throw new CanvasApiError("默认分组不能删除", 400);
+            const at = mockGroups.findIndex((x) => x.id === groupId);
+            if (at >= 0) mockGroups.splice(at, 1);
+        },
+        moveCanvases: async (canvasIds, groupId) => {
+            canvasIds.forEach((id) => {
+                const doc = mockCanvasDocs.get(id);
+                if (doc) mockCanvasDocs.set(id, { ...doc, groupId });
+            });
+            return { moved: canvasIds.length };
         },
         renameCanvas: async (canvasId, title) => {
             const cur = mockCanvasDocs.get(canvasId);
@@ -803,7 +873,7 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
         async listProjects() {
             const res = await api("/canvas");
             const rows = (res as {
-                data?: Array<{ id: string; title: string; updated_at?: string; card_count?: number; thumbnail_path?: string | null }>;
+                data?: Array<{ id: string; title: string; updated_at?: string; card_count?: number; thumbnail_path?: string | null; group_id?: string | null }>
             }).data ?? [];
             return rows.map((r) => ({
                 id: r.id,
@@ -814,7 +884,59 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
                 cardCount: Number(r.card_count) || 0,
                 // 封面 = 该画布的产品主图路径；没有就是空（列表渲染占位）
                 thumbnailPath: String(r.thumbnail_path ?? ""),
+                groupId: String(r.group_id ?? ""),
             }));
+        },
+
+        /* ── 画布分组（后端表 canvas_groups；口径见 controllers/v2/canvasController.js）── */
+        async listGroups() {
+            const res = await api<{
+                data?: Array<{ id: string; name: string; is_default?: boolean; canvas_count?: number }>;
+            }>("/canvas/groups");
+            return (res?.data ?? []).map((g) => ({
+                id: g.id,
+                name: g.name,
+                isDefault: Boolean(g.is_default),
+                canvasCount: Number(g.canvas_count) || 0,
+            }));
+        },
+
+        async createGroup(name: string) {
+            const res = await api<{
+                data?: { id: string; name: string; is_default?: boolean; canvas_count?: number };
+            }>("/canvas/groups", { method: "POST", body: JSON.stringify({ name }) });
+            const g = res?.data;
+            if (!g?.id) throw new CanvasApiError("新建分组没拿到 id", 500);
+            return {
+                id: g.id,
+                name: g.name,
+                isDefault: Boolean(g.is_default),
+                canvasCount: Number(g.canvas_count) || 0,
+            };
+        },
+
+        async renameGroup(groupId: string, name: string) {
+            await api(`/canvas/groups/${encodeURIComponent(groupId)}`, {
+                method: "PUT",
+                body: JSON.stringify({ name }),
+            });
+        },
+
+        async deleteGroup(groupId: string, mode?: "move" | "delete") {
+            /*
+             * 分组里有画布且没给 mode → 后端 409。
+             * 这里把它原样抛出（CanvasApiError），调用方按 status===409 弹「怎么处理这些画布」。
+             */
+            const q = mode ? `?mode=${mode}` : "";
+            await api(`/canvas/groups/${encodeURIComponent(groupId)}${q}`, { method: "DELETE" });
+        },
+
+        async moveCanvases(canvasIds: string[], groupId: string) {
+            const res = await api<{ data?: { moved?: number } }>("/canvas/move", {
+                method: "POST",
+                body: JSON.stringify({ ids: canvasIds, groupId }),
+            });
+            return { moved: Number(res?.data?.moved) || 0 };
         },
 
         async createCanvas(input) {

@@ -6,7 +6,14 @@
  *   反编译 L66820-66827：根是 `i("section", { class: X(["gallery", {"asset-generator-visible": …}]) }, [...])`
  *   初始视图：`setup()` 里 `const Z = P("gallery")`（L39631 附近）
  *
- * 【数据】真实应用由 store 提供；复刻先用与活体一致的演示数据（2 个项目，字段文案对齐）。
+ * 【过滤口径】照标的 L45217-45237（Wm 计算属性），**只在这一处算**：
+ *   · trash  → 回收站那份数据
+ *   · recent → 按 updatedAt 倒序取 12 个（标的 slice(0, 12)）
+ *   · 选中某分组 → 只留该分组的画布（标的 me.value）
+ *   · 其余   → 全部
+ * 别处（侧栏计数、卡片）不再各自过滤，避免第二个口径。
+ *
+ * 【数据】分组与画布都来自后端（canvas_groups / canvas_documents），本页不存副本。
  */
 import { V } from "@/shared/scopes";
 import { GallerySidebar, type NavKey } from "./GallerySidebar";
@@ -15,6 +22,7 @@ import { NewSitePage } from "./NewSitePage";
 import { AssetLibraryPage } from "./AssetLibraryPage";
 import { LoginPage } from "./LoginPage";
 import type { GalleryProject } from "./types";
+import type { CanvasGroup } from "../platform/backend";
 
 export type GalleryViewProps = {
     version: string;
@@ -27,7 +35,7 @@ export type GalleryViewProps = {
     onCloneProject?: (id: string) => void;
     /** 重命名画布 */
     onRenameProject?: (id: string, title: string) => void;
-    /** 删除画布 */
+    /** 删除画布（= 移入回收站） */
     onDeleteProject?: (id: string) => void;
     /** 回收站里的画布（软删除，可恢复/永久删）*/
     trashProjects?: GalleryProject[];
@@ -37,6 +45,20 @@ export type GalleryViewProps = {
     onPurgeProject?: (id: string) => void;
     /** 正在执行动作的画布 id */
     busyProjectId?: string | null;
+    /** 分组列表（后端 canvas_groups） */
+    groups?: CanvasGroup[];
+    /** 当前选中的分组 id（标的 me.value；空 = 不过滤） */
+    activeGroupId?: string;
+    /** 点分组行 → 选中/取消选中 */
+    onSelectGroup?: (groupId: string) => void;
+    /** 新建分组（标的 fA） */
+    onCreateGroup?: () => void;
+    /** 重命名分组（标的 vA） */
+    onRenameGroup?: (id: string, name: string) => void;
+    /** 删除分组（标的 gA/z6：有画布时由侧栏弹二选一） */
+    onDeleteGroup?: (id: string, mode?: "move" | "delete") => void;
+    /** 批量移动画布到分组（标的 IA） */
+    onMoveCanvases?: (ids: string[], groupId: string) => Promise<number>;
     /** 当前外观（唯一来源仍是 CanvasAppRoot） */
     appearance: "light" | "dark";
     /** 外观两态切换 */
@@ -65,6 +87,15 @@ export const DEMO_PROJECTS: GalleryProject[] = [
     },
 ];
 
+/** 标的 slice(0, 12)：最近使用只取 12 个 */
+const RECENT_LIMIT = 12;
+
+/** 时间戳（无效值当 0，不让它冒到列表前面） */
+function stamp(iso?: string): number {
+    const t = Date.parse(iso ?? "");
+    return Number.isNaN(t) ? 0 : t;
+}
+
 export function GalleryView({
     version,
     active,
@@ -79,9 +110,25 @@ export function GalleryView({
     onRestoreProject,
     onPurgeProject,
     busyProjectId,
+    groups = [],
+    activeGroupId = "",
+    onSelectGroup,
+    onCreateGroup,
+    onRenameGroup,
+    onDeleteGroup,
+    onMoveCanvases,
     appearance,
     onAppearanceToggle,
 }: GalleryViewProps) {
+    /* 标的 Wm：先按视图取集合，再按选中分组过滤 */
+    let visible = projects;
+    if (active === "recent") {
+        visible = [...projects].sort((a, b) => stamp(b.updatedAt) - stamp(a.updatedAt)).slice(0, RECENT_LIMIT);
+    }
+    if (activeGroupId) {
+        visible = visible.filter((p) => p.groupId === activeGroupId);
+    }
+
     return (
         <section className="gallery" {...V}>
             <GallerySidebar
@@ -94,10 +141,12 @@ export function GalleryView({
                 }}
                 active={active}
                 onNav={onNav}
-                groups={[
-                    { id: "g-default", name: "默认分组", count: projects.length },
-                    { id: "g-assets", name: "资产库", count: 0, showActions: true },
-                ]}
+                groups={groups}
+                activeGroupId={activeGroupId}
+                onSelectGroup={onSelectGroup}
+                onCreateGroup={onCreateGroup}
+                onRenameGroup={onRenameGroup}
+                onDeleteGroup={onDeleteGroup}
             />
             {active === "shared" ? (
                 <LoginPage />
@@ -128,15 +177,18 @@ export function GalleryView({
             ) : (
                 <GalleryMain
                     eyebrow="WORKSPACE"
-                    title="全部画布"
+                    title={activeGroupId ? groups.find((g) => g.id === activeGroupId)?.name || "全部画布" : active === "recent" ? "最近使用" : "全部画布"}
                     subtitle="把素材、提示词和生成结果组织在同一个项目空间里。"
-                    projects={projects}
+                    projects={visible}
                     onCreateCanvas={onCreateCanvas}
                     onOpenProject={onOpenProject}
                     onCloneProject={onCloneProject}
                     onRenameProject={onRenameProject}
                     onDeleteProject={onDeleteProject}
                     busyProjectId={busyProjectId}
+                    /* 编辑（多选）需要分组数据与移动能力 */
+                    groups={groups}
+                    onMoveCanvases={onMoveCanvases}
                     appearance={appearance}
                     onAppearanceToggle={onAppearanceToggle}
                 />

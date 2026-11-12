@@ -224,7 +224,7 @@ const mk = (nodeType: string, role: string, extra: Record<string, unknown> = {})
     ok("F10 面板点击调 onOpen(p.id)", /onOpen\(p\.id\)/.test(PANEL) && /disabled=\{here\}/.test(PANEL));
 
     /* F11 首页卡片点 thumb 也能进（正常态；回收站态不打开由 G14 锁）*/
-    ok("F11 首页卡片点封面进画布", /className="thumb"\s+onClick=\{trash \? undefined : onOpen\}/.test(CARD));
+    ok("F11 首页卡片点封面进画布（正常态走 onOpen）", /className="thumb"\s+onClick=\{trash \? undefined : selecting \? onToggleSelect : onOpen\}/.test(CARD));
 }
 /* ══════ G 回收站与标的逐条对应（后端软删 + 前端全套 UI）══════
  *
@@ -278,7 +278,7 @@ const mk = (nodeType: string, role: string, extra: Record<string, unknown> = {})
     ok("G13 恢复图标是标的 wQ 原文", /M224,128a96,96,0,0,1-94\.71,96H128/.test(EXTRA));
 
     /* G14-G15 回收站里不打开/不改名 */
-    ok("G14 回收站里点缩略图不打开", /onClick=\{trash \? undefined : onOpen\}/.test(CARD));
+    ok("G14 回收站里点缩略图不打开（trash → undefined）", /onClick=\{trash \? undefined :/.test(CARD));
     ok("G15 回收站里标题不可编辑", /trash \? "project-title" : "project-title editable"/.test(CARD));
 
     /* G16 侧栏真实计数 + 回收站视图用 trash 数据 */
