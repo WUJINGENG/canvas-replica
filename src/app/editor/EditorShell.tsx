@@ -59,6 +59,14 @@ export type EditorShellProps = {
     onAgentToggle: () => void;
     /** 返回首页（标的 `Ny` L48560–L48590：关 Agent、清临时态、`Z.value = "gallery"`） */
     onBack: () => void;
+    /**
+     * 打开另一张画布（历史面板点卡片时用）。
+     *
+     * ★ 2026-11-12 补：上一版 EditorStage 里加了 onOpenCanvas 口子，但**这里漏传**，
+     *   于是历史面板点卡片是死代码（点了没反应）。切画布本就属于外壳（它有 loadCanvas
+     *   与持久化同步），所以由外壳提供这个回调。
+     */
+    onOpenCanvas?: (canvasId: string) => void;
 };
 
 export function EditorShell({
@@ -73,6 +81,7 @@ export function EditorShell({
     agentOpen,
     onAgentToggle,
     onBack,
+    onOpenCanvas,
     appearanceMode,
     onAppearanceToggle,
 }: EditorShellProps) {
@@ -175,6 +184,7 @@ export function EditorShell({
                     canEdit={persistence.canEdit}
                     onSave={requestSave}
                     onReportCanvasUpdated={handleReportCanvasUpdated}
+                    onOpenCanvas={onOpenCanvas}
                 />
             {/*
               Agent 面板（外壳）—— 源码 L76025 的挂载条件 `Yo.value && C.value && !bi.value`；

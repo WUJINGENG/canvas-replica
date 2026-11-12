@@ -3378,13 +3378,16 @@ button.bom-alert:disabled {
 }
 
 /* 画布卡：占标的网格的一格（列宽/间距由 .history-grid 决定，这里只管格内排版）*/
+
+/* ══ 历史面板的画布卡（用户 2026-11-12：排版与标的 .project 一致 —— 上图片、下名称）══
+ * 尺寸照标的 ProjectCard：thumb 比例 251.9/157.43 ≈ 1.6、body 内边距 12、
+ * 名称 12px/650、时间 10px faint。颜色全走令牌。
+ */
 .canvas-history-card[data-v-11564ed9] {
     position: relative;
-    display: grid;
-    gap: 3px;
-    align-content: start;
-    aspect-ratio: 4 / 3;
-    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    padding: 0;
     box-sizing: border-box;
     border: 1px solid var(--line-soft);
     border-radius: var(--r-md);
@@ -3402,31 +3405,40 @@ button.bom-alert:disabled {
     transform: translateY(-1px);
 }
 
-.canvas-history-card[data-v-11564ed9] b {
+/* 上图：固定比例，没图时是空容器（不显示破图、不显示"空项目"字样）*/
+.canvas-history-card[data-v-11564ed9] .canvas-history-thumb {
+    display: block;
+    width: 100%;
+    aspect-ratio: 251.9 / 157.43;
+    overflow: hidden;
+    background: var(--canvas-param-fill);
+}
+
+.canvas-history-card[data-v-11564ed9] .canvas-history-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+/* 下名：与标的 .project-body 同构（12px 内边距、标题 12px、时间 10px）*/
+.canvas-history-card[data-v-11564ed9] .canvas-history-body {
+    display: grid;
+    gap: 3px;
+    padding: 10px 12px 11px;
+}
+
+.canvas-history-card[data-v-11564ed9] .canvas-history-body strong {
     color: var(--ink);
-    font: 650 11.5px/1.35 var(--font);
+    font: 650 12px/1.35 var(--font);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.canvas-history-card[data-v-11564ed9] small {
+.canvas-history-card[data-v-11564ed9] .canvas-history-body small {
     color: var(--ink-faint);
-    font-size: 9.5px;
-}
-
-.canvas-history-card[data-v-11564ed9] em {
-    margin-top: auto;
-    color: var(--ink-soft);
-    font-size: 9.5px;
-    font-style: normal;
-}
-
-/* 当前这张画布：高亮且不可点（避免"点自己"）*/
-.canvas-history-card[data-v-11564ed9].on {
-    border-color: var(--review-selection);
-    background: color-mix(in srgb, var(--review-selection) 10%, transparent);
-    cursor: default;
+    font-size: 10px;
 }
 
 .canvas-history-card[data-v-11564ed9] > i {
@@ -3444,13 +3456,4 @@ button.bom-alert:disabled {
 /* 画布封面 = 该画布的产品主图（用户 2026-11-12）。
  * 有主图才渲染（组件里取不到就不出图），所以这里只管"出图时怎么摆"：
  * 撑满卡片上方、等比裁切、圆角跟随卡片。没有图时卡片自然只剩文字，不需要占位块。 */
-.canvas-history-card[data-v-11564ed9] .canvas-history-cover {
-    /* 负 margin 让图盖住卡片内边距；宽度补回来；只圆上面两角（下面接着文字）*/
-    display: block;
-    width: calc(100% + 20px);
-    aspect-ratio: 4 / 3;
-    object-fit: cover;
-    margin: -10px -10px 6px;
-    border-radius: calc(var(--r-md) - 1px) calc(var(--r-md) - 1px) 0 0;
-    background: var(--canvas-param-fill);
-}
+

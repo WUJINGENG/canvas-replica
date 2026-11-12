@@ -2,9 +2,13 @@
  * projectAdapter.ts — 后端画布摘要 → 画廊卡片形状的**唯一适配**。
  *
  * 两边形状不同是事实（不是笔误）：
- *   · 后端 GET /canvas 返回：{ id, title, model_number, supplier, meta, revision, created_at, updated_at }
- *     经 platform/backend 归一成 { id, name, mine, updatedAt }
+ *   · 后端 GET /canvas 返回：{ id, title, ..., card_count, thumbnail_path }
+ *     经 platform/backend 归一成 { id, name, mine, updatedAt, cardCount, thumbnailPath }
  *   · 画廊卡片要：{ id, title, cardCount, ownerLabel, dateLabel, visibility, thumbUrl? }
+ *
+ * ★ thumbUrl（2026-11-12 接通）：卡片封面 = 该画布的**产品主图**。
+ *   之前这里漏了 p.thumbnailPath，导致 thumbUrl 永远空、卡片一直显示"空项目"，
+ *   即使画布有产品主图也不出图 —— 断链就在这里，不是卡片组件的问题。
  * 只在这里转换一次；别在组件里各拼一遍。
  */
 import type { Project } from "../platform/backend";
@@ -39,5 +43,11 @@ export function toGalleryProject(p: Project): GalleryProject {
         dateLabel: formatListDate(p.updatedAt),
         // 后端暂无可见性字段：未共享即私有（与标的默认一致）
         visibility: "private",
+        /*
+         * 封面：后端给的**产品主图附件路径**（不是可直接用的 URL）。
+         * 组件里要带 token 取字节（attachmentPreviewUrl），所以这里透传路径，
+         * 由卡片自己换成 blob URL —— 与图片卡同一个取图口。
+         */
+        thumbPath: p.thumbnailPath || "",
     };
 }

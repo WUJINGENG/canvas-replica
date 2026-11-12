@@ -292,6 +292,8 @@ export function CanvasAppRoot() {
                     appearanceMode={appearance}
                     onAppearanceToggle={() => setMode(appearance === "dark" ? "light" : "dark")}
                     onBack={backToGallery}
+                    /* 历史面板点画布 → 真的切过去（openProject 已经会 loadCanvas + 更新地址栏）*/
+                    onOpenCanvas={(id) => void openProject(id)}
                 />
             ) : (
                 /**
@@ -309,6 +311,8 @@ export function CanvasAppRoot() {
                     appearanceMode={appearance}
                     onAppearanceToggle={() => setMode(appearance === "dark" ? "light" : "dark")}
                     onBack={backToGallery}
+                    /* 历史面板点画布 → 真的切过去（openProject 已经会 loadCanvas + 更新地址栏）*/
+                    onOpenCanvas={(id) => void openProject(id)}
                 />
             )}
             {/* 失败提示：不弹窗、不阻塞，画布区顶部一条（后端不可达时用户能知道原因） */}

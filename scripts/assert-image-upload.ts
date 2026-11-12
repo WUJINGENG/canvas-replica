@@ -11,6 +11,7 @@
  *   C 样式（卡体不再是手型、图标能接回事件、角标按钮存在）
  *   D 一个上传入口同时收图片与评审报告（标的只有一个图标）
  *   E 落点纯函数 nextFreePosition
+ *   F 首页/历史的封面主图 + 历史点卡片跳转链路（四层都要通）
  */
 import { readFileSync } from "node:fs";
 import { imagesNeedingRecognition } from "@/app/editor/business/flow/queries";
@@ -170,5 +171,59 @@ const mk = (nodeType: string, role: string, extra: Record<string, unknown> = {})
     ok("E2 落点 = 最右边界 + 120", JSON.stringify(busy) === JSON.stringify({ x: 980, y: 120 }), busy);
 }
 
+/* ══════ F 首页/历史都能显示产品主图 + 历史点卡片真跳转 ══════
+ *
+ * 用户 2026-11-12 三条：
+ *   ① 首页「全部画布」没有产品主图     → thumbUrl 断链在 projectAdapter
+ *   ② 历史卡片要 上图 + 下名（照标的） → 结构断言
+ *   ③ 历史点卡片必须真进画布           → 回调必须从根一路传到面板（我上一轮漏了 Shell/Root）
+ */
+{
+    const ADAPTER = readFileSync("src/app/gallery/projectAdapter.ts", "utf8");
+    const CARD = readFileSync("src/app/gallery/ProjectCard.tsx", "utf8");
+    const TYPES = readFileSync("src/app/gallery/types.ts", "utf8");
+    const PANEL = readFileSync("src/app/editor/view/CanvasHistoryPanel.tsx", "utf8");
+    const STAGE = readFileSync("src/app/editor/EditorStage.tsx", "utf8");
+    const SHELL = readFileSync("src/app/editor/EditorShell.tsx", "utf8");
+    const ROOT = readFileSync("src/app/CanvasAppRoot.tsx", "utf8");
+    const CSS = readFileSync("src/styles/canvas-app.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+    /* F1-F3 首页封面（断链修复）*/
+    ok("F1 适配层把 thumbnailPath 转成 thumbPath", /thumbPath:\s*p\.thumbnailPath/.test(ADAPTER));
+    ok("F2 GalleryProject 有 thumbPath 字段", /thumbPath\?:\s*string/.test(TYPES));
+    ok("F3 卡片用 thumbPath 取图（不是只看 thumbUrl）", /project\.thumbPath/.test(CARD) && /attachmentPreviewUrl\(/.test(CARD));
+
+    /* F4-F5 历史卡片结构：上图 + 下名 */
+    ok("F4 历史卡片有 thumb 容器 + body 容器", /canvas-history-thumb/.test(PANEL) && /canvas-history-body/.test(PANEL));
+    /* F5 历史卡片 CSS：thumb 有标的比例、body 有标的內边距（分属两条规则，各自检查）*/
+    const ruleOf = (needle: string): string => {
+        const i = CSS.indexOf(needle);
+        if (i < 0) return "";
+        const open = CSS.indexOf("{", i);
+        if (open < 0) return "";
+        return CSS.slice(open + 1, CSS.indexOf("}", open)).replace(/\s+/g, " ");
+    };
+    const thumbRule = ruleOf(".canvas-history-thumb");
+    const bodyRule = ruleOf(".canvas-history-body");
+    ok(
+        "F5 历史卡片 CSS 是 上图比例 + 下 body 内边距",
+        /aspect-ratio:\s*251\.9\s*\/\s*157\.43/.test(thumbRule) && /padding:\s*10px 12px/.test(bodyRule),
+        { thumbRule: thumbRule.slice(0, 80), bodyRule: bodyRule.slice(0, 80) },
+    );
+
+    /* F6-F9 跳转链路：根 → 壳 → 舞台 → 面板，四层都要通（少一层就是死代码）*/
+    ok("F6 根把 openProject 交给壳", /onOpenCanvas=\{\(id\) => void openProject\(id\)\}/.test(ROOT));
+    ok("F7 壳声明并解构 onOpenCanvas", /onOpenCanvas\?: \(canvasId: string\) => void/.test(SHELL) && /^\s*onOpenCanvas,$/m.test(SHELL));
+    ok("F8 壳把它传给舞台", /onOpenCanvas=\{onOpenCanvas\}/.test(SHELL));
+    ok("F9 舞台收到后交给面板（面板点击才调）", /onOpenCanvas\?: \(canvasId: string\) => void/.test(STAGE)
+        && /<CanvasHistoryPanel[\s\S]{0,300}onOpen=/.test(STAGE)
+        && /onOpenCanvas\?\.\(id\)/.test(STAGE));
+
+    /* F10 面板点卡片确实调 onOpen（关面板由父级 onOpen 回调负责，见 F9）*/
+    ok("F10 面板点击调 onOpen(p.id)", /onOpen\(p\.id\)/.test(PANEL) && /disabled=\{here\}/.test(PANEL));
+
+    /* F11 首页卡片点 thumb 也能进（这条本来就有，防回归）*/
+    ok("F11 首页卡片点封面进画布", /className="thumb"\s+onClick=\{onOpen\}/.test(CARD));
+}
 console.log(`\n[图片卡上传与识别] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);
 if (fail) process.exit(1);

@@ -2999,6 +2999,40 @@ var mk = (nodeType, role, extra = {}) => ({
   const busy = nextFreePosition2([{ x: 0, w: 300 }, { x: 500, w: 360 }, { x: 100, w: 200 }]);
   ok("E2 \u843D\u70B9 = \u6700\u53F3\u8FB9\u754C + 120", JSON.stringify(busy) === JSON.stringify({ x: 980, y: 120 }), busy);
 }
+{
+  const ADAPTER = readFileSync("src/app/gallery/projectAdapter.ts", "utf8");
+  const CARD = readFileSync("src/app/gallery/ProjectCard.tsx", "utf8");
+  const TYPES = readFileSync("src/app/gallery/types.ts", "utf8");
+  const PANEL = readFileSync("src/app/editor/view/CanvasHistoryPanel.tsx", "utf8");
+  const STAGE = readFileSync("src/app/editor/EditorStage.tsx", "utf8");
+  const SHELL = readFileSync("src/app/editor/EditorShell.tsx", "utf8");
+  const ROOT = readFileSync("src/app/CanvasAppRoot.tsx", "utf8");
+  const CSS = readFileSync("src/styles/canvas-app.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  ok("F1 \u9002\u914D\u5C42\u628A thumbnailPath \u8F6C\u6210 thumbPath", /thumbPath:\s*p\.thumbnailPath/.test(ADAPTER));
+  ok("F2 GalleryProject \u6709 thumbPath \u5B57\u6BB5", /thumbPath\?:\s*string/.test(TYPES));
+  ok("F3 \u5361\u7247\u7528 thumbPath \u53D6\u56FE\uFF08\u4E0D\u662F\u53EA\u770B thumbUrl\uFF09", /project\.thumbPath/.test(CARD) && /attachmentPreviewUrl\(/.test(CARD));
+  ok("F4 \u5386\u53F2\u5361\u7247\u6709 thumb \u5BB9\u5668 + body \u5BB9\u5668", /canvas-history-thumb/.test(PANEL) && /canvas-history-body/.test(PANEL));
+  const ruleOf = (needle) => {
+    const i = CSS.indexOf(needle);
+    if (i < 0) return "";
+    const open = CSS.indexOf("{", i);
+    if (open < 0) return "";
+    return CSS.slice(open + 1, CSS.indexOf("}", open)).replace(/\s+/g, " ");
+  };
+  const thumbRule = ruleOf(".canvas-history-thumb");
+  const bodyRule = ruleOf(".canvas-history-body");
+  ok(
+    "F5 \u5386\u53F2\u5361\u7247 CSS \u662F \u4E0A\u56FE\u6BD4\u4F8B + \u4E0B body \u5185\u8FB9\u8DDD",
+    /aspect-ratio:\s*251\.9\s*\/\s*157\.43/.test(thumbRule) && /padding:\s*10px 12px/.test(bodyRule),
+    { thumbRule: thumbRule.slice(0, 80), bodyRule: bodyRule.slice(0, 80) }
+  );
+  ok("F6 \u6839\u628A openProject \u4EA4\u7ED9\u58F3", /onOpenCanvas=\{\(id\) => void openProject\(id\)\}/.test(ROOT));
+  ok("F7 \u58F3\u58F0\u660E\u5E76\u89E3\u6784 onOpenCanvas", /onOpenCanvas\?: \(canvasId: string\) => void/.test(SHELL) && /^\s*onOpenCanvas,$/m.test(SHELL));
+  ok("F8 \u58F3\u628A\u5B83\u4F20\u7ED9\u821E\u53F0", /onOpenCanvas=\{onOpenCanvas\}/.test(SHELL));
+  ok("F9 \u821E\u53F0\u6536\u5230\u540E\u4EA4\u7ED9\u9762\u677F\uFF08\u9762\u677F\u70B9\u51FB\u624D\u8C03\uFF09", /onOpenCanvas\?: \(canvasId: string\) => void/.test(STAGE) && /<CanvasHistoryPanel[\s\S]{0,300}onOpen=/.test(STAGE) && /onOpenCanvas\?\.\(id\)/.test(STAGE));
+  ok("F10 \u9762\u677F\u70B9\u51FB\u8C03 onOpen(p.id)", /onOpen\(p\.id\)/.test(PANEL) && /disabled=\{here\}/.test(PANEL));
+  ok("F11 \u9996\u9875\u5361\u7247\u70B9\u5C01\u9762\u8FDB\u753B\u5E03", /className="thumb"\s+onClick=\{onOpen\}/.test(CARD));
+}
 console.log(`
 [\u56FE\u7247\u5361\u4E0A\u4F20\u4E0E\u8BC6\u522B] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
 if (fail) process.exit(1);

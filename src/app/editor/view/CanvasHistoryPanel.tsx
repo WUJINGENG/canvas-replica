@@ -137,11 +137,15 @@ export function CanvasHistoryPanel({ currentCanvasId, onOpen, onClose }: Props) 
                                 }}
                                 {...V}
                             >
-                                {/* 封面 = 该画布的产品主图；没有就留空（不占位、不编图）*/}
-                                <CanvasCover path={p.thumbnailPath} name={p.name || "未命名画布"} />
-                                <b {...V}>{p.name || "未命名画布"}</b>
-                                <small {...V}>{timeText(p.updatedAt)}</small>
-                                <em {...V}>{`${p.cardCount ?? 0} 张卡片`}</em>
+                                {/* 上图：产品主图；没有就留空（不占位、不编图）*/}
+                                <span className="canvas-history-thumb" {...V}>
+                                    <CanvasCover path={p.thumbnailPath} name={p.name || "未命名画布"} />
+                                </span>
+                                {/* 下名：与标的 .project-body 同构（名称 + 时间）*/}
+                                <span className="canvas-history-body" {...V}>
+                                    <strong {...V}>{p.name || "未命名画布"}</strong>
+                                    <small {...V}>{timeText(p.updatedAt)}</small>
+                                </span>
                                 {here ? <i {...V}>当前</i> : null}
                             </button>
                         );

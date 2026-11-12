@@ -24,6 +24,8 @@ export type GalleryProject = {
     visibility: ProjectVisibility;
     /** 缩略图地址；为空表示空项目（渲染 .thumb-empty） */
     thumbUrl?: string;
+    /** 产品主图附件路径（要带 token 取字节；空 = 没主图）*/
+    thumbPath?: string;
 };
 
 /** 可见范围徽标文案（活体实测 private → 「仅自己」） */
