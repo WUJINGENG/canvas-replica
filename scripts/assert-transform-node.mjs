@@ -3760,11 +3760,29 @@ ok("F3 colPercents \u4ECD\u53EF\u7528", colPercents([1, 1]).join(",") === "50.00
 {
   const CSS = readFileSyncNode("src/styles/canvas-app.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   const bodyOf = (sel) => {
-    const i = CSS.indexOf(sel);
-    if (i < 0) return "";
-    const open = CSS.indexOf("{", i);
-    const close = CSS.indexOf("}", open);
-    return CSS.slice(open + 1, close);
+    const want = sel.replace(/\s+/g, " ").trim();
+    let i = 0;
+    while (i < CSS.length) {
+      const open = CSS.indexOf("{", i);
+      if (open < 0) break;
+      let depth = 0;
+      let close = -1;
+      for (let k = open; k < CSS.length; k += 1) {
+        if (CSS[k] === "{") depth += 1;
+        else if (CSS[k] === "}") {
+          depth -= 1;
+          if (depth === 0) {
+            close = k;
+            break;
+          }
+        }
+      }
+      if (close < 0) break;
+      const got = CSS.slice(i, open).replace(/\s+/g, " ").trim();
+      if (got === want) return CSS.slice(open + 1, close);
+      i = close + 1;
+    }
+    return "";
   };
   const body = bodyOf(".transform-card-body[data-v-11564ed9]");
   ok("G1 \u5361\u9762\u5706\u89D2\u7528\u4EE4\u724C --r-lg", /border-radius:\s*var\(--r-lg\)/.test(body), body.slice(0, 120));
@@ -3786,6 +3804,19 @@ ok("F3 colPercents \u4ECD\u53EF\u7528", colPercents([1, 1]).join(",") === "50.00
     }
   }
   ok("G10 \u53D8\u6362\u5361\u989C\u8272\u58F0\u660E\u65E0\u5B57\u9762\u8272\u503C", literals.length === 0, literals.slice(0, 6));
+}
+{
+  const CSS = readFileSyncNode("src/styles/canvas-app.css", "utf8");
+  const literals = (CSS.match(/#2698ff/gi) || []).length;
+  ok("H1 \u5B57\u9762\u84DD\u53EA\u5269\u4EE4\u724C\u5B9A\u4E49\u90A3 1 \u5904", literals === 1, { literals });
+  ok("H2 \u5B9A\u4E49\u5728 :root\uFF08\u5168\u5C40\u53EF\u89C1\uFF09", /:root\{[\s\S]{0,4000}?--review-selection:\s*#2698ff/.test(CSS));
+  ok("H3 \u5C40\u90E8\u5B9A\u4E49\u5DF2\u5220\uFF08\u4E0D\u7559\u4E24\u5904 owner\uFF09", !/\.review-table-editor[^{}]*\{[^{}]*--review-selection:/.test(CSS));
+  ok("H4 \u9009\u4E2D\u6001\u89C4\u5219\u5F15\u7528\u4EE4\u724C", /\.node\.kind-panel\.selected \.biz-panel[^}]*var\(--review-selection\)/.test(CSS));
+  ok(
+    "H5 \u53D8\u6362\u5361\u6709\u9009\u4E2D\u6001\u4E14\u8D70\u4EE4\u724C",
+    /\.node\.selected \.transform-card-body[^}]*var\(--review-selection\)/.test(CSS)
+  );
+  ok("H6 \u65E0\u6B8B\u7559 #2698ffXX \u5E26 alpha \u5199\u6CD5", !/#2698ff[0-9a-fA-F]{2}\b/.test(CSS));
 }
 console.log(`
 [\u53D8\u6362\u8282\u70B9\u9AA8\u67B6] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);

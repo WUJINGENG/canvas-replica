@@ -119,14 +119,35 @@ ok("F3 colPercents 仍可用", colPercents([1, 1]).join(",") === "50.0000%,50.00
  */
 {
     const CSS = readFileSyncNode("src/styles/canvas-app.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    /** 取某选择器的规则体（简单查找：选择器 + 到下一个 } 之间）*/
+    /**
+     * 按"整条选择器"取规则体。
+     * ⚠ 不能用 indexOf(类名)：那样会被 ".node.selected .同名" 这类规则抢先命中，
+     *   读到的是选中态那一条的声明，不是卡面本体。
+     * 用花括号深度解析，@media 里的规则也能正确切分。
+     */
     const bodyOf = (sel: string): string => {
-        const i = CSS.indexOf(sel);
-        if (i < 0) return "";
-        const open = CSS.indexOf("{", i);
-        const close = CSS.indexOf("}", open);
-        return CSS.slice(open + 1, close);
+        const want = sel.replace(/\s+/g, " ").trim();
+        let i = 0;
+        while (i < CSS.length) {
+            const open = CSS.indexOf("{", i);
+            if (open < 0) break;
+            let depth = 0;
+            let close = -1;
+            for (let k = open; k < CSS.length; k += 1) {
+                if (CSS[k] === "{") depth += 1;
+                else if (CSS[k] === "}") {
+                    depth -= 1;
+                    if (depth === 0) { close = k; break; }
+                }
+            }
+            if (close < 0) break;
+            const got = CSS.slice(i, open).replace(/\s+/g, " ").trim();
+            if (got === want) return CSS.slice(open + 1, close);
+            i = close + 1;
+        }
+        return "";
     };
+
 
     const body = bodyOf(".transform-card-body[data-v-11564ed9]");
     ok("G1 卡面圆角用令牌 --r-lg", /border-radius:\s*var\(--r-lg\)/.test(body), body.slice(0, 120));
@@ -155,6 +176,26 @@ ok("F3 colPercents 仍可用", colPercents([1, 1]).join(",") === "50.0000%,50.00
         }
     }
     ok("G10 变换卡颜色声明无字面色值", literals.length === 0, literals.slice(0, 6));
+}
+
+/* ══════ H 选中蓝统一走标的令牌（用户 2026-11-12：都按标的令牌替换）══════
+ *
+ * 标的本就有这个令牌（原先只定义在 .review-table-editor 局部，所以别处只能写字面蓝）。
+ * 现在：定义提到 :root（唯一一处），其余全部引用 var(--review-selection)。
+ */
+{
+    const CSS = readFileSyncNode("src/styles/canvas-app.css", "utf8");
+    const literals = (CSS.match(/#2698ff/gi) || []).length;
+    ok("H1 字面蓝只剩令牌定义那 1 处", literals === 1, { literals });
+    ok("H2 定义在 :root（全局可见）", /:root\{[\s\S]{0,4000}?--review-selection:\s*#2698ff/.test(CSS));
+    ok("H3 局部定义已删（不留两处 owner）", !/\.review-table-editor[^{}]*\{[^{}]*--review-selection:/.test(CSS));
+    ok("H4 选中态规则引用令牌", /\.node\.kind-panel\.selected \.biz-panel[^}]*var\(--review-selection\)/.test(CSS));
+    ok(
+        "H5 变换卡有选中态且走令牌",
+        /\.node\.selected \.transform-card-body[^}]*var\(--review-selection\)/.test(CSS),
+    );
+    /* 带 alpha 的写法已换成 color-mix（等价：hex alpha = 与 transparent 按 srgb 混合）*/
+    ok("H6 无残留 #2698ffXX 带 alpha 写法", !/#2698ff[0-9a-fA-F]{2}\b/.test(CSS));
 }
 
 console.log(`\n[变换节点骨架] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);
