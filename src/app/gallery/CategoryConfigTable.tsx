@@ -74,6 +74,49 @@ const EMPTY_DRAFT: Draft = {
     labor: "",
 };
 
+/** 服务器上的一行 → 提交形状（reload 与「撤销」共用，避免两处各写一份映射） */
+function rowToSaveItem(r: CategoryRuleRow): CategoryRuleSaveItem {
+    return {
+        category: r.category,
+        system: r.system,
+        unit: r.unit,
+        process: r.process,
+        matchMode: r.matchMode === "includes" ? ("includes" as const) : ("exact" as const),
+        descriptionRule: r.descriptionRule,
+        remarkDefaultsKey: r.remarkDefaultsKey,
+        operators: {
+            ...(r.netUsage ? { netUsage: r.netUsage } : {}),
+            ...(r.actualUsage ? { actualUsage: r.actualUsage } : {}),
+            ...(r.unitPrice ? { unitPrice: r.unitPrice } : {}),
+            ...(r.labor === "zero" ? { labor: "zero" as const } : {}),
+        },
+    };
+}
+
+/**
+ * 待保存条目与服务器上的规则是否有**实质差异**（只比对我们管的 9 个字段）。
+ *
+ * 为什么需要它：原来"待保存"是按"存在于 saved 数组里"判断的，而保存成功后 reload()
+ * 会把 saved 重新同步成服务器状态 → 于是每条自定义规则都永远显示"待保存"
+ * （用户 2026-11-13 反馈"点了保存还是显示待保存"）。
+ * 现在改成按差异判断：与服务器一致 = 已保存 = 不再显示待保存。
+ */
+function isRuleDirty(pending: CategoryRuleSaveItem, server?: CategoryRuleRow): boolean {
+    if (!server) return true; // 服务器上没有 = 新增
+    const eq = (a?: string, b?: string) => (a || "") === (b || "");
+    return !(
+        eq(pending.system, server.system) &&
+        eq(pending.unit, server.unit) &&
+        eq(pending.process, server.process) &&
+        eq(pending.descriptionRule, server.descriptionRule) &&
+        eq(pending.remarkDefaultsKey, server.remarkDefaultsKey) &&
+        eq(pending.operators.netUsage, server.netUsage) &&
+        eq(pending.operators.actualUsage, server.actualUsage) &&
+        eq(pending.operators.unitPrice, server.unitPrice) &&
+        eq(pending.operators.labor, server.labor)
+    );
+}
+
 export function CategoryConfigTable() {
     const [catalog, setCatalog] = useState<OperatorCatalog | null>(null);
     const [rows, setRows] = useState<CategoryRuleRow[] | null>(null);
@@ -92,25 +135,9 @@ export function CategoryConfigTable() {
             const [cat, list] = await Promise.all([backend.getCategoryRulesCatalog(), backend.listCategoryRules()]);
             setCatalog(cat);
             setRows(list);
-            setSaved(
-                list
-                    .filter((r) => r.custom)
-                    .map((r) => ({
-                        category: r.category,
-                        system: r.system,
-                        unit: r.unit,
-                        process: r.process,
-                        matchMode: r.matchMode === "includes" ? ("includes" as const) : ("exact" as const),
-                        descriptionRule: r.descriptionRule,
-                        remarkDefaultsKey: r.remarkDefaultsKey,
-                        operators: {
-                            ...(r.netUsage ? { netUsage: r.netUsage } : {}),
-                            ...(r.actualUsage ? { actualUsage: r.actualUsage } : {}),
-                            ...(r.unitPrice ? { unitPrice: r.unitPrice } : {}),
-                            ...(r.labor === "zero" ? { labor: "zero" as const } : {}),
-                        },
-                    })),
-            );
+            /* 保存成功后这里会把 saved 同步成服务器状态；
+               "待保存"的显示不再依赖它，而是靠 isRuleDirty 比对（见文件上方说明）*/
+            setSaved(list.filter((r) => r.custom).map(rowToSaveItem));
         } catch (e) {
             setError(e instanceof Error ? e.message : String(e));
         }
@@ -232,10 +259,6 @@ export function CategoryConfigTable() {
         }
     }, [saved, reload]);
 
-    const dropStaged = useCallback((category: string) => {
-        setSaved((prev) => prev.filter((x) => x.category !== category));
-    }, []);
-
     /**
      * 点「改」时回填**待保存的那份**，没有再回填服务器版。
      * 原来一律回填服务器值 → 用户以为在改待保存的版本，其实改的是已保存的版本（踩过）。
@@ -271,6 +294,49 @@ export function CategoryConfigTable() {
         [saved, fillFromRow],
     );
 
+    /* ── 待保存判定：按"与服务器是否有实质差异"，不是"是否在 saved 里" ──
+       保存成功后 reload 会把 saved 同步成服务器状态；若按存在性判断，
+       每条自定义规则都会永远显示"待保存"（2026-11-13 用户反馈"点了保存还是待保存"）。
+       rows 可能为 null（首次加载中）故用 rows || [] 兜底；这几行不是 hook，
+       但要给下面的 revertCategory 用，所以必须先算。 */
+    const serverByCat = new Map((rows || []).map((r) => [r.category, r]));
+    const pendingByCat = new Map(saved.map((s) => [s.category, s]));
+    /** 有实质改动的类别（新增 / 字段不同）*/
+    const dirtyNames = new Set(
+        saved.filter((s) => isRuleDirty(s, serverByCat.get(s.category))).map((s) => s.category),
+    );
+    /** 服务器上已保存为"自定义"、但待保存列表里没有 → 这是"待删除" */
+    const pendingDeleteNames = new Set(
+        (rows || []).filter((r) => r.custom && !pendingByCat.has(r.category)).map((r) => r.category),
+    );
+    /** 待保存列表与服务器的自定义集合是否不同（覆盖"删除"这种情况）*/
+    const listChanged =
+        (rows || []).filter((r) => r.custom).length !== saved.length ||
+        (rows || []).filter((r) => r.custom).some((r) => !pendingByCat.has(r.category));
+    /** 有任何未保存改动（改字段 / 新增 / 删除）→ 才允许点「保存」 */
+    const hasUnsaved = dirtyNames.size > 0 || listChanged;
+
+    /**
+     * 撤销 / 放弃某条改动 = 把它恢复成**服务器上的状态**。
+     *   · 新增（服务器没有）→ 直接移出待保存
+     *   · 改字段（内置或自定义）→ 移出待保存 = 回到服务器版
+     *   · 已删（自定义但待保存里没有）→ 从服务器版重新放回待保存
+     *
+     * ⚠ 这是 hook，必须位于下面两个提前 return **之前**（React 硬性要求，见 editRow 上方说明）。
+     */
+    const revertCategory = useCallback(
+        (category: string) => {
+            const server = serverByCat.get(category);
+            setSaved((prev) => {
+                const rest = prev.filter((x) => x.category !== category);
+                if (!server || !server.custom) return rest;
+                return [...rest, rowToSaveItem(server)];
+            });
+            setNotice(`已把「${category}」恢复成服务器上的状态（未点保存前不会生效）`);
+        },
+        [serverByCat],
+    );
+
     if (error && !rows) {
         return (
             <div className="material-table-wrap" {...V}>
@@ -290,7 +356,6 @@ export function CategoryConfigTable() {
         );
     }
 
-    const stagedNames = new Set(saved.map((x) => x.category));
     const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
 
     /**
@@ -300,7 +365,7 @@ export function CategoryConfigTable() {
      * 在表格里完全看不见，也没有「改 / 撤销」入口，只能硬保存或刷新丢弃（用户 2026-11-12 反馈）。
      */
     const stagedOnlyRows: CategoryRuleRow[] = saved
-        .filter((s) => !rows.some((r) => r.category === s.category))
+        .filter((s) => !serverByCat.has(s.category))
         .map((s) => ({
             category: s.category,
             system: s.system || "",
@@ -318,13 +383,27 @@ export function CategoryConfigTable() {
         }));
     const displayRows: CategoryRuleRow[] = [...stagedOnlyRows, ...rows];
 
+    /**
+     * 把一条已保存的自定义规则标记为「待删除」：从待保存列表里移除，点「保存」时后端按
+     * 覆盖式提交 —— 列表里没有它了，等于删掉（回到内置规则）。
+     * 普通函数（不是 hook），所以放在提前 return 之后没问题。
+     */
+    const stageDelete = (category: string) => {
+        setSaved((prev) => prev.filter((x) => x.category !== category));
+        setNotice(`已标记删除「${category}」（点「保存」后生效；点「恢复」可撤销）`);
+    };
+
     return (
         <div className="material-table-wrap table-node-grid scrollable" {...V}>
             <div className="material-table-head" {...V}>
                 <b {...V}>类别配置表</b>
                 <small {...V}>
-                    共 {rows.length} 个类别 · 待保存 {saved.length} 条
-                    {stagedOnlyRows.length ? `（其中新增 ${stagedOnlyRows.length}）` : ""} · 点「保存」才生效
+                    共 {rows.length} 个类别 ·{" "}
+                    {hasUnsaved
+                        ? `未保存改动 ${dirtyNames.size + pendingDeleteNames.size} 条${
+                              stagedOnlyRows.length ? `（其中新增 ${stagedOnlyRows.length}）` : ""
+                          } · 点「保存」才生效`
+                        : "无未保存改动"}
                 </small>
             </div>
 
@@ -458,7 +537,7 @@ export function CategoryConfigTable() {
                     <button type="button" className="primary" disabled={busy} onClick={stageDraft} {...V}>
                         加入待保存
                     </button>
-                    <button type="button" disabled={busy || !saved.length} onClick={() => void commit()} {...V}>
+                    <button type="button" disabled={busy || !hasUnsaved} onClick={() => void commit()} {...V}>
                         保存
                     </button>
                     <button type="button" disabled={busy} onClick={() => setDraft(EMPTY_DRAFT)} {...V}>
@@ -495,8 +574,11 @@ export function CategoryConfigTable() {
                 </thead>
                 <tbody {...V}>
                     {displayRows.map((r) => {
-                        const staged = stagedNames.has(r.category);
+                        /* 三种"未保存"：新增（服务器没有）/ 改了字段 / 已从待保存移除（待删除）*/
                         const isNewStaged = r.note === "新增待保存";
+                        const isDirty = dirtyNames.has(r.category);
+                        const isPendingDelete = pendingDeleteNames.has(r.category);
+                        const staged = isNewStaged || isDirty || isPendingDelete;
                         return (
                             <tr key={r.category} {...V}>
                                 <td title={r.category} {...V}>
@@ -540,7 +622,15 @@ export function CategoryConfigTable() {
                                 </td>
                                 <td {...V}>
                                     <span className="review-cell-value" {...V}>
-                                        {isNewStaged ? "新增待保存" : staged ? "待保存" : r.custom ? "自定义" : "内置"}
+                                        {isNewStaged
+                                            ? "新增待保存"
+                                            : isPendingDelete
+                                              ? "待删除"
+                                              : isDirty
+                                                ? "待保存"
+                                                : r.custom
+                                                  ? "自定义"
+                                                  : "内置"}
                                     </span>
                                 </td>
                                 <td {...V}>
@@ -552,8 +642,12 @@ export function CategoryConfigTable() {
                                             参照
                                         </button>
                                         {staged ? (
-                                            <button type="button" {...V} onClick={() => dropStaged(r.category)}>
-                                                撤销
+                                            <button type="button" {...V} onClick={() => revertCategory(r.category)}>
+                                                {isPendingDelete ? "恢复" : "撤销"}
+                                            </button>
+                                        ) : r.custom ? (
+                                            <button type="button" {...V} onClick={() => stageDelete(r.category)}>
+                                                删除
                                             </button>
                                         ) : null}
                                     </span>
