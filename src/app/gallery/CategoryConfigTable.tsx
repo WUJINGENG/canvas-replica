@@ -256,12 +256,68 @@ export function CategoryConfigTable() {
     const stagedNames = new Set(saved.map((x) => x.category));
     const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
 
+    /**
+     * 表格要显示的行 = **待保存里的新类别（虚拟行）** + 服务器上的全部类别。
+     *
+     * 为什么要虚拟行：新增的类别在服务器上还不存在，原来只渲染 rows → 它加入待保存后
+     * 在表格里完全看不见，也没有「改 / 撤销」入口，只能硬保存或刷新丢弃（用户 2026-11-12 反馈）。
+     */
+    const stagedOnlyRows: CategoryRuleRow[] = saved
+        .filter((s) => !rows.some((r) => r.category === s.category))
+        .map((s) => ({
+            category: s.category,
+            system: s.system || "",
+            unit: s.unit || "",
+            process: s.process || "",
+            matchMode: s.matchMode || "exact",
+            netUsage: s.operators.netUsage || "",
+            actualUsage: s.operators.actualUsage || "",
+            unitPrice: s.operators.unitPrice || "",
+            labor: s.operators.labor || "",
+            descriptionRule: s.descriptionRule || "",
+            remarkDefaultsKey: s.remarkDefaultsKey || "",
+            custom: true,
+            note: "新增待保存",
+        }));
+    const displayRows: CategoryRuleRow[] = [...stagedOnlyRows, ...rows];
+
+    /**
+     * 点「改」时回填**待保存的那份**，没有再回填服务器版。
+     * 原来一律回填服务器值 → 用户以为在改待保存的版本，其实改的是已保存的版本（踩过）。
+     */
+    const editRow = useCallback(
+        (row: CategoryRuleRow) => {
+            const stagedItem = saved.find((s) => s.category === row.category);
+            if (stagedItem) {
+                setDraft({
+                    template: "",
+                    category: stagedItem.category,
+                    system: stagedItem.system || row.system,
+                    unit: stagedItem.unit || row.unit,
+                    process: stagedItem.process || "",
+                    netUsage: stagedItem.operators.netUsage || "",
+                    actualUsage: stagedItem.operators.actualUsage || "netDivUtil",
+                    unitPrice: stagedItem.operators.unitPrice || "asIs",
+                    descriptionRule: stagedItem.descriptionRule || "remark",
+                    remarkDefaultsKey: stagedItem.remarkDefaultsKey || "",
+                    labor: stagedItem.operators.labor || "",
+                });
+                setNotice(`已载入「${row.category}」的待保存版本（改完记得再点「加入待保存」）`);
+            } else {
+                fillFromRow(row, false);
+            }
+            setError(null);
+        },
+        [saved, fillFromRow],
+    );
+
     return (
         <div className="material-table-wrap table-node-grid scrollable" {...V}>
             <div className="material-table-head" {...V}>
                 <b {...V}>类别配置表</b>
                 <small {...V}>
-                    共 {rows.length} 个类别 · 自定义 {saved.length} 条 · 新增建议先选「参照类别」整套复制，改个名字即可
+                    共 {rows.length} 个类别 · 待保存 {saved.length} 条
+                    {stagedOnlyRows.length ? `（其中新增 ${stagedOnlyRows.length}）` : ""} · 点「保存」才生效
                 </small>
             </div>
 
@@ -429,8 +485,9 @@ export function CategoryConfigTable() {
                     </tr>
                 </thead>
                 <tbody {...V}>
-                    {rows.map((r) => {
+                    {displayRows.map((r) => {
                         const staged = stagedNames.has(r.category);
+                        const isNewStaged = r.note === "新增待保存";
                         return (
                             <tr key={r.category} {...V}>
                                 <td title={r.category} {...V}>
@@ -474,12 +531,12 @@ export function CategoryConfigTable() {
                                 </td>
                                 <td {...V}>
                                     <span className="review-cell-value" {...V}>
-                                        {staged ? "待保存" : r.custom ? "自定义" : "内置"}
+                                        {isNewStaged ? "新增待保存" : staged ? "待保存" : r.custom ? "自定义" : "内置"}
                                     </span>
                                 </td>
                                 <td {...V}>
                                     <span className="category-rule-row-ops" {...V}>
-                                        <button type="button" {...V} onClick={() => fillFromRow(r, false)}>
+                                        <button type="button" {...V} onClick={() => editRow(r)}>
                                             改
                                         </button>
                                         <button type="button" {...V} onClick={() => fillFromRow(r, true)}>
