@@ -3650,73 +3650,67 @@ button.bom-alert:disabled {
 }
 
 /* ══════════ 类别配置表（资产库页签）══════════
-   按钮一律跟随标的语言（canvas-app.css 里的通用 button / .primary / .resource-action），
-   本段**只做尺寸适配**（表格行高 26px，标的默认 8px padding 放不下），不新造颜色、不改圆角。
+   【原则】视觉全部交给标的已有规则，本段只负责**排布**：
+     控件    .asset-workspace input/select   → padding 9px 11px / 8px 圆角 / --aw-panel 底
+     按钮    .asset-workspace :is(button,summary) → min-height 34px / inline-flex 居中 / 8px 圆角
+     主操作  .asset-workspace button.primary → --aw-accent 实心
+     行内动作 .resource-action               → 无边框 / hover --canvas-param-hover
 
-   标的依据：
-     通用 button   → background var(--glass) / border 1px var(--line) / radius 7px / padding 8px 10px
-     主操作 primary → border-color transparent / background var(--accent) / color var(--on-accent,#fff)
-     行内 resource-action → border 0 / background transparent / radius 8px / hover var(--canvas-param-hover) / disabled opacity .45 */
+   2026-11-12 修正：原先我在本段重写了 input/select/button 的高度与底色，与标的规则打架，
+   再叠加 align-items:flex-end（底对齐），导致各控件高低不齐、文字错位。现已删除覆盖。 */
 .material-table-wrap .category-rule-form[data-v-11564ed9] {
     display: flex;
     flex-wrap: wrap;
-    align-items: flex-end;
+    /* 顶部对齐：各 label 的文字落在同一条水平线上（原来 flex-end 会因控件高度不同而错位） */
+    align-items: flex-start;
     gap: 10px 14px;
     padding: 0 0 12px;
 }
 .category-rule-form > label[data-v-11564ed9] {
     display: grid;
-    gap: 5px;
+    gap: 6px;
     min-width: 0;
 }
 .category-rule-form > label > span[data-v-11564ed9] {
     color: var(--ink-soft);
     font-size: 11px;
     font-weight: 600;
+    line-height: 1;
 }
-/* 输入框/下拉：与标的控件同一套值（玻璃底 + 描边 + 7px 圆角），仅高度改小 */
-.category-rule-form input[data-v-11564ed9],
-.category-rule-form select[data-v-11564ed9] {
-    min-width: 120px;
-    padding: 5px 8px;
-    border: 1px solid var(--line);
-    border-radius: 7px;
-    background: var(--glass);
-    color: var(--ink);
-    font: inherit;
-    font-size: 11px;
+/* 只约束最小宽度，让这一行不至于挤成竖条；高度/内边距/底色全用标的的值 */
+.category-rule-form input[data-v-11564ed9] {
+    min-width: 140px;
 }
 .category-rule-form select[data-v-11564ed9] {
     min-width: 180px;
 }
-/* 表单按钮：不写背景/描边/圆角 —— 直接吃标的的通用 button 规则，只把 padding/字号调小 */
-.category-rule-form button[data-v-11564ed9] {
-    padding: 5px 10px;
-    font-size: 11px;
-}
-/* 主操作：照抄标的 .primary 的令牌用法 */
-.category-rule-form button.category-rule-primary[data-v-11564ed9] {
-    border-color: transparent;
-    background: var(--accent);
-    color: var(--on-accent, #fff);
-}
-.category-rule-form button.category-rule-primary:hover:not(:disabled)[data-v-11564ed9] {
-    background: var(--accent-hover, var(--accent));
-    color: var(--on-accent, #fff);
-}
+/* 按钮组：与右侧控件底边对齐 —— 标的把按钮和输入框都定在 34px 这档，所以底对齐即同一水平线 */
 .category-rule-actions[data-v-11564ed9] {
     display: flex;
     align-items: center;
     gap: 8px;
+    align-self: flex-end;
 }
-/* 行内「改 / 撤销」：照抄标的 .resource-action 的语言 */
+/* 主操作：照抄标的 .asset-workspace button.primary 的值 */
+.category-rule-form button.category-rule-primary[data-v-11564ed9] {
+    background: var(--aw-accent);
+    border-color: var(--aw-accent);
+    color: #fff;
+}
+.category-rule-form button.category-rule-primary:hover:not(:disabled)[data-v-11564ed9] {
+    background: var(--accent-hover);
+}
+/* 表格行内「改 / 撤销」：照抄标的 .resource-action（无边框/透明底/8px 圆角/hover 用参数悬停底色），
+   但必须显式压掉资产库按钮的 34px 最小高度 —— 表格行只有 26px。 */
 .category-rule-row-ops[data-v-11564ed9] {
     display: inline-flex;
     align-items: center;
     gap: 2px;
 }
 .category-rule-row-ops button[data-v-11564ed9] {
-    padding: 2px 6px;
+    height: 22px;
+    min-height: 0;
+    padding: 0 6px;
     border: 0;
     border-radius: 8px;
     background: transparent;
