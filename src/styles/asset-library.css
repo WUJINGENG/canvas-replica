@@ -532,19 +532,19 @@
 
    2026-11-12 教训：曾误以为本页在 .asset-workspace 下、照抄那套按钮规则，实测全项目
    0 处渲染 asset-workspace，那条规则一条都没生效（蓝色主按钮其实来自我自己的配置）。 */
-.category-rule-form {
+.asset-rule-form {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
     gap: 10px 14px;
     padding: 0 0 12px;
 }
-.category-rule-form > label {
+.asset-rule-form > label {
     display: grid;
     gap: 5px;
     min-width: 0;
 }
-.category-rule-form > label > span {
+.asset-rule-form > label > span {
     color: var(--ink-faint);
     font-size: 10px;
     font-weight: 700;
@@ -552,8 +552,8 @@
     line-height: 1;
 }
 /* 输入框 / 下拉：与按钮同一套值（等高 30px） */
-.category-rule-form input,
-.category-rule-form select {
+.asset-rule-form input,
+.asset-rule-form select {
     height: 30px;
     box-sizing: border-box;
     padding: 0 9px;
@@ -565,25 +565,33 @@
     font: inherit;
     font-size: 11px;
 }
-.category-rule-form input:focus,
-.category-rule-form select:focus {
+.asset-rule-form input:focus,
+.asset-rule-form select:focus {
     border-color: var(--accent);
     outline: none;
 }
 /* 定宽：只决定占多宽，不影响高度与文字对齐（system/unit 已改为下拉，故用 :is 同时覆盖） */
-.category-rule-form select { width: 140px; }
-.category-rule-form select[name="template"] { width: 220px; }
-.category-rule-form select[name="system"] { width: 120px; }
-.category-rule-form select[name="unit"] { width: 80px; }
-.category-rule-form select[name="process"] { width: 100px; }
-.category-rule-form select[name="netUsage"] { width: 180px; }
-.category-rule-form select[name="actualUsage"] { width: 170px; }
-.category-rule-form select[name="unitPrice"] { width: 150px; }
-.category-rule-form select[name="descriptionRule"] { width: 160px; }
-.category-rule-form select[name="labor"] { width: 120px; }
-.category-rule-form input[name="category"] { width: 160px; }
+.asset-rule-form select { width: 140px; }
+.asset-rule-form select[name="template"] { width: 220px; }
+.asset-rule-form select[name="system"] { width: 120px; }
+.asset-rule-form select[name="unit"] { width: 80px; }
+.asset-rule-form select[name="process"] { width: 100px; }
+.asset-rule-form select[name="netUsage"] { width: 180px; }
+.asset-rule-form select[name="actualUsage"] { width: 170px; }
+.asset-rule-form select[name="unitPrice"] { width: 150px; }
+.asset-rule-form select[name="descriptionRule"] { width: 160px; }
+.asset-rule-form select[name="labor"] { width: 120px; }
+.asset-rule-form input[name="category"] { width: 160px; }
+/* 材料配置表的字段（同一套控件语言，只补占宽；类别复用上面 160px）
+   2026-11-13：两张配置表共用 .asset-rule-*，不再各抄一份样式 */
+.asset-rule-form input[name="name"] { width: 200px; }
+.asset-rule-form input[name="subPart"] { width: 140px; }
+.asset-rule-form input[name="remarks"] { width: 220px; }
+.asset-rule-form input[name="utilization"] { width: 90px; }
+.asset-rule-form input[name="unitPrice"] { width: 90px; }
+.asset-rule-form input[name="keywords"] { width: 190px; }
 /* 按钮：与控件同高、同圆角、同底色 */
-.category-rule-form button {
+.asset-rule-form button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -598,38 +606,38 @@
     font: inherit;
     font-size: 11px;
 }
-.category-rule-form button:hover:not(:disabled) {
+.asset-rule-form button:hover:not(:disabled) {
     background: var(--control-hover, color-mix(in srgb, var(--ink) 7%, transparent));
     color: var(--ink);
 }
-.category-rule-form button:disabled {
+.asset-rule-form button:disabled {
     opacity: .5;
     cursor: default;
 }
 /* 主操作：标的 .project-commandbar .primary 的值 */
-.category-rule-form button.primary {
+.asset-rule-form button.primary {
     border-color: transparent;
     background: var(--accent);
     color: var(--on-accent, #fff);
 }
-.category-rule-form button.primary:hover:not(:disabled) {
+.asset-rule-form button.primary:hover:not(:disabled) {
     background: var(--accent-hover, var(--accent));
     color: var(--on-accent, #fff);
 }
 /* 按钮组：与右侧控件底边对齐（同高 30px → 底对齐即同一水平线） */
-.category-rule-actions {
+.asset-rule-actions {
     display: flex;
     align-items: center;
     gap: 8px;
     align-self: flex-end;
 }
 /* 表格行内「改 / 撤销」：标的 .asset-item footer button 的语言，高度压到 24px（表格行 26px） */
-.category-rule-row-ops {
+.asset-rule-row-ops {
     display: inline-flex;
     align-items: center;
     gap: 2px;
 }
-.category-rule-row-ops button {
+.asset-rule-row-ops button {
     height: 24px;
     min-height: 0;
     padding: 0 6px;
@@ -640,11 +648,11 @@
     font: inherit;
     font-size: 11px;
 }
-.category-rule-row-ops button:hover:not(:disabled) {
+.asset-rule-row-ops button:hover:not(:disabled) {
     background: var(--canvas-param-hover);
     color: var(--accent);
 }
-.category-rule-row-ops button:disabled {
+.asset-rule-row-ops button:disabled {
     opacity: .45;
     cursor: default;
 }

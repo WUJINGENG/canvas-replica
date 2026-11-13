@@ -14,11 +14,11 @@
  * 【口径】
  *   · 算子/描述规则的选项与**人话说明**全部来自后端 catalog（OPERATOR_LABELS / DESCRIPTION_RULE_LABELS），
  *     前端不写死任何一个选项。
- *   · 保存是**覆盖式**：提交整份自定义规则列表（后端 PUT /category-rules 语义如此），
+ *   · 保存是**覆盖式**：提交整份自定义规则列表（后端 PUT /asset-rules 语义如此），
  *     所以本地维护 draft 列表，改动先落地，点「保存」才提交。
  *   · 与「材料配置表」不是一回事：那个是材料清单字典（按型号补全），这个是"某类怎么算"。
  *
- * 【样式】全部用 asset-library.css 里的 .category-rule-* 与标的的 .primary（不新造颜色）。
+ * 【样式】全部用 asset-library.css 里的 .asset-rule-* 与标的的 .primary（不新造颜色）。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { V } from "@/shared/scopes";
@@ -407,8 +407,8 @@ export function CategoryConfigTable() {
                 </small>
             </div>
 
-            {/* 编辑区：一行内联控件，样式全用 asset-library.css 的 .category-rule-* */}
-            <div className="category-rule-form" {...V}>
+            {/* 编辑区：一行内联控件，样式全用 asset-library.css 的 .asset-rule-* */}
+            <div className="asset-rule-form" {...V}>
                 <label {...V}>
                     <span {...V}>参照类别（可选）</span>
                     <select
@@ -533,7 +533,7 @@ export function CategoryConfigTable() {
                         <option value="zero">本行不计人工</option>
                     </select>
                 </label>
-                <div className="category-rule-actions" {...V}>
+                <div className="asset-rule-actions" {...V}>
                     <button type="button" className="primary" disabled={busy} onClick={stageDraft} {...V}>
                         加入待保存
                     </button>
@@ -634,7 +634,7 @@ export function CategoryConfigTable() {
                                     </span>
                                 </td>
                                 <td {...V}>
-                                    <span className="category-rule-row-ops" {...V}>
+                                    <span className="asset-rule-row-ops" {...V}>
                                         <button type="button" {...V} onClick={() => editRow(r)}>
                                             改
                                         </button>

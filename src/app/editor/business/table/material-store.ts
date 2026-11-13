@@ -6,9 +6,10 @@
  *   · 匹配与补全的规则**只在** material-rules.ts 一处实现。
  *   · 请求走 platform/backend 的 requestBase（token/地址唯一实现）。
  *
- * 后端现成：routes/api-v2.js L52 `GET /materials`。
- * 用户口径 2026-11-07：「后端都有表的，不用重复建表」—— 不建新表、不做本地编辑，
- * 资产库页的「材料配置表」就是这份数据的只读视图。
+ * 后端现成：routes/api-v2.js `GET /materials`。
+ * 用户口径 2026-11-07：「后端都有表的，不用重复建表」—— 不建新表。
+ * ★2026-11-13 口径更新：字典改为**全局共享一份**并允许在「材料配置表」页面增删改，
+ *   所以本层多了 invalidateMaterialRules()：改完必须失效缓存，核对表才会用新字典。
  */
 import { getBackend, type MaterialRule } from "../../../platform/backend";
 
@@ -40,4 +41,17 @@ export function getMaterialRules(): Promise<MaterialRule[]> {
             });
     }
     return pending;
+}
+
+/**
+ * 让缓存失效（材料配置表增删改成功后必须调用）。
+ *
+ * 为什么需要：本层是"一次取、模块级缓存"，核对表补全走 materialRulesSync() 读缓存。
+ * 用户在字典里改了单价，如果不失效，核对表还会按**旧字典**补全 —— 改了不生效，
+ * 正是老项目踩过的那类坑（见本文件头注释里的架构边界）。
+ * 失效后下一次 getMaterialRules() 会重新拉取。
+ */
+export function invalidateMaterialRules(): void {
+    cache = null;
+    pending = null;
 }

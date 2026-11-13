@@ -392,10 +392,20 @@ export interface Backend {
     cancelRecognition(taskId: string): Promise<void>;
     /**
      * 材料清单字典（核对表「材料补全」的数据源）。
-     * 后端现成：routes/api-v2.js L52 `GET /materials`（materialsController.listMaterials）。
+     * 后端：routes/api-v2.js `GET /materials`（materialsController.listMaterials）。
      * 不建新表 —— 用户口径 2026-11-07：「后端都有表的，不用重复建表」。
+     *
+     * ★2026-11-13 更新口径：字典已改成**全局共享一份**，并且要能在页面上维护，
+     *   所以补了 create / update / delete 三个方法（后端早就有这四条接口，
+     *   当时只是前端没做编辑界面）。
      */
     listMaterials(): Promise<MaterialRule[]>;
+    /** 新增一条材料；同「类别 + 名称」已存在 → 后端 409，message 可直接展示 */
+    createMaterial(rule: MaterialRuleInput): Promise<MaterialRule>;
+    /** 修改一条（按 id；类别/名称也可以改，改成已存在的组合同样 409） */
+    updateMaterial(id: string, rule: MaterialRuleInput): Promise<MaterialRule>;
+    /** 删除一条（按 id） */
+    deleteMaterial(id: string): Promise<void>;
 
     /* ══════════════ 类别计算规则（用量/单价算法）══════════════
      * 后端：routes/api-v2.js `/category-rules*`（categoryRulesController）
@@ -494,6 +504,20 @@ export type MaterialRule = {
     updatedAt?: string;
 };
 
+/**
+ * 新增/修改时提交的形状（不含 id / updatedAt —— 那两个由后端决定）。
+ * 与后端 materialsController.normalizeInput 接受的字段一一对应。
+ */
+export type MaterialRuleInput = {
+    category: string;
+    name: string;
+    subPart?: string;
+    remarks?: string;
+    utilization?: string;
+    unitPrice?: string;
+    keywords?: string[];
+};
+
 /* ══════════════ 错误类型 ══════════════ */
 
 /** 源项目 canvas-api.ts L35-44（照抄） */
@@ -575,6 +599,11 @@ export function createMockBackend(): Backend {
         { id: "p2", name: "基准画布", mine: true },
     ];
     const assets: Asset[] = [];
+    /**
+     * 材料字典的离线副本：mock 也实现同一套增删改语义（含「类别+名称」重复 → 409），
+     * 避免离线调试时"能看不能改"、与真实后端行为不一致。
+     */
+    const mockMaterials: MaterialRule[] = [];
     const tasks = new Map<string, GenerationTask>();
     /** 离线 mock 的画布表（与真实后端同构：id → 文档） */
     const mockCanvasDocs = new Map<string, CanvasDoc>();
@@ -720,7 +749,49 @@ export function createMockBackend(): Backend {
         startRecognition: async () => ({ id: `r-${Date.now()}`, status: "pending" }),
         getRecognitionTask: async (taskId) => ({ id: taskId, status: "done" }),
         cancelRecognition: async () => {},
-        listMaterials: async () => [],
+        listMaterials: async () => mockMaterials.slice(),
+        createMaterial: async (rule) => {
+            if (mockMaterials.some((x) => x.category === rule.category && x.name === rule.name)) {
+                throw new CanvasApiError(`「${rule.category} / ${rule.name}」已经存在，请直接编辑那条`, 409);
+            }
+            const row: MaterialRule = {
+                id: `m-${mockMaterials.length + 1}`,
+                category: rule.category,
+                name: rule.name,
+                subPart: rule.subPart ?? "",
+                remarks: rule.remarks ?? "",
+                utilization: rule.utilization ?? "",
+                unitPrice: rule.unitPrice ?? "",
+                keywords: rule.keywords ?? [],
+                source: "manual",
+            };
+            mockMaterials.push(row);
+            return row;
+        },
+        updateMaterial: async (id, rule) => {
+            const at = mockMaterials.findIndex((x) => x.id === id);
+            if (at < 0) throw new CanvasApiError("规则不存在", 404);
+            if (mockMaterials.some((x, i) => i !== at && x.category === rule.category && x.name === rule.name)) {
+                throw new CanvasApiError("改成「类别 + 名称」后与另一条重复了", 409);
+            }
+            const next: MaterialRule = {
+                ...mockMaterials[at],
+                category: rule.category,
+                name: rule.name,
+                subPart: rule.subPart ?? "",
+                remarks: rule.remarks ?? "",
+                utilization: rule.utilization ?? "",
+                unitPrice: rule.unitPrice ?? "",
+                keywords: rule.keywords ?? [],
+            };
+            mockMaterials[at] = next;
+            return next;
+        },
+        deleteMaterial: async (id) => {
+            const at = mockMaterials.findIndex((x) => x.id === id);
+            if (at < 0) throw new CanvasApiError("规则不存在", 404);
+            mockMaterials.splice(at, 1);
+        },
         listCategoryRules: async () => [],
         getCategoryRulesCatalog: async () => ({ labels: { netUsage: {}, actualUsage: {}, unitPrice: {} }, crossRow: { name: "", say: "" }, descriptionRules: {}, systems: [], units: [], processes: [] }),
         saveCategoryRules: async () => ({ count: 0 }),
@@ -1381,6 +1452,29 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
             // 返回信封 { success, data } —— 与源项目 materials-api.ts listMaterials 同口径
             const res = await api<{ data?: MaterialRule[] }>("/materials");
             return Array.isArray(res?.data) ? res.data : [];
+        },
+
+        /* ── 材料字典的维护接口（后端一直有，2026-11-13 才补上前端调用）──
+         * 出错时 requestBase 会抛 CanvasApiError(message, status)，
+         * message 直接来自后端（如"这个类别 + 名称字典里已经有了一条…"），界面可直接显示。 */
+        async createMaterial(rule: MaterialRuleInput) {
+            const res = await api<{ data?: MaterialRule }>("/materials", {
+                method: "POST",
+                body: JSON.stringify(rule),
+            });
+            if (!res?.data) throw new CanvasApiError("新增材料没有返回数据", 500);
+            return res.data;
+        },
+        async updateMaterial(id: string, rule: MaterialRuleInput) {
+            const res = await api<{ data?: MaterialRule }>(`/materials/${encodeURIComponent(id)}`, {
+                method: "PUT",
+                body: JSON.stringify(rule),
+            });
+            if (!res?.data) throw new CanvasApiError("修改材料没有返回数据", 500);
+            return res.data;
+        },
+        async deleteMaterial(id: string) {
+            await api(`/materials/${encodeURIComponent(id)}`, { method: "DELETE" });
         },
 
         /* ── 类别计算规则：GET/PUT /category-rules*（categoryRulesController）──
