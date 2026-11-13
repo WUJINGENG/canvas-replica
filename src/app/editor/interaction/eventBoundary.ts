@@ -73,6 +73,21 @@ export const POINTER_OWNERS = [
      * 内部按钮/输入框仍由 INTERACTIVE_POINTER_SELECTOR 按标签自动豁免（本项目既有机制）。
      */
     ".layout-stage",
+    /**
+     * 轮廓预览画布（business/contour/ContourPreview.tsx:163 `.contour-preview-svg`）。
+     *
+     * 【为什么登记（2026-11-13，接钢笔 S10-1 时发现）】
+     *   这块 SVG 要独占指针：在它上面按下/拖动 = 在**图像像素坐标系**里操作轮廓
+     *   （viewBox 就是 `0 0 imageWidth imageHeight`，L164；换算走它自己的
+     *   getScreenCTM().inverse()，L172-177）。
+     *   不登记的话舞台会同时启动框选/拖卡 —— 这是**登记之前就存在的毛病**：
+     *   既有的"手动拉直·点预览某条边"（contourNode.tsx:283 onPickEdge）
+     *   每次点击都会顺带触发一次画布框选，只是过去没人注意。
+     *
+     *   与上面 `.layout-stage` 同一条路：画布独占指针，内部按钮/输入框
+     *   仍由 INTERACTIVE_POINTER_SELECTOR 按标签自动豁免。
+     */
+    ".contour-preview-svg",
 ] as const;
 
 /**

@@ -26,7 +26,16 @@ export type ToolId =
     | "sticky"
     | "generator"
     | "llm"
-    | "table";
+    | "table"
+    /**
+     * 钢笔（S10-1 接入）。
+     *
+     * ⚠ 它**不是**放置工具：不进 `TOOL_KIND`，所以 `isPlacementTool("pen")` 为 false，
+     *    不会走"点击落点建卡"那条路（placement.ts:52-54 只认 TOOL_KIND 里有的）。
+     * 绘制面是**轮廓预览的 SVG**（那里 viewBox 就是图像像素空间，换算已有唯一实现），
+     * 所以钢笔不接在全局舞台上 —— 手势层不需要知道"pen"这个概念。
+     */
+    | "pen";
 
 /** 导航工具（只有这两个会落盘/被 Esc 恢复） */
 export type NavToolId = "select" | "hand";
