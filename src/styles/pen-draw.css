@@ -34,41 +34,128 @@
     box-sizing: border-box;
 }
 
-/* ── 形状模式条（S11）──
-   一组小按钮：钢笔 / 矩形 / 椭圆 / …… ；选中项用主色底。
-   令牌：--canvas-param-hover（悬停）、--accent / --on-accent（选中）、--line（描边）。
-   这些都在 theme.css 里核实过存在。 */
-.pen-draw-modes {
+/* ── 形状选择器（照研森结构：一个按钮 + 右下角角标 + 弹出菜单）──
+   源码 board.js L141258-141305：
+     · 按钮内容 = 当前形状图标（FtComponent）
+     · 角标在 bottom-0 right-0，尺寸 h-4 w-4（16px）
+     · 菜单项 = 图标 + 名称
+   不用平铺一排文字按钮（用户 2026-11-13 明确要求）。 */
+.pen-draw-shape {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 2px;
-    border-radius: var(--r-sm, 8px);
-    background: var(--canvas-param-fill, transparent);
-    border: 1px solid var(--line);
 }
 
-.pen-draw-modes button {
-    padding: 4px 10px;
+/* 主按钮：显示当前形状图标 */
+.pen-draw-shape > button:first-child {
+    width: 34px;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--r-sm, 8px);
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--ink);
+    cursor: pointer;
+}
+
+.pen-draw-shape > button:first-child:hover {
+    background: var(--canvas-param-hover);
+}
+
+/* 已选中形状时给主色描边（与工具条 .on 语义一致）*/
+.pen-draw-shape > button:first-child.on {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.pen-draw-shape > button:first-child span,
+.pen-draw-shape > button:first-child svg {
+    width: 18px;
+    height: 18px;
+    display: block;
+}
+
+/* 右下角小角标（照源码 bottom-0 right-0 / h-4 w-4）*/
+.pen-draw-caret {
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    width: 14px;
+    height: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+    background: var(--canvas-composer-surface);
+    color: var(--ink-faint);
+    cursor: pointer;
+    padding: 0;
+}
+
+.pen-draw-caret:hover {
+    color: var(--ink);
+}
+
+/* 弹出菜单：图标 + 名称，竖排（不做平铺）*/
+.pen-shape-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 20;
+    min-width: 132px;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    border-radius: var(--r-md, 10px);
+    border: 1px solid var(--line);
+    background: var(--canvas-composer-surface);
+    box-shadow: var(--shadow-lg);
+}
+
+.pen-shape-menu button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
     border-radius: var(--r-sm, 8px);
     border: 1px solid transparent;
     background: transparent;
     color: var(--ink);
-    font-size: 12px;
-    line-height: 1.4;
     cursor: pointer;
-    white-space: nowrap;
+    text-align: left;
 }
 
-.pen-draw-modes button:hover {
+.pen-shape-menu button:hover {
     background: var(--canvas-param-hover);
 }
 
-/* 选中态：主色底 + 反白字（与工具条 .on 的语义一致）*/
-.pen-draw-modes button.on {
-    background: var(--accent);
-    color: var(--on-accent, #fff);
+.pen-shape-menu button.on {
     border-color: var(--accent);
+    color: var(--accent);
+}
+
+.pen-shape-menu .pen-shape-glyph {
+    width: 16px;
+    height: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+}
+
+.pen-shape-menu .pen-shape-glyph svg {
+    width: 16px;
+    height: 16px;
+    display: block;
+}
+
+.pen-shape-menu small {
+    font-size: 12px;
+    line-height: 1.4;
 }
 
 /* ── 顶部说明条（原有）── */

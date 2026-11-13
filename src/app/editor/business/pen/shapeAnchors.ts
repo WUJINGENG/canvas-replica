@@ -14,9 +14,9 @@
  *   这样形状与钢笔走**同一条落库路径**（commitPenContour），不需要第二套。
  *
  * 【范围】
- *   一期只做能用"锚点"精确表达的 6 种：
- *     rect / ellipse / line / triangle / polygon / star
- *   气泡与左右箭头需要弧线，暂不做（它们要 Q/A 支撑，属于后续）。
+ *   对齐研森形状表的 **5 种**（rect / ellipse / triangle / star / line）：
+ *   矩形/三角形/星形本来就是顶点；椭圆用 4 锚点 + KAPPA 精确表达。
+ *   气泡与左右箭头需要弧线，暂不做（它们要 Q/A 支撑，属后续）。
  *
  * 【坐标】
  *   入参 rect 是**图像像素绝对坐标**（与 ContourData.points 同一空间），
@@ -25,9 +25,31 @@
 import { KAPPA, type Anchor } from "./geometry";
 import { polygonVertices, starVertices } from "./shapes";
 
-/** 一期的形状种类（能精确用锚点表达的）*/
-export const SHAPE_ANCHOR_TYPES = ["rect", "ellipse", "line", "triangle", "polygon", "star"] as const;
+/**
+ * 一期的形状种类 —— **完全对齐研森的形状表**。
+ * 源码：board.js L28368-28394 `export const e9 = [...]`，只有这 5 种：
+ *   rect(矩形) / ellipse(圆形) / triangle(三角形) / star(星形) / line(直线)
+ *
+ * ★我第一版自作主张加过 polygon（五边形）并平铺成 7 个文字按钮，
+ *   用户指出"不要平铺，和研森做法一样" —— 已按源码收敛为 5 种。
+ *   （shapes.ts 里 polygon 的几何仍在，那是源码的几何能力，不等于 UI 入口。）
+ */
+export const SHAPE_ANCHOR_TYPES = ["rect", "ellipse", "triangle", "star", "line"] as const;
 export type ShapeAnchorType = (typeof SHAPE_ANCHOR_TYPES)[number];
+
+/**
+ * 形状选项表（类型 + 名称）—— 名称照源码原文：
+ *   L28371 "矩形" / L28376 "圆形" / L28381 "三角形" / L28386 "星形" / L28391 "直线"
+ * ★注意 ellipse 的中文是"**圆形**"（源码就这么写的），不是"椭圆"。
+ * 图标不在这里（渲染层的事），见 shared/penShapeIcons.ts。
+ */
+export const SHAPE_OPTIONS: { type: ShapeAnchorType; label: string }[] = [
+    { type: "rect", label: "矩形" },
+    { type: "ellipse", label: "圆形" },
+    { type: "triangle", label: "三角形" },
+    { type: "star", label: "星形" },
+    { type: "line", label: "直线" },
+];
 
 /** 拖拽出来的矩形（图像像素绝对坐标）*/
 export type ShapeRect = { x: number; y: number; width: number; height: number };
@@ -96,11 +118,6 @@ export function shapeAnchors(type: ShapeAnchorType, rect: ShapeRect, opts: Shape
             /* 三角形：复用既有顶点函数（源码 O0 L29432），它给出 0..w / 0..h 内的顶点 */
             return polygonVertices(w, h, 3).map((p) => ({ x: x + p.x, y: y + p.y }));
 
-        case "polygon": {
-            const sides = Math.max(3, Math.round(opts.sides ?? 5));
-            return polygonVertices(w, h, sides).map((p) => ({ x: x + p.x, y: y + p.y }));
-        }
-
         case "star": {
             const points = Math.max(3, Math.round(opts.sides ?? 5));
             const ratio = Math.max(0.01, Math.min(0.99, opts.starInnerRatio ?? 0.45));
@@ -143,8 +160,6 @@ export function defaultShapeSize(type: ShapeAnchorType): { width: number; height
             return { width: 120, height: 90 };
         case "triangle":
             return { width: 110, height: 96 };
-        case "polygon":
-            return { width: 110, height: 104 };
         case "star":
             return { width: 110, height: 104 };
         default:

@@ -18,11 +18,13 @@
  *   **不重写**任何绘制/换算逻辑。
  */
 import { createPortal } from "react-dom";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { V } from "@/shared/scopes";
 import { ContourPreview, type ContourPreviewFrame } from "../contour/ContourPreview";
 import type { PenController } from "./usePenTool";
-import type { ShapeAnchorType } from "./shapeAnchors";
+import { SHAPE_OPTIONS } from "./shapeAnchors";
+import { PEN_NIB_PATH } from "@/shared/penIcon";
+import { penShapeIconSvg } from "@/shared/penShapeIcons";
 
 type Props = {
     open: boolean;
@@ -39,20 +41,15 @@ type Props = {
 /** 全屏画布高度：视口高度的 62%（留出上下操作区）*/
 const FULL_HEIGHT_VH = 62;
 
-/**
- * 形状模式条上的按钮（顺序＝源码工具条量级：矩形在前，常用的放前面）。
- * 一期只列能用**锚点精确表达**的 6 种；气泡/左右箭头需要弧线，暂不给入口。
- */
-const SHAPE_MODE_LABELS: { type: ShapeAnchorType; label: string }[] = [
-    { type: "rect", label: "矩形" },
-    { type: "ellipse", label: "椭圆" },
-    { type: "line", label: "直线" },
-    { type: "triangle", label: "三角形" },
-    { type: "polygon", label: "五边形" },
-    { type: "star", label: "星形" },
-];
-
 export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose, onCancelDraft }: Props) {
+    /* 形状弹出菜单是否打开（源码 shapeMenuOpen）。hook 必须在下面那个 early return 之前。*/
+    const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
+
+    /** 当前形状的图标与名称（按钮上显示的就是它 —— 照源码 FtComponent L141258-141269）*/
+    const shapeOption = SHAPE_OPTIONS.find((o) => o.type === pen.shapeType) ?? null;
+    const currentShapeLabel = shapeOption ? `${shapeOption.label}：拖动绘制` : "钢笔：点击加锚点";
+    const currentShapeIcon = shapeOption ? penShapeIconSvg(shapeOption.type) : `<svg viewBox="0 0 256 256" fill="currentColor"><path d="${PEN_NIB_PATH}"/></svg>`;
+
     /**
      * 键盘：Esc 先取消草稿（若正在画），没有草稿才关面板。
      * ★用 capture 阶段：画布层也可能监听 Esc（恢复导航工具），
@@ -93,32 +90,74 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                 <strong {...V}>钢笔绘制</strong>
                 {note ? <small {...V}>{note}</small> : null}
                 {/*
-                  形状模式条（S11）：形状走**同一份 draft / 渲染 / 落库**，
-                  只是把"点击加锚点"换成"拖拽出形状" —— 所以不需要第二套预览或第二套出口。
-                  null = 钢笔；否则拖拽画该形状（松手即落库）。
+                  形状选择器（照研森结构，**不是平铺**）：
+                  源码 board.js L141258-141305：
+                    · 工具栏上是**一个按钮**，按钮内容 = **当前形状的图标**（FtComponent）
+                    · 右下角一个小角标（h-4 w-4）点击/悬停打开菜单（shapeMenuOpen）
+                    · 菜单项 = 图标 + 名称（Kgt1Component）
+                  形状清单照源码 `export const e9`（L28368）只有 5 种。
                 */}
-                <div className="pen-draw-modes" {...V}>
+                <div className="pen-draw-shape" {...V}>
                     <button
                         type="button"
-                        className={pen.shapeType === null ? "on" : ""}
-                        onClick={() => pen.setShapeType(null)}
-                        title="钢笔：点击加锚点，点回起点闭合"
+                        className={pen.shapeType ? "on" : ""}
+                        onClick={() => setShapeMenuOpen((v) => !v)}
+                        title={currentShapeLabel}
                         {...V}
                     >
-                        钢笔
+                        <span dangerouslySetInnerHTML={{ __html: currentShapeIcon }} {...V} />
                     </button>
-                    {SHAPE_MODE_LABELS.map((m) => (
-                        <button
-                            key={m.type}
-                            type="button"
-                            className={pen.shapeType === m.type ? "on" : ""}
-                            onClick={() => pen.setShapeType(m.type)}
-                            title={`${m.label}：在图上拖出一个${m.label}`}
-                            {...V}
-                        >
-                            {m.label}
-                        </button>
-                    ))}
+                    {/* 右下角角标：与源码同一个位置语义（bottom-0 right-0, h-4 w-4）*/}
+                    <button
+                        type="button"
+                        className="pen-draw-caret"
+                        onClick={() => setShapeMenuOpen((v) => !v)}
+                        title="形状"
+                        {...V}
+                    >
+                        <svg viewBox="0 0 256 256" width="10" height="10" fill="currentColor" aria-hidden="true">
+                            <path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,160H40V56H216V200Z" />
+                        </svg>
+                    </button>
+                    {shapeMenuOpen ? (
+                        <div className="pen-shape-menu" {...V}>
+                            <button
+                                type="button"
+                                className={pen.shapeType === null ? "on" : ""}
+                                onClick={() => {
+                                    pen.setShapeType(null);
+                                    setShapeMenuOpen(false);
+                                }}
+                                {...V}
+                            >
+                                <span className="pen-shape-glyph" {...V}>
+                                    <svg viewBox="0 0 256 256" width="16" height="16" fill="currentColor" aria-hidden="true">
+                                        <path d={PEN_NIB_PATH} />
+                                    </svg>
+                                </span>
+                                <small {...V}>钢笔</small>
+                            </button>
+                            {SHAPE_OPTIONS.map((opt) => (
+                                <button
+                                    key={opt.type}
+                                    type="button"
+                                    className={pen.shapeType === opt.type ? "on" : ""}
+                                    onClick={() => {
+                                        pen.setShapeType(opt.type);
+                                        setShapeMenuOpen(false);
+                                    }}
+                                    {...V}
+                                >
+                                    <span
+                                        className="pen-shape-glyph"
+                                        dangerouslySetInnerHTML={{ __html: penShapeIconSvg(opt.type) }}
+                                        {...V}
+                                    />
+                                    <small {...V}>{opt.label}</small>
+                                </button>
+                            ))}
+                        </div>
+                    ) : null}
                 </div>
                 <span className="pen-draw-hint" {...V}>
                     {pen.shapeType === null

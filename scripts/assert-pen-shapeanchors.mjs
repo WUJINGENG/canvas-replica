@@ -40,13 +40,24 @@ const near = (a, b, tol, label, src = "") =>
 
 const RECT = { x: 100, y: 200, width: 300, height: 200 };
 
-/* ══════════════ 一、种类与闭合性（2 条）══════════════ */
+/* ══════════════ 一、种类与闭合性（3 条）══════════════ */
 setGroup("一、种类与闭合性");
-eq([...S.SHAPE_ANCHOR_TYPES], ["rect", "ellipse", "line", "triangle", "polygon", "star"], "一期 6 种形状", "scope");
+eq(
+    [...S.SHAPE_ANCHOR_TYPES],
+    ["rect", "ellipse", "triangle", "star", "line"],
+    "★一期 5 种，与研森形状表 e9 一致（不是我自加的 6/7 种）",
+    "board.js L28368-28394",
+);
+eq(
+    S.SHAPE_OPTIONS.map((o) => o.label),
+    ["矩形", "圆形", "三角形", "星形", "直线"],
+    "★菜单名称照源码原文（ellipse 的文案是「圆形」不是「椭圆」）",
+    "L28371/L28376/L28381/L28386/L28391",
+);
 eq(
     S.SHAPE_ANCHOR_TYPES.map((t) => S.shapeIsClosed(t)),
-    [true, true, false, true, true, true],
-    "★只有 line 不闭合，其余闭合",
+    [true, true, true, true, false],
+    "只有 line 不闭合，其余闭合",
     "L182436-182446",
 );
 
@@ -98,7 +109,6 @@ setGroup("四、其它形状");
     eq([line[1].x, line[1].y], [400, 400], "线从左上到右下", "");
 }
 eq(S.shapeAnchors("triangle", RECT).length, 3, "三角形 3 个顶点（走 polygonVertices）", "O0 L29432");
-eq(S.shapeAnchors("polygon", RECT, { sides: 6 }).length, 6, "六边形 6 个顶点（sides 生效）", "O0 L29432");
 eq(S.shapeAnchors("star", RECT, { sides: 5 }).length, 10, "★五角星 10 个顶点（外 5 + 内 5）", "Nu L29470");
 
 /* ══════════════ 五、拖拽兜底（2 条）══════════════ */
