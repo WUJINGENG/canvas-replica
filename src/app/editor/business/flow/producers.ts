@@ -122,7 +122,8 @@ const contourProducer: SourceProducer = (node) => {
               contour?: {
                   frames?: Array<{
                       id?: string;
-                      source?: { path?: string };
+                      /** synthetic = 合成帧（没有底图，按用料表行生成矩形）*/
+                      source?: { path?: string; synthetic?: { category: string } };
                       imageWidth?: number;
                       imageHeight?: number;
                       contours?: unknown[];
@@ -134,8 +135,19 @@ const contourProducer: SourceProducer = (node) => {
     const out: FlowSource[] = [];
     for (const frame of frames) {
         const path = String(frame?.source?.path ?? "").trim();
+        /**
+         * ★合成帧（S13，2026-11-13）：没有底图，`path` 是空串。
+         *
+         * 原判据 `!path → continue` 会把**整个合成帧的零件丢掉**，
+         * 于是"按用料表生成的矩形"到不了排版，桶里永远收不到它（功能等于白做）。
+         *
+         * 合成帧的零件有效性不依赖图片：几何来自 `contours`，
+         * 进桶靠 `partRowId` 匹配行（见 queries.ts:437），与 path 无关。
+         * 所以只对"非合成帧"保留必须要有 path 的约束。
+         */
+        const synthetic = Boolean(frame?.source?.synthetic);
         const contours = frame?.contours;
-        if (!path || !Array.isArray(contours) || contours.length === 0) continue;
+        if ((!path && !synthetic) || !Array.isArray(contours) || contours.length === 0) continue;
         out.push({
             fromNodeId: node.id,
             fromPort: "",
