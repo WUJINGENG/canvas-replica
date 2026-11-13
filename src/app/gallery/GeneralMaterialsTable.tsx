@@ -36,6 +36,21 @@ export function GeneralMaterialsTable() {
     const [editing, setEditing] = useState<{ id: string; cells: string[] } | null>(null);
     /** 删除整组的两步确认（不弹原生对话框）*/
     const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+    /**
+     * 折叠状态：默认**只展开第一组**。
+     * 为什么默认收起：通用物料一次可能有四五组、每组几十行，全平铺观感很差（用户 2026-11-13）。
+     * 用 Set 存"展开中的组"，而不是每组建一个 state —— 组数会变，Set 天然跟得上。
+     */
+    const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set());
+
+    const toggleGroup = useCallback((key: string) => {
+        setOpenGroups((prev) => {
+            const next = new Set(prev);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+        });
+    }, []);
 
     const reload = useCallback(async () => {
         try {
@@ -51,6 +66,12 @@ export function GeneralMaterialsTable() {
     useEffect(() => {
         void reload();
     }, [reload]);
+
+    /** 第一次拿到数据时，默认展开第一组（用户一进来就能看到内容，不用先点一下）*/
+    useEffect(() => {
+        if (!groups?.length) return;
+        setOpenGroups((prev) => (prev.size ? prev : new Set([groups[0].key])));
+    }, [groups]);
 
     const total = useMemo(() => (groups ?? []).reduce((n, g) => n + g.rows.length, 0), [groups]);
 
@@ -163,15 +184,20 @@ export function GeneralMaterialsTable() {
             <div className="material-table-head" {...V}>
                 <b {...V}>通用物料</b>
                 <small {...V}>
-                    {groups.length} 组 · 共 {total} 行 · 只含各画布用料表里的**人工行**，按画布名称分组
+                    {groups.length} 组 · 共 {total} 行 · 只含各画布用料表里的人工行，按画布名称分组
                 </small>
-                <button type="button" disabled={busy !== ""} onClick={() => void onPull()} {...V}>
+            </div>
+
+            {/* 操作行放进 .asset-rule-form：按钮的尺寸/圆角/底色全由既有令牌类承担，
+                不再像上一版那样裸 <button>（那样会退回浏览器默认样式，和本页其他按钮不一致）*/}
+            <div className="asset-rule-form" style={{ padding: "0 16px 10px" }} {...V}>
+                <button type="button" className="primary" disabled={busy !== ""} onClick={() => void onPull()} {...V}>
                     {busy === "pull" ? "拉取中…" : "重新拉取"}
                 </button>
             </div>
 
-            <div className="material-table-note" style={{ padding: "6px 16px", textAlign: "left" }} {...V}>
-                「拉取」来的行重新拉取会被更新；你**手工加或改过的行**（来源列显示"手工"）拉取永远不动。
+            <div className="material-table-note" style={{ padding: "0 16px 10px", textAlign: "left" }} {...V}>
+                「拉取」来的行会被下次拉取更新；你手工加或改过的行（来源列显示"手工"）拉取永远不动。
                 用料表卡上的「从资产库导入」下拉就是从这里挑一组。
                 {notice ? `　·　${notice}` : ""}
             </div>
@@ -181,29 +207,47 @@ export function GeneralMaterialsTable() {
                     还没有通用物料 —— 在画布的用料表里录几行并保存画布，再点「重新拉取」。
                 </div>
             ) : (
-                groups.map((group) => (
-                    <div key={group.key} className="gm-group" {...V}>
-                        <div className="material-table-head" {...V}>
-                            <b {...V}>{group.label}</b>
-                            <small {...V}>
-                                {group.rows.length} 行
-                                {group.supplier ? ` · ${group.supplier}` : ""}
-                                {group.productSpec ? ` · ${group.productSpec}` : ""}
-                                {group.sizeM != null ? ` · ${group.sizeM}米` : ""}
-                            </small>
-                            <button
-                                type="button"
-                                disabled={busy !== ""}
-                                onClick={() => setEditing({ id: "new", cells: emptyCells() })}
-                                {...V}
-                            >
-                                新增行
-                            </button>
-                            <button type="button" disabled={busy !== ""} onClick={() => void onDeleteGroup(group)} {...V}>
-                                {confirmDelete === group.key ? `确认删除整组 ${group.rows.length} 行` : "删除整组"}
-                            </button>
-                        </div>
-                        <table className="material-table" {...V}>
+                groups.map((group) => {
+                    const open = openGroups.has(group.key);
+                    return (
+                        <div key={group.key} className="gm-group" {...V}>
+                            {/* 分组头 = 折叠开关：aria-expanded 驱动状态，与侧栏「我的分组」同一个 idiom */}
+                            <div className="material-table-head" {...V}>
+                                <button
+                                    type="button"
+                                    className="gm-group-toggle"
+                                    aria-expanded={open}
+                                    title={open ? "收起这一组" : "展开这一组"}
+                                    onClick={() => toggleGroup(group.key)}
+                                    {...V}
+                                >
+                                    <span className={["tree-chevron", open ? "expanded" : ""].filter(Boolean).join(" ")} {...V}>
+                                        ▸
+                                    </span>
+                                    <b {...V}>{group.label}</b>
+                                </button>
+                                <small {...V}>
+                                    {group.rows.length} 行
+                                    {group.supplier ? ` · ${group.supplier}` : ""}
+                                    {group.productSpec ? ` · ${group.productSpec}` : ""}
+                                    {group.sizeM != null ? ` · ${group.sizeM}米` : ""}
+                                </small>
+                                <span className="asset-rule-actions" {...V}>
+                                    <button
+                                        type="button"
+                                        disabled={busy !== ""}
+                                        onClick={() => (open ? setEditing({ id: "new", cells: emptyCells() }) : toggleGroup(group.key))}
+                                        {...V}
+                                    >
+                                        新增行
+                                    </button>
+                                    <button type="button" disabled={busy !== ""} onClick={() => void onDeleteGroup(group)} {...V}>
+                                        {confirmDelete === group.key ? `确认删除整组 ${group.rows.length} 行` : "删除整组"}
+                                    </button>
+                                </span>
+                            </div>
+                            {open ? (
+                                <table className="material-table" {...V}>
                             <thead {...V}>
                                 <tr {...V}>
                                     {HEADS.map((h) => (
@@ -325,9 +369,11 @@ export function GeneralMaterialsTable() {
                                     );
                                 })}
                             </tbody>
-                        </table>
-                    </div>
-                ))
+                                </table>
+                            ) : null}
+                        </div>
+                    );
+                })
             )}
         </div>
     );
