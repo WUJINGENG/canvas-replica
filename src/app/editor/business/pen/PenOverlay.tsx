@@ -31,8 +31,9 @@
  */
 import { memo } from "react";
 import { V } from "@/shared/scopes";
-import { anchorsToCommands, commandsToPathD, hasHandle, type Anchor } from "./geometry";
+import { anchorsToCommands, commandsToPathD, hasHandle } from "./geometry";
 import { HIT_BASE, handleVisible, rubberBandPath, type PenDraft } from "./draft";
+import { ARROW_OPACITY, directionArrowPaths } from "./arrows";
 
 /** 锚点半径（源码 L94413-94414：选中/悬停 6，否则 5）*/
 const ANCHOR_R = 5;
@@ -46,8 +47,7 @@ const LINE_W = 1;
 const ZOOM_SMALL = 0.15;
 /** 降级阈值（源码 L93978 `points.length > 200`）*/
 const DEGRADE_AT = 200;
-/** 端点方向箭头尺寸（源码 L94347 `6.5 * H`）*/
-const ARROW_SIZE = 6.5;
+/* 箭头尺寸/位置的常量与计算都在 arrows.ts（单一 owner），这里不再保留副本 */
 
 type Props = {
     draft: PenDraft;
@@ -201,37 +201,24 @@ export const PenOverlay = memo(function PenOverlay({
                 );
             })}
 
-            {/* ══ 端点方向箭头（源码 L94346-94382：≥2 点、不降级、未闭合才画）══
-                作用：开放路径时告诉用户"从哪头接着画" */}
-            {!degraded && points.length >= 2 && !draft.closed
-                ? (() => {
-                      const arrow = (from: Anchor, to: Anchor) => {
-                          const dx = to.x - from.x;
-                          const dy = to.y - from.y;
-                          const len = Math.hypot(dx, dy);
-                          if (len < 1e-9) return null;
-                          const ux = dx / len;
-                          const uy = dy / len;
-                          const size = ARROW_SIZE * H;
-                          /* 源码 L93868-93873：长 1.35×size，宽 0.85×size */
-                          const tipX = from.x + ux * size * 1.35;
-                          const tipY = from.y + uy * size * 1.35;
-                          const px = -uy;
-                          const py = ux;
-                          return (
-                              `M ${tipX.toFixed(2)} ${tipY.toFixed(2)} ` +
-                              `L ${(from.x - px * size * 0.85).toFixed(2)} ${(from.y - py * size * 0.85).toFixed(2)} ` +
-                              `L ${(from.x + px * size * 0.85).toFixed(2)} ${(from.y + py * size * 0.85).toFixed(2)} Z`
-                          );
-                      };
-                      const d1 = arrow(last, points[points.length - 2]);
-                      return (
-                          <g fill="var(--ink-faint)" pointerEvents="none" {...V}>
-                              {d1 ? <path d={d1} {...V} /> : null}
-                          </g>
-                      );
-                  })()
-                : null}
+            {/* ══ 方向箭头（源码 L94346-94382）══
+                ★位置规则在 arrows.ts（纯函数、有断言）。第一版我画在端点上，
+                  导致箭头与锚点圆圈重合 —— 用户指出"研森的是在路径中间的"，
+                  读源码确认是「离端点 120*H 处、最多到中点」，且按曲线取样+切向。
+                ⚠ 与锚点大小无关：这里不乘 small，源码也没乘。 */}
+            {!degraded ? (
+                (() => {
+                    const arrows = directionArrowPaths(points, draft.closed, H);
+                    if (arrows.length === 0) return null;
+                    return (
+                        <g fill="var(--ink-faint)" opacity={ARROW_OPACITY} pointerEvents="none" {...V}>
+                            {arrows.map((d, i) => (
+                                <path key={`arrow-${i}`} d={d} {...V} />
+                            ))}
+                        </g>
+                    );
+                })()
+            ) : null}
         </g>
     );
 });
