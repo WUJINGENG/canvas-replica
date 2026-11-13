@@ -13,7 +13,7 @@
  *
  * ⚠ 这个脚本**只在纯函数层跑**：不模拟鼠标键盘（项目规矩：交互交人工手测）。
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -73,7 +73,12 @@ ok(/DOUBLE_CLICK_DIST\s*=\s*6\b/.test(draftSrc), "双击位移 6px（源码 L179
 ok(/HANDLE_DRAG_DEADZONE\s*=\s*20\b/.test(draftSrc), "手柄死区 20px（源码 L179979）", "L179979");
 
 /* ══════════ 后续层的断言在相应步骤加入 ══════════ */
+/* S1 几何层断言较多（50 条），拆到独立脚本，避免本文件过长：
+   node scripts/assert-pen-geometry.mjs
+   层入口这里只标注状态，实际断言在子脚本里跑。*/
 group("S1 几何");
+ok(existsSync(join(ROOT, "scripts/assert-pen-geometry.mjs")), "S1 子断言脚本存在（node scripts/assert-pen-geometry.mjs）");
+
 group("S2 变换");
 group("S3 落库");
 group("S4 形状");
