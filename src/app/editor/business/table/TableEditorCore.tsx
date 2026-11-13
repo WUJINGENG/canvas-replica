@@ -1293,7 +1293,10 @@ export function TableEditorCore({
                                                     .join(" ")}
                                                 /**
                                                  * 选区描边只画**外沿**（Excel 手感：整块一个框，不是每格一个框）。
-                                                 * 用四边判定生成 box-shadow，随滚动天然跟随，不需要额外覆盖层。
+                                                 * · 当前选区 / 填充预览：box-shadow 四边（实线，标的蓝）
+                                                 * · 复制来源区：改用 clipboardDashStyle（1px 虚线，最浅令牌，不铺底）
+                                                 *   —— 用户 2026-11-13 反馈原来的 ink35% 2px 实线 + 5% 铺底"太重、
+                                                 *      没对齐令牌"；box-shadow 本身画不出虚线，故换成渐变描边。
                                                  */
                                                 style={
                                                     selected
@@ -1301,7 +1304,7 @@ export function TableEditorCore({
                                                         : fillPrev
                                                           ? { boxShadow: selectionEdgeShadow(rowIndex, colIndex, fill!.preview) }
                                                           : marked
-                                                            ? { boxShadow: selectionEdgeShadow(rowIndex, colIndex, clipboard!.rect, "color-mix(in srgb, var(--ink) 35%, transparent)") }
+                                                            ? clipboardDashStyle(rowIndex, colIndex, clipboard!.rect)
                                                             : undefined
                                                 }
                                                 title={value}
@@ -1562,6 +1565,43 @@ function selectionEdgeShadow(row: number, col: number, rect: SelectionRect, colo
     if (col === rect.c1) parts.push(`inset 2px 0 0 0 ${color}`);
     if (col === rect.c2) parts.push(`inset -2px 0 0 0 ${color}`);
     return parts.join(", ");
+}
+
+/**
+ * 复制来源区的**虚线**外沿（只画矩形四条外边）。
+ *
+ * 为什么不用 selectionEdgeShadow：box-shadow 画不出虚线，而用户 2026-11-13 反馈
+ * 原来的标记"太重、没对齐令牌"（当时是 --ink 35% 的 2px 实线 + 5% 铺底）。
+ * 这里改用标的自己的虚线语言（.upload-dropzone / .new-project-tile 都是
+ * `1px dashed var(--line)` 那一档），用 repeating-linear-gradient 逐边画：
+ *   · 线宽 1px、颜色取最浅的文字令牌 --ink-faint，不铺底色
+ *   · 横向边用 90deg 渐变、纵向边用 0deg 渐变，3px 实 / 3px 空 = 虚线节奏
+ * 只设 background-image/size/position/repeat，不动 background-color，
+ * 因此不会盖掉单元格自身的底色。
+ */
+function clipboardDashStyle(row: number, col: number, rect: SelectionRect): React.CSSProperties | undefined {
+    const color = "var(--ink-faint)";
+    /** 虚线段：3px 实 + 3px 空 */
+    const dash = (deg: number) => `repeating-linear-gradient(${deg}, ${color} 0 3px, transparent 3px 6px)`;
+    const images: string[] = [];
+    const sizes: string[] = [];
+    const positions: string[] = [];
+    const push = (img: string, size: string, pos: string) => {
+        images.push(img);
+        sizes.push(size);
+        positions.push(pos);
+    };
+    if (row === rect.r1) push(dash(90), "100% 1px", "0 0");          // 上边
+    if (row === rect.r2) push(dash(90), "100% 1px", "0 100%");       // 下边
+    if (col === rect.c1) push(dash(0), "1px 100%", "0 0");           // 左边
+    if (col === rect.c2) push(dash(0), "1px 100%", "100% 0");        // 右边
+    if (!images.length) return undefined;
+    return {
+        backgroundImage: images.join(", "),
+        backgroundSize: sizes.join(", "),
+        backgroundPosition: positions.join(", "),
+        backgroundRepeat: "no-repeat",
+    };
 }
 
 /**

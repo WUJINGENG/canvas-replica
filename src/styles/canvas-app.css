@@ -731,8 +731,11 @@
 /* 剪贴板残留（Excel "行进剪贴板"的虚线态；颜色=标的选区蓝同族） */
 /* 剪贴板来源区：虚线由内联外沿 shadow 画（见 selectionEdgeShadow 的 dashed 变体）——
    这里只留极淡标识，避免"每格一个虚线框"的碎感 */
+/* 复制来源区：只保留虚线外沿（画在 td 的内联 background-image 上，见 clipboardDashStyle），
+   这里**不再铺 5% 底色** —— 用户 2026-11-13：「虚线框太重」。
+   这个类留下当语义标记（以及将来要加动画时挂点）。 */
 .review-cell-mark[data-v-11564ed9] {
-    background: color-mix(in srgb, var(--review-selection) 5%, transparent);
+    background-color: transparent;
 }
 /* 填充预览：Excel 拖柄时只有一圈外沿框在延伸（不涂底，内联 shadow 承担） */
 .review-cell-fill[data-v-11564ed9] {
