@@ -386,26 +386,38 @@ export function TableEditorCore({
     // 取数与覆盖只在 vocab-store.ts，规则只在 vocab.ts —— 这里只负责"什么时候重算"。
     const [vocab, setVocab] = useState<Vocab>(() => new Map());
     useEffect(() => {
-        let alive = true;
+        /**
+         * ⚠ 依赖只写 `rows`（内容是"当前表的行"），**不能写 doc / node / rowSource**：
+         *   doc 是上下文对象，表格每次重渲染都可能是新引用 → effect 反复重建 →
+         *   异步（hydrate + loadCorpus）回来时 `alive` 已被下一轮的 cleanup 置 false
+         *   → setVocab 被丢弃 → 永远停在"只有本画布实时行"那一档，
+         *   表现为「跨画布语料不生效 / 词汇表里有词但打字没有候选」（2026-11-13 用户反馈）。
+         *   改成只在行数据变化时重算；语料与覆盖是模块级缓存，跨挂载复用。
+         */
         const localGroups = doc
             .allNodes()
             .filter((n) => rowSource.isVocabSource(n))
             .map((n) => rowSource.rowsOf(n).map((r) => r.c));
-        const recompute = () => {
-            if (alive) setVocab(effectiveVocab(localGroups));
-        };
+        const recompute = () => setVocab(effectiveVocab(localGroups));
         /* ① 立刻用本地行顶上：不等网络也能有候选（后端慢/未登录时不至于什么都没有）*/
         recompute();
-        /* ② 覆盖与语料到位后再换成"全量口径"（跨画布 + 人工屏蔽/新增生效）*/
+        /* ② 语料与覆盖到位后再换成"全量口径"（跨画布 + 人工屏蔽/新增生效）*/
+        let cancelled = false;
         void (async () => {
             await hydrateVocabEdits();
             await loadCorpus();
-            recompute();
+            if (!cancelled) recompute();
         })();
-        /* ③ 词汇表面板改了覆盖 → 已经挂载的表格必须立刻重算，
-              否则就是"改了没反应"那类坑（源项目踩过，见 reviewVocabStore 注释）*/
-        return subscribeVocabEdits(recompute);
-    }, [doc, node, rowSource]);
+        /* ③ 词汇表面板改了覆盖 → 已挂载的表格立刻重算（"改了没反应"那类坑）*/
+        const unsubscribe = subscribeVocabEdits(() => {
+            if (!cancelled) recompute();
+        });
+        return () => {
+            cancelled = true;
+            unsubscribe();
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- 见上方说明：doc/node/rowSource 不进依赖
+    }, [rows]);
     const [suggestIndex, setSuggestIndex] = useState(-1);
 
     // ══════════ 材料字典（首次挂载取一次；模块缓存多处共用）══════════
