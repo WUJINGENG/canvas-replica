@@ -418,7 +418,36 @@ export interface Backend {
     getCategoryRulesCatalog(): Promise<OperatorCatalog>;
     /** 覆盖式保存自定义规则（同名覆盖内置），返回保存条数 */
     saveCategoryRules(rules: CategoryRuleSaveItem[]): Promise<{ count: number }>;
+
+    /* ══════════════ 候选词（核对表打字时的候选）══════════════
+     * 两件事分开，别混：
+     *   · 语料：跨画布的历史用词 → GET /api/v2/canvas-vocab-rows（服务端聚合，只认 rowCards）
+     *   · 人工覆盖：你明确"要 / 不要"哪个词 → /api/ai/review-vocab-edits（云端唯一权威）
+     */
+    /** 取当前用户所有画布里的表格行（12 列原样），用于跨画布学候选词 */
+    getCanvasVocabRows(): Promise<CanvasVocabPayload>;
+    /** 取人工覆盖（{ add, del }，按列存） */
+    getVocabEdits(): Promise<VocabEditsShape>;
+    /** 整份覆盖式保存（后端就是整份替换 → 必须提交完整覆盖，不能只提交改动那一条） */
+    saveVocabEdits(data: VocabEditsShape): Promise<VocabEditsShape>;
+    /** 清空覆盖，回到"纯学习"状态 */
+    clearVocabEdits(): Promise<void>;
 }
+
+/**
+ * 跨画布语料的返回形状（后端 services/canvasVocabRows.js 定义）：
+ *   rows 是完整 12 列字符串数组；哪几列给候选由前端 vocab.ts 的 COL 决定。
+ *   meta 给词汇表面板显示"来源几个画布 · 多少行"，truncated 必须如实透出来。
+ */
+export type CanvasVocabPayload = {
+    canvases: { id: string; title: string; rowCount: number; fallbackTables: number }[];
+    rows: string[][];
+    truncated: boolean;
+    meta: { canvasTotal: number; canvasWithRows: number; rowCount: number; fallbackTables: number; truncated: boolean };
+};
+
+/** 人工覆盖的形状（与后端 normalize 一致：按列号存字符串数组） */
+export type VocabEditsShape = { add: Record<string, string[]>; del: Record<string, string[]> };
 
 /** 一条类别计算规则（后端 listCategoryRules 返回的同形结构） */
 export type CategoryRuleRow = {
@@ -604,6 +633,8 @@ export function createMockBackend(): Backend {
      * 避免离线调试时"能看不能改"、与真实后端行为不一致。
      */
     const mockMaterials: MaterialRule[] = [];
+    /** 人工覆盖的离线副本（真实实现存云端 review_vocab_edits 表，这里只在内存）*/
+    const mockVocabEdits: VocabEditsShape = { add: {}, del: {} };
     const tasks = new Map<string, GenerationTask>();
     /** 离线 mock 的画布表（与真实后端同构：id → 文档） */
     const mockCanvasDocs = new Map<string, CanvasDoc>();
@@ -795,6 +826,23 @@ export function createMockBackend(): Backend {
         listCategoryRules: async () => [],
         getCategoryRulesCatalog: async () => ({ labels: { netUsage: {}, actualUsage: {}, unitPrice: {} }, crossRow: { name: "", say: "" }, descriptionRules: {}, systems: [], units: [], processes: [] }),
         saveCategoryRules: async () => ({ count: 0 }),
+        /* 候选词：离线调试没有画布可扫，返回空语料 + 空覆盖（界面据此显示"还没有语料"，不编假数据）*/
+        getCanvasVocabRows: async () => ({
+            canvases: [],
+            rows: [],
+            truncated: false,
+            meta: { canvasTotal: 0, canvasWithRows: 0, rowCount: 0, fallbackTables: 0, truncated: false },
+        }),
+        getVocabEdits: async () => ({ ...mockVocabEdits }),
+        saveVocabEdits: async (data) => {
+            mockVocabEdits.add = { ...(data?.add || {}) };
+            mockVocabEdits.del = { ...(data?.del || {}) };
+            return { add: { ...mockVocabEdits.add }, del: { ...mockVocabEdits.del } };
+        },
+        clearVocabEdits: async () => {
+            mockVocabEdits.add = {};
+            mockVocabEdits.del = {};
+        },
     };
 }
 
@@ -1498,6 +1546,37 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
                 body: JSON.stringify({ rules }),
             });
             return { count: res?.data?.count ?? 0 };
+        },
+
+        /* ── 候选词：语料走 /api/v2，人工覆盖走 /api（后端就注册在这两个前缀下）──
+         * ⚠ 覆盖层是**整份替换**语义（PUT body {data} → 后端 normalize 后 UPSERT 一行），
+         *   所以调用方必须提交完整覆盖，不能只提交改动的那一条。 */
+        async getCanvasVocabRows() {
+            const res = await api<{ data?: CanvasVocabPayload }>("/canvas-vocab-rows");
+            const d = res?.data;
+            return {
+                canvases: Array.isArray(d?.canvases) ? d.canvases : [],
+                rows: Array.isArray(d?.rows) ? d.rows : [],
+                truncated: Boolean(d?.truncated),
+                meta: d?.meta ?? { canvasTotal: 0, canvasWithRows: 0, rowCount: 0, fallbackTables: 0, truncated: false },
+            };
+        },
+
+        async getVocabEdits() {
+            const res = await requestBase<{ data?: VocabEditsShape }>("/api", "/ai/review-vocab-edits");
+            return { add: res?.data?.add ?? {}, del: res?.data?.del ?? {} };
+        },
+
+        async saveVocabEdits(data) {
+            const res = await requestBase<{ data?: VocabEditsShape }>("/api", "/ai/review-vocab-edits", {
+                method: "PUT",
+                body: JSON.stringify({ data }),
+            });
+            return { add: res?.data?.add ?? {}, del: res?.data?.del ?? {} };
+        },
+
+        async clearVocabEdits() {
+            await requestBase("/api", "/ai/review-vocab-edits", { method: "DELETE" });
         },
     };
 }

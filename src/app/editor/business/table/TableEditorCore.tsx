@@ -53,7 +53,8 @@ import { ridOfUserRow, newUserRow } from "../../nodes/table/tableModel";
 import { tableRowSourceOf, type TableRowSource } from "./tableRowSource";
 import { resolveSelectionRect, type CellPosition, type SelectionRect } from "./selection-rect";
 import { VERIFIED_ROW_COLOR, isRowVerified, toggleRowsVerified } from "./verified-rows";
-import { buildVocab, candidatesFor, enterCompletes, type Vocab } from "./vocab";
+import { candidatesFor, enterCompletes, type Vocab } from "./vocab";
+import { effectiveVocab, hydrateVocabEdits, loadCorpus, subscribeVocabEdits } from "./vocab-store";
 import { fillAfterCellEdit } from "./material-rules";
 import { getMaterialRules, materialRulesSync } from "./material-store";
 
@@ -381,14 +382,29 @@ export function TableEditorCore({
         }
     }, []);
 
-    // ══════════ 候选词（学习源 = 全画布核对表行；一个 effect 一个口径）══════════
+    // ══════════ 候选词（语料 = 跨画布已保存的行；语料没到先退回本画布实时行）══════════
+    // 取数与覆盖只在 vocab-store.ts，规则只在 vocab.ts —— 这里只负责"什么时候重算"。
     const [vocab, setVocab] = useState<Vocab>(() => new Map());
     useEffect(() => {
-        const groups = doc
+        let alive = true;
+        const localGroups = doc
             .allNodes()
             .filter((n) => rowSource.isVocabSource(n))
             .map((n) => rowSource.rowsOf(n).map((r) => r.c));
-        setVocab(buildVocab(groups));
+        const recompute = () => {
+            if (alive) setVocab(effectiveVocab(localGroups));
+        };
+        /* ① 立刻用本地行顶上：不等网络也能有候选（后端慢/未登录时不至于什么都没有）*/
+        recompute();
+        /* ② 覆盖与语料到位后再换成"全量口径"（跨画布 + 人工屏蔽/新增生效）*/
+        void (async () => {
+            await hydrateVocabEdits();
+            await loadCorpus();
+            recompute();
+        })();
+        /* ③ 词汇表面板改了覆盖 → 已经挂载的表格必须立刻重算，
+              否则就是"改了没反应"那类坑（源项目踩过，见 reviewVocabStore 注释）*/
+        return subscribeVocabEdits(recompute);
     }, [doc, node, rowSource]);
     const [suggestIndex, setSuggestIndex] = useState(-1);
 

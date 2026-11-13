@@ -24,8 +24,11 @@ export const isSuggestCol = (col: number) => SUGGEST_COLS.includes(col);
 /** 候选最多几条（一屏内、不遮表格） */
 export const SUGGEST_LIMIT = 6;
 
-/** 一个词 + 出现次数 */
-export type VocabWord = { v: string; n: number };
+/**
+ * 一个词 + 出现次数。
+ * manual = true 表示"人工覆盖层里有它"（新增或确认过），词汇表面板据此标"手动"。
+ */
+export type VocabWord = { v: string; n: number; manual?: boolean };
 /** 按列存的词表：col → 词数组 */
 export type Vocab = Map<number, VocabWord[]>;
 
@@ -98,4 +101,79 @@ export function enterCompletes(top: { v: string } | undefined | null, typed: str
     if (!needle || !value) return false;
     if (value === needle) return false;
     return value.toLowerCase().startsWith(needle.toLowerCase());
+}
+
+/* ══════════════ 人工覆盖层（2026-11-13 补，逐字照抄源项目 reviewVocab.js L139-191）══════════════
+ * 学习层是"从数据里数出来的"，覆盖层是"人明确说的"：add = 我要这个词，del = 屏蔽这个词。
+ * 改名没有单独字段 —— 就是 del 旧词 + add 新词（源项目同样如此，少一个概念少一处漂移）。
+ */
+
+/** 一份人工覆盖：按列存的加词表与屏蔽表 */
+export type VocabEdits = { add: Record<number, string[]>; del: Record<number, string[]> };
+
+/**
+ * 规范化外部传进来的覆盖（云端 JSON 什么形状都可能，这里统一成安全结构）：
+ *   · 只认 add / del 两组、只认候选列
+ *   · 数字键与字符串键都接受（JSON 里 Map 会变成字符串键，踩过）
+ *   · 去空、去重（大小写敏感去重，与源项目一致）
+ */
+export function normalizeVocabEdits(raw: unknown): VocabEdits {
+    const out: VocabEdits = { add: {}, del: {} };
+    if (!raw || typeof raw !== "object") return out;
+    const src = raw as Record<string, unknown>;
+    for (const k of ["add", "del"] as const) {
+        const group = src[k];
+        if (!group || typeof group !== "object") continue;
+        const bag = group as Record<string, unknown>;
+        for (const col of SUGGEST_COLS) {
+            const list = Array.isArray(bag[String(col)]) ? (bag[String(col)] as unknown[]) : [];
+            const seen = new Set<string>();
+            const vals: string[] = [];
+            for (const x of list) {
+                const v = String(x ?? "").trim();
+                if (!v || seen.has(v)) continue;
+                seen.add(v);
+                vals.push(v);
+            }
+            if (vals.length) out[k][col] = vals;
+        }
+    }
+    return out;
+}
+
+/**
+ * 学习结果 + 人工覆盖 → 真正用于候选的词表。三条规则照抄源项目：
+ *   ① 先按 del 剔除，再按 add 补齐
+ *   ② **屏蔽优先**：一个词同时被 add 和 del 提到时，del 赢（明确压制不该被"顺手加词"复活）
+ *   ③ 学到的词被人"确认"（add 里已有）→ 只打 manual 标记，**保留原计数**，
+ *      这样它不会因为被确认就突然排到前面去
+ * 范围取"学习结果出现过的列 ∪ 全部候选列"，避免某列一个词都没学时界面看不到它。
+ * 不改动传进来的 vocab（复制一份再动）—— 缓存对象被就地改会让别的画布看到脏数据。
+ */
+export function applyVocabEdits(vocab: Vocab, edits: VocabEdits | unknown): Vocab {
+    const e = normalizeVocabEdits(edits);
+    const out: Vocab = new Map();
+    const cols = new Set<number>([...Array.from(vocab.keys()), ...SUGGEST_COLS]);
+    for (const col of cols) {
+        const blocked = new Set((e.del[col] || []).map((v) => v.toLowerCase()));
+        const rows: VocabWord[] = (vocab.get(col) ?? [])
+            .filter((x) => !blocked.has(String(x?.v ?? "").toLowerCase()))
+            .map((x) => ({ ...x }));
+        const have = new Map(rows.map((x) => [x.v.toLowerCase(), x]));
+        for (const v of e.add[col] || []) {
+            const key = v.toLowerCase();
+            if (blocked.has(key)) continue; // ② 屏蔽优先
+            const hit = have.get(key);
+            if (hit) {
+                hit.manual = true; // ③ 保留原计数，只打标记
+                continue;
+            }
+            const row: VocabWord = { v, n: 0, manual: true };
+            rows.push(row);
+            have.set(key, row);
+        }
+        rows.sort((a, b) => b.n - a.n || a.v.localeCompare(b.v));
+        out.set(col, rows);
+    }
+    return out;
 }
