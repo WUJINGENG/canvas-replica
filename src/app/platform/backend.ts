@@ -432,7 +432,67 @@ export interface Backend {
     saveVocabEdits(data: VocabEditsShape): Promise<VocabEditsShape>;
     /** 清空覆盖，回到"纯学习"状态 */
     clearVocabEdits(): Promise<void>;
+
+    /* ══════════════ 通用物料（用户级"用料行库"）══════════════
+     * 后端：routes/api-v2.js `/general-materials*`（generalMaterialsController）
+     * 数据 = 各画布用料表里的**人工行**，**按画布名称分组**；
+     * 用料表点「导入」时挑一组灌进来。source 两类互不覆盖：
+     *   pulled（拉取来的，重新拉取只替换这类）／manual（手工加或手工改过的，拉取永远不动）。
+     */
+    /** 按画布分组返回 */
+    listGeneralMaterials(): Promise<GeneralMaterialGroup[]>;
+    /** 扫全部画布重收人工行（一行都没收到 → 后端 400 且不动库里数据） */
+    pullGeneralMaterials(): Promise<{ inserted: number; canvases: number; canvasesWithRows: number; sheets: number; skippedNoIdentity: number }>;
+    /** 手工新增一行（source=manual） */
+    createGeneralMaterial(input: GeneralMaterialInput): Promise<GeneralMaterialRow>;
+    /** 编辑一行（改后转 manual，重新拉取不会冲掉手工修正） */
+    updateGeneralMaterial(id: string, input: GeneralMaterialInput): Promise<GeneralMaterialRow>;
+    /** 删一行 */
+    deleteGeneralMaterial(id: string): Promise<void>;
+    /** 删整组（按画布名称 = 下拉里那一项） */
+    deleteGeneralMaterialGroup(label: string): Promise<{ deleted: number }>;
 }
+
+/** 通用物料的一行（12 列 + 归属信息） */
+export type GeneralMaterialRow = {
+    id: string;
+    canvasId: string;
+    /** 分组名 = 画布名称（手工行则是用户填的组名） */
+    canvasTitle: string;
+    supplier: string;
+    productSpec: string;
+    sizeM: number | null;
+    category: string;
+    /** 12 列内容，与核对表/用料表同序 */
+    cells: string[];
+    /** pulled = 拉取来的；manual = 手工加或手工改过的 */
+    source: string;
+    updatedAt?: string;
+};
+
+/** 分组（下拉里一项 = 一个画布/一个手工组） */
+export type GeneralMaterialGroup = {
+    key: string;
+    canvasId: string;
+    /** 显示名：画布名称 */
+    label: string;
+    supplier: string;
+    productSpec: string;
+    sizeM: number | null;
+    category: string;
+    rows: GeneralMaterialRow[];
+};
+
+/** 新增/修改提交的形状（cells 必给，其余用于归属与展示） */
+export type GeneralMaterialInput = {
+    canvasTitle: string;
+    cells: string[];
+    canvasId?: string;
+    supplier?: string;
+    productSpec?: string;
+    sizeM?: string | number | null;
+    category?: string;
+};
 
 /**
  * 跨画布语料的返回形状（后端 services/canvasVocabRows.js 定义）：
@@ -635,6 +695,8 @@ export function createMockBackend(): Backend {
     const mockMaterials: MaterialRule[] = [];
     /** 人工覆盖的离线副本（真实实现存云端 review_vocab_edits 表，这里只在内存）*/
     const mockVocabEdits: VocabEditsShape = { add: {}, del: {} };
+    /** 通用物料的离线副本（真实实现存 general_materials 表，按画布分组由 list 现算）*/
+    const mockGeneralMaterials: GeneralMaterialRow[] = [];
     const tasks = new Map<string, GenerationTask>();
     /** 离线 mock 的画布表（与真实后端同构：id → 文档） */
     const mockCanvasDocs = new Map<string, CanvasDoc>();
@@ -842,6 +904,57 @@ export function createMockBackend(): Backend {
         clearVocabEdits: async () => {
             mockVocabEdits.add = {};
             mockVocabEdits.del = {};
+        },
+        /* 通用物料：离线也用同一套增删改语义（空库起步，不编假数据）*/
+        listGeneralMaterials: async () => {
+            const index = new Map<string, GeneralMaterialGroup>();
+            for (const row of mockGeneralMaterials) {
+                const key = row.canvasId || `title:${row.canvasTitle}`;
+                let g = index.get(key);
+                if (!g) {
+                    g = { key, canvasId: row.canvasId, label: row.canvasTitle, supplier: row.supplier, productSpec: row.productSpec, sizeM: row.sizeM, category: row.category, rows: [] };
+                    index.set(key, g);
+                }
+                g.rows.push(row);
+            }
+            return [...index.values()];
+        },
+        pullGeneralMaterials: async () => {
+            throw new CanvasApiError("离线模式没有画布可扫描", 400);
+        },
+        createGeneralMaterial: async (input) => {
+            const row: GeneralMaterialRow = {
+                id: `gm-${mockGeneralMaterials.length + 1}`,
+                canvasId: input.canvasId ?? "",
+                canvasTitle: input.canvasTitle,
+                supplier: input.supplier ?? "",
+                productSpec: input.productSpec ?? "",
+                sizeM: input.sizeM == null || input.sizeM === "" ? null : Number(input.sizeM),
+                category: input.category ?? "",
+                cells: input.cells,
+                source: "manual",
+            };
+            mockGeneralMaterials.push(row);
+            return row;
+        },
+        updateGeneralMaterial: async (id, input) => {
+            const at = mockGeneralMaterials.findIndex((x) => x.id === id);
+            if (at < 0) throw new CanvasApiError("记录不存在", 404);
+            const next: GeneralMaterialRow = { ...mockGeneralMaterials[at], ...input, sizeM: input.sizeM == null || input.sizeM === "" ? null : Number(input.sizeM), source: "manual" };
+            mockGeneralMaterials[at] = next;
+            return next;
+        },
+        deleteGeneralMaterial: async (id) => {
+            const at = mockGeneralMaterials.findIndex((x) => x.id === id);
+            if (at < 0) throw new CanvasApiError("记录不存在", 404);
+            mockGeneralMaterials.splice(at, 1);
+        },
+        deleteGeneralMaterialGroup: async (label) => {
+            const before = mockGeneralMaterials.length;
+            for (let i = mockGeneralMaterials.length - 1; i >= 0; i -= 1) {
+                if (mockGeneralMaterials[i].canvasTitle === label) mockGeneralMaterials.splice(i, 1);
+            }
+            return { deleted: before - mockGeneralMaterials.length };
         },
     };
 }
@@ -1577,6 +1690,47 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
 
         async clearVocabEdits() {
             await requestBase("/api", "/ai/review-vocab-edits", { method: "DELETE" });
+        },
+
+        /* ── 通用物料：/general-materials*（generalMaterialsController）──
+         * 分组在后端算（按画布），前端不再自己 group 一遍 —— 避免两处分组口径漂移。 */
+        async listGeneralMaterials() {
+            const res = await api<{ data?: { groups?: GeneralMaterialGroup[] } }>("/general-materials");
+            return Array.isArray(res?.data?.groups) ? res.data.groups : [];
+        },
+        async pullGeneralMaterials() {
+            /* 一行都没收到时后端回 400（且不动库里数据）—— requestBase 会把后端原文
+               message 抛上来，界面直接显示，不要在这里吞掉 */
+            const res = await api<{ data?: { inserted: number; canvases: number; canvasesWithRows: number; sheets: number; skippedNoIdentity: number } }>(
+                "/general-materials/pull",
+                { method: "POST" },
+            );
+            return res?.data ?? { inserted: 0, canvases: 0, canvasesWithRows: 0, sheets: 0, skippedNoIdentity: 0 };
+        },
+        async createGeneralMaterial(input: GeneralMaterialInput) {
+            const res = await api<{ data?: GeneralMaterialRow }>("/general-materials", {
+                method: "POST",
+                body: JSON.stringify(input),
+            });
+            if (!res?.data) throw new CanvasApiError("新增通用物料没有返回数据", 500);
+            return res.data;
+        },
+        async updateGeneralMaterial(id: string, input: GeneralMaterialInput) {
+            const res = await api<{ data?: GeneralMaterialRow }>(`/general-materials/${encodeURIComponent(id)}`, {
+                method: "PUT",
+                body: JSON.stringify(input),
+            });
+            if (!res?.data) throw new CanvasApiError("修改通用物料没有返回数据", 500);
+            return res.data;
+        },
+        async deleteGeneralMaterial(id: string) {
+            await api(`/general-materials/${encodeURIComponent(id)}`, { method: "DELETE" });
+        },
+        async deleteGeneralMaterialGroup(label: string) {
+            const res = await api<{ data?: { deleted?: number } }>(`/general-materials/group/${encodeURIComponent(label)}`, {
+                method: "DELETE",
+            });
+            return { deleted: res?.data?.deleted ?? 0 };
         },
     };
 }

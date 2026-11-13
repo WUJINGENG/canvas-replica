@@ -697,6 +697,77 @@
     font: 400 11px/1.6 var(--font);
     text-align: center;
 }
+/* ── 通用物料「导入来源」面板（用料表点导入后出现；2026-11-13）──
+   视觉沿用同页既有件的值：描边 var(--line) / 圆角 8 / 底 var(--solid) /
+   字号 9.5–10px（与候选浮层、表头一致），不自造一套。 */
+.gm-panel[data-v-11564ed9] {
+    position: relative;
+    z-index: 60;
+    margin: 0;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    background: var(--solid);
+}
+.gm-panel-head[data-v-11564ed9] {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 8px 12px;
+}
+.gm-panel-head b[data-v-11564ed9] {
+    color: var(--ink);
+    font: 650 11px/1 var(--font);
+}
+.gm-panel-head small[data-v-11564ed9] {
+    color: var(--ink-faint);
+    font: 400 9.5px/1.4 var(--font);
+}
+.gm-panel-actions[data-v-11564ed9] {
+    display: flex;
+    gap: 6px;
+    margin-left: auto;
+}
+.gm-panel-actions button[data-v-11564ed9],
+.gm-panel .asset-rule-form button[data-v-11564ed9] {
+    height: 24px;
+    box-sizing: border-box;
+    padding: 0 9px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: transparent;
+    color: var(--ink);
+    font: 600 9.5px/1 var(--font);
+    cursor: pointer;
+}
+.gm-panel-actions button[data-v-11564ed9]:hover,
+.gm-panel .asset-rule-form button[data-v-11564ed9]:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+.gm-panel .asset-rule-form button.primary[data-v-11564ed9] {
+    border-color: transparent;
+    background: var(--accent);
+    color: var(--on-accent, #fff);
+}
+.gm-panel-error[data-v-11564ed9] {
+    padding: 6px 12px;
+    color: var(--danger);
+    font: 400 9.5px/1.5 var(--font);
+}
+/* 面板里的行编辑输入框：贴住单元格，不额外撑高行 */
+.gm-table td input[data-v-11564ed9] {
+    width: 100%;
+    height: 22px;
+    box-sizing: border-box;
+    padding: 0 6px;
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    background: var(--canvas-composer-surface, transparent);
+    color: var(--ink);
+    font: inherit;
+    font-size: 9.5px;
+    outline: 0;
+}
 /* ── Excel 件（2026-11-07 重构追加）── */
 /* 填充柄：选区右下角实心小方块（Excel 招牌件） */
 /* 填充柄：Excel 那个贴在外框右下角的小方块（白底蓝边、十字光标） */

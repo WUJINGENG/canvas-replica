@@ -19,6 +19,7 @@ import { TableEditorCore } from "../table/TableEditorCore";
 import { sheetRowSource } from "../table/sheetRowSource";
 import { commitTableRows, resolveTrueOwner } from "../flow/commit";
 import { importRowsFromFile } from "../sheet/importRows";
+import { GeneralMaterialsPanel } from "../sheet/GeneralMaterialsPanel";
 import { sortSheetRows, type CategorySystemMap } from "../sheet/sortRows";
 import { pickFiles } from "../upload";
 import { getBackend } from "../../../platform/backend";
@@ -57,6 +58,12 @@ export function SheetBizNode({ node }: NodeBodyProps) {
     /** 动作进行中提示（导入/排序共用；空串 = 空闲） */
     const [notice, setNotice] = useState("");
     const [busy, setBusy] = useState<"" | "import" | "sort">("");
+    /**
+     * 「导入」不再直接开文件选择框，而是先打开**来源面板**（用户 2026-11-13 口径：
+     * 点导入要出现通用物料下拉，按画布名称选，并能增删改查）。
+     * 面板里同时保留「上传表格文件」—— 两个来源产出都是人工行，语义一致。
+     */
+    const [showImport, setShowImport] = useState(false);
 
     /**
      * 导入表格 → 人工行（**与"评审报告直连用料表"同一个入口**）。
@@ -156,16 +163,17 @@ export function SheetBizNode({ node }: NodeBodyProps) {
                 <button
                     type="button"
                     className="sheet-action-btn"
-                    title="导入表格（xlsx / csv / txt）：导入的行视为人工行，不跟随核对表同步"
+                    title="导入：从通用物料挑一组（按画布名称），或上传表格文件。导入的行都是人工行，不跟随核对表同步"
                     disabled={busy !== "" || !editable}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                         e.stopPropagation();
-                        void onImport();
+                        /* 2026-11-13：先出「来源面板」（通用物料下拉 + 上传文件），不再直接开文件框 */
+                        setShowImport((v) => !v);
                     }}
                     {...V}
                 >
-                    {busy === "import" ? "导入中…" : "导入"}
+                    {showImport ? "收起导入" : "导入"}
                 </button>
                 <button
                     type="button"
@@ -196,6 +204,18 @@ export function SheetBizNode({ node }: NodeBodyProps) {
                     ⤢
                 </button>
             </header>
+
+            {/* 导入来源面板：通用物料（按画布名称分组，可增删改查）+ 上传表格文件。
+                两个来源产出都是人工行 —— 语义一致，实现也共用 importRows 那一处。 */}
+            {showImport ? (
+                <GeneralMaterialsPanel
+                    doc={doc}
+                    node={node}
+                    onClose={() => setShowImport(false)}
+                    onDone={(message) => setNotice(message)}
+                    onImportFromFile={() => void onImport()}
+                />
+            ) : null}
 
             {/* 内核直接挂在 .table-node 下（它是 position:relative 的现成定位父级），
                 不再套中间层 —— 与核对表卡同一结构。 */}
