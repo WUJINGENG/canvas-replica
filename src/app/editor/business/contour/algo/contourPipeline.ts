@@ -101,6 +101,42 @@ export type ContourData = {
    * 缺省 / 0 = 直角；UI 上限 = min(图形像素宽, 高) / 2（源码 L150026-150027）
    */
   cornerRadius?: number;
+  /* ══════════════ 变换六件套（乙方案，2026-11-13）══════════════
+   *
+   * 为什么需要这组字段（大白话）：
+   *   `points` 存的是**局部坐标**（相对本轮廓左上角）。只有当轮廓没有任何
+   *   旋转/翻转/缩放时，局部坐标 + (x,y) 才能拼出画布上的真实位置。
+   *   一旦用户旋转或翻转了这个轮廓，就必须靠这组字段才能把画布上的鼠标位置
+   *   反推回锚点该在哪 —— 否则"旋转后再改锚点"一定会错位。
+   *
+   * 全部**可选**：老数据没有这些字段，读出来是 undefined
+   *   → 按「没旋转、没翻转、缩放 1」处理（`scaleOf` 对 <=0 返回 1），行为与加字段前完全一致。
+   *
+   * 对应研森 brush 图层：rotation / flipX / flipY / originalWidth / originalHeight
+   *   源码 F0 L93498（局部→世界）、fx L93520（世界→局部）、ZS L93494（缩放比）
+   */
+  /** 旋转角度（度，顺时针为正）。缺省 = 不旋转 */
+  rotation?: number;
+  /** 水平镜像。缺省 = 不镜像 */
+  flipX?: boolean;
+  /** 垂直镜像。缺省 = 不镜像 */
+  flipY?: boolean;
+  /**
+   * 原始宽度（缩放前的宽度）。缺省或 <=0 = 与实际同宽（即未缩放）。
+   * ⚠ 缩放比 = physicalWidth / originalWidth，由 `scaleOf` 现算，**不要另存 scale 字段**
+   *   （两处存同一件事必然分叉，这是本项目的硬教训）
+   */
+  originalWidth?: number;
+  /** 原始高度（同上） */
+  originalHeight?: number;
+  /**
+   * 世界坐标锚点（画布绝对位置），与 `points`（局部坐标）**并存**。
+   *
+   * 用途：① 命中测试直接用它，不必每次反算；② 调试时能一眼看出两套坐标是否一致。
+   * 缺省 = 尚未由钢笔工具写过（老数据 / 自动提取的轮廓都没有）。
+   * 源码对应：`_brushPoints`（L211329），与 `_penPoints`（L211293）并存。
+   */
+  worldPoints?: BezierPoint[];
   physicalWidth: number;
   physicalHeight: number;
   copyCount: number;
