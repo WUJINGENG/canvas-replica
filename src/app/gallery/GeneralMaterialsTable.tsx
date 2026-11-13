@@ -189,7 +189,9 @@ export function GeneralMaterialsTable() {
             </div>
 
             {/* 操作行放进 .asset-rule-form：按钮的尺寸/圆角/底色全由既有令牌类承担，
-                不再像上一版那样裸 <button>（那样会退回浏览器默认样式，和本页其他按钮不一致）*/}
+                不再像上一版那样裸 <button>（那样会退回浏览器默认样式，和本页其他按钮不一致）
+                ⚠ 记住这条：本页按钮的"长相"全在 `.asset-rule-form button` 这个后代选择器里，
+                  按钮一旦移出这个容器就会变回浏览器默认样式（2026-11-13 踩过两次）。 */}
             <div className="asset-rule-form" style={{ padding: "0 16px 10px" }} {...V}>
                 <button type="button" className="primary" disabled={busy !== ""} onClick={() => void onPull()} {...V}>
                     {busy === "pull" ? "拉取中…" : "重新拉取"}
@@ -232,7 +234,12 @@ export function GeneralMaterialsTable() {
                                     {group.productSpec ? ` · ${group.productSpec}` : ""}
                                     {group.sizeM != null ? ` · ${group.sizeM}米` : ""}
                                 </small>
-                                <span className="asset-rule-actions" {...V}>
+                                {/* 组操作按钮：**必须同时带 asset-rule-form**
+                                    —— 因为按钮外观（30px 高 / 圆角 8 / 底色 / 描边 / primary 用 accent）
+                                    全定义在 `.asset-rule-form button` 这个后代选择器里；
+                                    `.asset-rule-actions` 只负责排布（flex + gap），不带任何外观。
+                                    上一版只挂 asset-rule-actions → 按钮退回浏览器默认样式（用户截图指出）。 */}
+                                <span className="asset-rule-actions asset-rule-form" {...V}>
                                     <button
                                         type="button"
                                         disabled={busy !== ""}

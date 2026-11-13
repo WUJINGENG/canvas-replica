@@ -135,9 +135,14 @@ export function VocabPanel() {
                             (meta.fallbackTables ? ` · ${meta.fallbackTables} 个老表格节点回退用 rows 取数` : "")
                           : "语料读不到（后端不可达或未登录）"}
                 </small>
-                <button type="button" disabled={loading} onClick={() => void refresh(true)} {...V}>
-                    重新统计
-                </button>
+                {/* 按钮必须待在 .asset-rule-form 里才吃得到本页按钮令牌
+                    （外表全在 `.asset-rule-form button` 这个后代选择器里）。
+                    直接裸放在 .material-table-head 里 = 浏览器默认样式，与本页其它按钮不是一套。 */}
+                <span className="asset-rule-form" {...V}>
+                    <button type="button" disabled={loading} onClick={() => void refresh(true)} {...V}>
+                        重新统计
+                    </button>
+                </span>
             </div>
 
             {/* 操作行：列筛选 + 手动加词。样式与两张配置表同一套 .asset-rule-* */}
