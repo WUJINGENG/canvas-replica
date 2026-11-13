@@ -37,7 +37,7 @@ import { commitPenContour } from "../pen/commitContour";
 import { PenDrawOverlay } from "../pen/PenDrawOverlay";
 import { CONTOUR_PARAM_SPECS, clampContourParam, contourParamsOf, type ContourParams } from "../contour/params";
 import { extractContoursIntoNode } from "../contour/extract";
-import { allContours, frameLabelOf, frameOfContour, framesOf, summarizeFrames, withFrameContours } from "../contour/frames";
+import { allContours, frameIdOf, frameLabelOf, frameOfContour, framesKeyOf, framesOf, summarizeFrames, withFrameContours } from "../contour/frames";
 import { alignContourAtPoint } from "../contour/align";
 import { contourMismatchOf, rowsContextOf, sourcesOfNode } from "../flow/queries";
 import { bindingStateOf } from "../contour/row-binding";
@@ -47,7 +47,8 @@ import { contourIsClosed, createCopiedContour } from "../contour/writeback";
 import { nearestOnContour } from "../contour/algo/edge";
 import type { ConnectionModel } from "../../nodes/demoConnections";
 import type { ContourData } from "../contour/algo/contourPipeline";
-import type { BusinessContourFrame } from "../types";
+import type { BusinessContourFrame, BusinessContourSource } from "../types";
+import { buildSynthContours, planSynthFrames } from "../contour/synthFromRows";
 
 /**
  * 描边/填充色板已改为**令牌色**（见 render.ts 的 CONTOUR_COLOR_TOKENS）。
@@ -217,6 +218,75 @@ export function ContourNode({ node }: NodeBodyProps) {
         writeFrameContours(frame.id, res.contours, { activeId: res.activeContourId });
         setNotice("已删除该条轮廓");
     };
+    /**
+     * 按用料表「环保板材 / 海绵」的人工行**生成矩形轮廓**（S13，用户 2026-11-13）。
+     *
+     * 为什么是按钮而不是自动（用户选 B）：
+     *   自动生成会悄悄改动节点数据；按钮触发 = 用户明确要求时才写。
+     *
+     * 幂等：合成帧 id 由 frameIdOf(合成来源) 派生（含类别），重跑同 id 覆盖，
+     *   不会越点越多。图片帧一律保留不动。
+     */
+    const generateSynthContours = () => {
+        if (!editable) return;
+        const plan = planSynthFrames(rows.map((r) => ({ rid: r.rid, cells: r.c })));
+        if (plan.frames.length === 0) {
+            setNotice(
+                plan.skipped.length
+                    ? `没有可生成的行：${plan.skipped.length} 行尺寸缺失/解析不出`
+                    : "用料表里没有「环保板材 / 海绵」的行",
+            );
+            return;
+        }
+        const built = buildSynthContours(plan);
+        /* 合成帧挂在哪条来源节点下：用上游 rows 来源的节点 id；拿不到就退回本节点 */
+        const fromRows = sources.find((s) => s.sourceKind === "rows")?.fromNodeId ?? node.id;
+
+        doc.updateNode(node.id, (cur) => {
+            const prev = businessOf(cur)?.contour;
+            const prevFrames = framesOf(prev);
+            /* 图片帧原样保留（它们由数据流动层 reconcile，不归这里管）*/
+            const keptFrames = prevFrames.filter((f) => !f.source?.synthetic);
+
+            const synthFrames: BusinessContourFrame[] = built.map((group, i) => {
+                const frame = plan.frames[i];
+                const source: BusinessContourSource = {
+                    nodeId: fromRows,
+                    path: "", // 没有底图
+                    mimeType: "",
+                    synthetic: { category: frame.category },
+                };
+                const id = frameIdOf(source);
+                const old = prevFrames.find((f) => f.id === id);
+                return {
+                    id,
+                    source,
+                    imageWidth: frame.imageWidth,
+                    imageHeight: frame.imageHeight,
+                    contours: group.contours,
+                    status: "done",
+                    bindSummary: null,
+                    alignSummary: old?.alignSummary ?? null,
+                };
+            });
+
+            const nextFrames = [...keptFrames, ...synthFrames];
+            return withBusiness(cur, {
+                contour: {
+                    ...(prev ?? {}),
+                    frames: nextFrames,
+                    framesKey: framesKeyOf(nextFrames.map((f) => f.source)),
+                    activeFrameId: synthFrames[0]?.id ?? prev?.activeFrameId ?? null,
+                } as never,
+            });
+        });
+
+        const total = built.reduce((n, g) => n + g.contours.length, 0);
+        setNotice(
+            `已生成 ${total} 条矩形轮廓 · ${built.length} 张图${plan.skipped.length ? ` · 跳过 ${plan.skipped.length} 行（缺尺寸）` : ""}`,
+        );
+    };
+
     const toggleAlignMode = () => {
         if (!editable) return;
         const next = alignMode === "auto" ? "manual" : "auto";
@@ -691,6 +761,20 @@ export function ContourNode({ node }: NodeBodyProps) {
             footerActions={
                 /* 两个按钮并排靠右下（照截图）。图标全部来自项目自带运行键，不自绘。 */
                 <span className="contour-footer-actions" {...V}>
+                    {/* S13：用料表有行、但没有底图时，按尺寸生成矩形轮廓（用户选 B：按钮触发）*/}
+                    {rows.length > 0 && !reviewImagePath ? (
+                        <button
+                            type="button"
+                            className="generation-card-run"
+                            disabled={!editable}
+                            title={`按用料表生成矩形轮廓：取「环保板材 / 海绵」的行，尺寸用表格「尺寸」列（cm→mm），一个类别一张图`}
+                            onClick={generateSynthContours}
+                            {...V}
+                        >
+                            <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.RUN }} {...V} />
+                            <b {...V}>生成矩形</b>
+                        </button>
+                    ) : null}
                     <button
                         type="button"
                         className="generation-card-run"

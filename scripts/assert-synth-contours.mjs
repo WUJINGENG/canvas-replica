@@ -135,6 +135,37 @@ setGroup("五、幂等");
     eq(new Set(ids1).size, ids1.length, "同一批内 id 不重复", "");
 }
 
+/* ══════════════ 六、帧身份（4 条）══════════════ */
+setGroup("六、帧身份（防撞车）");
+{
+    /* frames.ts 只依赖 types，能单独打包 */
+    const F_OUT = join(HERE, "_synth-frames.mjs");
+    execFileSync(
+        "npx",
+        ["esbuild", join(ROOT, "src/app/editor/business/contour/frames.ts"), "--bundle", "--platform=node", "--format=esm", `--outfile=${F_OUT}`],
+        { cwd: ROOT, stdio: "pipe", shell: true },
+    );
+    const F = await import(pathToFileURL(F_OUT).href);
+    if (existsSync(F_OUT) && !process.env.KEEP_PEN) unlinkSync(F_OUT);
+
+    const mk = (category) => ({ nodeId: "sheet-1", path: "", mimeType: "", synthetic: { category } });
+    const a = F.frameIdOf(mk("环保板材"));
+    const b = F.frameIdOf(mk("海绵"));
+    ok(a !== b, "★两个类别是同一条来源节点 → 帧 id **不能相同**（否则后一张覆盖前一张）", "frameIdOf 用类别做身份");
+    eq(F.frameIdOf(mk("环保板材")), a, "同类别重算 → 同一个帧 id（幂等）", "");
+    /* 指纹必须区分合成帧：否则"只有合成帧"时指纹恒为空，变化被当成没变 */
+    ok(
+        F.framesKeyOf([mk("环保板材")]) !== F.framesKeyOf([mk("海绵")]),
+        "★来源指纹区分合成类别（否则刷新会被短路）",
+        "framesKeyOf",
+    );
+    ok(
+        F.framesKeyOf([mk("环保板材")]) !== F.framesKeyOf([{ nodeId: "sheet-1", path: "", mimeType: "" }]),
+        "★合成帧与空 path 的图片帧指纹不同",
+        "framesKeyOf",
+    );
+}
+
 /* ══════════════ 输出 ══════════════ */
 const failed = results.filter((r) => !r.pass);
 let last = "";

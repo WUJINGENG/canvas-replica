@@ -33,8 +33,13 @@ import type { ContourData } from "./algo/contourPipeline";
  *
  * JSON 数组既不会产生控制字符，也保序、可读、稳定。
  */
+/**
+ * 来源集合指纹。
+ * ★合成帧也要进指纹：否则"只有合成帧、没有图片"时指纹恒为空，
+ *   withSources 的 sameShape 判断会把变化当成没变（short-circuit），轮廓永远刷不进去。
+ */
 export function framesKeyOf(sources: readonly BusinessContourSource[]): string {
-    return JSON.stringify(sources.map((s) => s.path));
+    return JSON.stringify(sources.map((s) => (s.synthetic ? `synth:${s.synthetic.category}` : s.path)));
 }
 
 /** 路径短哈希（确定性、无依赖）：用来把"图"纳入帧身份 */
@@ -56,7 +61,10 @@ function shortHash(value: string): string {
  * 同一张图被两个上游节点引用 → 两个不同身份 → 两帧（两条线各给一份数据，符合"线只传数据"）。
  */
 export function frameIdOf(source: BusinessContourSource): string {
-    return `f-${source.nodeId}-${shortHash(source.path)}`;
+    /* 合成帧没有 path，身份改用**类别**：同一节点会有多张合成帧（一类一张），
+       若都用空 path 算哈希会全部撞成同一个 id → 后一张覆盖前一张。 */
+    const identity = source.synthetic ? `synth:${source.synthetic.category}` : source.path;
+    return `f-${source.nodeId}-${shortHash(identity)}`;
 }
 
 /** 读当前帧列表（没有就是空数组，不造空帧） */

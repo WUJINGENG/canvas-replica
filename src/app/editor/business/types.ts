@@ -296,9 +296,20 @@ export type BusinessContourFrame = {
 export type BusinessContourSource = {
     /** 来源节点 id（排查用；卡片渲染不依赖它，只读 path） */
     nodeId: string;
-    /** 后端附件相对路径 */
+    /** 后端附件相对路径（**合成帧为空串**：没有底图） */
     path: string;
     mimeType: string;
+    /**
+     * 合成帧标记（S13，2026-11-13）：这一帧**没有底图**，
+     * 轮廓是按用料表「环保板材 / 海绵」的行**生成的矩形**。
+     *
+     * 为什么需要它（而不是"path 为空就当合成"）：
+     *   · 渲染要据此**跳过 `<image>`**（空 path 去请求会 404）
+     *   · 提取要据此跳过（没有图可提，跑了只会报错）
+     *   · 帧身份要据此区分（同一节点会有多张合成帧，靠 category 分开，见 frameIdOf）
+     * category = 用料表「类别」列的原文（一张类别一张帧，用户口径）
+     */
+    synthetic?: { category: string };
 };
 
 /** `params.business` 的读取入口（唯一） */

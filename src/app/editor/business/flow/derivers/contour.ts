@@ -12,7 +12,7 @@
  *   · 几何提取（解码图片）是异步的 → 声明 extract-contours 任务，由引擎执行
  */
 import { businessOf, withBusiness } from "../../types";
-import { framesOf, withSources } from "../../contour/frames";
+import { frameIdOf, framesOf, withSources } from "../../contour/frames";
 import type { BusinessContourFrame, BusinessContourSource } from "../../types";
 import { baseImagePathOf } from "../queries";
 import { registerDeriver, type Deriver } from "../derive";
@@ -75,6 +75,27 @@ const derive: Deriver = (node, sources, _ctx) => {
             mimeType: "image/png", // 底图 MIME 由显示端按扩展名判断；这里不猜
         });
     }
+    /**
+     * ①-b **合成帧的寿命**（S13，2026-11-13）：
+     *   合成帧（没有底图、按用料表行生成矩形）不由图片派生，
+     *   而 `withSources` 只按 sources 重建帧集合 → 不处理就会被整帧丢掉。
+     *
+     *   规则：**只要上游还有 rows 来源，就把已存在的合成帧来源重新声明一次**。
+     *     · 用料表还在  → 帧还在（轮廓与用户手改全部保留）
+     *     · 用料表线断开 → 不再声明 → 帧按既有身份规则自动消失（不写清理代码）
+     *   ★注意：这里只是"重新声明身份"，**不生成任何轮廓** ——
+     *     矩形由卡片上的按钮生成（用户选 B：按钮触发，不自动改数据）。
+     */
+    const hasRowSource = sources.some((s) => s.sourceKind === "rows");
+    if (hasRowSource) {
+        for (const frame of framesOf(businessOf(node)?.contour)) {
+            const src = frame.source;
+            if (!src?.synthetic) continue;
+            /* 已经因为图片来源而存在的就别重复加 */
+            if (!imageSources.some((s) => frameIdOf(s) === frame.id)) imageSources.push(src);
+        }
+    }
+
     const adopted = withSources(node, imageSources);
 
     /* ② 行来源 → 绑定：partRowId 必须来自"当前活着的来源行"，否则清掉 */
