@@ -761,18 +761,30 @@ export function ContourNode({ node }: NodeBodyProps) {
             footerActions={
                 /* 两个按钮并排靠右下（照截图）。图标全部来自项目自带运行键，不自绘。 */
                 <span className="contour-footer-actions" {...V}>
-                    {/* S13：用料表有行、但没有底图时，按尺寸生成矩形轮廓（用户选 B：按钮触发）*/}
-                    {rows.length > 0 && !reviewImagePath ? (
+                    {/*
+                      S13：按用料表生成矩形轮廓（用户选 B：按钮触发）。
+                      ★显示条件（第一版写错，已按实际意图改）：
+                        原条件带 `!reviewImagePath`（要求没有底图）→ 实测按钮不出现，
+                        因为用料表常能穿透到上游某张图，imagePath 非空。
+                        真实意图是"**现在没有轮廓**，就用用料表行生成"，所以改成看 contours。
+                      ★同时把能读到的行数暴露出来：读不到行时按钮变灰并说明原因，
+                        避免"按钮不出现却不知道为什么"（这次就是被这条坑了一轮）。
+                    */}
+                    {contours.length === 0 ? (
                         <button
                             type="button"
                             className="generation-card-run"
-                            disabled={!editable}
-                            title={`按用料表生成矩形轮廓：取「环保板材 / 海绵」的行，尺寸用表格「尺寸」列（cm→mm），一个类别一张图`}
+                            disabled={!editable || rows.length === 0}
+                            title={
+                                rows.length === 0
+                                    ? "没读到用料表的行：请确认连线连到本卡的「数据」口，且表里确实有行"
+                                    : `按用料表生成矩形轮廓（读到 ${rows.length} 行）：取「环保板材 / 海绵」，尺寸用「尺寸」列（cm→mm），一个类别一张图`
+                            }
                             onClick={generateSynthContours}
                             {...V}
                         >
                             <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.RUN }} {...V} />
-                            <b {...V}>生成矩形</b>
+                            <b {...V}>{rows.length === 0 ? "无行" : "生成矩形"}</b>
                         </button>
                     ) : null}
                     <button
