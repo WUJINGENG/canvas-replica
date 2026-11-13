@@ -31,6 +31,16 @@ export type Anchor = {
     y: number;
     cpIn?: Vec2;
     cpOut?: Vec2;
+    /**
+     * 拖手柄时不写 cpOut（转锐角用）。
+     * 源码：L180004 `const $e = Vt._breakCpOut === true`
+     */
+    _breakCpOut?: boolean;
+    /**
+     * 拖手柄时不写 cpIn（断开联动用）。
+     * 源码：L180005 `const xn = Vt._skipCpIn === true`
+     */
+    _skipCpIn?: boolean;
 };
 
 /** 零判定默认容差（源码 L20560 `Q5(t, e = 1e-8)`）*/
