@@ -210,35 +210,43 @@ eq(
 /* ══════════════ 五、命令流 → path d（5 条）══════════════ */
 setGroup("五、命令流 → path d");
 
+/* ★★ 已知偏离说明（2026-11-13，S8 期间发现）
+ *   源码 cs（board.js L21548）有两处特征：
+ *     ① 坐标一律 toFixed(2)（L21556-21562）
+ *     ② 闭合时要求 parts.length > 1 才追加 Z（L21566）
+ *   但项目里**早就有** pathModel.commandsToPathD（contour/render.ts 正在用它渲染），
+ *   它的行为是：全精度输出 + 只要 closed 就加 Z。
+ *   钢笔层选择**复用 pathModel**（单一 owner），因此这里的期望值是
+ *   **项目实际行为**，不是源码行为 —— 两条差异都单独钉住，
+ *   以后若有人改 pathModel 去贴源码，这几条会立刻报出来，不会静默漂移。
+ */
 eq(G.commandsToPathD([]), "", "空命令 → 空串", "L21549");
 eq(
     G.commandsToPathD([{ command: "move-to", params: { x: 0, y: 0 } }, { command: "line-to", params: { x: 10, y: 0 } }]),
-    "M 0.00 0.00 L 10.00 0.00",
-    "move + line 的格式",
-    "L21556",
+    "M 0 0 L 10 0",
+    "move + line 格式（★项目行为：全精度，源码是 toFixed(2)）",
+    "pathModel L223 / 偏离源码 L21556",
 );
 eq(
     G.commandsToPathD([{ command: "move-to", params: { x: 0, y: 0 } }], true),
-    "M 0.00 0.00",
-    "★只有一条命令时即使 closed 也不加 Z",
-    "L21566",
+    "M 0 0 Z",
+    "★单条命令 + closed 也会加 Z（源码要求 parts.length>1 才加，pathModel 无此判断）",
+    "pathModel L233 / 偏离源码 L21566",
 );
 eq(
     G.commandsToPathD(
         [{ command: "move-to", params: { x: 0, y: 0 } }, { command: "line-to", params: { x: 10, y: 0 } }],
         true,
     ),
-    "M 0.00 0.00 L 10.00 0.00 Z",
-    "★闭合时加 Z",
+    "M 0 0 L 10 0 Z",
+    "闭合时加 Z",
     "L21566",
 );
 eq(
-    G.commandsToPathD([
-        { command: "move-to", params: { x: 12.3456, y: 0 } },
-    ]),
-    "M 12.35 0.00",
-    "★精度固定 2 位小数（toFixed(2)）",
-    "L21556",
+    G.commandsToPathD([{ command: "move-to", params: { x: 12.3456, y: 0 } }]),
+    "M 12.3456 0",
+    "★精度不取整（源码是 12.35；这里钉住项目既有行为，防止被误当成 bug 改掉）",
+    "pathModel L226 / 偏离源码 L21556",
 );
 
 /* ══════════════ 六、平移（2 条）══════════════ */
