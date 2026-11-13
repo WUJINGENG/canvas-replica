@@ -22,6 +22,7 @@ import { useEffect } from "react";
 import { V } from "@/shared/scopes";
 import { ContourPreview, type ContourPreviewFrame } from "../contour/ContourPreview";
 import type { PenController } from "./usePenTool";
+import type { ShapeAnchorType } from "./shapeAnchors";
 
 type Props = {
     open: boolean;
@@ -37,6 +38,19 @@ type Props = {
 
 /** 全屏画布高度：视口高度的 62%（留出上下操作区）*/
 const FULL_HEIGHT_VH = 62;
+
+/**
+ * 形状模式条上的按钮（顺序＝源码工具条量级：矩形在前，常用的放前面）。
+ * 一期只列能用**锚点精确表达**的 6 种；气泡/左右箭头需要弧线，暂不给入口。
+ */
+const SHAPE_MODE_LABELS: { type: ShapeAnchorType; label: string }[] = [
+    { type: "rect", label: "矩形" },
+    { type: "ellipse", label: "椭圆" },
+    { type: "line", label: "直线" },
+    { type: "triangle", label: "三角形" },
+    { type: "polygon", label: "五边形" },
+    { type: "star", label: "星形" },
+];
 
 export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose, onCancelDraft }: Props) {
     /**
@@ -78,8 +92,38 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
             <div className="pen-draw-head" {...V}>
                 <strong {...V}>钢笔绘制</strong>
                 {note ? <small {...V}>{note}</small> : null}
+                {/*
+                  形状模式条（S11）：形状走**同一份 draft / 渲染 / 落库**，
+                  只是把"点击加锚点"换成"拖拽出形状" —— 所以不需要第二套预览或第二套出口。
+                  null = 钢笔；否则拖拽画该形状（松手即落库）。
+                */}
+                <div className="pen-draw-modes" {...V}>
+                    <button
+                        type="button"
+                        className={pen.shapeType === null ? "on" : ""}
+                        onClick={() => pen.setShapeType(null)}
+                        title="钢笔：点击加锚点，点回起点闭合"
+                        {...V}
+                    >
+                        钢笔
+                    </button>
+                    {SHAPE_MODE_LABELS.map((m) => (
+                        <button
+                            key={m.type}
+                            type="button"
+                            className={pen.shapeType === m.type ? "on" : ""}
+                            onClick={() => pen.setShapeType(m.type)}
+                            title={`${m.label}：在图上拖出一个${m.label}`}
+                            {...V}
+                        >
+                            {m.label}
+                        </button>
+                    ))}
+                </div>
                 <span className="pen-draw-hint" {...V}>
-                    点 = 加锚点 · 点回起点 = 闭合 · 双击/回车 = 结束 · Esc = 取消草稿
+                    {pen.shapeType === null
+                        ? "点 = 加锚点 · 点回起点 = 闭合 · 双击/回车 = 结束 · Esc = 取消草稿"
+                        : "拖动 = 画形状（松手即完成）· 原地单击 = 用默认尺寸 · Esc = 放弃这一笔"}
                 </span>
                 <button type="button" className="pen-draw-close" onClick={onClose} {...V}>
                     完成

@@ -21,6 +21,13 @@
 import { useCallback, useRef, useState } from "react";
 import { type Anchor, type Vec2 } from "./geometry";
 import { emptyDraft, reducePen, type PenDraft } from "./draft";
+import {
+    type ShapeAnchorType,
+    rectFromDrag,
+    resolveDragRect,
+    shapeAnchors,
+    shapeIsClosed,
+} from "./shapeAnchors";
 
 /** 落库载荷：状态机结束时交出的东西 */
 export type PenCommitResult = {
@@ -52,6 +59,12 @@ export type PenController = {
     onEsc: () => void;
     /** 是否正在画（有草稿点）—— 用来决定 Esc 该不该先取消草稿 */
     isDrawing: () => boolean;
+    /**
+     * 形状模式（S11）：null = 钢笔（点击加锚点）；否则拖拽画形状。
+     * 形状也走同一份 draft/渲染/落库 —— 只是"点"换成"拖"。
+     */
+    shapeType: ShapeAnchorType | null;
+    setShapeType: (type: ShapeAnchorType | null) => void;
 };
 
 /** 屏幕像素 → 该坐标空间的等价 zoom（见文件头说明）*/
@@ -71,6 +84,14 @@ export function usePenTool({ onCommit }: PenToolOptions): PenController {
     const commitRef = useRef(onCommit);
     commitRef.current = onCommit;
 
+    /* ── 形状模式（S11）──
+       shapeType 为 null = 钢笔点击模式；否则拖拽画形状。
+       三个 ref 是"拖拽过程中的瞬时状态"，不需要触发渲染，所以不放 state。 */
+    const [shapeType, setShapeType] = useState<ShapeAnchorType | null>(null);
+    const shapeTypeRef = useRef<ShapeAnchorType | null>(null);
+    const shapeStartRef = useRef<Vec2 | null>(null);
+    const lastPointRef = useRef<Vec2 | null>(null);
+
     /** 跑一步状态机，并把 commit 结果转交出去 */
     const step = useCallback((event: Parameters<typeof reducePen>[1], unitPerScreenPx: number) => {
         const out = reducePen(draftRef.current, event, zoomOf(unitPerScreenPx));
@@ -86,6 +107,15 @@ export function usePenTool({ onCommit }: PenToolOptions): PenController {
         draft,
 
         onDown: (p, mods, unitPerScreenPx) => {
+            const shape = shapeTypeRef.current;
+            /* ── 形状模式：按下只记起点，创建空形状（拖拽方向由 move 决定）── */
+            if (shape) {
+                shapeStartRef.current = p;
+                lastPointRef.current = p;
+                const rect = rectFromDrag(p, p);
+                setDraft({ ...emptyDraft(), points: shapeAnchors(shape, rect), closed: shapeIsClosed(shape) });
+                return;
+            }
             step(
                 {
                     type: "down",
@@ -100,10 +130,33 @@ export function usePenTool({ onCommit }: PenToolOptions): PenController {
         },
 
         onMove: (p, shift, unitPerScreenPx) => {
+            const shape = shapeTypeRef.current;
+            const start = shapeStartRef.current;
+            /* ── 形状模式：实时把 draft.points 换成当前形状锚点 →
+                   PenOverlay 照常渲染（不新增预览代码）── */
+            if (shape && start) {
+                lastPointRef.current = p;
+                const rect = rectFromDrag(start, p);
+                setDraft({ ...emptyDraft(), points: shapeAnchors(shape, rect), closed: shapeIsClosed(shape) });
+                return;
+            }
             step({ type: "move", at: p, shift }, unitPerScreenPx);
         },
 
         onUp: (unitPerScreenPx) => {
+            const shape = shapeTypeRef.current;
+            const start = shapeStartRef.current;
+            /* ── 形状模式：松手即落库（含"拖太小按点击处理"的兜底）── */
+            if (shape && start) {
+                const end = lastPointRef.current ?? start;
+                const rect = resolveDragRect(shape, start, end, unitPerScreenPx);
+                const anchors = shapeAnchors(shape, rect);
+                shapeStartRef.current = null;
+                lastPointRef.current = null;
+                setDraft(emptyDraft());
+                if (anchors.length >= 2) commitRef.current({ points: anchors, closed: shapeIsClosed(shape) });
+                return;
+            }
             step({ type: "up" }, unitPerScreenPx);
         },
 
@@ -118,9 +171,26 @@ export function usePenTool({ onCommit }: PenToolOptions): PenController {
         },
 
         onEsc: () => {
+            /* 形状拖拽中按 Esc：放弃这一笔（不落库）*/
+            if (shapeTypeRef.current && shapeStartRef.current) {
+                shapeStartRef.current = null;
+                lastPointRef.current = null;
+                setDraft(emptyDraft());
+                return;
+            }
             step({ type: "esc" }, 1);
         },
 
         isDrawing: () => draftRef.current.points.length > 0,
+
+        shapeType,
+        setShapeType: (type) => {
+            /* 切模式时把半截草稿清掉，避免"钢笔点了一半再去拖矩形"产生混合路径 */
+            shapeStartRef.current = null;
+            lastPointRef.current = null;
+            shapeTypeRef.current = type;
+            setShapeType(type);
+            setDraft(emptyDraft());
+        },
     };
 }
