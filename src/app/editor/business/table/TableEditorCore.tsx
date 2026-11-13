@@ -82,6 +82,15 @@ type ImeCtx = {
     editing: EditState;
     startEditAt: ((row: number, col: number, value: string, caret?: number) => void) | null;
     handleTableKey: ((input: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; target: EventTarget | null }) => boolean) | null;
+    /**
+     * 把一段文本粘到当前选区（复用组件里唯一的 applyPastedText）。
+     *
+     * 为什么代理框需要它：点单元格后焦点会被移到隐藏的输入法代理框（input），
+     * 此时 Ctrl+V 的 paste 事件落在**代理框**上（它是真 input），表格容器的 onPaste
+     * 根本收不到 —— 表现为"复制单格后粘不进去；拖选多格反而能粘"（拖拽打断了 click，
+     * 焦点留在表格容器）。2026-11-13 用户实测反馈。
+     */
+    pasteText: ((text: string) => void) | null;
 };
 let activeImeCtx: ImeCtx | null = null;
 const PROXY_ATTR = "data-ime-proxy";
@@ -611,7 +620,7 @@ export function TableEditorCore({
 
     // ══════════ 输入法代理（body 挂隐藏 input，只接管 td 上的点击 —— 源项目整块保留）══════════
     const imePendingRef = useRef<CellPosition | null>(null);
-    const imeCtxRef = useRef<ImeCtx>({ anchor: null, editing: null, startEditAt: null, handleTableKey: null });
+    const imeCtxRef = useRef<ImeCtx>({ anchor: null, editing: null, startEditAt: null, handleTableKey: null, pasteText: null });
     useEffect(() => {
         /**
          * 稳定对象只刷字段：activeImeCtx 认领的是这个**引用**（单例代理读它），
@@ -621,6 +630,8 @@ export function TableEditorCore({
         imeCtxRef.current.editing = editing;
         imeCtxRef.current.startEditAt = startEditAt;
         imeCtxRef.current.handleTableKey = handleTableKey;
+        /* 代理框收到粘贴时，转交给表格唯一的粘贴入口（见 ImeCtx.pasteText 的说明）*/
+        imeCtxRef.current.pasteText = applyPastedText;
     });
     /** 卸载时若活跃上下文是自己 → 释放（代理单例留给其他表） */
     useEffect(
@@ -668,9 +679,31 @@ export function TableEditorCore({
                 event.stopPropagation();
             }
         };
+        /**
+         * 粘贴兜底：点单元格后焦点在代理框（真 input），Ctrl+V 的 paste 会落在这里。
+         * 不接的话内容会粘进这个看不见的 1px 输入框，表格什么都不会发生 ——
+         * 表现为"复制单格粘不进去，拖选多格反而能粘"（2026-11-13 用户反馈）。
+         * 这里把文本转交给表格唯一的粘贴入口 applyPastedText，并阻止粘进隐藏框。
+         */
+        const onPaste = (event: ClipboardEvent) => {
+            const text = event.clipboardData?.getData("text/plain") ?? "";
+            if (!text) return;
+            const ctx = activeImeCtx;
+            /* 正在编辑某格时让浏览器原生处理（Excel 口径：粘进编辑框）；
+               那种情况下焦点在编辑框上，代理框本来也收不到 paste，这里只是显式说明 */
+            if (!ctx || ctx.editing || !ctx.pasteText) return;
+            event.preventDefault();
+            try {
+                element.value = "";
+            } catch {
+                /* 忽略 */
+            }
+            ctx.pasteText(text);
+        };
         element.addEventListener("compositionstart", onCompositionStart);
         element.addEventListener("compositionend", onCompositionEnd);
         element.addEventListener("keydown", onKeyDown);
+        element.addEventListener("paste", onPaste);
         document.body.appendChild(element);
         const onDocClick = (event: MouseEvent) => {
             const target = event.target as HTMLElement | null;
