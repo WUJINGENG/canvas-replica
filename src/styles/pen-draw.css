@@ -1,134 +1,26 @@
 /*
- * pen-draw.css —— 钢笔全屏绘制面板（用户 2026-11-13 选"方案 B"）
+ * pen-draw.css —— 钢笔全屏绘制面板的**补充样式**
  *
- * 【为什么单独一个文件】
- *   canvas-app.css 是从源项目反编译出来的（748KB / 3216 行），不该往里手写东西。
- *   `asset-library.css` 已经是"本项目手写组件样式"的先例（在 main.tsx 引入），照它。
+ * ★2026-11-13 第二版：关键布局已改成**内联样式**（见 PenDrawOverlay.tsx 顶部注释）
  *
- * 【结构照谁】
- *   遮罩层完全照 canvas-app.css 里的 `.workspace-mask`：
- *     position:absolute; inset:0; z-index:50; background:var(--scrim);
- *     display:grid; place-items:center; padding:28px; backdrop-filter:blur(5px)
- *   因为面板是 createPortal 到 `.stage` 里的，absolute 相对 .stage 正好铺满画布区。
+ * 为什么这么改：上一版全靠这份 CSS 类定位，一旦样式没生效/没重载，
+ * 浮层就退化成普通块 —— 头部（形状按钮/提示/完成）流式堆在顶部、压住应用顶栏
+ * （用户截图就是这个现象）。所以 position / inset / zIndex / 背景 / flex 这些
+ * **决定了它还能不能叫浮层**的属性，一律写进组件内联样式，不依赖这个文件。
  *
- * 【颜色只用令牌】
- *   已核对 theme.css 里真实存在：--scrim / --canvas-composer-surface / --r-lg /
- *   --shadow-lg / --ink-faint / --strong-text / --line / --accent / --on-accent。
- *   不写死 hex —— 改令牌要能自动生效。
+ * 这个文件现在只放**内联表达不了**的东西：
+ *   ① 伪类（:hover / .on）
+ *   ② 让 ContourPreview 在面板里撑满宽度（它的默认样式是按卡片窄宽设计的）
+ * 颜色只用已核对的令牌（theme.css）：--canvas-param-hover / --accent / --line。
  */
 
-.pen-draw-overlay {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 50;
-    background: var(--scrim);
-    -webkit-backdrop-filter: blur(5px);
-    backdrop-filter: blur(5px);
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 18px;
-    box-sizing: border-box;
-}
-
-/* ── 形状选择器（照研森结构：一个按钮 + 右下角角标 + 弹出菜单）──
-   源码 board.js L141258-141305：
-     · 按钮内容 = 当前形状图标（FtComponent）
-     · 角标在 bottom-0 right-0，尺寸 h-4 w-4（16px）
-     · 菜单项 = 图标 + 名称
-   不用平铺一排文字按钮（用户 2026-11-13 明确要求）。 */
-.pen-draw-shape {
-    position: relative;
-    display: flex;
-    align-items: center;
-}
-
-/* 主按钮：显示当前形状图标 */
-.pen-draw-shape > button:first-child {
-    width: 34px;
-    height: 34px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--r-sm, 8px);
-    border: 1px solid var(--line);
-    background: transparent;
-    color: var(--ink);
-    cursor: pointer;
-}
+/* ── 形状选择器（照研森结构：主按钮 + 角标 + 弹出菜单）── */
 
 .pen-draw-shape > button:first-child:hover {
     background: var(--canvas-param-hover);
 }
 
-/* 已选中形状时给主色描边（与工具条 .on 语义一致）*/
-.pen-draw-shape > button:first-child.on {
-    border-color: var(--accent);
-    color: var(--accent);
-}
-
-.pen-draw-shape > button:first-child span,
-.pen-draw-shape > button:first-child svg {
-    width: 18px;
-    height: 18px;
-    display: block;
-}
-
-/* 右下角小角标（照源码 bottom-0 right-0 / h-4 w-4）*/
-.pen-draw-caret {
-    position: absolute;
-    right: -2px;
-    bottom: -2px;
-    width: 14px;
-    height: 14px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 4px;
-    border: 1px solid var(--line);
-    background: var(--canvas-composer-surface);
-    color: var(--ink-faint);
-    cursor: pointer;
-    padding: 0;
-}
-
-.pen-draw-caret:hover {
-    color: var(--ink);
-}
-
-/* 弹出菜单：图标 + 名称，竖排（不做平铺）*/
-.pen-shape-menu {
-    position: absolute;
-    top: calc(100% + 6px);
-    left: 0;
-    z-index: 20;
-    min-width: 132px;
-    padding: 4px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    border-radius: var(--r-md, 10px);
-    border: 1px solid var(--line);
-    background: var(--canvas-composer-surface);
-    box-shadow: var(--shadow-lg);
-}
-
-.pen-shape-menu button {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 8px;
-    border-radius: var(--r-sm, 8px);
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--ink);
-    cursor: pointer;
-    text-align: left;
-}
-
+/* 菜单项悬停 / 选中（伪类只能写在 CSS 里）*/
 .pen-shape-menu button:hover {
     background: var(--canvas-param-hover);
 }
@@ -138,98 +30,28 @@
     color: var(--accent);
 }
 
-.pen-shape-menu .pen-shape-glyph {
-    width: 16px;
-    height: 16px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex: none;
-}
-
 .pen-shape-menu .pen-shape-glyph svg {
     width: 16px;
     height: 16px;
     display: block;
 }
 
-.pen-shape-menu small {
-    font-size: 12px;
-    line-height: 1.4;
-}
-
-/* ── 顶部说明条（原有）── */
-.pen-draw-head {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 8px 12px;
-    border-radius: var(--r-md, 10px);
-    background: var(--canvas-composer-surface);
-    box-shadow: var(--shadow-sm);
-    border: 1px solid var(--line);
-}
-
-.pen-draw-head strong {
-    font-size: 13px;
-    color: var(--strong-text, var(--ink));
-}
-
-.pen-draw-head small {
-    font-size: 12px;
-    color: var(--ink-faint);
-}
-
-/* 操作提示推到右边、自动收缩（窄屏时不挤掉标题）*/
-.pen-draw-hint {
-    margin-left: auto;
-    font-size: 12px;
-    color: var(--ink-faint);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.pen-draw-close {
-    flex: none;
-    padding: 5px 14px;
-    border-radius: var(--r-sm, 8px);
-    border: 1px solid var(--line);
-    background: var(--accent);
-    color: var(--on-accent, #fff);
-    font-size: 12px;
-    cursor: pointer;
-}
-
-.pen-draw-close:hover {
-    background: var(--accent-hover, var(--accent));
-}
-
-/* ── 画布区：吃掉剩余高度 ──
-   min-height:0 必须写：flex 子项默认 min-height:auto 会导致内容撑破容器、
-   面板溢出到屏幕外（踩过的坑）。*/
-.pen-draw-body {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    align-items: stretch;
-    justify-content: center;
-    padding: 10px;
-    border-radius: var(--r-lg, 14px);
-    background: var(--canvas-composer-surface);
-    box-shadow: var(--shadow-lg);
-    border: 1px solid var(--line);
-    overflow: hidden;
-}
-
-/* 让预览撑满面板宽度（ContourPreview 默认按卡片窄宽设计）*/
-.pen-draw-body > .contour-preview-frames,
-.pen-draw-body > .contour-preview {
+/* ── 让预览撑满面板 ──
+   ContourPreview 默认按卡片窄宽排版，放进全屏面板要拉满。 */
+.pen-draw-overlay .contour-preview-frames,
+.pen-draw-overlay .contour-preview {
     width: 100%;
+    height: 100%;
 }
 
-.pen-draw-body .contour-preview-frame {
+.pen-draw-overlay .contour-preview-frame.single {
     width: 100%;
+    height: 100%;
 }
 
-/* 绘制态光标由组件内联 style 提供（penCursor.ts 的 PEN_CURSOR），这里不覆盖 */
+/* 预览外框在面板里不要圆角/边框（面板自己已经有）*/
+.pen-draw-overlay .contour-preview-frame {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+}

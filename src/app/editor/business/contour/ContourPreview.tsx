@@ -92,6 +92,7 @@ export function ContourPreview({
     onSelect,
     onPickPoint,
     pen,
+    view,
     emptyText,
     className,
     frameHeight = 170,
@@ -112,6 +113,15 @@ export function ContourPreview({
      * 不传 = 现有行为完全不变。
      */
     pen?: PenController | null;
+    /**
+     * 可选视口（缩放/平移）。传了就用它当 viewBox，不传仍是整张图。
+     *
+     * ★为什么缩放平移可以安全加在这里：
+     *   屏幕→图像像素的换算走 `getScreenCTM()`（见 clientToImagePoint），
+     *   而 CTM 会**自动把 viewBox 的变化算进去** —— 所以只要 viewBox 改，
+     *   鼠标点哪就还是对应哪个图像像素，不需要第二套换算。
+     */
+    view?: { x: number; y: number; w: number; h: number } | null;
     /** 一帧都没有时的说明（"为什么没有底图"只有卡片知道） */
     emptyText?: string;
     className?: string;
@@ -134,6 +144,7 @@ export function ContourPreview({
                 onSelect={onSelect}
                 onPickPoint={onPickPoint}
                 pen={pen}
+                view={view}
                 emptyText={emptyText}
                 height={frameHeight}
             />
@@ -148,6 +159,7 @@ function FrameView({
     onSelect,
     onPickPoint,
     pen,
+    view,
     emptyText,
     height,
 }: {
@@ -156,6 +168,7 @@ function FrameView({
     onSelect?: (id: string) => void;
     onPickPoint?: (frameId: string, point: { x: number; y: number }) => void;
     pen?: PenController | null;
+    view?: { x: number; y: number; w: number; h: number } | null;
     emptyText?: string;
     height: number;
 }) {
@@ -242,7 +255,7 @@ function FrameView({
                 <svg
                     ref={svgRef}
                     className="contour-preview-svg"
-                    viewBox={`0 0 ${W} ${H}`}
+                    viewBox={view ? `${view.x} ${view.y} ${view.w} ${view.h}` : `0 0 ${W} ${H}`}
                     preserveAspectRatio="xMidYMid meet"
                     role="img"
                     /**
@@ -259,6 +272,9 @@ function FrameView({
                     onPointerDown={
                         pen || onPickPoint
                             ? (event) => {
+                                  /* ★只认左键：中键要留给"平移画布"（全屏绘制面板里中键拖拽平移），
+                                     否则中键平移的同时还会落一个锚点。 */
+                                  if (event.button !== 0) return;
                                   const p = clientToImagePoint(event.currentTarget, event.clientX, event.clientY);
                                   if (!p) return;
                                   if (pen) {
