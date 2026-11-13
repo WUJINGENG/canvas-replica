@@ -26,6 +26,7 @@ import { V } from "@/shared/scopes";
 import { ASSET_ICONS } from "./assetIcons";
 import { MaterialConfigTable } from "./MaterialConfigTable";
 import { CategoryConfigTable } from "./CategoryConfigTable";
+import { VocabPanel } from "./VocabPanel";
 import type { CanvasAssetFile, CanvasAssetGroup } from "../platform/backend";
 /* 取附件字节的唯一入口（与图片卡、首页封面同一个） */
 import { attachmentPreviewUrl } from "../editor/business/upload";
@@ -39,6 +40,8 @@ const TABS: Array<{ key: string; label: string; icon: string; kind: "all" | Canv
     { key: "materials", label: "材料配置表", icon: ASSET_ICONS.GRID, kind: "all" },
     /* 用户口径 2026-11-12：加在材料配置表后面，叫「类别配置表」 */
     { key: "categories", label: "类别配置表", icon: ASSET_ICONS.GRID, kind: "all" },
+    /* 用户口径 2026-11-13：候选词要有地方能看词、能屏蔽能补词（源项目的 Review Vocabulary）*/
+    { key: "vocab", label: "候选词汇表", icon: ASSET_ICONS.GRID, kind: "all" },
 ];
 
 /** 字节 → 人能读的大小 */
@@ -224,6 +227,8 @@ export function AssetLibraryPage({
                     <MaterialConfigTable />
                 ) : tab === "categories" ? (
                     <CategoryConfigTable />
+                ) : tab === "vocab" ? (
+                    <VocabPanel />
                 ) : loading ? (
                     <div className="asset-library-empty" {...V}>加载中…</div>
                 ) : error ? (

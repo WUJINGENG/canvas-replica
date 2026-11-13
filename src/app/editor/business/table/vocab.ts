@@ -14,7 +14,7 @@
  * 列下标一律从 COL（reviewRows.ts 的列定义）派生，不写数字
  *   （源项目 2026-11-02 口径：之前写死 [0,1,2,7,10,11]，列顺序一调就指错列）。
  */
-import { COL } from "../reviewRows";
+import { COL, REVIEW_COLUMNS } from "../reviewRows";
 
 /** 给候选的列 —— 用 key 声明，下标从列定义派生 */
 const SUGGEST_COL_KEYS = ["category", "name", "subPart", "remark", "split", "process"] as const;
@@ -23,6 +23,15 @@ export const isSuggestCol = (col: number) => SUGGEST_COLS.includes(col);
 
 /** 候选最多几条（一屏内、不遮表格） */
 export const SUGGEST_LIMIT = 6;
+
+/**
+ * 候选列的中文名 —— 从 REVIEW_COLUMNS 的表头派生，不另写一份。
+ * 用途：词汇表面板按列分组显示。列顺序或中文名一改，这里自动跟着变
+ * （以前源项目写死 {0:'类别',1:'名称'…}，列一动就对不上）。
+ */
+export const SUGGEST_COL_LABELS: Record<number, string> = Object.fromEntries(
+    SUGGEST_COLS.map((col) => [col, REVIEW_COLUMNS[col]?.zh ?? `列${col}`]),
+);
 
 /**
  * 一个词 + 出现次数。
