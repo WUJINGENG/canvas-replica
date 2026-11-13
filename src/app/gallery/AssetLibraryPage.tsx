@@ -27,6 +27,7 @@ import { ASSET_ICONS } from "./assetIcons";
 import { MaterialConfigTable } from "./MaterialConfigTable";
 import { CategoryConfigTable } from "./CategoryConfigTable";
 import { VocabPanel } from "./VocabPanel";
+import { GeneralMaterialsTable } from "./GeneralMaterialsTable";
 import type { CanvasAssetFile, CanvasAssetGroup } from "../platform/backend";
 /* 取附件字节的唯一入口（与图片卡、首页封面同一个） */
 import { attachmentPreviewUrl } from "../editor/business/upload";
@@ -42,6 +43,8 @@ const TABS: Array<{ key: string; label: string; icon: string; kind: "all" | Canv
     { key: "categories", label: "类别配置表", icon: ASSET_ICONS.GRID, kind: "all" },
     /* 用户口径 2026-11-13：候选词要有地方能看词、能屏蔽能补词（源项目的 Review Vocabulary）*/
     { key: "vocab", label: "候选词汇表", icon: ASSET_ICONS.GRID, kind: "all" },
+    /* 用户口径 2026-11-13：通用物料的增删改查放资产库；用料表卡只保留"选一组导入"下拉 */
+    { key: "general", label: "通用物料", icon: ASSET_ICONS.GRID, kind: "all" },
 ];
 
 /** 字节 → 人能读的大小 */
@@ -229,6 +232,8 @@ export function AssetLibraryPage({
                     <CategoryConfigTable />
                 ) : tab === "vocab" ? (
                     <VocabPanel />
+                ) : tab === "general" ? (
+                    <GeneralMaterialsTable />
                 ) : loading ? (
                     <div className="asset-library-empty" {...V}>加载中…</div>
                 ) : error ? (

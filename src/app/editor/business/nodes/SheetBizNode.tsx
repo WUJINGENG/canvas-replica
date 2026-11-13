@@ -18,11 +18,10 @@ import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { TableEditorCore } from "../table/TableEditorCore";
 import { sheetRowSource } from "../table/sheetRowSource";
 import { commitTableRows, resolveTrueOwner } from "../flow/commit";
-import { importRowsFromFile } from "../sheet/importRows";
-import { GeneralMaterialsPanel } from "../sheet/GeneralMaterialsPanel";
+import { importRowsFromFile, parseTableText } from "../sheet/importRows";
 import { sortSheetRows, type CategorySystemMap } from "../sheet/sortRows";
 import { pickFiles } from "../upload";
-import { getBackend } from "../../../platform/backend";
+import { getBackend, type GeneralMaterialGroup } from "../../../platform/backend";
 
 import { TABLE_ICONS } from "../../nodes/tableIcons";
 import { tableConfigOf } from "../../nodes/table/tableModel";
@@ -59,11 +58,51 @@ export function SheetBizNode({ node }: NodeBodyProps) {
     const [notice, setNotice] = useState("");
     const [busy, setBusy] = useState<"" | "import" | "sort">("");
     /**
-     * 「导入」不再直接开文件选择框，而是先打开**来源面板**（用户 2026-11-13 口径：
-     * 点导入要出现通用物料下拉，按画布名称选，并能增删改查）。
-     * 面板里同时保留「上传表格文件」—— 两个来源产出都是人工行，语义一致。
+     * 资产库的通用物料分组（下拉用）。
+     * null = 还没取；空数组 = 取到了但库是空的（下拉要显示"还没有通用物料"）。
+     * 只在用户点开下拉时取（懒加载），不占启动开销。
      */
-    const [showImport, setShowImport] = useState(false);
+    const [gmGroups, setGmGroups] = useState<GeneralMaterialGroup[] | null>(null);
+    const loadGmGroups = useCallback(async () => {
+        try {
+            setGmGroups(await getBackend().listGeneralMaterials());
+        } catch {
+            /* 后端不可达 → 按"库是空的"处理，不阻断用户改用「导入」走文件 */
+            setGmGroups([]);
+        }
+    }, []);
+
+    /**
+     * 从资产库导入一组：把该组 12 列拼成 TSV，**复用 importRows.parseTableText**
+     * （发号成人工行、12 列补空/截断、trim 只有那一处实现，不在这里重写第二套）。
+     */
+    const onImportFromLibrary = useCallback(
+        async (key: string) => {
+            if (!editable || busy) return;
+            const group = (gmGroups ?? []).find((g) => g.key === key);
+            if (!group) return;
+            setBusy("import");
+            setNotice("");
+            try {
+                const existing = sheetRowSource.rowsOf(node).map((r) => r.rid);
+                const text = group.rows
+                    .map((r) => r.cells.map((c) => String(c ?? "").replace(/[\t\n]/g, " ")).join("\t"))
+                    .join("\n");
+                const imported = parseTableText(text, existing);
+                if (!imported.length) {
+                    setNotice("这组通用物料里没有可导入的行");
+                    return;
+                }
+                doc.updateNode(node.id, (cur) => sheetRowSource.commitRows(cur, [...sheetRowSource.rowsOf(cur), ...imported]));
+                setNotice(`已从资产库导入「${group.label}」${imported.length} 行`);
+            } catch (reason) {
+                setNotice(`导入失败：${reason instanceof Error ? reason.message : String(reason)}`);
+            } finally {
+                setBusy("");
+            }
+        },
+        [busy, doc, editable, gmGroups, node.id],
+    );
 
     /**
      * 导入表格 → 人工行（**与"评审报告直连用料表"同一个入口**）。
@@ -163,18 +202,46 @@ export function SheetBizNode({ node }: NodeBodyProps) {
                 <button
                     type="button"
                     className="sheet-action-btn"
-                    title="导入：从通用物料挑一组（按画布名称），或上传表格文件。导入的行都是人工行，不跟随核对表同步"
+                    title="导入表格（xlsx / csv / txt）：导入的行视为人工行，不跟随核对表同步"
                     disabled={busy !== "" || !editable}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                         e.stopPropagation();
-                        /* 2026-11-13：先出「来源面板」（通用物料下拉 + 上传文件），不再直接开文件框 */
-                        setShowImport((v) => !v);
+                        void onImport();
                     }}
                     {...V}
                 >
-                    {showImport ? "收起导入" : "导入"}
+                    {busy === "import" ? "导入中…" : "导入"}
                 </button>
+                {/* 从资产库导入：一个下拉，选某个画布的通用物料 → 立刻按人工行导入。
+                    与「导入」同语义（都走 importRows 的发号），只是数据来源不同。
+                    增删改查不在这里 —— 那是资产库「通用物料」页签的事（用户 2026-11-13 口径）。 */}
+                {editable ? (
+                    <select
+                        className="sheet-gm-select"
+                        title="从资产库的通用物料导入（按画布名称分组，只含人工行）"
+                        aria-label="从资产库导入"
+                        disabled={busy !== ""}
+                        value=""
+                        onFocus={() => void loadGmGroups()}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => {
+                            const key = e.target.value;
+                            if (key) void onImportFromLibrary(key);
+                        }}
+                        {...V}
+                    >
+                        <option value="" {...V}>
+                            {gmGroups === null ? "从资产库导入…" : gmGroups.length ? "从资产库导入" : "资产库还没有通用物料"}
+                        </option>
+                        {(gmGroups ?? []).map((g) => (
+                            <option key={g.key} value={g.key} {...V}>
+                                {g.label}（{g.rows.length} 行）
+                            </option>
+                        ))}
+                    </select>
+                ) : null}
                 <button
                     type="button"
                     className="sheet-action-btn"
@@ -204,18 +271,6 @@ export function SheetBizNode({ node }: NodeBodyProps) {
                     ⤢
                 </button>
             </header>
-
-            {/* 导入来源面板：通用物料（按画布名称分组，可增删改查）+ 上传表格文件。
-                两个来源产出都是人工行 —— 语义一致，实现也共用 importRows 那一处。 */}
-            {showImport ? (
-                <GeneralMaterialsPanel
-                    doc={doc}
-                    node={node}
-                    onClose={() => setShowImport(false)}
-                    onDone={(message) => setNotice(message)}
-                    onImportFromFile={() => void onImport()}
-                />
-            ) : null}
 
             {/* 内核直接挂在 .table-node 下（它是 position:relative 的现成定位父级），
                 不再套中间层 —— 与核对表卡同一结构。 */}

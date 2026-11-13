@@ -1,0 +1,334 @@
+/**
+ * 通用物料 —— 资产库页里的管理视图（2026-11-13）。
+ *
+ * 【它是什么】用户级"用料行库"：把各画布用料表里的**人工行**收进来，
+ *   按**画布名称**分组；用料表卡上的「从资产库导入」下拉挑一组就灌进去。
+ *
+ * 【增删改查为什么在这里】用户口径：「增删改查放在首页资产库那里，
+ *   用料表导入就是正常人工行」。所以用料表卡只保留"选一组导入"这一个动作，
+ *   管理界面与材料配置表、类别配置表同一处（资产库页签），别塞进业务卡里。
+ *
+ * 【source 两条线（后端定的，这里只显示与解释）】
+ *   pulled = 拉取来的（重新拉取只替换这类）
+ *   manual = 手工加或手工改过的（**拉取永远不动** —— 手工修正优先）
+ *   所以"改一行"之后它会变 manual，界面必须让人看见这个变化，否则会困惑
+ *   "为什么重新拉取没把我改的冲掉"。
+ *
+ * 【12 列】列头来自 REVIEW_COLUMNS（与核对表/用料表同一份常量，不另写一份）。
+ */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { V } from "@/shared/scopes";
+import { getBackend, type GeneralMaterialGroup, type GeneralMaterialRow } from "../platform/backend";
+import { REVIEW_COLUMNS } from "../editor/business/reviewRows";
+
+/** 12 列表头（与核对表/用料表同源） */
+const HEADS = REVIEW_COLUMNS.map((c) => c.zh);
+const COL_COUNT = HEADS.length;
+
+const emptyCells = () => Array.from({ length: COL_COUNT }, () => "");
+
+export function GeneralMaterialsTable() {
+    const [groups, setGroups] = useState<GeneralMaterialGroup[] | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const [notice, setNotice] = useState<string | null>(null);
+    const [busy, setBusy] = useState("");
+    /** 正在编辑的行：id（'new' = 新增）；cells 是 12 列草稿 */
+    const [editing, setEditing] = useState<{ id: string; cells: string[] } | null>(null);
+    /** 删除整组的两步确认（不弹原生对话框）*/
+    const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+
+    const reload = useCallback(async () => {
+        try {
+            const list = await getBackend().listGeneralMaterials();
+            setGroups(list);
+            setError(null);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : String(e));
+            setGroups([]);
+        }
+    }, []);
+
+    useEffect(() => {
+        void reload();
+    }, [reload]);
+
+    const total = useMemo(() => (groups ?? []).reduce((n, g) => n + g.rows.length, 0), [groups]);
+
+    /** 重新拉取（后端只替换 pulled；一行没收到会 400 且不动库）*/
+    const onPull = useCallback(async () => {
+        setBusy("pull");
+        setNotice(null);
+        try {
+            const r = await getBackend().pullGeneralMaterials();
+            await reload();
+            setNotice(
+                `已重新拉取：${r.inserted} 行，来自 ${r.canvasesWithRows} 个画布` +
+                    (r.skippedNoIdentity ? `（${r.skippedNoIdentity} 个用料表因画布没供应商跳过）` : ""),
+            );
+        } catch (e) {
+            setError(e instanceof Error ? e.message : String(e));
+        } finally {
+            setBusy("");
+        }
+    }, [reload]);
+
+    /** 保存编辑（新增 = 归到该组；修改 = 后端会把它转成 manual）*/
+    const onSave = useCallback(
+        async (group: GeneralMaterialGroup) => {
+            if (!editing) return;
+            setBusy("save");
+            try {
+                const input = {
+                    canvasTitle: group.label,
+                    canvasId: group.canvasId || undefined,
+                    supplier: group.supplier,
+                    productSpec: group.productSpec,
+                    sizeM: group.sizeM,
+                    category: group.category,
+                    cells: editing.cells,
+                };
+                if (editing.id === "new") await getBackend().createGeneralMaterial(input);
+                else await getBackend().updateGeneralMaterial(editing.id, input);
+                setEditing(null);
+                setNotice(editing.id === "new" ? "已新增一行（手工）" : "已保存修改（该行已转为手工，重新拉取不会冲掉）");
+                await reload();
+            } catch (e) {
+                setError(e instanceof Error ? e.message : String(e));
+            } finally {
+                setBusy("");
+            }
+        },
+        [editing, reload],
+    );
+
+    const onDeleteRow = useCallback(
+        async (row: GeneralMaterialRow) => {
+            setBusy("del");
+            try {
+                await getBackend().deleteGeneralMaterial(row.id);
+                await reload();
+            } catch (e) {
+                setError(e instanceof Error ? e.message : String(e));
+            } finally {
+                setBusy("");
+            }
+        },
+        [reload],
+    );
+
+    const onDeleteGroup = useCallback(
+        async (group: GeneralMaterialGroup) => {
+            if (confirmDelete !== group.key) {
+                setConfirmDelete(group.key);
+                setNotice(`再点一次才会删掉「${group.label}」整组 ${group.rows.length} 行`);
+                return;
+            }
+            setBusy("delgroup");
+            try {
+                const r = await getBackend().deleteGeneralMaterialGroup(group.label);
+                setConfirmDelete(null);
+                setNotice(`已删除「${group.label}」整组 ${r.deleted} 行`);
+                await reload();
+            } catch (e) {
+                setError(e instanceof Error ? e.message : String(e));
+            } finally {
+                setBusy("");
+            }
+        },
+        [confirmDelete, reload],
+    );
+
+    if (error) {
+        return (
+            <div className="material-table-wrap" {...V}>
+                <div className="material-table-note" {...V}>
+                    通用物料读不到后端（{error}）。登录或后端可用后刷新本页即可。
+                </div>
+            </div>
+        );
+    }
+
+    if (groups === null) {
+        return (
+            <div className="material-table-wrap" {...V}>
+                <div className="material-table-note" {...V}>
+                    正在读取通用物料…
+                </div>
+            </div>
+        );
+    }
+
+    return (
+        <div className="material-table-wrap table-node-grid scrollable" {...V}>
+            <div className="material-table-head" {...V}>
+                <b {...V}>通用物料</b>
+                <small {...V}>
+                    {groups.length} 组 · 共 {total} 行 · 只含各画布用料表里的**人工行**，按画布名称分组
+                </small>
+                <button type="button" disabled={busy !== ""} onClick={() => void onPull()} {...V}>
+                    {busy === "pull" ? "拉取中…" : "重新拉取"}
+                </button>
+            </div>
+
+            <div className="material-table-note" style={{ padding: "6px 16px", textAlign: "left" }} {...V}>
+                「拉取」来的行重新拉取会被更新；你**手工加或改过的行**（来源列显示"手工"）拉取永远不动。
+                用料表卡上的「从资产库导入」下拉就是从这里挑一组。
+                {notice ? `　·　${notice}` : ""}
+            </div>
+
+            {groups.length === 0 ? (
+                <div className="material-table-note" {...V}>
+                    还没有通用物料 —— 在画布的用料表里录几行并保存画布，再点「重新拉取」。
+                </div>
+            ) : (
+                groups.map((group) => (
+                    <div key={group.key} className="gm-group" {...V}>
+                        <div className="material-table-head" {...V}>
+                            <b {...V}>{group.label}</b>
+                            <small {...V}>
+                                {group.rows.length} 行
+                                {group.supplier ? ` · ${group.supplier}` : ""}
+                                {group.productSpec ? ` · ${group.productSpec}` : ""}
+                                {group.sizeM != null ? ` · ${group.sizeM}米` : ""}
+                            </small>
+                            <button
+                                type="button"
+                                disabled={busy !== ""}
+                                onClick={() => setEditing({ id: "new", cells: emptyCells() })}
+                                {...V}
+                            >
+                                新增行
+                            </button>
+                            <button type="button" disabled={busy !== ""} onClick={() => void onDeleteGroup(group)} {...V}>
+                                {confirmDelete === group.key ? `确认删除整组 ${group.rows.length} 行` : "删除整组"}
+                            </button>
+                        </div>
+                        <table className="material-table" {...V}>
+                            <thead {...V}>
+                                <tr {...V}>
+                                    {HEADS.map((h) => (
+                                        <th key={h} {...V}>
+                                            <span className="table-head-label" {...V}>
+                                                {h}
+                                            </span>
+                                        </th>
+                                    ))}
+                                    <th {...V}>
+                                        <span className="table-head-label" {...V}>
+                                            来源
+                                        </span>
+                                    </th>
+                                    <th {...V}>
+                                        <span className="table-head-label" {...V}>
+                                            操作
+                                        </span>
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody {...V}>
+                                {editing?.id === "new" ? (
+                                    <tr {...V}>
+                                        {HEADS.map((h, i) => (
+                                            <td key={h} {...V}>
+                                                <input
+                                                    {...V}
+                                                    name="name"
+                                                    value={editing.cells[i] ?? ""}
+                                                    onChange={(e) =>
+                                                        setEditing((cur) =>
+                                                            cur ? { ...cur, cells: cur.cells.map((x, j) => (j === i ? e.target.value : x)) } : cur,
+                                                        )
+                                                    }
+                                                />
+                                            </td>
+                                        ))}
+                                        <td {...V}>
+                                            <span className="review-cell-value" {...V}>手工</span>
+                                        </td>
+                                        <td {...V}>
+                                            <span className="asset-rule-row-ops" {...V}>
+                                                <button type="button" className="primary" disabled={busy !== ""} onClick={() => void onSave(group)} {...V}>
+                                                    存库
+                                                </button>
+                                                <button type="button" {...V} onClick={() => setEditing(null)}>
+                                                    取消
+                                                </button>
+                                            </span>
+                                        </td>
+                                    </tr>
+                                ) : null}
+                                {group.rows.map((row) => {
+                                    const isEditing = editing?.id === row.id;
+                                    return (
+                                        <tr key={row.id} {...V}>
+                                            {HEADS.map((_, i) => (
+                                                <td key={i} title={row.cells[i] ?? ""} {...V}>
+                                                    {isEditing ? (
+                                                        <input
+                                                            {...V}
+                                                            name="name"
+                                                            value={editing?.cells[i] ?? ""}
+                                                            onChange={(e) =>
+                                                                setEditing((cur) =>
+                                                                    cur ? { ...cur, cells: cur.cells.map((x, j) => (j === i ? e.target.value : x)) } : cur,
+                                                                )
+                                                            }
+                                                        />
+                                                    ) : (
+                                                        <span className="review-cell-value" {...V}>
+                                                            {row.cells[i] || <span className="review-cell-dash" {...V}>-</span>}
+                                                        </span>
+                                                    )}
+                                                </td>
+                                            ))}
+                                            <td {...V}>
+                                                <span className="review-cell-value" {...V}>
+                                                    {row.source === "manual" ? "手工" : "拉取"}
+                                                </span>
+                                            </td>
+                                            <td {...V}>
+                                                <span className="asset-rule-row-ops" {...V}>
+                                                    {isEditing ? (
+                                                        <>
+                                                            <button type="button" className="primary" disabled={busy !== ""} onClick={() => void onSave(group)} {...V}>
+                                                                保存
+                                                            </button>
+                                                            <button type="button" {...V} onClick={() => setEditing(null)}>
+                                                                取消
+                                                            </button>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                {...V}
+                                                                onClick={() =>
+                                                                    setEditing({
+                                                                        id: row.id,
+                                                                        cells: [
+                                                                            ...row.cells,
+                                                                            ...Array(Math.max(0, COL_COUNT - row.cells.length)).fill(""),
+                                                                        ].slice(0, COL_COUNT),
+                                                                    })
+                                                                }
+                                                            >
+                                                                改
+                                                            </button>
+                                                            <button type="button" {...V} onClick={() => void onDeleteRow(row)}>
+                                                                删
+                                                            </button>
+                                                        </>
+                                                    )}
+                                                </span>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                ))
+            )}
+        </div>
+    );
+}
