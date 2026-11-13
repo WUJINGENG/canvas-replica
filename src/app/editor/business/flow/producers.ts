@@ -369,7 +369,18 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                 plates: bucketPlates as never,
                 ...(bucketContainerAreas.length ? { containersAreaM2: bucketContainerAreas } : {}),
                 hideVersion,
-                sets: 1,
+                /**
+                 * ★必须是**真实生产套数**（用户 2026-11-13 指出）。
+                 *
+                 * 口径链条：
+                 *   · 发请求时件数已乘套数（params.ts:283 `qty * sets`）
+                 *     → 后端结果是**N 套总量**
+                 *   · layoutUsageOf 的约定是"三条最后都 ÷ 生产套数"（usage.ts:21）
+                 *     → 传 1 就等于**没除**，排版用量是 N 套、净用量是单套
+                 *   · 反推利用率 = 单套净用量 ÷ N套用量 → **偏小 N 倍**
+                 * 原来这里写死 `sets: 1`，5 套时利用率会小 5 倍（算出来的价格/张数全跟着错）。
+                 */
+                sets: Math.max(1, Math.round(Number((layout as { sets?: number } | undefined)?.sets) || 1)),
             });
 
             const solved = solveUtilization2D({ category, rows: rowsOfBucket, usage });
