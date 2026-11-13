@@ -97,6 +97,16 @@ export function commitPenContour(
         physicalWidth?: number;
         physicalHeight?: number;
         transform?: PenCommitInput["transform"];
+        /* ── 以下三个是「按用料表生成矩形轮廓」需要的身份字段（2026-11-13 新增）──
+         * 不传时行为与之前**完全一致**（字段不写入对象），所以老数据形状不变。
+         * 为什么不另写一个构造器：ContourData 的必填项有十几个，
+         * 第二个构造器必然与这个漂移（少一个 visible 就会渲染不出来）。 */
+        /** 绑定到哪一条核对表/用料表行（排版靠它认零件）*/
+        partRowId?: string;
+        /** 零件名（表格「名称」列）*/
+        partName?: string;
+        /** 件数（表格「数量」列）；排版要按它复制 */
+        copyCount?: number;
     } = {},
 ): ContourData {
     /* 平滑标记：与 land.ts 首次落库同一判据（源码 L211339），不另立规则 */
@@ -124,8 +134,12 @@ export function commitPenContour(
         color: "",
         physicalWidth: opts.physicalWidth ?? 100,
         physicalHeight: opts.physicalHeight ?? 80,
-        copyCount: 1,
+        copyCount: opts.copyCount ?? 1,
     };
+
+    /* 身份字段按需写：只有传了才写，保证老数据形状不变 */
+    if (opts.partRowId) contour.partRowId = opts.partRowId;
+    if (opts.partName) contour.partName = opts.partName;
 
     applyTransform(contour, opts.transform);
     return contour;
