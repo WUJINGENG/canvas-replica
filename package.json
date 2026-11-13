@@ -5,7 +5,7 @@
   "type": "module",
   "description": "按 DX OS 无限画布（runtime-0.7.6）复刻的 Web 画布。第一版只做画布本体。",
   "scripts": {
-    "check:pen": "node scripts/assert-pen.mjs --layer=all && node scripts/assert-pen-geometry.mjs && node scripts/assert-pen-transform.mjs && node scripts/assert-pen-land.mjs && node scripts/assert-pen-shapes.mjs",
+    "check:pen": "node scripts/assert-pen.mjs --layer=all && node scripts/assert-pen-geometry.mjs && node scripts/assert-pen-transform.mjs && node scripts/assert-pen-land.mjs && node scripts/assert-pen-shapes.mjs && node scripts/assert-pen-corners.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
