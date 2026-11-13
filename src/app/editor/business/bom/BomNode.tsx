@@ -38,6 +38,7 @@ import { buildBomExportGroups, flattenBomExportItems } from "./bomExportData";
 import { resolveBomHeadFields, buildBomFileName, type BomExportCtx } from "./bomExportFields";
 import { downloadBomXlsx, type BomExportImage } from "./bomExport";
 import { BUSINESS_NODE_TYPES } from "../plugin";
+import { attachmentPreviewUrl } from "../upload";
 
 /** 表头中英双语（逐字照抄 ResultPage.jsx:23-34）+ 列宽契约：窄列 px、描述列弹性 */
 /**
@@ -147,6 +148,8 @@ export function BomNode({ node }: NodeBodyProps) {
     const [busy, setBusy] = useState(false);
     /** 导出中（按钮文案用）*/
     const [exporting, setExporting] = useState(false);
+    /** 上一次导出时主图的情况（取不到要在面板上说清楚，不再静默）*/
+    const [exportNote, setExportNote] = useState("");
     const [failed, setFailed] = useState("");
     const [trace, setTrace] = useState("");
 
@@ -187,12 +190,36 @@ export function BomNode({ node }: NodeBodyProps) {
 
         setExporting(true);
         try {
-            /* 产品主图：画布上只有一张（reviewReport 的「绝不建第二张」口径）*/
+            /**
+             * 产品主图：与画布**显示**走同一条取图路径（attachmentPreviewUrl 带 token 取字节）。
+             *
+             * ★2026-11-13 修掉的静默故障：原来写的是
+             *     const url = doc.resolveAssetUrl?.(imgNode.id) ?? "";
+             *   而 `resolveAssetUrl` 在 BodyContext 里只是**可选注入**，全项目搜
+             *   `resolveAssetUrl:`（提供实现的地方）= **0 处** → url 恒为空串 →
+             *   images 永远是空数组 → 导出的 BOM 清单从来没有主图，
+             *   外面那层 try/catch 又把异常吞了，所以表现为"不报错、就是没图"。
+             *
+             * 现在：节点 → businessOf(node).attachment.path → attachmentPreviewUrl
+             *   → fetch object URL → FileReader 转 dataUrl（形如 data:image/png;base64,…，
+             *   与导出层的 /^data:image\/[\w.+-]+;base64,/ 判定一致）→ 用完 revoke。
+             * 取不到不再闷声跳过，会把原因写进面板 note。
+             */
             const images: BomExportImage[] = [];
+            let imageNote = "";
             const imgNode = doc.allNodes().find((n) => n.nodeType === BUSINESS_NODE_TYPES.productImage);
-            if (imgNode) {
-                const url = doc.resolveAssetUrl?.(imgNode.id) ?? "";
-                if (url) {
+            const attachment = (imgNode ? businessOf(imgNode)?.attachment : null) as
+                | { path?: string; mimeType?: string }
+                | null
+                | undefined;
+            const attachPath = String(attachment?.path || "");
+            if (!imgNode) {
+                imageNote = "画布上没有产品主图节点，导出的清单不含主图";
+            } else if (!attachPath) {
+                imageNote = "产品主图节点没有附件路径，导出的清单不含主图";
+            } else {
+                try {
+                    const url = await attachmentPreviewUrl(attachPath, attachment?.mimeType || "image/png");
                     try {
                         const res = await fetch(url);
                         if (res.ok) {
@@ -204,12 +231,19 @@ export function BomNode({ node }: NodeBodyProps) {
                                 reader.readAsDataURL(blob);
                             });
                             if (dataUrl) images.push({ dataUrl });
+                            else imageNote = "产品主图没能转成 dataUrl，本次导出不含主图";
+                        } else {
+                            imageNote = `产品主图读取失败（HTTP ${res.status}），本次导出不含主图`;
                         }
-                    } catch {
-                        /* 图取不到就不嵌图 —— 不因为一张图让整份导出失败 */
+                    } finally {
+                        URL.revokeObjectURL(url);
                     }
+                } catch {
+                    /* 图取不到就不嵌图 —— 不因为一张图让整份导出失败，但要说出来 */
+                    imageNote = "产品主图读取异常，本次导出不含主图";
                 }
             }
+            setExportNote(imageNote);
             await downloadBomXlsx({ groups, headFields, title, fileName, images });
         } finally {
             setExporting(false);
@@ -528,9 +562,9 @@ export function BomNode({ node }: NodeBodyProps) {
                     </span>
                 }
                 note={
-                    bom
+                    (bom
                         ? SCHEME_LABELS[scheme].name + " · 核算于 " + new Date(bom.at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) + " · 来源 " + bom.sourceCount + " 行"
-                        : "点右上角核算键出结果"
+                        : "点右上角核算键出结果") + (exportNote ? " · " + exportNote : "")
                 }
             />
 
