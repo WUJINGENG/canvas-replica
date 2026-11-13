@@ -21,6 +21,7 @@
 import { useCallback, useRef, useState } from "react";
 import { type Anchor, type Vec2 } from "./geometry";
 import { emptyDraft, reducePen, type PenDraft } from "./draft";
+import { shouldCloseOnFinish } from "./land";
 import {
     type ShapeAnchorType,
     rectFromDrag,
@@ -65,6 +66,14 @@ export type PenController = {
      */
     shapeType: ShapeAnchorType | null;
     setShapeType: (type: ShapeAnchorType | null) => void;
+    /**
+     * "自动闭合路径"对勾（默认开）。
+     * 开着时用「双击 / 回车」结束路径 → 末点连回首点，形成闭合轮廓。
+     * ★源码没有这个开关（三个反编译文件搜 自动闭合/闭合/autoClose 零命中），
+     *   按用户要求新增；判定在 land.ts 的 shouldCloseOnFinish（纯函数、有断言）。
+     */
+    autoClose: boolean;
+    setAutoClose: (on: boolean) => void;
 };
 
 /** 屏幕像素 → 该坐标空间的等价 zoom（见文件头说明）*/
@@ -92,6 +101,10 @@ export function usePenTool({ onCommit }: PenToolOptions): PenController {
     const shapeStartRef = useRef<Vec2 | null>(null);
     const lastPointRef = useRef<Vec2 | null>(null);
 
+    /* "自动闭合路径"对勾（默认开）。用 ref 镜像一份，避免在回调里读到过期值。 */
+    const [autoClose, setAutoCloseState] = useState(true);
+    const autoCloseRef = useRef(true);
+
     /** 跑一步状态机，并把 commit 结果转交出去 */
     const step = useCallback((event: Parameters<typeof reducePen>[1], unitPerScreenPx: number) => {
         const out = reducePen(draftRef.current, event, zoomOf(unitPerScreenPx));
@@ -102,6 +115,28 @@ export function usePenTool({ onCommit }: PenToolOptions): PenController {
         }
         return out;
     }, []);
+
+    /**
+     * 结束当前路径（双击 / 回车）—— 必须在 `step` 之后定义（它要用 step）。
+     *
+     * 两条路：
+     *   · 对勾打开且 ≥2 点 → **直接以 closed=true 落库**（末点连回首点）
+     *   · 否则交给状态机（状态机的 enter/dblclick 产出 closed=false）
+     * 这样"自动闭合"只是装配层的一个分支，不改状态机语义（状态机仍只有"结束"一个动作）。
+     */
+    const finishPath = useCallback(
+        (unitPerScreenPx: number) => {
+            const points = draftRef.current.points;
+            if (shouldCloseOnFinish(autoCloseRef.current, points.length)) {
+                draftRef.current = emptyDraft();
+                setDraft(emptyDraft());
+                commitRef.current({ points, closed: true });
+                return;
+            }
+            step({ type: "enter" }, unitPerScreenPx);
+        },
+        [step],
+    );
 
     return {
         draft,
@@ -161,13 +196,14 @@ export function usePenTool({ onCommit }: PenToolOptions): PenController {
         },
 
         onDblClick: (unitPerScreenPx) => {
-            /* 预览层给 dblclick 时走这条（源码 L179127 的双击判定已在 down 里做过，
-               浏览器原生 dblclick 是第二条路，两条都能结束路径）*/
-            step({ type: "dblclick" }, unitPerScreenPx);
+            /* 双击结束路径。★走 finishPath：对勾开着就自动闭合（源码没有这个开关，
+               是按用户要求新增的；判定在 land.ts 的 shouldCloseOnFinish）*/
+            finishPath(unitPerScreenPx);
         },
 
         onEnter: () => {
-            step({ type: "enter" }, 1);
+            /* 回车结束路径，同样受"自动闭合路径"对勾控制 */
+            finishPath(1);
         },
 
         onEsc: () => {
@@ -191,6 +227,12 @@ export function usePenTool({ onCommit }: PenToolOptions): PenController {
             shapeTypeRef.current = type;
             setShapeType(type);
             setDraft(emptyDraft());
+        },
+
+        autoClose,
+        setAutoClose: (on) => {
+            autoCloseRef.current = on;
+            setAutoCloseState(on);
         },
     };
 }

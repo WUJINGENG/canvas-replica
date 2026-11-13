@@ -43,6 +43,28 @@ export const AUTO_CLOSE_PX = 10;
 /** 平滑判定：两柄反向的容差（源码 L211339 `|cpOut.x+cpIn.x|<0.5 && |cpOut.y+cpIn.y|<0.5`）*/
 export const SMOOTH_SUM_EPS = 0.5;
 
+/**
+ * 结束路径时要不要闭合（"自动闭合路径"对勾的判定）。
+ *
+ * ★这个开关**源码里没有** —— 已确认：三个反编译文件全搜 `自动闭合` / `闭合` /
+ *   `autoClose` 都是零命中。源码只有两条相关行为，且都已实现：
+ *     · 绘制时点回首点 ±10px 自动闭合（L211307，见 AUTO_CLOSE_PX / shouldAutoClose）
+ *     · 端点高亮（L94416）
+ *   所以本函数是**按用户要求新增**的（用户 2026-11-13："自动闭合路径对勾没有做"）。
+ *
+ * 语义：开着对勾时，用「双击 / 回车」结束路径会**把末点连回首点**（形成闭合轮廓）；
+ *       关掉则结束为开放路径。
+ *
+ * 为什么放在纯函数层：这是一条规则，不是界面细节；能被断言覆盖就不该散在组件里。
+ *
+ * @param autoClose 对勾是否打开
+ * @param pointCount 当前锚点数
+ */
+export function shouldCloseOnFinish(autoClose: boolean, pointCount: number): boolean {
+    /* 少于 2 点连线段都构不成，闭合没有意义 */
+    return autoClose === true && pointCount >= 2;
+}
+
 /** 落库快照：字段名与研森 brush 图层一一对应（便于对照验收）*/
 export type BrushSnapshot = {
     /** 局部坐标锚点（= 研森 `_penPoints`）*/

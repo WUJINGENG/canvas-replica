@@ -189,6 +189,16 @@ setGroup("六、命令流反推平滑");
     eq(L.smoothFlagsFromCommands([{ command: "move-to", params: { x: 0, y: 0 } }], [{ x: 0, y: 0 }]), [false], "只有 move-to → 全 false", "L22400");
 }
 
+/* ══════════════ 七、自动闭合对勾（4 条）══════════════ */
+setGroup("七、自动闭合对勾");
+/* ★这个开关源码没有（三个反编译文件搜 自动闭合/闭合/autoClose 零命中），
+   是按用户 2026-11-13 要求新增的。判定逻辑简单，但必须钉住：
+   否则"勾了不闭合"或"没勾却闭合"这类错只能靠肉眼发现。 */
+eq(L.shouldCloseOnFinish(true, 3), true, "★对勾开 + 3 点 → 结束时应闭合", "新增规则");
+eq(L.shouldCloseOnFinish(true, 1), false, "对勾开但只有 1 点 → 不闭合（连线段都没有）", "边界");
+eq(L.shouldCloseOnFinish(false, 5), false, "★对勾关 + 5 点 → 结束时应为开放路径", "新增规则");
+eq(L.shouldCloseOnFinish(true, 2), true, "对勾开 + 2 点 → 闭合（会得到 3 条命令：move+line+闭合线）", "边界");
+
 /* ══════════════ 输出 ══════════════ */
 const failed = results.filter((r) => !r.pass);
 let last = "";

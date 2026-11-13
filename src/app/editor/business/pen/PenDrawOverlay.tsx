@@ -363,6 +363,37 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                     ) : null}
                 </div>
 
+                {/*
+                  「自动闭合路径」对勾（用户 2026-11-13 要求）。
+                  ★源码没有这个开关（三个反编译文件搜 自动闭合/闭合/autoClose 零命中），
+                    只有"点回首点 ±10px 自动闭合"的几何规则（已实现）。
+                    所以这是一个**新增的用户偏好**：开着时用双击/回车结束会自动闭合。
+                  判定在 land.ts 的 shouldCloseOnFinish（纯函数，有断言）。
+                */}
+                <label
+                    style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        fontSize: 12,
+                        cursor: "pointer",
+                        userSelect: "none",
+                        whiteSpace: "nowrap",
+                        flex: "none",
+                    }}
+                    title="勾上：用双击/回车结束路径时，自动把末点连回首点（形成闭合轮廓）"
+                    {...V}
+                >
+                    <input
+                        type="checkbox"
+                        checked={pen.autoClose}
+                        onChange={(e) => pen.setAutoClose(e.target.checked)}
+                        style={{ accentColor: "var(--accent, #3b82f6)", cursor: "pointer" }}
+                        {...V}
+                    />
+                    自动闭合路径
+                </label>
+
                 <span
                     style={{
                         marginLeft: "auto",
