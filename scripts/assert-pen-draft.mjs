@@ -238,6 +238,102 @@ setGroup("九、Alt 命中 / Esc");
     eq(out.draft.points.length, 0, "★Esc → 清空草稿", "L100383");
 }
 
+/* ══════════════ 十、手柄可见性（源码 vy）（6 条）══════════════ */
+setGroup("十、手柄可见性");
+{
+    /* 绘制模式 → 全部可见（源码 L93924 第一个条件）*/
+    const ctx = { editMode: "draw", pointsLength: 4, isClosed: false };
+    ok(
+        [0, 1, 2, 3].every((i) => D.handleVisible(i, ctx)),
+        "★draw 模式 → 所有锚点手柄都可见",
+        "L93924",
+    );
+}
+{
+    /* move 模式 + 无选中无悬停 → 全不可见 */
+    const ctx = { editMode: "move", pointsLength: 4, isClosed: false, selectedIndices: new Set(), hoverIndex: null };
+    ok(
+        [0, 1, 2, 3].every((i) => !D.handleVisible(i, ctx)),
+        "move 模式无选中无悬停 → 手柄全隐藏",
+        "L93923-93932",
+    );
+}
+{
+    /* move 模式 + 选中 1 → 1 可见，相邻 0/2 也可见（源码 L93927-93930）*/
+    const ctx = { editMode: "move", pointsLength: 4, isClosed: false, selectedIndices: new Set([1]) };
+    eq(
+        [0, 1, 2, 3].map((i) => D.handleVisible(i, ctx)),
+        [true, true, true, false],
+        "★move + 选中 1 → 0/1/2 可见（相邻点也显示手柄），3 不可见",
+        "L93927",
+    );
+}
+{
+    /* 闭合时首尾互为相邻（源码 L93928 的闭合分支）*/
+    const ctx = { editMode: "move", pointsLength: 4, isClosed: true, selectedIndices: new Set([0]) };
+    eq(
+        [0, 1, 2, 3].map((i) => D.handleVisible(i, ctx)),
+        [true, true, false, true],
+        "★闭合 + 选中首点 → 末点也算相邻（3 可见）",
+        "L93928",
+    );
+}
+{
+    /* 正在拖手柄的那个点必可见 */
+    const ctx = { editMode: "move", pointsLength: 4, isClosed: false, draggingIndex: 2 };
+    ok(D.handleVisible(2, ctx), "正在拖柄的点可见", "L93924");
+}
+{
+    /* ★锚点圆圈不受这个函数管（源码 L94409 无条件绘制）——
+       这里钉住"函数只返回手柄可见性"，防止以后有人拿它去门控锚点 */
+    const ctx = { editMode: "move", pointsLength: 2, isClosed: false, selectedIndices: new Set() };
+    ok(D.handleVisible(0, ctx) === false, "★无选中时返回 false（若误用它门控锚点，锚点会全消失）", "L94409 教训");
+}
+
+/* ══════════════ 十一、橡皮筋线（源码 L94318-94333）（5 条）══════════════ */
+setGroup("十一、橡皮筋线");
+{
+    const pts = [{ x: 0, y: 0 }, { x: 100, y: 0 }];
+    const d = D.rubberBandPath(pts, { x: 150, y: 50 }, { zoom: 1 });
+    ok(d && d.startsWith("M 100.0 0.0 L"), "★无柄 → 直线（L）", "L94332");
+    ok(d && d.includes("150.0"), "终点是鼠标位置", "L94332");
+}
+{
+    /* 末点有出柄 → 三次贝塞尔 */
+    const pts = [{ x: 0, y: 0 }, { x: 100, y: 0, cpOut: { x: 20, y: 0 } }];
+    const d = D.rubberBandPath(pts, { x: 150, y: 50 }, { zoom: 1 });
+    ok(d && d.includes("C"), "★末点有出柄 → 贝塞尔（C）", "L94326");
+    ok(d && d.includes("120.0"), "c1 = 末点 + cpOut = 120", "L94327");
+}
+{
+    /* ★靠近首点 → 橡皮筋吸附到首点（闭合预览，源码 L94316 的 $）*/
+    const pts = [
+        { x: 0, y: 0 },
+        { x: 100, y: 0 },
+        { x: 100, y: 100 },
+    ];
+    const d = D.rubberBandPath(pts, { x: 3, y: 2 }, { zoom: 1 });
+    ok(d && d.includes("0.0 0.0"), "★鼠标靠近首点 → 终点变首点（闭合预览）", "L94319");
+    /* 首点有入柄时走双柄分支 */
+    const withIn = [
+        { x: 0, y: 0, cpIn: { x: 10, y: 0 } },
+        { x: 100, y: 0 },
+        { x: 100, y: 100 },
+    ];
+    const d2 = D.rubberBandPath(withIn, { x: 3, y: 2 }, { zoom: 1 });
+    ok(d2 && d2.includes("C"), "★靠近首点且首点有入柄 → 贝塞尔", "L94329");
+}
+{
+    /* 鼠标远（>阈值）时不吸附 */
+    const pts = [
+        { x: 0, y: 0 },
+        { x: 100, y: 0 },
+        { x: 100, y: 100 },
+    ];
+    const d = D.rubberBandPath(pts, { x: 40, y: 40 }, { zoom: 1 });
+    ok(d && d.includes("40.0"), "鼠标远离首点 → 跟鼠标走，不吸附", "L94320");
+}
+
 /* ══════════════ 输出 ══════════════ */
 const failed = results.filter((r) => !r.pass);
 let last = "";

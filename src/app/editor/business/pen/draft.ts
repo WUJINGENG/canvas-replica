@@ -175,6 +175,108 @@ export function dragHandleTo(
 const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /**
+ * 某个锚点的手柄该不该显示。
+ * 源码：L93923 `function vy(t, selectedIndices, n, r, draggingHandle, points_length, isClosed, c, editMode)`
+ *
+ * ★规则（照源码，一条不减）：
+ *   ① 绘制模式（draw）→ **全部显示**（正在画，当然要看见自己刚拖出的柄）
+ *   ② 该点正在被拖手柄 → 显示
+ *   ③ 该点被选中 → 显示
+ *   ④ 该点是悬停点 → 显示
+ *   ⑤ 该点是"选中点的相邻点" → 显示（闭合时首尾互为相邻）
+ *   ⑥ 悬停点的相邻点 → 显示
+ *
+ * ⚠ 这个函数**只管手柄**。锚点圆圈是无条件绘制的（源码 L94409 的 points.map 里没有这个门控）——
+ *    源项目曾把可见性错加到锚点上，导致"进编辑态一个锚点都不显示"，这是踩过的坑。
+ */
+export function handleVisible(
+    index: number,
+    ctx: {
+        editMode: "draw" | "move";
+        selectedIndices?: Set<number>;
+        hoverIndex?: number | null;
+        draggingIndex?: number | null;
+        isDraggingAnchor?: boolean;
+        pointsLength: number;
+        isClosed: boolean;
+    },
+): boolean {
+    const selected = ctx.selectedIndices ?? new Set<number>();
+    const hover = ctx.hoverIndex ?? null;
+
+    /* ①②③④ */
+    if (
+        ctx.editMode === "draw" ||
+        (ctx.draggingIndex !== null && ctx.draggingIndex !== undefined && ctx.draggingIndex === index) ||
+        selected.has(index) ||
+        hover === index
+    ) {
+        return true;
+    }
+
+    /* ⑤ 选中点的相邻点（闭合时首尾互为相邻）*/
+    const n = ctx.pointsLength;
+    for (const s of selected) {
+        if (index === s - 1 || index === s + 1) return true;
+        if (ctx.isClosed && n > 2 && (s === 0 && index === n - 1 || s === n - 1 && index === 0)) return true;
+    }
+
+    /* ⑥ 悬停点的相邻点 */
+    if (hover != null) {
+        if (index === hover - 1 || index === hover + 1) return true;
+        if (ctx.isClosed && n > 2 && (hover === 0 && index === n - 1 || hover === n - 1 && index === 0)) return true;
+    }
+
+    return false;
+}
+
+/**
+ * 橡皮筋线（从最后一个点到鼠标/首点）。
+ * 源码：L94318-94333 的 4 分支。
+ *
+ * ★关键细节：鼠标靠近首点时（源码 L94316 的 `$`），橡皮筋**指向首点**而不是鼠标 ——
+ *   这就是"闭合预览"的视觉反馈，让用户看见点下去会成环。
+ *
+ * 返回 path d 字符串；条件不满足（没点/没鼠标）返回 null。
+ */
+export function rubberBandPath(
+    points: Anchor[],
+    mouse: Vec2 | null,
+    opts: { zoom: number; nearFirstThresholdPx?: number } = { zoom: 1 },
+): string | null {
+    if (points.length < 1 || !mouse) return null;
+    const last = points[points.length - 1];
+    const first = points[0];
+
+    /* 是否靠近首点（≥2 点时才谈闭合预览）*/
+    const threshold = (opts.nearFirstThresholdPx ?? HIT_BASE) / Math.max(opts.zoom, 0.01);
+    const nearFirst =
+        points.length >= 2 && first !== last && Math.hypot(mouse.x - first.x, mouse.y - first.y) <= threshold;
+
+    /* 橡皮筋终点：靠近首点就吸附到首点，否则跟鼠标 */
+    const end: Vec2 = nearFirst ? first : mouse;
+
+    const lastHasOut = hasHandle(last.cpOut);
+    const firstHasIn = nearFirst && hasHandle(first.cpIn);
+
+    const f = (v: number) => v.toFixed(1); /* 源码 L94324-94332 用 toFixed(1) */
+
+    if (lastHasOut && firstHasIn) {
+        return `M ${f(last.x)} ${f(last.y)} C ${f(last.x + last.cpOut!.x)} ${f(last.y + last.cpOut!.y)}, ` +
+            `${f(first.x + first.cpIn!.x)} ${f(first.y + first.cpIn!.y)}, ${f(end.x)} ${f(end.y)}`;
+    }
+    if (lastHasOut) {
+        return `M ${f(last.x)} ${f(last.y)} C ${f(last.x + last.cpOut!.x)} ${f(last.y + last.cpOut!.y)}, ` +
+            `${f(end.x)} ${f(end.y)}, ${f(end.x)} ${f(end.y)}`;
+    }
+    if (firstHasIn) {
+        return `M ${f(last.x)} ${f(last.y)} C ${f(last.x)} ${f(last.y)}, ` +
+            `${f(first.x + first.cpIn!.x)} ${f(first.y + first.cpIn!.y)}, ${f(end.x)} ${f(end.y)}`;
+    }
+    return `M ${f(last.x)} ${f(last.y)} L ${f(end.x)} ${f(end.y)}`;
+}
+
+/**
  * 绘制状态机主函数（纯函数：同样输入必得同样输出）。
  *
  * 逐条对照源码 L179074-179324 的判定顺序：
