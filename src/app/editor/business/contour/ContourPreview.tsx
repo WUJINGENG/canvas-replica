@@ -18,6 +18,7 @@ import { attachmentPreviewUrl } from "../upload";
 import type { ContourData } from "./algo/contourPipeline";
 import { PenOverlay } from "../pen/PenOverlay";
 import type { PenController } from "../pen/usePenTool";
+import { PEN_CURSOR } from "../pen/penCursor";
 import {
     BOUNDING_BOX_LINE,
     BOUNDING_BOX_STYLE,
@@ -244,7 +245,12 @@ function FrameView({
                     viewBox={`0 0 ${W} ${H}`}
                     preserveAspectRatio="xMidYMid meet"
                     role="img"
-                    style={pen || onPickPoint ? { cursor: "crosshair" } : undefined}
+                    /**
+                     * 光标：绘制态用**钢笔光标**（penCursor.ts，热点对准笔尖），
+                     * 手动拉直用十字。原先这里对两者都写 crosshair —— 用户 2026-11-13
+                     * 问"为什么鼠标不是钢笔形态"，就是因为没做这个。
+                     */
+                    style={pen ? { cursor: PEN_CURSOR } : onPickPoint ? { cursor: "crosshair" } : undefined}
                     /**
                      * 指针处理：钢笔优先，其次手动拉直。
                      * ★两条路都用同一个 clientToImagePoint（唯一换算实现），

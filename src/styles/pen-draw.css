@@ -1,0 +1,111 @@
+/*
+ * pen-draw.css —— 钢笔全屏绘制面板（用户 2026-11-13 选"方案 B"）
+ *
+ * 【为什么单独一个文件】
+ *   canvas-app.css 是从源项目反编译出来的（748KB / 3216 行），不该往里手写东西。
+ *   `asset-library.css` 已经是"本项目手写组件样式"的先例（在 main.tsx 引入），照它。
+ *
+ * 【结构照谁】
+ *   遮罩层完全照 canvas-app.css 里的 `.workspace-mask`：
+ *     position:absolute; inset:0; z-index:50; background:var(--scrim);
+ *     display:grid; place-items:center; padding:28px; backdrop-filter:blur(5px)
+ *   因为面板是 createPortal 到 `.stage` 里的，absolute 相对 .stage 正好铺满画布区。
+ *
+ * 【颜色只用令牌】
+ *   已核对 theme.css 里真实存在：--scrim / --canvas-composer-surface / --r-lg /
+ *   --shadow-lg / --ink-faint / --strong-text / --line / --accent / --on-accent。
+ *   不写死 hex —— 改令牌要能自动生效。
+ */
+
+.pen-draw-overlay {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 50;
+    background: var(--scrim);
+    -webkit-backdrop-filter: blur(5px);
+    backdrop-filter: blur(5px);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 18px;
+    box-sizing: border-box;
+}
+
+/* ── 顶部说明条 ── */
+.pen-draw-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    border-radius: var(--r-md, 10px);
+    background: var(--canvas-composer-surface);
+    box-shadow: var(--shadow-sm);
+    border: 1px solid var(--line);
+}
+
+.pen-draw-head strong {
+    font-size: 13px;
+    color: var(--strong-text, var(--ink));
+}
+
+.pen-draw-head small {
+    font-size: 12px;
+    color: var(--ink-faint);
+}
+
+/* 操作提示推到右边、自动收缩（窄屏时不挤掉标题）*/
+.pen-draw-hint {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--ink-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pen-draw-close {
+    flex: none;
+    padding: 5px 14px;
+    border-radius: var(--r-sm, 8px);
+    border: 1px solid var(--line);
+    background: var(--accent);
+    color: var(--on-accent, #fff);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.pen-draw-close:hover {
+    background: var(--accent-hover, var(--accent));
+}
+
+/* ── 画布区：吃掉剩余高度 ──
+   min-height:0 必须写：flex 子项默认 min-height:auto 会导致内容撑破容器、
+   面板溢出到屏幕外（踩过的坑）。*/
+.pen-draw-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
+    padding: 10px;
+    border-radius: var(--r-lg, 14px);
+    background: var(--canvas-composer-surface);
+    box-shadow: var(--shadow-lg);
+    border: 1px solid var(--line);
+    overflow: hidden;
+}
+
+/* 让预览撑满面板宽度（ContourPreview 默认按卡片窄宽设计）*/
+.pen-draw-body > .contour-preview-frames,
+.pen-draw-body > .contour-preview {
+    width: 100%;
+}
+
+.pen-draw-body .contour-preview-frame {
+    width: 100%;
+}
+
+/* 绘制态光标由组件内联 style 提供（penCursor.ts 的 PEN_CURSOR），这里不覆盖 */

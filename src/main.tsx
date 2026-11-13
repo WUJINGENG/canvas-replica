@@ -18,6 +18,8 @@ import "@/styles/shell.css";
 import "@/styles/new-site.css";
 // 资产库页面样式
 import "@/styles/asset-library.css";
+/* 钢笔全屏绘制面板（本项目手写样式，与 asset-library.css 同一类） */
+import "@/styles/pen-draw.css";
 // 登录页样式
 import "@/styles/login.css";
 

@@ -11,6 +11,8 @@
  */
 import { createContext, useContext, type ReactNode } from "react";
 import type { NodeModel } from "./nodeModel";
+/* 工具清单的唯一真相（见 state/useCanvasToolState）；此处只取类型，不反向定义 */
+import type { ToolId } from "../state/useCanvasToolState";
 import type { Intent } from "../interaction/intents";
 import type { SkillCatalogItem } from "../../../shared/skillCatalog";
 import type { NestingUiMap } from "../business/layout/types";
@@ -63,6 +65,15 @@ export type BodyDoc = {
     tool: string;
     /** 该卡当前是否可编辑（唯一来源 state/editability.isEditable） */
     editable: (nodeId: string) => boolean;
+    /**
+     * 切换画布工具（唯一入口仍是 state/useCanvasToolState.changeTool，这里只转发）。
+     *
+     * 【为什么需要】钢笔全屏绘制面板（PenDrawOverlay）的"完成"按钮要退出绘制态。
+     *   绘制态由"工具=pen"决定，所以关闭面板必须把工具切回 select。
+     *   没有这个入口就会出现死路：面板关掉后工具仍是 pen，
+     *   再点一次钢笔按钮不会触发任何变化 → 再也打不开面板。
+     */
+    changeTool: (tool: ToolId) => void;
     /** 打开全屏表格（唯一入口，面板状态由 overlay 层持有） */
     openTableFullscreen: (nodeId: string) => void;
     /**
@@ -202,6 +213,7 @@ export function BodyDocProvider({
     scale,
     tool,
     editable,
+    changeTool,
     onUpdateNode,
     onPatchNodes,
     openTableFullscreen,
@@ -247,6 +259,8 @@ export function BodyDocProvider({
     /** 当前工具（ToolId 的值；真相在 state/useCanvasToolState，这里只转发）*/
     tool: string;
     editable: (nodeId: string) => boolean;
+    /** 切工具（转发 changeTool；钢笔面板"完成"要用它退出绘制态）*/
+    changeTool: (tool: ToolId) => void;
     onUpdateNode: (id: string, updater: (node: NodeModel) => NodeModel) => void;
     onPatchNodes?: (fn: (prev: NodeModel[]) => NodeModel[]) => void;
     openTableFullscreen: (nodeId: string) => void;
@@ -313,6 +327,7 @@ export function BodyDocProvider({
         scale,
         tool,
         editable,
+        changeTool,
         openTableFullscreen,
         highlightRid: onHighlightRid,
         highlightedRid,

@@ -34,6 +34,7 @@ import { ContourPreview, type ContourPreviewFrame } from "../contour/ContourPrev
 /* 钢笔（S10-1b）：控制器 + 轮廓落库唯一出口 */
 import { usePenTool } from "../pen/usePenTool";
 import { commitPenContour } from "../pen/commitContour";
+import { PenDrawOverlay } from "../pen/PenDrawOverlay";
 import { CONTOUR_PARAM_SPECS, clampContourParam, contourParamsOf, type ContourParams } from "../contour/params";
 import { extractContoursIntoNode } from "../contour/extract";
 import { allContours, frameLabelOf, frameOfContour, framesOf, summarizeFrames, withFrameContours } from "../contour/frames";
@@ -526,6 +527,7 @@ export function ContourNode({ node }: NodeBodyProps) {
     };
 
     return (
+        <>
         <BizPanelShell
             className="contour-card"
             icon={QUICK_MENU_ICONS.IMAGE_COMPARE}
@@ -564,8 +566,10 @@ export function ContourNode({ node }: NodeBodyProps) {
                             activeId={activeId}
                             onSelect={editable ? selectContour : undefined}
                             onPickPoint={editable && alignMode === "manual" ? onPickEdge : undefined}
-                            /* 钢笔绘制表面：三条件都满足才挂（否则 null = 现有行为不变）*/
-                            pen={penActive ? pen : null}
+                            /* ★卡内预览**不再**挂绘制表面（用户 2026-11-13 反馈
+                               "在卡片内操作体验很差"，改为全屏面板 PenDrawOverlay）。
+                               这里保持 null：两个实例共用同一控制器会重复收事件。 */
+                            pen={null}
                             frameHeight={PREVIEW_HEIGHT_PX}
                             emptyText={
                                 doc.connections().some((c) => c.to === node.id)
@@ -713,5 +717,22 @@ export function ContourNode({ node }: NodeBodyProps) {
             }
             note={note}
         />
+        {/*
+          钢笔全屏绘制面板（方案 B）。
+          ★它 portal 到 .stage，**不在卡片内部** —— 卡片在 .camera-layer 的 transform 里，
+            就地渲染会被画布缩放一起带歪（DropPanel 的展开态也是这个原因才 portal）。
+          ★仅在 penActive 时打开；卡内小预览不再挂绘制表面（pen={null}），
+            否则两个实例共用一个控制器会重复收事件。
+        */}
+        <PenDrawOverlay
+            open={penActive}
+            frames={previewFrames}
+            activeFrameId={activeFrame?.id ?? null}
+            pen={pen}
+            note={frames.length > 1 ? `共 ${frames.length} 帧 · 正在画当前帧` : undefined}
+            onClose={() => doc.changeTool("select")}
+            onCancelDraft={pen.onEsc}
+        />
+        </>
     );
 }

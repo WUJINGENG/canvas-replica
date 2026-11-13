@@ -12,6 +12,8 @@
  * 图标：shared/icons.ts 的 TOOL_*（活体 innerHTML 原文）
  */
 import { APP_ICONS } from "@/shared/icons";
+/* 钢笔图标是手写的（不在自动生成的 icons.ts 里，见 shared/penIcon.ts 的原因）*/
+import { PEN_TOOL_ICON } from "@/shared/penIcon";
 import { V } from "@/shared/scopes";
 
 /**
@@ -90,7 +92,7 @@ export function CanvasTools({ tool, onToolChange, onCreate, onHistory, onAssetLi
                 不是 V 切框选。所以旁边那个「框选 (V)」提示其实是抄源项目抄来的空头文案。
                 要加快捷键请单独开一步：在 keydown 里加统一分派，并把现有两处文案一起落实。
             */}
-            {item("pen", APP_ICONS.TOOL_PEN, "钢笔", tool === "pen", () => onToolChange("pen"), "钢笔 · 在选中的轮廓卡上画轮廓")}
+            {item("pen", PEN_TOOL_ICON, "钢笔", tool === "pen", () => onToolChange("pen"), "钢笔 · 在选中的轮廓卡上画轮廓")}
             <i {...V} />
             {item("history", APP_ICONS.TOOL_HISTORY, "历史", false, onHistory, "历史资产")}
             {item("assets", APP_ICONS.ASSET_LIBRARY, "资产库", false, onAssetLibrary, "资产库")}
