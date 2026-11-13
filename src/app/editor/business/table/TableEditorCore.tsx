@@ -53,7 +53,7 @@ import { ridOfUserRow, newUserRow } from "../../nodes/table/tableModel";
 import { tableRowSourceOf, type TableRowSource } from "./tableRowSource";
 import { resolveSelectionRect, type CellPosition, type SelectionRect } from "./selection-rect";
 import { VERIFIED_ROW_COLOR, isRowVerified, toggleRowsVerified } from "./verified-rows";
-import { candidatesFor, enterCompletes, type Vocab } from "./vocab";
+import { candidatesFor, enterCompletes, isSuggestCol, type Vocab } from "./vocab";
 import { effectiveVocab, hydrateVocabEdits, loadCorpus, subscribeVocabEdits } from "./vocab-store";
 import { fillAfterCellEdit } from "./material-rules";
 import { getMaterialRules, materialRulesSync } from "./material-store";
@@ -1300,7 +1300,44 @@ export function TableEditorCore({
                                     {columns.map((column, colIndex) => {
                                         const value = row.c[colIndex] ?? "";
                                         const isEditing = editing?.rid === row.rid && editing?.col === colIndex;
-                                        const suggestions = isEditing ? candidatesFor(vocab, colIndex, editing.value) : [];
+                                        /**
+                                         * 候选词的匹配依据：**光标前的输入前缀**，不是整格原文。
+                                         *
+                                         * ★2026-11-13 修的 bug：双击进编辑时 editing.value 是**该格原有全部内容**
+                                         *   （startEditAt 就是这么设的），拿它当 needle 去匹配会导致：
+                                         *     · rankCandidates 里 `value.trim() === raw.trim()` 直接跳过"自己"
+                                         *     · 其它词几乎不可能包含这整串 → 候选恒为空
+                                         *   实测正是这样：词表 6 列 / 名称 98 词 / isSuggestCol=true，
+                                         *   但 suggestions 永远是 []（用户在 Console 里看到的就是这组值）。
+                                         * 现在取「从行首到光标」作为匹配前缀（还没移动光标时就是原文，
+                                         * 与旧行为一致；一旦开始打字/定位，候选立刻跟着变）。
+                                         */
+                                        const suggestTyped = (() => {
+                                            if (!isEditing) return "";
+                                            const text = String(editing.value ?? "");
+                                            const caret = typeof editing.caret === "number" ? editing.caret : text.length;
+                                            return text.slice(0, Math.max(0, Math.min(caret, text.length)));
+                                        })();
+                                        const suggestions = isEditing ? candidatesFor(vocab, colIndex, suggestTyped) : [];
+                                        /**
+                                         * 【临时诊断 2026-11-13】只在该格正在编辑时把运行时值挂到 window。
+                                         * Console 里执行 `window.__vocabDiag` 可直接看：
+                                         *   vocabCols 词表列数 / colWordCount 本列词数 / isSuggestCol 是否候选列
+                                         *   typed 你打的字 / suggestions 算出的候选
+                                         * 定位完删除本段。
+                                         */
+                                        if (isEditing && typeof window !== "undefined") {
+                                            (window as unknown as { __vocabDiag?: unknown }).__vocabDiag = {
+                                                vocabCols: vocab.size,
+                                                col: colIndex,
+                                                colWordCount: (vocab.get(colIndex) ?? []).length,
+                                                isSuggestCol: isSuggestCol(colIndex),
+                                                typed: suggestTyped,
+                                                rawValue: editing.value,
+                                                suggestions: suggestions.map((x) => x.v),
+                                                nameWords: (vocab.get(1) ?? []).length,
+                                            };
+                                        }
                                         const selected = inRect(selRect, rowIndex, colIndex);
                                         const marked = inRect(clipboard?.rect ?? null, rowIndex, colIndex);
                                         const fillPrev = fill && fillRef.current ? !(inRect(fill.from, rowIndex, colIndex)) && inRect(fill.preview, rowIndex, colIndex) : false;
@@ -1354,7 +1391,9 @@ export function TableEditorCore({
                                                             value={editing.value}
                                                             onMouseDown={(event) => event.stopPropagation()}
                                                             onChange={(event) => {
-                                                                setEditing({ ...editing, value: event.target.value });
+                                                                /* caret 必须跟着更新：候选词按"光标前的输入前缀"匹配，
+                                                                   不同步的话前缀永远停在进编辑时的旧位置（2026-11-13 修）*/
+                                                                setEditing({ ...editing, value: event.target.value, caret: event.target.selectionStart ?? event.target.value.length });
                                                                 setSuggestIndex(-1);
                                                             }}
                                                             onBlur={() => commitCell()}
