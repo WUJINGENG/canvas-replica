@@ -354,6 +354,12 @@ export function TableEditorCore({
     // ══════════ 编辑态 ══════════
     const [editing, setEditing] = useState<EditState>(null);
     const editInputRef = useRef<HTMLInputElement | null>(null);
+    /**
+     * 双击落点（caret）只**应用一次**：输入框每次挂载时把光标设到双击处，
+     * 但不能每次渲染都设（那会把用户正在移动的光标拽回去）。
+     * 进编辑/退出编辑时重置（见 editing 变化处）。
+     */
+    const caretAppliedRef = useRef(false);
     const editingRef = useRef<EditState>(null);
     editingRef.current = editing;
     /** 光标定位只在切格时做一次（value 进依赖会每帧重置光标 —— 源项目实测坑，保留） */
@@ -466,6 +472,8 @@ export function TableEditorCore({
             const row = rows[rowIndex];
             if (!row) return; // 末尾留白不是数据行
             if (isRowVerified(verifiedRids, row.rid)) return; // 锁定行不许编辑
+            /* 每次开始编辑都允许重新应用一次双击落点（否则第二次进编辑光标不会被设）*/
+            caretAppliedRef.current = false;
             setEditing({ rid: row.rid, col: colIndex, value: initialValue, caret });
         },
         [readOnly, rows, verifiedRids],
@@ -1327,6 +1335,9 @@ export function TableEditorCore({
                                          * 定位完删除本段。
                                          */
                                         if (isEditing && typeof window !== "undefined") {
+                                            /* 顺便把 DOM 上真实的输入框值/光标也读出来 ——
+                                               React 状态和 DOM 不一致时，只有这个能看出来 */
+                                            const dom = document.querySelector<HTMLInputElement>(".review-edit-wrap input");
                                             (window as unknown as { __vocabDiag?: unknown }).__vocabDiag = {
                                                 vocabCols: vocab.size,
                                                 col: colIndex,
@@ -1334,6 +1345,10 @@ export function TableEditorCore({
                                                 isSuggestCol: isSuggestCol(colIndex),
                                                 typed: suggestTyped,
                                                 rawValue: editing.value,
+                                                stateCaret: editing.caret,
+                                                domValue: dom?.value ?? "(无输入框)",
+                                                domCaret: dom?.selectionStart ?? null,
+                                                domFocused: dom ? document.activeElement === dom : false,
                                                 suggestions: suggestions.map((x) => x.v),
                                                 nameWords: (vocab.get(1) ?? []).length,
                                             };
@@ -1385,7 +1400,25 @@ export function TableEditorCore({
                                                     <div className="review-edit-wrap" {...V}>
                                                         <input
                                                             autoFocus
-                                                            ref={editInputRef}
+                                                            ref={(el) => {
+                                                                editInputRef.current = el;
+                                                                /**
+                                                                 * 把双击落点（caret）真正应用到输入框。
+                                                                 * 不应用的话 autoFocus 后光标位置由浏览器决定（通常在末尾或全选），
+                                                                 * 而候选词按"光标前的前缀"匹配 → 前缀会是整段原文 → 候选恒为空
+                                                                 * （2026-11-13 排查到的一处确定缺陷）。
+                                                                 * 只在**首次挂载**时设一次，避免每次渲染都重置用户光标。
+                                                                 */
+                                                                if (el && typeof editing.caret === "number" && !caretAppliedRef.current) {
+                                                                    caretAppliedRef.current = true;
+                                                                    const at = Math.max(0, Math.min(editing.caret, el.value.length));
+                                                                    try {
+                                                                        el.setSelectionRange(at, at);
+                                                                    } catch {
+                                                                        /* 忽略：某些浏览器对隐藏/未聚焦元素会抛 */
+                                                                    }
+                                                                }
+                                                            }}
                                                             className="review-edit-input"
                                                             style={{ userSelect: "text", WebkitUserSelect: "text" }}
                                                             value={editing.value}
