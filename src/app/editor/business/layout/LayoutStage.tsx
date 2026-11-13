@@ -187,7 +187,16 @@ export function LayoutStage({
         const plates: NestingPlateBox[] =
             preview && preview.plates.length ? preview.plates : result ? platesOfResult(result, params) : [];
 
-        const used = platesUsedMm(placements, plates);
+        /*
+         * 已排长度口径（用户 2026-11-13 定稿）：**统一用含边距+间距的真实长度**。
+         *   · 后端 stripWidth 是"排样器真正吃掉的长度"（边距 + 零件间距都算进去了），
+         *     它也正是算利用率用的那个数（metrics.utilizationOf → result.stripWidth），
+         *     所以界面显示它，用户拿它对账才自洽。
+         *   · 前端 platesUsedMm 只量到"最右零件右沿"，漏掉边距与间距（实测 768 vs 真实 787）
+         *     → 只作为后端没给值时的兜底。
+         */
+        const backendStripMm = Number(result?.stripWidth) || 0;
+        const used = backendStripMm > 0 ? plates.map(() => backendStripMm) : platesUsedMm(placements, plates);
 
         /*
          * 统计源（**两种帧结构不同**，见 types.ts NestingPreview.stats 注释）：
@@ -681,7 +690,8 @@ export function LayoutStage({
                             ? outlinePolys.map((_c, i) => {
                                   const w0 = Number(sheetOffsets?.[i]) || 0;
                                   const h = cBoxes?.[i]?.h || plateH;
-                                  const text = nestLabelOf(plan.stats?.[i], i);
+                                  /* 长度口径与板上方标题一致：都用后端 stripWidth（含边距+间距）*/
+                                  const text = nestLabelOf(plan.stats?.[i], i, Number(result?.stripWidth) || undefined);
                                   /* em 宽度估算：中日韩≈1 字宽，其余≈0.55（:483 原文口径）*/
                                   const emWidth = [...text].reduce(
                                       (a, ch) => a + (ch.charCodeAt(0) >= 0x2e80 ? 1 : 0.55),

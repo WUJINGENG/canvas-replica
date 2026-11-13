@@ -134,12 +134,26 @@ export function utilIdentityParse(key: string): { category: string; name: string
 export function nestLabelOf(
     stat: { index?: number; name?: string; utilization?: number; fillDensity?: number; nestLengthMm?: number; usedMm?: number; isLast?: boolean } | undefined,
     i = 0,
+    /** 覆盖长度（mm）。用户 2026-11-13 定：界面长度统一用**含边距+间距**的真实长度 */
+    lengthOverrideMm?: number,
 ): string {
     const st = stat ?? {};
     const utilNm = Number(st.utilization) || 0;
     const fill = Number(st.fillDensity) || 0;
-    /* 长度：官方 nestLengthMm 优先，否则用 usedMm（Workspace.tsx:510）*/
-    const nl = st.nestLengthMm != null ? Math.round(Number(st.nestLengthMm)) : Math.round(Number(st.usedMm) || 0);
+    /*
+     * 长度口径（用户 2026-11-13 定稿）：**统一用含边距+间距的真实排版长度**。
+     *   ① 优先用调用方传进来的 lengthOverrideMm（= 后端 stripWidth，与算利用率同源）
+     *   ② 否则官方 nestLengthMm（每板）
+     *   ③ 再否则 usedMm
+     * 为什么不再让前端自己量：前端只量到"最右零件右沿"，漏掉边距与间距，
+     *   会比真实值小（实测 768 vs 真实 787），用户拿它对账就对不上。
+     */
+    const nl =
+        lengthOverrideMm != null && lengthOverrideMm > 0
+            ? Math.round(lengthOverrideMm)
+            : st.nestLengthMm != null
+              ? Math.round(Number(st.nestLengthMm))
+              : Math.round(Number(st.usedMm) || 0);
     /* 板名：后端 name 优先 → 后端 index → 调用方给的下标（顺序不能反：
        后端 index 才是官方序号，否则会显示 "Sheet NaN" / 错号）*/
     const nm = st.name || `Sheet ${Number.isFinite(Number(st.index)) ? Number(st.index) : i + 1}`;
