@@ -13,14 +13,28 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
 const SRC = join(ROOT, "src/app/editor/business/pen/commitContour.ts");
 const OUT = join(HERE, "_pen-commit.mjs");
+/* land.ts 也要打包：第 9 组要对比"快照入口"与"锚点入口"，buildBrushSnapshot 在 land.ts 里 */
+const SRC_LAND = join(ROOT, "src/app/editor/business/pen/land.ts");
+const OUT_LAND = join(HERE, "_pen-land-for-commit.mjs");
 
-execFileSync("npx", ["esbuild", SRC, "--bundle", "--platform=node", "--format=esm", `--outfile=${OUT}`], {
-    cwd: ROOT,
-    stdio: "pipe",
-    shell: true,
-});
-const M = await import(pathToFileURL(OUT).href);
+const bundle = (src, out) =>
+    execFileSync("npx", ["esbuild", src, "--bundle", "--platform=node", "--format=esm", `--outfile=${out}`], {
+        cwd: ROOT,
+        stdio: "pipe",
+        shell: true,
+    });
+bundle(SRC, OUT);
+bundle(SRC_LAND, OUT_LAND);
+
+const M0 = await import(pathToFileURL(OUT).href);
+const L = await import(pathToFileURL(OUT_LAND).href);
+/**
+ * ESM 的命名空间对象是**不可扩展**的（不能往上挂属性），
+ * 所以这里合成一个新对象把两个 bundle 的导出并起来，后面统一用 M.xxx 访问。
+ */
+const M = { ...M0, buildBrushSnapshot: L.buildBrushSnapshot };
 if (existsSync(OUT) && !process.env.KEEP_PEN) unlinkSync(OUT);
+if (existsSync(OUT_LAND) && !process.env.KEEP_PEN) unlinkSync(OUT_LAND);
 
 const results = [];
 let group = "";
@@ -137,6 +151,64 @@ setGroup("七、rect");
 {
     /* 三角形（3 点）应能算出最小面积外接矩形 */
     ok(c.rect !== null && typeof c.rect.angle === "number", "★rect 由既有 getMinAreaRect 算出", "vision L164");
+}
+
+/* ══════════════ 八、commitPenContour（轮廓节点入口，6 条）══════════════ */
+setGroup("八、commitPenContour（帧内绝对坐标）");
+{
+    /* 故意用「离原点很远」的坐标：若实现错误地把点平移到包围盒原点（0,0），
+       这组断言会立刻炸 —— 这正是我在 S10 接线时修掉的那个 bug。 */
+    const anchors = [
+        { x: 1000, y: 500 },
+        { x: 1100, y: 500 },
+        { x: 1100, y: 600 },
+    ];
+    const c2 = M.commitPenContour(anchors, true);
+    eq(
+        c2.points.map((p) => [p.x, p.y]),
+        [
+            [1000, 500],
+            [1100, 500],
+            [1100, 600],
+        ],
+        "★points 是图像像素**绝对坐标**，不平移到包围盒原点",
+        "types.ts:272（ContourData 语义）",
+    );
+    eq(
+        c2._pathContent[0].params,
+        { x: 1000, y: 500 },
+        "★_pathContent 与 points 同一坐标空间（首条 move-to 就是绝对坐标）",
+        "同空间要求",
+    );
+    eq(c2._pathContent.length, 4, "闭合 → 3 条边 + 1 条闭合段", "L21566");
+    eq(c2._pathContent[3].params, { x: 1000, y: 500 }, "闭合段回到首点", "L21235");
+    eq(c2.points.length, 3, "points 不重复存闭合点", "aX L21073");
+    eq([c2.color, c2.physicalWidth, c2.physicalHeight], ["", 100, 80], "沿用既有 color/物理尺寸占位", "既有 L407-408");
+}
+
+/* ══════════════ 九、两种入口的差异（2 条，防混淆）══════════════ */
+setGroup("九、两种入口不可混用");
+{
+    /* 快照入口用局部坐标（研森 brush 图层形态）；锚点入口用绝对坐标。
+       同一批点走两个入口，结果必须**不同** —— 若相同，说明有一处实现错了。 */
+    const anchors = [
+        { x: 1000, y: 500 },
+        { x: 1100, y: 500 },
+        { x: 1100, y: 600 },
+    ];
+    const fromAnchors = M.commitPenContour(anchors, true);
+    const snap = M.buildBrushSnapshot(anchors, true);
+    const fromSnapshot = M.commitPenToContour({ snapshot: snap });
+    ok(
+        fromAnchors.points[0].x === 1000 && fromSnapshot.points[0].x === 0,
+        "★锚点入口=绝对坐标(1000)，快照入口=局部坐标(0)：两者必须不同",
+        "设计区分",
+    );
+    ok(
+        Array.isArray(fromAnchors.holes) && fromAnchors.holes.length === 0,
+        "holes 为空数组（钢笔一期单条外轮廓，孔洞留给布尔/编辑态）",
+        "S1 设计",
+    );
 }
 
 /* ══════════════ 输出 ══════════════ */

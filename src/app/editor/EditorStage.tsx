@@ -1597,6 +1597,10 @@ export function EditorStage({
                             <BodyDocProvider
                 nodes={nodes}
                 scale={viewport.scale}
+                /* 传 effectiveTool（= spaceHeld ? "hand" : tool）：
+                   空格按住时钢笔自动让位给抓手，与源码绘制态
+                   `if (window._spaceKeyPressed) return;`（L99993）同语义。 */
+                tool={effectiveTool}
                 editable={(id) => isEditable({ scale: viewport.scale, editingCardId: tableFullscreenId, passive: true }) && Boolean(id)}
                 openTableFullscreen={openTableFullscreen}
                 onHighlightRid={handleHighlightRid}
@@ -1973,6 +1977,8 @@ export function EditorStage({
                 <BodyDocProvider
                     nodes={nodes}
                     scale={viewport.scale}
+                    /* 同上：用具名解析后的工具（空格→hand 时钢笔让位）*/
+                    tool={effectiveTool}
                     editable={() => true}
                 connections={() => connections}
                 runIntent={runIntentForDoc}

@@ -31,6 +31,9 @@ import { BizPanelShell } from "../panel/BizPanelShell";
 import { CONTOUR_ICONS } from "./contourIcons";
 import { CONTOUR_COLOR_TOKENS, CONTOUR_DEFAULT_STROKE } from "../contour/render";
 import { ContourPreview, type ContourPreviewFrame } from "../contour/ContourPreview";
+/* 钢笔（S10-1b）：控制器 + 轮廓落库唯一出口 */
+import { usePenTool } from "../pen/usePenTool";
+import { commitPenContour } from "../pen/commitContour";
 import { CONTOUR_PARAM_SPECS, clampContourParam, contourParamsOf, type ContourParams } from "../contour/params";
 import { extractContoursIntoNode } from "../contour/extract";
 import { allContours, frameLabelOf, frameOfContour, framesOf, summarizeFrames, withFrameContours } from "../contour/frames";
@@ -158,6 +161,32 @@ export function ContourNode({ node }: NodeBodyProps) {
             return withBusiness(out, { contour: { ...(prev ?? {}), activeId: extra.activeId ?? null } as never });
         });
     };
+
+    /* ══════════ 钢笔（S10-1b）══════════
+     *
+     * 归属规则（用户 2026-11-13 选 1A）：钢笔画进**当前选中轮廓卡的当前帧**。
+     *   · hook 必须**无条件**调用（React 规则），所以控制器一直建；
+     *   · 是否真的把绘制表面挂上去，由 penActive 在渲染时决定。
+     *
+     * 坐标：状态机收到的是**图像像素坐标**（换算在 ContourPreview 里，那里是唯一实现），
+     *       所以 result.points 可以直接进 ContourData.points（与自动提取同坐标系）。
+     *
+     * 落库：commitPenContour（唯一出口）→ writeFrameContours（既有单入口）。
+     *      onCommit 里读的是**本次渲染的闭包值**（activeFrame）；
+     *      usePenTool 每次渲染都会把 onCommit 更新进 ref，所以不会拿到过期帧。
+     */
+    const pen = usePenTool({
+        onCommit: (result) => {
+            if (!activeFrame) return;
+            const contour = commitPenContour(result.points, result.closed);
+            const prevList = (activeFrame.contours ?? []) as ContourData[];
+            writeFrameContours(activeFrame.id, [...prevList, contour], { activeId: contour.id });
+        },
+    });
+    const penSelected = (doc.selectedIds ?? []).includes(node.id);
+    /** 三条件同时成立才进入绘制态：工具=钢笔、本卡被选中、可编辑且有当前帧 */
+    const penActive = doc.tool === "pen" && penSelected && editable && !!activeFrame;
+
     const patchOne = (id: string, patch: ContourPropPatch) => {
         const frame = frameOfContour(frames, id);
         if (!frame) return;
@@ -535,6 +564,8 @@ export function ContourNode({ node }: NodeBodyProps) {
                             activeId={activeId}
                             onSelect={editable ? selectContour : undefined}
                             onPickPoint={editable && alignMode === "manual" ? onPickEdge : undefined}
+                            /* 钢笔绘制表面：三条件都满足才挂（否则 null = 现有行为不变）*/
+                            pen={penActive ? pen : null}
                             frameHeight={PREVIEW_HEIGHT_PX}
                             emptyText={
                                 doc.connections().some((c) => c.to === node.id)

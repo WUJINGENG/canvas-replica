@@ -23,7 +23,7 @@
 import { type BezierPoint, smoothToType } from "../contour/algo/bezier-utils";
 import { type ContourData } from "../contour/algo/contourPipeline";
 import { getMinAreaRect } from "../contour/algo/vision";
-import { type Anchor, type PathCommand, hasHandle } from "./geometry";
+import { type Anchor, type PathCommand, anchorsToCommands, hasHandle } from "./geometry";
 import { type BrushSnapshot, initialSmoothFlags } from "./land";
 
 /** 提交入参 */
@@ -73,7 +73,79 @@ function toBezierPoints(points: Anchor[], smoothFlags: boolean[]): BezierPoint[]
 }
 
 /**
- * 钢笔快照 → ContourData（唯一写入口）。
+ * 钢笔锚点 → ContourData（★轮廓节点的正式入口）。
+ *
+ * ⚠ 与 `commitPenToContour`（吃快照）的区别 —— 这条很容易搞错，写清楚：
+ *   · **本函数**：`anchors` 必须是**帧的图像像素绝对坐标**（与自动提取的轮廓同一套），
+ *     直接进 `ContourData.points` / `_pathContent`。往轮廓节点的某一帧里画，用这个。
+ *   · `commitPenToContour`：吃 land.ts 的快照，用的是**相对包围盒的局部坐标**
+ *     （研森 brush 图层那种"对象自带坐标系"的形态）。将来做独立路径节点才用它。
+ *
+ * 为什么不能混：ContourData.points 的语义就是"本帧底图像素坐标"
+ * （types.ts:272 原文；render.ts:233 的 contourBaseWidth = imageWidth/500 也印证），
+ * 把局部坐标塞进去，轮廓会整体偏移到左上角。
+ *
+ * @param anchors 图像像素坐标下的锚点（顺序即路径顺序）
+ * @param closed  是否闭合（点首点闭合=true；双击/回车结束=false）
+ */
+export function commitPenContour(
+    anchors: Anchor[],
+    closed: boolean,
+    opts: {
+        contourId?: string;
+        label?: string;
+        physicalWidth?: number;
+        physicalHeight?: number;
+        transform?: PenCommitInput["transform"];
+    } = {},
+): ContourData {
+    /* 平滑标记：与 land.ts 首次落库同一判据（源码 L211339），不另立规则 */
+    const smoothFlags = initialSmoothFlags(anchors);
+    const points = toBezierPoints(anchors, smoothFlags);
+
+    /* 主数据源：命令流也在**同一坐标空间**里生成 */
+    const pathContent = anchorsToCommands(anchors, closed);
+
+    /* rect：沿用既有最小面积外接矩形 */
+    const rect = getMinAreaRect(points.map((p) => ({ x: p.x, y: p.y })));
+
+    const contour: ContourData = {
+        id: opts.contourId ?? Math.random().toString(36).substring(7),
+        label: opts.label ?? "钢笔轮廓",
+        points,
+        holes: [],
+        _pathContent: pathContent,
+        pointsHistory: [],
+        rect,
+        selectedAnchorIndices: [],
+        primarySelectedIdx: null,
+        visible: true,
+        locked: false,
+        color: "",
+        physicalWidth: opts.physicalWidth ?? 100,
+        physicalHeight: opts.physicalHeight ?? 80,
+        copyCount: 1,
+    };
+
+    applyTransform(contour, opts.transform);
+    return contour;
+}
+
+/** 变换六件套按需写（只在真有值时才写字段，保证与老数据同构）*/
+function applyTransform(contour: ContourData, t?: PenCommitInput["transform"]): void {
+    if (t?.rotation) contour.rotation = t.rotation;
+    if (t?.flipX) contour.flipX = true;
+    if (t?.flipY) contour.flipY = true;
+    if (t?.originalWidth) contour.originalWidth = t.originalWidth;
+    if (t?.originalHeight) contour.originalHeight = t.originalHeight;
+}
+
+/**
+ * 钢笔快照 → ContourData（**独立路径/brush 图层**形态，非轮廓节点入口）。
+ *
+ * 用的是快照里的局部坐标（相对包围盒左上），对应研森 brush 图层
+ * "对象自带坐标系"的口径（fyt L211327 `_brushOriginalWidth = maxX-minX`）。
+ * 往轮廓节点的帧里画请用 `commitPenContour`。
  *
  * 字段口径**完全跟随既有构造惯例**（`contourPipeline.ts:388-411`）：
  *   id / label / points / holes / _pathContent / pointsHistory / rect /
@@ -83,12 +155,7 @@ function toBezierPoints(points: Anchor[], smoothFlags: boolean[]): BezierPoint[]
  * ★两个沿用既有决定的地方（不是随手写的）：
  *   · `color: ""` —— 空串表示"用令牌默认色"。用户 2026-11-08 明确要求
  *     「初始状态颜色对齐我们令牌，不要搞花里胡哨的」（当时否掉了彩虹色分配）。
- *     写死 hex 会把令牌值复制进数据，改令牌就不生效了。
  *   · `physicalWidth/Height = 100/80` —— 与自动提取一致的占位值，用户在界面改。
- *     这里不猜物理尺寸：钢笔只画形状，毫米数得用户填。
- *
- * ★主数据源是 `_pathContent`（与既有代码同一优先级，源码 Eu L26698）。
- *   `points` 是它的可读形式；两者必须来自同一次落库，不能各算各的。
  */
 export function commitPenToContour(input: PenCommitInput): ContourData {
     const { snapshot } = input;
@@ -127,13 +194,9 @@ export function commitPenToContour(input: PenCommitInput): ContourData {
     };
 
     /* ── 变换六件套：只在真的有值时才写（不写 = 与老数据完全一致）──
-       这样自动提取的轮廓、以及没旋转的钢笔轮廓，数据里不会多出一堆 0/false。 */
-    const t = input.transform;
-    if (t?.rotation) contour.rotation = t.rotation;
-    if (t?.flipX) contour.flipX = true;
-    if (t?.flipY) contour.flipY = true;
-    if (t?.originalWidth) contour.originalWidth = t.originalWidth;
-    if (t?.originalHeight) contour.originalHeight = t.originalHeight;
+       这样自动提取的轮廓、以及没旋转的钢笔轮廓，数据里不会多出一堆 0/false。
+       与 commitPenContour 共用 applyTransform，避免两处各写一遍。 */
+    applyTransform(contour, input.transform);
 
     /* 世界坐标锚点：与 points（局部）并存，对应源码 `_brushPoints`（L211329）。
        快照里没有世界点时不写这个字段（避免存一份和 points 重复的数据）。 */

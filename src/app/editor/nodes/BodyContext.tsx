@@ -50,6 +50,17 @@ export type BodyDoc = {
     allNodes: () => NodeModel[];
     /** 当前视图缩放（源码 x1 依赖项之一；判据本身见 state/editability） */
     scale: number;
+    /**
+     * 当前工具（select / hand / pen / …）。
+     *
+     * 【为什么正文需要它】钢笔（2026-11-13）要"选中轮廓卡 + 切到钢笔才进绘制态"，
+     *   而节点正文拿不到工具状态 —— 原先只有 scale/selectedIds 这类画布级只读值。
+     *   工具就是同一类状态，所以加在这条唯一通道上，
+     *   而不是给轮廓卡单独开一个 context（那样会出现第二个画布状态 owner）。
+     *
+     * 【归属】只读注入：真相仍在 state/useCanvasToolState（ToolId），这里只是转发。
+     */
+    tool: string;
     /** 该卡当前是否可编辑（唯一来源 state/editability.isEditable） */
     editable: (nodeId: string) => boolean;
     /** 打开全屏表格（唯一入口，面板状态由 overlay 层持有） */
@@ -189,6 +200,7 @@ const Ctx = createContext<BodyDoc | null>(null);
 export function BodyDocProvider({
     nodes,
     scale,
+    tool,
     editable,
     onUpdateNode,
     onPatchNodes,
@@ -232,6 +244,8 @@ export function BodyDocProvider({
 }: {
     nodes: NodeModel[];
     scale: number;
+    /** 当前工具（ToolId 的值；真相在 state/useCanvasToolState，这里只转发）*/
+    tool: string;
     editable: (nodeId: string) => boolean;
     onUpdateNode: (id: string, updater: (node: NodeModel) => NodeModel) => void;
     onPatchNodes?: (fn: (prev: NodeModel[]) => NodeModel[]) => void;
@@ -297,6 +311,7 @@ export function BodyDocProvider({
         childrenOf: (groupId) => nodes.filter((n) => n.groupId === groupId),
         allNodes: () => nodes,
         scale,
+        tool,
         editable,
         openTableFullscreen,
         highlightRid: onHighlightRid,

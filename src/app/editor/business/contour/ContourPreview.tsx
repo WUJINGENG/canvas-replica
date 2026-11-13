@@ -16,6 +16,8 @@ import { useEffect, useRef, useState } from "react";
 
 import { attachmentPreviewUrl } from "../upload";
 import type { ContourData } from "./algo/contourPipeline";
+import { PenOverlay } from "../pen/PenOverlay";
+import type { PenController } from "../pen/usePenTool";
 import {
     BOUNDING_BOX_LINE,
     BOUNDING_BOX_STYLE,
@@ -28,6 +30,45 @@ import {
     contourStrokeWidth,
     contourVisible,
 } from "./render";
+
+/**
+ * 屏幕坐标 → 该帧**图像像素坐标**（★全项目唯一实现）。
+ *
+ * 为什么必须只有一处：这一帧的坐标系就是那张 SVG 的 viewBox
+ * （`viewBox="0 0 imageWidth imageHeight"`，见下面 FrameView）。
+ * 卡片位置、卡片大小、`preserveAspectRatio` 的黑边、画布缩放 ——
+ * 全部由浏览器在 `getScreenCTM()` 里一次算完。
+ * 自己写减法+除法（`world - node.x` 再乘 `imageW / node.w`）**会漏掉黑边**，
+ * 因为 meet 模式会留边，实际绘制区比元素盒子小。
+ *
+ * 原先这段内联在 onPointerDown 里（只有"手动拉直"用）。
+ * 2026-11-13 接钢笔时提成函数，让钢笔与拉直共用同一条换算 —— 出现两套必然分叉。
+ */
+export function clientToImagePoint(
+    svg: SVGSVGElement,
+    clientX: number,
+    clientY: number,
+): { x: number; y: number } | null {
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return null;
+    const pt = svg.createSVGPoint();
+    pt.x = clientX;
+    pt.y = clientY;
+    const p = pt.matrixTransform(ctm.inverse());
+    return { x: p.x, y: p.y };
+}
+
+/**
+ * 1 个屏幕像素 = 多少图像单位。
+ *
+ * 用途：让锚点圆/线宽在**屏幕上恒定**（源码 L93957 `H = 1/max(zoom,0.01)` 的同义做法）。
+ * 不能直接用 doc.scale —— 预览框把整张图缩到 ~170px 高，
+ * 图像单位与屏幕像素的比例由这张 SVG 的 CTM 决定，跟画布缩放不是一回事。
+ */
+export function unitPerScreenPxOf(svg: SVGSVGElement): number {
+    const ctm = svg.getScreenCTM();
+    return ctm && ctm.a ? 1 / Math.abs(ctm.a) : 1;
+}
 
 /** 一帧要画的东西（卡片从 business.contour.frames 直接映射过来） */
 export type ContourPreviewFrame = {
@@ -49,6 +90,7 @@ export function ContourPreview({
     activeId,
     onSelect,
     onPickPoint,
+    pen,
     emptyText,
     className,
     frameHeight = 170,
@@ -61,6 +103,14 @@ export function ContourPreview({
     onSelect?: (id: string) => void;
     /** 点画布任意位置 → 上报**哪一帧 + 该帧底图像素坐标**（手动拉直用） */
     onPickPoint?: (frameId: string, point: { x: number; y: number }) => void;
+    /**
+     * 钢笔控制器（S10-1b）。传了它 = 本预览进入绘制态：
+     *   · 预览 SVG 独占指针（事件边界表已登记 .contour-preview-svg）
+     *   · 隐藏外接矩形（源项目口径：钢笔态不画外接框，见文件头 L9 与 FrameView）
+     *   · 轮廓自身的"点击选中"让位给绘制（否则点线条会被当成选轮廓）
+     * 不传 = 现有行为完全不变。
+     */
+    pen?: PenController | null;
     /** 一帧都没有时的说明（"为什么没有底图"只有卡片知道） */
     emptyText?: string;
     className?: string;
@@ -82,6 +132,7 @@ export function ContourPreview({
                 activeId={activeId}
                 onSelect={onSelect}
                 onPickPoint={onPickPoint}
+                pen={pen}
                 emptyText={emptyText}
                 height={frameHeight}
             />
@@ -95,6 +146,7 @@ function FrameView({
     activeId,
     onSelect,
     onPickPoint,
+    pen,
     emptyText,
     height,
 }: {
@@ -102,12 +154,21 @@ function FrameView({
     activeId?: string | null;
     onSelect?: (id: string) => void;
     onPickPoint?: (frameId: string, point: { x: number; y: number }) => void;
+    pen?: PenController | null;
     emptyText?: string;
     height: number;
 }) {
     const [src, setSrc] = useState("");
     const [failed, setFailed] = useState(false);
     const urlRef = useRef("");
+    /**
+     * 1 屏幕像素 = 多少图像单位（钢笔视觉尺寸用）。
+     * 只由 SVG 的 CTM 决定，所以必须挂载后测量；窗口/布局变化时重测。
+     */
+    const svgRef = useRef<SVGSVGElement | null>(null);
+    const [unitPerScreenPx, setUnitPerScreenPx] = useState(1);
+    /** 绘制态时，指针捕获用的 id（保证移出预览也能继续收到 move/up）*/
+    const penPointerRef = useRef<number | null>(null);
 
     /** 取底图：走 attachmentPreviewUrl（带 Bearer 取字节），旧 URL 必须 revoke */
     useEffect(() => {
@@ -143,6 +204,24 @@ function FrameView({
         };
     }, [frame.imagePath, frame.imageMimeType]);
 
+    /**
+     * 测量"1 屏幕像素 = 多少图像单位"（钢笔的锚点/线宽靠它做屏幕恒定）。
+     *
+     * 为什么必须测量而不能算：viewBox 是图像像素，元素盒子由 CSS 决定，
+     * 且 `preserveAspectRatio="xMidYMid meet"` 会留黑边 —— 实际比例只有 CTM 知道。
+     * 依赖里带 W/H：底图尺寸变了，CTM 的缩放比也跟着变。
+     */
+    useEffect(() => {
+        const svg = svgRef.current;
+        if (!svg) return;
+        const measure = () => setUnitPerScreenPx(unitPerScreenPxOf(svg));
+        measure();
+        if (typeof ResizeObserver === "undefined") return;
+        const ro = new ResizeObserver(measure);
+        ro.observe(svg);
+        return () => ro.disconnect();
+    }, [frame.imageWidth, frame.imageHeight, height]);
+
     const W = Number(frame.imageWidth) || 0;
     const H = Number(frame.imageHeight) || 0;
     const hasGeometry = W > 0 && H > 0;
@@ -160,25 +239,72 @@ function FrameView({
                 </div>
             ) : (
                 <svg
+                    ref={svgRef}
                     className="contour-preview-svg"
                     viewBox={`0 0 ${W} ${H}`}
                     preserveAspectRatio="xMidYMid meet"
                     role="img"
-                    style={onPickPoint ? { cursor: "crosshair" } : undefined}
+                    style={pen || onPickPoint ? { cursor: "crosshair" } : undefined}
+                    /**
+                     * 指针处理：钢笔优先，其次手动拉直。
+                     * ★两条路都用同一个 clientToImagePoint（唯一换算实现），
+                     *   所以"在图上点哪"在两种模式下含义完全一致。
+                     */
                     onPointerDown={
-                        onPickPoint
+                        pen || onPickPoint
                             ? (event) => {
-                                  const svg = event.currentTarget;
-                                  const ctm = svg.getScreenCTM();
-                                  if (!ctm) return;
-                                  const pt = svg.createSVGPoint();
-                                  pt.x = event.clientX;
-                                  pt.y = event.clientY;
-                                  const p = pt.matrixTransform(ctm.inverse());
-                                  onPickPoint(frame.id, { x: p.x, y: p.y });
+                                  const p = clientToImagePoint(event.currentTarget, event.clientX, event.clientY);
+                                  if (!p) return;
+                                  if (pen) {
+                                      event.preventDefault();
+                                      /* 捕获指针：拖出预览框也继续收到 move/up，否则笔画会"断" */
+                                      try {
+                                          event.currentTarget.setPointerCapture(event.pointerId);
+                                          penPointerRef.current = event.pointerId;
+                                      } catch {
+                                          /* 捕获失败不影响主流程（只是移出后收不到 move）*/
+                                      }
+                                      pen.onDown(p, { shift: event.shiftKey, alt: event.altKey }, unitPerScreenPx);
+                                      return;
+                                  }
+                                  onPickPoint?.(frame.id, p);
                               }
                             : undefined
                     }
+                    onPointerMove={
+                        pen
+                            ? (event) => {
+                                  if (penPointerRef.current !== event.pointerId) return;
+                                  const p = clientToImagePoint(event.currentTarget, event.clientX, event.clientY);
+                                  if (!p) return;
+                                  pen.onMove(p, event.shiftKey, unitPerScreenPx);
+                              }
+                            : undefined
+                    }
+                    onPointerUp={
+                        pen
+                            ? (event) => {
+                                  if (penPointerRef.current !== event.pointerId) return;
+                                  try {
+                                      event.currentTarget.releasePointerCapture(event.pointerId);
+                                  } catch {
+                                      /* 已释放/未捕获，忽略 */
+                                  }
+                                  penPointerRef.current = null;
+                                  pen.onUp(unitPerScreenPx);
+                              }
+                            : undefined
+                    }
+                    onPointerCancel={
+                        pen
+                            ? (event) => {
+                                  if (penPointerRef.current !== event.pointerId) return;
+                                  penPointerRef.current = null;
+                                  pen.onUp(unitPerScreenPx);
+                              }
+                            : undefined
+                    }
+                    onDoubleClick={pen ? () => pen.onDblClick(unitPerScreenPx) : undefined}
                 >
                     {src ? <image href={src} x={0} y={0} width={W} height={H} style={{ pointerEvents: "none" }} /> : null}
                     {failed ? (
@@ -214,11 +340,13 @@ function FrameView({
                                  */
                                 style={{
                                     stroke: contourStroke(contour) || CONTOUR_DEFAULT_STROKE,
-                                    pointerEvents: onSelect ? "all" : "none",
-                                    cursor: onSelect ? "pointer" : "default",
+                                    /* ★钢笔态下轮廓不能让位给自己：否则点击线条会被当成"选轮廓"，
+                                       画笔就落不下去（源项目同口径：钢笔优先级最高）*/
+                                    pointerEvents: onSelect && !pen ? "all" : "none",
+                                    cursor: onSelect && !pen ? "pointer" : "default",
                                 }}
                                 onPointerDown={
-                                    onSelect
+                                    onSelect && !pen
                                         ? (e) => {
                                               e.stopPropagation();
                                               onSelect(id);
@@ -229,8 +357,10 @@ function FrameView({
                         );
                     })}
 
-                    {/* 外接矩形（虚线框 + 中心点 + 文字），尺寸单位与底图一致 → 随缩放同比 */}
-                    {bbox ? (
+                    {/* 外接矩形（虚线框 + 中心点 + 文字），尺寸单位与底图一致 → 随缩放同比
+                        ★钢笔态不画：源项目口径（本文件头 L9「有 rect 且不是钢笔工具」）。
+                          画着外接框会盖住正在描的线，且那框对绘制没有帮助。 */}
+                    {bbox && !pen ? (
                         <g style={{ pointerEvents: "none" }}>
                             <polygon
                                 points={bbox.corners.map((p) => `${p.x},${p.y}`).join(" ")}
@@ -261,6 +391,20 @@ function FrameView({
                             >
                                 {BOUNDING_BOX_STYLE.text}
                             </text>
+                        </g>
+                    ) : null}
+
+                    {/**
+                     * 钢笔图层（S10-1b）—— 画在最上层，与轮廓/底图**共用同一个坐标系**。
+                     *
+                     * pointerEvents="none"：整个图层不抢指针。
+                     * 事件统一由 <svg> 自己收（上面那组 onPointer*），
+                     * 这样"点哪→图像像素坐标"只有一条路径，不会出现
+                     * "点到锚点圈就不算了"之类的分叉。
+                     */}
+                    {pen ? (
+                        <g style={{ pointerEvents: "none" }}>
+                            <PenOverlay draft={pen.draft} unitPerScreenPx={unitPerScreenPx} editMode="draw" />
                         </g>
                     ) : null}
                 </svg>
