@@ -198,26 +198,32 @@ export function LayoutStage({
         const stats = preview?.stats ?? result?.costproPlates ?? null;
 
         /*
-         * 每板"已排长度"口径（2026-11-14 修正，替代 2026-11-13 那版）。
+         * 每板"已排长度"口径 —— **必须与反写利用率同源**（用户 2026-11-14 定）。
          *
-         * 【上一版错在哪】它对所有模式都用 `result.stripWidth`，理由是
-         *   「后端 stripWidth 是排样器真正吃掉的长度」。但实测（2026-11-14 直调引擎）：
-         *     · 板材模式下 stripWidth **恒等于板长** —— 同一块 2440×1220，
-         *       零件从 1 件加到 8 件，它一直是 2440/1000 这类板尺寸，不随排样变。
-         *     · 引擎真正给的每板长度是官方 `NestLength`（nestLengthMm），
-         *       它会随排样与边距变：边距 10 → 400mm，边距 200 → 610mm。
-         *   所以拿板长冒充已排长度，会把"只排了三分之一"的板也说成排满，
-         *   左上角于是和官方 GUI 的 `Nest 2 (x1): '2440x1220' (26.18% / 78.17%, 817mm)` 对不上。
+         * 【最终结论（三次修正后）】
+         *   正确值 = `plates[].usedMm` = **板内已排 + edge**（`place.ts:294-295` 原文
+         *     「板内已排 + edge（画布可视口径，solver.worker.ts:563）」）。
+         *   证据：反写利用率 `usage.ts:146-158` 的板材分支正是
+         *     `(张数-1) × 板长 + 末张 usedMm`，界面上那句
+         *     「…末张实排 1175 mm…」就是这个 lastUsed。
+         *   → 所以画布显示的每板长度必须也用 usedMm，两边才会是同一个数。
          *
-         * 【现在的口径 = 官方 NestLength 优先】
-         *   ① 官方 nestLengthMm（每板）—— 严格照反编译 LayeredSheet.NestLength 算，
-         *      取"板起点与零件最大坐标的较大者"，**天然含边距与间距**（零件不可能越过
-         *      板长−边距），所以不需要前端再补任何一次边距。
-         *   ② 官方没给才退回前端自己量的 platesUsedMm，并如实标注是估算。
-         *   ⚠ 不写 `?? stripWidth` 这种静默兜底：那是把错的字段又请回来一次。
+         * 【我前两版分别错在哪（记下来别再犯）】
+         *   ① 2026-11-13 版用 `result.stripWidth` —— 板材模式下它恒等于**板长**（实测
+         *      零件 1→8 件它不变），等于把没排满的板也说成排满。
+         *   ② 2026-11-14 上午版改用官方 `nestLengthMm` —— 它是「零件最大 X」，**不含**
+         *      那个 edge，于是画布 1165、反写 1175，差正好 10（用户实测指出）。
+         *   两者都不是"排版长度"的正确口径；usedMm 才是，因为它与用量计算同源。
+         *
+         * 【取值顺序】
+         *   ① `stats[i].usedMm`（= 反写同源，首选）
+         *   ② 官方 `nestLengthMm`（后退，至少不拿板长冒充）
+         *   ③ 前端自己量（最后退路）
          */
         const fallbackUsed = platesUsedMm(placements, plates);
         const used = plates.map((_, i) => {
+            const sameAsUsage = Number(stats?.[i]?.usedMm) || 0;
+            if (sameAsUsage > 0) return sameAsUsage;
             const official = Number(stats?.[i]?.nestLengthMm) || 0;
             return official > 0 ? official : (fallbackUsed[i] ?? 0);
         });
@@ -783,7 +789,14 @@ export function LayoutStage({
                                     plan.plates[0]?.w ?? 0,
                                     plan.plates[0]?.h ?? 0,
                                     plan.used,
-                                    plan.plates.length === 1,
+                                    /**
+                                     * ★ 2026-11-14 修：原来写的是 `plan.plates.length === 1` ——
+                                     *   用"只有一张板"冒充"是不是条带"，于是**板材模式只要排出一张板**，
+                                     *   顶部就渲染成条带格式（`1165.00 mm × 1220 mm`，两位小数 + 幅宽），
+                                     *   与参数面板的 2440×1220 看着完全对不上（用户实测截图）。
+                                     *   条带与否只能看**模式**，不能看板数。
+                                     */
+                                    plan.mode === "strip",
                                 )}
                             </text>
                         )}
