@@ -267,7 +267,14 @@ export function TransformNode({ node }: NodeBodyProps) {
                                                 {...V}
                                             >
                                                 {g.usage ? `${usageText(g.usage)} · ` : ""}
-                                                {Math.round(g.util * 100)}%
+                                                {/*
+                                                 * ★ 2026-11-14 去掉四舍五入（用户要求）：
+                                                 *   原来 `Math.round(g.util * 100)` 会把 75.52% 显示成 75%，
+                                                 *   与排版图上的 75.52% 对不上，用户拿它对账会以为算错。
+                                                 *   现在原样显示（最多两位小数，去掉末尾多余的 0）——
+                                                 *   只裁掉浮点尾巴，不改变数值。
+                                                 */}
+                                                {`${Number((g.util * 100).toFixed(2))}%`}
                                             </span>
                                             <button
                                                 type="button"

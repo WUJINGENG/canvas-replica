@@ -94,9 +94,15 @@ export function layoutSuggestionsOf(sources: readonly FlowSource[]): LayoutUtilS
  */
 export function usageText(value: number): string {
     if (!Number.isFinite(value) || value <= 0) return "";
-    const rounded = Math.round(value * 100) / 100;
-    const shown = rounded === 0 ? 0.01 : rounded;
-    return String(Number(shown.toFixed(2)));
+    /*
+     * ★ 2026-11-14 去掉四舍五入（用户要求：反写利用率显示不要圆整）。
+     *   原来是 `Math.round(value * 100) / 100` + `toFixed(2)` → 0.4857 显示成 0.49，
+     *   与真实排版用量对不上，用户拿它对账会以为算错。
+     *   现在只裁浮点尾巴（最多 4 位小数）：既不圆整、也不会出现 0.4900000000000001。
+     * ⚠ 保留下限保护：value>0 但四舍五入后为 0 时显示 0.01（见上方注释，不能显示成"没用料"）。
+     */
+    const shown = Number(value.toFixed(4)) === 0 ? 0.01 : value;
+    return String(Number(shown.toFixed(4)));
 }
 
 /**
