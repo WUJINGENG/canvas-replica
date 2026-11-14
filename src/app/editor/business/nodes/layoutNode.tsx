@@ -795,6 +795,31 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                 open={openParts}
                                 onToggle={() => setOpenParts((v) => !v)}
                             >
+                                {/*
+                                 * 被跳过的行（2026-11-14）：**必须显示**，不能静默丢。
+                                 *   木方  → 走一维（不是丢，是换条路；切到「一维」页可看）
+                                 *   非排样料 → 五金/杂项（螺丝、打孔枪钉、拉手、脚…）压根不排
+                                 * 判据在 materialRules.isNestable2D（白名单），这里只显示统计。
+                                 */}
+                                {model.skippedRows.wood + model.skippedRows.unnested > 0 ? (
+                                    <div
+                                        className="layout-skip-hint"
+                                        style={{ fontSize: 12, opacity: 0.62, padding: "2px 0 6px" }}
+                                        title={
+                                            "二维排样只用能排在板上的料（板材/海绵/牛皮/革布）。\n" +
+                                            "· 木方：条状料，走「一维」排版（切到一维页可见）\n" +
+                                            "· 五金/杂项：没有「在一张板上排」的语义，不参与任何排样"
+                                        }
+                                        {...V}
+                                    >
+                                        已跳过{" "}
+                                        {model.skippedRows.wood > 0 ? `${model.skippedRows.wood} 行木方（走一维）` : ""}
+                                        {model.skippedRows.wood > 0 && model.skippedRows.unnested > 0 ? "、" : ""}
+                                        {model.skippedRows.unnested > 0
+                                            ? `${model.skippedRows.unnested} 行非排样料（五金/杂项）`
+                                            : ""}
+                                    </div>
+                                ) : null}
                                 {group && group.parts.length > 0 ? (
                                     /* 长列表（方案 B）：列表限高 + 内部滚动 */
                                     <div className="contour-layers layout-parts-list" {...V}>

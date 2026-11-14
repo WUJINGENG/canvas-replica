@@ -96,6 +96,31 @@ export function materialKindOf(category: string): MaterialKind {
     return "generic";
 }
 
+/**
+ * 二维排样**能排**的料种白名单（2026-11-14）。
+ *
+ * 背景（用户实测）："连上排样数据后，用料表/核对表的数据全传过来了，
+ *   但有些数据根本不用排样、或者根本排不了样。"
+ *
+ * 判据来源：二维排样处理的是**面上的料**（按面积算张数）——
+ *   board 板材 / sponge 海绵 / leather 头层牛皮 / fabric 人造革·布类。
+ *   · wood（木方）→ 走**一维**（按长度算条数），二维排它没意义
+ *   · generic（五金件：螺丝 / 打孔枪钉 / 拉手 / 脚 …）→ **哪个都不进**，
+ *     它压根没有"在一张板上排"的语义
+ *
+ * ★为什么写成白名单而不是"跳 wood、跳 generic"的枚举：
+ *   枚举是黑名单，将来新增料种默认漏进二维；白名单是"不认识的默认不排"——
+ *   对排样来说误排代价远大于漏排（误排会把它算成板材用量，账就错了）。
+ */
+export function isNestable2D(kind: MaterialKind): boolean {
+    return kind === "board" || kind === "sponge" || kind === "leather" || kind === "fabric";
+}
+
+/** 是否需要**任何**排样（二维或一维）；generic = 不用排（五金/杂项）*/
+export function isNestableAny(kind: MaterialKind): boolean {
+    return isNestable2D(kind) || kind === "wood";
+}
+
 /** 尺寸拆段（与 wood1d 同一套分隔符：* × / 都算；真实数据是全角 ×）*/
 function splitSize(size: string): string[] {
     return String(size ?? "").replace(/\s/g, "").split(/[*×/]/);

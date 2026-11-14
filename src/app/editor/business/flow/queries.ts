@@ -21,6 +21,7 @@ import {
     parseRemarkParams,
     materialDescOf,
     bucketKeyOf,
+    isNestable2D,
 } from "../layout/materialRules";
 import {
     collectInboundSources,
@@ -327,6 +328,13 @@ export type LayoutModel = {
      * 那些消费方只吃 groups。"是否参与"的判定只此一处（layoutModelOf）。
      */
     excludedGroups: LayoutGroup[];
+    /**
+     * 没进二维排样的行统计（2026-11-14）。
+     *   wood     —— 木方走一维，二维不排（不是丢失，是换条路）
+     *   unnested —— 非排样料种（五金/杂项：螺丝、枪钉、拉手、脚…），压根不排
+     * 卡片必须显示它：静默丢数据比跳过滤更糟（用户只会看到"数据变少了"）。
+     */
+    skippedRows: { wood: number; unnested: number };
     /** 有没有收到行数据（核对表）*/
     hasRows: boolean;
     /** 有没有收到几何（DXF 裁片 / 轮廓）*/
@@ -437,6 +445,8 @@ export function layoutModelOf(
      */
     const groups = new Map<string, LayoutGroup>();
     let hasRows = false;
+    /* 没进二维排样的行统计（木方走一维；其余是五金/杂项，压根不排）—— 给卡片提示用 */
+    const skipped = { wood: 0, unnested: 0 };
     for (const s of rowSources) {
         if (s.sourceKind !== "rows") continue;
         hasRows = true;
@@ -454,12 +464,17 @@ export function layoutModelOf(
         const remark = String(cells[COL.remark] ?? "");
         const kind = materialKindOf(category);
         /*
-         * ★ 二维**不吃木方**（2026-11-14，随端口合并一起定）。
-         *   木方是条状料，走一维（layout/wood1d.ts）—— 在二维里它只会变成一个
-         *   永远缺几何的假桶（二维排样按板材面积算，木方按长度算，混不得）。
-         *   口径判据复用 materialKindOf（materialRules.ts 唯一实现），不新写规则。
+         * ★ 二维只用**能排的料种**（2026-11-14，白名单见 materialRules.isNestable2D）。
+         *   · 木方（wood）→ 走一维（条状料按长度算），二维里只会变永缺几何的假桶
+         *   · 五金/杂项（generic：螺丝、打孔枪钉、拉手、脚…）→ 压根不该进排样
+         * ★但**不能静默丢**：跳过的行数要统计出来给卡片显示，
+         *   否则用户只会看到"数据变少了"却不知道为什么（比不跳更糟）。
          */
-        if (kind === "wood") continue;
+        if (!isNestable2D(kind)) {
+            if (kind === "wood") skipped.wood += 1;
+            else skipped.unnested += 1;
+            continue;
+        }
         const rp = parseRemarkParams(remark, category);
         const desc = materialDescOf(kind, cells, rp);
         const key = bucketKeyOf(category, name, desc);
@@ -506,6 +521,7 @@ export function layoutModelOf(
     return {
         groups: filterBuckets(allGroups, excludedKeys),
         excludedGroups: allGroups.filter((g) => isExcluded(excludedKeys, g.key)),
+        skippedRows: skipped,
         hasRows,
         hasGeometry: sawDxf || sawContour,
         geometryFrom,

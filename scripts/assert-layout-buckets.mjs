@@ -98,13 +98,54 @@ setGroup("四、类别路由判据（二维排掉木方）");
 {
     /*
      * 端口合并后，一维/二维不再靠端口区分，改由**类别**路由：
-     *   · layoutModelOf（二维分桶）里 materialKindOf(category)==="wood" 直接 continue
+     *   · layoutModelOf（二维分桶）里 isNestable2D(kind) 为假 → 跳过并计入 skippedRows
      *   · useWood1D / buildWoodGroups 只吃木方
      * 所以这条判据是路由的唯一依据，必须钉住（判错 = 木方进二维变假桶，或缺几何）。
      */
-    eq(R.materialKindOf("木方"), "wood", "★木方判为 wood（二维跳过它的依据）", "materialRules.ts:95");
+    eq(R.materialKindOf("木方"), "wood", "★木方判为 wood（二维跳过它，走一维）", "materialRules.ts:95");
     ok(R.materialKindOf("环保板材") !== "wood", "环保板材不是 wood（正常进二维）", "");
     ok(R.materialKindOf("海绵") !== "wood", "海绵不是 wood（正常进二维）", "");
+}
+
+/* ══════════════ 四之二、二维白名单（7 条）══════════════ */
+setGroup("四之二、二维排样白名单 isNestable2D");
+{
+    /*
+     * 用户 2026-11-14："有些数据根本不用排样、或者根本排不了样，要怎么控制。"
+     * 自动层的答案 = 白名单：二维只吃"面上的料"，其余默认不排。
+     */
+    eq(
+        ["board", "sponge", "leather", "fabric"].map((k) => R.isNestable2D(k)),
+        [true, true, true, true],
+        "★四种面料的料种都能进二维（板材/海绵/牛皮/革布）",
+        "materialRules.isNestable2D",
+    );
+    eq(
+        ["wood", "generic"].map((k) => R.isNestable2D(k)),
+        [false, false],
+        "★木方与五金/杂项不进二维",
+        "wood 走一维；generic 压根不排",
+    );
+    eq(R.isNestableAny("wood"), true, "木方需要排样（走一维）→ isNestableAny 为真", "");
+    eq(R.isNestableAny("generic"), false, "★五金/杂项不需要任何排样 → isNestableAny 为假", "");
+    eq(
+        ["打孔枪钉", "螺丝", "拉手", "脚", "五金件"].map((c) => R.isNestable2D(R.materialKindOf(c))),
+        [false, false, false, false, false],
+        "★真实五金类别（枪钉/螺丝/拉手/脚）一律判为不排样",
+        "用户截图里的行",
+    );
+    eq(
+        ["环保板材", "海绵", "头层牛皮", "人造革", "封板", "辅布"].map((c) => R.isNestable2D(R.materialKindOf(c))),
+        [true, true, true, true, true, true],
+        "★真实面料类别一律能进二维（含封板/辅布等同义写法）",
+        "materialKindOf 正则 :91-94",
+    );
+    eq(
+        R.isNestable2D("unknown-kind"),
+        false,
+        "白名单原则：不认识的料种返回 false（默认不排，误排代价更大）",
+        "materialRules.isNestable2D",
+    );
 }
 
 /* ══════════════ 五、边界（2 条）══════════════ */
