@@ -176,6 +176,15 @@ export type NestingPreview = {
      * 呈现层必须允许"没有统计"（那时不画 Nest 行，绝不显示 0.00%）。
      */
     stats?: NestingPlateMeta[];
+    /**
+     * 逐板元数据 —— **与最终结果的 costproPlates 同一实现、同一形状**（2026-11-15）。
+     *
+     * 为什么候选帧也要有它：`runner.bests` 存的是候选帧，用户点「停止」会把它落库。
+     *   以前候选帧缺这个字段 → 落库后 results 里的 costproPlates 被覆盖成空
+     *   → 变换卡反写利用率消失（sheets=1）或算错（sheets≥2 末张按 0）。
+     *   现在两帧都由 `place.buildPlateMetas` 产出，形状一致、可互换。
+     */
+    costproPlates?: NestingPlateMeta[];
 };
 
 /**
@@ -334,3 +343,37 @@ export type NestingUiState =
 export type NestingUiMap = Record<string, NestingUiState>;
 
 export const IDLE_STATE: NestingUiState = { status: "idle" };
+
+/**
+ * **能不能落库** —— 唯一判据（2026-11-15 新增）。
+ *
+ * 【为什么要一个守卫函数】
+ *   线上事故：用户点「停止」，`stopNesting` 把 `runner.bests` 里的**候选帧**落库，
+ *   而候选帧当时缺 `costproPlates` → 覆盖掉已保存的完整结果
+ *   → 变换卡反写利用率消失（单张板）或算错（多张板末张按 0）。
+ *   根因不是"哪个字段忘了填"，而是**没有一处明确回答"这份数据够不够落库"**：
+ *   `bests` 的类型声明是 NestingOutcome，实际装的却是过程快照 —— 类型在撒谎，
+ *   于是半成品畅通无阻地进了落库通道。
+ *
+ * 【口径】只有这四项齐全才算"可落库"：
+ *   · mode           —— 不知道是板材还是条带，画布画不出来
+ *   · sheets > 0     —— 没张数，用量/利用率无从算起
+ *   · placements 非空 —— 没有摆放，画布是空的
+ *   · costproPlates 非空 —— 没有逐板统计，反写利用率与逐板标注都会失真
+ *
+ * ⚠ 判据只在这里定义一次。任何"要不要落库/要不要算反写"的地方都调它，
+ *   不许各处自己拼条件（同一规则两处判 = 迟早漂移）。
+ */
+export function isPersistableOutcome(
+    o: Partial<NestingOutcome> | null | undefined,
+): o is NestingOutcome {
+    return !!(
+        o &&
+        (o.mode === "sheets" || o.mode === "strip") &&
+        Number(o.sheets) > 0 &&
+        Array.isArray(o.placements) &&
+        o.placements.length > 0 &&
+        Array.isArray(o.costproPlates) &&
+        o.costproPlates.length > 0
+    );
+}

@@ -69,7 +69,7 @@ import {
 } from "./business/layout/params";
 import { mergeOutcomeStats } from "./business/layout/mergeOutcome";
 import { bestOf, disposeAll, disposeNode, startRun, stopRun } from "./business/layout/runner";
-import { IDLE_STATE, type NestingOutcome, type NestingUiMap, type NestingUiState } from "./business/layout/types";
+import { IDLE_STATE, isPersistableOutcome, type NestingOutcome, type NestingUiMap, type NestingUiState } from "./business/layout/types";
 import { MediaViewer, type ViewerItem } from "./view/MediaViewer";
 import { Connections } from "./nodes/Connections";
 import { type ConnectionModel } from "./nodes/demoConnections";
@@ -502,6 +502,26 @@ export function EditorStage({
      */
     const persistOutcome = useCallback(
         (nodeId: string, outcome: NestingOutcome) => {
+            /*
+             * ★★ 2026-11-15 落库守卫（用户口径：稳定、明确、不静默）。
+             *
+             * 【守什么】只有 isPersistableOutcome 认可的**完整**结果才允许落库。
+             *   判据集中在 types.ts 一处（mode / sheets>0 / placements / costproPlates）。
+             *
+             * 【为什么必须拦】线上事故：点「停止」时 bests 里装的是候选帧，
+             *   候选帧缺 costproPlates → 覆盖已存结果 → 变换卡反写利用率消失或算错。
+             *   以前这里无条件写，坏数据能一路写进节点。
+             *
+             * 【为什么不静默】用户看得见结果"凭空消失"却没有任何提示 = 只能靠猜。
+             *   这里明确告知"没保存 + 为什么 + 原结果还在"，让用户知道下一步做什么。
+             */
+            if (!isPersistableOutcome(outcome)) {
+                patchNestingUi(nodeId, {
+                    status: "error",
+                    message: "这次排版只有过程解（缺逐板统计），已跳过保存；画面上仍是上一次保存的完整结果。请让它跑完或点「最佳效果」后再停止。",
+                });
+                return;
+            }
             const meta = runMetaRef.current.get(nodeId);
             if (!meta) return;
             /* ★ 结果键 = 桶 key（类别|名称|描述）：同类别多桶各存各的 */

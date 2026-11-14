@@ -14,6 +14,7 @@
     "check:portsel": "node scripts/assert-port-selection.mjs",
     "check:lengthsrc": "node scripts/assert-layout-length-source.mjs",
     "check:revutil": "node scripts/assert-reverse-util.mjs",
+    "check:parity": "node scripts/assert-preview-persist-parity.mjs",
     "check:usageparity": "node scripts/assert-actual-usage-parity.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

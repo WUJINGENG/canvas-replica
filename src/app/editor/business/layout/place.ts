@@ -84,6 +84,77 @@ export function stripContextOf(request: NestingRequest): StripContext {
     };
 }
 
+/**
+ * 逐板元数据构建 —— **唯一实现**（2026-11-15 从 normalizeOutcome 抽出）。
+ *
+ * 【为什么必须抽出来（真实的线上事故）】
+ *   候选帧（normalizePreview）和最终帧（normalizeOutcome）都要逐板元数据，但原来
+ *   只有最终帧建了 `costproPlates`，候选帧只有一个叫 `stats` 的**同义字段**。
+ *   结果：用户点「停止」→ stopNesting 把候选帧当完整结果落库 → costproPlates 被覆盖成空
+ *   → 变换卡的反写利用率**凭空消失**。实测（scripts 里已复现）：
+ *     · sheets=1 → 板材用量算成 0 → 建议直接消失
+ *     · sheets≥2 → 末张 usedMm 当 0 算 → 数值偏大（0.2252 变 0.3359）
+ *   根治办法不是"落库时再补一层"，而是**两种帧用同一份构建实现**，形状天然一致。
+ *
+ * @param bins       逐板统计数组。最终帧 = `record.bins`；候选帧 = `record.nestStats`
+ *                   （两者同构：都是后端 nestStats.js 的输出，只是字段名不同）
+ * @param rawList    原始摆位（**板内坐标**，算"板内已排长度"用）
+ * @param edge       板边距（mm）—— 画布可视坐标 = 板内坐标 + edge
+ * @param plateCount 画几个板框（= strip.plates.length）
+ * @param placements 已归一化的摆放（算每板件数与料名聚合）
+ */
+export function buildPlateMetas(
+    bins: readonly Record<string, unknown>[],
+    rawList: readonly unknown[],
+    edge: number,
+    plateCount: number,
+    placements: readonly { bin: number; rid: string }[],
+): NestingPlateMeta[] {
+    /* 板内已排长度：按**原始坐标**（buildVirtualStrip 之前）的真实顶点算，再 +edge
+       —— 与 solver.worker.ts:563 同口径（画布可视坐标 = 板内 + edge）*/
+    const rawByBin = new Map<number, number>();
+    for (let i = 0; i < rawList.length; i += 1) {
+        const raw = rawList[i] as Record<string, unknown>;
+        const binRaw = Number(raw.sheetIndex ?? raw.sheet ?? 0);
+        const bin = Number.isFinite(binRaw) ? Math.max(0, Math.trunc(binRaw)) : 0;
+        /* 后端 points 是**板内坐标**（未加板位移），直接可用 */
+        const mx = maxXOfPl(raw);
+        const fallback = Number((raw.translation as number[] | undefined)?.[0] ?? 0) || 0;
+        const right = mx ?? fallback;
+        if (right > (rawByBin.get(bin) ?? 0)) rawByBin.set(bin, right);
+    }
+
+    const num = (v: unknown): number | undefined => {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : undefined;
+    };
+
+    return Array.from({ length: plateCount }, (_unused, i) => {
+        const inPlate = placements.filter((p) => p.bin === i);
+        const bin = bins[i] ?? {};
+        /* 该板排了哪些料（照 solver.worker.ts:564：按名称聚合成 {name,qty}）*/
+        const agg = new Map<string, number>();
+        for (const p of inPlate) agg.set(p.rid, (agg.get(p.rid) ?? 0) + 1);
+
+        return {
+            index: num(bin.index) ?? i + 1,
+            name: bin.name ? String(bin.name) : undefined,
+            items: inPlate.length,
+            parts: [...agg.entries()].map(([name, qty]) => ({ name, qty })),
+            /* 板内已排 + edge（画布可视口径，solver.worker.ts:563）*/
+            usedMm: Math.round(((rawByBin.get(i) ?? 0) + edge) * 100) / 100,
+            utilization: num(bin.utilization),
+            fillDensity: num(bin.fillDensity),
+            nestLengthMm: num(bin.nestLengthMm),
+            partAreaMm2: num(bin.partAreaMm2),
+            sheetAreaMm2: num(bin.sheetAreaMm2),
+            hasOffcut: bin.hasOffcut === true,
+            /* ⚠ 兜底：官方 nestID 未透传（见 types.ts isLast 注释）→ 入参最后一张 */
+            isLast: i === plateCount - 1,
+        };
+    });
+}
+
 export function normalizePreview(
     record: RawEventRecord,
     ctx: StripContext,
@@ -97,16 +168,34 @@ export function normalizePreview(
     const isSheets = Array.isArray(layoutsRaw);
 
     const raw: NestingPlacementOut[] = [];
+    /**
+     * 原始摆放（**带 sheetIndex**）—— 给 buildPlateMetas 算"板内已排长度"用。
+     *
+     * ⚠ 必须是**原始点集**（有 points），不能传 collectRaw 的输出：
+     *   maxXOfPl 只看 raw.points，归一化对象里没有 points → 长度会算成 0。
+     *   候选帧的 items 散在各 layout.placed_items 里、本身不带板号，
+     *   所以这里补 sheetIndex，让下游能按板分组（与最终帧 resultRaw.placements 同形状）。
+     */
+    const rawItemsWithBin: Record<string, unknown>[] = [];
+    const pushRawItems = (items: unknown[], binIdx: number) => {
+        for (const it of items) {
+            if (it && typeof it === "object") {
+                rawItemsWithBin.push({ ...(it as Record<string, unknown>), sheetIndex: binIdx });
+            }
+        }
+    };
     if (isSheets) {
         (layoutsRaw as Record<string, unknown>[]).forEach((layout, binIdx) => {
             const items = layout && Array.isArray(layout.placed_items) ? (layout.placed_items as unknown[]) : [];
             raw.push(...collectRaw(items, ridByIndex, binIdx));
+            pushRawItems(items, binIdx);
         });
     } else {
         const items = Array.isArray(solution.layout?.placed_items)
             ? (solution.layout!.placed_items as unknown[])
             : [];
         raw.push(...collectRaw(items, ridByIndex, 0));
+        pushRawItems(items, 0);
     }
     if (!raw.length) return null;
 
@@ -138,6 +227,20 @@ export function normalizePreview(
          * ⚠ isLast 后端不产（nestStats.js:104-123）→ 这里**不猜**，留空。
          */
         ...(Array.isArray(record.nestStats) && record.nestStats.length ? { stats: toPlateStats(record.nestStats) } : {}),
+        /*
+         * ★ 2026-11-15：候选帧**也**产出逐板元数据，与最终帧同一实现（buildPlateMetas）。
+         *
+         * 为什么非加不可：`stopNesting` 会把候选帧当完整结果落库（runner.bests 存的就是它）。
+         *   原来这里没有 costproPlates → 落库后该字段被覆盖成空 → 反写利用率消失/算错。
+         *   数据本来就是齐的（候选帧有 nestStats + placements + edge），只是以前没组装。
+         */
+        costproPlates: buildPlateMetas(
+            (Array.isArray(record.nestStats) ? record.nestStats : []) as Record<string, unknown>[],
+            rawItemsWithBin,
+            ctx.edge,
+            strip.plates.length,
+            strip.placements,
+        ),
         /*
          * ★ live 帧才算重叠区域（照 geometry/live.ts + Workspace.tsx:536）：
          *   live = 过程快照、非可行解，零件可能互相压着（sparrowNativeService.js:13-14）；
@@ -254,55 +357,17 @@ export function normalizeOutcome(
 
     /**
      * 逐板元数据（照源项目 costproPlates：worker 的 sheetsMeta + 后端 bins[] 同一口径）。
-     * 后端 bins[] = nestStats.js 输出：{index,name,partCount,utilization(百分数),
-     *   fillDensity(百分数),nestLengthMm,partAreaMm2,sheetAreaMm2,hasOffcut}
-     * ⚠ 字段白名单要**全带**（AGENTS §11：挑字段会静默漏新字段 —— 牛皮用量公式
-     *   就是被 fillDensity/isLast 漏掉逼着前端自己重算的，WoodPage.jsx:456-467 记着这个坑）。
+     * ★ 2026-11-15：构建逻辑抽到 `buildPlateMetas`（**唯一实现**），这里只做调用 ——
+     *   候选帧走的是同一个函数，两种帧形状因此天然一致（见该函数注释里的事故说明）。
      */
     const officialBins = (Array.isArray(resultRaw.bins) ? resultRaw.bins : []) as Record<string, unknown>[];
-
-    /* 板内已排长度：按**原始坐标**（buildVirtualStrip 之前）的真实顶点算，再 +edge
-       —— 与 solver.worker.ts:563 同口径（画布可视坐标 = 板内 + edge）*/
-    const rawByBin = new Map<number, number>();
-    for (let i = 0; i < rawList.length; i += 1) {
-        const raw = rawList[i] as Record<string, unknown>;
-        const binRaw = Number(raw.sheetIndex ?? raw.sheet ?? 0);
-        const bin = Number.isFinite(binRaw) ? Math.max(0, Math.trunc(binRaw)) : 0;
-        /* 后端 points 是**板内坐标**（未加板位移），直接可用 */
-        const mx = maxXOfPl(raw);
-        const fallback = Number((raw.translation as number[] | undefined)?.[0] ?? 0) || 0;
-        const right = mx ?? fallback;
-        if (right > (rawByBin.get(bin) ?? 0)) rawByBin.set(bin, right);
-    }
-
-    const plates: NestingPlateMeta[] = strip.plates.map((_plate, i) => {
-        const inPlate = strip.placements.filter((p) => p.bin === i);
-        const bin = officialBins[i] ?? {};
-        const num = (v: unknown): number | undefined => {
-            const n = Number(v);
-            return Number.isFinite(n) ? n : undefined;
-        };
-        /* 该板排了哪些料（照 solver.worker.ts:564：按名称聚合成 {name,qty}）*/
-        const agg = new Map<string, number>();
-        for (const p of inPlate) agg.set(p.rid, (agg.get(p.rid) ?? 0) + 1);
-
-        return {
-            index: num(bin.index) ?? i + 1,
-            name: bin.name ? String(bin.name) : undefined,
-            items: inPlate.length,
-            parts: [...agg.entries()].map(([name, qty]) => ({ name, qty })),
-            /* 板内已排 + edge（画布可视口径，solver.worker.ts:563）*/
-            usedMm: Math.round(((rawByBin.get(i) ?? 0) + ctx.edge) * 100) / 100,
-            utilization: num(bin.utilization),
-            fillDensity: num(bin.fillDensity),
-            nestLengthMm: num(bin.nestLengthMm),
-            partAreaMm2: num(bin.partAreaMm2),
-            sheetAreaMm2: num(bin.sheetAreaMm2),
-            hasOffcut: bin.hasOffcut === true,
-            /* ⚠ 兜底：官方 nestID 未透传（见 types.ts isLast 注释）→ 入参最后一张 */
-            isLast: i === strip.plates.length - 1,
-        };
-    });
+    const plates: NestingPlateMeta[] = buildPlateMetas(
+        officialBins,
+        rawList,
+        ctx.edge,
+        strip.plates.length,
+        strip.placements,
+    );
 
     /**
      * 整体汇总（照 solver.worker.ts:568-583 **整套**算，不挑字段）：
