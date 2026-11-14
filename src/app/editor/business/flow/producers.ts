@@ -18,7 +18,7 @@
  */
 import type { NodeModel } from "../../nodes/nodeModel";
 import { businessOf } from "../types";
-import { tableConfigOf } from "../../nodes/table/tableModel";
+import { ridOfTaskRow, tableConfigOf } from "../../nodes/table/tableModel";
 import type { FlowSource, SourceProducer } from "./source";
 import { nodeTypeOf } from "./source";
 import { utilIdentityKey } from "../layout/metrics";
@@ -82,31 +82,67 @@ const imageProducer: SourceProducer = (node) => {
     return out;
 };
 
-/** 图纸 DXF：一份原始数据 = 一份图纸（rows 是解析出来的行，随身份一起走）*/
+/**
+ * 图纸 DXF：产出**两份不同语义**的原始数据（2026-11-14 拆分，用户裁定 C）。
+ *
+ * 【为什么原来那份要拆】
+ *   原来只产一份 `sourceKind:"dxf"`，payload 里同时塞 `rows`（12 列行）和
+ *   `parts`（裁片几何）—— 可节点声明明明是**两个输出口**（panelNodes.tsx:40-41
+ *   「行数据」+「裁片几何」）。一份数据挂两个口的语义，后果是：
+ *     · fromPort 没法标（一份数据对两个口，只能随便写一个）
+ *     · 下游只能"混着取再各挑字段"：review.ts 取 payload.rows、queries.ts 取
+ *       payload.parts —— 这正是审计说的"契约与数据流两套真相"
+ *     · 用户把 DXF 连到哪个口，决定不了数据走哪条路
+ *
+ * 【拆成什么】
+ *   ① 行：每行一个 source，`sourceKind:"rows"`，payload = {rid, c}
+ *      与 rowsProducer（核对表/用料表）**同一套形态** → 下游不再需要 dxf 特例。
+ *      identity 用 `ridOfTaskRow(sha, index)`，与核对表现有行 rid 完全一致，
+ *      所以已有的行绑定、利用率反写不会因为这次拆分而失效。
+ *   ② 几何：一个 source，`sourceKind:"dxf"`，payload = {sha256, path, parts}。
+ *      为什么不叫 "parts"：`queries.ts:417` 的 parts 分支处理的是**轮廓**的
+ *      贝塞尔几何（图片坐标、y 向下），与 DXF 的 pieceName+points 结构不同，
+ *      套同一个 sourceKind 会把两条路搅在一起。
+ *
+ * 【关联改动（必须一起，否则中间状态会断数据）】
+ *   · review.ts 的 `else if (sourceKind === "dxf")` 分支 → 删（行统一走 rows）
+ *   · sheet.ts / contours.ts 里 `|| sourceKind === "dxf"` 的筛选 → 去掉
+ *   · layout.ts / queries.ts 把 dxf 当几何的地方 → **不动**（几何仍是 dxf 形态）
+ */
 const dxfProducer: SourceProducer = (node) => {
     const biz = businessOf(node) as
         | { dxf?: { sourceSha256?: string }; rows?: { c?: string[] }[]; attachment?: { path?: string } }
         | undefined;
     const sha = String(biz?.dxf?.sourceSha256 ?? "").trim();
     if (!sha) return []; // 还没解析 → 没有原始数据
-    const rows = (biz?.rows ?? []).map((r) => (Array.isArray(r?.c) ? r.c.map((x) => String(x ?? "")) : []));
-    /**
-     * ★ 几何随身份一起走（2026-11-09 补）。
-     *   以前只传 {sha256, rows}：下游（排版）拿不到点集，无法排样。
-     *   parts 从**已解析的缓存**同步取（解析在卡片挂载/上传时已经做过），
-     *   取不到就是 null —— 不在这里触发解析（producer 是同步纯函数）。
-     */
-    const path = String(biz?.attachment?.path ?? "");
-    const parts = path ? cachedDxfParts(path) : null;
-    return [
-        {
+    const out: FlowSource[] = [];
+
+    /* ① 行：与核对表同形态（每行一份，身份 = 行 rid）*/
+    (biz?.rows ?? []).forEach((r, index) => {
+        const rid = ridOfTaskRow(sha, index);
+        out.push({
             fromNodeId: node.id,
             fromPort: "rows",
-            sourceKind: "dxf",
-            identity: sha,
-            payload: { sha256: sha, rows, path, parts: parts ?? [] },
-        },
-    ];
+            sourceKind: "rows",
+            identity: rid,
+            payload: { rid, c: Array.isArray(r?.c) ? r.c.map((x) => String(x ?? "")) : [] },
+        });
+    });
+
+    /**
+     * ② 几何：随图纸身份一起走（2026-11-09 的教训：只传 sha 的话下游拿不到点集，
+     *   无法排样）。parts 从**已解析的缓存**同步取（解析在卡片挂载/上传时已做过）；
+     *   取不到就是空数组 —— 不在这里触发解析（producer 是同步纯函数）。
+     */
+    const path = String(biz?.attachment?.path ?? "");
+    out.push({
+        fromNodeId: node.id,
+        fromPort: "parts",
+        sourceKind: "dxf",
+        identity: sha,
+        payload: { sha256: sha, path, parts: path ? (cachedDxfParts(path) ?? []) : [] },
+    });
+    return out;
 };
 
 /**

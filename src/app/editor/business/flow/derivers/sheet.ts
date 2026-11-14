@@ -63,7 +63,7 @@ const derive: Deriver = (node, sources, _ctx) => {
     const existing = cfg.rowCards;
 
     /* ① 当前来源集合（只看 rows 形态：用料表的上游是核对表的行）*/
-    const rowSources = sources.filter((s) => s.sourceKind === "rows" || s.sourceKind === "dxf");
+    const rowSources = sources.filter((s) => s.sourceKind === "rows");
     const wanted = new Set<string>(); // 期望存在的派生行号
 
     /* ② 先按现有顺序保留：人工行 + 仍能对上来源的派生行（**顺序不改**）*/

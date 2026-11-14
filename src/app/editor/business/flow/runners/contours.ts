@@ -27,7 +27,7 @@ registerTaskRunner("extract-contours", async (raw, ctx) => {
 
     /* 行的原始数据（来自连着的核对表）*/
     const sources = collectInboundSources(nodes, connections, node.id, SOURCE_PRODUCERS);
-    const rowSources = sources.filter((s) => s.sourceKind === "rows" || s.sourceKind === "dxf");
+    const rowSources = sources.filter((s) => s.sourceKind === "rows");
     const rows = rowSources.map((s) => {
         const payload = s.payload as { rid?: string; c?: string[]; box?: number[] };
         return {

@@ -18,7 +18,7 @@
  *   ★ 所以"人工行"不是没有来源的孤儿，而是"以自己为源头的行"。
  */
 import { REVIEW_HEADERS } from "../../reviewRows";
-import { ridOfTaskRow, tableConfigOf, type TableRowCard } from "../../../nodes/table/tableModel";
+import { tableConfigOf, type TableRowCard } from "../../../nodes/table/tableModel";
 import { setTableShape } from "../../../nodes/table/tableOps";
 import { registerDeriver, type Deriver } from "../derive";
 
@@ -65,19 +65,23 @@ const derive: Deriver = (node, sources, _ctx) => {
                     ? { box: [payload.box[0], payload.box[1], payload.box[2], payload.box[3]] as RowBox4 }
                     : {}),
             });
-        } else if (source.sourceKind === "dxf") {
-            const payload = source.payload as { rows?: string[][] };
-            (payload.rows ?? []).forEach((cells, index) => {
-                const rowId = `dxf-${index}`;
-                live.add(`${source.fromNodeId}|${rowId}`);
-                seeds.push({
-                    rid: ridOfTaskRow(source.identity, index),
-                    c: Array.isArray(cells) ? cells.map((x) => String(x ?? "")) : [],
-                    fromNodeId: source.fromNodeId,
-                    rowId,
-                });
-            });
         }
+        /*
+         * ★2026-11-14 删掉了原来的 `else if (source.sourceKind === "dxf")` 整段分支
+         *   （用户裁定 C 的关联改动）。
+         *
+         * 为什么能删：DXF 的行现在由 dxfProducer 直接产成**标准 rows 形态**
+         *   （payload = {rid, c}，identity = ridOfTaskRow(sha, index)），
+         *   走上面同一个 rows 分支就够了 —— 不再需要为 DXF 开特例。
+         *   这正是拆分的目的：**同一件事只留一条处理路径**。
+         *
+         * 影响面（已核实）：
+         *   · 行 rid 不变（仍是 ridOfTaskRow(sha,index)）→ 轮廓绑定 partRowId、
+         *     利用率反写都不受影响
+         *   · 来源身份 src.identity 从 `<节点>|dxf-<序号>` 变成 `<节点>|<rid>`
+         *     → 老核对表里的 DXF 派生行会被判"来源已变"而重建一次（用户确认：老数据不管）
+         *   · DXF 的**几何**仍然走 sourceKind:"dxf"（layout.ts / queries.ts 那两处不动）
+         */
     }
 
     /* ② 保留：自有行（真身）+ 来源仍存在的投影行；**顺序沿用原有顺序** */
