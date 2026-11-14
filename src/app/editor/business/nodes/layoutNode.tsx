@@ -41,6 +41,7 @@ import { CONTOUR_ICONS } from "./contourIcons";
 import { businessOf, withBusiness, type BusinessLayoutParams, type BusinessLayoutContainer } from "../types";
 import { layoutModelOf } from "../flow/queries";
 import { BOARD_PRESETS, DEFAULT_LAYOUT_PARAMS, TIME_PRESETS } from "../layout/params";
+import { isExcluded, toggleExcluded } from "../layout/buckets";
 import { LayoutStage } from "../layout/LayoutStage";
 import { normalizePolygonToOrigin } from "../layout/virtualStrip";
 /* 一维排版（木方）面板：算法移植自源码 wood-layout/layout.js */
@@ -120,6 +121,30 @@ export function LayoutNode({ node }: NodeBodyProps) {
         if (!list.length) return null;
         return list.find((g) => g.key === activeBucketKey) ?? list[0] ?? null;
     }, [model.groups, activeBucketKey]);
+
+    /**
+     * 点桶标题：**排除 / 恢复**该桶（用户 2026-11-14："用户控制哪些数据需要排版"）。
+     *
+     * 一次写入做两件事，都走同一条 updateNode 通道：
+     *   ① 切换 excludedBuckets（用户设定，落库；判定只在 layoutModelOf 里生效）
+     *   ② 排除时**连带删掉该桶的 results** —— 反推利用率遍历的是 results 不是 groups，
+     *      不删就会出现"已排除却还在反推、还在写利用率"。
+     *      恢复时结果本来就没有了，重排一次即可（结果是可重算的派生品）。
+     */
+    const toggleBucketExcluded = (key: string) => {
+        if (!editable) return;
+        const nextExcluded = toggleExcluded(businessOf(node)?.layout?.excludedBuckets, key);
+        const nowExcluded = nextExcluded.includes(key);
+        doc.updateNode(node.id, (n) => {
+            const prev = businessOf(n)?.layout ?? {};
+            const nextResults = { ...(prev.results ?? {}) };
+            if (nowExcluded) delete nextResults[key];
+            return withBusiness(n, {
+                layout: { ...prev, excludedBuckets: nextExcluded, results: nextResults },
+            });
+        });
+        /* 不另造提示通道（本卡只有 containerNotice，语义不同）：桶变灰 + title 已是反馈 */
+    };
 
     const patch = (p: Partial<BusinessLayoutParams>) => {
         if (!editable) return;
@@ -435,20 +460,54 @@ export function LayoutNode({ node }: NodeBodyProps) {
                               以前硬取第一个桶，其余桶没有入口。这里用项目现成的分段控件
                               （.biz-panel-seg，与轮廓卡的多图切换同一个类、同一套数值），不新增样式。
                             */}
-                            {dim === "2d" && model.groups.length > 1 ? (
+                            {/*
+                             * 桶条（2026-11-14 加"排除"能力）：每个桶上都有删除入口，
+                             * 用户可控制哪些数据参与排版 —— "不是所有数据都要"。
+                             *
+                             * ★为什么不把"点整个标题"直接做成删除：
+                             *   点标题原本是**选中该桶**（用户 2026-11-11 定稿「点哪个排哪个」），
+                             *   直接改成删除会把选中功能弄没（退化）。
+                             *   所以：正常桶 = 点标题选中 / 点标题右侧 × 排除；
+                             *         已排除桶 = 灰态删除线，点整块即恢复（它不在候选里，选中无意义）。
+                             */}
+                            {dim === "2d" && model.groups.length + model.excludedGroups.length > 1 ? (
                                 <div className="layout-bucket-switch biz-panel-seg" {...V}>
-                                    {model.groups.map((g) => (
-                                        <button
-                                            key={g.key}
-                                            type="button"
-                                            className={g.key === group?.key ? "on" : ""}
-                                            title={`${g.category} · ${g.name}${g.desc ? " · " + g.desc : ""}（${g.parts.length} 种零件 / ${g.totalQty} 件）`}
-                                            onClick={() => setActiveBucketKey(g.key)}
-                                            {...V}
-                                        >
-                                            <em {...V}>{g.name || g.category}</em>
-                                        </button>
-                                    ))}
+                                    {[...model.groups, ...model.excludedGroups].map((g) => {
+                                        const off = isExcluded(businessOf(node)?.layout?.excludedBuckets, g.key);
+                                        return (
+                                            <button
+                                                key={g.key}
+                                                type="button"
+                                                className={off ? "" : g.key === group?.key ? "on" : ""}
+                                                style={off ? { opacity: 0.45, textDecoration: "line-through" } : undefined}
+                                                title={
+                                                    off
+                                                        ? `已排除：不参与排版与反推 · 点击恢复（${g.category} · ${g.name}${g.desc ? " · " + g.desc : ""}）`
+                                                        : `${g.category} · ${g.name}${g.desc ? " · " + g.desc : ""}（${g.parts.length} 种零件 / ${g.totalQty} 件）· 右侧 × 可排除`
+                                                }
+                                                onClick={() => (off ? toggleBucketExcluded(g.key) : setActiveBucketKey(g.key))}
+                                                {...V}
+                                            >
+                                                <em {...V}>{g.name || g.category}</em>
+                                                {off ? null : (
+                                                    <span
+                                                        role="button"
+                                                        aria-label="排除该桶"
+                                                        title="排除：不参与排版与反推（可再点恢复）"
+                                                        /* 阻止冒泡：否则会先选中再排除，视觉闪一下 */
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            toggleBucketExcluded(g.key);
+                                                        }}
+                                                        style={{ marginLeft: 6, opacity: 0.6 }}
+                                                        {...V}
+                                                    >
+                                                        ×
+                                                    </span>
+                                                )}
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             ) : null}
 

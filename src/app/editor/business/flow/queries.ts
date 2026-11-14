@@ -13,6 +13,7 @@ import { COL } from "../reviewRows";
 import type { ConnectionModel } from "../../nodes/demoConnections";
 import type { ReviewRow } from "../reviewRows";
 import { businessOf } from "../types";
+import { filterBuckets, isExcluded } from "../layout/buckets";
 import { framesKeyOf } from "../contour/frames";
 import type { BusinessContourSource } from "../types";
 import {
@@ -21,7 +22,14 @@ import {
     materialDescOf,
     bucketKeyOf,
 } from "../layout/materialRules";
-import { collectInboundSources, nodeTypeOf, sourcesAtPort, type FlowSource } from "./source";
+import {
+    collectInboundSources,
+    nodeTypeOf,
+    sourcesAtPort,
+    sourcesAtPorts,
+    LAYOUT_ROW_PORTS,
+    type FlowSource,
+} from "./source";
 import { contoursToParts } from "../layout/contourParts";
 import { SOURCE_PRODUCERS } from "./producers";
 
@@ -49,6 +57,16 @@ export function sourcesAtPortOf(
     portId: string,
 ): FlowSource[] {
     return sourcesAtPort(nodes, connections, nodeId, SOURCE_PRODUCERS, portId);
+}
+
+/** 多口并集版（排版「排样数据」= rows + 旧 sheet；见 source.ts:LAYOUT_ROW_PORTS）*/
+export function sourcesAtPortsOf(
+    nodes: readonly NodeModel[],
+    connections: readonly ConnectionModel[],
+    nodeId: string,
+    portIds: readonly string[],
+): FlowSource[] {
+    return sourcesAtPorts(nodes, connections, nodeId, SOURCE_PRODUCERS, portIds);
 }
 
 /** 把 rows 类来源解析成"行 + 行所属的底图路径"（轮廓绑定/配对用）*/
@@ -303,6 +321,12 @@ export type LayoutGroup = {
 
 export type LayoutModel = {
     groups: LayoutGroup[];
+    /**
+     * 被用户排除的桶（2026-11-14）。
+     * 只给卡片渲染成"灰态可恢复"；**不参与排样、不参与反推** ——
+     * 那些消费方只吃 groups。"是否参与"的判定只此一处（layoutModelOf）。
+     */
+    excludedGroups: LayoutGroup[];
     /** 有没有收到行数据（核对表）*/
     hasRows: boolean;
     /** 有没有收到几何（DXF 裁片 / 轮廓）*/
@@ -333,7 +357,12 @@ export function layoutModelOf(
      *     parts 口 ← DXF / 轮廓（几何，用来把行匹配到片名）
      *   混着取会导致"接到 parts 口上的行也被当成行数据"这种串味。
      */
-    const rowSources = sourcesAtPortOf(nodes, connections, nodeId, "rows");
+    /*
+     * 行数据取「排样数据」口（rows + 旧 sheet 并集，按身份去重）。
+     * 2026-11-14 端口语义合并：核对表与用料表本来就是同一套 12 列行，
+     * 连线落在哪个口都该出数据 —— 一维/二维由**类别**路由，不由端口路由。
+     */
+    const rowSources = sourcesAtPortsOf(nodes, connections, nodeId, LAYOUT_ROW_PORTS);
     const geoSources = sourcesAtPortOf(nodes, connections, nodeId, "parts");
 
     /* ① 几何索引：片名 → 点集（DXF 优先；轮廓的像素坐标暂不换算，见下）*/
@@ -424,6 +453,13 @@ export function layoutModelOf(
         /* 物料描述：按备注解析（系数/板规格都从这条路来，必须与反推利用率同源）*/
         const remark = String(cells[COL.remark] ?? "");
         const kind = materialKindOf(category);
+        /*
+         * ★ 二维**不吃木方**（2026-11-14，随端口合并一起定）。
+         *   木方是条状料，走一维（layout/wood1d.ts）—— 在二维里它只会变成一个
+         *   永远缺几何的假桶（二维排样按板材面积算，木方按长度算，混不得）。
+         *   口径判据复用 materialKindOf（materialRules.ts 唯一实现），不新写规则。
+         */
+        if (kind === "wood") continue;
         const rp = parseRemarkParams(remark, category);
         const desc = materialDescOf(kind, cells, rp);
         const key = bucketKeyOf(category, name, desc);
@@ -456,8 +492,20 @@ export function layoutModelOf(
     const geometryFrom: LayoutModel["geometryFrom"] =
         sawDxf && sawContour ? "mixed" : sawDxf ? "dxf" : sawContour ? "contour" : "none";
 
+    /*
+     * 用户排除的桶（2026-11-14）：在**唯一 owner** 这里分两份返回。
+     *   groups         = 参与排样/反推的桶（执行方只吃这份）
+     *   excludedGroups = 只给卡片画灰态、供恢复
+     * 这样"排除"的判定只存在这一处，消费方不需要各自判名单。
+     */
+    const allGroups = [...groups.values()].sort((a, b) => a.category.localeCompare(b.category, "zh-CN"));
+    /* 排除名单存在本节点自己的 business.layout 上（用户设定，落库；见 types.BusinessLayout）*/
+    const self = nodes.find((n) => n.id === nodeId);
+    const excludedKeys = businessOf(self ?? ({} as never))?.layout?.excludedBuckets;
+
     return {
-        groups: [...groups.values()].sort((a, b) => a.category.localeCompare(b.category, "zh-CN")),
+        groups: filterBuckets(allGroups, excludedKeys),
+        excludedGroups: allGroups.filter((g) => isExcluded(excludedKeys, g.key)),
         hasRows,
         hasGeometry: sawDxf || sawContour,
         geometryFrom,

@@ -493,6 +493,21 @@ export type BusinessLayout = {
     params?: BusinessLayoutParams;
     /** 分类 → 结果（只保留算过的组） */
     results?: Record<string, BusinessLayoutResult>;
+    /**
+     * 被用户排除的**桶键**（2026-11-14，用户："源头数据来，用户控制是否处理"）。
+     *
+     * 桶键 = 类别|名称|物料描述（materialRules.bucketKeyOf，稳定 —— 行改了键也大概率不变）。
+     *
+     * 【为什么存键、过滤只写一处】
+     *   分桶的唯一 owner 是 flow/queries.layoutModelOf，排除就在那里过滤一次：
+     *   卡片桶条、排样执行、反推利用率全都消费它的输出 → 自动一致。
+     *   若把判名单散到各消费方，就是"同一件事三处判"，必漂移。
+     * 【为什么排除时连带删该桶 results】
+     *   反推利用率（producers.layoutUtil）遍历的是 results 不是 groups；
+     *   留着旧结果 = 排除了还在反推还在写利用率。删掉 = 所有下游自然消失，
+     *   恢复排样时重新点一次即可（结果本来就是可重算的派生品）。
+     */
+    excludedBuckets?: string[];
     /** 手导容器轮廓（可多张） */
     containers?: BusinessLayoutContainer[];
     /**

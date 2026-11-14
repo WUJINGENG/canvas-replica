@@ -22,7 +22,7 @@ import { tableConfigOf } from "../../nodes/table/tableModel";
 import type { FlowSource, SourceProducer } from "./source";
 import { nodeTypeOf } from "./source";
 import { utilIdentityKey } from "../layout/metrics";
-import { sourcesAtPort } from "./source";
+import { LAYOUT_ROW_PORTS, sourcesAtPorts } from "./source";
 import { buildWoodGroups, layoutWood, DEFAULT_KERF_MM } from "../layout/wood1d";
 import { parseRemarkParams, polygonAreaMm2, solveUtilization2D } from "../layout/util2d";
 import { materialDescOf, materialKindOf } from "../layout/materialRules";
@@ -222,12 +222,15 @@ const nestingProducer: SourceProducer = (node, ctx) => {
     const out: FlowSource[] = [];
 
     /* ══════ 一维（木方）══════
-     * 只读「用料表行」口（第 3 步：一维专用口）；反推算法在 layout/wood1d.ts。
+     * 行数据取「排样数据」口（rows + 旧 sheet 并集）。
+     * 2026-11-14：一维/二维由**类别**路由（buildWoodGroups 内部只吃"木方"，
+     * 与本文件 L32-33 的 WOOD_CATEGORY 同口径），不由端口路由 ——
+     * 所以表连哪个口都能出数据，口名不再要求用户理解内部规则。
      */
     const wood = layout?.wood;
     const sets = Math.max(1, Math.round(Number(wood?.sets) || 1));
     const kerfMm = Number(wood?.kerfMm) > 0 ? Number(wood?.kerfMm) : DEFAULT_KERF_MM;
-    const woodRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "sheet")
+    const woodRows = sourcesAtPorts(ctx.nodes, ctx.connections, node.id, ctx.producers, LAYOUT_ROW_PORTS)
         .filter((s) => s.sourceKind === "rows")
         .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
     if (woodRows.length) {
@@ -274,12 +277,14 @@ const nestingProducer: SourceProducer = (node, ctx) => {
 
     if (bucketKeys.length) {
         /*
-         * 二维的行取自**核对表**（rows 口）—— 用户 2026-11-11 确认：
-         * 「核对表也用这些数据，只是刚才没有填」。
-         *   反推利用率需要的 备注（解析板规格→系数）与 利用率列，核对表里**本来就有**，
+         * 二维的行取自「排样数据」口（rows + 旧 sheet 并集）—— 与分桶同源
+         * （flow/queries.ts layoutModelOf 用的就是同一个口清单 LAYOUT_ROW_PORTS），
+         * 两边不同源就会"排的是这批料、反推的是那批料"。
+         * 用户 2026-11-11 确认：「核对表也用这些数据，只是刚才没有填」——
+         *   反推利用率需要的 备注（解析板规格→系数）与 利用率列，表里**本来就有**，
          *   只是要用户填；没填时按类别默认系数、利用率按 1 兜底（引擎同款兜底）。
          */
-        const tableRows = sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows")
+        const tableRows = sourcesAtPorts(ctx.nodes, ctx.connections, node.id, ctx.producers, LAYOUT_ROW_PORTS)
             .filter((s) => s.sourceKind === "rows")
             .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
         /* ⚠ 不再需要材料宽：布类/革类的门幅已含在 fabricCoeff 里，板材看板长板宽（layout/usage.ts 内部取）*/
@@ -378,9 +383,14 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                  *   · layoutUsageOf 的约定是"三条最后都 ÷ 生产套数"（usage.ts:21）
                  *     → 传 1 就等于**没除**，排版用量是 N 套、净用量是单套
                  *   · 反推利用率 = 单套净用量 ÷ N套用量 → **偏小 N 倍**
-                 * 原来这里写死 `sets: 1`，5 套时利用率会小 5 倍（算出来的价格/张数全跟着错）。
+                 *
+                 * ⚠ 路径是 `layout.params.sets`（二维套数），**不是** `layout.sets`——
+                 *   BusinessLayout 上没有顶层 sets（types.ts:491-511 可查）。
+                 *   我第一版写成 `layout.sets` 并加类型断言绕过了 tsc，
+                 *   实际永远读到 undefined → 落回 1 → 等于没修。教训：断言会盖住路径错误。
+                 *   （`layout.wood.sets` 是一维的生产套数，与这里无关，别混。）
                  */
-                sets: Math.max(1, Math.round(Number((layout as { sets?: number } | undefined)?.sets) || 1)),
+                sets: Math.max(1, Math.round(Number(layout?.params?.sets) || 1)),
             });
 
             const solved = solveUtilization2D({ category, rows: rowsOfBucket, usage });

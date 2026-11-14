@@ -34,7 +34,7 @@
  *   本 derive 只保证"不残留旧结果"，不发起排样。
  */
 import { businessOf, withBusiness } from "../../types";
-import { sourcesOfPort } from "../source";
+import { LAYOUT_ROW_PORTS, sourcesOfPort, sourcesOfPorts } from "../source";
 import { registerDeriver } from "../derive";
 
 registerDeriver("nesting", (node, sources) => {
@@ -46,7 +46,12 @@ registerDeriver("nesting", (node, sources) => {
      * ⚠ 用引擎传进来的 `sources` 快照筛，**不**拿 ctx 回头重扫连线 ——
      *   重扫会让"哪些源存在"出现第二份事实（引擎那份 + 自己那份），还可能不同步。
      */
-    const rowSources = sourcesOfPort(sources, "rows");
+    /*
+     * 行数据按「排样数据」口取（rows + 旧 sheet 合并，见 source.ts:LAYOUT_ROW_PORTS）。
+     * 2026-11-14：两种表本来就是同一套 12 列行，连线落在哪个口都该有数据 ——
+     * 一维/二维由**类别**路由，不由端口路由。
+     */
+    const rowSources = sourcesOfPorts(sources, LAYOUT_ROW_PORTS);
     const geoSources = sourcesOfPort(sources, "parts");
 
     const hasData = rowSources.some((s) => s.sourceKind === "rows");

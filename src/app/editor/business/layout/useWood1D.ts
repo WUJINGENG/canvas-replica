@@ -18,7 +18,8 @@ import { useCallback, useMemo, useState } from "react";
 import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeModel } from "../../nodes/nodeModel";
 import { businessOf, withBusiness } from "../types";
-import { sourcesAtPortOf } from "../flow/queries";
+import { sourcesAtPortsOf } from "../flow/queries";
+import { LAYOUT_ROW_PORTS } from "../flow/source";
 import { COL } from "../reviewRows";
 import { buildOneDPlan, buildWoodGroups, findFlattenSets, DEFAULT_KERF_MM, type OneDPlan } from "./wood1d";
 
@@ -77,15 +78,18 @@ export function useWood1D(node: NodeModel, enabled: boolean): Wood1DState {
     );
 
     /**
-     * 上游 12 列行：只读接在「用料表行」口上的线（唯一读法 sourcesAtPortOf）。
+     * 上游 12 列行：取「排样数据」口（rows + 旧 sheet 并集去重，唯一读法 sourcesAtPortsOf）。
      *
-     * ★ 2026-11-11 第 3 步：一维从共用口改成**专用口** sheet。
-     *   验收口径（用户定）：一维只吃用料表，二维只吃核对表 —— 两张表同时接也不干扰。
-     * 不判重、不取舍、不告警 —— 接了几份就处理几份（D2 口径）。
+     * ★ 2026-11-14 端口合并：原先是"一维只吃 sheet 口、二维只吃 rows 口"，
+     *   但两种表是同一套 12 列行，靠端口区分逼用户猜 —— 实测连错口就没数据。
+     *   现在一维/二维都从同一个行口取数，再由**类别**路由：
+     *     · 一维面板只显示"木方"（hasWoodRow / buildWoodGroups 内部过滤）
+     *     · 二维分桶排掉"木方"（layoutModelOf 里 materialKindOf 判定）
+     * 读取用 LAYOUT_ROW_PORTS 常量（唯一清单），老画布 toPort:"sheet" 照样读到。
      */
     const rows = useMemo<string[][]>(() => {
         if (!enabled) return [];
-        return sourcesAtPortOf(doc.allNodes(), conns, node.id, "sheet")
+        return sourcesAtPortsOf(doc.allNodes(), conns, node.id, LAYOUT_ROW_PORTS)
             .filter((s) => s.sourceKind === "rows")
             .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
     }, [doc, conns, node.id, enabled]);

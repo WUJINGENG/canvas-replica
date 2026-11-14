@@ -34,30 +34,43 @@ export const LAYOUT_BUSINESS_NODES: BusinessNodeSpec[] = [
              */
             defaultSize: { width: 360, height: 520 },
             /*
-             * 【两个行入口，各喂一维/二维（用户 2026-11-11 定稿 D1）】
-             *   rows  ← 核对表：二维排样的分桶依据（类别/名称/尺寸/数量）
-             *   sheet ← 用料表：一维木方的数据源（尺寸 + 备注里的原料长度）
-             * 分两个口而不是共用一个，是为了让"一维吃哪张表、二维吃哪张表"写进架构，
-             * 而不是靠读取代码里"取第一个"的隐含顺序（那正是两维打架的根因）。
+             * 【端口语义（2026-11-14 合并，用户 2026-11-14 定稿）】
              *
-             * ⚠ sheet 口的 type 用 table：用料表有「表格」和「行」两个输出，
-             *   这里要的是整张「表格」那个出口（类型 table）。从「行」口（json）拉过来接不上，
-             *   这是有意的 —— 要的就是"整张表"，不是零散行。
+             * 以前按**来源节点类型**分两个行口：
+             *   rows  ← 核对表（二维分桶）      sheet ← 用料表（一维木方）
+             * 但两种表本来就是**同一套 12 列行**（flow/derivers/sheet.ts:17 原话），
+             * 口名把内部路由（一维/二维）泄露成了"用户必须猜"的连线规则 ——
+             * 实测连错口就没数据，语义混乱。
+             *
+             * 现在合成**一个行口**：
+             *   rows  「排样数据」← 核对表 / 用料表 / 变换（任何产 12 列行的表）
+             *   parts 「零件几何」← DXF / 轮廓（几何）
+             * 一维/二维由**类别**路由（木方 → 一维；其余 → 二维），不由端口路由。
+             *
+             * ⚠ 老画布的连线 toPort 还写着 "sheet"（不再有端口规格）：
+             *   · 数据侧：读取走 flow/source.ts 的 LAYOUT_ROW_PORTS（rows ∪ sheet 并集去重）→ 照常有数据
+             *   · 渲染侧：connectionGeometry.portOffset 对未知端口**返回 0**（锚点回卡片中心，不崩不悬空，已核对实现）
+             *   所以摘口是安全的；等老画布都重连后可再删兼容读取。
              */
             inputs: [
-                { id: "rows", title: "核对表行", type: "table", multiple: true },
-                { id: "sheet", title: "用料表行", type: "table" },
+                { id: "rows", title: "排样数据", type: "table", multiple: true },
                 { id: "parts", title: "零件几何", type: "json", multiple: true },
             ],
             outputs: [{ id: "usage", title: "利用率", type: "table", multiple: true }],
         },
         menu: { label: "排版", icon: QUICK_MENU_ICONS.TABLE },
-        /* rows ← 核对表（二维）；sheet ← 用料表（一维）；parts ← DXF / 轮廓（几何）。
-           BUSINESS_FLOW: review → nesting、sheet → nesting、dxf → nesting、contour → nesting */
+        /*
+         * 端口契约（2026-11-14 合并后）：一个行口 + 一个几何口。
+         *   rows ← 核对表 / 用料表 / 变换（都能产出 12 列行；accepts 决定吸附候选，
+         *          见 connectionSnap.ts:39 —— 把 sheet 也加进来，用料表才吸附得到这个口）
+         *   parts ← DXF / 轮廓
+         * ⚠ sheet 口已摘除，但老画布连线 toPort:"sheet" 仍被读取侧兼容
+         *   （flow/source.ts LAYOUT_ROW_PORTS），见上面 inputs 注释。
+         *   BUSINESS_FLOW: review → nesting、sheet → nesting、dxf/contour → nesting 不变。
+         */
         ports: {
             inputs: {
-                rows: { accepts: ["review"] },
-                sheet: { accepts: ["sheet"] },
+                rows: { accepts: ["review", "sheet", "transform"] },
                 parts: { accepts: ["dxf", "contour"] },
             },
         },

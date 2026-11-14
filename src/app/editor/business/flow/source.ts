@@ -173,6 +173,52 @@ export function sourcesAtPort(
     return sourcesOfPort(collectInboundSources(nodes, connections, nodeId, producers), portId);
 }
 
+/**
+ * **同一语义数据的多个入口口，合并取数**（2026-11-14 端口语义合并的第 1 步）。
+ *
+ * 背景（用户实测暴露的混乱）：排版卡曾按"来源节点类型"分口
+ * （rows←核对表、sheet←用料表），但两种表本来就是**同一套 12 列行**
+ * （flow/derivers/sheet.ts:17 原话），口名把内部路由（一维/二维）泄露成了
+ * 用户必须理解的连线规则 —— 连错口就没数据。
+ *
+ * 目标形态是合成一个「排样数据」口；过渡期老画布的连线 toPort 还写着 "sheet"，
+ * 所以所有读取方统一走这里：**取几个口的并集，按来源身份去重**。
+ * 去重键不含 toPort —— 同一张表同时连两个口时只算一次（否则会重复计件数）。
+ *
+ * ⚠ 这是过渡机制：第 2 步（摘掉 sheet 口、UI 只留 rows）完成后仍要保留本函数，
+ *   因为老画布数据里的 toPort:"sheet" 不会自己消失。
+ */
+export function sourcesOfPorts(sources: readonly FlowSource[], portIds: readonly string[]): FlowSource[] {
+    const wanted = new Set(portIds);
+    const seen = new Set<string>();
+    const out: FlowSource[] = [];
+    for (const s of sources) {
+        if (!wanted.has(String(s.toPort ?? ""))) continue;
+        const key = `${s.fromNodeId}|${s.fromPort}|${s.sourceKind}|${s.identity}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(s);
+    }
+    return out;
+}
+
+/** 合并版的直接取数入口（与 sourcesAtPort 同构，只是多口并集）*/
+export function sourcesAtPorts(
+    nodes: readonly NodeModel[],
+    connections: readonly ConnectionModel[],
+    nodeId: string,
+    producers: ReadonlyMap<string, SourceProducer>,
+    portIds: readonly string[],
+): FlowSource[] {
+    return sourcesOfPorts(collectInboundSources(nodes, connections, nodeId, producers), portIds);
+}
+
+/**
+ * 排版卡的「排样数据」口清单：rows（新，唯一正门）+ sheet（旧，仅为老画布兼容）。
+ * 所有排版读取方都用这一个常量 —— 将来摘口时只改这一处。
+ */
+export const LAYOUT_ROW_PORTS = ["rows", "sheet"] as const;
+
 /** 节点类型（`infinite-canvas.review` → `review`）*/
 export function nodeTypeOf(node: NodeModel): string {
     return String(node.nodeType || "").split(".").pop() ?? "";
