@@ -222,7 +222,7 @@ const nestingProducer: SourceProducer = (node, ctx) => {
     const out: FlowSource[] = [];
 
     /* ══════ 一维（木方）══════
-     * 行数据取「排样数据」口（rows + 旧 sheet 并集）。
+     * 行数据取「零件数据」口（rows + 旧 sheet 并集）。
      * 2026-11-14：一维/二维由**类别**路由（buildWoodGroups 内部只吃"木方"，
      * 与本文件 L32-33 的 WOOD_CATEGORY 同口径），不由端口路由 ——
      * 所以表连哪个口都能出数据，口名不再要求用户理解内部规则。
@@ -277,7 +277,7 @@ const nestingProducer: SourceProducer = (node, ctx) => {
 
     if (bucketKeys.length) {
         /*
-         * 二维的行取自「排样数据」口（rows + 旧 sheet 并集）—— 与分桶同源
+         * 二维的行取自「零件数据」口（rows + 旧 sheet 并集）—— 与分桶同源
          * （flow/queries.ts layoutModelOf 用的就是同一个口清单 LAYOUT_ROW_PORTS），
          * 两边不同源就会"排的是这批料、反推的是那批料"。
          * 用户 2026-11-11 确认：「核对表也用这些数据，只是刚才没有填」——
