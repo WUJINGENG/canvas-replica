@@ -41,15 +41,23 @@ export const IMAGE_BUSINESS_NODES: BusinessNodeSpec[] = [
             inputs: [],
             // 一张图 → 单值 media.image（不是数组；它不产多张）
             /**
-             * 两种输出（对应它产出的两种原始数据）：
-             *   · image —— 图片本身（轮廓算几何用）
-             *   · rows  —— 识别出来的行（核对表/用料表铺表用）
-             * 加上 rows 才能让用户**自己把线画到核对表**（以前靠自动连线，删了就再也连不回去）。
+             * 产品主图只输出**图片本身**一种东西。
+             *
+             * ★2026-11-14 删掉了这里的 `rows`（识别出的行）输出口（用户裁定 A）。
+             *   原注释写着"加上 rows 才能让用户自己把线画到核对表"—— 但那个意图**从未成立**：
+             *     · BUSINESS_FLOW 里 productImage 的下游从第一次提交（64e4bcb）起就只有
+             *       [templateImage, dxf]，从来没有 review
+             *     · 所以这个口挂了很久，谁都接不上它（契约检查脚本 ③孤儿口 报的就是它）
+             *   而识别行进核对表本来就有合法路径：**模板图片.rows → 核对表.rows**
+             *   （businessFlow.ts:98 允许，且数据同样是 imageProducer 从 business.rows 产的），
+             *   产品主图 → 模板图片 → 核对表 这条链本来就通。
+             *   留着这个口只会让人误以为"能从主图直接拉行到核对表"，删。
+             *
+             * ⚠ 注意：删的是**端口声明**，不是产出能力。
+             *   imageProducer（flow/producers.ts:48-79）照样会产 sourceKind:"rows"，
+             *   因为模板图片共用同一个 producer 且它的 rows 口是真的在用。
              */
-            outputs: [
-                { id: "image", title: "产品主图", type: "media.image" },
-                { id: "rows", title: "识别出的行", type: "table" },
-            ],
+            outputs: [{ id: "image", title: "产品主图", type: "media.image" }],
         },
         body: ImageBizNode,
         menu: { label: "产品主图", icon: QUICK_MENU_ICONS.IMAGE_COMPARE },
