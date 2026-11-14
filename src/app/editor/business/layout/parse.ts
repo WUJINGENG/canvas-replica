@@ -143,6 +143,13 @@ function toPlateStats(list: Record<string, unknown>[]): NestingPlateMeta[] {
             sheetAreaMm2: num(st.sheetAreaMm2),
             hasOffcut: st.hasOffcut === true,
             /**
+             * 官方板尺寸（mm）—— 左上角引号里那串 `'2440x1220'` 就是它。
+             * 后端 nestStats.js:115 产 `sheetDims: {w,h}`，这里原样透传，不换算、不猜。
+             */
+            ...(st.sheetDims && typeof st.sheetDims === "object"
+                ? { sheetDims: st.sheetDims as { w?: number; h?: number } }
+                : {}),
+            /**
              * 后端给了就照用；**没给就留 undefined**（不填 false、不按末尾猜）。
              * 下游 metrics.ts:167 的判据是 `st.isLast === true`，
              * undefined 自然走"只显示一个百分比"，与官方旧版行为一致。

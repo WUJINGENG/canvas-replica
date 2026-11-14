@@ -132,37 +132,62 @@ export function utilIdentityParse(key: string): { category: string; name: string
  * @param isLast 是否官方最后一张（拿不到官方编号时由调用方按入参最后一张兜底）
  */
 export function nestLabelOf(
-    stat: { index?: number; name?: string; utilization?: number; fillDensity?: number; nestLengthMm?: number; usedMm?: number; isLast?: boolean } | undefined,
+    stat: {
+        index?: number;
+        name?: string;
+        utilization?: number;
+        fillDensity?: number;
+        nestLengthMm?: number;
+        usedMm?: number;
+        isLast?: boolean;
+        /** 官方板尺寸（mm）—— 左上角引号里那串就是它，照官方取 w×h */
+        sheetDims?: { w?: number; h?: number };
+    } | undefined,
     i = 0,
-    /** 覆盖长度（mm）。用户 2026-11-13 定：界面长度统一用**含边距+间距**的真实长度 */
+    /**
+     * 覆盖长度（mm）。
+     * ★ 2026-11-14：板材模式**不要传这个** —— 后端 stripWidth 在板材模式下是**板长**
+     *   而不是已排长度（实测零件从 1 件加到 8 件它恒为板长），传进来会压掉官方
+     *   nestLengthMm。它只留给"调用方确实知道更权威的长度"的场景。
+     */
     lengthOverrideMm?: number,
 ): string {
     const st = stat ?? {};
     const utilNm = Number(st.utilization) || 0;
     const fill = Number(st.fillDensity) || 0;
     /*
-     * 长度口径（用户 2026-11-13 定稿）：**统一用含边距+间距的真实排版长度**。
-     *   ① 优先用调用方传进来的 lengthOverrideMm（= 后端 stripWidth，与算利用率同源）
-     *   ② 否则官方 nestLengthMm（每板）
-     *   ③ 再否则 usedMm
-     * 为什么不再让前端自己量：前端只量到"最右零件右沿"，漏掉边距与间距，
-     *   会比真实值小（实测 768 vs 真实 787），用户拿它对账就对不上。
+     * 长度口径（2026-11-14 修正为官方口径优先）：
+     *   ① 官方 nestLengthMm（每板）—— 严格照反编译 LayeredSheet.NestLength 算：
+     *      取"板起点与零件最大坐标的较大者"，**天然含边距与间距**，
+     *      实测会随边距变（边距 10→400mm、边距 200→610mm），正是官方 GUI 那串数字。
+     *   ② lengthOverrideMm（调用方明确给的更权威值，板材模式不传）。
+     *   ③ usedMm（前端自己量的，只作最后退路 —— 它漏边距与间距，实测 768 vs 真实 787）。
      */
     const nl =
-        lengthOverrideMm != null && lengthOverrideMm > 0
-            ? Math.round(lengthOverrideMm)
-            : st.nestLengthMm != null
-              ? Math.round(Number(st.nestLengthMm))
+        st.nestLengthMm != null && Number(st.nestLengthMm) > 0
+            ? Math.round(Number(st.nestLengthMm))
+            : lengthOverrideMm != null && lengthOverrideMm > 0
+              ? Math.round(lengthOverrideMm)
               : Math.round(Number(st.usedMm) || 0);
-    /* 板名：后端 name 优先 → 后端 index → 调用方给的下标（顺序不能反：
-       后端 index 才是官方序号，否则会显示 "Sheet NaN" / 错号）*/
-    const nm = st.name || `Sheet ${Number.isFinite(Number(st.index)) ? Number(st.index) : i + 1}`;
+    /*
+     * 引号里那串 = **板规格**（官方 GUI 显示 `'2440x1220'`，实测两张截图分别是
+     *   '2440x1220' 与 '1220x2440'，就是用户选的宽×长互换后的样子）。
+     * 顺序照官方：`{width}:{length}` 的 width=X、length=Y → 拼 `w×h`。
+     * 拿不到 sheetDims 才退回后端 name（旧数据/固定板材之外的场景）。
+     */
+    const dims = st.sheetDims;
+    const dimsStr =
+        dims && Number.isFinite(Number(dims.w)) && Number.isFinite(Number(dims.h)) && Number(dims.w) > 0 && Number(dims.h) > 0
+            ? `${Math.round(Number(dims.w))}x${Math.round(Number(dims.h))}`
+            : "";
+    const nm = dimsStr || st.name || `Sheet ${Number.isFinite(Number(st.index)) ? Number(st.index) : i + 1}`;
     /*
      * 双百分比的唯一判据 = **后端给的 isLast && 填充密度>0**（Workspace.tsx:513）。
-     * ⚠ 不再用"入参最后一张"兜底：官方 isLast = 官方位次(nestID)最大的那张，
+     * ⚠ 不用"入参最后一张"兜底：官方 isLast = 官方位次(index)最大的那张，
      *   而 NestFab 会重排板序（solver.worker.ts:545-548 原文），入参最后一张可能是错的。
-     *   后端当前**没有透传 isLast**（nestStats.js:104-123 不产该字段）→ 就不显示第二个数。
-     *   这是"数据没到就不显示"，不是缺陷（用户口径 1-A）。
+     * ★ 2026-11-14：后端已产 isLast（nestStats.js 按 index 最大值判定，
+     *   依据 settings.ini `OnlyAssessLastSheetForRemnants=True`）→ 第二个百分比现在能显示了。
+     *   数据没到之前仍然不显示（"没数据就不猜"，用户口径 1-A）。
      */
     const showBoth = st.isLast === true && fill > 0;
     const pct = showBoth ? `${utilNm.toFixed(2)}% / ${fill.toFixed(2)}%` : `${utilNm.toFixed(2)}%`;
