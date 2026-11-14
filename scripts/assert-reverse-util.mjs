@@ -169,5 +169,36 @@ console.log("\n── 三、一维木方：同一口径（逐行还原，不用�
     near("★ 代回验证：Σ(净÷U′) = 排版用量", back, target, 1e-9, "一维同口径");
 }
 
+/* ═══════ 四、2026-11-15：利用率有空 → 不产出（用户口径「有空就提醒，不产出」）═══════ */
+console.log("\n── 四、利用率有空 → 拒绝反写（不给编造的利用率）──");
+{
+    const mkR = (utilStr) => {
+        const r = new Array(20).fill("");
+        r[COL.size] = "100*50";
+        r[COL.qty] = "2";
+        r[COL.utilization] = utilStr;
+        return r;
+    };
+    const category = "环保板材";
+    const usage = { value: 1, formula: "" };
+
+    /* 全空 */
+    const allEmpty = U2.solveUtilization2D({ category, rows: [mkR(""), mkR("")], usage });
+    eq("利用率全空 → ok=false（不产出）", allEmpty.ok, false, "用户实测暴露的 bug");
+    eq("全空时给出可操作原因（提示去补利用率）", /没填「利用率」/.test(String(allEmpty.reason)), true, "");
+    eq("全空时标记 needsUtilInput", allEmpty.needsUtilInput, true, "");
+    eq("全空时列出缺哪几行", allEmpty.missingUtilRows, [1, 2], "1-based 行号");
+
+    /* 部分空：只要有空就拒（用户 2026-11-15 明确）*/
+    const partly = U2.solveUtilization2D({ category, rows: [mkR("0.8"), mkR(""), mkR("1")], usage });
+    eq("★ 部分空也拒绝（有空就提醒，不产出）", partly.ok, false, "用户口径");
+    eq("部分空时只列出空的那行", partly.missingUtilRows, [2], "");
+
+    /* 全填 → 正常产出 */
+    const full = U2.solveUtilization2D({ category, rows: [mkR("0.8"), mkR("0.9")], usage });
+    eq("全部填了 → 正常产出", full.ok, true, "");
+    eq("不再有 avgFallback 字段（编数分支已删）", "avgFallback" in full, false, "util2d.ts 已清理");
+}
+
 console.log(`\n[反写利用率口径] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

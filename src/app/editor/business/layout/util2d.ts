@@ -120,8 +120,13 @@ export type Solve2DResult = {
     ok: boolean;
     util?: number;
     reason?: string;
-    /** 平均原利用率取不到 → 按 1 不加权（诊断用）*/
-    avgFallback?: boolean;
+    /**
+     * 缺利用率（2026-11-15 新增）：true = 这个桶有行没填「利用率」，
+     * 反写没有依据 → 不产出。调用方据此给"去补哪几行"的可操作提示。
+     */
+    needsUtilInput?: boolean;
+    /** 缺利用率的具体行号（1-based，便于对着表格定位） */
+    missingUtilRows?: number[];
     /** Σ实际用量（采购单位，诊断用）*/
     actualSum?: number;
 };
@@ -149,6 +154,37 @@ export function solveUtilization2D(input: {
     }
 
     /*
+     * ★★ 2026-11-15 新增前置校验：**任一行利用率为空 → 不产出反写结果**（用户口径）。
+     *
+     * 为什么必须拦（用户实测暴露的逻辑 bug）：
+     *   只有核对表、利用率列全空的情况下，系统"按 1 兜底"照样反推出一个利用率，
+     *   还传到变换卡、还能点「采用」—— 可用户根本不知道这个数是从哪来的、
+     *   采用后该写回哪一行。反写的本质是**替用户算出一个利用率准备写回表里**，
+     *   没有原始利用率就没有依据；"假设 100%"对成本估算是兜底，对反写是**编数**。
+     *
+     * 口径（用户 2026-11-15 明确）：**只要有空就提醒，不产出** ——
+     *   不做"只用填了的行算"（那样反推出的 U′ 仍要写回整个桶，空行会被污染）。
+     *
+     * 返回值：`ok:false` + `needsUtilInput:true` + 缺哪些行，让调用方给出**可操作**的提示
+     *   （而不是笼统的"算不出"）。
+     */
+    const missingUtilRows: number[] = [];
+    rows.forEach((row, i) => {
+        if (!(num(row[COL.utilization]) > 0)) missingUtilRows.push(i + 1);
+    });
+    if (missingUtilRows.length) {
+        const n = missingUtilRows.length;
+        const where = missingUtilRows.length <= 6 ? `第 ${missingUtilRows.join("、")} 行` : `第 ${missingUtilRows.slice(0, 6).join("、")} 行等 ${n} 行`;
+        return {
+            ok: false,
+            reason: `核对表有 ${n} 行没填「利用率」（${where}）：反写利用率要先有原利用率作依据，请先补齐再排版`,
+            actualSum,
+            needsUtilInput: true,
+            missingUtilRows,
+        };
+    }
+
+    /*
      * ★★ 2026-11-14 改成「逐行还原」（用户确认的口径）。
      *
      * 【目标】反推出的利用率 U′ 代回实际用量公式后，Σ实际用量 必须**正好等于**排版用量：
@@ -168,15 +204,14 @@ export function solveUtilization2D(input: {
      *       · 新公式 → 0.80，代回 Σ(净÷0.80) = 250.0 = 250  ✅ 完全对上
      *   断言见 scripts/assert-reverse-util.mjs（异利用率场景必须精确闭合）。
      *
-     * 【附】avgUtilOf 保留但**不再参与计算**，只用于诊断标记 avgFallback
-     *   （"这一桶原本一行利用率都没填"这件事对使用者仍有意义）。
+     * 【注意】走不到这里时利用率已经全部 >0（上面有 needsUtilInput 的前置拦截），
+     *   所以加权求和里不会再出现"空 → 按 1"的编数分支。
      */
     const weightedSum = actualUsageWeightedSumOf(input.category, rows);
-    const avgFallback = !(avgUtilOf(rows) > 0);
 
     const util = weightedSum / consume;
     if (!(util > 0)) return { ok: false, reason: "算不出有效利用率", actualSum };
 
     /* ⚠ 故意不设上限：排版比估算更省时 >100% 是正常结果（源码 :193-196 用户口径）*/
-    return { ok: true, util, actualSum, ...(avgFallback ? { avgFallback } : {}) };
+    return { ok: true, util, actualSum };
 }

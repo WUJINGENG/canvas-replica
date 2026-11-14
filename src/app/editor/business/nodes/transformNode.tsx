@@ -19,7 +19,7 @@ import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
 import { sourcesAtPortOf } from "../flow/queries";
-import type { ReviewRow } from "../reviewRows";
+import { COL, type ReviewRow } from "../reviewRows";
 import { table1Of } from "../bom/table1";
 import { applyTransforms, applyReviewTransforms, type TransformOp } from "../transform/transformModel";
 import { transformOpsOf, setTransformOps } from "../transform/transformParams";
@@ -117,6 +117,33 @@ export function TransformNode({ node }: NodeBodyProps) {
             ops,
         );
     }, [doc.canvasIdentity, ops]);
+
+    /*
+     * ★ 2026-11-15 新增：**反写缺依据时明确提醒**（用户实测暴露的逻辑 bug）。
+     *
+     * 场景：只有核对表、利用率列全空 → 反写没有依据 → 不产出建议。
+     *   如果卡上什么都不说，用户只会看到"排版排完了但没建议"，以为是连接坏了。
+     *   → 这里直接查上游行数据里「利用率」列，缺就给出可操作提示（去哪补、补什么）。
+     *
+     * 为什么在渲染层判断而不是 producer 上报：`SourceProducer` 的契约是
+     *   `(node, ctx) => FlowSource[]`（source.ts:98），**没有上报原因的通道**；
+     *   为一句提示改整个 producer 契约不值得，而这里拿得到上游行（rowSources），
+     *   判断成本只有一次遍历。
+     */
+    const utilGap = useMemo(() => {
+        if (!upstream.length) return null;
+        /*
+         * 列索引用 COL.utilization（reviewRows.ts 的权威定义 = 8），不手写魔法数：
+         *   列序 category0 / name1 / subPart2 / size3 / qty4 / board5 / portions6
+         *       / remark7 / utilization8 / unitPrice9 / split10 / process11
+         */
+        const missing: number[] = [];
+        upstream.forEach((r, i) => {
+            const v = parseFloat(String(r.c?.[COL.utilization] ?? ""));
+            if (!(Number.isFinite(v) && v > 0)) missing.push(i + 1);
+        });
+        return missing.length ? missing : null;
+    }, [upstream]);
 
     const srcCount = upstream.length;
     const outCount = transformed ? Math.max(0, transformed.length - 1) : 0;
@@ -294,6 +321,18 @@ export function TransformNode({ node }: NodeBodyProps) {
                         </div>
                     ) : null}
                     {chips}
+                    {/*
+                     * ★ 2026-11-15：利用率不全 → 反写没有依据，明确告诉用户缺哪些行。
+                     *   排除了"无依据也算出一个数传下来"的老行为（util2d.ts 前置拦截），
+                     *   这里负责让用户知道**为什么没有建议**、**去哪补**。
+                     */}
+                    {utilGap ? (
+                        <div className="tf-note" style={{ color: "var(--danger)" }} {...V}>
+                            上游核对表有 <b>{utilGap.length}</b> 行没填「利用率」（
+                            {utilGap.length <= 6 ? `第 ${utilGap.join("、")} 行` : `第 ${utilGap.slice(0, 6).join("、")} 行等`}
+                            ）—— 反写利用率要先有原利用率作依据，补齐后才会有建议。
+                        </div>
+                    ) : null}
                     {/* 有建议但没行数据 → 说清还差什么，别让人以为"没生效" */}
                     {!hasRows ? (
                         <div className="tf-note" {...V}>
