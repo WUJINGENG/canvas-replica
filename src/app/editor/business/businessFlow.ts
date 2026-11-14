@@ -124,6 +124,20 @@ export const BUSINESS_FLOW: Record<string, readonly string[]> = {
         BUSINESS_NODE_TYPES.transform,
         FUTURE_NODE_TYPES.bom,
         FUTURE_NODE_TYPES.nesting,
+        /**
+         * ★ 2026-11-14 补：用料表 → **轮廓**。
+         *
+         * 用户原话："端口只有核对表，但是连核对表也能实现，语义模糊"。
+         * 实际是两处不一致：
+         *   · 轮廓卡的 rows 口 accepts 只写 review（拉线吸附时用料表没候选）
+         *   · 这里用料表的下游又没有 contour（下拉菜单里根本不给建这条线）
+         * 而轮廓卡读行看的是 `sourceKind === "rows"`（contour.ts:60 起），
+         * 核对表与用料表产的是**同一套 12 列行** → 数据侧本来就通，只是声明挡住了。
+         *
+         * 为什么必须允许：用料表 = 多张核对表的汇总，占位规划/矩形轮廓直接从汇总走
+         * 才不用一张张核对表去连（用户 2026-11-14 要的"用料表直接自动创建矩形轮廓"）。
+         */
+        FUTURE_NODE_TYPES.contour,
     ],
     /**
      * ★ 2026-11-10 用户定稿：变换 → BOM。

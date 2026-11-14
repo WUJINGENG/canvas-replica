@@ -54,17 +54,35 @@ export const CONTOUR_BUSINESS_NODES: BusinessNodeSpec[] = [
              */
             inputs: [
                 { id: "image", title: "底图", type: "media.image[]", multiple: true },
-                { id: "rows", title: "核对行", type: "json" },
+                /**
+                 * ★ 2026-11-14 改名「核对行」→「行数据」（用户："端口只有核对表，
+                 *   但连核对表也能实现，语义模糊"）。
+                 *
+                 * 根因和排版卡那次一样：端口原来按**来源节点类型**命名（核对表），
+                 * 而核对表与用料表本来就是**同一套 12 列行**（flow/derivers/sheet.ts:17），
+                 * 轮廓卡读的也只是"行"（contour.ts:60 起，按 sourceKind === "rows" 处理，
+                 * 不关心上游是 review 还是 sheet）。名字写着核对表、用料表也能用 → 必然糊。
+                 *
+                 * 现在按**数据角色**命名：谁产 12 列行都能接（核对表 / 用料表 / 变换）。
+                 */
+                { id: "rows", title: "行数据", type: "json" },
             ],
             outputs: [{ id: "contours", title: "轮廓点集", type: "json", multiple: true }],
         },
         menu: { label: "轮廓", icon: QUICK_MENU_ICONS.IMAGE_COMPARE },
-        /* image ← 模板图（底图）；rows ← 核对表（核对行）。
-           BUSINESS_FLOW: templateImage → contour、review → contour */
+        /*
+         * 端口契约（2026-11-14 按"数据角色"命名，不再按来源节点类型）：
+         *   image ← 模板图（底图）
+         *   rows  ← 任何产 12 列行的上游：核对表 / 用料表 / 变换
+         * ★ accept 决定的是"拉线吸附时给不给这个口"（connectionSnap.ts:39/68），
+         *   漏了 sheet 就会表现为"用料表拉线过来找不到轮廓卡的口"——
+         *   用户 2026-11-14 报的"语义模糊"就是这里 + businessFlow 漏了 contour。
+         *   BUSINESS_FLOW: templateImage → contour、review → contour、sheet → contour
+         */
         ports: {
             inputs: {
                 image: { accepts: ["template"] },
-                rows: { accepts: ["review"] },
+                rows: { accepts: ["review", "sheet", "transform"] },
             },
         },
         body: ContourNode,

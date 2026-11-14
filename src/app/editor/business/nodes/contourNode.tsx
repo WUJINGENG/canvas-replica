@@ -365,7 +365,7 @@ export function ContourNode({ node }: NodeBodyProps) {
                 rows: rows.length ? (rows as never) : null,
                 reviewImagePath,
             });
-            if (res.kind === "no-source") setNotice("还没有底图：请从模板图片或核对表连线过来");
+            if (res.kind === "no-source") setNotice("还没有底图：请从模板图片、核对表或用料表连线过来");
             else if (res.kind === "failed") setNotice(`提取失败：${res.reason}`);
             else if (res.contours === 0) setNotice("这些图上没找到闭合轮廓（可调「最小碎片 / 前景判定」后重试）");
             else setNotice(`已提取 ${res.contours} 条 · ${res.frames} 张图${res.paired ? ` · 绑定 ${res.paired} 行` : ""}`);
@@ -388,7 +388,7 @@ export function ContourNode({ node }: NodeBodyProps) {
     /**
      * 自动重提的判据 = **参数指纹 + 底图指纹**（两者任一变化都要重算）：
      *   · 参数变了（拖滑块）→ 轮廓形状会变
-     *   · 底图变了（换了模板图 / 核对表指向另一张图）→ 坐标系都变了，旧轮廓作废
+     *   · 底图变了（换了模板图 / 上游表指向另一张图）→ 坐标系都变了，旧轮廓作废
      * 不放进来的：选中态 / activeId / 拉直模式（它们不影响提取结果，
      *   放进来会导致"点一下轮廓就重算一次"）。
      */
@@ -677,7 +677,7 @@ export function ContourNode({ node }: NodeBodyProps) {
                             emptyText={
                                 doc.connections().some((c) => c.to === node.id)
                                     ? "已连线，但上游卡片里还没有图纸 · 请先给上游上传图片"
-                                    : "还没有底图 · 从模板图片或核对表连线过来"
+                                    : "还没有底图 · 从模板图片、核对表或用料表连线过来"
                             }
                         />
                     </div>
