@@ -667,6 +667,28 @@
     background: transparent;
     display: flex;
     flex-direction: column;
+    /*
+     * ★必须能滚（2026-11-14 用户实测："四张表没实现增删改查"）
+     *
+     * 根因不是功能没做，而是**操作列被挤出可视区、又没有滚动条**：
+     *   · 下面 table 是 `width: max-content`（内容多宽就多宽）
+     *   · 类别配置表列宽合计 950px、材料配置表/通用物料 12 列更宽
+     *   · 而本容器原来**没有 overflow** → 超出部分直接不可见，也无法滚动到
+     *   → 用户只看到前几列，"改/删"永远在屏幕外，观感就是"只有新增能用"
+     *   （候选词汇表只有 5 列 750px，刚好放得下 —— 这就是"能改只有一个"的原因）
+     */
+    overflow: auto;
+}
+/*
+ * 操作列固定在右侧（同上原因，双保险）：即便横向滚动，改/删也始终点得到。
+ * 背景必须不透明，否则横向滚动的格子会从按钮下面穿过去。
+ */
+.material-table-wrap .material-table th:last-child[data-v-11564ed9],
+.material-table-wrap .material-table td:last-child[data-v-11564ed9] {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    background: var(--canvas-card-face);
 }
 .material-table-wrap .material-table-head[data-v-11564ed9] {
     display: flex;
