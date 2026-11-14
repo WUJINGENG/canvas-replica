@@ -221,8 +221,11 @@ export function ContourNode({ node }: NodeBodyProps) {
     /**
      * 按用料表「环保板材 / 海绵」的人工行**生成矩形轮廓**（S13，用户 2026-11-13）。
      *
-     * 为什么是按钮而不是自动（用户选 B）：
-     *   自动生成会悄悄改动节点数据；按钮触发 = 用户明确要求时才写。
+     * 什么时候跑：
+     *   · **自动**：接上用料表且一条合成轮廓都没有时，卡片挂载后自动跑一次（见下方 effect）
+     *   · **手动**：点卡片上的「生成矩形」—— 用料表行改过、想按最新数据重排时用
+     * 为什么保留按钮（不能只有自动）：
+     *   自动只在"从无到有"时跑一次；之后行变了不重跑（重跑会覆盖用户手改过的矩形）。
      *
      * 幂等：合成帧 id 由 frameIdOf(合成来源) 派生（含类别），重跑同 id 覆盖，
      *   不会越点越多。图片帧一律保留不动。
@@ -286,6 +289,36 @@ export function ContourNode({ node }: NodeBodyProps) {
             `已生成 ${total} 条矩形轮廓 · ${built.length} 张图${plan.skipped.length ? ` · 跳过 ${plan.skipped.length} 行（缺尺寸）` : ""}`,
         );
     };
+
+    /**
+     * **自动创建矩形轮廓**（2026-11-14 用户："用料表直接自动创建矩形轮廓"）。
+     *
+     * 为什么放在卡片里、而不是派生层：
+     *   派生层是纯函数、**不写节点**（项目铁律）。矩形是用户可编辑的落库数据，
+     *   只能由"用户意图"产生 —— 自动初始化的意图就是"接上用料表就该有矩形"。
+     *
+     * 触发条件（三条全满足，且只做一次）：
+     *   ① 卡片可编辑
+     *   ② 有用料表的行（rows 非空）
+     *   ③ **当前一条合成轮廓都没有** —— 有就绝不重复生成，
+     *      免得覆盖用户手改过的矩形（这一条是安全阀，不是优化）
+     *
+     * 只自动跑一次：`synthAutoRef` 记住"这次挂载已经试过"，
+     *   之后用料表行再变也**不重新生成**（否则会把用户改过的轮廓冲掉）——
+     *   要按最新数据重排，点卡片上的「生成矩形」按钮。
+     */
+    const synthAutoRef = useRef(false);
+    const generateRef = useRef(generateSynthContours);
+    generateRef.current = generateSynthContours;
+    useEffect(() => {
+        if (!editable || synthAutoRef.current) return;
+        if (rows.length === 0) return;
+        const hasSynth = frames.some((f) => f.source?.synthetic && (f.contours?.length ?? 0) > 0);
+        if (hasSynth) return;
+        synthAutoRef.current = true;
+        generateRef.current();
+        // rows/frames 只作为"条件变化"的触发源；生成函数走 ref 取最新，避免每次渲染重跑
+    }, [editable, rows, frames]);
 
     const toggleAlignMode = () => {
         if (!editable) return;
