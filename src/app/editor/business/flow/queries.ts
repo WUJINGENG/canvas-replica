@@ -242,13 +242,20 @@ export function upstreamImageIdOf(
  * 某节点对应的**底图路径**（识别/提取用的那张图）。
  *
  * 判定顺序：
- *   ① 节点自己有附件 → 就是它（图片节点）
- *   ② 节点是表格 → **穿透到它上游那张图片**（连线 to === 该节点，from 是带附件的节点）
- *   ③ 兜底：表格 business.sync.fromSha（兼容历史数据）
+ *   ① 自己或**任一祖先**有附件 → 就是它（就近优先）
+ *   ② 兜底：节点 business.sync.fromSha（兼容历史数据）
  *
  * ★ 为什么需要：识别结果现在存图片节点（真身），核对表只存投影，
  *   它自己的 business.sync.fromSha 不再由图片识别写入
  *   （只剩 DXF 同步会写，值是图纸哈希）→ 读它会永远拿到空。
+ *
+ * ★ 2026-11-14 修：原来是**只穿一层**（只查 `conn.to === nodeId` 的直接上游），
+ *   而业务链路是 **图片 → 核对表 → 用料表 → 轮廓卡**（表可以套表）：
+ *     · 轮廓卡连核对表 → 直接上游就是图片 ✅
+ *     · 轮廓卡连用料表 → 直接上游是核对表（表格节点没有 attachment）→ 返回空
+ *       → 帧建不出来 → withSources 把帧清空 → 表现为"用料表连过来没有轮廓了"
+ *   现在改成**向上多跳穿透**（广度优先、就近优先、带环检测），
+ *   两跳、三跳都能找到最初那张底图。
  *
  * @returns 去掉 /uploads/ 前缀的路径；找不到返回空串
  */
@@ -265,13 +272,24 @@ export function baseImagePathOf(
     const node = byId.get(nodeId);
     if (!node) return "";
 
-    const own = attachmentPathOf(node);
-    if (own) return own;
-
-    for (const conn of connections) {
-        if (conn.to !== nodeId) continue;
-        const path = attachmentPathOf(byId.get(conn.from));
-        if (path) return path;
+    /*
+     * 向上穿透：BFS，**就近优先**（层数越少越可能是用户想的那张图）。
+     * `seen` 同时兼作环检测 —— 画布允许互相连线，没有它可能死循环。
+     */
+    const seen = new Set<string>();
+    const queue: string[] = [nodeId];
+    while (queue.length) {
+        const current = queue.shift() as string;
+        if (seen.has(current)) continue;
+        seen.add(current);
+        const target = byId.get(current);
+        if (!target) continue;
+        const own = attachmentPathOf(target);
+        if (own) return own;
+        for (const conn of connections) {
+            if (conn.to !== current) continue;
+            if (!seen.has(conn.from)) queue.push(conn.from);
+        }
     }
 
     const biz = businessOf(node) as { sync?: { fromSha?: string } } | undefined;
