@@ -28,6 +28,11 @@ import { BUSINESS_NODE_OWNER } from "./plugin";
 import { registerKind } from "../nodes/kindRegistry";
 import { registerNodeBodyByType, type NodeBodyProps } from "../nodes/bodyRegistry";
 import type { BusinessRole } from "./types";
+/**
+ * 数据形态（挑端口时要比对"源口产什么 vs 目标口要什么"）。
+ * 定义在 flow/source.ts:50 —— 唯一真相，不在这里另列一份。
+ */
+import type { SourceKind } from "./flow/source";
 
 /**
  * 端口的**业务语义**（数据流契约，2026-11-11 定）。
@@ -52,15 +57,25 @@ import type { BusinessRole } from "./types";
 export type BusinessPortSemantics = {
     /**
      * 入口：按 port id 声明"允许哪些角色接进来"。没声明的端口 = 不收（显式优于默认）。
+     *
+     * `sourceKinds`（2026-11-14 补，路线图第 3 步）：这个口**要的是哪种数据形态**。
+     *   为什么光有角色不够：同一个上游（DXF）同时产「行」和「几何」两种形态，
+     *   只写角色就分不开"哪个源口喂这个入口"，于是挑端口只能按类型兼容猜第一个，
+     *   结果把 DXF 的「行数据」口连到排版的「零件几何」口（观感错、语义也错）。
      */
-    inputs?: Record<string, { accepts: readonly BusinessRole[] }>;
-    /*
-     * ⚠ 这里**暂时不声明出口的 sourceKind**（2026-11-11 第 1 步）。
-     *   实测现状：所有 producer 产出的 `fromPort` 都是空字符串 —— 源头数据并没有绑到具体出口上，
-     *   一个 producer 还可能一次产出多种 kind（如图片节点同时产 image + rows）。
-     *   现在给每个出口写 sourceKind 等于**编一个还不存在的对应关系**。
-     *   等第 2 步把源真正绑到口上（sourcesAtPort）之后再补，届时才有事实可抄。
+    inputs?: Record<string, { accepts: readonly BusinessRole[]; sourceKinds?: readonly SourceKind[] }>;
+    /**
+     * 出口：按 port id 声明"这个口产哪种数据形态"（2026-11-14 补，路线图第 3 步）。
+     *
+     * 【为什么现在才写】
+     *   原来这里留着一段注释说"暂时不声明出口的 sourceKind"，理由是：
+     *     「实测现状：所有 producer 产出的 fromPort 都是空字符串 —— 源头数据并没有绑到
+     *      具体出口上…现在给每个出口写 sourceKind 等于**编一个还不存在的对应关系**。
+     *      等第 2 步把源真正绑到口上之后再补，届时才有事实可抄。」
+     *   第 2 步已在 `89b59d7` 完成（8 处 producer 的 fromPort 全部填成真实值，残留 0），
+     *   所以现在**有事实可抄**：下面的声明逐条对照 producers.ts 的实际产出写的，不是设想。
      */
+    outputs?: Record<string, { sourceKinds: readonly SourceKind[] }>;
 };
 
 /** 一个业务节点的完整声明（写一份 = 三处都注册好） */

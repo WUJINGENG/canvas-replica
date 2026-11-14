@@ -70,8 +70,16 @@ export const LAYOUT_BUSINESS_NODES: BusinessNodeSpec[] = [
          */
         ports: {
             inputs: {
-                rows: { accepts: ["review", "sheet", "transform"] },
-                parts: { accepts: ["dxf", "contour"] },
+                /**
+                 * `sourceKinds` = 这个口**要哪种数据形态**（2026-11-14 路线图第 3 步）。
+                 * 对照读取端写的，不是设想：
+                 *   · rows 口 → `layout.ts:57` `hasData = rowSources.some(s => s.sourceKind === "rows")`
+                 *   · parts 口 → `layout.ts:66` `geoSources.some(s => s.sourceKind === "dxf" || s.sourceKind === "parts")`
+                 * 有了它，pickLinkPorts 才不会因为 `table→json` 也兼容就把 DXF 的
+                 * 行口连到几何口（形态对不上，连上也是白连）。
+                 */
+                rows: { accepts: ["review", "sheet", "transform"], sourceKinds: ["rows"] },
+                parts: { accepts: ["dxf", "contour"], sourceKinds: ["dxf", "parts"] },
             },
         },
         body: LayoutNode,

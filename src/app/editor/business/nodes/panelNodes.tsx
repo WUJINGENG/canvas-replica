@@ -50,5 +50,23 @@ export const PANEL_BUSINESS_NODES: BusinessNodeSpec[] = [
         },
         menu: { label: "DXF 图纸", icon: DXF_ICON },
         body: DxfNode,
+        /**
+         * 端口契约（2026-11-14 路线图第 3 步）。
+         *
+         * 逐条对照 producers.ts 的实际产出写，不是设想：
+         *   · `rows` 口 ← dxfProducer 产的 `sourceKind:"rows"`（每行一份，identity=ridOfTaskRow）
+         *   · `parts` 口 ← dxfProducer 产的 `sourceKind:"dxf"`（一份图纸的裁片几何集合）
+         *
+         * 为什么要标这个：同一个 DXF 产**两种形态**，光靠"角色 + 类型兼容"分不开，
+         * 挑端口时 `rows(table)→parts(json)` 也兼容（规则 4），于是先命中了行口 ——
+         * 线从「行数据」出发连到排版的「零件几何」，观感和语义都不对。
+         * 标了 sourceKinds，pickLinkPorts 才能按"形态对得上"挑出正确源口。
+         */
+        ports: {
+            outputs: {
+                rows: { sourceKinds: ["rows"] },
+                parts: { sourceKinds: ["dxf"] },
+            },
+        },
     },
 ];

@@ -79,19 +79,14 @@ setGroup("一、DXF → 排版（原 bug：几何被塞进排样数据口）");
 {
     const p = pick(T.dxf, T.nesting);
     eq(p?.toPort, "parts", "★不带 hint 时也必须落到「零件几何」口（不是 inputs[0]=排样数据）", "用户实测问题的正解");
-    eq(p?.fromPort, "rows", "源口现状：DXF 的 rows 输出口（table→json 兼容所以先命中）", "见下方 TODO");
+    eq(p?.fromPort, "parts", "★源口 = DXF 的「裁片几何」输出口（形态交集生效）", "第 3 步：outputs.sourceKinds");
     ok(p?.toPort !== "rows", "★绝不能落 rows（那是数据口，收了会重复计行）", "");
     /*
-     * ★TODO（路线图第 3 步，非本轮范围，如实登记）：
-     *   源口应当是 "parts"（几何从几何口出），现在挑不出它，因为 pickLinkPorts
-     *   只能判"类型兼容 + 目标口收不收"，无法知道"哪个输出口产哪种 sourceKind"。
-     *   register.ts:57-63 原文就写着：
-     *     「等第 2 步把源真正绑到口上（sourcesAtPort）之后再补，届时才有事实可抄」
-     *   前提已在 89b59d7 完成（producer 的 fromPort 已是真实值），
-     *   所以下一步应给 BusinessPortSemantics 补 outputs 的 sourceKind 声明，
-     *   再把这条断言改成期望 "parts"。
-     *   现状危害：**仅观感**（线从行数据口出发）；数据不受影响 ——
-     *   读取按 toPort + sourceKind 走，且身份键已去掉 fromPort（89b59d7）。
+     * ✅ 2026-11-14 路线图第 3 步已完成，源口从 "rows" 修正为 "parts"。
+     *   靠的是两个声明对上：DXF 的 parts 口产 sourceKind "dxf"（panelNodes.tsx），
+     *   排版 parts 口要 ["dxf","parts"]（layoutNodes.tsx），
+     *   pickLinkPorts 第 ③ 道门做形态交集才把它筛出来。
+     *   （此前只会按类型兼容，`rows(table)→parts(json)` 也通，所以先命中了行口。）
      */
 }
 

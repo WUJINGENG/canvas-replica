@@ -23,6 +23,8 @@ import type { BusinessRole } from "./types";
 import { BUSINESS_ROLE_OF_TYPE, businessRoleOfType } from "./businessFlow";
 import { BUSINESS_NODE_SPECS } from "./nodes";
 import { portCompatibility } from "../portCompatibility";
+/** 数据形态的唯一真相定义（flow/source.ts:50）—— 这里只引用，不另列一份 */
+import type { SourceKind } from "./flow/source";
 
 /** 某个 nodeType 的入口契约：[portId, 允许的角色列表] */
 type InputContract = Map<string, readonly BusinessRole[]>;
@@ -56,13 +58,43 @@ export function contractOfType(nodeType: string): InputContract {
 }
 
 /**
+ * 数据形态契约（2026-11-14 路线图第 3 步）：入口要哪种形态 / 出口产哪种形态。
+ * 与 accepts 同一份真相（BusinessNodeSpec.ports），同一处缓存，不另建第二份。
+ */
+type KindContract = Map<string, readonly SourceKind[]>;
+
+let KIND_CACHE: Map<string, { in: KindContract; out: KindContract }> | null = null;
+
+function kindContracts(): Map<string, { in: KindContract; out: KindContract }> {
+    if (!KIND_CACHE) {
+        KIND_CACHE = new Map();
+        for (const spec of BUSINESS_NODE_SPECS) {
+            const ins: KindContract = new Map();
+            const outs: KindContract = new Map();
+            for (const [portId, decl] of Object.entries(spec.ports?.inputs ?? {})) {
+                if (decl.sourceKinds) ins.set(portId, decl.sourceKinds);
+            }
+            for (const [portId, decl] of Object.entries(spec.ports?.outputs ?? {})) {
+                outs.set(portId, decl.sourceKinds);
+            }
+            KIND_CACHE.set(spec.definition.type, { in: ins, out: outs });
+        }
+    }
+    return KIND_CACHE;
+}
+
+/**
  * 一条连线该落在**哪一对端口**上（唯一实现，三处共用）。
  *
- * 【判据 = 两道门都要过】
+ * 【判据 = 三道门都要过】
  *   ① 类型兼容：`portCompatibility`（画布既有规则，比 type/multiple）
  *   ② 契约允许：目标口的 `accepts` 必须包含**上游节点的角色**
- *   原来 ② 只在吸附候选里生效，拖线落点与新建下游都不看它 ——
- *   于是"accepts 说这个口不收 DXF"根本拦不住数据进去。
+ *      —— 原来这条只在吸附候选里生效，拖线落点与新建下游都不看它，
+ *     于是"accepts 说这个口不收 DXF"根本拦不住数据进去。
+ *   ③ 形态对得上：双方都声明了 `sourceKinds` 时必须有交集
+ *      （2026-11-14 第 3 步补。没它的话 DXF 的 `rows(table)` 会因为
+ *       `table→json` 兼容而被连到排版的「零件几何」口 —— 类型通、形态不通，白连。）
+ *      **未声明的节点退回原行为**，不因为没写声明就挡掉正常连线。
  *
  * 【hint 的语义】用户在拖线时指定的口优先；指定了但不合法就换一对，
  *   换不出来就返回 null（调用方必须**明确告知用户**，不许静默塞进第 0 个口）。
@@ -76,13 +108,23 @@ export function pickLinkPorts(
 ): { fromPort: string; toPort: string } | null {
     const role = businessRoleOfType(upstreamType);
     const contract = contractOfType(targetType);
+    const kinds = kindContracts();
+    const outKinds = kinds.get(upstreamType)?.out ?? new Map<string, readonly SourceKind[]>();
+    const inKinds = kinds.get(targetType)?.in ?? new Map<string, readonly SourceKind[]>();
     /** 目标口是否收这个上游：accepts 没声明 = 不收（显式优于默认，见 BusinessPortSemantics）*/
     const allowed = (portId: string) => {
         const accepts = contract.get(portId);
         return !!accepts && !!role && (accepts as readonly string[]).includes(role);
     };
+    /** 形态交集：任一方没声明就放行（退回原行为），都声明了必须对得上 */
+    const kindsMatch = (fromPortId: string, toPortId: string) => {
+        const o = outKinds.get(fromPortId);
+        const i = inKinds.get(toPortId);
+        if (!o || !i) return true;
+        return o.some((k) => i.includes(k));
+    };
     const ok = (o: { id: string; type?: string; multiple?: boolean }, i: { id: string; type?: string; multiple?: boolean }) =>
-        portCompatibility(o as never, i as never).ok && allowed(i.id);
+        portCompatibility(o as never, i as never).ok && allowed(i.id) && kindsMatch(o.id, i.id);
 
     const wantFrom = hint?.fromPort ? upstreamOutputs.find((o) => o.id === hint.fromPort) : undefined;
     const wantTo = hint?.toPort ? targetInputs.find((i) => i.id === hint.toPort) : undefined;
