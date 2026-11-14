@@ -34,7 +34,12 @@ import {
     type GeoCtx,
 } from "./connectionGeometry";
 import type { PaintConnection } from "./useConnectionPainter";
-import { portCompatibility } from "./portCompatibility";
+/**
+ * 挑端口走**唯一实现** `pickLinkPorts`（business/connectionSnap.ts）。
+ * 不再在本文件直接调 portCompatibility —— 那只是它的类型判据部分，
+ * 少了端口契约（accepts）那一半，正是"DXF 的几何被塞进排样数据口"的来路。
+ */
+import { pickLinkPorts } from "./business/connectionSnap";
 
 /** 卡片在屏幕上的矩形（卡片级吸附用）*/
 type CardRect = { cardId: string; left: number; top: number; right: number; bottom: number };
@@ -370,7 +375,8 @@ export function useConnectionDrag(args: {
         }
 
         /**
-         * 端口类型校验（业务插件之间）—— 连线合法性的**唯一判据**是 `portCompatibility`。
+         * 端口合法性校验（业务插件之间）—— **唯一实现是 `pickLinkPorts`**
+         * （判据 = 类型兼容 `portCompatibility` AND 端口契约 `accepts` 含上游角色）。
          *
          * 作用范围：**只校验「双方都带注册表定义快照」的业务节点**。
          * 为什么不回填校验所有连线：画布上已有连线（含 demo 数据）若被判非法会凭空消失 ——
@@ -386,45 +392,34 @@ export function useConnectionDrag(args: {
          *   用户拖线表达的是"谁的数据给谁"，具体走哪个端口是实现细节 ——
          *   系统应当挑一个能流过去的端口，而不是让用户自己猜该从哪个小圆点开始拖。
          */
+        /**
+         * 端口对的选择：**统一走 pickLinkPorts（唯一实现）**。
+         *
+         * ★2026-11-14 改掉这里的内联逻辑。原来它自己写了四步挑口
+         *   （①双方指定 ②只指定源口 ③只指定目标口 ④都没指定就找第一对），
+         *   判据只有 `portCompatibility`（类型），**不看端口契约 accepts** ——
+         *   于是"目标口声明不收这个上游角色"根本拦不住：
+         *   从 DXF 拖到排版卡本体时，`rows(table)→rows(table)` 类型兼容，
+         *   几何就被塞进「排样数据」口，排版于是缺几何。
+         *
+         *   而同一件事在另外两处又是别的做法：吸附候选走 contractOfType（看契约）、
+         *   右键新建下游原来直接抓 inputs[0]（什么都不看）。
+         *   **三处三样 = 必然漂移**，这就是审计 P0-1「契约与数据流两套真相」的根源。
+         *   现在三处共用 pickLinkPorts：判据 = 类型兼容 AND accepts 含上游角色。
+         */
         let resolvedFromPort = wasDrag.fromPort;
         if (fromDef && toDef) {
-            const outs = fromDef.outputs ?? [];
-            const ins = toDef.inputs ?? [];
-            const compatible = (o: { id: string; type?: string }, i: { id: string; type?: string }) =>
-                portCompatibility(o as never, i as never).ok;
-
-            let chosen: { fromPort: string; toPort: string } | null = null;
-            const wantFrom = wasDrag.fromPort ? outs.find((p) => p.id === wasDrag.fromPort) : undefined;
-            const wantTo = toPort ? ins.find((p) => p.id === toPort) : undefined;
-
-            /* ① 双方都指定且兼容 → 尊重用户 */
-            if (wantFrom && wantTo && compatible(wantFrom, wantTo)) {
-                chosen = { fromPort: wantFrom.id, toPort: wantTo.id };
-            }
-            /* ② 用户指定了源端口但不兼容 → 换一个能收的目标端口 */
-            if (!chosen && wantFrom) {
-                const pick = ins.find((i) => compatible(wantFrom, i));
-                if (pick) chosen = { fromPort: wantFrom.id, toPort: pick.id };
-            }
-            /* ③ 用户指定了目标端口但不兼容 → 换一个能发的源端口 */
-            if (!chosen && wantTo) {
-                const pick = outs.find((o) => compatible(o, wantTo));
-                if (pick) chosen = { fromPort: pick.id, toPort: wantTo.id };
-            }
-            /* ④ 都没指定（从卡片本体拖出来）→ 找第一对兼容的 */
+            const chosen = pickLinkPorts(
+                String(from.nodeType ?? ""),
+                String(to.nodeType ?? ""),
+                fromDef.outputs ?? [],
+                toDef.inputs ?? [],
+                { fromPort: wasDrag.fromPort, toPort },
+            );
             if (!chosen) {
-                outer: for (const o of outs) {
-                    for (const i of ins) {
-                        if (compatible(o, i)) {
-                            chosen = { fromPort: o.id, toPort: i.id };
-                            break outer;
-                        }
-                    }
-                }
-            }
-            if (!chosen) {
-                /* 用户 2026-11-14：不要静默兜底 —— 连不上必须说清为什么连不上 */
-                report("这两个节点之间没有能流通的端口（类型都不兼容）");
+                /* 用户 2026-11-14：不要静默兜底 —— 连不上必须说清为什么连不上。
+                   两种原因合成一句：类型不兼容，或目标口按契约不收这类上游。 */
+                report("这两个节点之间没有合法端口（类型不兼容，或目标口按契约不收这类上游）");
                 return;
             }
             resolvedFromPort = chosen.fromPort;
