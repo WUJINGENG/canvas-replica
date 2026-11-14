@@ -78,7 +78,7 @@ export function useWood1D(node: NodeModel, enabled: boolean): Wood1DState {
     );
 
     /**
-     * 上游 12 列行：取「零件数据」口（rows + 旧 sheet 并集去重，唯一读法 sourcesAtPortsOf）。
+     * 上游 12 列行：取「排样数据」口（rows + 旧 sheet 并集去重，唯一读法 sourcesAtPortsOf）。
      *
      * ★ 2026-11-14 端口合并：原先是"一维只吃 sheet 口、二维只吃 rows 口"，
      *   但两种表是同一套 12 列行，靠端口区分逼用户猜 —— 实测连错口就没数据。

@@ -47,7 +47,7 @@ registerDeriver("nesting", (node, sources) => {
      *   重扫会让"哪些源存在"出现第二份事实（引擎那份 + 自己那份），还可能不同步。
      */
     /*
-     * 行数据按「零件数据」口取（rows + 旧 sheet 合并，见 source.ts:LAYOUT_ROW_PORTS）。
+     * 行数据按「排样数据」口取（rows + 旧 sheet 合并，见 source.ts:LAYOUT_ROW_PORTS）。
      * 2026-11-14：两种表本来就是同一套 12 列行，连线落在哪个口都该有数据 ——
      * 一维/二维由**类别**路由，不由端口路由。
      */

@@ -181,7 +181,7 @@ export function sourcesAtPort(
  * （flow/derivers/sheet.ts:17 原话），口名把内部路由（一维/二维）泄露成了
  * 用户必须理解的连线规则 —— 连错口就没数据。
  *
- * 目标形态是合成一个「零件数据」口；过渡期老画布的连线 toPort 还写着 "sheet"，
+ * 目标形态是合成一个「排样数据」口；过渡期老画布的连线 toPort 还写着 "sheet"，
  * 所以所有读取方统一走这里：**取几个口的并集，按来源身份去重**。
  * 去重键不含 toPort —— 同一张表同时连两个口时只算一次（否则会重复计件数）。
  *
@@ -214,7 +214,7 @@ export function sourcesAtPorts(
 }
 
 /**
- * 排版卡的「零件数据」口清单：rows（新，唯一正门）+ sheet（旧，仅为老画布兼容）。
+ * 排版卡的「排样数据」口清单：rows（新，唯一正门）+ sheet（旧，仅为老画布兼容）。
  * 所有排版读取方都用这一个常量 —— 将来摘口时只改这一处。
  */
 export const LAYOUT_ROW_PORTS = ["rows", "sheet"] as const;

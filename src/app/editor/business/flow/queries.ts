@@ -60,7 +60,7 @@ export function sourcesAtPortOf(
     return sourcesAtPort(nodes, connections, nodeId, SOURCE_PRODUCERS, portId);
 }
 
-/** 多口并集版（排版「零件数据」= rows + 旧 sheet；见 source.ts:LAYOUT_ROW_PORTS）*/
+/** 多口并集版（排版「排样数据」= rows + 旧 sheet；见 source.ts:LAYOUT_ROW_PORTS）*/
 export function sourcesAtPortsOf(
     nodes: readonly NodeModel[],
     connections: readonly ConnectionModel[],
@@ -384,7 +384,7 @@ export function layoutModelOf(
      *   混着取会导致"接到 parts 口上的行也被当成行数据"这种串味。
      */
     /*
-     * 行数据取「零件数据」口（rows + 旧 sheet 并集，按身份去重）。
+     * 行数据取「排样数据」口（rows + 旧 sheet 并集，按身份去重）。
      * 2026-11-14 端口语义合并：核对表与用料表本来就是同一套 12 列行，
      * 连线落在哪个口都该出数据 —— 一维/二维由**类别**路由，不由端口路由。
      */

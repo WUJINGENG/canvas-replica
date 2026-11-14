@@ -43,7 +43,7 @@ export const LAYOUT_BUSINESS_NODES: BusinessNodeSpec[] = [
              * 实测连错口就没数据，语义混乱。
              *
              * 现在合成**一个行口**：
-             *   rows  「零件数据」← 核对表 / 用料表 / 变换（任何产 12 列行的表）
+             *   rows  「排样数据」← 核对表 / 用料表 / 变换（任何产 12 列行的表）
              *   parts 「零件几何」← DXF / 轮廓（几何）
              * 一维/二维由**类别**路由（木方 → 一维；其余 → 二维），不由端口路由。
              *
@@ -53,7 +53,7 @@ export const LAYOUT_BUSINESS_NODES: BusinessNodeSpec[] = [
              *   所以摘口是安全的；等老画布都重连后可再删兼容读取。
              */
             inputs: [
-                { id: "rows", title: "零件数据", type: "table", multiple: true },
+                { id: "rows", title: "排样数据", type: "table", multiple: true },
                 { id: "parts", title: "零件几何", type: "json", multiple: true },
             ],
             outputs: [{ id: "usage", title: "利用率", type: "table", multiple: true }],
