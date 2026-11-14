@@ -96,17 +96,15 @@ export function businessRoleOfType(nodeType: string | null | undefined): Busines
 export const BUSINESS_FLOW: Record<string, readonly string[]> = {
     [BUSINESS_NODE_TYPES.productImage]: [BUSINESS_NODE_TYPES.templateImage, BUSINESS_NODE_TYPES.dxf],
     [BUSINESS_NODE_TYPES.templateImage]: [BUSINESS_NODE_TYPES.review, FUTURE_NODE_TYPES.contour],
-    [BUSINESS_NODE_TYPES.dxf]: [
-        BUSINESS_NODE_TYPES.review,
-        FUTURE_NODE_TYPES.nesting,
-        /**
-         * ★2026-11-14 补（与 contourNodes 的 accepts 同步，用户裁定 D）。
-         *   轮廓卡的 deriver 一直把 dxf 当活行处理（contour.ts:103），
-         *   但这里没列 contour → 从 DXF 拉线时菜单里不出现「轮廓」，用户看不到这条路。
-         *   两处必须一起改：accepts 管"吸附到哪个口"，本表管"菜单给不给建"。
-         */
-        FUTURE_NODE_TYPES.contour,
-    ],
+    /**
+     * DXF 的下游。
+     *
+     * ★2026-11-14 撤销一次错误改动：这里曾补过 `contour`，**已退回**。
+     *   理由见 contourNodes.tsx 的注释 —— DXF 连到轮廓卡在代码链路上不建帧、
+     *   不产轮廓、也不影响绑定，给它开路只会多一条"连上但什么都不发生"的死路。
+     *   本项目最忌讳的就是这种：用户连了线、界面没报错、数据却没动。
+     */
+    [BUSINESS_NODE_TYPES.dxf]: [BUSINESS_NODE_TYPES.review, FUTURE_NODE_TYPES.nesting],
     /**
      * ★ 2026-11-09 用户口径：**核对表也要能直连排版**。
      *   源项目是 Review → [Contour, Sheet]（排版只从用料表来）；

@@ -99,8 +99,19 @@ const derive: Deriver = (node, sources, _ctx) => {
     const adopted = withSources(node, imageSources);
 
     /* ② 行来源 → 绑定：partRowId 必须来自"当前活着的来源行"，否则清掉 */
+    /**
+     * ★2026-11-14：这里原来还带 `|| s.sourceKind === "dxf"`，**已删**。
+     *
+     * 它是空转：dxf 的 identity 是整张图纸的 sha（producers.ts:106），
+     * 而轮廓绑定的 partRowId 是行级 rid（review.ts:74 用 ridOfTaskRow(sha, index) 生成），
+     * 两者永远对不上 → 加不加这句，清理结果一样。
+     *
+     * 为什么要删而不留：它害我误判过一次（以为"轮廓卡支持 DXF"，
+     * 于是给 accepts 和连线菜单补了 DXF 入口，实际那条路什么都不干）。
+     * 无用的分支就是误导源 —— 本项目原则：多余就删，不留"能跑但没用"的结构。
+     */
     const aliveRowIds = new Set(
-        sources.filter((s) => s.sourceKind === "rows" || s.sourceKind === "dxf").map((s) => s.identity),
+        sources.filter((s) => s.sourceKind === "rows").map((s) => s.identity),
     );
     let next = adopted.node;
     const frames = framesOf(businessOf(next)?.contour);

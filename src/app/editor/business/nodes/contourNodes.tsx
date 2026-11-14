@@ -83,19 +83,20 @@ export const CONTOUR_BUSINESS_NODES: BusinessNodeSpec[] = [
             inputs: {
                 image: { accepts: ["template"] },
                 /**
-                 * ★2026-11-14 补 `dxf`（用户裁定 D）。
+                 * ★2026-11-14 撤销一次错误改动：这里曾补过 `"dxf"`，**已退回**。
                  *
-                 * 原来 accepts 只写 review/sheet/transform，但**代码一直把 dxf 当活行处理**：
-                 *   `derivers/contour.ts:103` 算 aliveRowIds 时明确包含
-                 *   `s.sourceKind === "dxf"` —— 也就是说轮廓卡本来就要吃 DXF 的行，
-                 *   只是契约没写，导致拉线时 DXF 不出现在候选里（用户看不到这条路）。
+                 * 我当时看到 `derivers/contour.ts:103` 把 dxf 算进 aliveRowIds，
+                 * 就以为"实现支持 DXF、只是契约没写"。但没往下读 L60：
+                 *   `if (s.sourceKind !== "rows") continue;` ← dxf 在这里就被跳过，**根本不建帧**；
+                 *   L89 的合成帧寿命也只认 rows。
+                 * 而 L103 那半句实际是空转：dxf 的 identity 是整张图纸的 sha
+                 *   （producers.ts:106），轮廓绑定的 partRowId 是行级 rid
+                 *   （review.ts:74 用 ridOfTaskRow(sha, index) 生成）—— 两者对不上。
                  *
-                 * 类型上也通：DXF 的 rows 输出口是 `table`，本口是 `json`，
-                 *   `portCompatibility` 规则 4 允许 table → json。
-                 *
-                 * ⚠ 这是"契约追上实现"，不是放宽能力：实现早就支持，只是没声明。
+                 * 结论：**DXF 连到轮廓卡没有任何有用效果**，不该给它开路。
+                 * 教训：读了行号不等于读了链路；"代码里出现了某个类型"不等于"支持这个类型"。
                  */
-                rows: { accepts: ["review", "sheet", "transform", "dxf"] },
+                rows: { accepts: ["review", "sheet", "transform"] },
             },
         },
         body: ContourNode,
