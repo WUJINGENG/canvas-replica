@@ -73,6 +73,14 @@ export function useConnectionDrag(args: {
     canEdit: () => boolean;
     /** 建线唯一入口（源码 Xi 的 push） */
     addConnection: (c: PaintConnection) => void;
+    /**
+     * 轻提示（用户 2026-11-14 口径：**不要静默兜底**）。
+     *
+     * 原来连线失败只有 `console.warn` —— 用户拖了半天没连上，界面一个字都不说，
+     * 只能猜。现在一律走这里告知（EditorStage 把它接到 Toast）。
+     * 不传就退化成 console.warn（保持 hook 可独立使用），但**不许默默 return**。
+     */
+    notify?: (message: string) => void;
     /** 源码 Ve.value = [目标]：建线后选中目标卡 */
     onSelectCard?: (id: string) => void;
     /** 源码 cs(e.id)：按下端口先选中源卡 */
@@ -86,7 +94,16 @@ export function useConnectionDrag(args: {
      */
     onEmptyDrop?: (info: { dir: "input" | "output"; cardId: string; portId?: string; clientX: number; clientY: number }) => void;
 }) {
-    const { stageEl, viewport, cardById, geoCtx, canEdit, addConnection, onSelectCard, onSelectCardAtStart, onEmptyDrop } = args;
+    const { stageEl, viewport, cardById, geoCtx, canEdit, addConnection, notify, onSelectCard, onSelectCardAtStart, onEmptyDrop } =
+        args;
+    /**
+     * 连线相关的失败**一律走这里**（不许静默）。
+     * 上层没接 Toast 时退化成 console.warn，但仍然是一条明确记录，不会"什么都不说就 return"。
+     */
+    const report = (message: string) => {
+        if (notify) notify(message);
+        else console.warn(`[连线] ${message}`);
+    };
 
     const [drag, setDrag] = useState<DragState>(null);
     const [reverse, setReverse] = useState<ReverseState>(null);
@@ -275,8 +292,46 @@ export function useConnectionDrag(args: {
         if (!from || !to) return;
         if (!canEdit()) return;
         // 源码 Xi 前置：t===e、Lp(源)、II(目标)
-        if (wasDrag.fromId === toId) return;
-        if (!producesOutput(from) || !acceptsInput(to)) return;
+        /**
+         * ★自连拦截**只有这一处**（源码 Xi 的 `t===e` 前置，位置在真正建线之前）。
+         *
+         * 2026-11-14 审计时我一度以为"没有防自连"——那是**不完整的结论**：
+         *   这里一直有 `fromId === toId` 的拦截，只是**静默 return**，
+         *   所以从代码看像"没挡"，从用户看就是"拖了没反应、也没话说"。
+         *   我补第二处检查时才发现重复 —— 于是改成：**保留这一处（位置最对），补上提示**。
+         *
+         * 为什么自连必须挡（P2-1 的真实风险）：
+         *   `source.ts:101-106` 的 inboundConnections 只按 `c.to === nodeId` 取线，
+         *   **不排除自己** → 自连时节点会把自己当上游读；
+         *   而核对表/用料表自己就产 `rows`（rowsProducer），等于"把自己的行再算一遍"，
+         *   与"自有行永不删除"（sheet.ts:74）相互冲突，行为未定义。
+         */
+        if (wasDrag.fromId === toId) {
+            report("不能把节点连到自己（会把自己当成上游重复计算）");
+            return;
+        }
+        /**
+         * 源卡不产出数据 / 目标卡不接收数据 → 明确说清是哪一侧的问题。
+         * 原来这里也是静默 return（用户 2026-11-14：不要静默兜底）。
+         * 只读态（canEdit 为假）不提示：那是权限状态，不是"连线失败"。
+         *
+         * ⚠ 提示里不写卡名：GeoCard 只有 nodeType（connectionGeometry.d.ts:7-19），
+         *   没有 title 字段 —— 硬要显示就得再引一层规格表，不值得；
+         *   说清"哪一侧、为什么"已经足够定位。
+         */
+        const shortType = (t?: string) => String(t ?? "").split(".").pop() || "未知节点";
+        if (!producesOutput(from) && !acceptsInput(to)) {
+            report("这两个节点都不参与数据流（上游不产出、下游也不接收）");
+            return;
+        }
+        if (!producesOutput(from)) {
+            report(`「${shortType(from.nodeType)}」不产出数据，不能作为连线起点`);
+            return;
+        }
+        if (!acceptsInput(to)) {
+            report(`「${shortType(to.nodeType)}」不接收数据，不能作为连线终点`);
+            return;
+        }
 
         // 源码 Xi 第 8 步：目标是表格时，toPort 落到通道（非法/缺省 → 第一个通道）
         //
@@ -348,13 +403,18 @@ export function useConnectionDrag(args: {
                 }
             }
             if (!chosen) {
-                console.warn("[连线] 这两个节点之间没有能流通的端口（类型都不兼容）");
+                /* 用户 2026-11-14：不要静默兜底 —— 连不上必须说清为什么连不上 */
+                report("这两个节点之间没有能流通的端口（类型都不兼容）");
                 return;
             }
             resolvedFromPort = chosen.fromPort;
             toPort = chosen.toPort;
         }
 
+        /**
+         * 自连已在前面拦掉（源码 Xi 前置 `t===e` 那一处，唯一 owner）。
+         * 这里不再重复检查 —— 同一件事两处判必然漂移（本项目明令禁止）。
+         */
         const id = (globalThis.crypto?.randomUUID?.() as string) || `conn_${Date.now()}`;
         addConnection({
             id,

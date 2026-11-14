@@ -807,6 +807,11 @@ export function EditorStage({
                 { type: "connection.add", connection: c },
             );
         },
+        /**
+         * 连线失败/被拒的反馈接到轻提示（用户 2026-11-14：**不要静默兜底**）。
+         * 原来只有 console.warn —— 用户拖了半天没连上，界面一个字都不说，只能猜。
+         */
+        notify: (message) => setToast(message),
         onSelectCard: (cid) => setSelection([cid]),
         onSelectCardAtStart: (cid) => { if (!selection.includes(cid)) setSelection([cid]); },
         /**

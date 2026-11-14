@@ -14,12 +14,19 @@
  *   （源项目 BUSINESS_FLOW：Dxf → [Review, Contour]）。
  */
 import type { BusinessNodeSpec } from "../register";
+import { BUSINESS_NODE_TYPES } from "../plugin";
 import { DxfNode, DXF_ICON } from "./dxfNode";
 
 export const PANEL_BUSINESS_NODES: BusinessNodeSpec[] = [
     {
         definition: {
-            type: "infinite-canvas.dxf",
+            /**
+             * ★2026-11-14：原来这里写的是字面量 `"infinite-canvas.dxf"`。
+             *   其他 8 类节点全部用 `BUSINESS_NODE_TYPES.xxx` 常量（plugin.ts:35-61 是唯一 owner）。
+             *   字面量的问题是"常量改名时这里不会跟着改，而且字符串相同所以 tsc 不报错"——
+             *   等于埋了一颗只有运行时才会发现的雷（契约检查脚本 S23 顺手清掉）。
+             */
+            type: BUSINESS_NODE_TYPES.dxf,
             kind: "panel",
             version: 1,
             stateVersion: 1,
