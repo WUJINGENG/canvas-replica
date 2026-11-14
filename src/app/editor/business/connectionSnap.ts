@@ -22,14 +22,26 @@
 import type { BusinessRole } from "./types";
 import { BUSINESS_ROLE_OF_TYPE, businessRoleOfType } from "./businessFlow";
 import { BUSINESS_NODE_SPECS } from "./nodes";
+import { portCompatibility } from "../portCompatibility";
 
 /** 某个 nodeType 的入口契约：[portId, 允许的角色列表] */
 type InputContract = Map<string, readonly BusinessRole[]>;
 
 let CONTRACT_CACHE: Map<string, InputContract> | null = null;
 
-/** 从业务节点声明表里取"入口契约"（唯一真相：BusinessNodeSpec.ports.inputs）*/
-function contractOfType(nodeType: string): InputContract {
+/**
+ * 读某个 nodeType 的入口契约（唯一真相：BusinessNodeSpec.ports.inputs）。
+ *
+ * ★2026-11-14：从内部函数改为**导出**。因为"挑端口"这件事现在有**三处**要做：
+ *   ① 吸附候选（本文件的 snapCandidates）
+ *   ② 拖线落点（useConnectionDrag 的自动换口）
+ *   ③ 右键新建下游建线（EditorStage 的落卡逻辑）
+ *   实测原状：① 用契约，② 只看类型兼容，③ **直接抓 inputs[0]** ——
+ *   同一件事三处各自解释，③ 就是"新建下游节点吸附不到正确端口"的根因
+ *   （从 DXF 建排版时，几何被塞进「排样数据」口，排版于是缺几何）。
+ *   现在统一走下面的 pickLinkPorts，契约只有一处被读。
+ */
+export function contractOfType(nodeType: string): InputContract {
     if (!CONTRACT_CACHE) {
         CONTRACT_CACHE = new Map();
         for (const spec of BUSINESS_NODE_SPECS) {
@@ -41,6 +53,59 @@ function contractOfType(nodeType: string): InputContract {
         }
     }
     return CONTRACT_CACHE.get(nodeType) ?? new Map();
+}
+
+/**
+ * 一条连线该落在**哪一对端口**上（唯一实现，三处共用）。
+ *
+ * 【判据 = 两道门都要过】
+ *   ① 类型兼容：`portCompatibility`（画布既有规则，比 type/multiple）
+ *   ② 契约允许：目标口的 `accepts` 必须包含**上游节点的角色**
+ *   原来 ② 只在吸附候选里生效，拖线落点与新建下游都不看它 ——
+ *   于是"accepts 说这个口不收 DXF"根本拦不住数据进去。
+ *
+ * 【hint 的语义】用户在拖线时指定的口优先；指定了但不合法就换一对，
+ *   换不出来就返回 null（调用方必须**明确告知用户**，不许静默塞进第 0 个口）。
+ */
+export function pickLinkPorts(
+    upstreamType: string,
+    targetType: string,
+    upstreamOutputs: readonly { id: string; type?: string; multiple?: boolean }[],
+    targetInputs: readonly { id: string; type?: string; multiple?: boolean }[],
+    hint?: { fromPort?: string; toPort?: string },
+): { fromPort: string; toPort: string } | null {
+    const role = businessRoleOfType(upstreamType);
+    const contract = contractOfType(targetType);
+    /** 目标口是否收这个上游：accepts 没声明 = 不收（显式优于默认，见 BusinessPortSemantics）*/
+    const allowed = (portId: string) => {
+        const accepts = contract.get(portId);
+        return !!accepts && !!role && (accepts as readonly string[]).includes(role);
+    };
+    const ok = (o: { id: string; type?: string; multiple?: boolean }, i: { id: string; type?: string; multiple?: boolean }) =>
+        portCompatibility(o as never, i as never).ok && allowed(i.id);
+
+    const wantFrom = hint?.fromPort ? upstreamOutputs.find((o) => o.id === hint.fromPort) : undefined;
+    const wantTo = hint?.toPort ? targetInputs.find((i) => i.id === hint.toPort) : undefined;
+
+    /* ① 双方都指定且合法 → 尊重用户 */
+    if (wantFrom && wantTo && ok(wantFrom, wantTo)) return { fromPort: wantFrom.id, toPort: wantTo.id };
+    /* ② 指定了源口：换一个能收它的目标口 */
+    if (wantFrom) {
+        const pick = targetInputs.find((i) => ok(wantFrom, i));
+        if (pick) return { fromPort: wantFrom.id, toPort: pick.id };
+    }
+    /* ③ 指定了目标口：换一个能喂它的源口 */
+    if (wantTo) {
+        const pick = upstreamOutputs.find((o) => ok(o, wantTo));
+        if (pick) return { fromPort: pick.id, toPort: wantTo.id };
+    }
+    /* ④ 都没指定：找第一对合法的 */
+    for (const o of upstreamOutputs) {
+        for (const i of targetInputs) {
+            if (ok(o, i)) return { fromPort: o.id, toPort: i.id };
+        }
+    }
+    return null;
 }
 
 /**

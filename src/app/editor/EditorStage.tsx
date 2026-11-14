@@ -62,6 +62,7 @@ import { reparseDxfNode } from "./business/dxf/reparse";
 import { migrateAllBusiness } from "./business/migrate";
 import { businessOf } from "./business/types";
 import { layoutModelOf } from "./business/flow/queries";
+import { pickLinkPorts } from "./business/connectionSnap";
 import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
@@ -1502,10 +1503,34 @@ export function EditorStage({
                 setNodes((prev) => (prev.some((n) => n.id === created.id) ? prev : [...prev, created]));
                 const link = pending.link;
                 if (link?.cardId) {
-                    // 端口 id 取「定义里声明的端口」—— 那是端口的唯一真相（不留空串兜底猜测）
+                    /*
+                     * ★2026-11-14 修「右键新建下游节点吸附不到正确端口」。
+                     *   原来这里写的是 def?.inputs[0]?.id（硬抓第 0 个入口），
+                     *   既不看类型兼容、也不看端口契约 accepts、更不看用户从哪个口拉出来 ——
+                     *   于是从 DXF 建「排版」时，几何被塞进 inputs[0]=「排样数据」口，
+                     *   排版于是缺几何。现在与拖线走**同一个** pickLinkPorts（唯一实现）。
+                     */
                     const def = canvasNodeRegistry.get(pending.type);
-                    const inPort = def?.inputs[0]?.id ?? "";
-                    const outPort = def?.outputs[0]?.id ?? "";
+                    const srcNode = nodes.find((n) => n.id === link.cardId);
+                    const srcDef = srcNode ? canvasNodeRegistry.get(String(srcNode.nodeType)) : undefined;
+                    const picked =
+                        link.dir === "output"
+                            ? pickLinkPorts(
+                                  String(srcNode?.nodeType ?? ""),
+                                  pending.type,
+                                  srcDef?.outputs ?? [],
+                                  def?.inputs ?? [],
+                                  { fromPort: link.portId },
+                              )
+                            : pickLinkPorts(
+                                  pending.type,
+                                  String(srcNode?.nodeType ?? ""),
+                                  def?.outputs ?? [],
+                                  srcDef?.inputs ?? [],
+                                  { toPort: link.portId },
+                              );
+                    const inPort = picked?.toPort ?? "";
+                    const outPort = picked?.fromPort ?? "";
                     const conn: ConnectionModel =
                         link.dir === "output"
                             ? { id: crypto.randomUUID?.() || `conn_${Date.now()}`, from: link.cardId, fromPort: link.portId ?? "", to: created.id, toPort: inPort, kind: "flow" }
