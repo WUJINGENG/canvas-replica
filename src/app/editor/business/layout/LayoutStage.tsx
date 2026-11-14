@@ -229,7 +229,16 @@ export function LayoutStage({
         });
 
         /* live 帧的重叠区域（candidate/最终结果不带 → null，呈现层据此不画红区、文案也不谎称标红）*/
-        return { placements, plates, used, stats, isLive: !!preview, overlaps: preview?.overlaps ?? null };
+        /*
+         * 模式由**数据层带过来**（`place.ts:126/354` 都会写 mode），渲染层只消费、不自行判定。
+         * ★ 2026-11-14：plan 原来没带 mode，于是条带/板材只能靠"板数==1"猜（错的）。
+         *   补在源头而不是在渲染处再算一遍 —— 同一件事不允许两处判定。
+         */
+        const planMode = (preview?.mode ?? (result as { mode?: string } | null | undefined)?.mode ?? "sheets") as
+            | "sheets"
+            | "strip";
+
+        return { mode: planMode, placements, plates, used, stats, isLive: !!preview, overlaps: preview?.overlaps ?? null };
     }, [preview, result, params]);
 
     /* 未排：把零件铺开（世界坐标，y 取负后由外层 viewBox 处理）*/
@@ -789,13 +798,7 @@ export function LayoutStage({
                                     plan.plates[0]?.w ?? 0,
                                     plan.plates[0]?.h ?? 0,
                                     plan.used,
-                                    /**
-                                     * ★ 2026-11-14 修：原来写的是 `plan.plates.length === 1` ——
-                                     *   用"只有一张板"冒充"是不是条带"，于是**板材模式只要排出一张板**，
-                                     *   顶部就渲染成条带格式（`1165.00 mm × 1220 mm`，两位小数 + 幅宽），
-                                     *   与参数面板的 2440×1220 看着完全对不上（用户实测截图）。
-                                     *   条带与否只能看**模式**，不能看板数。
-                                     */
+                                    /* 条带与否看**数据层给的 plan.mode**（不是板数、也不是在渲染层重判 params）*/
                                     plan.mode === "strip",
                                 )}
                             </text>
