@@ -516,6 +516,14 @@
 }
 .review-table-editor .review-cell-editing[data-v-11564ed9] {
     background: color-mix(in srgb, var(--accent) 7%, transparent);
+    /*
+     * ⚠ 编辑态必须放开裁剪（2026-11-14 实测 bug 的根因）：
+     *   候选词浮层 .review-suggest-pop 是 `position:absolute; top:100%` —— 从格子底部
+     *   往下画，而 .review-cell 有 `overflow:hidden`（见上方 L469 规则，为省略号服务），
+     *   于是浮层被**整个裁掉**：词表有词、候选算得对，界面上一条都看不见。
+     *   只在正在编辑的那一格放开（静态格仍要 ellipsis，不能全局改）。
+     */
+    overflow: visible;
 }
 .review-table-editor .review-edit-input[data-v-11564ed9] {
     width: 100%;
