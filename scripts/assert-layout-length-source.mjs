@@ -83,24 +83,27 @@ console.log("\n── 二、已用区域与密度必须跟着 NestLength 一起�
     eq("填充密度随之下降（分母变大）", s10.fillDensity < s0.fillDensity, true, "同一批零件，可用区域更大 → 密度更低");
 }
 
-console.log("\n── 三、两个引擎必须同口径（都传 edge，容器模式传 0）──");
+console.log("\n── 三、两个引擎的 edge 口径（它们在不规则容器上**不一样**，不能糊成一个表达式）──");
 {
-    /* 源码级检查：两个 service 都已把 edge 传进 buildNestStats
-       ⚠ 断言只查"调用末尾带了 edge 参数"，不尝试匹配整个调用表达式 ——
-         跨多层的正则（`buildNestStats\([^)]*edge`）会被中间嵌套括号挡住而假失败（已踩过）。*/
     const sp = execFileSync("node", ["-e", `
       const fs=require('fs');
       const a=fs.readFileSync(${JSON.stringify(join(BACKEND, 'src/services/sparrowNativeService.js'))},'utf8');
       const b=fs.readFileSync(${JSON.stringify(join(BACKEND, 'src/services/nestfabStreamService.js'))},'utf8');
       console.log(JSON.stringify({
-        sparrowCount: (a.match(/containerPolys\\.length \\? 0 : edge/g)||[]).length,
-        nestfabHas: /buildNestStats\\(sheetInputs, isContainerMode \\? 0 : edgeSpacingMm/.test(b),
+        sparrowContainerZero: (a.match(/containerPolys\\.length \\? 0 : edge/g)||[]).length,
+        nestfabAlwaysEdge: /buildNestStats\\(sheetInputs, edgeSpacingMm\\)/.test(b),
       }));
     `], { encoding: "utf8" });
     const r = JSON.parse(sp.trim());
-    /* sparrow 有两处调用（candidate 帧 + 最终帧），必须都传 */
-    eq("sparrow 两处调用都传了 edge", r.sparrowCount, 2, "sparrowNativeService.js:744/915");
-    eq("nestfab 已把 edge 传进 buildNestStats", r.nestfabHas, true, "nestfabStreamService.js:351");
+    /**
+     * sparrow：容器模式必须传 0 —— 它自己把 edge 清零（sparrowNativeService.js:589-592 原文
+     *   「不规则容器不支持板边距…已按 0 处理」），引擎没用边距，统计里加就是假的。
+     * nestfab：容器模式**必须传真实 edge** —— 它走 NFB，边距四边都写进去且真生效
+     *   （nestfabNfbService.js:78-80），用户实测指出不规则容器也有 1165/1175 差异。
+     * 这两条一起守：谁能被"统一改成一个表达式"糊掉，这里就会红。
+     */
+    eq("sparrow 两处容器模式传 0（引擎自己清零了边距）", r.sparrowContainerZero, 2, "sparrowNativeService.js:744/915");
+    eq("nestfab 传真实 edge（容器模式边距真生效）", r.nestfabAlwaysEdge, true, "nestfabStreamService.js:358");
 }
 
 console.log("\n── 四、反写利用率必须与画布同源（都用 usedMm）──");

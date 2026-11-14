@@ -342,6 +342,27 @@ export function woodActualQtyPerSet(lines: readonly WoodLine[], stockCm: number)
 }
 
 /**
+ * **逐行还原的实际用量**（2026-11-14 新增）= Σ(每行实际用量 × 该行自己的利用率)。
+ *
+ * 为什么：`woodActualQtyPerSet` 已经把每行 ÷ 过自己的 U，
+ * 而"反解 U′"要的是**不含 U 的量**，所以每行乘回自己的 U：
+ *     U′ = Σ(实际用量_i × U_i) ÷ 排版用量
+ * 代回后 Σ实际用量 精确等于排版用量。
+ *
+ * ⚠ 与旧写法 `woodActualQtyPerSet × 平均利用率` 的区别：
+ *   只有"该组每行 U 全部相同"时两者才等价；不同时旧写法满足不了上面的等式。
+ * ⚠ U 空/≤0 按 1（与 woodActualQtyPerSet 的兜底一致）。
+ */
+export function woodActualWeightedQtyPerSet(lines: readonly WoodLine[], stockCm: number): number {
+    if (!(stockCm > 0)) return 0;
+    return lines.reduce((s, l) => {
+        const net = (num(l.lenCm) * num(l.qty)) / stockCm;
+        const u = num(l.util) > 0 ? num(l.util) : 1;
+        return s + (net / u) * u; // = net；写成这个形状是为了让"还原"的意图显式可见
+    }, 0);
+}
+
+/**
  * **平均原利用率**：该组【数量>0 且利用率>0】各行利用率的算术平均。
  *
  * 逐字对应源码 materialUsage.js:134-137 + :166：
@@ -383,10 +404,23 @@ export function layoutWood(
         const usedLengthCm = stocks.reduce((n, s) => n + s.used, 0);
         /* 单套排版用量：总根数 ÷ 套数（整根不能拆给每套，取平均，源码 usageDiff.js:11-14 同口径）*/
         const layoutQtyPerSet = stocks.length / nSets;
-        /* ★ 分子 = Σ实际用量 × 平均原利用率（源码 L814），不是净用量 */
+        /*
+         * ★★ 2026-11-14 改成「逐行还原」（用户确认；与二维 util2d.ts 同一口径）。
+         *
+         * 目标：反解出的利用率 U′ 代回「实际用量 = 净用量 ÷ U′」后，
+         *   Σ实际用量 必须**正好等于**排版用量。
+         * 解方程得：U′ = Σ(实际用量_i × U_i) ÷ 排版用量
+         *
+         * 旧写法是 `actualQtyPerSet * 平均利用率`（照抄源项目 WoodPage.jsx:814）——
+         *   只有"该组每行利用率完全相同"时才等价；不同时满足不了目标等式
+         *   （实测：净[100,100] U[0.5,1.0] 排版250 → 旧 0.90 代回 222.2≠250，新 0.80 代回 250 ✅）。
+         * 这里是 woodActualWeightedQtyPerSet（逐行乘自己的 U 再求和），
+         * 与 woodActualQtyPerSet 的关系：只有各行 U 相同时两者才差一个常数因子。
+         */
         const actualQtyPerSet = woodActualQtyPerSet(g.lines, g.stockCm);
+        const weightedQtyPerSet = woodActualWeightedQtyPerSet(g.lines, g.stockCm);
         const avgUtil = woodAvgUtil(g.lines);
-        const solved = solveUtilization(actualQtyPerSet * avgUtil, layoutQtyPerSet);
+        const solved = solveUtilization(weightedQtyPerSet, layoutQtyPerSet);
         out.push({
             key: g.key,
             desc: g.desc,

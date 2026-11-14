@@ -90,6 +90,32 @@ export function actualUsageSumOf(category: string, rows: readonly (readonly stri
     return sum;
 }
 
+/**
+ * 桶内 **Σ(实际用量_i × U_i)** —— 反推利用率用的分子（2026-11-14 新增）。
+ *
+ * 为什么需要它：`actualUsageOf` 已经除过该行的 U（`净 ÷ 系数 ÷ U`），
+ * 而"反解 U′"要的是**不含 U 的量**，所以每行必须乘回自己的 U 还原：
+ *     U′ = Σ(实际用量_i × U_i) ÷ 排版用量
+ * 这样把 U′ 代回「实际用量 = 净 ÷ 系数 ÷ U′」时，Σ实际用量 才精确等于排版用量。
+ *
+ * ⚠ 用**该行自己的 U**，不是平均值。旧写法用 `平均利用率`，在"各行 U 不同"时
+ *   满足不了上面的等式（实测 0.90 vs 应为 0.80，见 solveUtilization2D 注释）。
+ * ⚠ U 空/≤0 时按 1（与 actualUsageOf 的兜底一致：除 1 = 没除）。
+ */
+export function actualUsageWeightedSumOf(category: string, rows: readonly (readonly string[])[]): number {
+    const kind = materialKindOf(category);
+    let sum = 0;
+    for (const row of rows) {
+        const p = parseRemarkParams(String(row[COL.remark] ?? ""), category);
+        const ph = placeholdersOf(p.v1, p.v2);
+        const actual = actualUsageOf(kind, row, ph);
+        if (!(actual > 0)) continue;
+        const u = num(row[COL.utilization]);
+        sum += actual * (u > 0 ? u : 1);
+    }
+    return sum;
+}
+
 export type Solve2DResult = {
     ok: boolean;
     util?: number;
@@ -122,11 +148,33 @@ export function solveUtilization2D(input: {
         return { ok: false, reason: "排版用量为 0（拿不到张数/长度/面积），算不出利用率", actualSum };
     }
 
-    const avgRaw = avgUtilOf(rows);
-    const avgFallback = !(avgRaw > 0);
-    const avg = avgFallback ? 1 : avgRaw;
+    /*
+     * ★★ 2026-11-14 改成「逐行还原」（用户确认的口径）。
+     *
+     * 【目标】反推出的利用率 U′ 代回实际用量公式后，Σ实际用量 必须**正好等于**排版用量：
+     *     实际用量 = 净用量 ÷ 系数 ÷ U′      ← 引擎算子（operators.js:84-99）
+     *     Σ实际用量 = 排版用量
+     *   解这个方程：
+     *     U′ = Σ(实际用量_i × U_i) ÷ 排版用量
+     *   为什么是"乘回每行自己的 U_i"：actualSum 里每行已经除以过 U_i（actualUsageOf），
+     *   要还原成"不含 U 的量"就得乘回去；用**该行自己的 U**，不能用平均。
+     *
+     * 【旧公式（照抄源项目 _chk_usage.js:121）为什么不够】
+     *   旧：U′ = (Σ实际用量 × 平均利用率) ÷ 排版用量
+     *   平均值 ≠ 逐行值的加权还原 —— 只有"所有行利用率完全相同"时才等价。
+     *   异利用率时它满足不了上面的目标方程（实测）：
+     *     净[100,100] / U[0.5,1.0] / 排版用量 250
+     *       · 旧公式 → 0.90，代回 Σ(净÷0.90) = 222.2 ≠ 250  ❌ 对不上
+     *       · 新公式 → 0.80，代回 Σ(净÷0.80) = 250.0 = 250  ✅ 完全对上
+     *   断言见 scripts/assert-reverse-util.mjs（异利用率场景必须精确闭合）。
+     *
+     * 【附】avgUtilOf 保留但**不再参与计算**，只用于诊断标记 avgFallback
+     *   （"这一桶原本一行利用率都没填"这件事对使用者仍有意义）。
+     */
+    const weightedSum = actualUsageWeightedSumOf(input.category, rows);
+    const avgFallback = !(avgUtilOf(rows) > 0);
 
-    const util = (actualSum * avg) / consume;
+    const util = weightedSum / consume;
     if (!(util > 0)) return { ok: false, reason: "算不出有效利用率", actualSum };
 
     /* ⚠ 故意不设上限：排版比估算更省时 >100% 是正常结果（源码 :193-196 用户口径）*/
