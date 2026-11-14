@@ -317,7 +317,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
         BOARD_PRESETS.find(([key]) => {
             if (key === "custom") return false;
             const [w, l] = key.split("x").map(Number);
-            return w === params.binWidth && l === params.binLength;
+            return w === params.binLength && l === params.binWidth;
         })?.[0] ?? "custom";
 
     /**
@@ -593,8 +593,15 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             onChange={(e) => {
                                                 const key = e.target.value;
                                                 if (key === "custom") return;
-                                                const [w, l] = key.split("x").map(Number);
-                                                patch({ binWidth: w, binLength: l });
+                                                /*
+                                                 * 规格字符串语义 = **长x宽**（用户 2026-11-14 定：
+                                                 * 「长写在前面 X，宽在后面 Y」）。
+                                                 *   长 → binLength（X，引擎 `-s` 第一格）
+                                                 *   宽 → binWidth （Y，引擎 `-s` 第二格）
+                                                 * 例："2440x1220" = 长2440、宽1220。
+                                                 */
+                                                const [len, wid] = key.split("x").map(Number);
+                                                patch({ binLength: len, binWidth: wid });
                                             }}
                                             {...V}
                                         >
@@ -605,19 +612,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             ))}
                                         </select>,
                                     )}
-                                    {containers.length === 0 && cell(
-                                        "宽（mm）",
-                                        <input
-                                            type="number"
-                                            min={1}
-                                            value={params.binWidth}
-                                            disabled={!editable}
-                                            onChange={(e) =>
-                                                patch({ binWidth: Math.max(1, Number(e.target.value) || 1) })
-                                            }
-                                            {...V}
-                                        />,
-                                    )}
+                                    {/* 长 = X（引擎 `-s` 第一格）—— 用户 2026-11-14 定：长在前、宽在后 */}
                                     {containers.length === 0 && cell(
                                         "长（mm）",
                                         <input
@@ -627,6 +622,20 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             disabled={!editable}
                                             onChange={(e) =>
                                                 patch({ binLength: Math.max(1, Number(e.target.value) || 1) })
+                                            }
+                                            {...V}
+                                        />,
+                                    )}
+                                    {/* 宽 = Y（引擎 `-s` 第二格）*/}
+                                    {containers.length === 0 && cell(
+                                        "宽（mm）",
+                                        <input
+                                            type="number"
+                                            min={1}
+                                            value={params.binWidth}
+                                            disabled={!editable}
+                                            onChange={(e) =>
+                                                patch({ binWidth: Math.max(1, Number(e.target.value) || 1) })
                                             }
                                             {...V}
                                         />,

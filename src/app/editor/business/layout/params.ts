@@ -164,19 +164,32 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
     const isSheets = mode === "sheets";
 
     /**
-     * 板尺寸规则（照 solver.worker.ts:365-370 + 后端容器口径）：
-     *   binWidth  = 材料宽度（= 一张板沿 y 的高）
-     *   binLength = 板材模式 → 用户填的"长"（= 板沿 x 的宽）
-     *               条带模式 → **等于 binWidth**（条带没有"板长"概念，原版拿材料宽度占位）
-     *   板材模式若 binWidth > binLength 就**交换**（长边放 x 轴，否则板会变成竖条）
+     * 板尺寸规则（2026-11-14 语义掰正，对齐官方 GUI/CLI）。
      *
-     * ⚠ 不规则容器模式：**尺寸一律以容器外接框为准**，忽略用户填的板宽板长 ——
-     *   后端 sparrowNativeService.js:568-575 原文：
-     *     「有轮廓时尺寸一律以「轮廓外接框」为准（忽略传入的 binWidth/binLength）：
-     *       口径唯一，避免"形状用多边形、打分却用另一套尺寸"的错配」
-     *     `binLength = max(各容器 w)`、`binWidth = max(各容器 h)`
-     *   前端必须同口径，否则画布按 2440×1220 画框、零件却在轮廓坐标里 → 整个画布错位。
-     *   多张容器取**最大值**（与后端 :573-574 完全一致，用于画布与打分）。
+     * 【轴序 = 唯一真相，两引擎一致，不再交换】
+     *   binLength = **X 方向（横向）** = 官方 CLI `-s` 第一格 = 官方 `width`
+     *   binWidth  = **Y 方向（纵向）** = 官方 CLI `-s` 第二格 = 官方 `length`
+     *
+     * 证据链：
+     *   · 官方 CLI 解析：`array[0] → XDim`（-.cs:1134-1140）、`array[1] → YDim`（-.cs:1111-1119）
+     *   · 官方建板矩形：`ManagedRectangle(XDim, YDim)`（RibbonNestControl.cs:1664）
+     *   · sparrow 板矩形：`width: binLength, height: binWidth`（sparrowNativeService.js:733-734/911-912）
+     *   · nestfab 服务：`-s ${binLength}:${binWidth}`（nestfabStreamService.js:173）
+     *   → 两个引擎都已经是「binLength=X、binWidth=Y」，彼此一致。
+     *
+     * 【用户界面对应（layoutNode.tsx）】
+     *   「宽（mm）」→ binLength（X）
+     *   「长（mm）」→ binWidth（Y）
+     *   与官方 GUI 一致（用户手工实测：官方填宽1220/长2440 → 得到 X=1220 的板）。
+     *
+     * 【删掉的补丁：原来这里"若 binW > binL 就交换"】
+     *   那是"用长短猜方向"的补丁：它只改 request、不改节点里存的 params，
+     *   于是同一份数据出现两套值（materialLengthMm 取未交换原值、画板读原始 params），
+     *   画布与引擎各说一套 —— 这就是"规格不起作用 / 长度差 10 公分 / 左上角对不上"的总根源。
+     *   语义掰正后，这个补丁没有存在理由。
+     *
+     * ⚠ 条带模式（strip）例外：它没有"板长"概念，binLength 用 binWidth 占位
+     *   （sparrow 的 strip_height = binWidth − 2*edge，幅宽在 Y 方向）。
      */
     let binW: number;
     let binL: number;
@@ -187,11 +200,6 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
     } else {
         binW = Math.max(1, params.binWidth);
         binL = isSheets ? Math.max(1, params.binLength) : binW;
-        if (isSheets && binW > binL) {
-            const t = binW;
-            binW = binL;
-            binL = t;
-        }
     }
 
     /* ── 引擎与容器形态的兼容性（不静默降级）── */
@@ -350,10 +358,23 @@ export function boundsOf(points: ReadonlyArray<readonly [number, number]>): { w:
 export const DEFAULT_LAYOUT_PARAMS: BusinessLayoutParams = {
     engine: "sparrow",
     containerKind: "sheet",
-    binWidth: 1000,
-    binLength: 2000,
+    /**
+     * 板尺寸默认值（2026-11-14 语义掰正后）：
+     *   binLength = X（界面「长」）→ 2440
+     *   binWidth  = Y（界面「宽」）→ 1220
+     *   → 界面默认显示「宽 1220 / 长 2440」，与用户惯用板型、以及他在官方 GUI 里
+     *     手工新建板材容器时填的（宽 1220、长 2440）完全一致。
+     * ⚠ 这不是"官方默认值"（官方默认板规格未确认，反编译里由工程文件带），
+     *   是用户惯用值 —— 已按用户 2026-11-14 明确更正。
+     */
+    binWidth: 1220,
+    binLength: 2440,
     rotations: "free",
-    spacing: 0,
+    /**
+     * 间隙默认 **10** —— 官方 GUI 实测默认值（用户截图：Part Spacing 10.000）。
+     * 按用户要求：默认值必须**显示在控件里**（初始输入），不是藏在代码里当隐含默认。
+     */
+    spacing: 10,
     margin: 10,
     timeLimitSec: 30,
     sets: 1,
