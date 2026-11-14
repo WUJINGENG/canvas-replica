@@ -121,7 +121,10 @@ function maxXOfPl(raw: Record<string, unknown>): number | null {
 /**
  * 后端逐板统计 → 我们的板元数据（**live/candidate 与最终 bins 同一套公式**）。
  *   来源：nestStats.js 的 buildNestStats 输出（nestStats.js:104-123）
- * ⚠ 该函数**不产 isLast** —— 官方位次信息后端没透传，所以这里不填 isLast（不猜）。
+ * ★ 2026-11-14：`isLast` 现在由后端产（nestStats.js 按官方位次 index 最大值判定，
+ *   依据 settings.ini `OnlyAssessLastSheetForRemnants=True` —— 官方只评估位次最后一张）。
+ *   本函数只做**透传**，不自己推：NestFab 会重排板序，前端按数组末尾猜必然错
+ *   （metrics.ts:162-164 早就是这句判据，缺的只是这个字段）。
  */
 function toPlateStats(list: Record<string, unknown>[]): NestingPlateMeta[] {
     return list.map((st, i) => {
@@ -139,7 +142,12 @@ function toPlateStats(list: Record<string, unknown>[]): NestingPlateMeta[] {
             partAreaMm2: num(st.partAreaMm2),
             sheetAreaMm2: num(st.sheetAreaMm2),
             hasOffcut: st.hasOffcut === true,
-            /* isLast 后端不给 → 不填（不猜；见函数注释）*/
+            /**
+             * 后端给了就照用；**没给就留 undefined**（不填 false、不按末尾猜）。
+             * 下游 metrics.ts:167 的判据是 `st.isLast === true`，
+             * undefined 自然走"只显示一个百分比"，与官方旧版行为一致。
+             */
+            ...(typeof st.isLast === "boolean" ? { isLast: st.isLast } : {}),
         };
     });
 }

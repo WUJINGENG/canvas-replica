@@ -188,23 +188,39 @@ export function LayoutStage({
             preview && preview.plates.length ? preview.plates : result ? platesOfResult(result, params) : [];
 
         /*
-         * 已排长度口径（用户 2026-11-13 定稿）：**统一用含边距+间距的真实长度**。
-         *   · 后端 stripWidth 是"排样器真正吃掉的长度"（边距 + 零件间距都算进去了），
-         *     它也正是算利用率用的那个数（metrics.utilizationOf → result.stripWidth），
-         *     所以界面显示它，用户拿它对账才自洽。
-         *   · 前端 platesUsedMm 只量到"最右零件右沿"，漏掉边距与间距（实测 768 vs 真实 787）
-         *     → 只作为后端没给值时的兜底。
-         */
-        const backendStripMm = Number(result?.stripWidth) || 0;
-        const used = backendStripMm > 0 ? plates.map(() => backendStripMm) : platesUsedMm(placements, plates);
-
-        /*
-         * 统计源（**两种帧结构不同**，见 types.ts NestingPreview.stats 注释）：
+         * 统计源（**两种帧结构不同**，见 types.ts NestingPlateMeta 注释）：
          *   preview.stats —— candidate 帧才有（live 帧没有）
-         *   result.costproPlates —— 最终结果的 bins
+         *   result.costproPlates —— 最终结果的逐板统计
          * 都没有 → null → 呈现层不画 Nest 行（绝不显示 0.00%）
+         * ★ 2026-11-14：挪到 `used` **前面**定义 —— 因为每板长度现在优先取官方
+         *   nestLengthMm，必须先有 stats。
          */
         const stats = preview?.stats ?? result?.costproPlates ?? null;
+
+        /*
+         * 每板"已排长度"口径（2026-11-14 修正，替代 2026-11-13 那版）。
+         *
+         * 【上一版错在哪】它对所有模式都用 `result.stripWidth`，理由是
+         *   「后端 stripWidth 是排样器真正吃掉的长度」。但实测（2026-11-14 直调引擎）：
+         *     · 板材模式下 stripWidth **恒等于板长** —— 同一块 2440×1220，
+         *       零件从 1 件加到 8 件，它一直是 2440/1000 这类板尺寸，不随排样变。
+         *     · 引擎真正给的每板长度是官方 `NestLength`（nestLengthMm），
+         *       它会随排样与边距变：边距 10 → 400mm，边距 200 → 610mm。
+         *   所以拿板长冒充已排长度，会把"只排了三分之一"的板也说成排满，
+         *   左上角于是和官方 GUI 的 `Nest 2 (x1): '2440x1220' (26.18% / 78.17%, 817mm)` 对不上。
+         *
+         * 【现在的口径 = 官方 NestLength 优先】
+         *   ① 官方 nestLengthMm（每板）—— 严格照反编译 LayeredSheet.NestLength 算，
+         *      取"板起点与零件最大坐标的较大者"，**天然含边距与间距**（零件不可能越过
+         *      板长−边距），所以不需要前端再补任何一次边距。
+         *   ② 官方没给才退回前端自己量的 platesUsedMm，并如实标注是估算。
+         *   ⚠ 不写 `?? stripWidth` 这种静默兜底：那是把错的字段又请回来一次。
+         */
+        const fallbackUsed = platesUsedMm(placements, plates);
+        const used = plates.map((_, i) => {
+            const official = Number(stats?.[i]?.nestLengthMm) || 0;
+            return official > 0 ? official : (fallbackUsed[i] ?? 0);
+        });
 
         /* live 帧的重叠区域（candidate/最终结果不带 → null，呈现层据此不画红区、文案也不谎称标红）*/
         return { placements, plates, used, stats, isLive: !!preview, overlaps: preview?.overlaps ?? null };
@@ -717,8 +733,14 @@ export function LayoutStage({
                             ? outlinePolys.map((_c, i) => {
                                   const w0 = Number(sheetOffsets?.[i]) || 0;
                                   const h = cBoxes?.[i]?.h || plateH;
-                                  /* 长度口径与板上方标题一致：都用后端 stripWidth（含边距+间距）*/
-                                  const text = nestLabelOf(plan.stats?.[i], i, Number(result?.stripWidth) || undefined);
+                                  /*
+                                   * 长度口径与板上方标题一致（上方 used 已改为官方 nestLengthMm 优先）。
+                                   * ★ 2026-11-14：不再传 `stripWidth` 当 override —— 板材模式下它是
+                                   *   **板长**而不是已排长度（实测零件从 1 件加到 8 件它恒为板长），
+                                   *   传进去会压掉官方 nestLengthMm 的优先级，正是左上角与官方对不上的来路。
+                                   *   交给 nestLabelOf 自己按官方顺序取：nestLengthMm → usedMm。
+                                   */
+                                  const text = nestLabelOf(plan.stats?.[i], i);
                                   /* em 宽度估算：中日韩≈1 字宽，其余≈0.55（:483 原文口径）*/
                                   const emWidth = [...text].reduce(
                                       (a, ch) => a + (ch.charCodeAt(0) >= 0x2e80 ? 1 : 0.55),
