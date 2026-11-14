@@ -53,7 +53,7 @@ import { ridOfUserRow, newUserRow } from "../../nodes/table/tableModel";
 import { tableRowSourceOf, type TableRowSource } from "./tableRowSource";
 import { resolveSelectionRect, type CellPosition, type SelectionRect } from "./selection-rect";
 import { VERIFIED_ROW_COLOR, isRowVerified, toggleRowsVerified } from "./verified-rows";
-import { candidatesFor, enterCompletes, isSuggestCol, type Vocab } from "./vocab";
+import { candidatesFor, enterCompletes, type Vocab } from "./vocab";
 import { effectiveVocab, hydrateVocabEdits, loadCorpus, subscribeVocabEdits } from "./vocab-store";
 import { fillAfterCellEdit } from "./material-rules";
 import { getMaterialRules, materialRulesSync } from "./material-store";
@@ -1327,32 +1327,6 @@ export function TableEditorCore({
                                             return text.slice(0, Math.max(0, Math.min(caret, text.length)));
                                         })();
                                         const suggestions = isEditing ? candidatesFor(vocab, colIndex, suggestTyped) : [];
-                                        /**
-                                         * 【临时诊断 2026-11-13】只在该格正在编辑时把运行时值挂到 window。
-                                         * Console 里执行 `window.__vocabDiag` 可直接看：
-                                         *   vocabCols 词表列数 / colWordCount 本列词数 / isSuggestCol 是否候选列
-                                         *   typed 你打的字 / suggestions 算出的候选
-                                         * 定位完删除本段。
-                                         */
-                                        if (isEditing && typeof window !== "undefined") {
-                                            /* 顺便把 DOM 上真实的输入框值/光标也读出来 ——
-                                               React 状态和 DOM 不一致时，只有这个能看出来 */
-                                            const dom = document.querySelector<HTMLInputElement>(".review-edit-wrap input");
-                                            (window as unknown as { __vocabDiag?: unknown }).__vocabDiag = {
-                                                vocabCols: vocab.size,
-                                                col: colIndex,
-                                                colWordCount: (vocab.get(colIndex) ?? []).length,
-                                                isSuggestCol: isSuggestCol(colIndex),
-                                                typed: suggestTyped,
-                                                rawValue: editing.value,
-                                                stateCaret: editing.caret,
-                                                domValue: dom?.value ?? "(无输入框)",
-                                                domCaret: dom?.selectionStart ?? null,
-                                                domFocused: dom ? document.activeElement === dom : false,
-                                                suggestions: suggestions.map((x) => x.v),
-                                                nameWords: (vocab.get(1) ?? []).length,
-                                            };
-                                        }
                                         const selected = inRect(selRect, rowIndex, colIndex);
                                         const marked = inRect(clipboard?.rect ?? null, rowIndex, colIndex);
                                         const fillPrev = fill && fillRef.current ? !(inRect(fill.from, rowIndex, colIndex)) && inRect(fill.preview, rowIndex, colIndex) : false;
