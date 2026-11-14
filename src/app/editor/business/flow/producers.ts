@@ -55,7 +55,7 @@ const imageProducer: SourceProducer = (node) => {
     if (path) {
         out.push({
             fromNodeId: node.id,
-            fromPort: "",
+            fromPort: "image",
             sourceKind: "image",
             identity: path,
             payload: { path, mimeType: String(biz?.attachment?.mimeType ?? "image/png") },
@@ -68,7 +68,7 @@ const imageProducer: SourceProducer = (node) => {
         if (!rid) continue; // 没有行身份的非法行不收（不猜）
         out.push({
             fromNodeId: node.id,
-            fromPort: "",
+            fromPort: "rows",
             sourceKind: "rows",
             identity: rid,
             payload: {
@@ -101,7 +101,7 @@ const dxfProducer: SourceProducer = (node) => {
     return [
         {
             fromNodeId: node.id,
-            fromPort: "",
+            fromPort: "rows",
             sourceKind: "dxf",
             identity: sha,
             payload: { sha256: sha, rows, path, parts: parts ?? [] },
@@ -150,7 +150,7 @@ const contourProducer: SourceProducer = (node) => {
         if ((!path && !synthetic) || !Array.isArray(contours) || contours.length === 0) continue;
         out.push({
             fromNodeId: node.id,
-            fromPort: "",
+            fromPort: "contours",
             sourceKind: "parts",
             identity: String(frame?.id ?? path),
             payload: {
@@ -174,7 +174,7 @@ const rowsProducer: SourceProducer = (node) => {
     const cards = tableConfigOf(node).rowCards;
     return cards.map((card) => ({
         fromNodeId: node.id,
-        fromPort: "",
+        fromPort: "rows",
         sourceKind: "rows" as const,
         identity: String(card.rid ?? ""),
         payload: { rid: String(card.rid ?? ""), c: card.c.slice(), ...(card.box ? { box: card.box } : {}) },
@@ -240,7 +240,7 @@ const nestingProducer: SourceProducer = (node, ctx) => {
             const name = String(r.name ?? "").trim();
             out.push({
                 fromNodeId: node.id,
-                fromPort: "",
+                fromPort: "usage",
                 sourceKind: "layoutUtil",
                 /* 身份 = 类别+名称+描述（用户 2026-11-12 定稿，与分桶键同一把尺子）。
                    一维的 desc = 组键 = 备注解析出的物料描述（woodGroupKey 同源）。 */
@@ -398,7 +398,7 @@ const nestingProducer: SourceProducer = (node, ctx) => {
             if (!solved.ok || !(solved.util! > 0)) continue;
             out.push({
                 fromNodeId: node.id,
-                fromPort: "",
+                fromPort: "usage",
                 sourceKind: "layoutUtil",
                 /*
                  * 身份 = 类别 + 名称 + 描述（用户 2026-11-12 定稿）：

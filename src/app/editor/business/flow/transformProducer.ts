@@ -126,7 +126,7 @@ export const transformProducer: SourceProducer = (node, ctx) => {
 
     return transformed.map((cells, i) => ({
         fromNodeId: node.id,
-        fromPort: "",
+        fromPort: "rows",
         sourceKind: "rows" as const,
         identity: rids[i],
         payload: { rid: rids[i], c: cells.slice() },

@@ -194,7 +194,14 @@ export function sourcesOfPorts(sources: readonly FlowSource[], portIds: readonly
     const out: FlowSource[] = [];
     for (const s of sources) {
         if (!wanted.has(String(s.toPort ?? ""))) continue;
-        const key = `${s.fromNodeId}|${s.fromPort}|${s.sourceKind}|${s.identity}`;
+        /**
+         * ★身份键**不含 fromPort**（2026-11-14）。
+         *   原来这里含 fromPort，而注释只声明了"不含 toPort" —— 一旦 producer 填上真实
+         *   fromPort（本轮同时在做），"同一张表从不同输出口连过来"就不再合并，
+         *   后果正是本函数当初要避免的事：**重复计件数**。
+         *   原则：来源身份 = 哪个节点的哪条线的哪种数据，**与走哪个口无关**。
+         */
+        const key = `${s.fromNodeId}|${s.sourceKind}|${s.identity}`;
         if (seen.has(key)) continue;
         seen.add(key);
         out.push(s);
@@ -224,18 +231,24 @@ export function nodeTypeOf(node: NodeModel): string {
     return String(node.nodeType || "").split(".").pop() ?? "";
 }
 
-/** 两份来源集合是否等价（按"来源节点 + 身份 + 端口"比较，顺序无关）*/
+/**
+ * 两份来源集合是否等价（按"来源节点 + 种类 + 身份"比较，顺序无关）
+ *
+ * ★2026-11-14：键里去掉 fromPort —— 与 sourcesOfPorts 同一原则：
+ *   **端口不是身份**。否则同一份数据换个口连过来会被判成"来源变了"，
+ *   引发无意义的重算（还会让"来源没变"这件事在两处判得不一致）。
+ */
 export function sameSourceSet(a: readonly FlowSource[], b: readonly FlowSource[]): boolean {
     if (a.length !== b.length) return false;
-    const key = (s: FlowSource) => `${s.fromNodeId}|${s.fromPort}|${s.identity}`;
+    const key = (s: FlowSource) => `${s.fromNodeId}|${s.sourceKind}|${s.identity}`;
     const setA = new Set(a.map(key));
     return b.every((s) => setA.has(key(s)));
 }
 
-/** 来源指纹（纯比较用；同一集合永远同一串）*/
+/** 来源指纹（纯比较用；同一集合永远同一串）—— 同样不含端口 */
 export function sourcesKeyOf(sources: readonly FlowSource[]): string {
     return sources
-        .map((s) => `${s.fromNodeId}|${s.fromPort}|${s.sourceKind}|${s.identity}`)
+        .map((s) => `${s.fromNodeId}|${s.sourceKind}|${s.identity}`)
         .sort()
         .join("\n");
 }

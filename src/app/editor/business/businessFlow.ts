@@ -96,7 +96,17 @@ export function businessRoleOfType(nodeType: string | null | undefined): Busines
 export const BUSINESS_FLOW: Record<string, readonly string[]> = {
     [BUSINESS_NODE_TYPES.productImage]: [BUSINESS_NODE_TYPES.templateImage, BUSINESS_NODE_TYPES.dxf],
     [BUSINESS_NODE_TYPES.templateImage]: [BUSINESS_NODE_TYPES.review, FUTURE_NODE_TYPES.contour],
-    [BUSINESS_NODE_TYPES.dxf]: [BUSINESS_NODE_TYPES.review, FUTURE_NODE_TYPES.nesting],
+    [BUSINESS_NODE_TYPES.dxf]: [
+        BUSINESS_NODE_TYPES.review,
+        FUTURE_NODE_TYPES.nesting,
+        /**
+         * ★2026-11-14 补（与 contourNodes 的 accepts 同步，用户裁定 D）。
+         *   轮廓卡的 deriver 一直把 dxf 当活行处理（contour.ts:103），
+         *   但这里没列 contour → 从 DXF 拉线时菜单里不出现「轮廓」，用户看不到这条路。
+         *   两处必须一起改：accepts 管"吸附到哪个口"，本表管"菜单给不给建"。
+         */
+        FUTURE_NODE_TYPES.contour,
+    ],
     /**
      * ★ 2026-11-09 用户口径：**核对表也要能直连排版**。
      *   源项目是 Review → [Contour, Sheet]（排版只从用料表来）；
