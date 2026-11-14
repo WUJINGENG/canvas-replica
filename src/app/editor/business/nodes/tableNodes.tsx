@@ -53,8 +53,26 @@ export const TABLE_BUSINESS_NODES: BusinessNodeSpec[] = [
             defaultSize: { width: 1000, height: 560 },
             inputs: [{ id: "rows", title: "输入", type: "artifact", multiple: true }],
             outputs: [
-                { id: "table", title: "表格", type: "table" },
-                { id: "rows", title: "行", type: "json", multiple: true },
+                /**
+                 * ★2026-11-14 合并成一个输出口（用户裁定 A）。
+                 *
+                 * 原来有两个口：`table`(type=table) 和 `rows`(type=json, multiple)，
+                 * 但 producer 只产一种东西 —— `sourceKind:"rows"`（逐行，12 列）。
+                 * 也就是说 `table` 口**没有对应产出**，纯粹是历史遗留的第二个名字。
+                 *
+                 * 为什么留 `rows` 这个 id 而不是留 `table`：
+                 *   老画布上已有连线的 fromPort 可能写着 "rows"，保留同名口它们才不会悬空。
+                 *
+                 * 为什么 type 用 `table` 而不是 `json`：
+                 *   下游入口是 table 的（排版 rows、BOM rows、变换 rows）需要 source 也是 table
+                 *   才兼容；而 `portCompatibility` 规则 4 允许 **table → json**（轮廓的入口是 json）。
+                 *   所以 type=table 一个口就能喂饱全部下游；原来 json 那个口反而连不进 table 型入口。
+                 *
+                 * ⚠ 数据流本身不受这次改动影响：读取端按 `toPort`（下游自己的入口）+
+                 *   `sourceKind` 匹配，从来不看上游口 id（这正是审计 P0-1 说的"两套真相"）。
+                 *   这次改的是**契约终于和数据一致**，不是改行为。
+                 */
+                { id: "rows", title: "行数据", type: "table", multiple: true },
             ],
         },
         menu: { label: "用料表", icon: QUICK_MENU_ICONS.TABLE },
