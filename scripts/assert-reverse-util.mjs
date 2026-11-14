@@ -23,6 +23,7 @@
  *   ③ 二维与一维**同一口径**（不能一个逐行还原、一个用平均）
  */
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { existsSync, unlinkSync } from "node:fs";
@@ -198,6 +199,61 @@ console.log("\n── 四、利用率有空 → 拒绝反写（不给编造的�
     const full = U2.solveUtilization2D({ category, rows: [mkR("0.8"), mkR("0.9")], usage });
     eq("全部填了 → 正常产出", full.ok, true, "");
     eq("不再有 avgFallback 字段（编数分支已删）", "avgFallback" in full, false, "util2d.ts 已清理");
+}
+
+/* ═══════ 五、2026-11-15：缺利用率按**桶**隔离，不牵连别的桶（用户口径）═══════ */
+console.log("\n── 五、缺利用率只影响本桶（别的桶照常产出）──");
+{
+    /* 两个桶：桶A（环保板材 1220*2440）有空行；桶B（封板 1920*920）全填 */
+    const mkB = (size, qty, utilStr) => {
+        const r = new Array(20).fill("");
+        r[COL.size] = size;
+        r[COL.qty] = qty;
+        r[COL.utilization] = utilStr;
+        return r;
+    };
+    const usage = { value: 1, formula: "" };
+
+    const bucketA = [mkB("100*50", "2", "0.8"), mkB("100*50", "2", "")];   // 有空行
+    const bucketB = [mkB("120*60", "3", "0.9")];                            // 全填
+
+    const rA = U2.solveUtilization2D({ category: "环保板材", rows: bucketA, usage });
+    const rB = U2.solveUtilization2D({ category: "封板", rows: bucketB, usage });
+
+    eq("桶A（有空行）→ 不产出", rA.ok, false, "缺依据");
+    eq("桶A 报出缺哪行（第2行）", rA.missingUtilRows, [2], "");
+    eq("★ 桶B（全填）→ 照常产出，不被桶A牵连", rB.ok, true, "用户口径：别的桶没有就不影响本桶");
+    eq("桶B 有可用利用率", rB.util > 0, true, `${(rB.util ?? 0).toFixed(4)}`);
+}
+
+/* ═══════ 六、2026-11-15：提示时机——没排版数据不提示（用户口径）═══════ */
+console.log("\n── 六、提示时机：先有排版数据，才谈缺利用率 ──");
+{
+    /*
+     * 判定顺序（生产代码 transformNode.tsx 的 hasLayoutResult → utilGapByBucket）：
+     *   ① 上游排版节点必须已有 results（排过版）
+     *   ② 才去看行利用率是否缺失
+     * 这里用源码级断言钉住这个顺序，因为它是渲染层逻辑，纯函数测不到。
+     */
+    const src = readFileSync(join(ROOT, "src/app/editor/business/nodes/transformNode.tsx"), "utf8");
+    eq(
+        "utilGapByBucket 开头先判 hasLayoutResult（没排版数据直接返回空）",
+        /if \(!hasLayoutResult\) return new Map<string, \{ key: string; label: string; rows: number\[\] \}>\(\);/.test(src),
+        true,
+        "transformNode.tsx",
+    );
+    eq(
+        "hasLayoutResult 依据是上游 layout.results（不是 suggestions.length）",
+        /const results = businessOf\(up as never\)\?\.layout\?\.results;/.test(src),
+        true,
+        "results 是排版结果的唯一落点",
+    );
+    eq(
+        "注释记录了口径：不能用 suggestions 反推（缺利用率时它本来就没有）",
+        /不能用 `suggestions\.length > 0` 反推/.test(src),
+        true,
+        "第一版踩过的坑",
+    );
 }
 
 console.log(`\n[反写利用率口径] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);

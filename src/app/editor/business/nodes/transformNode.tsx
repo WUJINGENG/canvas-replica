@@ -20,6 +20,13 @@ import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
 import { sourcesAtPortOf } from "../flow/queries";
 import { COL, type ReviewRow } from "../reviewRows";
+/**
+ * 桶键三件套（2026-11-15）：给"缺利用率按桶提示"用。
+ * 用生产同一把尺子（materialRules.bucketKeyOf = 类别|名称|描述），不另造分组规则。
+ */
+import { bucketKeyOf, materialDescOf, materialKindOf, parseRemarkParams } from "../layout/materialRules";
+/** 读上游排版节点的 business.layout.results（判"排版数据有没有过来"）*/
+import { businessOf } from "../types";
 import { table1Of } from "../bom/table1";
 import { applyTransforms, applyReviewTransforms, type TransformOp } from "../transform/transformModel";
 import { transformOpsOf, setTransformOps } from "../transform/transformParams";
@@ -130,20 +137,72 @@ export function TransformNode({ node }: NodeBodyProps) {
      *   为一句提示改整个 producer 契约不值得，而这里拿得到上游行（rowSources），
      *   判断成本只有一次遍历。
      */
-    const utilGap = useMemo(() => {
-        if (!upstream.length) return null;
-        /*
-         * 列索引用 COL.utilization（reviewRows.ts 的权威定义 = 8），不手写魔法数：
-         *   列序 category0 / name1 / subPart2 / size3 / qty4 / board5 / portions6
-         *       / remark7 / utilization8 / unitPrice9 / split10 / process11
-         */
-        const missing: number[] = [];
+    /**
+     * ★ 2026-11-15（用户口径修正）：缺「利用率」的提示**按桶分组**。
+     *
+     * 用户原话："是按桶分类有空就提示，但是别的桶没有，就不影响本桶"
+     *   → 稀缺的利用率只**拦住它自己那个桶**的反写；
+     *     别的桶（同类别不同规格/不同名称）该出建议照出，不被牵连。
+     *
+     * 【第一版错在哪】我把上游**所有行**扫了一遍（不分桶），
+     *   于是 A 桶缺利用率 → B 桶也一起不显示建议/一起报警 —— 那就是"牵连别的桶"。
+     *
+     * 【桶怎么分】与排版卡/反写完全同一把尺子：`bucketKeyOf`
+     *   （= 类别|名称|物料描述，materialRules.ts:205），一次遍历分组，不另造规则。
+     *   行号用 1-based，方便对着核对表找。
+     */
+    /**
+     * ★ 2026-11-15（用户口径）：**提示时机** —— 只有"排版数据已经过来"时才提示缺利用率。
+     *
+     * 用户原话："如果排版用量都没有过来，就不要提示了，一定是拿到排版数据发现没有利用率才计算"
+     *   → 判定顺序必须是：① 上游排版**排过版（有 results）** → ② 才谈反写 → ③ 缺利用率才提示。
+     *   否则用户刚连线、还没排版，就被红字催"补利用率"，既误导又烦人。
+     *
+     * 【怎么判"排版数据过来了"】直接看上游排版节点的 business.layout.results 是否有内容
+     *   —— 那是排版结果的唯一落点（EditorStage.persistOutcome 写入）。
+     *   ⚠ 不能用 `suggestions.length > 0` 反推：缺利用率时 producer 本来就不产出建议，
+     *     拿它判就会把"没排过"和"排了但缺利用率"混成一件事（第一版就是这个错）。
+     */
+    const hasLayoutResult = useMemo(() => {
+        const byId = new Map(doc.allNodes().map((n) => [n.id, n]));
+        for (const c of conns) {
+            if (c.to !== node.id) continue;
+            const up = byId.get(c.from);
+            if (!up) continue;
+            const results = businessOf(up as never)?.layout?.results;
+            if (results && Object.keys(results).length > 0) return true;
+        }
+        return false;
+    }, [doc, conns, node.id]);
+
+    const utilGapByBucket = useMemo(() => {
+        /* 排版用量还没过来 → 不判定、不提示（用户口径：先有排版数据才谈反写）*/
+        if (!hasLayoutResult) return new Map<string, { key: string; label: string; rows: number[] }>();
+        if (!upstream.length) return new Map<string, { key: string; label: string; rows: number[] }>();
+        const groups = new Map<string, { key: string; label: string; rows: number[] }>();
         upstream.forEach((r, i) => {
-            const v = parseFloat(String(r.c?.[COL.utilization] ?? ""));
-            if (!(Number.isFinite(v) && v > 0)) missing.push(i + 1);
+            const cells = r.c ?? [];
+            const category = String(cells[COL.category] ?? "").trim();
+            const name = String(cells[COL.name] ?? "").trim();
+            /* 桶键 = 类别|名称|物料描述 —— 与排版卡/反写同一把尺子（materialRules.bucketKeyOf）*/
+            const rp = parseRemarkParams(String(cells[COL.remark] ?? ""), category);
+            const desc = materialDescOf(materialKindOf(category), cells, rp);
+            const key = bucketKeyOf(category, name, desc);
+            const g = groups.get(key) ?? {
+                key,
+                label: `${category}${name ? " / " + name : ""}${desc ? " / " + desc : ""}`,
+                rows: [] as number[],
+            };
+            const v = parseFloat(String(cells[COL.utilization] ?? ""));
+            if (!(Number.isFinite(v) && v > 0)) g.rows.push(i + 1);
+            groups.set(key, g);
         });
-        return missing.length ? missing : null;
+        /* 只保留"真的有空行"的那些桶 */
+        const gaps = new Map<string, { key: string; label: string; rows: number[] }>();
+        for (const [k, g] of groups) if (g.rows.length) gaps.set(k, g);
+        return gaps;
     }, [upstream]);
+    const utilGapBuckets = utilGapByBucket.size;
 
     const srcCount = upstream.length;
     const outCount = transformed ? Math.max(0, transformed.length - 1) : 0;
@@ -322,15 +381,19 @@ export function TransformNode({ node }: NodeBodyProps) {
                     ) : null}
                     {chips}
                     {/*
-                     * ★ 2026-11-15：利用率不全 → 反写没有依据，明确告诉用户缺哪些行。
-                     *   排除了"无依据也算出一个数传下来"的老行为（util2d.ts 前置拦截），
-                     *   这里负责让用户知道**为什么没有建议**、**去哪补**。
+                     * ★ 2026-11-15（按桶提示）：只对"自己有缺行"的桶报警。
+                     *   别的桶没缺 → 它们的建议照常显示，不被这条提示牵连（用户口径）。
+                     *   每条都点名是哪个桶、缺第几行 —— 用户能直接定位去补。
                      */}
-                    {utilGap ? (
+                    {utilGapBuckets ? (
                         <div className="tf-note" style={{ color: "var(--danger)" }} {...V}>
-                            上游核对表有 <b>{utilGap.length}</b> 行没填「利用率」（
-                            {utilGap.length <= 6 ? `第 ${utilGap.join("、")} 行` : `第 ${utilGap.slice(0, 6).join("、")} 行等`}
-                            ）—— 反写利用率要先有原利用率作依据，补齐后才会有建议。
+                            {[...utilGapByBucket.values()].map((g) => (
+                                <div key={g.key} {...V}>
+                                    「{g.label}」有 <b>{g.rows.length}</b> 行没填「利用率」（
+                                    {g.rows.length <= 6 ? `第 ${g.rows.join("、")} 行` : `第 ${g.rows.slice(0, 6).join("、")} 行等`}
+                                    ）—— 这个桶要先有原利用率才能反写；其它桶不受影响。
+                                </div>
+                            ))}
                         </div>
                     ) : null}
                     {/* 有建议但没行数据 → 说清还差什么，别让人以为"没生效" */}
