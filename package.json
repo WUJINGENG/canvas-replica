@@ -11,6 +11,7 @@
     "check:baseimage": "node scripts/assert-base-image-path.mjs",
     "check:contract": "node scripts/assert-port-contract.mjs",
     "check:hooks": "node scripts/assert-hooks-order.mjs --soft",
+    "check:portsel": "node scripts/assert-port-selection.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
