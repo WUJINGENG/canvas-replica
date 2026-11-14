@@ -1444,7 +1444,15 @@ export function TableEditorCore({
                                                                     }
                                                                     if (event.key === "Enter" || event.key === "Tab") {
                                                                         const picked = suggestions[suggestIndex] ?? suggestions[0];
-                                                                        if (picked && (suggestIndex >= 0 || enterCompletes(picked, editing.value))) {
+                                                                        /**
+                                                                         * ⚠ `!picked.fallback` 不能少（2026-11-14）：
+                                                                         *   中文输入法一次上屏整词 → 候选走"整词命中回退"，
+                                                                         *   回退第一条常是**以该词开头**的更长词（如打完「环保板材」
+                                                                         *   第一条是「环保板材-15MM」），`enterCompletes` 会判成"前缀扩展"
+                                                                         *   → 用户按回车提交自己打的词，却被顶成别的词。
+                                                                         *   所以：回退候选只有按 ↓/↑ 主动选中（suggestIndex >= 0）才替换。
+                                                                         */
+                                                                        if (picked && (suggestIndex >= 0 || (!picked.fallback && enterCompletes(picked, editing.value)))) {
                                                                             event.preventDefault();
                                                                             commitCell(picked.v);
                                                                             return;

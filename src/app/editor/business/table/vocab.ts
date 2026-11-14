@@ -36,8 +36,10 @@ export const SUGGEST_COL_LABELS: Record<number, string> = Object.fromEntries(
 /**
  * 一个词 + 出现次数。
  * manual = true 表示"人工覆盖层里有它"（新增或确认过），词汇表面板据此标"手动"。
+ * fallback = true 表示这是**整词命中后的替换建议**（不是前缀补全）→ 回车不自动采用，
+ *   只有用户按 ↓/↑ 主动选中才替换（见 TableEditorCore 回车分支）。
  */
-export type VocabWord = { v: string; n: number; manual?: boolean };
+export type VocabWord = { v: string; n: number; manual?: boolean; fallback?: boolean };
 /** 按列存的词表：col → 词数组 */
 export type Vocab = Map<number, VocabWord[]>;
 
@@ -70,10 +72,12 @@ export function buildVocab(rowGroups: ReadonlyArray<readonly string[][]>): Vocab
 }
 
 /**
- * 排序候选（老项目 rankCandidates 同口径）：
- *   tier 1 = 你打的字在词开头；tier 2 = 出现在中间
- *   再按出现位置、次数、字典序。
- * 与自己完全相同的词不返回（没什么可补）。
+ * 排序候选：
+ *   ① 前缀/包含匹配（老项目 rankCandidates 同口径）
+ *      tier 1 = 你打的字在词开头；tier 2 = 出现在中间
+ *      再按出现位置、次数、字典序。与自己完全相同的词不返回（没什么可补）。
+ *   ② **整词命中回退**（2026-11-14 加，中文输入法专用）
+ *      见下方 why 注释。
  */
 export function rankCandidates(list: readonly VocabWord[], typed: string, limit: number = SUGGEST_LIMIT): VocabWord[] {
     const raw = String(typed ?? "");
@@ -89,7 +93,35 @@ export function rankCandidates(list: readonly VocabWord[], typed: string, limit:
         scored.push({ v: value, n: Number(item?.n) || 0, tier: at === 0 ? 1 : 2, at });
     }
     scored.sort((a, b) => a.tier - b.tier || a.at - b.at || b.n - a.n || a.v.localeCompare(b.v));
-    return scored.slice(0, limit).map(({ v, n }) => ({ v, n }));
+    if (scored.length) return scored.slice(0, limit).map(({ v, n }) => ({ v, n }));
+
+    /*
+     * ② 整词命中回退 —— 为什么需要（2026-11-14 用户实测："打字即编时候选出不来"）
+     *
+     * 中文输入法**一次上屏就是一整个词**（用户实测：四个字一起上）。
+     * "打字即编"走输入法代理（TableEditorCore L693-708），上屏时把整串直接写成
+     * 单元格初值且**不带光标位置** → 候选匹配的前缀 = 整个词。
+     * 于是上面那段匹配只剩"包含这个词的更长词"，而 `自己` 又被跳过 → 通常**一条不剩**。
+     * 表现：双击进编辑有候选（前缀只是原值的一小段），打字即编没候选（前缀是整词）。
+     *
+     * 回退口径：**只在 typed 恰好等于词表里某个完整词时**，改为给出该列其它词
+     * （按词频降序，排除自己）—— 语义变成"打完这个词了，看看同列还有哪些可以换"。
+     *
+     * ⚠ 两个刻意的边界：
+     *   · 前缀为空**仍然返回空**（用户 2026-11-14 明确："要打字才出"，不许一进格子就刷一屏）
+     *   · typed 不是完整词（打成半截/打错）时**也不回退** —— 否则打错字会刷出无关词更干扰
+     */
+    const isWholeWord = (list ?? []).some((item) => String(item?.v ?? "").trim().toLowerCase() === needle);
+    if (!isWholeWord) return [];
+    return (list ?? [])
+        .filter((item) => String(item?.v ?? "").trim().toLowerCase() !== needle)
+        .slice()
+        .sort((a, b) => (Number(b.n) || 0) - (Number(a.n) || 0) || String(a.v).localeCompare(String(b.v)))
+        .slice(0, limit)
+        /* fallback 标记：这批是"替换建议"不是"补全建议" —— 回车不许自动采用（否则
+           打完「环保板材」按回车会被替换成「环保板材-15MM」，因为后者以它开头、
+           enterCompletes 会判成"前缀扩展"）。用户按 ↓ 主动选仍可替换。*/
+        .map(({ v, n }) => ({ v, n, fallback: true }));
 }
 
 /** 按列取候选（上方两个函数的便捷包装，UI 只调这个） */

@@ -7,6 +7,7 @@
   "scripts": {
     "check:pen": "node scripts/assert-pen.mjs --layer=all && node scripts/assert-pen-geometry.mjs && node scripts/assert-pen-transform.mjs && node scripts/assert-pen-land.mjs && node scripts/assert-pen-shapes.mjs && node scripts/assert-pen-corners.mjs && node scripts/assert-pen-compat.mjs && node scripts/assert-pen-draft.mjs && node scripts/assert-pen-commit.mjs && node scripts/assert-pen-cursor.mjs && node scripts/assert-pen-arrows.mjs && node scripts/assert-pen-shapeanchors.mjs && node scripts/assert-synth-contours.mjs",
     "check:layout": "node scripts/assert-layout-buckets.mjs",
+    "check:vocab": "node scripts/assert-vocab.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
