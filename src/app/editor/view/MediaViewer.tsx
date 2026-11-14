@@ -61,7 +61,9 @@ export function MediaViewer({
     useEffect(() => setZoom(1), [index]);
 
     const current = items[index];
-    if (!current) return null;
+    /* ★这里不能早退（2026-11-14 修白屏同类地雷）：下面还有 useEffect，
+      早退会让它的 hooks 数量随 items 有无变化 → Rendered fewer hooks than expected。
+      判空挪到所有 hooks 之后（见下方 return 前）。 */
 
     /** 源码 `s1(t)` L53895：循环切换 */
     const step = (delta: number) => {
@@ -98,6 +100,12 @@ export function MediaViewer({
         window.addEventListener("keydown", onKey, true);
         return () => window.removeEventListener("keydown", onKey, true);
     }, [index, items.length, onClose, onIndexChange]);
+
+    /*
+     * 空数据早退：位置必须在**所有 hooks 之后**（React 硬规则：hooks 数量每次渲染要一致）。
+     * 原来它写在 L64（useEffect 之前），items 为空时后面的 useEffect 不执行 → 渲染报错。
+     */
+    if (!current) return null;
 
     return (
         <div
