@@ -24,6 +24,7 @@ import { useRef, type CSSProperties, type ReactNode } from "react";
 import { V } from "@/shared/scopes";
 import type { NodeModel } from "./nodeModel";
 import { getNodeBody, bodyHandlesPorts } from "./bodyRegistry";
+import { ErrorBoundary } from "../view/ErrorBoundary";
 import { RESIZE_CORNERS, resizeHandleClass } from "../resize";
 import { visualHeightOf } from "./visualHeight";
 import { CardQuickMenu, showsQuickMenu } from "./CardQuickMenu";
@@ -276,7 +277,18 @@ export function NodeCard({
                         if (!Body) return null;
                         // 声明 handlesPorts 的正文自己摆放端口（源码 asset 卡 meta 与 node-visual 之间）
                         const owns = bodyHandlesPorts(node.kind);
-                        return <Body node={node} ports={owns ? portsNode : undefined} />;
+                        /**
+                         * ★卡片正文包一层错误边界（2026-11-14）。
+                         *   原来全项目没有任何 ErrorBoundary → 一张卡渲染抛错 = 整页白屏，
+                         *   线索全断（这次查 LayoutStage 的 hooks 错就因此绕了好几轮）。
+                         *   接在这里而不是每张卡各包一遍：所有业务卡正文都从这一处渲染，
+                         *   一个 owner。
+                         */
+                        return (
+                            <ErrorBoundary label={`${node.title ?? node.nodeType ?? "卡片"} 正文`}>
+                                <Body node={node} ports={owns ? portsNode : undefined} />
+                            </ErrorBoundary>
+                        );
                     })()}
                     {showResize && allowsResize(node) ? (
                         // 源码 o6 = ["nw","ne","sw","se"]（L46746）；条件 L71484

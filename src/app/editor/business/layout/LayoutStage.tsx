@@ -273,39 +273,49 @@ export function LayoutStage({
         return offs;
     }, [outlinePolys, cWidths, result]);
 
-    if (!plan && !loose) {
-        return (
-            <div className="layout-stage" {...V}>
-                <div className="layout-canvas-empty" {...V}>
-                    {emptyText}
-                </div>
-            </div>
-        );
-    }
+    /*
+     * ★这里**不能**早退（2026-11-14 修白屏）。
+     *
+     * 原来这段写的是 `if (!plan && !loose) return <空态/>`，位置在 8 个 hooks 之前，
+     * 于是：有数据跑 16 个 hooks、没数据只跑 8 个 → React 直接抛
+     *   `Rendered fewer hooks than expected. This may be caused by an accidental early return statement.`
+     * → 整页白屏（用户实测规律：连好直接断线必崩；先刷新再断就不崩 ——
+     *   因为刷新后它是以"无数据"状态挂载的，hooks 数没变化）。
+     *
+     * 空态照旧要显示，但必须挪到**所有 hooks 之后**（见下方主 return 前）。
+     * 数据架构没变：断线 → 派生数据消失 → 这里 plan/loose 都是 null，正常。
+     * 变的只是渲染层：hooks 数量不能随数据有无而增减，这是 React 的硬规则。
+     */
 
     /*
      * 世界范围（x >= 0, y <= 0）。两套尺寸必须分开算：
      *   plateW/plateH      = 材料/轮廓尺寸（画框用）
      *   contentW/contentH  = 实际内容外接（含溢出零件，只用于撑大 viewBox）
      * 混用会让框和内容比例不一致 → 框看起来被压扁、歪。
+     *
+     * ⚠ 无数据（plan 与 loose 都为 null）时用**排版参数里的材料尺寸**当占位值：
+     *   这不是"假装还有数据"，只是 viewBox 必须是个合法数字（useState 的初值要用它）。
+     *   业务分支照旧走空态，一行业务数据都没被编造。
      */
+    const fallbackW = Math.max(1, Number(params.binWidth) || 1000);
+    const fallbackH = Math.max(1, Number(params.binLength) || 1000);
     const plateW = outlinePolys
         ? Math.max(1, ...(sheetOffsets ?? [0]).map((x, i) => x + (cWidths?.[i] ?? 0)))
         : plan
           ? Math.max(...plan.plates.map((p) => p.x + p.w), 1)
-          : loose!.w;
+          : (loose?.w ?? fallbackW);
     const plateH = outlinePolys
         ? Math.max(1, ...(cBoxes ?? []).map((b) => b.h))
         : plan
           ? Math.max(...plan.plates.map((p) => p.h), 1)
-          : loose!.h;
+          : (loose?.h ?? fallbackH);
     /* 内容外接：只用于撑大 viewBox，不改框 */
     const contentW = plan
         ? Math.max(plateW, ...plan.placements.map((p) => p.xMm + (shapes.get(p.rid)?.w ?? 0)), 1)
-        : loose!.w;
+        : (loose?.w ?? fallbackW);
     const contentH = plan
         ? Math.max(plateH, ...plan.placements.map((p) => p.yMm + (shapes.get(p.rid)?.h ?? 0)), 1)
-        : loose!.h;
+        : (loose?.h ?? fallbackH);
 
     /* 字号只跟材料尺寸挂钩（不跟溢出内容挂钩 → 字号稳定不跳）*/
     const fpx = Math.max(plateW, plateH) / 70;
@@ -577,6 +587,23 @@ export function LayoutStage({
               .filter(Boolean)
               .join(" · ")
         : "";
+
+    /*
+     * ★空态在这里早退（位置必须在**所有 hooks 之后**）。
+     *   原来这个 return 写在 L276（8 个 hooks 之前），于是"有数据跑 16 个 hooks、
+     *   没数据只跑 8 个"，React 抛 `Rendered fewer hooks than expected` → 整页白屏。
+     *   挪到这里后：无论有没有数据，hooks 都是同样 16 个，只有 JSX 分支不同 ——
+     *   这才是 React 要求的写法（LayoutNode 等其它卡一直就是这么做的）。
+     */
+    if (!plan && !loose) {
+        return (
+            <div className="layout-stage" {...V}>
+                <div className="layout-canvas-empty" {...V}>
+                    {emptyText}
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className="layout-stage" {...V}>
