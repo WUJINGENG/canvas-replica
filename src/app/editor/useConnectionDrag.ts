@@ -81,6 +81,18 @@ export function useConnectionDrag(args: {
      * 不传就退化成 console.warn（保持 hook 可独立使用），但**不许默默 return**。
      */
     notify?: (message: string) => void;
+    /**
+     * 加一条 `from → to` 的线会不会形成环（2026-11-14 审计 P2-2）。
+     *
+     * 为什么要挡：数据流引擎是**单向派生**（上游产出 → 下游 deriver 写回）。
+     *   成环时结果依赖遍历顺序，而现在只有 `engine.ts:176 guard<64`、
+     *   `engine.ts:216 round<8` 这种"默默截断"的兜底 —— 用户看到的是
+     *   "数据算出来了但不对"，没有任何地方说"因为成环了"。
+     *   所以按用户口径（不要静默兜底）：**在建线时就挡掉并说清原因**。
+     *
+     * 由上层实现（它才持有 connections）；不传 = 不检查（保持 hook 可独立使用）。
+     */
+    wouldCycle?: (fromId: string, toId: string) => boolean;
     /** 源码 Ve.value = [目标]：建线后选中目标卡 */
     onSelectCard?: (id: string) => void;
     /** 源码 cs(e.id)：按下端口先选中源卡 */
@@ -94,7 +106,7 @@ export function useConnectionDrag(args: {
      */
     onEmptyDrop?: (info: { dir: "input" | "output"; cardId: string; portId?: string; clientX: number; clientY: number }) => void;
 }) {
-    const { stageEl, viewport, cardById, geoCtx, canEdit, addConnection, notify, onSelectCard, onSelectCardAtStart, onEmptyDrop } =
+    const { stageEl, viewport, cardById, geoCtx, canEdit, addConnection, notify, wouldCycle, onSelectCard, onSelectCardAtStart, onEmptyDrop } =
         args;
     /**
      * 连线相关的失败**一律走这里**（不许静默）。
@@ -308,6 +320,14 @@ export function useConnectionDrag(args: {
          */
         if (wasDrag.fromId === toId) {
             report("不能把节点连到自己（会把自己当成上游重复计算）");
+            return;
+        }
+        /**
+         * ★环拦截（2026-11-14 审计 P2-2，用户裁定：拒绝 + 提示，不做静默兜底）。
+         *   判据：若从目标出发沿现有连线能走回源，则这条新线会成环。
+         */
+        if (wouldCycle?.(wasDrag.fromId, toId)) {
+            report("这样连会形成闭环（A→B→…→A），数据流是单向派生，环上的结果不可信");
             return;
         }
         /**

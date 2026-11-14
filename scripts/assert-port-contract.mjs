@@ -202,16 +202,27 @@ for (const n of byType.values()) {
 
 /* ══════════════ ④ 悬空口：自动连线写的端口必须存在于两端规格 ══════════════ */
 {
-    const mk = (id, nodeType, extra = {}) => ({ id, nodeType, x: 0, y: 0, w: 100, h: 100, params: extra, ...{} });
-    /* 场景 A：产品主图 + 模板图片 + DXF（规则 1 会给它们连到产品主图下游）*/
+    /**
+     * ★2026-11-14 重要修正：这里原来一律报 ❌，那是**我判错了**。
+     *
+     * relations.ts:14-16 原文注释：
+     *   【为什么不走端口拖拽校验】源项目用 connect_nodes 这个**数据操作**直接建连，
+     *   不经过拖拽的端口判定。所以 DXF 的 `inputs: []` 不影响这条线
+     *   （端口是给用户手动连的，**自动连线是业务关系**）。
+     *
+     * → 画布上有两类线，端口的含义不同：
+     *     · 用户拖出来的线：端口 = 数据通道，必须存在且类型兼容 → 不存在就是真错误 ❌
+     *     · 自动建的业务关系线：端口 = 渲染占位（取数走 business()，不依赖它）
+     *       → 端口不存在属于**预期内**，只记 ⚠️，不能算失败
+     *   自动线的身份可以从 connectionId 前缀 `auto-link:` 认出来（relations.ts:37）。
+     */
+    const mk = (id, nodeType, extra = {}) => ({ id, nodeType, x: 0, y: 0, w: 100, h: 100, params: extra });
     const nodesA = [
         mk("p1", "infinite-canvas.product-image"),
         mk("t1", "infinite-canvas.template-image"),
         mk("d1", "infinite-canvas.dxf"),
     ];
-    const resA = autoLinkConnections(nodesA, []);
-    const addedA = resA ?? [];
-    /* 场景 B：带 sync.fromCardId 的核对表（规则 2 补线）*/
+    const addedA = autoLinkConnections(nodesA, []) ?? [];
     const mkReview = (id, fromCardId) => ({
         id,
         nodeType: "infinite-canvas.review",
@@ -223,31 +234,29 @@ for (const n of byType.values()) {
     });
     const nodesB = [mk("d1", "infinite-canvas.dxf"), mkReview("r1", "d1"), mk("t2", "infinite-canvas.template-image"), mkReview("r2", "t2")];
     const addedB = autoLinkConnections(nodesB, []) ?? [];
+    const all = [...nodesA, ...nodesB];
 
     for (const c of [...addedA, ...addedB]) {
-        const from = byType.get(c.from && nodesA.concat(nodesB).find((n) => n.id === c.from)?.nodeType);
-        const to = nodesA.concat(nodesB).find((n) => n.id === c.to);
-        const fromSpec = to && byType.get(nodesA.concat(nodesB).find((n) => n.id === c.from)?.nodeType ?? "");
-        const toSpec = byType.get(to?.nodeType ?? "");
+        const isAuto = String(c.id ?? "").startsWith("auto-link:");
+        const fromSpec = byType.get(all.find((n) => n.id === c.from)?.nodeType ?? "");
+        const toSpec = byType.get(all.find((n) => n.id === c.to)?.nodeType ?? "");
         if (!toSpec) continue;
+        const note = isAuto ? "（自动业务关系线：端口是渲染占位，取数不依赖它 → 预期内）" : "";
         if (c.toPort && !toSpec.inputs.some((p) => p.id === c.toPort)) {
-            fail(
-                `④悬空口 自动连线 ${c.from}→${c.to} 的 toPort="${c.toPort}"`,
-                `目标节点「${toSpec.title}」的 inputs 里没有这个口（它的 inputs=${JSON.stringify(toSpec.inputs.map((p) => p.id))}）`,
-            );
+            const msg = `自动连线 ${c.from}→${c.to} 的 toPort="${c.toPort}"，目标「${toSpec.title}」的 inputs 里没有这个口`;
+            if (isAuto) warn(`④占位端口 ${msg}`, `预期内${note}`);
+            else fail(`④悬空口 ${msg}`, `目标 inputs=${JSON.stringify(toSpec.inputs.map((p) => p.id))}`);
         }
-        if (c.fromPort && fromSpec && fromSpec.inputs !== undefined) {
-            const fSpec = byType.get(nodesA.concat(nodesB).find((n) => n.id === c.from)?.nodeType ?? "");
-            if (fSpec && c.fromPort && !fSpec.outputs.some((p) => p.id === c.fromPort)) {
-                fail(
-                    `④悬空口 自动连线 ${c.from}→${c.to} 的 fromPort="${c.fromPort}"`,
-                    `上游节点「${fSpec.title}」的 outputs 里没有这个口`,
-                );
-            }
+        if (c.fromPort && fromSpec && !fromSpec.outputs.some((p) => p.id === c.fromPort)) {
+            const msg = `自动连线 ${c.from}→${c.to} 的 fromPort="${c.fromPort}"，上游「${fromSpec.title}」的 outputs 里没有这个口`;
+            if (isAuto) warn(`④占位端口 ${msg}`, `预期内${note}`);
+            else fail(`④悬空口 ${msg}`, "用户拖出来的线，端口必须真实存在");
         }
-        void from;
     }
-    info.push(`④ 自动连线共检查 ${addedA.length + addedB.length} 条线（规则1 建 ${addedA.length} 条、规则2 建 ${addedB.length} 条）`);
+    info.push(
+        `④ 自动连线共检查 ${addedA.length + addedB.length} 条（规则1 ${addedA.length}、规则2 ${addedB.length}）` +
+            `；自动线按「业务关系线」豁免，端口缺失记 ⚠️ 不记 ❌（依据 relations.ts:14-16）`,
+    );
 }
 
 /* ══════════════ ⑤ multiple 与消费能力（告警）══════════════ */

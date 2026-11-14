@@ -812,6 +812,35 @@ export function EditorStage({
          * 原来只有 console.warn —— 用户拖了半天没连上，界面一个字都不说，只能猜。
          */
         notify: (message) => setToast(message),
+        /**
+         * 加这条线会不会成环（审计 P2-2，用户裁定：拒绝 + 提示）。
+         *
+         * 判据：从**目标**出发沿现有连线（from→to 方向）能不能走回**源**。
+         *   能走回去 → 这条新线会把环闭上。
+         * 为什么要挡：数据流引擎是单向派生，现在只有 `engine.ts` 的
+         *   `guard<64` / `round<8` 默默截断 —— 用户看到的是"算出来了但不对"，
+         *   没人告诉他"因为成环了"。所以在建线那一刻就挡掉并说清。
+         *
+         * 注意：自动连线（relations.ts 的业务关系线）**不受影响** ——
+         *   它走 patchConnections，不经过拖拽入口，保持源项目口径。
+         */
+        wouldCycle: (fromId, toId) => {
+            const adj = new Map<string, string[]>();
+            for (const c of connections) {
+                if (!adj.has(c.from)) adj.set(c.from, []);
+                adj.get(c.from)!.push(c.to);
+            }
+            const seen = new Set<string>();
+            const queue = [toId];
+            while (queue.length) {
+                const cur = queue.shift() as string;
+                if (cur === fromId) return true;
+                if (seen.has(cur)) continue;
+                seen.add(cur);
+                for (const nxt of adj.get(cur) ?? []) queue.push(nxt);
+            }
+            return false;
+        },
         onSelectCard: (cid) => setSelection([cid]),
         onSelectCardAtStart: (cid) => { if (!selection.includes(cid)) setSelection([cid]); },
         /**
