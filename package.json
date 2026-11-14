@@ -10,6 +10,7 @@
     "check:vocab": "node scripts/assert-vocab.mjs",
     "check:baseimage": "node scripts/assert-base-image-path.mjs",
     "check:contract": "node scripts/assert-port-contract.mjs",
+    "check:hooks": "node scripts/assert-hooks-order.mjs --soft",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
