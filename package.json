@@ -9,6 +9,7 @@
     "check:layout": "node scripts/assert-layout-buckets.mjs",
     "check:vocab": "node scripts/assert-vocab.mjs",
     "check:baseimage": "node scripts/assert-base-image-path.mjs",
+    "check:contract": "node scripts/assert-port-contract.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
