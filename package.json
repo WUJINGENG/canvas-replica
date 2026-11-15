@@ -25,7 +25,8 @@
     "preview": "vite preview",
     "check:selfcontained": "node scripts/assert-result-selfcontained.mjs",
     "check:thickness": "node scripts/assert-thickness.mjs",
-    "check:rowid": "node scripts/assert-rowid.mjs"
+    "check:rowid": "node scripts/assert-rowid.mjs",
+    "check:frames": "node scripts/assert-frame-equivalence.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.3",
