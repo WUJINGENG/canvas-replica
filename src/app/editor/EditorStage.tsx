@@ -495,6 +495,21 @@ export function EditorStage({
     >(new Map());
 
     /**
+     * ★ 2026-11-15：**本轮是否已经落库过**（用户口径的"排版结束"标记）。
+     *
+     * 为什么需要：sparrow 中途终止时前端要自己落库（abort 会断流、收不到最终 result）；
+     *   但如果**最终结果已经落库**（CLI 算完 / sparrow 到时限），再点停止就**绝不能**用
+     *   过程解覆盖成品 —— 那正是"一点停止，刚显示的结果就没了"的根因。
+     *
+     * 生命周期：startNesting 时清除（新一轮）→ onResult/中途终止 时置位。
+     */
+    const runCommittedRef = useRef<Set<string>>(new Set());
+    const markRunCommitted = useCallback((nodeId: string) => {
+        runCommittedRef.current.add(nodeId);
+    }, []);
+    const hasRunCommitted = useCallback((nodeId: string) => runCommittedRef.current.has(nodeId), []);
+
+    /**
      * ★ **唯一落库入口**：把一次排版结果写进节点。
      *   调用方三处：① 收到最终 result ② 用户点「当前最优解」 ③ 用户点「停止」。
      *   为什么必须只有一处：写节点的字段白名单很长（costproPlates/nestSummary/...），
@@ -599,6 +614,8 @@ export function EditorStage({
                 return;
             }
 
+            /* ★ 新一轮开始：清掉"本轮已落库"标记（上一轮的结束状态不能带到这一轮）*/
+            runCommittedRef.current.delete(nodeId);
             const category = group?.category ?? "";
             const startedAt = Date.now();
             patchNestingUi(nodeId, { status: "running", phase: "准备中", preview: null, startedAt });
@@ -630,6 +647,17 @@ export function EditorStage({
                     const merged = mergeOutcomeStats(outcome, bestOf(nodeId));
                     /* ★ 走唯一落库入口 */
                     persistOutcome(nodeId, merged);
+                    /*
+                     * ★★ 2026-11-15：**结果一返回 = 排版结束**（用户口径）。
+                     *   原来这里只落库、不清运行态，于是：
+                     *     界面还显示"正在排样…（可随时停止）"+「停止」按钮，
+                     *     而数据其实已经存好了 —— 用户以为没完，只能去点停止，
+                     *     一点停止又用候选帧把成品覆盖掉（下一个 bug）。
+                     *   CLI 引擎（nestfab）算完即返回，sparrow 到时限也会返回并推 result，
+                     *   两者都走这里 → 统一在这里收尾。
+                     */
+                    markRunCommitted(nodeId);
+                    patchNestingUi(nodeId, IDLE_STATE);
                 },
                 onError: (message) => {
                     patchNestingUi(nodeId, { status: "error", message });
@@ -648,8 +676,23 @@ export function EditorStage({
      */
     const stopNesting = useCallback(
         (nodeId: string) => {
+            /*
+             * ★★ 2026-11-15 按用户口径重写（架构只有三条）：
+             *   · CLI 引擎：结果返回 = 排版结束 → onResult 已经落库并收尾，这里什么都不用做
+             *   · sparrow：① 用户点「终止」→ 落库**当前最佳** ② 到时间 → 后端推 result → onResult 落库
+             *
+             * 【为什么不再无条件落库】原来写 `if (best) persistOutcome(best)`：
+             *   已经收到最终结果（成品已存）之后，用户再去点停止 → 用**过程解**覆盖成品
+             *   → 反写利用率变小甚至消失（用户实测："一点停止，刚才那条结果就没了"）。
+             *   现在用"本轮是否已提交过"判断：已提交就只收尾、绝不覆盖。
+             */
             const best = bestOf(nodeId);
-            if (best) persistOutcome(nodeId, best);
+            if (best && !hasRunCommitted(nodeId)) {
+                /* sparrow 中途终止：前端 abort 会立刻断流、收不到后端最后的 result，
+                   所以这里必须自己把当前最佳落库一次（这是**唯一**它会落库的场景）。*/
+                persistOutcome(nodeId, best);
+                markRunCommitted(nodeId);
+            }
             stopRun(nodeId);
             patchNestingUi(nodeId, IDLE_STATE);
         },

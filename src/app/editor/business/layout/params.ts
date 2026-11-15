@@ -376,7 +376,8 @@ export const DEFAULT_LAYOUT_PARAMS: BusinessLayoutParams = {
      */
     spacing: 10,
     margin: 10,
-    timeLimitSec: 30,
+    /* 默认时档 = 标准 300 秒（三挡见 TIME_PRESETS）*/
+    timeLimitSec: 300,
     sets: 1,
 };
 
@@ -391,7 +392,15 @@ export const BOARD_PRESETS: ReadonlyArray<readonly [string, string]> = [
 
 /** 时间档 → 秒（照源项目 solverPreset 的三档语义） */
 export const TIME_PRESETS: ReadonlyArray<readonly [string, string, number]> = [
-    ["fast", "快速", 10],
-    ["standard", "标准", 30],
-    ["deep", "深度", 60],
+    /*
+     * 时档（用户 2026-11-15 定）：快速 150 / 标准 300 / 深度 600 秒。
+     *
+     * 为什么从 10/30/60 提到这个量级：sparrow 是"越算越好"的引擎，
+     *   实测 600 秒才找到 1 张板、利用率 36%；砍到 30 秒解会明显变差。
+     * ⚠ 这三个值必须同时出现在后端白名单里（sparrowNativeService.js:369/581），
+     *   否则会被打成默认值 —— 150 曾因白名单只有 [10,30,60,120,300,600] 而被降级成 30。
+     */
+    ["fast", "快速", 150],
+    ["standard", "标准", 300],
+    ["deep", "深度", 600],
 ];
