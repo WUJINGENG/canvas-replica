@@ -15,6 +15,7 @@
  *   · **只回写真的变了的格**（逐格比对，没变不写 —— 否则会覆盖别人刚改的值）
  */
 import type { ReviewRow } from "./reviewRows";
+import { rowIdOf } from "../nodes/table/tableModel";
 
 /** 回写一条：写哪个来源核对表、哪一行、哪一列、什么值 */
 export type SheetWriteBack = { reviewNodeId: string; rid: string; col: number; value: string };
@@ -22,13 +23,15 @@ export type SheetWriteBack = { reviewNodeId: string; rid: string; col: number; v
 /**
  * 行的来源拆解：`src.identity` 形如 `<来源核对表id>|<来源行rid>`。
  * 拆不出来（人工行 / 格式不对）→ 返回 null（**不回写**，宁可不写也不写错）。
+ *
+ * ★ 2026-11-15：反解走唯一实现 `rowIdOf`（优先语义字段 rowId，其次 rowKeyParse），
+ *   不再自己 `indexOf("|")`。原先这里、`flow/commit.ts`、`flow/derivers/sheet.ts`
+ *   各拆一遍同一个格式 —— 格式一变就有三处理解可能不一致（11-14 丢数据即为此）。
  */
 export function sheetSourceOf(row: ReviewRow): { reviewNodeId: string; rid: string } | null {
     const src = row.src;
-    if (!src?.nodeId || !src.identity) return null;
-    const bar = String(src.identity).indexOf("|");
-    if (bar <= 0) return null;
-    const rowId = String(src.identity).slice(bar + 1);
+    if (!src?.nodeId) return null;
+    const rowId = rowIdOf(src);
     if (!rowId) return null;
     return { reviewNodeId: src.nodeId, rid: rowId };
 }

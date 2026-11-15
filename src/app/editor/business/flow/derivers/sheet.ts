@@ -18,7 +18,7 @@
  *   用户在用料表里加/删的列属于"它自己的形态"，重算时原样保留。
  */
 import type { TableRowCard } from "../../../nodes/table/tableModel";
-import { tableConfigOf } from "../../../nodes/table/tableModel";
+import { rowIdOf, rowKeyParse, tableConfigOf } from "../../../nodes/table/tableModel";
 import { setTableShape } from "../../../nodes/table/tableOps";
 import { REVIEW_HEADERS } from "../../reviewRows";
 import { registerDeriver, type Deriver } from "../derive";
@@ -90,7 +90,10 @@ const derive: Deriver = (node, sources, _ctx) => {
          * 派生行的归属：src.identity 形如 `<来源表id>|<来源行id>`（见 review deriver 的写入口径）。
          * 拆出来重新算行号，和当前来源集合比对：还算得出 → 保留并按来源内容更新；对不上 → 丢弃。
          */
-        const [srcNodeId, srcRowId] = String(card.src.identity).split("|");
+        const parsed = rowKeyParse(String(card.src.identity));
+        const srcNodeId = parsed?.nodeId ?? card.src.nodeId;
+        /* ★ 2026-11-15：rowId 走唯一实现（优先语义字段，其次反解），不再各处 split("|") */
+        const srcRowId = rowIdOf(card.src);
         if (!srcNodeId || !srcRowId) continue;
         const rid = sheetRowIdOf(srcNodeId, srcRowId);
         const hit = rowSources.find((s) => s.fromNodeId === srcNodeId && s.identity === srcRowId);

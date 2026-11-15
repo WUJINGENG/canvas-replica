@@ -18,9 +18,41 @@
  *   ★ 所以"人工行"不是没有来源的孤儿，而是"以自己为源头的行"。
  */
 import { REVIEW_HEADERS } from "../../reviewRows";
-import { tableConfigOf, type TableRowCard } from "../../../nodes/table/tableModel";
+import {
+    ridOfTaskRow,
+    rowIdOf,
+    rowKeyOf,
+    tableConfigOf,
+    type TableRowCard,
+    type TableRowSrc,
+} from "../../../nodes/table/tableModel";
 import { setTableShape } from "../../../nodes/table/tableOps";
 import { registerDeriver, type Deriver } from "../derive";
+import { businessOf } from "../../types";
+import type { NodeModel } from "../../../nodes/nodeModel";
+
+/**
+ * ★ 2026-11-15：从 `src` 取出**语义 rowId**（判据用它，不再比拼好的字符串）。
+ *
+ * 三种情况，全部确定性，没有一处是猜：
+ *   ① 新数据：`src.rowId` 已在 → 直接用
+ *   ② 老数据（11-14 之后）：`identity = "<node>|<rid>"` → 取尾段即 rid
+ *   ③ 老数据（11-14 之前）：`identity = "<node>|dxf-<序号>"`
+ *      → 用**上游 DXF 节点的 sourceSha256 + 那个序号**算回 rid：
+ *        `ridOfTaskRow(sha, 序号)` —— 与 producer 生成时同一条公式，所以是同一把尺子。
+ *      拿不到 sha（上游已删）→ 返回原尾段，判据自然不匹配 → 该行按"来源断了"消失，
+ *      这是**如实反映上游不存在**，不是误删。
+ */
+function rowIdOfSrc(src: TableRowSrc, nodes: readonly NodeModel[]): string {
+    if (src.rowId) return src.rowId;
+    const ident = String(src.identity ?? "");
+    const tail = ident.startsWith(`${src.nodeId}|`) ? ident.slice(src.nodeId.length + 1) : ident;
+    const legacy = /^dxf-(\d+)$/.exec(tail);
+    if (!legacy) return tail;
+    const sha = String(businessOf(nodes.find((n) => n.id === src.nodeId) ?? ({} as never))?.dxf?.sourceSha256 ?? "").trim();
+    if (!sha) return tail;
+    return ridOfTaskRow(sha, Number(legacy[1]));
+}
 
 /** 来自各形态原始数据的行（统一成卡片）*/
 /**
@@ -37,14 +69,14 @@ function sameRows(a: readonly TableRowCard[], b: readonly TableRowCard[]): boole
         const x = a[i];
         const y = b[i];
         if (x.rid !== y.rid) return false;
-        if (x.src?.nodeId !== y.src?.nodeId || x.src?.identity !== y.src?.identity) return false;
+        if (x.src?.nodeId !== y.src?.nodeId || rowIdOf(x.src) !== rowIdOf(y.src)) return false;
         if (x.c.join("\u0001") !== y.c.join("\u0001")) return false;
         if (!!x.box !== !!y.box) return false;
     }
     return true;
 }
 
-const derive: Deriver = (node, sources, _ctx) => {
+const derive: Deriver = (node, sources, ctx) => {
     const columns = REVIEW_HEADERS.slice();
     const existing = tableConfigOf(node).rowCards;
     const selfId = node.id;
@@ -54,7 +86,7 @@ const derive: Deriver = (node, sources, _ctx) => {
     const seeds: RowSeed[] = [];
     for (const source of sources) {
         if (source.sourceKind === "rows") {
-            live.add(`${source.fromNodeId}|${source.identity}`);
+            live.add(rowKeyOf(source.fromNodeId, source.identity));
             const payload = source.payload as { rid?: string; c?: string[]; box?: number[] };
             seeds.push({
                 rid: String(payload.rid ?? source.identity),
@@ -79,7 +111,10 @@ const derive: Deriver = (node, sources, _ctx) => {
          *   · 行 rid 不变（仍是 ridOfTaskRow(sha,index)）→ 轮廓绑定 partRowId、
          *     利用率反写都不受影响
          *   · 来源身份 src.identity 从 `<节点>|dxf-<序号>` 变成 `<节点>|<rid>`
-         *     → 老核对表里的 DXF 派生行会被判"来源已变"而重建一次（用户确认：老数据不管）
+         *     → 老核对表里的 DXF 派生行会被判"来源已变"而重建一次
+     *   ★ 2026-11-15 补：判据已改为语义 rowId（见 rowIdOfSrc），老 `<node>|dxf-<序号>`
+     *     行会用 `ridOfTaskRow(上游sha, 序号)` **确定性归位**，不再被误删。
+     *     当时"老数据不管"的代价是用户手改内容丢失（昨天数据今天打开没了）。
          *   · DXF 的**几何**仍然走 sourceKind:"dxf"（layout.ts / queries.ts 那两处不动）
          */
     }
@@ -91,19 +126,24 @@ const derive: Deriver = (node, sources, _ctx) => {
         const src = card.src;
         /* 没有来源身份的行（旧数据）→ 视为**自有行**并补上来源（以本节点为真身）*/
         if (!src) {
-            next.push({ ...card, src: { nodeId: selfId, identity: `${selfId}|${card.rid}` } });
+            next.push({ ...card, src: { nodeId: selfId, rowId: card.rid, identity: rowKeyOf(selfId, card.rid) } });
             usedRids.add(card.rid);
             continue;
         }
         const isOwn = src.nodeId === selfId;
-        if (!isOwn && !live.has(src.identity)) continue; // 来源已断 → 投影消失
-        next.push(card);
+        /*
+         * ★ 判据用**语义 rowId**（老数据在这里被确定性归位），不再比 src.identity 整串。
+         *   归位结果顺手写回 src.rowId → 下次直接走 ①，不再需要换算。
+         */
+        const rowId = isOwn ? (src.rowId ?? card.rid) : rowIdOfSrc(src, ctx.nodes);
+        if (!isOwn && !live.has(rowKeyOf(src.nodeId, rowId))) continue; // 来源真不在 → 投影消失
+        next.push({ ...card, src: { ...src, rowId, identity: rowKeyOf(src.nodeId, rowId) } });
         usedRids.add(card.rid);
     }
 
     /* ③ 铺来源行（已有同 rid 的原位更新内容与来源，没有的追加末尾）*/
     for (const seed of seeds) {
-        const src = { nodeId: seed.fromNodeId, identity: `${seed.fromNodeId}|${seed.rowId}` };
+        const src = { nodeId: seed.fromNodeId, rowId: seed.rowId, identity: rowKeyOf(seed.fromNodeId, seed.rowId) };
         const at = next.findIndex((x) => x.rid === seed.rid);
         if (at >= 0) {
             /*

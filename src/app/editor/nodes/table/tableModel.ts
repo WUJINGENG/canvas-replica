@@ -57,8 +57,64 @@ export type RowBox = [number, number, number, number];
  */
 export type TableRowSrc = {
     nodeId: string;
+    /**
+     * 来源行的**语义身份**（= 上游 producer 给的 source.identity）。
+     * ★ 2026-11-15：判据只比 `nodeId + rowId`，**不再比拼好的字符串**。
+     */
+    rowId?: string;
+    /**
+     * 兼容字段：历史数据里存的是 `<nodeId>|<rowId>` 整串（老判据拿它直接比）。
+     * 现在它只是**派生显示/落盘**用；判据一律走 rowKeyOf(nodeId, rowId)。
+     */
     identity: string;
 };
+
+/**
+ * ★ 2026-11-15：**行身份键的唯一拼接函数**。
+ *
+ * 为什么必须有（真实事故）：投影行的"来源还在吗"原来是拿**拼好的字符串**互相比 ——
+ *   生成侧 `live.add(`${fromNodeId}|${identity}`)`、判据侧 `live.has(src.identity)`。
+ *   于是拼接规则一变（11-14：DXF 从 `dxf-<序号>` 改成 `<rid>`），
+ *   **全部老行都判成"来源断了"被删**，用户在核对表手改的内容跟着丢（用户实测：昨天的数据今天打开没了）。
+ *
+ * 现在：判据比的是 `nodeId` + `rowId` 两个**语义字段**，字符串只是它们的派生形式。
+ *   以后拼接格式怎么改都不影响判据 —— 因为没人再拿格式比。
+ *   格式定义只在这里出现一次，两侧共用。
+ */
+export function rowKeyOf(nodeId: string, rowId: string): string {
+    return `${nodeId}|${rowId}`;
+}
+
+/**
+ * ★ 2026-11-15：**唯一的反解**（与 rowKeyOf 成对）。
+ *
+ * 为什么必须收成一处：全项目有 3 份各自 `indexOf("|") + slice` 的拆法
+ *   （`flow/commit.ts:32-38`、`business/sheet.ts:26-34`、`flow/derivers/sheet.ts:93`）。
+ *   拼接规则一变，这三处就各自用各自的老理解去拆 → 有的能拆、有的拆错。
+ *   现在：格式定义（rowKeyOf）与格式解析（rowKeyParse）都在本文件，别处只调用。
+ *
+ * 拆不出来返回 null（调用方按"无来源"处理，**不猜**）。
+ */
+export function rowKeyParse(key: string): { nodeId: string; rowId: string } | null {
+    const s = String(key ?? "");
+    const bar = s.indexOf("|");
+    if (bar <= 0) return null;
+    const nodeId = s.slice(0, bar);
+    const rowId = s.slice(bar + 1);
+    return nodeId && rowId ? { nodeId, rowId } : null;
+}
+
+/**
+ * 从 src 拿语义 rowId：**优先字段，其次反解 identity**。
+ *
+ * 老数据只有 identity（没有 rowId）时走反解；
+ * 两者都拿不到返回 null，调用方按"来源不明"处理，不回写、不猜。
+ */
+export function rowIdOf(src: TableRowSrc | undefined): string | null {
+    if (!src) return null;
+    if (src.rowId) return src.rowId;
+    return rowKeyParse(src.identity)?.rowId ?? null;
+}
 
 export type TableRowCard = {
     /** 行身份（表内唯一；一次性发放，规则见 ridOfTaskRow / ridOfUserRow） */
@@ -245,6 +301,16 @@ export function tableConfigOf(node: NodeModel): TableConfig {
                 ? {
                       nodeId: String((srcRaw as { nodeId?: unknown }).nodeId ?? ""),
                       identity: String((srcRaw as { identity?: unknown }).identity ?? ""),
+                      /*
+                       * ★ 2026-11-15：`rowId` 必须一起带出来。
+                       *   本函数一直是"挑字段"的写法 —— 上面注释就写着当年丢过 src/box 的教训。
+                       *   这次加语义字段 rowId 时我又漏了它：读一次就丢，
+                       *   判据退回比 identity 整串，等于白改（断言抓到）。
+                       *   规则：**src 加字段，这里必须同步加**，不许漏。
+                       */
+                      ...(((srcRaw as { rowId?: unknown }).rowId ?? "") !== ""
+                          ? { rowId: String((srcRaw as { rowId?: unknown }).rowId) }
+                          : {}),
                   }
                 : undefined;
         const originRaw = (card as { origin?: unknown }).origin;

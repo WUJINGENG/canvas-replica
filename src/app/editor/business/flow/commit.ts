@@ -25,16 +25,20 @@
 import type { NodeModel } from "../../nodes/nodeModel";
 import type { ReviewRow } from "../reviewRows";
 import { businessOf, withBusiness } from "../types";
-import { tableConfigOf } from "../../nodes/table/tableModel";
+import { rowKeyParse, tableConfigOf } from "../../nodes/table/tableModel";
 import { tableRowSourceOf } from "../table/tableRowSource";
 
 /** 拆 `<节点id>|<行id>` 形式的来源身份（行归属规则的唯一实现之一）*/
+/**
+ * 拆来源身份 → `{ nodeId, rowId }`。
+ *
+ * ★ 2026-11-15：**改为委托 tableModel.rowKeyParse**（唯一反解）。
+ *   原来这里自己 `indexOf("|") + slice` 拆一遍，`business/sheet.ts`、
+ *   `flow/derivers/sheet.ts` 又各拆一遍 —— 三份对同一个格式的理解可以各自漂移。
+ *   保留本函数名（外部有引用），实现只剩转发，不再持有格式知识。
+ */
 export function splitIdentity(identity: string): { nodeId: string; rowId: string } | null {
-    const s = String(identity ?? "");
-    const bar = s.indexOf("|");
-    if (bar <= 0) return null;
-    const rowId = s.slice(bar + 1);
-    return rowId ? { nodeId: s.slice(0, bar), rowId } : null;
+    return rowKeyParse(identity);
 }
 
 /** 表格类节点？（按数据源派发规则判断，不硬编码类型名）*/
