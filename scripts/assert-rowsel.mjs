@@ -180,7 +180,14 @@ console.log("\n── 五、源码级：过滤 owner 唯一 + 计算不读 picke
     eq("反写不回读界面 rowSelection", /rowSelection/.test(pr), false, "有就是第二处判定");
     eq("勾选器读 pickerGroups", /model\.pickerGroups\.find/.test(ln), true, "layoutNode.tsx");
     eq("改选择连带清该桶 results", /if \(nextResults\[key\]\) delete nextResults\[key\];/.test(ln), true, "同排除的规矩");
-    eq("卡片不自己判参与（走 isRowPicked）", /isRowPicked\(sel, group\.key, p\.rid\)/.test(ln), true, "");
+    eq("卡片不自己判参与（走 isRowPicked）", /isRowPicked\(rowSel, pickerGroup\.key, part\.rid\)/.test(ln), true, "");
+    /* ★ 2026-11-15 用户要求：勾选交互与零部件列表做一起（不再单独开一块）*/
+    eq("勾选框就在零部件行内（.layout-part-row 的首个子元素）", /layout-part-check/.test(ln), true, "layoutNode.tsx");
+    eq("零部件列表读未裁行的桶（否则取消勾选会让行消失）", /pickerGroup\.parts\.map/.test(ln) && /pickerGroups\.find/.test(ln), true, "pickerGroup");
+    eq("不再有独立的行选择折叠块", /参与排样的零件/.test(ln), false, "已并入「零部件」");
+    const css = readFileSync(join(ROOT, "src/styles/canvas-app.css"), "utf8");
+    eq("勾选框样式用项目令牌 accent-color", /\.layout-part-row > \.layout-part-check \{[\s\S]{0,240}accent-color: var\(--accent\)/.test(css), true, "对齐既有 checkbox 写法");
+    eq("未勾选行有 is-off 视觉（勾选框本身不变淡）", /\.layout-part-row\.is-off > \.layout-part-check \{\s*opacity: 1;/.test(css), true, "否则看不出还能勾回来");
 }
 
 console.log(`\n[行级参与选择] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);

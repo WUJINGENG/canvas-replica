@@ -79,8 +79,6 @@ export function LayoutNode({ node }: NodeBodyProps) {
 
     /** 三个折叠块（照轮廓卡：默认收起参数、展开列表） */
     const [openParams, setOpenParams] = useState(true);
-    /** ★ 2026-11-15：行级参与选择面板（默认收起，避免零件多时刷屏）*/
-    const [openRows, setOpenRows] = useState(false);
     const [openStandard, setOpenStandard] = useState(false);
     const [openParts, setOpenParts] = useState(true);
 
@@ -125,6 +123,28 @@ export function LayoutNode({ node }: NodeBodyProps) {
         if (!list.length) return null;
         return list.find((g) => g.key === activeBucketKey) ?? list[0] ?? null;
     }, [model.groups, activeBucketKey]);
+
+    /**
+     * ★ 2026-11-15：**同一个桶、但零件没被行选择裁过**的那份（勾选器专用）。
+     *
+     * 为什么不能用 group：`group.parts` 已经被 pickRows 裁掉了未勾选的零件，
+     *   用它渲染零部件列表 → 取消勾选后那一行**从列表消失**，用户再也勾不回来。
+     * pickerGroups 只按桶排除过滤、行保持完整，正合适。
+     *
+     * 显示与执行仍然各归各：列表读这里，排样/反写只吃 group。
+     */
+    const pickerGroup = useMemo(() => {
+        if (!group) return null;
+        return model.pickerGroups.find((g) => g.key === group.key) ?? group;
+    }, [model.pickerGroups, group]);
+
+    /**
+     * ★ 2026-11-15：零部件列表上的勾选常用量（判据与白名单都来自纯函数，卡片不自己算）。
+     *   rowSel      = 用户设定（落库）
+     *   allPickerRids = 该桶全部行 rid（勾选/反选用它做全集，顺序即列表顺序）
+     */
+    const rowSel = businessOf(node)?.layout?.rowSelection;
+    const allPickerRids = useMemo(() => pickerGroup?.parts.map((p) => p.rid) ?? [], [pickerGroup]);
 
     /**
      * 点桶标题：**排除 / 恢复**该桶（用户 2026-11-14："用户控制哪些数据需要排版"）。
@@ -580,66 +600,6 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                 </div>
                             ) : null}
 
-                            {/*
-                             * ★ 2026-11-15 行级参与选择（用户定稿「选甲」）。
-                             *
-                             * 【为什么读 pickerGroups 而不是 group】
-                             *   group 的零件已被 pickRows 裁掉未勾选项 —— 用它渲染勾选框，
-                             *   取消一行会让那一行**从列表消失**，再也勾不回来。
-                             *   pickerGroups = 「桶已按排除过滤、行未裁剪」，只给勾选器用。
-                             *
-                             * 【为什么计数也走纯函数】
-                             *   pickedRowCount / isRowPicked 与执行侧同一判据，
-                             *   不会出现"界面勾了 3 行、实际排了 20 行"。
-                             */}
-                            {dim === "2d" && group ? (() => {
-                                const full = model.pickerGroups.find((g) => g.key === group.key) ?? group;
-                                const allRids = full.parts.map((p) => p.rid);
-                                const sel = businessOf(node)?.layout?.rowSelection;
-                                const pickedN = pickedRowCount(sel, group.key, allRids.length);
-                                const filtered = isBucketFiltered(sel, group.key);
-                                return (
-                                    <Block
-                                        icon={CONTOUR_ICONS.PARAMS}
-                                        title="参与排样的零件"
-                                        extra={filtered ? `已选 ${pickedN} / ${allRids.length} 行（只反写这些行）` : `全部 ${allRids.length} 行`}
-                                        open={openRows}
-                                        onToggle={() => setOpenRows((v) => !v)}
-                                    >
-                                        <div className="biz-panel-row" {...V}>
-                                            <button type="button" onClick={() => setRows(group.key, allRids)} {...V}>全选</button>
-                                            <button type="button" onClick={() => setRows(group.key, [])} {...V}>清空</button>
-                                            <button type="button" onClick={() => invertRows(group.key, allRids)} {...V}>反选</button>
-                                            <span style={{ opacity: 0.7 }}>
-                                                {filtered ? "改勾选会作废该桶已排结果，需重排一次" : "未单独勾选 = 该桶全部零件参与（与老数据一致）"}
-                                            </span>
-                                        </div>
-                                        {full.parts.map((p) => {
-                                            const on = isRowPicked(sel, group.key, p.rid);
-                                            const noGeo = !p.points || p.points.length < 3;
-                                            return (
-                                                <label key={p.rid} className="biz-panel-row" style={{ opacity: on ? 1 : 0.5 }} {...V}>
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={on}
-                                                        disabled={!editable}
-                                                        onChange={() => toggleRow(group.key, p.rid, allRids)}
-                                                    />
-                                                    <span>{p.name || p.rid}</span>
-                                                    <span style={{ opacity: 0.7 }}>{p.size}</span>
-                                                    <span style={{ opacity: 0.7 }}>× {p.qty}</span>
-                                                    {noGeo ? <span style={{ color: "var(--status-warn, #b45309)" }}>缺轮廓</span> : null}
-                                                </label>
-                                            );
-                                        })}
-                                        {filtered && pickedN === 0 ? (
-                                            <div className="biz-panel-row" {...V}>
-                                                <span>该桶已取消全部勾选 —— 本次不排、不反写（要恢复点「全选」）。</span>
-                                            </div>
-                                        ) : null}
-                                    </Block>
-                                );
-                            })() : null}
 
                             {dim === "1d" ? (
                                 <Wood1DPanel wood={wood1d} onSmartSets={wood1d.smartSets} />
@@ -952,7 +912,18 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             <Block
                                 icon={CONTOUR_ICONS.PART}
                                 title="零部件"
-                                extra={group ? `${group.parts.length} 种 · ${group.totalQty} 件` : "未接料"}
+                                /*
+                                 * ★ 2026-11-15：勾选直接做在零部件列表上（用户要求"与零部件做一起"）。
+                                 *   计数走 pickedRowCount（与执行侧同一判据），
+                                 *   不会出现"界面显示 18 种、实际只排 3 种"。
+                                 */
+                                extra={
+                                    pickerGroup
+                                        ? isBucketFiltered(businessOf(node)?.layout?.rowSelection, pickerGroup.key)
+                                            ? `已选 ${pickedRowCount(businessOf(node)?.layout?.rowSelection, pickerGroup.key, pickerGroup.parts.length)} / ${pickerGroup.parts.length} 种 · 只排这些`
+                                            : `${pickerGroup.parts.length} 种 · ${pickerGroup.totalQty} 件`
+                                        : "未接料"
+                                }
                                 open={openParts}
                                 onToggle={() => setOpenParts((v) => !v)}
                             >
@@ -981,20 +952,75 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             : ""}
                                     </div>
                                 ) : null}
-                                {group && group.parts.length > 0 ? (
-                                    /* 长列表（方案 B）：列表限高 + 内部滚动 */
+                                {pickerGroup && pickerGroup.parts.length > 0 ? (
+                                    <>
+                                    {/*
+                                     * ★ 2026-11-15：勾选工具行（用户要求"交互与零部件做一起"）。
+                                     *   全选/清空/反选产出的都是**白名单** —— 数据层不存"模式"，
+                                     *   所以不会出现"两处各按一种模式判"。
+                                     *   改任何勾选都会作废该桶已排结果（范围变了旧结论不成立），
+                                     *   这里用一句小字说明，不弹确认框打断。
+                                     */}
+                                    <div className="layout-parts-tools" {...V}>
+                                        <button
+                                            type="button"
+                                            title="全部参与（等于不限制）"
+                                            onClick={() => setRows(pickerGroup.key, allPickerRids)}
+                                            {...V}
+                                        >
+                                            全选
+                                        </button>
+                                        <button
+                                            type="button"
+                                            title="一件都不排（该桶本次不参与）"
+                                            onClick={() => setRows(pickerGroup.key, [])}
+                                            {...V}
+                                        >
+                                            清空
+                                        </button>
+                                        <button
+                                            type="button"
+                                            title="已勾的取消、没勾的勾上"
+                                            onClick={() => invertRows(pickerGroup.key, allPickerRids)}
+                                            {...V}
+                                        >
+                                            反选
+                                        </button>
+                                        <span {...V}>
+                                            {isBucketFiltered(rowSel, pickerGroup.key)
+                                                ? "改勾选会作废该桶已排结果"
+                                                : "未勾选 = 全部参与"}
+                                        </span>
+                                    </div>
+                                    {/* 长列表（方案 B）：列表限高 + 内部滚动 */}
                                     <div className="contour-layers layout-parts-list" {...V}>
-                                        {group.parts.map((part) => (
+                                        {pickerGroup.parts.map((part) => {
+                                            const picked = isRowPicked(rowSel, pickerGroup.key, part.rid);
+                                            return (
                                             <div
                                                 key={part.rid}
-                                                className={`layout-part-row${part.points ? "" : " is-missing"}`}
+                                                className={`layout-part-row${part.points ? "" : " is-missing"}${picked ? "" : " is-off"}`}
                                                 title={
-                                                    part.points
-                                                        ? `${part.name || "(未命名)"} · ${part.size || "无尺寸"} · ${part.rid}`
-                                                        : `${part.name || "(未命名)"} · 缺几何（名称没对上 DXF）· ${part.rid}`
+                                                    picked
+                                                        ? part.points
+                                                            ? `${part.name || "(未命名)"} · ${part.size || "无尺寸"} · 勾上=参与本次排样与反写`
+                                                            : `${part.name || "(未命名)"} · 缺几何（名称没对上 DXF）`
+                                                        : `${part.name || "(未命名)"} · 未勾选 → 本次不排、不反写`
                                                 }
                                                 {...V}
                                             >
+                                                {/* ★ 2026-11-15 行级参与勾选（用户要求与零部件做一起）
+                                                    checked 走 isRowPicked（与执行侧同一判据），
+                                                    不在这里写 includes —— 判据只有一个 owner。 */}
+                                                <input
+                                                    type="checkbox"
+                                                    className="layout-part-check"
+                                                    checked={picked}
+                                                    disabled={!editable}
+                                                    title="勾上 = 这行参与本次排样，反写利用率也只算它"
+                                                    onChange={() => toggleRow(pickerGroup.key, part.rid, allPickerRids)}
+                                                    {...V}
+                                                />
                                                 <span className="layout-part-thumb" {...V}>
                                                     {part.points ? (
                                                         <svg
@@ -1020,8 +1046,10 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                                 <em {...V}>{part.size || "—"}</em>
                                                 <span {...V}>×{part.qty}</span>
                                             </div>
-                                        ))}
+                                            );
+                                        })}
                                     </div>
+                                    </>
                                 ) : (
                                     <div className="contour-block-empty" {...V}>
                                         还没有零件 · 连核对表（数据）与 DXF/轮廓（几何）

@@ -2025,6 +2025,41 @@
   box-sizing: border-box;
 }
 
+/* ★ 2026-11-15 行级参与勾选（用户要求：交互与零部件列表做一起）
+   令牌对齐项目既有 checkbox 写法（同 .api-site-form .field > label > small input[type=checkbox]）：
+   只用 accent-color: var(--accent)，不自造颜色/尺寸体系。 */
+.layout-part-row > .layout-part-check {
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.layout-part-row > .layout-part-check:disabled {
+  cursor: default;
+}
+/* 未勾选的行整体变淡 —— 但勾选框本身保持清晰（否则看不出它还能勾回来）*/
+.layout-part-row.is-off {
+  opacity: 0.45;
+}
+.layout-part-row.is-off > .layout-part-check {
+  opacity: 1;
+}
+/* 全选 / 清空 / 反选 工具行：与列表同宽、小号文字，跟在「零部件」标题下面 */
+.layout-parts-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 6px;
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+.layout-parts-tools > button {
+  font-size: 11px;
+  padding: 1px 7px;
+}
+
 /* 缩略图：18×18，**无底板**（用户口径 2026-11-09：轮廓直接平铺；与 .contour-thumb 同款）*/
 .layout-part-row > .layout-part-thumb {
   flex: 0 0 18px;
