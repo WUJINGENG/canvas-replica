@@ -207,9 +207,28 @@ export function materialDescOf(
     const widCm = num(seg[1]);
     const thickCm = num(seg[2]);
     if (kind === "board") {
-        /* 厚度取自名称里的数字（源项目 extractNumberFromName(name)）*/
-        const nameNum = String(row[COL.name] ?? "").match(/\d+(\.\d+)?/);
-        const thick = nameNum ? nameNum[0] : "";
+        /*
+         * 厚度取自名称 —— 口径**照后端 parser.extractNumberFromName**（parser.js:91-104），
+         * 两段顺序一个字都不许改：
+         *   ① 先找「数字 + mm/毫米/厘」，**取最后一个**
+         *      （板厚通常写在名称末尾，如 `E0中纤板-9MM`；「厘」后面不能跟「米」，
+         *        否则 `1.2厘米` 会被当成 1.2 毫米）
+         *   ② 名称里没有厚度单位，才退回「第一个数字」（旧行为，保持兼容）
+         *
+         * ⚠ 我原来只实现了 ②，于是 `E1夹板-4MM双像` 取到的是 **E1 的「1」**而不是 4
+         *   → 物料描述变成 `2400*1220*1`（用户实测指出）。
+         *   厚度进桶键，所以这个错会让"同一种料"被分到不同桶、描述也显示错。
+         */
+        const nameStr = String(row[COL.name] ?? "");
+        const withUnit = [...nameStr.matchAll(/(\d+(?:\.\d+)?)\s*(?:mm|毫米|厘(?!米))/gi)];
+        /*
+         * 数值口径与后端**完全一致**：取不到就是 0（不是空串）。
+         *   原来前端无数字时返回 ""，被下面的 filter 抹掉 → 描述只剩两段
+         *   `2400*1220`，而后端算出 0 → 两边对不上、桶键也会跟后端/别处不一致。
+         */
+        const thick = withUnit.length
+            ? parseFloat(withUnit[withUnit.length - 1][1] ?? "0") || 0
+            : parseFloat(nameStr.match(/\d+(\.\d+)?/)?.[0] ?? "") || 0;
         return [ph.v1, ph.v2, thick].filter((x) => String(x ?? "") !== "").join("*");
     }
     if (kind === "sponge") return `2000*${ph.v1}*${thickCm * 10}`;
