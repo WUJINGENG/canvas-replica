@@ -72,6 +72,14 @@ export type NestingRequest = {
     materialLengthMm?: number;
     /** 件间距（mm） */
     spacing: number;
+    /**
+     * 生产套数（≥1）。**必须显式发给后端并要它回显**：
+     *   发请求时件数已经乘过套数（params.ts:291 `qty × sets`），
+     *   所以后端只看到 `qty=6`，**无法区分**「6 件×1 套」与「2 件×3 套」—— 信息在请求侧就不可逆了。
+     *   而排版用量要 ÷ 套数才能与单套净用量同单位相除（反写利用率），
+     *   所以这个数只能由请求方告知、由结果回显，不能事后推算。
+     */
+    sets: number;
     /** 板边距（mm）—— 两个引擎都吃这个字段 */
     edgeSpacingMm: number;
     rotations: NestingRotations;
@@ -263,6 +271,15 @@ export type NestingOutcome = {
      */
     mode: NestingMode;
     sheets: number;
+    /**
+     * 生产套数 —— **后端回显请求值**（见 NestingRequest.sets 的说明）。
+     *
+     * 为什么结果里要带它：反写利用率 = Σ实际用量(单套) ÷ 排版用量(N 套)，
+     *   分母必须 ÷ 套数才能与分子同单位。以前这里没有字段，producer 就去读
+     *   `layout.params.sets`（**当前界面值**）—— 于是改了套数、没重排，
+     *   变换卡的反写也跟着飘。结果自带之后，producer 不再需要问界面任何东西。
+     */
+    sets: number;
     /**
      * 后端自报的密度（**小数**，solution.density）。
      * ⚠ **不是**面板显示的"材料利用率"—— 那个由 layout/metrics.ts 的 utilizationOf

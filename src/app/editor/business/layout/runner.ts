@@ -88,7 +88,13 @@ export function startRun(
     return { ok: true };
 }
 
-/** 停止某个节点的排样（用户点「停止」）*/
+/**
+ * 停止某个节点的排样（用户点「停止」）。
+ *
+ * ★ 2026-11-15：调用方（EditorStage.stopNesting）**先把 bests 落库再调这里** ——
+ *   中间帧的数据已补齐到与最终帧等价（见 place.buildPlateMetas 的 geom 参数），
+ *   所以停止就是"采纳截至当前的最佳解"，不需要等最终帧、也不需要软停止那套额外状态。
+ */
 export function stopRun(nodeId: string): void {
     const run = runs.get(nodeId);
     if (!run) return;

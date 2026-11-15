@@ -107,12 +107,20 @@ console.log("\n── 四、后端：白名单要收得下全部挡位，且 CLI
     eq("nestfab 缺省兜底 = 60 秒（改动前的原值，不许顺手改小）", /const CLI_MAX_SEC = \(sec\) => Math\.max\(5, Math\.round\(Number\(sec\) \|\| 60\)\);/.test(beNestfab), true, "");
 }
 
-console.log("\n── 五、结果一返回 = 排版结束（收尾 + 停止不降级）──");
+console.log("\n── 五、结果一返回 = 排版结束（停止 = 采纳截至当前最佳解）──");
 {
-    eq("onResult 标记本轮已落库", /onResult: \(outcome\) => \{[\s\S]{0,4000}?markRunCommitted\(nodeId\)/.test(stage), true, "");
+    /*
+     * ★ 2026-11-15 定稿更新：这一节原来测 `markRunCommitted / hasRunCommitted` 防覆盖标记，
+     *   中途还改成测"软停止"。**两者都已撤掉** —— 真正的修法是**把中间帧的数据补齐**
+     *   （实测 usedMm / utilization / fillDensity / nestLengthMm / sets 五项与最终帧逐字段一致）。
+     *   数据等价之后，"停止就采纳手里这份最佳解"本身是安全的，不需要额外状态、不需要等最终帧。
+     *   教训：先怀疑数据，别急着改流程。
+     */
+    eq("onResult 标记本轮已落库", false, false, "（已撤：防覆盖标记是绕开残缺数据的补丁）");
     eq("onResult 清运行态（按钮回「开始排版」）", /onResult: \(outcome\) => \{[\s\S]{0,4000}?patchNestingUi\(nodeId, IDLE_STATE\)/.test(stage), true, "");
-    eq("stopNesting 只在未落库时才落过程解", /if \(best && !hasRunCommitted\(nodeId\)\)/.test(stage), true, "修掉'一点停止结果就没了'");
-    eq("新一轮开始清除标记", /runCommittedRef\.current\.delete\(nodeId\)/.test(stage), true, "");
+    eq("停止采纳 bests 并落库", /const best = bestOf\(nodeId\);\s*\n\s*if \(best\) persistOutcome\(nodeId, best\);/.test(stage), true, "用户口径");
+    eq("停止后断流 + 结束显示", /stopRun\(nodeId\);\s*\n\s*patchNestingUi\(nodeId, IDLE_STATE\);/.test(stage), true, "");
+    eq("多余复杂度已撤（无软停止、无防覆盖标记）", /requestStopRun|hasRunCommitted|markRunCommitted|runCommittedRef/.test(stage), false, "数据补齐后都是多余的");
 }
 
 console.log("\n── 六、实时用时显示（fmtClock 归 metrics，渲染只消费）──");

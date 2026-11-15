@@ -1,0 +1,209 @@
+/**
+ * assert-result-selfcontained.mjs —— 反写利用率只用「后端返回的排版结果」
+ * （2026-11-15 架构定稿，用户口径："应该用后端返回来数据计算"）
+ *
+ * 【要钉死的病根】
+ *   producer 原来用**当前界面状态**解释**历史结果**，共三处后门：
+ *     ① `plateL: materialLengthMm || result.costproPlateL` —— 界面 binLength 优先
+ *     ② `sets: layout?.params?.sets` —— 界面套数
+ *     ③ 容器面积缺了就退回全局 `layout.containers` —— 界面轮廓
+ *   实测后果（同一份落库结果，只改界面、不重排）：
+ *     界面板长 2440 → 反写 69.76%
+ *     界面板长 1220 → 反写 34.88%   ← 数字被界面拖着走
+ *
+ * 【现在的规则（两条，很简）】
+ *   落库只有一处：后端最终帧到达时（onResult）
+ *   计算只用结果自带：costproPlateL / sets / costproContainers
+ *
+ * 【本断言怎么测】
+ *   构造一份"完整结果"，然后**只改界面参数**（binLength / sets / containers），
+ *   跑真实 nestingProducer，断言产出的 util 与 usage **逐位不变**。
+ */
+import { execFileSync } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(HERE, "..");
+const BE = join(ROOT, "..", "CostPro-Backend-V2");
+
+let pass = 0;
+const fails = [];
+const eq = (name, a, b, ev) => {
+    const same = typeof a === "number" && typeof b === "number" ? Math.abs(a - b) < 1e-9 : JSON.stringify(a) === JSON.stringify(b);
+    if (same) {
+        pass += 1;
+        console.log(`  ✅ ${name}${ev ? `  [${ev}]` : ""}`);
+    } else {
+        fails.push(name);
+        console.log(`  ❌ ${name}${ev ? `  [${ev}]` : ""}\n      期望 ${JSON.stringify(b)}\n      实际 ${JSON.stringify(a)}`);
+    }
+};
+
+async function bundle(entry, out) {
+    execFileSync("npx", ["esbuild", join(ROOT, entry), "--bundle", "--platform=node", "--format=esm", "--external:react", "--external:react-dom", "--loader:.css=empty", `--outfile=${out}`], { cwd: ROOT, stdio: "pipe", shell: true });
+    const m = await import(pathToFileURL(out).href + "?t=" + Date.now());
+    if (existsSync(out)) unlinkSync(out);
+    return m;
+}
+
+const P = await bundle("src/app/editor/business/flow/producers.ts", join(HERE, "_sc1.mjs"));
+const RR = await bundle("src/app/editor/business/reviewRows.ts", join(HERE, "_sc2.mjs"));
+const MR = await bundle("src/app/editor/business/layout/materialRules.ts", join(HERE, "_sc3.mjs"));
+const COL = RR.COL;
+const COLS = RR.REVIEW_HEADERS.slice();
+
+const cells = (qty, u, rm) => {
+    const r = new Array(COLS.length).fill("");
+    r[COL.category] = "环保板材";
+    r[COL.name] = "松木指接板-12MM";
+    r[COL.size] = "100*50";
+    r[COL.qty] = qty;
+    r[COL.utilization] = u;
+    r[COL.remark] = rm;
+    return r;
+};
+const reviewNode = {
+    id: "review1",
+    nodeType: "infinite-canvas.review",
+    params: {
+        protocolParams: { table: { columns: COLS, rowCards: [{ rid: "r1", c: cells("2", "0.8", "(1220*2440*12)") }] } },
+        business: { role: "review", rows: [] },
+    },
+};
+const key = MR.bucketKeyOf("环保板材", "松木指接板-12MM", "1220*2440*12");
+const producers = P.SOURCE_PRODUCERS;
+
+/** 那份"后端返回的完整结果"——全程一个字不改 */
+const results = {
+    [key]: {
+        category: "环保板材",
+        name: "松木指接板-12MM",
+        desc: "1220*2440*12",
+        mode: "sheets",
+        sheets: 1,
+        sets: 3, // 后端回显的套数
+        stripWidth: 2440,
+        costproPlateL: 2440, // 那次排版用的板长
+        costproPlates: [{ usedMm: 1175, utilization: 36.06, fillDensity: 75.52, nestLengthMm: 1165 }],
+        placements: [],
+    },
+};
+
+/** 用给定的界面 params 跑 producer */
+const run = (uiParams) => {
+    const layoutNode = {
+        id: "layout1",
+        nodeType: "infinite-canvas.nesting",
+        params: { business: { role: "nesting", layout: { params: uiParams, containers: uiParams.__containers, results } } },
+    };
+    delete layoutNode.params.business.layout.containers;
+    if (uiParams.__containers) layoutNode.params.business.layout.containers = uiParams.__containers;
+    const nodes = [reviewNode, layoutNode];
+    const conns = [{ id: "c1", from: "review1", fromPort: "rows", to: "layout1", toPort: "rows" }];
+    return producers.get("nesting")(layoutNode, { nodes, connections: conns, producers });
+};
+
+console.log("\n── 一、改界面板长，反写必须不变 ──");
+{
+    const base = run({ binLength: 2440, binWidth: 1220, sets: 3, margin: 10, spacing: 10 });
+    eq("基准（界面板长=结果板长 2440）产出 1 条", base.length, 1, "");
+    const bUtil = base[0].payload.util;
+    const bUsage = base[0].payload.usage;
+    console.log(`      基准 util=${bUtil.toFixed(6)} usage=${bUsage.toFixed(6)}`);
+    for (const L of [1220, 2000, 3000, 9999]) {
+        const out = run({ binLength: L, binWidth: 1220, sets: 3, margin: 10, spacing: 10 });
+        eq(`界面板长改成 ${L} → util 不变`, out[0]?.payload.util, bUtil, "修前这里会差好几倍");
+        eq(`界面板长改成 ${L} → usage 不变`, out[0]?.payload.usage, bUsage, "");
+    }
+}
+
+console.log("\n── 二、改界面套数，反写必须不变（套数取结果自带）──");
+{
+    const base = run({ binLength: 2440, binWidth: 1220, sets: 3, margin: 10, spacing: 10 });
+    for (const s of [1, 2, 5, 8]) {
+        const out = run({ binLength: 2440, binWidth: 1220, sets: s, margin: 10, spacing: 10 });
+        eq(`界面套数改成 ${s} → util 不变（仍按结果的 sets=3）`, out[0]?.payload.util, base[0].payload.util, "修前会偏 N 倍");
+    }
+}
+
+console.log("\n── 三、改界面容器，反写必须不变（不回退全局轮廓）──");
+{
+    const base = run({ binLength: 2440, binWidth: 1220, sets: 3, margin: 10, spacing: 10, __containers: [{ points: [[0, 0], [1000, 0], [1000, 800], [0, 800]] }] });
+    const other = run({ binLength: 2440, binWidth: 1220, sets: 3, margin: 10, spacing: 10, __containers: [{ points: [[0, 0], [3000, 0], [3000, 2000], [0, 2000]] }] });
+    eq("界面容器换成完全不同的轮廓 → util 不变", other[0]?.payload.util, base[0]?.payload.util, "修前会退回全局轮廓算");
+}
+
+/**
+ * 剥离注释后的源码 —— 断言必须在"真代码"上判定。
+ *
+ * ⚠ 教训（本轮实测踩到）：直接在源码上跑正则，会被**我自己写的说明注释**命中
+ *   —— 注释里引用了旧代码（例如"原来写 `persistOutcome(nodeId, bestOf(...))`"），
+ *   于是"已删掉"的断言反而报"还存在"。注释是给人的，不该进机器的判据。
+ */
+function codeOnly(src) {
+    return src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+}
+
+console.log("\n── 四、producer 里界面值后门已彻底关掉（源码级，已剥离注释）──");
+{
+    const src = codeOnly(readFileSync(join(ROOT, "src/app/editor/business/flow/producers.ts"), "utf8"));
+    eq("不再读 params.binLength", /Number\(layout\?\.params\?\.binLength\)/.test(src), false, "①");
+    eq("不再读 params.sets", /Number\(layout\?\.params\?\.sets\)/.test(src), false, "②");
+    eq("不再退回全局 layout.containers", /return globalContainerAreasM2;/.test(src), false, "③");
+    eq("板长只读结果 costproPlateL", /plateL: Number\(result\.costproPlateL\) \|\| 0,/.test(src), true, "");
+    eq("套数只读结果 sets", /sets: Math\.max\(1, Math\.trunc\(Number\(result\.sets\) \|\| 0\) \|\| 1\),/.test(src), true, "");
+}
+
+console.log("\n── 五、套数的完整链路（请求带上 → 后端回显 → 落库存 → producer 读）──");
+{
+    const feParams = readFileSync(join(ROOT, "src/app/editor/business/layout/params.ts"), "utf8");
+    const beSparrow = readFileSync(join(BE, "src/services/sparrowNativeService.js"), "utf8");
+    const beNestfab = readFileSync(join(BE, "src/services/nestfabStreamService.js"), "utf8");
+    const stage = readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8");
+    const place = readFileSync(join(ROOT, "src/app/editor/business/layout/place.ts"), "utf8");
+
+    eq("前端请求带 sets", /sets: Math\.max\(1, Math\.round\(params\.sets\) \|\| 1\),/.test(feParams), true, "params.ts buildNestingRequest");
+    eq("sparrow 条带分支回显 sets", (beSparrow.match(/sets: Math\.max\(1, Math\.trunc\(Number\(p\.sets\) \|\| 0\) \|\| 1\),/g) ?? []).length, 2, "条带 + 板材两处");
+    eq("nestfab 回显 sets", /sets: Math\.max\(1, Math\.trunc\(Number\(p\.sets\) \|\| 0\) \|\| 1\),/.test(beNestfab), true, "");
+    eq("归一化把 sets 透传进 outcome", /sets: Math\.max\(1, Math\.trunc\(Number\(resultRaw\.sets\) \|\| 0\) \|\| 1\),/.test(place), true, "place.ts normalizeOutcome");
+    eq("落库把 sets 写进 results", /sets: outcome\.sets,/.test(stage), true, "persistOutcome");
+}
+
+console.log("\n── 六、落库入口与「停止 = 采纳截至当前最佳解」（定稿）──");
+{
+    const stage = codeOnly(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+    /*
+     * 定稿语义：落库有**两个**时机，但它们传的是**同一类完整数据** ——
+     *   ① onResult：后端最终帧
+     *   ② 停止：bests（中间帧）—— 已补齐到与最终帧逐字段等价
+     *     （实测 usedMm / utilization / fillDensity / nestLengthMm / sets 五项全一致）
+     * 所以不再需要"防覆盖标记"或"软停止等最终帧"那套复杂度。
+     */
+    eq("落库时机 = 2 处（最终帧 + 停止采纳最佳解）", (stage.match(/persistOutcome\(nodeId/g) ?? []).length, 2, "onResult 与 stopNesting");
+    eq("停止落的是 bests（截至当前最佳解）", /const best = bestOf\(nodeId\);\s*\n\s*if \(best\) persistOutcome\(nodeId, best\);/.test(stage), true, "用户口径");
+    eq("停止后断流并结束显示", /stopRun\(nodeId\);\s*\n\s*patchNestingUi\(nodeId, IDLE_STATE\);/.test(stage), true, "");
+    eq("软停止那套已撤（无 requestStopRun）", /requestStopRun/.test(stage), false, "为绕开残缺数据而发明的复杂度");
+    eq("防覆盖标记已撤（无 hasRunCommitted）", /hasRunCommitted|markRunCommitted|runCommittedRef/.test(stage), false, "数据等价后不需要");
+    eq("「最佳效果」不再落库（只切视图）", /if \(best\) persistOutcome\(nodeId, best\);\s*\n\s*patchRunning\(nodeId, \{ frozen: true \}\)/.test(stage), false, "它是视图切换");
+}
+
+console.log("\n── 七、已排长度由引擎给（前端量算只是退路）──");
+{
+    const place = readFileSync(join(ROOT, "src/app/editor/business/layout/place.ts"), "utf8");
+    eq(
+        "usedMm 优先取官方 nestLengthMm",
+        /const official = num\(bin\.nestLengthMm\);\s*\n\s*if \(official != null && official > 0\)/.test(place),
+        true,
+        "实测：前端自算在中间帧下会歪（1020 vs 420）",
+    );
+    eq("后端事件帧也带 sets（否则中间帧落库 sets 恒 1）", (() => {
+        const be = readFileSync(join(BE, "src/services/sparrowNativeService.js"), "utf8");
+        return (be.match(/sets: Math\.max\(1, Math\.trunc\(Number\(p\.sets\) \|\| 0\) \|\| 1\)/g) ?? []).length;
+    })(), 4, "两处 return + 两处事件");
+    eq("resultLikeOfEvent 透传 sets", /sets: record\.sets,/.test(place), true, "缺了会算偏 N 倍");
+}
+
+console.log(`\n[结果自足性] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
+if (fails.length) process.exit(1);

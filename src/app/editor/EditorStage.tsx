@@ -495,21 +495,6 @@ export function EditorStage({
     >(new Map());
 
     /**
-     * ★ 2026-11-15：**本轮是否已经落库过**（用户口径的"排版结束"标记）。
-     *
-     * 为什么需要：sparrow 中途终止时前端要自己落库（abort 会断流、收不到最终 result）；
-     *   但如果**最终结果已经落库**（CLI 算完 / sparrow 到时限），再点停止就**绝不能**用
-     *   过程解覆盖成品 —— 那正是"一点停止，刚显示的结果就没了"的根因。
-     *
-     * 生命周期：startNesting 时清除（新一轮）→ onResult/中途终止 时置位。
-     */
-    const runCommittedRef = useRef<Set<string>>(new Set());
-    const markRunCommitted = useCallback((nodeId: string) => {
-        runCommittedRef.current.add(nodeId);
-    }, []);
-    const hasRunCommitted = useCallback((nodeId: string) => runCommittedRef.current.has(nodeId), []);
-
-    /**
      * ★ **唯一落库入口**：把一次排版结果写进节点。
      *   调用方三处：① 收到最终 result ② 用户点「当前最优解」 ③ 用户点「停止」。
      *   为什么必须只有一处：写节点的字段白名单很长（costproPlates/nestSummary/...），
@@ -557,6 +542,9 @@ export function EditorStage({
                                 ...(meta.name ? { name: meta.name } : {}),
                                 ...(meta.desc ? { desc: meta.desc } : {}),
                                 sheets: outcome.sheets,
+                                /* ★ 套数落库：producer 算反写要用它换算单套，
+                                   绝不再回读界面 params.sets（改了套数不重排会飘）*/
+                                sets: outcome.sets,
                                 stripWidth: outcome.stripWidth,
                                 mode: outcome.mode,
                                 /* 板框元数据（画布/导出共用；含长边交换后的实际尺寸）*/
@@ -617,8 +605,6 @@ export function EditorStage({
                 return;
             }
 
-            /* ★ 新一轮开始：清掉"本轮已落库"标记（上一轮的结束状态不能带到这一轮）*/
-            runCommittedRef.current.delete(nodeId);
             const category = group?.category ?? "";
             const startedAt = Date.now();
             patchNestingUi(nodeId, { status: "running", phase: "准备中", preview: null, startedAt });
@@ -659,7 +645,6 @@ export function EditorStage({
                      *   CLI 引擎（nestfab）算完即返回，sparrow 到时限也会返回并推 result，
                      *   两者都走这里 → 统一在这里收尾。
                      */
-                    markRunCommitted(nodeId);
                     patchNestingUi(nodeId, IDLE_STATE);
                 },
                 onError: (message) => {
@@ -705,13 +690,25 @@ export function EditorStage({
                 });
                 return;
             }
+            /*
+             * ★★ 2026-11-15 架构定稿：**落库的唯一来源是后端返回的最终帧**。
+             *
+             * 原来这里写 `persistOutcome(nodeId, bestOf(nodeId))` —— 把 candidate 帧当结果存。
+             *   实测证据（scripts 已固化）：candidate 帧的 placed_items 没有 points，
+             *   所以 `usedMm` 只剩边距（best=10 vs 最终帧=420.06），
+             *   `fillDensity` / `nestLengthMm` 也跟着错 → 排版用量近乎 0 →
+             *   变换卡那条反写利用率**消失或荒谬**（用户现象："点停止数据就没了"）。
+             *   中间帧是"过程"，不是"结果"，根本不进落库通道。
+             *
+             * ★★ 2026-11-15 定稿（用户口径）：**停止 = 拿截至当前时间的最佳解落库**。
+             *   中间帧的数据已经补齐到与最终帧**等价**（usedMm 用零件几何算右沿，
+             *   见 place.buildPlateMetas 的 geom 参数 + parse.rightEdgeOf），
+             *   所以 bests 可以直接落库、立刻传下游。
+             *   —— 不需要"等最终帧"的软停止，也不需要收尾中状态与兜底计时器；
+             *      那些都是我为了绕开一份本该修好的残缺数据而发明的复杂度。
+             */
             const best = bestOf(nodeId);
-            if (best && !hasRunCommitted(nodeId)) {
-                /* sparrow 中途终止：前端 abort 会立刻断流、收不到后端最后的 result，
-                   所以这里必须自己把当前最佳落库一次（这是**唯一**它会落库的场景）。*/
-                persistOutcome(nodeId, best);
-                markRunCommitted(nodeId);
-            }
+            if (best) persistOutcome(nodeId, best);
             stopRun(nodeId);
             patchNestingUi(nodeId, IDLE_STATE);
         },
@@ -738,11 +735,21 @@ export function EditorStage({
                 patchRunning(nodeId, { frozen: false });
                 return;
             }
-            const best = bestOf(nodeId);
-            if (best) persistOutcome(nodeId, best);
+            /*
+             * ★ 2026-11-15 架构定稿：**改成纯视图切换，不再落库**。
+             *
+             * 原来这里也 `persistOutcome(nodeId, bestOf(nodeId))` —— 那是"中间帧进落库通道"的
+             *   **第三个入口**（另两个：stopNesting、以及 onResult 里 merge 补字段）。
+             *   同一件事三处能写，就会出现在任何一处写入坏数据：candidate 帧的
+             *   usedMm 只剩边距（实测 10 vs 最终帧 420.06），落库后反写利用率就消失/荒谬。
+             *
+             * 现在落库只有一个来源 = 后端最终帧（onResult）。
+             *   这个按钮只切"看哪一帧"：frozen=true 时不下传 preview，画布自然落回已存结果；
+             *   求解本身不停（与源项目 setSolverLive 只切显示一致）。
+             */
             patchRunning(nodeId, { frozen: true });
         },
-        [nestingUi, patchRunning, persistOutcome],
+        [patchRunning],
     );
 
     /** 切画布/卸载时把还在跑的流全部停掉（避免后台白算）*/

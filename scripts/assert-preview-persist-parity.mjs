@@ -144,7 +144,12 @@ for (const sheetCount of [1, 2, 3]) {
     eq(`sheets=${sheetCount} 带 costproPlates`, Array.isArray(prev.costproPlates) && prev.costproPlates.length, sheetCount, "逐板一条");
     /* usedMm = 零件右沿(1010+k*20) + edge(10)；k=1 → 1030+10 = 1040 */
     eq(`sheets=${sheetCount} 第1板 usedMm 是真实值（不是 0）`, prev.costproPlates[0].usedMm > 0, true, `usedMm=${prev.costproPlates[0].usedMm}`);
-    eq(`sheets=${sheetCount} 第1板 usedMm = 零件右沿+边距`, prev.costproPlates[0].usedMm, 1010 + 20 + 10, "maxXOfPl(points)+edge");
+    eq(
+        `sheets=${sheetCount} 第1板 usedMm 取后端官方 nestLengthMm（不再前端自算）`,
+        prev.costproPlates[0].usedMm,
+        1000,
+        "★2026-11-15 定稿：已排长度由引擎给，前端量算只是退路",
+    );
     eq(`sheets=${sheetCount} 有 fillDensity（牛皮口径要用）`, prev.costproPlates[0].fillDensity, 70, "来自 nestStats");
 }
 

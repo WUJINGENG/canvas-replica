@@ -324,35 +324,37 @@ const nestingProducer: SourceProducer = (node, ctx) => {
             .filter((s) => s.sourceKind === "rows")
             .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
         /* ⚠ 不再需要材料宽：布类/革类的门幅已含在 fabricCoeff 里，板材看板长板宽（layout/usage.ts 内部取）*/
-        const materialLengthMm = Number(layout?.params?.binLength) || 0;
+        /*
+         * ★ 2026-11-15：**删掉** `const materialLengthMm = Number(layout?.params?.binLength)`。
+         *   它是"用当前界面参数解释历史结果"的源头之一 —— 排版用的板长已经在结果里
+         *   （costproPlateL），producer 只该读它；留着这行等于给界面值开后门。
+         */
         /*
          * 容器轮廓真实面积（m²，牛皮/不规则口径要它；鞋带公式，不是外接框）。
          *
          * ★ 2026-11-11：容器必须**按桶取**，不能所有桶共用一份 ——
          *   一个排版节点可以有多个桶，各桶用的皮张/容器可能不同；
          *   共用全局列表会把不属于这个桶的面积算进它的排版用量。
-         *   优先用结果里回传的 costproContainers（这个桶实际用的），
-         *   没有（老结果/固定板材）才退回全局容器列表。
+         *
+         * ★ 2026-11-15：**删掉「退回全局 layout.containers」这条回退**。
+         *   全局容器是**当前界面**的轮廓 —— 改了轮廓没重排，反写就会跟着飘，
+         *   与板长、套数是同一个病根（用当前状态解释历史结果）。
+         *   现在只认结果自带的 costproContainers：
+         *     · 固定板材不需要它 → 照常算
+         *     · 牛皮/不规则需要它却没带 → 该桶**不产出并明确提示**（不猜、不回退）
          */
-        const globalContainerAreasM2 = (layout?.containers ?? []).map(
-            (c) => polygonAreaMm2((c?.points ?? []) as ReadonlyArray<readonly [number, number]>) / 1e6,
-        );
-        /** 取某个桶自己的容器面积（结果里带就用，否则退全局）*/
         const containerAreasOfBucket = (result: Record<string, unknown>): number[] => {
             const raw = result.costproContainers;
-            if (Array.isArray(raw) && raw.length) {
-                const list = raw
-                    .map((c) => {
-                        const o = c as { points?: ReadonlyArray<readonly [number, number]>; w?: number; h?: number };
-                        if (Array.isArray(o?.points)) return polygonAreaMm2(o.points) / 1e6;
-                        const w = Number(o?.w) || 0;
-                        const h = Number(o?.h) || 0;
-                        return w > 0 && h > 0 ? (w * h) / 1e6 : 0;
-                    })
-                    .filter((v) => v > 0);
-                if (list.length) return list;
-            }
-            return globalContainerAreasM2;
+            if (!Array.isArray(raw) || !raw.length) return [];
+            return raw
+                .map((c) => {
+                    const o = c as { points?: ReadonlyArray<readonly [number, number]>; w?: number; h?: number };
+                    if (Array.isArray(o?.points)) return polygonAreaMm2(o.points) / 1e6;
+                    const w = Number(o?.w) || 0;
+                    const h = Number(o?.h) || 0;
+                    return w > 0 && h > 0 ? (w * h) / 1e6 : 0;
+                })
+                .filter((v) => v > 0);
         };
 
         for (const rawKey of bucketKeys) {
@@ -402,7 +404,14 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                 category,
                 mode: result.mode === "strip" ? "strip" : "sheets",
                 stripUsedMm: Number(result.stripWidth) || 0,
-                plateL: materialLengthMm || Number(result.costproPlateL) || 0,
+                /*
+                 * ★ 2026-11-15 架构定稿：板长**只读结果自带**的 costproPlateL（后端返回）。
+                 *   原来写 `materialLengthMm || result.costproPlateL` —— 把界面当前值放第一位，
+                 *   于是改了板材规格没重排，反写利用率跟着飘
+                 *   （实测：同一份结果，界面板长 2440→1220，利用率从 69.76% 变 34.88%）。
+                 *   缺这个字段就是缺，**不回退界面值**（下面用 ok=false 明确拒绝）。
+                 */
+                plateL: Number(result.costproPlateL) || 0,
                 sheets:
                     Number(result.sheets) ||
                     Number(result.costproSheets) ||
@@ -411,22 +420,23 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                 ...(bucketContainerAreas.length ? { containersAreaM2: bucketContainerAreas } : {}),
                 hideVersion,
                 /**
-                 * ★必须是**真实生产套数**（用户 2026-11-13 指出）。
+                 * 套数 —— **只读结果自带**（后端回显的 `sets`），不再读界面 `params.sets`。
                  *
-                 * 口径链条：
-                 *   · 发请求时件数已乘套数（params.ts:283 `qty * sets`）
-                 *     → 后端结果是**N 套总量**
+                 * 为什么必须除套数（用户 2026-11-13 指出的口径）：
+                 *   · 发请求时件数已乘套数（params.ts `qty * sets`）→ 后端结果是 **N 套总量**
                  *   · layoutUsageOf 的约定是"三条最后都 ÷ 生产套数"（usage.ts:21）
-                 *     → 传 1 就等于**没除**，排版用量是 N 套、净用量是单套
-                 *   · 反推利用率 = 单套净用量 ÷ N套用量 → **偏小 N 倍**
+                 *   · 传 1 就等于没除 → 反推利用率 = 单套净用量 ÷ N套用量 → **偏小 N 倍**
                  *
-                 * ⚠ 路径是 `layout.params.sets`（二维套数），**不是** `layout.sets`——
-                 *   BusinessLayout 上没有顶层 sets（types.ts:491-511 可查）。
-                 *   我第一版写成 `layout.sets` 并加类型断言绕过了 tsc，
-                 *   实际永远读到 undefined → 落回 1 → 等于没修。教训：断言会盖住路径错误。
-                 *   （`layout.wood.sets` 是一维的生产套数，与这里无关，别混。）
+                 * 为什么不能读界面值（2026-11-15 定稿）：
+                 *   读 `params.sets` 就是"用当前状态解释历史结果" —— 改了套数没重排，
+                 *   反写跟着飘。与板长、容器面积是同一个病根，一起关掉后门。
+                 *
+                 * 为什么只能由后端回显、不能反推：
+                 *   件数已经乘过了，后端看到 `qty=6` 时无法区分「6 件×1 套」与「2 件×3 套」，
+                 *   信息在请求侧就不可逆 —— 所以请求显式带 sets，结果原样回显。
+                 *   ⚠ 老结果没这个字段时按 1 处理，但**绝不回读界面值**（宁缺勿假）。
                  */
-                sets: Math.max(1, Math.round(Number(layout?.params?.sets) || 1)),
+                sets: Math.max(1, Math.trunc(Number(result.sets) || 0) || 1),
             });
 
             const solved = solveUtilization2D({ category, rows: rowsOfBucket, usage });

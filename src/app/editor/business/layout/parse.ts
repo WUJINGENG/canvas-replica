@@ -208,5 +208,64 @@ function collectRaw(
     return out;
 }
 
-export { identityOf, placementOf, maxXOfPl, toPlateStats, assignCopyIndex, collectRaw };
+/**
+ * 零件点集按角度旋转后的**最大 X**（相对原点，mm）。
+ *
+ * 为什么需要（2026-11-15 实测 bug）：算"板内已排长度"要靠零件右沿。
+ *   最终帧的 placements 自带旋转平移后的 `points` → 直接取 maxXOfPl 就行；
+ *   但 candidate 帧的 placed_items **只有 `item_id + transformation`，没有 points** →
+ *   老代码退回 `raw.translation[0]`（字段名还不匹配，实际是 `transformation.translation`）
+ *   → 拿到 0 → `usedMm` 只剩边距（实测 best=10 vs 最终帧=420.06）。
+ *   本函数用**前端已有的零件几何**（ctx.partPoints）补出右沿：
+ *     右沿 = 摆放位置 x + 零件旋转后的最大 X
+ *   旋转口径与后端一致（度、逆时针）：x' = x·cosθ − y·sinθ。
+ */
+function rotatedMaxXOf(
+    points: ReadonlyArray<readonly [number, number]>,
+    angleDeg: number,
+): number | null {
+    if (!Array.isArray(points) || !points.length) return null;
+    const rad = (Number(angleDeg) || 0) * (Math.PI / 180);
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    let mx = -Infinity;
+    for (const q of points) {
+        if (!Array.isArray(q)) continue;
+        const x = Number(q[0]);
+        const y = Number(q[1]);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        const rx = x * cos - y * sin;
+        if (rx > mx) mx = rx;
+    }
+    return Number.isFinite(mx) ? mx : null;
+}
+
+/**
+ * 一条原始摆放 → 零件右沿（板内坐标，**未加 edge/板位移**）。
+ * ① 后端给了旋转后的 points → 直接取最大 x（与最终帧同口径）
+ * ② 没给（candidate 帧）→ 用 transformation 的位置 + 零件几何算出的旋转最大 X
+ * 两条都不通才返回 null（调用方据此不写 usedMm，绝不猜 0）。
+ */
+function rightEdgeOf(
+    raw: Record<string, unknown>,
+    ridByIndex: readonly string[],
+    partPoints?: ReadonlyArray<ReadonlyArray<readonly [number, number]>> | null,
+): number | null {
+    const fromPoints = maxXOfPl(raw);
+    if (fromPoints != null) return fromPoints;
+    const tr =
+        (raw.translation as number[] | undefined) ??
+        (raw.transformation as { translation?: number[] } | undefined)?.translation;
+    const x = Number(tr?.[0]);
+    if (!Number.isFinite(x)) return null;
+    const angle = Number(raw.rotation ?? raw.angle ?? raw.angleDeg ?? 0) || 0;
+    const { rid } = identityOf(raw, ridByIndex as string[]);
+    const idx = rid ? ridByIndex.indexOf(rid) : -1;
+    const pts = idx >= 0 ? partPoints?.[idx] : undefined;
+    const span = pts ? rotatedMaxXOf(pts, angle) : null;
+    /* 零件几何拿不到时只返回摆放位置 —— 至少不是 0；调用方仍可从 bins 校正 */
+    return span == null ? x : x + span;
+}
+
+export { identityOf, placementOf, maxXOfPl, toPlateStats, assignCopyIndex, collectRaw, rotatedMaxXOf, rightEdgeOf };
 export type { RawEventRecord };

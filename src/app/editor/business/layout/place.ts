@@ -9,7 +9,7 @@
  */
 import { buildVirtualStrip, normalizePolygonToOrigin } from "./virtualStrip";
 import { computeOverlaps, toWorldRing } from "./overlaps";
-import { collectRaw, assignCopyIndex, toPlateStats, maxXOfPl } from "./parse";
+import { collectRaw, assignCopyIndex, toPlateStats, rightEdgeOf } from "./parse";
 import type { RawEventRecord } from "./parse";
 import type {
     NestingMode,
@@ -109,6 +109,11 @@ export function buildPlateMetas(
     edge: number,
     plateCount: number,
     placements: readonly { bin: number; rid: string }[],
+    /**
+     * 零件几何 —— candidate 帧没给 points 时用它补右沿（见 parse.rightEdgeOf）。
+     * 不传就退化成"只认后端 points"，中间帧的 usedMm 会算成 0（就是之前那个 bug）。
+     */
+    geom?: { ridByIndex: readonly string[]; partPoints?: ReadonlyArray<ReadonlyArray<readonly [number, number]>> | null },
 ): NestingPlateMeta[] {
     /* 板内已排长度：按**原始坐标**（buildVirtualStrip 之前）的真实顶点算，再 +edge
        —— 与 solver.worker.ts:563 同口径（画布可视坐标 = 板内 + edge）*/
@@ -117,11 +122,10 @@ export function buildPlateMetas(
         const raw = rawList[i] as Record<string, unknown>;
         const binRaw = Number(raw.sheetIndex ?? raw.sheet ?? 0);
         const bin = Number.isFinite(binRaw) ? Math.max(0, Math.trunc(binRaw)) : 0;
-        /* 后端 points 是**板内坐标**（未加板位移），直接可用 */
-        const mx = maxXOfPl(raw);
-        const fallback = Number((raw.translation as number[] | undefined)?.[0] ?? 0) || 0;
-        const right = mx ?? fallback;
-        if (right > (rawByBin.get(bin) ?? 0)) rawByBin.set(bin, right);
+        /* 后端 points 是**板内坐标**（未加板位移），直接可用；
+           没有 points（candidate 帧）就用摆放位置 + 零件几何算右沿 */
+        const right = rightEdgeOf(raw, geom?.ridByIndex ?? [], geom?.partPoints ?? null);
+        if (right != null && right > (rawByBin.get(bin) ?? 0)) rawByBin.set(bin, right);
     }
 
     const num = (v: unknown): number | undefined => {
@@ -141,8 +145,22 @@ export function buildPlateMetas(
             name: bin.name ? String(bin.name) : undefined,
             items: inPlate.length,
             parts: [...agg.entries()].map(([name, qty]) => ({ name, qty })),
-            /* 板内已排 + edge（画布可视口径，solver.worker.ts:563）*/
-            usedMm: Math.round(((rawByBin.get(i) ?? 0) + edge) * 100) / 100,
+            /*
+             * ★ 2026-11-15：**已排长度优先用后端官方值 nestLengthMm**，前端几何只作退路。
+             *
+             * 为什么（实测）：前端自算右沿要懂"零件怎么旋转"，而 candidate 帧与最终帧给的
+             *   原料不同（一个只有 transformation、一个有旋转后的 points）→ 同一个解算出
+             *   两个值（best=1020.01 vs final=420.01），落库后反写利用率就不一致。
+             *   后端 nestStats 的 nestLengthMm 两帧都算得出 420.01，且**已经含边距**
+             *   （nestStats.js 里加过 edge），与用量口径同源。
+             *   所以：引擎给的事实优先，前端量算是兜底 —— 这也正是"用后端返回的数据计算"。
+             */
+            usedMm: (() => {
+                const official = num(bin.nestLengthMm);
+                if (official != null && official > 0) return Math.round(official * 100) / 100;
+                /* 后端没给才自己量（板内右沿 + edge，solver.worker.ts:563 口径）*/
+                return Math.round(((rawByBin.get(i) ?? 0) + edge) * 100) / 100;
+            })(),
             utilization: num(bin.utilization),
             fillDensity: num(bin.fillDensity),
             nestLengthMm: num(bin.nestLengthMm),
@@ -240,6 +258,7 @@ export function normalizePreview(
             ctx.edge,
             strip.plates.length,
             strip.placements,
+            { ridByIndex, partPoints: ctx.partPoints },
         ),
         /*
          * ★ live 帧才算重叠区域（照 geometry/live.ts + Workspace.tsx:536）：
@@ -296,6 +315,12 @@ export function resultLikeOfEvent(record: Record<string, unknown>): Record<strin
         placements,
         /* 板数与条带长：事件里在顶层 costpro* 字段上（protocol.ts:28-31,50-51）*/
         sheets: record.costproSheets,
+        /*
+         * ★ 2026-11-15：套数也要透传，否则中间帧落库后 sets 恒为 1
+         *   （实测 best.sets=1 vs final.sets=2）→ 排版用量不除套数 → 反写偏 N 倍。
+         *   后端两个引擎都已在 result 里回显 sets，事件帧同样带（protocol 层原样传）。
+         */
+        sets: record.sets,
         stripWidth: record.costproStripWidth ?? solution.strip_width,
         costproSheets: record.costproSheets,
         costproPlateL: record.costproPlateL,
@@ -367,6 +392,7 @@ export function normalizeOutcome(
         ctx.edge,
         strip.plates.length,
         strip.placements,
+        { ridByIndex, partPoints: ctx.partPoints },
     );
 
     /**
@@ -419,6 +445,13 @@ export function normalizeOutcome(
         mode: ctx.mode,
         /* sheets = 实际板数（报表口径）*/
         sheets: realSheets,
+        /**
+         * 套数 = **后端回显的请求值**（NestingRequest.sets）。
+         * 缺字段时按 1，但**绝不回退到界面 params.sets** ——
+         * 那样会把"当前参数"又请回来（用户实测：改套数不重排，反写跟着飘）。
+         * 老结果没有这个字段 → 由 producer 判"缺数据"并明确提示，不猜。
+         */
+        sets: Math.max(1, Math.trunc(Number(resultRaw.sets) || 0) || 1),
         density: Number(resultRaw.density ?? 0) || 0,
         /* stripWidth = 后端条带总长（条带模式）；板材模式下它是单板宽，画框用 costproPlateL */
         stripWidth: backendStripWidth || strip.width,

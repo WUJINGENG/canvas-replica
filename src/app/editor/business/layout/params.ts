@@ -299,6 +299,9 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
          *  但传给后端的 binLength 是 binWidth（solver.worker.ts:366）—— 两者必须分开存。 */
         materialLengthMm: Math.max(1, params.binLength),
         spacing: Math.max(0, params.spacing),
+        /* ★ 套数显式发给后端（件数已乘过它，后端无法反推），并要求结果回显 ——
+           producer 算反写要用它把"排版用量(N套)"换算到与净用量(单套)同单位。 */
+        sets: Math.max(1, Math.round(params.sets) || 1),
         /* ★ 边距字段名是 edgeSpacingMm（不是 margin）—— nestfabStreamService.js:87 / sparrowNativeService.js:372
            ★ 用户拍板（2026-11-09 选 A「跟源项目等价」）：
              源项目容器模式**照传用户边距**（solver.worker.ts:626 `edgeSpacingMm: EDGE_SPACING_MM`），

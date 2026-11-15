@@ -427,6 +427,15 @@ export type BusinessLayoutResult = {
     category: string;
     /** 用板张数 */
     sheets: number;
+    /**
+     * 生产套数 —— **后端回显的请求值**（NestingRequest.sets）。
+     *
+     * ★ 2026-11-15：producer 算反写利用率时，排版用量要 ÷ 套数才能与单套净用量同单位。
+     *   以前它去读界面 `params.sets`，于是改了套数没重排、反写跟着飘。
+     *   套数无法从结果反推（件数已乘过），只能由请求告知、结果回显、落库存着。
+     *   老结果没这个字段 → 按 1 处理**并明确提示**，绝不回读界面值。
+     */
+    sets?: number;
     /** 利用率 0~1 */
     /** 材料总长（sparrow 条带口径，mm） */
     stripWidth: number;
