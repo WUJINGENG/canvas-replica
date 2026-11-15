@@ -504,6 +504,13 @@ export type BusinessLayoutResult = {
      * 上游核对表/DXF 变更后指纹不一致 → 这些摆放已失效，标出来让用户重排。
      */
     partsHash: string;
+    /**
+     * ★ 2026-11-15：这份结果实际覆盖的核对表行（rid 去重）。
+     *   行级参与选择后，一个桶的结果只代表这些行 ——
+     *   反写利用率的分子必须同样只算这些行，否则分母小分子大，利用率虚高。
+     *   缺字段 = 老数据（当时整桶都排）→ 按全桶处理，不猜、不回退界面值。
+     */
+    selectedRids?: string[];
 };
 
 /** 手导的容器轮廓（不规则的皮张/板） */
@@ -535,6 +542,29 @@ export type BusinessLayout = {
      *   恢复排样时重新点一次即可（结果本来就是可重算的派生品）。
      */
     excludedBuckets?: string[];
+    /**
+     * **行级**参与选择（2026-11-15，用户定稿「选甲」）：桶键 → 参与排样的行 rid 白名单。
+     *
+     * 【只存白名单，不存"排除名单"】
+     *   反向选择在 UI 上给「反选/全选/清空」按钮，但它们产出的都是白名单 ——
+     *   数据层只有一种语义，就不会出现"两处各判一种模式"的漂移。
+     *
+     * 【缺键 = 该桶全部参与（不是兜底，是如实）】
+     *   `rowSelection` 里没有这个桶、或数组为空 → 全桶参与。
+     *   老数据没有这个字段 → 行为与今天完全一致，不会突然少排零件。
+     *
+     * 【过滤只写一处】
+     *   与 excludedBuckets 同一个规矩：唯一 owner 是 flow/queries.layoutModelOf
+     *   （它在 filterBuckets 之后调 pickRows）。
+     *   ⚠ 但一维木方**不走 layoutModelOf**（useWood1D 自己读 rows），
+     *   所以一维那条路必须也调 pickRows —— 否则木方不受选择控制，就是边界 bug。
+     *
+     * 【为什么改选择要连带删该桶 results】
+     *   同 excludedBuckets 的教训（上面注释）：反推遍历的是 results 不是 groups。
+     *   参与范围变了，旧结果只代表旧范围 → 留着就会拿"排了 3 件"的用量
+     *   去反写全桶 20 件 → 利用率虚高。删掉 = 下游自然消失。
+     */
+    rowSelection?: Record<string, readonly string[]>;
     /** 手导容器轮廓（可多张） */
     containers?: BusinessLayoutContainer[];
     /**

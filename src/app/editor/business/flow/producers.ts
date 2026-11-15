@@ -320,9 +320,19 @@ const nestingProducer: SourceProducer = (node, ctx) => {
          *   反推利用率需要的 备注（解析板规格→系数）与 利用率列，表里**本来就有**，
          *   只是要用户填；没填时按类别默认系数、利用率按 1 兜底（引擎同款兜底）。
          */
+        /*
+         * ★ 2026-11-15：行必须**带 rid**。
+         *   原来只取 `c`，于是反写时无法知道"这一行是不是这次排过的行"——
+         *   行级参与选择后，分子（实际用量）必须与分母（排版用量）覆盖同一批行，
+         *   否则排了 3 件却按全桶 20 件算用量 → 利用率虚高。
+         *   与 useWood1D 同一个坑，这次一起补上。
+         */
         const tableRows = sourcesAtPorts(ctx.nodes, ctx.connections, node.id, ctx.producers, LAYOUT_ROW_PORTS)
             .filter((s) => s.sourceKind === "rows")
-            .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
+            .map((s) => {
+                const p = s.payload as { rid?: string; c?: string[] };
+                return { rid: String(p.rid ?? ""), c: (p.c ?? []).slice() };
+            });
         /* ⚠ 不再需要材料宽：布类/革类的门幅已含在 fabricCoeff 里，板材看板长板宽（layout/usage.ts 内部取）*/
         /*
          * ★ 2026-11-15：**删掉** `const materialLengthMm = Number(layout?.params?.binLength)`。
@@ -372,23 +382,43 @@ const nestingProducer: SourceProducer = (node, ctx) => {
             const bDesc = String((result.desc as string | undefined) ?? "").trim();
             const category = bCategory;
 
-            const rowsOfBucket = tableRows.filter((r) => {
-                if (String(r[COL.category] ?? "").trim() !== bCategory) return false;
+            const bucketRows = tableRows.filter((r) => {
+                const c = r.c;
+                if (String(c[COL.category] ?? "").trim() !== bCategory) return false;
                 if (!bName && !bDesc) return true; // 老数据：整类别都算（兼容）
-                if (bName && String(r[COL.name] ?? "").trim() !== bName) return false;
+                if (bName && String(c[COL.name] ?? "").trim() !== bName) return false;
                 if (bDesc) {
-                    const rp = parseRemarkParams(String(r[COL.remark] ?? ""), bCategory);
-                    const rowDesc = materialDescOf(materialKindOf(bCategory), r, rp);
+                    const rp = parseRemarkParams(String(c[COL.remark] ?? ""), bCategory);
+                    const rowDesc = materialDescOf(materialKindOf(bCategory), c, rp);
                     if (rowDesc !== bDesc) return false;
                 }
                 return true;
             });
             /* 该桶在核对表里没有行 → 算不出实际用量，跳过（不猜）*/
+            if (!bucketRows.length) continue;
+
+            /*
+             * ★ 2026-11-15 行级参与选择：**分子只算这份结果覆盖的行**。
+             *
+             *   判据来自落库的 `result.selectedRids`（= 那次请求实际送排的行），
+             *   **不是**界面上的当前选择 ——
+             *   用当前选择就等于"改了勾选没重排、反写数字跟着飘"，
+             *   正是我们刚修掉的那个病根（见 check:selfcontained）。
+             *
+             *   老结果没有这个字段 → 当时整桶都排了 → 全量参与（如实，不是兜底猜值）。
+             *   过滤后一行不剩 → 这个桶不产出（宁缺勿假），下游变换卡自然没有这条建议。
+             */
+            const covered = Array.isArray(result.selectedRids)
+                ? new Set((result.selectedRids as readonly string[]).map(String))
+                : null;
+            const rowsOfBucket = covered
+                ? bucketRows.filter((r) => r.rid && covered.has(r.rid))
+                : bucketRows;
             if (!rowsOfBucket.length) continue;
 
             /* 牛皮版本数 = 该桶各行备注括号第一个数的平均（源项目 usageRidIndex.js:104）*/
             const vers = rowsOfBucket
-                .map((r) => parseRemarkParams(String(r[COL.remark] ?? ""), category).v1)
+                .map((r) => parseRemarkParams(String(r.c[COL.remark] ?? ""), category).v1)
                 .filter((v) => v > 0);
             const hideVersion = vers.length ? vers.reduce((a, b) => a + b, 0) / vers.length : 0;
 
@@ -439,7 +469,8 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                 sets: Math.max(1, Math.trunc(Number(result.sets) || 0) || 1),
             });
 
-            const solved = solveUtilization2D({ category, rows: rowsOfBucket, usage });
+            /* rows 只要 12 列本体（rid 是我们上面加的身份，不进公式）*/
+            const solved = solveUtilization2D({ category, rows: rowsOfBucket.map((r) => r.c), usage });
             /* 该桶反推不出（净用量 0 / 排版用量 0 / 没结果）→ 不产出，绝不拿 0 顶替 */
             if (!solved.ok || !(solved.util! > 0)) continue;
             out.push({

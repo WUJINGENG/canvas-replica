@@ -43,7 +43,7 @@ import { CONTOUR_ICONS } from "./contourIcons";
 import { businessOf, withBusiness, type BusinessLayoutParams, type BusinessLayoutContainer } from "../types";
 import { layoutModelOf } from "../flow/queries";
 import { BOARD_PRESETS, DEFAULT_LAYOUT_PARAMS, layoutTimeLimitSec, timePresetForKey, timePresetsOf } from "../layout/params";
-import { isExcluded, toggleExcluded } from "../layout/buckets";
+import { isExcluded, toggleExcluded, isRowPicked, toggleRowPicked, setBucketRows, invertBucketRows, pickedRowCount, isBucketFiltered, type RowSelection } from "../layout/buckets";
 import { LayoutStage } from "../layout/LayoutStage";
 import { normalizePolygonToOrigin } from "../layout/virtualStrip";
 /* 一维排版（木方）面板：算法移植自源码 wood-layout/layout.js */
@@ -79,6 +79,8 @@ export function LayoutNode({ node }: NodeBodyProps) {
 
     /** 三个折叠块（照轮廓卡：默认收起参数、展开列表） */
     const [openParams, setOpenParams] = useState(true);
+    /** ★ 2026-11-15：行级参与选择面板（默认收起，避免零件多时刷屏）*/
+    const [openRows, setOpenRows] = useState(false);
     const [openStandard, setOpenStandard] = useState(false);
     const [openParts, setOpenParts] = useState(true);
 
@@ -147,6 +149,42 @@ export function LayoutNode({ node }: NodeBodyProps) {
         });
         /* 不另造提示通道（本卡只有 containerNotice，语义不同）：桶变灰 + title 已是反馈 */
     };
+
+    /**
+     * ★ 2026-11-15：改「行级参与选择」（用户定稿「选甲」）。
+     *
+     * 与 toggleBucketExcluded 同一条规矩：一次写入做两件事。
+     *   ① 写 rowSelection（用户设定，落库；过滤只在 layoutModelOf 生效）
+     *   ② **连带删掉该桶的 results** —— 参与范围变了，旧结果只代表旧范围；
+     *      留着就会出现"勾掉 17 件、反写还按 20 件的结果算"这种错数，
+     *      而且反推遍历的是 results 不是 groups（同排除的教训）。
+     *
+     * @param key     桶键
+     * @param next    新的选择表（由 buckets.ts 的纯函数算出，卡片不自己拼）
+     */
+    const applyRowSelection = (key: string, next: RowSelection) => {
+        if (!editable) return;
+        doc.updateNode(node.id, (n) => {
+            const prev = businessOf(n)?.layout ?? {};
+            const nextResults = { ...(prev.results ?? {}) };
+            /* 该桶原来有结果 → 范围变了就作废（重排才有新结果）*/
+            if (nextResults[key]) delete nextResults[key];
+            return withBusiness(n, {
+                layout: { ...prev, rowSelection: next, results: nextResults },
+            });
+        });
+    };
+
+    /** 勾一行 / 取消一行 */
+    const toggleRow = (bucketKey: string, rid: string, allRids: readonly string[]) =>
+        applyRowSelection(bucketKey, toggleRowPicked(businessOf(node)?.layout?.rowSelection, bucketKey, rid, allRids));
+
+    /** 全选 / 清空 / 反选（产出的都是白名单，数据层不存"模式"）*/
+    const setRows = (bucketKey: string, rids: readonly string[]) =>
+        applyRowSelection(bucketKey, setBucketRows(businessOf(node)?.layout?.rowSelection, bucketKey, rids));
+
+    const invertRows = (bucketKey: string, allRids: readonly string[]) =>
+        applyRowSelection(bucketKey, invertBucketRows(businessOf(node)?.layout?.rowSelection, bucketKey, allRids));
 
     const patch = (p: Partial<BusinessLayoutParams>) => {
         if (!editable) return;
@@ -541,6 +579,67 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                     })}
                                 </div>
                             ) : null}
+
+                            {/*
+                             * ★ 2026-11-15 行级参与选择（用户定稿「选甲」）。
+                             *
+                             * 【为什么读 pickerGroups 而不是 group】
+                             *   group 的零件已被 pickRows 裁掉未勾选项 —— 用它渲染勾选框，
+                             *   取消一行会让那一行**从列表消失**，再也勾不回来。
+                             *   pickerGroups = 「桶已按排除过滤、行未裁剪」，只给勾选器用。
+                             *
+                             * 【为什么计数也走纯函数】
+                             *   pickedRowCount / isRowPicked 与执行侧同一判据，
+                             *   不会出现"界面勾了 3 行、实际排了 20 行"。
+                             */}
+                            {dim === "2d" && group ? (() => {
+                                const full = model.pickerGroups.find((g) => g.key === group.key) ?? group;
+                                const allRids = full.parts.map((p) => p.rid);
+                                const sel = businessOf(node)?.layout?.rowSelection;
+                                const pickedN = pickedRowCount(sel, group.key, allRids.length);
+                                const filtered = isBucketFiltered(sel, group.key);
+                                return (
+                                    <Block
+                                        icon={CONTOUR_ICONS.PARAMS}
+                                        title="参与排样的零件"
+                                        extra={filtered ? `已选 ${pickedN} / ${allRids.length} 行（只反写这些行）` : `全部 ${allRids.length} 行`}
+                                        open={openRows}
+                                        onToggle={() => setOpenRows((v) => !v)}
+                                    >
+                                        <div className="biz-panel-row" {...V}>
+                                            <button type="button" onClick={() => setRows(group.key, allRids)} {...V}>全选</button>
+                                            <button type="button" onClick={() => setRows(group.key, [])} {...V}>清空</button>
+                                            <button type="button" onClick={() => invertRows(group.key, allRids)} {...V}>反选</button>
+                                            <span style={{ opacity: 0.7 }}>
+                                                {filtered ? "改勾选会作废该桶已排结果，需重排一次" : "未单独勾选 = 该桶全部零件参与（与老数据一致）"}
+                                            </span>
+                                        </div>
+                                        {full.parts.map((p) => {
+                                            const on = isRowPicked(sel, group.key, p.rid);
+                                            const noGeo = !p.points || p.points.length < 3;
+                                            return (
+                                                <label key={p.rid} className="biz-panel-row" style={{ opacity: on ? 1 : 0.5 }} {...V}>
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={on}
+                                                        disabled={!editable}
+                                                        onChange={() => toggleRow(group.key, p.rid, allRids)}
+                                                    />
+                                                    <span>{p.name || p.rid}</span>
+                                                    <span style={{ opacity: 0.7 }}>{p.size}</span>
+                                                    <span style={{ opacity: 0.7 }}>× {p.qty}</span>
+                                                    {noGeo ? <span style={{ color: "var(--status-warn, #b45309)" }}>缺轮廓</span> : null}
+                                                </label>
+                                            );
+                                        })}
+                                        {filtered && pickedN === 0 ? (
+                                            <div className="biz-panel-row" {...V}>
+                                                <span>该桶已取消全部勾选 —— 本次不排、不反写（要恢复点「全选」）。</span>
+                                            </div>
+                                        ) : null}
+                                    </Block>
+                                );
+                            })() : null}
 
                             {dim === "1d" ? (
                                 <Wood1DPanel wood={wood1d} onSmartSets={wood1d.smartSets} />

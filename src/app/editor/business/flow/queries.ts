@@ -13,7 +13,7 @@ import { COL } from "../reviewRows";
 import type { ConnectionModel } from "../../nodes/demoConnections";
 import type { ReviewRow } from "../reviewRows";
 import { businessOf } from "../types";
-import { filterBuckets, isExcluded } from "../layout/buckets";
+import { filterBuckets, isExcluded, pickRows, type RowSelection } from "../layout/buckets";
 import { framesKeyOf } from "../contour/frames";
 import type { BusinessContourSource } from "../types";
 import {
@@ -347,6 +347,11 @@ export type LayoutModel = {
      */
     excludedGroups: LayoutGroup[];
     /**
+     * ★ 2026-11-15：行勾选器专用 —— 已按桶排除过滤，但**零件未裁剪**。
+     *   只有勾选 UI 能读它；任何计算（排样、反推、画布）都必须吃 `groups`。
+     */
+    pickerGroups: LayoutGroup[];
+    /**
      * 没进二维排样的行统计（2026-11-14）。
      *   wood     —— 木方走一维，二维不排（不是丢失，是换条路）
      *   unnested —— 非排样料种（五金/杂项：螺丝、枪钉、拉手、脚…），压根不排
@@ -530,14 +535,31 @@ export function layoutModelOf(
      *   groups         = 参与排样/反推的桶（执行方只吃这份）
      *   excludedGroups = 只给卡片画灰态、供恢复
      * 这样"排除"的判定只存在这一处，消费方不需要各自判名单。
+     *
+     * ★ 2026-11-15 行级参与选择（用户定稿「选甲」）：紧接着再裁一层零件。
+     *   顺序固定：先按桶排除（整桶不要）→ 再按行选择（桶里留哪几件）。
+     *   ⚠ 过滤只在这里做一次；排样请求、桶条、画布全都吃 groups → 自动一致。
+     *   ⚠ 一维木方**不经过这里**（useWood1D 自己读 rows），所以那条路单独调
+     *     filterRowsBySelection —— 同一个判据，别处不许再解释一遍。
      */
     const allGroups = [...groups.values()].sort((a, b) => a.category.localeCompare(b.category, "zh-CN"));
     /* 排除名单存在本节点自己的 business.layout 上（用户设定，落库；见 types.BusinessLayout）*/
     const self = nodes.find((n) => n.id === nodeId);
-    const excludedKeys = businessOf(self ?? ({} as never))?.layout?.excludedBuckets;
+    const selfBiz = businessOf(self ?? ({} as never))?.layout;
+    const excludedKeys = selfBiz?.excludedBuckets;
+    const rowSelection = selfBiz?.rowSelection as RowSelection | undefined;
+    /* 桶级排除后的全部桶（**行未裁剪**）：勾选器要用它列出所有候选行，
+       否则未参与的行会从列表里消失，用户没法再勾回来。 */
+    const visibleGroups = filterBuckets(allGroups, excludedKeys);
 
     return {
-        groups: filterBuckets(allGroups, excludedKeys),
+        groups: pickRows(visibleGroups, rowSelection),
+        /**
+         * ★ 2026-11-15：给"行勾选器"用的桶 —— 已按桶排除过滤，但**行没裁**。
+         *   与 excludedGroups 同一个道理：UI 需要看见全貌，执行只吃 groups。
+         *   ⚠ 除了勾选器，任何计算都不许消费这个字段（否则行级选择形同虚设）。
+         */
+        pickerGroups: visibleGroups,
         excludedGroups: allGroups.filter((g) => isExcluded(excludedKeys, g.key)),
         skippedRows: skipped,
         hasRows,

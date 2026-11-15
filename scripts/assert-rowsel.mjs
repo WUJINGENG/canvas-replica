@@ -1,0 +1,187 @@
+/**
+ * assert-rowsel.mjs —— 行级参与选择（2026-11-15 用户定稿「选甲」）
+ *
+ * 【需求】
+ *   排版卡要能只挑核对表里的某几行（一个或几个零件）去排，
+ *   反写利用率也只针对这几行。
+ *
+ * 【必须钉死的五条规矩（少一条就是边界 bug）】
+ *   ① 过滤只有一处 owner：二维在 layoutModelOf，一维在 useWood1D —— 两处都调同一个纯函数
+ *   ② 语义唯一：`selection[桶键]` 不存在 = 全参与；存在 = 严格按名单（空 = 一件不排）
+ *   ③ 反写分子按**落库的** result.selectedRids 过滤，**绝不**按界面当前选择
+ *      （否则又回到"改了没重排、数据跟着飘"那个刚修掉的病根）
+ *   ④ 未覆盖的行不产出建议（宁缺勿假）
+ *   ⑤ 勾选器读 pickerGroups（行未裁剪），否则取消一行会让它从列表消失、勾不回来
+ */
+import { execFileSync } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(HERE, "..");
+
+let pass = 0;
+const fails = [];
+const eq = (name, a, b, ev) => {
+    const same = typeof a === "number" && typeof b === "number" ? Math.abs(a - b) < 1e-9 : JSON.stringify(a) === JSON.stringify(b);
+    if (same) {
+        pass += 1;
+        console.log(`  ✅ ${name}${ev ? `  [${ev}]` : ""}`);
+    } else {
+        fails.push(name);
+        console.log(`  ❌ ${name}${ev ? `  [${ev}]` : ""}\n      期望 ${JSON.stringify(b)}\n      实际 ${JSON.stringify(a)}`);
+    }
+};
+
+async function bundle(entry, out) {
+    execFileSync("npx", ["esbuild", join(ROOT, entry), "--bundle", "--platform=node", "--format=esm", "--external:react", "--external:react-dom", "--loader:.css=empty", `--outfile=${out}`], { cwd: ROOT, stdio: "pipe", shell: true });
+    const m = await import(pathToFileURL(out).href + "?t=" + Date.now());
+    if (existsSync(out)) unlinkSync(out);
+    return m;
+}
+
+const BK = await bundle("src/app/editor/business/layout/buckets.ts", join(HERE, "_rs1.mjs"));
+
+console.log("\n── 一、纯函数语义（唯一口径）──");
+{
+    const groups = [
+        { key: "环保板材|A|1220*2440*12", parts: [{ rid: "r1" }, { rid: "r2" }, { rid: "r3" }] },
+        { key: "环保板材|B|1220*2440*12", parts: [{ rid: "r4" }] },
+    ];
+    eq("selection 未定义 → 原样返回（全参与，老数据行为不变）", BK.pickRows(groups, undefined), groups, "");
+    eq("selection 空对象 → 原样返回", BK.pickRows(groups, {}), groups, "");
+    const cut = BK.pickRows(groups, { "环保板材|A|1220*2440*12": ["r1", "r3"] });
+    eq("设了名单 → 只留名单里的行", cut[0].parts.map((p) => p.rid), ["r1", "r3"], "");
+    eq("没设名单的桶保持原引用（不多裁）", cut[1], groups[1], "");
+    const empty = BK.pickRows(groups, { "环保板材|A|1220*2440*12": [] });
+    eq("空名单 = 该桶一件都不排", empty[0].parts.length, 0, "存在即严格按名单，空就是空");
+
+    /* 勾选判据 */
+    eq("未设置 → 每行都算参与", BK.isRowPicked(undefined, "k", "r1"), true, "");
+    eq("名单里 → 参与", BK.isRowPicked({ k: ["r1"] }, "k", "r1"), true, "");
+    eq("名单外 → 不参与", BK.isRowPicked({ k: ["r1"] }, "k", "r2"), false, "");
+    eq("isBucketFiltered：未设置=false", BK.isBucketFiltered(undefined, "k"), false, "");
+    eq("isBucketFiltered：设过（哪怕空）=true", BK.isBucketFiltered({ k: [] }, "k"), true, "");
+    eq("pickedRowCount：未设置=总数", BK.pickedRowCount(undefined, "k", 7), 7, "");
+    eq("pickedRowCount：设过=名单长", BK.pickedRowCount({ k: ["a", "b"] }, "k", 7), 2, "");
+}
+
+console.log("\n── 二、从「全参与」取消一行，必须剩其余行（不是只剩一行）──");
+{
+    const all = ["r1", "r2", "r3", "r4"];
+    const off = BK.toggleRowPicked(undefined, "k", "r2", all);
+    eq("取消 r2 → 名单是其余三行", off.k, ["r1", "r3", "r4"], "★直觉正确：不是只留 r2");
+    const back = BK.toggleRowPicked(off, "k", "r2", all);
+    eq("再点 r2 → 加回名单", back.k, ["r1", "r2", "r3", "r4"], "");
+    const again = BK.toggleRowPicked(back, "k", "r2", all);
+    eq("第三次点 → 又取消（幂等可来回）", again.k, ["r1", "r3", "r4"], "");
+
+    /* 反选 */
+    const inv = BK.invertBucketRows(undefined, "k", all);
+    eq("全参与时反选 → 空名单（一件不排）", inv.k, [], "全参与取反=全不参与");
+    const inv2 = BK.invertBucketRows({ k: ["r1", "r3"] }, "k", all);
+    eq("已选 {r1,r3} 反选 → {r2,r4}", inv2.k, ["r2", "r4"], "");
+}
+
+console.log("\n── 三、一维行过滤走同一判据 ──");
+{
+    const rows = [
+        { rid: "w1", c: ["木方", "落叶松", "150×3.7×3.7"] },
+        { rid: "w2", c: ["木方", "落叶松", "120×3.7×3.7"] },
+        { rid: "w3", c: ["木方", "落叶松", "90×3.7×3.7"] },
+    ];
+    const keyOf = () => "木方|落叶松|2000*37*37";
+    eq("未设置 → 全留", BK.filterRowsBySelection(rows, undefined, keyOf).length, 3, "");
+    eq("名单含 w1/w3 → 只留这两行", BK.filterRowsBySelection(rows, { "木方|落叶松|2000*37*37": ["w1", "w3"] }, keyOf).map((r) => r.rid), ["w1", "w3"], "与 pickRows 同一套语义");
+    eq("空名单 → 一行不剩", BK.filterRowsBySelection(rows, { "木方|落叶松|2000*37*37": [] }, keyOf).length, 0, "");
+}
+
+console.log("\n── 四、端到端：反写只按落库 selectedRids，不看界面选择 ──");
+{
+    const P = await bundle("src/app/editor/business/flow/producers.ts", join(HERE, "_rs2.mjs"));
+    const RR = await bundle("src/app/editor/business/reviewRows.ts", join(HERE, "_rs3.mjs"));
+    const MR = await bundle("src/app/editor/business/layout/materialRules.ts", join(HERE, "_rs4.mjs"));
+    const COL = RR.COL;
+    const COLS = RR.REVIEW_HEADERS.slice();
+    const cells = (name, size, qty, u, rm) => {
+        const r = new Array(COLS.length).fill("");
+        r[COL.category] = "环保板材"; r[COL.name] = name; r[COL.size] = size; r[COL.qty] = qty;
+        r[COL.utilization] = u; r[COL.remark] = rm;
+        return r;
+    };
+    const key = MR.bucketKeyOf("环保板材", "松木指接板-12MM", "1220*2440*12");
+    const producers = P.SOURCE_PRODUCERS;
+
+    /* 核对表三行（r1/r2/r3），但这次排版只排了 r1、r2 */
+    const reviewNode = {
+        id: "review1",
+        nodeType: "infinite-canvas.review",
+        params: {
+            protocolParams: { table: { columns: COLS, rowCards: [
+                { rid: "r1", c: cells("松木指接板-12MM", "100*50", "2", "0.8", "(1220*2440*12)") },
+                { rid: "r2", c: cells("松木指接板-12MM", "100*50", "3", "0.8", "(1220*2440*12)") },
+                { rid: "r3", c: cells("松木指接板-12MM", "100*50", "9", "0.8", "(1220*2440*12)") },
+            ] } },
+            business: { role: "review", rows: [] },
+        },
+    };
+    const mkResult = (selectedRids) => ({
+        category: "环保板材", name: "松木指接板-12MM", desc: "1220*2440*12",
+        mode: "sheets", sheets: 1, sets: 1, stripWidth: 2440,
+        costproPlateL: 2440,
+        costproPlates: [{ usedMm: 600, utilization: 40, fillDensity: 70, nestLengthMm: 590 }],
+        placements: [],
+        ...(selectedRids ? { selectedRids } : {}),
+    });
+    const run = (result, uiSelection) => {
+        const layoutNode = {
+            id: "layout1",
+            nodeType: "infinite-canvas.nesting",
+            params: { business: { role: "nesting", layout: {
+                /* 界面选择故意与落库覆盖行不一致：反写必须只看落库的 */
+                params: { binLength: 2440, binWidth: 1220, sets: 1, margin: 10, spacing: 10 },
+                rowSelection: uiSelection,
+                results: { [key]: result },
+            } } },
+        };
+        const nodes = [reviewNode, layoutNode];
+        const conns = [{ id: "c1", from: "review1", fromPort: "rows", to: "layout1", toPort: "rows" }];
+        return producers.get("nesting")(layoutNode, { nodes, connections: conns, producers });
+    };
+
+    const only12 = run(mkResult(["r1", "r2"]), { [key]: ["r1", "r2", "r3"] });
+    const allThree = run(mkResult(undefined), undefined);
+    eq("只覆盖 r1/r2 → 产出 1 条建议", only12.length, 1, "");
+    eq("覆盖 r1/r2 的 util ≠ 全三行的 util（分子真的被裁了）", only12[0]?.payload.util !== allThree[0]?.payload.util, true, `部分=${only12[0]?.payload.util} 全量=${allThree[0]?.payload.util}`);
+    /* 只覆盖 r1/r2：净用量 = r1+r2 的实际用量；全量含 r3（9 件）→ 全量净用量更大 */
+    eq("部分覆盖的 util 小于全量（少了 r3 的净用量）", only12[0]?.payload.util < allThree[0]?.payload.util, true, "★排了 2 行却按 3 行反写才是错的");
+    eq("界面选择（三行）不影响结果 —— 只认落库覆盖行", run(mkResult(["r1", "r2"]), { [key]: ["r1"] })[0]?.payload.util, only12[0]?.payload.util, "改勾选没重排，数字不许飘");
+    eq("老结果无 selectedRids → 按全桶（如实兼容）", allThree.length, 1, "");
+    const noneCov = run(mkResult([]), undefined);
+    eq("覆盖行为空 → 该桶不产出（宁缺勿假）", noneCov.length, 0, "");
+}
+
+console.log("\n── 五、源码级：过滤 owner 唯一 + 计算不读 pickerGroups ──");
+{
+    const q = readFileSync(join(ROOT, "src/app/editor/business/flow/queries.ts"), "utf8");
+    const w = readFileSync(join(ROOT, "src/app/editor/business/layout/useWood1D.ts"), "utf8");
+    const st = readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8");
+    const pr = readFileSync(join(ROOT, "src/app/editor/business/flow/producers.ts"), "utf8");
+    const ln = readFileSync(join(ROOT, "src/app/editor/business/nodes/layoutNode.tsx"), "utf8");
+
+    eq("二维过滤只有一处（pickRows 调用）", (q.match(/pickRows\(/g) ?? []).length, 1, "queries.ts");
+    eq("一维走同一个判据函数", /filterRowsBySelection\(/.test(w), true, "useWood1D.ts");
+    eq("一维计算吃的是 planRows（过滤后）", /buildOneDPlan\(planRows/.test(w) && /buildWoodGroups\(planRows\)/.test(w), true, "");
+    eq("一维面板判「有没有木方」用未过滤行（全取消也不隐藏）", /hasWoodRow\(rows\)/.test(w), true, "");
+    eq("落库记 selectedRids，来源是实际送排的行", /selectedRids: \[\.\.\.new Set\(built\.ridByIndex\)\]/.test(st), true, "不是界面值");
+    eq("results 写入 selectedRids", /selectedRids: meta\.selectedRids,/.test(st), true, "");
+    eq("反写按 result.selectedRids 过滤", /new Set\(\(result\.selectedRids as readonly string\[\]\)\.map\(String\)\)/.test(pr), true, "producers.ts");
+    eq("反写不回读界面 rowSelection", /rowSelection/.test(pr), false, "有就是第二处判定");
+    eq("勾选器读 pickerGroups", /model\.pickerGroups\.find/.test(ln), true, "layoutNode.tsx");
+    eq("改选择连带清该桶 results", /if \(nextResults\[key\]\) delete nextResults\[key\];/.test(ln), true, "同排除的规矩");
+    eq("卡片不自己判参与（走 isRowPicked）", /isRowPicked\(sel, group\.key, p\.rid\)/.test(ln), true, "");
+}
+
+console.log(`\n[行级参与选择] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
+if (fails.length) process.exit(1);

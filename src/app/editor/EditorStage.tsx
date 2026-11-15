@@ -491,7 +491,23 @@ export function EditorStage({
      * 每次排样的上下文（落库要用分类与两个 hash；停止/冻结时也靠它）。
      */
     const runMetaRef = useRef<
-        Map<string, { key: string; category: string; name: string; desc: string; paramsHash: string; partsHash: string }>
+        Map<
+            string,
+            {
+                key: string;
+                category: string;
+                name: string;
+                desc: string;
+                paramsHash: string;
+                partsHash: string;
+                /**
+                 * ★ 2026-11-15：这次请求**实际送排的核对表行**（去重后的 rid）。
+                 *   来源是 `built.ridByIndex` —— 就是发给后端的那份零件清单的身份，
+                 *   不是界面上的当前选择：后端按什么排的，结果就只属于那些行。
+                 */
+                selectedRids: string[];
+            }
+        >
     >(new Map());
 
     /**
@@ -575,6 +591,13 @@ export function EditorStage({
                                 at: Date.now(),
                                 paramsHash: meta.paramsHash,
                                 partsHash: meta.partsHash,
+                                /**
+                                 * ★ 2026-11-15：这份结果**只属于这些行**。
+                                 *   反写利用率必须按它过滤分子，否则"排了 3 件"的用量
+                                 *   会被拿去反写全桶 20 件 → 利用率虚高。
+                                 *   老结果没这个字段 = 当时是全桶排的 → producer 按全桶处理（如实，不是猜）。
+                                 */
+                                selectedRids: meta.selectedRids,
                             };
                             return withBusiness(n, { layout: { ...prevData, results, error: undefined } });
                         }),
@@ -618,6 +641,8 @@ export function EditorStage({
                 desc: group?.desc ?? "",
                 paramsHash: built.paramsHash,
                 partsHash: built.partsHash,
+                /* 去重：一个 rid 有 N 件就在 ridByIndex 里出现 N 次，参与行只算一行 */
+                selectedRids: [...new Set(built.ridByIndex)],
             });
             const started = startRun(nodeId, built.request, built.ridByIndex, {
                 onPhase: (phase) => {
