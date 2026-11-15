@@ -19,3 +19,6 @@ Thumbs.db
 .env
 .env.local
 .env.*.local
+
+# 断言脚本的 esbuild 临时产物
+_*.mjs
