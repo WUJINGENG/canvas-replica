@@ -2025,13 +2025,56 @@
   box-sizing: border-box;
 }
 
-/* ★ 2026-11-15 行级参与勾选（用户要求：交互与零部件列表做一起）
-   令牌对齐项目既有 checkbox 写法（同 .api-site-form .field > label > small input[type=checkbox]）：
-   只用 accent-color: var(--accent)，不自造颜色/尺寸体系。 */
+/* ★ 2026-11-15 行级参与勾选（用户要求：交互与零部件列表做一起，样式轻量）
+   —— 令牌全部取自项目既有变量，不新造颜色/字体：
+        font: 500 10px/1 var(--font)      ← 同 .layout-stage-tools > button 的字号体系
+        color: var(--ink-faint)           ← 同 .contour-icon-btn 的静息色
+        background: transparent           ← 静息不上底色（同 .contour-icon-btn）
+        hover 底色 var(--canvas-param-fill) ← 同 .contour-icon-btn:hover
+   与 .layout-stage-tools > button 的区别只在"重量"：这里不要 26px 实心带框，
+   因为它是折叠块里的次要操作，不是画布上的主操作。 */
+.layout-parts-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 2px 5px;
+  font: 500 10px/1 var(--font);
+  color: var(--ink-faint);
+}
+.layout-parts-tools > button {
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-faint);
+  font: 500 10px/1 var(--font);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.layout-parts-tools > button:hover:enabled {
+  background: var(--canvas-param-fill);
+  color: var(--ink);
+}
+.layout-parts-tools > button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+/* 说明文字：比按钮再淡一档，不抢视线 */
+.layout-parts-tools > span {
+  margin-left: 4px;
+  font: 400 10px/1 var(--font);
+  color: var(--ink-faint);
+  opacity: 0.75;
+}
+
+/* 行首勾选框：尺寸与 accent-color 都对齐项目既有 checkbox 令牌
+   （theme.css 里 .log-toolbar input / .job-history-list input 就是 14×14 + accent-color，
+   不自造 12px/13px —— 大小不一致比"看起来轻"更重要）*/
 .layout-part-row > .layout-part-check {
   flex: 0 0 auto;
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   margin: 0;
   accent-color: var(--accent);
   cursor: pointer;
@@ -2045,19 +2088,6 @@
 }
 .layout-part-row.is-off > .layout-part-check {
   opacity: 1;
-}
-/* 全选 / 清空 / 反选 工具行：与列表同宽、小号文字，跟在「零部件」标题下面 */
-.layout-parts-tools {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 4px 6px;
-  font-size: 11px;
-  color: var(--ink-faint);
-}
-.layout-parts-tools > button {
-  font-size: 11px;
-  padding: 1px 7px;
 }
 
 /* 缩略图：18×18，**无底板**（用户口径 2026-11-09：轮廓直接平铺；与 .contour-thumb 同款）*/
