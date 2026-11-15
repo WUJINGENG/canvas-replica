@@ -42,7 +42,7 @@ import { BizBlock as Block } from "./BizBlock";
 import { CONTOUR_ICONS } from "./contourIcons";
 import { businessOf, withBusiness, type BusinessLayoutParams, type BusinessLayoutContainer } from "../types";
 import { layoutModelOf } from "../flow/queries";
-import { BOARD_PRESETS, DEFAULT_LAYOUT_PARAMS, timeLimitSecOf, timePresetOf, timePresetsOf } from "../layout/params";
+import { BOARD_PRESETS, DEFAULT_LAYOUT_PARAMS, layoutTimeLimitSec, timePresetForKey, timePresetsOf } from "../layout/params";
 import { isExcluded, toggleExcluded } from "../layout/buckets";
 import { LayoutStage } from "../layout/LayoutStage";
 import { normalizePolygonToOrigin } from "../layout/virtualStrip";
@@ -561,14 +561,12 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             disabled={!editable}
                                             onChange={(e) => {
                                                 /*
-                                                 * ★ 2026-11-15：切引擎时**挡位不变、秒数按新引擎重算**。
-                                                 *   原来只 patch engine，于是 sparrow 的"标准 300 秒"
-                                                 *   会被原样带进 CLI（一次性求解只需 30 秒）——
-                                                 *   用户反馈的"一直在那排，不返回数据"就是这么来的。
+                                                 * ★ 2026-11-15 定稿：切引擎**只改引擎**。
+                                                 *   两个引擎各存各的时档（timePresetByEngine），
+                                                 *   切过去自然显示它那一份，不需要也不能换算 ——
+                                                 *   换算过一次就把 sparrow 的 150 塞给过 CLI（实测事故）。
                                                  */
-                                                const engine = e.target.value as BusinessLayoutParams["engine"];
-                                                const preset = params.timePreset ?? timePresetOf(params.engine, params.timeLimitSec);
-                                                patch({ engine, timePreset: preset, timeLimitSec: timeLimitSecOf(engine, preset) });
+                                                patch({ engine: e.target.value as BusinessLayoutParams["engine"] });
                                             }}
                                             {...V}
                                         >
@@ -801,7 +799,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             <Block
                                 icon={GENERATOR_ICONS.RUN}
                                 title="标准"
-                                extra={`${timePresetsOf(params.engine).find(([k]) => k === (params.timePreset ?? timePresetOf(params.engine, params.timeLimitSec)))?.[1] ?? "标准"} · ${fmtClock(params.timeLimitSec)} · ${params.sets} 次`}
+                                extra={`${timePresetsOf(params.engine).find(([k]) => k === timePresetForKey(params))?.[1] ?? "标准"} · ${fmtClock(layoutTimeLimitSec(params))} · ${params.sets} 次`}
                                 open={openStandard}
                                 onToggle={() => setOpenStandard((v) => !v)}
                             >
@@ -816,13 +814,20 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                         <button
                                             key={key}
                                             type="button"
-                                            className={
-                                                (params.timePreset ?? timePresetOf(params.engine, params.timeLimitSec)) === key
-                                                    ? "on"
-                                                    : ""
-                                            }
+                                            className={timePresetForKey(params) === key ? "on" : ""}
                                             disabled={!editable}
-                                            onClick={() => patch({ timePreset: key, timeLimitSec: sec })}
+                                            onClick={() =>
+                                                /*
+                                                 * 只写**当前引擎**那一份时档；另一引擎自己设过的那份
+                                                 * 原样保留（用户口径："两种模式，两个时间标准，可以分别设置"）。
+                                                 */
+                                                patch({
+                                                    timePresetByEngine: {
+                                                        ...params.timePresetByEngine,
+                                                        [params.engine]: key as "fast" | "standard" | "deep",
+                                                    },
+                                                })
+                                            }
                                             title={`求解时间上限 ${sec} 秒（${params.engine === "nestfab" ? "CLI 一次性求解" : "sparrow 多轮探索"}）`}
                                             {...V}
                                         >
@@ -939,7 +944,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
                            * 为什么带时限：sparrow 是"越算越好"，不给参照用户不知道还要等多久，
                            *   只能盲点「停止」—— 而盲点正是后面那串"结果消失"事故的起点。
                            */
-                          `正在排样：${runState?.phase || "探索中"}… ${fmtClock(elapsedSec)} / ${fmtClock(params.timeLimitSec)}（可随时停止）`
+                          `正在排样：${runState?.phase || "探索中"}… ${fmtClock(elapsedSec)} / ${fmtClock(
+                              layoutTimeLimitSec(params),
+                          )}${params.engine === "nestfab" ? "（NestFab 排完自动返回，不能中途停止）" : "（可随时停止）"}`
                         : runState?.status === "error"
                           ? `排样失败：${runState.message}`
                           : !model.hasRows
@@ -1011,8 +1018,29 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                 <button
                                     type="button"
                                     className="generation-card-run"
-                                    title="停止当前排样（停止前会自动保存当前最优解）"
-                                    onClick={() => doc.onStopNesting?.(node.id)}
+                                    /*
+                                     * ★ 2026-11-15 架构定稿：**NestFab（调 CLI）不能中途停止**。
+                                     *
+                                     * 依据（源码 + 实测）：官方是一次性求解，`result.csv` 只在**正常退出时**才写
+                                     *   （nestfabStreamService.js:211-216 里 `if (killed) return reject('已停止')`；
+                                     *   实验 kill 后 job 目录只有 parts.csv，**没有 result.csv**）。
+                                     *   所以"停止并拿回结果"对 CLI 做不到：停止 = 丢本次结果。
+                                     *   与其给一个会吞掉结果的按钮，不如明确不可用：
+                                     *     · disabled → 灰掉，点击没有反应（用户口径）
+                                     *     · title 说清原因，以及它会自己结束（时限到就返回）
+                                     *   sparrow 保持可停：它 break 后用 winner 正常返回，停止是安全的。
+                                     */
+                                    disabled={params.engine === "nestfab"}
+                                    title={
+                                        params.engine === "nestfab"
+                                            ? `NestFab 是一次性求解，中途停止会丢掉本次结果 —— 等它排完（时限 ${fmtClock(layoutTimeLimitSec(params))}）会自动返回`
+                                            : "停止当前排样（停止前会自动保存当前最优解）"
+                                    }
+                                    onClick={() => {
+                                        /* 双保险：即使被别处强制触发，nestfab 也不执行停止 */
+                                        if (params.engine === "nestfab") return;
+                                        doc.onStopNesting?.(node.id);
+                                    }}
                                     {...V}
                                 >
                                     <span dangerouslySetInnerHTML={{ __html: STOP_ICON }} {...V} />

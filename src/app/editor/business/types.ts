@@ -398,17 +398,25 @@ export type BusinessLayoutParams = {
     /** 板边留边（mm；仅 nestfab 用） */
     margin: number;
     /**
-     * 求解时间上限（秒）—— **派生值**，由 `timePreset` + 当前引擎查表得出。
+     * 求解时间上限（秒）—— **派生缓存值**，真正真相是 `timePresetByEngine`。
      *
-     * ★ 2026-11-15：为什么不能只存秒数（用户口径"不同模式所用时间不一样，调 CLI 就用之前标准"）：
-     *   两个引擎的速度差一个数量级 —— sparrow 多轮探索要 150/300/600 秒，
-     *   NestFab 一次性求解只要 10/30/60 秒。同一个"标准"档在两边秒数不同。
-     *   存裸秒数会导致切引擎时把 300 秒带进 CLI（实测：用户反馈"一直排不返回"）。
-     *   所以**用户意图存 timePreset，秒数按引擎算**，这个字段只是算出来的缓存与后端契约值。
+     * ★ 2026-11-15 架构定稿（用户口径："两种模式，两个时间标准，用户可以分别设置"）：
+     *   两个引擎速度差一个数量级，而且**各自独立设置**：
+     *     · sparrow（流式，多轮越算越好）：快速 150 / 标准 300 / 深度 600
+     *     · NestFab（调 CLI，一次性求解）：快速 30 / 标准 60 / 深度 90
+     *   ⚠ 之前只存**一个** timeLimitSec，于是出现实测事故：
+     *     画布 KS1075 的节点是 `engine=nestfab, timeLimitSec=150`（sparrow 的挡位值），
+     *     CLI 被喂 150 秒 → 一直排不退出、不写 result.csv → 前端永远等不到结果。
+     *   所以现在是**两份独立值**（`timePresetByEngine`），切引擎时各留各的、不互相换算；
+     *   发请求时由 `layout/params.ts` 的出口函数按当前引擎取那一份。
+     *   本字段保留只为兼容旧数据与诊断显示，**不作为发请求的依据**。
      */
     timeLimitSec: number;
-    /** 时档（用户意图）：快速 / 标准 / 深度。缺省按 timeLimitSec 归到最近一档 */
-    timePreset?: "fast" | "standard" | "deep";
+    /**
+     * **每个引擎各自的时档**（用户意图）。缺省 = 该引擎的"标准"。
+     * 老数据没这个字段 → 用 `timePresetOf(engine, timeLimitSec)` 归位一次。
+     */
+    timePresetByEngine?: Partial<Record<"sparrow" | "nestfab", "fast" | "standard" | "deep">>;
     /** 生产套数（每类零件的倍数） */
     sets: number;
 };

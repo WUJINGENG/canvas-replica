@@ -75,7 +75,7 @@ export function paramsHashOf(
             params.spacing,
             params.margin,
             params.rotations,
-            params.timeLimitSec,
+            layoutTimeLimitSec(params),   // ★ 唯一出口（不是裸 params.timeLimitSec）
             params.sets,
             containerCount,
         ].join("|"),
@@ -306,7 +306,8 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
              所以这里也照传原值 —— 与源项目行为逐位一致（含那个 edge 偏移）。 */
         edgeSpacingMm: Math.max(0, params.margin),
         rotations: rotationsOf(params.rotations),
-        timeLimitSec: params.timeLimitSec,
+        /* ★ 时限唯一出口：按当前引擎取它自己那份挡位（老数据带错值也在这里被纠正）*/
+        timeLimitSec: layoutTimeLimitSec(params),
         mode,
         engine: params.engine,
         ...(sheetStock !== undefined ? { sheetStock } : {}),
@@ -377,10 +378,11 @@ export const DEFAULT_LAYOUT_PARAMS: BusinessLayoutParams = {
     spacing: 10,
     margin: 10,
     /*
-     * 默认时档 = 标准。秒数是**派生值**：sparrow 的标准 = 300 秒
-     *   （NestFab 的标准 = 30 秒，切引擎时由 timeLimitSecOf 重算，见 layoutNode）。
+     * ★ 2026-11-15 定稿：**两个引擎各自一份时档**，互不换算、可分别设置。
+     *   默认都是"标准"，但含义不同：sparrow 标准 = 300 秒，NestFab 标准 = 60 秒。
+     *   timeLimitSec 只是兼容字段/诊断显示，发请求不读它（读 layoutTimeLimitSec）。
      */
-    timePreset: "standard",
+    timePresetByEngine: { sparrow: "standard", nestfab: "standard" },
     timeLimitSec: 300,
     sets: 1,
 };
@@ -420,9 +422,9 @@ export const TIME_PRESETS_BY_ENGINE: Record<
         ["deep", "深度", 600],
     ],
     nestfab: [
-        ["fast", "快速", 10],
-        ["standard", "标准", 30],
-        ["deep", "深度", 60],
+        ["fast", "快速", 30],
+        ["standard", "标准", 60],
+        ["deep", "深度", 90],
     ],
 };
 
@@ -459,4 +461,28 @@ export function timePresetOf(engine: "sparrow" | "nestfab", sec: number): TimePr
         }
     }
     return key;
+}
+
+/**
+ * ★★ 2026-11-15 定稿：**排版时限的唯一出口**。
+ *
+ * 发请求、UI 显示、paramsHash 三处**都必须走这里**，不许各自读 params.timeLimitSec ——
+ * 否则就是"同一件事三处判"，迟早漂移（实测已经漂过一次：画布 KS1075 存着
+ * `engine=nestfab + timeLimitSec=150`，150 是 sparrow 的挡位值，CLI 被喂 150 秒
+ * 后一直排不退出、不写 result.csv，前端永远等不到结果）。
+ *
+ * 规则：
+ *   · 每个引擎有自己那份挡位（timePresetByEngine[engine]），**互不换算、可分别设置**
+ *   · 老数据没有该字段 → 用 timePresetOf(engine, timeLimitSec) 归位一次
+ *   · 秒数由引擎查表得出（sparrow 150/300/600，NestFab 30/60/90）
+ */
+export function timePresetForKey(params: BusinessLayoutParams): TimePresetKey {
+    const engine = params.engine === "nestfab" ? "nestfab" : "sparrow";
+    return params.timePresetByEngine?.[engine] ?? timePresetOf(engine, params.timeLimitSec);
+}
+
+/** 当前引擎实际要发给后端的时限（秒）*/
+export function layoutTimeLimitSec(params: BusinessLayoutParams): number {
+    const engine = params.engine === "nestfab" ? "nestfab" : "sparrow";
+    return timeLimitSecOf(engine, timePresetForKey(params));
 }

@@ -535,10 +535,13 @@ export function EditorStage({
                     status: "error",
                     message: "这次排版只有过程解（缺逐板统计），已跳过保存；画面上仍是上一次保存的完整结果。请让它跑完或点「最佳效果」后再停止。",
                 });
-                return;
+                /* ★ 返回 false：调用方（onResult）据此**不要**把状态清成 idle，
+                   否则这条错误提示会被 IDLE_STATE 覆盖掉 —— 用户只会看到"排完了但没数据"，
+                   连原因都没有（这正是上一版我引入的断链）。 */
+                return false;
             }
             const meta = runMetaRef.current.get(nodeId);
-            if (!meta) return;
+            if (!meta) return false;
             /* ★ 结果键 = 桶 key（类别|名称|描述）：同类别多桶各存各的 */
             const resKey = meta.key || meta.category;
             const category = meta.category;
@@ -686,6 +689,22 @@ export function EditorStage({
              *   → 反写利用率变小甚至消失（用户实测："一点停止，刚才那条结果就没了"）。
              *   现在用"本轮是否已提交过"判断：已提交就只收尾、绝不覆盖。
              */
+            /*
+             * ★ 2026-11-15 架构定稿：**NestFab（调 CLI）不允许中途停止** —— 第二道保险。
+             *   官方是一次性求解，`result.csv` 只在正常退出时才写；后端 stopNestfab 是 kill 进程
+             *   （nestfabStreamService.js:209），随后 `if (killed) return reject('已停止')`（:213）。
+             *   实验证实：kill 后 job 目录只有 parts.csv，**没有 result.csv** —— 停止 = 扔掉本次结果。
+             *   UI 已把按钮灰掉（layoutNode.tsx），这里再拦一次：任何调用路径都停不了 CLI，
+             *   并给出明确原因（不静默）。sparrow 不受影响：它 break 后用 winner 正常返回。
+             */
+            const stopNode = nodes.find((n) => n.id === nodeId);
+            if (businessOf(stopNode ?? ({} as never))?.layout?.params?.engine === "nestfab") {
+                patchNestingUi(nodeId, {
+                    status: "error",
+                    message: "NestFab 是一次性求解，中途停止会丢掉本次结果（官方只在排完时才写出结果）。请等它排完，时限到会自动返回。",
+                });
+                return;
+            }
             const best = bestOf(nodeId);
             if (best && !hasRunCommitted(nodeId)) {
                 /* sparrow 中途终止：前端 abort 会立刻断流、收不到后端最后的 result，
@@ -696,7 +715,7 @@ export function EditorStage({
             stopRun(nodeId);
             patchNestingUi(nodeId, IDLE_STATE);
         },
-        [patchNestingUi, persistOutcome],
+        [nodes, patchNestingUi, persistOutcome],
     );
 
     /**
