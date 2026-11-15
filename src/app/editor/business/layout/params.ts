@@ -376,7 +376,11 @@ export const DEFAULT_LAYOUT_PARAMS: BusinessLayoutParams = {
      */
     spacing: 10,
     margin: 10,
-    /* 默认时档 = 标准 300 秒（三挡见 TIME_PRESETS）*/
+    /*
+     * 默认时档 = 标准。秒数是**派生值**：sparrow 的标准 = 300 秒
+     *   （NestFab 的标准 = 30 秒，切引擎时由 timeLimitSecOf 重算，见 layoutNode）。
+     */
+    timePreset: "standard",
     timeLimitSec: 300,
     sets: 1,
 };
@@ -391,16 +395,68 @@ export const BOARD_PRESETS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 /** 时间档 → 秒（照源项目 solverPreset 的三档语义） */
-export const TIME_PRESETS: ReadonlyArray<readonly [string, string, number]> = [
-    /*
-     * 时档（用户 2026-11-15 定）：快速 150 / 标准 300 / 深度 600 秒。
-     *
-     * 为什么从 10/30/60 提到这个量级：sparrow 是"越算越好"的引擎，
-     *   实测 600 秒才找到 1 张板、利用率 36%；砍到 30 秒解会明显变差。
-     * ⚠ 这三个值必须同时出现在后端白名单里（sparrowNativeService.js:369/581），
-     *   否则会被打成默认值 —— 150 曾因白名单只有 [10,30,60,120,300,600] 而被降级成 30。
-     */
-    ["fast", "快速", 150],
-    ["standard", "标准", 300],
-    ["deep", "深度", 600],
-];
+/**
+ * ★ 2026-11-15：**每个引擎一套时档表**（用户口径："不同模式所用时间不一样，调 CLI 就用之前标准"）。
+ *
+ * 为什么必须分开：两个引擎的速度差一个数量级
+ *   · NestFab（调 CLI）= **一次性求解**，跑完才写 CSV → 快，30 秒就出好结果
+ *   · sparrow = **多轮越算越好**，实测要几百秒才收敛 → 慢，需要 150/300/600
+ * 同一个挡位名（标准）在两边对应不同秒数；用户选的是"愿意花多少代价"这个**意图**，
+ * 不是某个裸秒数 —— 所以档位存 `timePreset`，秒数由引擎查表派生。
+ *
+ * ⚠ 后端白名单必须收得下这些值（sparrowNativeService.js:369/581 的
+ *   [10,30,60,120,150,300,600]）；漏一个会被打成默认值（150 就曾被静默降级成 30）。
+ */
+/** 时档挡位（用户意图）。秒数是它在各引擎表里的派生值。*/
+export type TimePresetKey = "fast" | "standard" | "deep";
+
+export const TIME_PRESETS_BY_ENGINE: Record<
+    "sparrow" | "nestfab",
+    ReadonlyArray<readonly [key: TimePresetKey, label: string, sec: number]>
+> = {
+    sparrow: [
+        ["fast", "快速", 150],
+        ["standard", "标准", 300],
+        ["deep", "深度", 600],
+    ],
+    nestfab: [
+        ["fast", "快速", 10],
+        ["standard", "标准", 30],
+        ["deep", "深度", 60],
+    ],
+};
+
+/** 兼容旧引用：默认表 = sparrow（新代码请走 TIME_PRESETS_BY_ENGINE）*/
+export const TIME_PRESETS: ReadonlyArray<readonly [TimePresetKey, string, number]> = TIME_PRESETS_BY_ENGINE.sparrow;
+
+/** 当前引擎的时档表 */
+export function timePresetsOf(engine: "sparrow" | "nestfab"): ReadonlyArray<readonly [TimePresetKey, string, number]> {
+    return TIME_PRESETS_BY_ENGINE[engine] ?? TIME_PRESETS_BY_ENGINE.sparrow;
+}
+
+/** 档位 → 该引擎的秒数（唯一换算出口）*/
+export function timeLimitSecOf(engine: "sparrow" | "nestfab", preset: TimePresetKey): number {
+    const table = timePresetsOf(engine);
+    return table.find(([k]) => k === preset)?.[2] ?? table[1][2];
+}
+
+/**
+ * 裸秒数 → 该引擎最近的档位。
+ * 用处：老数据只存了 timeLimitSec、没有 timePreset，切引擎时要先归位成档位，
+ *       否则会带着另一套引擎的秒数跑（300 秒进 CLI = 白等 5 分钟）。
+ */
+export function timePresetOf(engine: "sparrow" | "nestfab", sec: number): TimePresetKey {
+    const table = timePresetsOf(engine);
+    const target = Math.max(1, Number(sec) || 0);
+    let key: TimePresetKey = table[1][0];
+    let best = Infinity;
+    for (const [k, , v] of table) {
+        /* 用比例差而不是绝对差：10/30/60 与 150/300/600 量级不同，绝对差会偏向大挡 */
+        const d = Math.abs(Math.log(target / v));
+        if (d < best) {
+            best = d;
+            key = k;
+        }
+    }
+    return key;
+}

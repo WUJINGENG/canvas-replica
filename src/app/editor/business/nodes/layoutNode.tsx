@@ -42,7 +42,7 @@ import { BizBlock as Block } from "./BizBlock";
 import { CONTOUR_ICONS } from "./contourIcons";
 import { businessOf, withBusiness, type BusinessLayoutParams, type BusinessLayoutContainer } from "../types";
 import { layoutModelOf } from "../flow/queries";
-import { BOARD_PRESETS, DEFAULT_LAYOUT_PARAMS, TIME_PRESETS } from "../layout/params";
+import { BOARD_PRESETS, DEFAULT_LAYOUT_PARAMS, timeLimitSecOf, timePresetOf, timePresetsOf } from "../layout/params";
 import { isExcluded, toggleExcluded } from "../layout/buckets";
 import { LayoutStage } from "../layout/LayoutStage";
 import { normalizePolygonToOrigin } from "../layout/virtualStrip";
@@ -559,9 +559,17 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                         <select
                                             value={params.engine}
                                             disabled={!editable}
-                                            onChange={(e) =>
-                                                patch({ engine: e.target.value as BusinessLayoutParams["engine"] })
-                                            }
+                                            onChange={(e) => {
+                                                /*
+                                                 * ★ 2026-11-15：切引擎时**挡位不变、秒数按新引擎重算**。
+                                                 *   原来只 patch engine，于是 sparrow 的"标准 300 秒"
+                                                 *   会被原样带进 CLI（一次性求解只需 30 秒）——
+                                                 *   用户反馈的"一直在那排，不返回数据"就是这么来的。
+                                                 */
+                                                const engine = e.target.value as BusinessLayoutParams["engine"];
+                                                const preset = params.timePreset ?? timePresetOf(params.engine, params.timeLimitSec);
+                                                patch({ engine, timePreset: preset, timeLimitSec: timeLimitSecOf(engine, preset) });
+                                            }}
                                             {...V}
                                         >
                                             <option value="sparrow">sparrow</option>
@@ -793,20 +801,29 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             <Block
                                 icon={GENERATOR_ICONS.RUN}
                                 title="标准"
-                                extra={`${TIME_PRESETS.find(([, , sec]) => sec === params.timeLimitSec)?.[1] ?? "标准"} · ${params.sets} 次`}
+                                extra={`${timePresetsOf(params.engine).find(([k]) => k === (params.timePreset ?? timePresetOf(params.engine, params.timeLimitSec)))?.[1] ?? "标准"} · ${fmtClock(params.timeLimitSec)} · ${params.sets} 次`}
                                 open={openStandard}
                                 onToggle={() => setOpenStandard((v) => !v)}
                             >
-                                {/* 时间档：分段控件（用户口径：标准=时间预设，蓝色选中）*/}
+                                {/*
+                                 * ★ 2026-11-15：时档**按引擎查表**（用户口径：不同引擎同一挡用时不同，
+                                 *   CLI 的"标准"就是之前的 30 秒，sparrow 的"标准"是 300 秒）。
+                                 *   存的是**挡位**（用户意图），timeLimitSec 只是查表得到的派生值 ——
+                                 *   这样切引擎时挡位不变、秒数自动换对，不会把 300 秒带进 CLI。
+                                 */}
                                 <div className="mj-mode-tabs" {...V}>
-                                    {TIME_PRESETS.map(([key, label, sec]) => (
+                                    {timePresetsOf(params.engine).map(([key, label, sec]) => (
                                         <button
                                             key={key}
                                             type="button"
-                                            className={params.timeLimitSec === sec ? "on" : ""}
+                                            className={
+                                                (params.timePreset ?? timePresetOf(params.engine, params.timeLimitSec)) === key
+                                                    ? "on"
+                                                    : ""
+                                            }
                                             disabled={!editable}
-                                            onClick={() => patch({ timeLimitSec: sec })}
-                                            title={`求解时间上限 ${sec} 秒`}
+                                            onClick={() => patch({ timePreset: key, timeLimitSec: sec })}
+                                            title={`求解时间上限 ${sec} 秒（${params.engine === "nestfab" ? "CLI 一次性求解" : "sparrow 多轮探索"}）`}
                                             {...V}
                                         >
                                             {label}
@@ -922,9 +939,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                            * 为什么带时限：sparrow 是"越算越好"，不给参照用户不知道还要等多久，
                            *   只能盲点「停止」—— 而盲点正是后面那串"结果消失"事故的起点。
                            */
-                          `正在排样：${runState?.phase || "探索中"}… ${fmtClock(elapsedSec)} / ${fmtClock(
-                              Number(params.timeLimitSec) || 0,
-                          )}（可随时停止）`
+                          `正在排样：${runState?.phase || "探索中"}… ${fmtClock(elapsedSec)} / ${fmtClock(params.timeLimitSec)}（可随时停止）`
                         : runState?.status === "error"
                           ? `排样失败：${runState.message}`
                           : !model.hasRows
