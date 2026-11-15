@@ -214,3 +214,17 @@ export function plateHeaderOf(
     const us = usedList.map((u) => Math.round(Number(u) || 0));
     return `${L} mm × ${W} mm` + (us.some((u) => u > 0) ? ` · used ${us.join(" / ")} mm` : "");
 }
+
+/**
+ * 秒数 → `分:秒`（排样实时用时展示，2026-11-15）。
+ * 例：0→"0:00"、45→"0:45"、125→"2:05"、300→"5:00"。
+ *
+ * 为什么放这里（而不是渲染组件里）：本文件是排版**数字格式化**的唯一归属地
+ *   （nestLabelOf / plateHeaderOf 都在这），渲染层只消费。
+ *   放组件里就变成"规则写在渲染组件里"，且断言测不到真实实现。
+ * 纯函数、无副作用。
+ */
+export function fmtClock(sec: number): string {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}

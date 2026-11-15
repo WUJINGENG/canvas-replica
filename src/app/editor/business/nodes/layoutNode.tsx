@@ -27,7 +27,7 @@
  *   rows ← 核对表（分类/名称/尺寸/数量/行身份）· parts ← DXF/轮廓（几何）
  *   分类/零件列表是派生（layoutModelOf 实时算），只有 params/results/containers 落库。
  */
-import { useCallback, useMemo, useState, useRef } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
@@ -36,6 +36,8 @@ import { GENERATOR_ICONS } from "../../nodes/generatorIcons";
 import { BizPanelShell } from "../panel/BizPanelShell";
 import { DropPanel } from "../panel/DropPanel";
 import { useStageMetrics } from "../panel/useStageMetrics";
+/** 排版数字格式化的唯一归属地（fmtClock 在此，渲染层只消费）*/
+import { fmtClock } from "../layout/metrics";
 import { BizBlock as Block } from "./BizBlock";
 import { CONTOUR_ICONS } from "./contourIcons";
 import { businessOf, withBusiness, type BusinessLayoutParams, type BusinessLayoutContainer } from "../types";
@@ -223,6 +225,35 @@ export function LayoutNode({ node }: NodeBodyProps) {
      */
     const runState = doc.nestingUi?.[node.id];
     const isRunningNow = runState?.status === "running";
+
+    /**
+     * ★ 2026-11-15：排样实时用时（用户要求"这里加一个即时排版时间展示"）。
+     *
+     * 为什么要有：sparrow 是"越算越好"的引擎，跑起来只有一句"探索中…"，
+     *   用户完全不知道还要多久、该不该停 —— 这正是"什么时候算完成"没人答得上来的表现，
+     *   也和后面那个"点停止结果就没了"的坑互为因果（看不见进度只能盲点停止）。
+     *
+     * 实现要点：
+     *   · 只在 running 时走秒；停下来立刻归零，不残留上一轮的读数
+     *   · 单独一个 state，**只让这一行文案重渲染**（不要每秒重算整个卡片）
+     *   · 起点用 runState.startedAt（EditorStage 起跑时写入的真实时间戳），
+     *     这样面板收起再展开、或重渲染，读数都不会跳
+     *   · ⚠ hook 必须放在组件顶层（本文件被 check:hooks 检查，条件分支里加 hook 会白屏）
+     */
+    const runningStartedAt = runState?.status === "running" ? runState.startedAt : 0;
+    const [elapsedSec, setElapsedSec] = useState(0);
+    useEffect(() => {
+        if (!isRunningNow || !runningStartedAt) {
+            setElapsedSec(0);
+            return;
+        }
+        const tick = () => {
+            setElapsedSec(Math.max(0, Math.floor((Date.now() - runningStartedAt) / 1000)));
+        };
+        tick();
+        const id = setInterval(tick, 1000);
+        return () => clearInterval(id);
+    }, [isRunningNow, runningStartedAt]);
 
     /** 结果（按分类存，取当前组的）*/
     /* ★ 结果按**桶 key**存（同一类别下多桶各存各的，不再互相覆盖）*/
@@ -886,7 +917,14 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 note={
                     dim === "2d" ? (
                     isRunningNow
-                        ? `正在排样：${runState?.phase || "探索中"}…（可随时停止）`
+                        ? /*
+                           * 实时用时（2026-11-15 用户要求）：`已用 1:23 / 时限 5:00`。
+                           * 为什么带时限：sparrow 是"越算越好"，不给参照用户不知道还要等多久，
+                           *   只能盲点「停止」—— 而盲点正是后面那串"结果消失"事故的起点。
+                           */
+                          `正在排样：${runState?.phase || "探索中"}… ${fmtClock(elapsedSec)} / ${fmtClock(
+                              Number(params.timeLimitSec) || 0,
+                          )}（可随时停止）`
                         : runState?.status === "error"
                           ? `排样失败：${runState.message}`
                           : !model.hasRows
@@ -1087,4 +1125,3 @@ function thumbPathOf(points: ReadonlyArray<readonly [number, number]>): string {
 
 /** 停止图标（排样中按钮用；项目图标库没有 stop 键）*/
 const STOP_ICON = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200Z"/></svg>`;
-

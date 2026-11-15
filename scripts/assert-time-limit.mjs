@@ -19,7 +19,9 @@
  *   ④ onResult 必须收尾（清运行态 + 标记已落库）
  *   ⑤ 已落库后点终止，不得再覆盖
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync, unlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -115,6 +117,23 @@ console.log("\n── 五、已落库后点终止，不得用过程解覆盖成�
         true,
         "startNesting 内",
     );
+}
+
+console.log("\n── 六、实时用时格式化（真实实现，不是复刻）──");
+{
+    const out = join(HERE, "_mt.mjs");
+    execFileSync("npx", ["esbuild", join(ROOT, "src/app/editor/business/layout/metrics.ts"), "--bundle", "--platform=node", "--format=esm", `--outfile=${out}`], { cwd: ROOT, stdio: "pipe", shell: true });
+    const M = await import(pathToFileURL(out).href + "?t=" + Date.now());
+    if (existsSync(out)) unlinkSync(out);
+    eq("fmtClock 由 metrics 导出（格式化归格式化层，渲染只消费）", typeof M.fmtClock, "function", "metrics.ts:227");
+    eq("0 秒 → 0:00", M.fmtClock(0), "0:00", "");
+    eq("45 秒 → 0:45", M.fmtClock(45), "0:45", "");
+    eq("125 秒 → 2:05（分:秒，秒补零）", M.fmtClock(125), "2:05", "");
+    eq("150 秒（快速挡）→ 2:30", M.fmtClock(150), "2:30", "TIME_PRESETS 快速");
+    eq("300 秒（标准挡）→ 5:00", M.fmtClock(300), "5:00", "TIME_PRESETS 标准");
+    eq("600 秒（深度挡）→ 10:00", M.fmtClock(600), "10:00", "TIME_PRESETS 深度");
+    eq("负数不出现 -0:xx", M.fmtClock(-30), "0:00", "夹到 0");
+    eq("非数字不出现 NaN:NaN", M.fmtClock(Number.NaN), "0:00", "");
 }
 
 console.log(`\n[时档与收尾] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
