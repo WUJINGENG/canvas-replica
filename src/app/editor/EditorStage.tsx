@@ -1693,6 +1693,29 @@ export function EditorStage({
         <div
             ref={stageRef}
             className={["stage", `tool-${effectiveTool}`, spaceHeld ? "space-pan" : "", expandedCardId ? "composer-expanded" : ""].join(" ")}
+            /*
+             * ★ 2026-11-16（用户实测截图证实）：标的在**画布空白处右键**会弹出
+             *   创建菜单（添加卡片 / 生成节点 / 创作工具），同时底部工具条的「+」变蓝进入选中态。
+             *
+             * 我们原来只有三个入口：拖线到空白（onEmptyDrop）、卡片右键（onCardContextMenu）、
+             *   「+」按钮（onCreate）—— 空白右键落到了浏览器原生菜单
+             *   （eventBoundary.ts 的 CONTEXT_OWNERS 是空数组，没人拦）。
+             *
+             * 这里接入**同一个 createOpen 通道**：不新增面板、不新增状态、不新增样式。
+             *   · menuArrange=false：空白处不是"选中整理"语境
+             *   · pendingLink=null  ：没有上游节点 → 菜单不过滤（列出全部卡片类型）
+             * 卡片自己的右键已 stopPropagation（NodeCard.tsx:248），不会冒泡到这里，
+             *   所以"卡片右键=整理菜单 / 空白右键=创建菜单"两种语境互不打架。
+             */
+            onContextMenu={(e) => {
+                e.preventDefault();
+                const rect = stageRef.current?.getBoundingClientRect();
+                if (!rect) return;
+                setMenuArrange(false);
+                setPendingLink(null);
+                setMenuPos({ x: e.clientX - rect.left + 8, y: e.clientY - rect.top + 8 });
+                setCreateOpen(true);
+            }}
             style={cssVars(gridVars)}
             {...V}
         >
