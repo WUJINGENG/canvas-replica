@@ -36,7 +36,7 @@ import { REVIEW_COLUMN_COUNT } from "../reviewRows";
 import { applyPatchItems, type ContourData } from "./algo/contourPipeline";
 import { applyItemsOf, buildFillRows, rowsToParts } from "./algo/autoFillRun";
 import { normalizeBox } from "./algo/box";
-import type { PairHow } from "./algo/aiRead";
+import { buildApplyPatch, type PairHow } from "./algo/aiRead";
 
 /** 尺寸单位：核对表「尺寸」列是 AI 识别出的**厘米**原文（如 60*40）。
  *  源项目全项目默认 cm，buildApplyPatch 内部 toMm 会 ×10。改这里等于改全项目口径，别乱动。 */
@@ -86,6 +86,52 @@ export type RowBindingResult = {
  *  比留空让人手选难发现得多（源项目注释原文同口径）。 */
 function hasUsableBox(row: ReviewRow | null | undefined): boolean {
     return normalizeBox(row?.box) !== null;
+}
+
+/**
+ * ★ 2026-11-16 新增：**手动绑定**用的补丁（用户在部件区指定"这条轮廓属于哪一行"）。
+ *
+ * 【为什么需要它】
+ *   自动配对只认**文字定位框**（见上面 hasUsableBox：没框=不参与配对，绝不按顺序猜）。
+ *   所以有两种轮廓永远配不上：① 有框但这次没配上；② 先只提形状、之后才接上表。
+ *   这两种都必须能人工指定，否则用户只能靠"重新提取"这把锤子 —— 而重跑会重算几何。
+ *
+ * 【字段规则不重写一遍】
+ *   行 → 部件字段走现成的 `rowsToParts`（列索引、子部件名称空则退回物料名、
+ *   尺寸去挖空段、件数解析都在那里），补丁构造走现成的 `buildApplyPatch`
+ *   （名称/类别/label/physicalWidth/Height/copyCount/**partRowId** 一次写全）。
+ *   ★ 这里绝不自己拼 patch —— 第二个构造器必然与自动配对漂移。
+ *
+ * 【语义（用户定稿）】
+ *   绑定 = 这条轮廓从此**服从这一行**：部件信息按行数据自动生成，
+ *   尺寸也按行写入（图上尺寸就是行尺寸，行是已核对的权威）。
+ *   注意 `physicalWidth/Height` 是**标定不是缩放**（patch.ts:56：几何 points 一点不动），
+ *   所以灌行尺寸不会改变轮廓形状。
+ *
+ * 【已绑定的轮廓为什么不会被自动改写】
+ *   buildFillRows 的 lockedIds = 用户锁定 ∪ 已绑定（见本文件顶部注释），
+ *   所以手动绑上之后，后续「提取轮廓」不会把它冲掉。
+ */
+export function manualBindPatch(row: ReviewRow | null | undefined): ReturnType<typeof buildApplyPatch> {
+    const rid = String(row?.rid ?? "").trim();
+    const cells = Array.isArray(row?.c) ? (row!.c as string[]) : [];
+    /*
+     * ★ 没有行身份 = 不写任何东西。
+     *   绑定的本质是"这条轮廓属于这一行"，没有 rid 就没有这个关系；
+     *   而 buildApplyPatch 对空数量会给出 copyCount=1（它内部的兜底口径），
+     *   那等于把"空"猜成"1 件" —— 本项目不允许猜（宁缺勿假）。
+     */
+    if (!rid) return {};
+    const part = rowsToParts({ rows: [cells], rowIds: [rid] })[0];
+    return buildApplyPatch({
+        rowId: part.rowId,
+        name: part.name,
+        category: part.category,
+        subName: part.subName,
+        sizeText: part.sizeText,
+        qty: part.qty,
+        unit: ROW_UNIT,
+    });
 }
 
 /** ReviewRow.c → 算法要的 12 列字符串行（缺列补空串；列数取 REVIEW_COLUMN_COUNT，不硬编码 12） */

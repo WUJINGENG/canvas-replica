@@ -37,10 +37,11 @@ import { commitPenContour } from "../pen/commitContour";
 import { PenDrawOverlay } from "../pen/PenDrawOverlay";
 import { CONTOUR_PARAM_SPECS, clampContourParam, contourParamsOf, type ContourParams } from "../contour/params";
 import { extractContoursIntoNode } from "../contour/extract";
-import { allContours, frameIdOf, frameLabelOf, frameOfContour, framesKeyOf, framesOf, summarizeFrames, withFrameContours } from "../contour/frames";
+import { allContours, frameIdOf, frameLabelOf, frameOfContour, framesKeyOf, framesOf, summarizeFrames, withFrameContours , hasImageUnderlay } from "../contour/frames";
 import { alignContourAtPoint } from "../contour/align";
 import { contourMismatchOf, rowsContextOf, sourcesOfNode } from "../flow/queries";
-import { bindingStateOf } from "../contour/row-binding";
+import { bindingStateOf, manualBindPatch } from "../contour/row-binding";
+import { C_NAME, C_QTY, C_SIZE } from "../contour/algo/aiRead";
 import { contourPathD, contourThumbViewBox } from "../contour/render";
 import { contourRectText, contourSizeText, removeContour, resizeContourMm, type ContourPropPatch } from "../contour/patch";
 import { contourIsClosed, createCopiedContour } from "../contour/writeback";
@@ -143,6 +144,11 @@ export function ContourNode({ node }: NodeBodyProps) {
     );
     const rows = rowCtx?.rows ?? [];
     const reviewImagePath = rowCtx?.imagePath ?? "";
+    /**
+     * ★ 2026-11-16 口径定稿：**有没有底图，只问 image 口**（判据在 contour/frames.ts 单点定义）。
+     *   它决定几何来源走哪条路：有底图=提取，无底图=按行生成。两者互斥，不再并存。
+     */
+    const underlay = hasImageUnderlay(sources);
 
     const mismatch = useMemo(
         () => contourMismatchOf(node, doc.allNodes(), asConnections(doc.connections()), node.id),
@@ -195,6 +201,36 @@ export function ContourNode({ node }: NodeBodyProps) {
         const next = ((frame.contours ?? []) as ContourData[]).map((c) => (c.id === id ? ({ ...c, ...patch } as ContourData) : c));
         writeFrameContours(frame.id, next);
     };
+    /**
+     * ★ 2026-11-16 手动绑定：把用户选中的那一行灌给当前轮廓。
+     *
+     * 走 manualBindPatch（字段规则与自动配对**同一份**：rowsToParts + buildApplyPatch）
+     *   和 patchOne（本卡唯一写路径）—— 不在这里拼任何字段，避免第二个构造器。
+     *
+     * 语义：绑定 = 这条轮廓从此服从这一行。
+     *   · 名称/物料/类别/数量/尺寸 全部按行写入（图上尺寸就是行尺寸，行是已核对的权威）
+     *   · 几何 points 一点不动（physicalWidth 是标定不是缩放）
+     *   · 绑上之后，后续「提取轮廓」不会冲掉它（已绑定进 lockedIds）
+     *
+     * @param rid 行身份；空串 = 解除绑定
+     */
+    const bindRow = (rid: string) => {
+        if (!editable || !active) return;
+        if (!rid) {
+            /* 解除绑定：只清身份，已写入的名称/尺寸保留（那是用户看得见的数据，不偷偷回滚）*/
+            patchOne(active.id, { partRowId: "" } as never);
+            setNotice("已解除与该行的绑定 · 名称与尺寸保留");
+            return;
+        }
+        const row = rows.find((r) => String((r as { rid?: string }).rid ?? "") === rid);
+        if (!row) {
+            setNotice("这一行已不在上游表里（可能被删或断线）");
+            return;
+        }
+        patchOne(active.id, manualBindPatch(row as never) as never);
+        setNotice("已绑定该行 · 名称/尺寸/数量按行生成（几何未改动）");
+    };
+
     const selectContour = (id: string) => {
         const frame = frameOfContour(frames, id);
         doc.updateNode(node.id, (cur) => {
@@ -232,6 +268,15 @@ export function ContourNode({ node }: NodeBodyProps) {
      */
     const generateSynthContours = () => {
         if (!editable) return;
+        /*
+         * ★ 防呆（不只靠按钮禁用）：有底图就绝不生成。
+         *   几何有更好的来源（底图提取）时，不该用行数值造一个假形状。
+         *   这里再判一次是因为按钮之外还有键盘/程序调用等入口，判据必须同源。
+         */
+        if (underlay) {
+            setNotice("这张卡已有底图 · 轮廓应从底图「提取」，不按行生成");
+            return;
+        }
         const plan = planSynthFrames(rows.map((r) => ({ rid: r.rid, cells: r.c })));
         if (plan.frames.length === 0) {
             setNotice(
@@ -290,35 +335,19 @@ export function ContourNode({ node }: NodeBodyProps) {
         );
     };
 
-    /**
-     * **自动创建矩形轮廓**（2026-11-14 用户："用料表直接自动创建矩形轮廓"）。
+    /*
+     * ★ 2026-11-16 口径定稿（用户）：**删掉自动生成矩形轮廓的 effect。**
+     *   原来这里有个"挂载时自动跑一次"的逻辑（条件：可编辑 + 有行 + 还没有合成轮廓），
+     *   三个条件里没有一条问"有没有底图" → 模板图片一连上，提取和生成同时发生，
+     *   界面上就是"6 条提取 + 5 条生成"混在一帧里（用户实测截图）。
      *
-     * 为什么放在卡片里、而不是派生层：
-     *   派生层是纯函数、**不写节点**（项目铁律）。矩形是用户可编辑的落库数据，
-     *   只能由"用户意图"产生 —— 自动初始化的意图就是"接上用料表就该有矩形"。
-     *
-     * 触发条件（三条全满足，且只做一次）：
-     *   ① 卡片可编辑
-     *   ② 有用料表的行（rows 非空）
-     *   ③ **当前一条合成轮廓都没有** —— 有就绝不重复生成，
-     *      免得覆盖用户手改过的矩形（这一条是安全阀，不是优化）
-     *
-     * 只自动跑一次：`synthAutoRef` 记住"这次挂载已经试过"，
-     *   之后用料表行再变也**不重新生成**（否则会把用户改过的轮廓冲掉）——
-     *   要按最新数据重排，点卡片上的「生成矩形」按钮。
+     *   现在几何来源是明说的二选一，由用户点按钮决定：
+     *     有底图 → 「提取轮廓」（从底图提取）
+     *     无底图 → 「生成轮廓」（按核对表/用料表的行生成标准矩形）
+     *   系统不再自己长数据 —— 这也符合项目铁律：派生层不写节点，落库数据只由用户意图产生。
      */
-    const synthAutoRef = useRef(false);
     const generateRef = useRef(generateSynthContours);
     generateRef.current = generateSynthContours;
-    useEffect(() => {
-        if (!editable || synthAutoRef.current) return;
-        if (rows.length === 0) return;
-        const hasSynth = frames.some((f) => f.source?.synthetic && (f.contours?.length ?? 0) > 0);
-        if (hasSynth) return;
-        synthAutoRef.current = true;
-        generateRef.current();
-        // rows/frames 只作为"条件变化"的触发源；生成函数走 ref 取最新，避免每次渲染重跑
-    }, [editable, rows, frames]);
 
     const toggleAlignMode = () => {
         if (!editable) return;
@@ -719,6 +748,41 @@ export function ContourNode({ node }: NodeBodyProps) {
                             ) : (
                                 <>
                                     <div className="contour-grid" {...V}>
+                                        {/*
+                                         * ★ 2026-11-16 手动绑定行（用户口径：未绑定有两种，一种重提取、一种后绑）。
+                                         *   候选就是上游**活着的行**（rows 来自核对表/用料表）；
+                                         *   选了即写 partRowId + 灌行数据，几何不动。
+                                         *   ⚠ 改下面的「物料」文本**不等于绑定** —— 排版靠 partRowId 拿几何，
+                                         *      只改名不改身份，排版依然找不到这个零件（这是本项目最容易踩的假成功）。
+                                         */}
+                                        <label {...V}>
+                                            <span {...V}>绑定行</span>
+                                            <select
+                                                value={String((active as { partRowId?: string }).partRowId ?? "")}
+                                                disabled={!editable}
+                                                title={
+                                                    rows.length
+                                                        ? "指定这条轮廓属于核对表/用料表的哪一行 · 选中后名称/尺寸/数量按该行生成（几何不变）"
+                                                        : "上游没有行数据：连核对表或用料表才能绑定"
+                                                }
+                                                onChange={(e) => bindRow(e.target.value)}
+                                                {...V}
+                                            >
+                                                <option value="">{rows.length ? "未绑定（选一行绑上）" : "没有可绑的行"}</option>
+                                                {rows.map((r) => {
+                                                    const c = (r as { c?: string[] }).c ?? [];
+                                                    const rid = String((r as { rid?: string }).rid ?? "");
+                                                    const nm = String(c[C_NAME] ?? "").trim() || "(未命名)";
+                                                    const sz = String(c[C_SIZE] ?? "").trim();
+                                                    const q = String(c[C_QTY] ?? "").trim();
+                                                    return (
+                                                        <option key={rid} value={rid}>
+                                                            {`${nm}${sz ? ` · ${sz}` : ""}${q ? ` ×${q}` : ""}`}
+                                                        </option>
+                                                    );
+                                                })}
+                                            </select>
+                                        </label>
                                         {textCell("名称", String(active.label ?? ""), (raw) => patchOne(active.id, { label: raw }))}
                                         {textCell("物料", String(active.partName ?? ""), (raw) => patchOne(active.id, { partName: raw }))}
                                         {numCell("数量", Number(active.copyCount ?? 1), (raw) => patchOne(active.id, { copyCount: Math.max(1, Math.round(Number(raw) || 1)) }))}
@@ -795,26 +859,44 @@ export function ContourNode({ node }: NodeBodyProps) {
                 /* 两个按钮并排靠右下（照截图）。图标全部来自项目自带运行键，不自绘。 */
                 <span className="contour-footer-actions" {...V}>
                     {/*
-                      S13：按用料表生成矩形轮廓（用户选 B：按钮触发）。
-                      ★显示条件改了两次，记下来免得再错：
-                        ① 第一版 `!reviewImagePath`（要求"没有底图"）→ 实测被挡：
-                           用料表常能穿透到上游某张图（甚至是**产品主图**），imagePath 非空。
-                        ② 第二版 `contours.length === 0`（要求"没有轮廓"）→ 又被挡：
-                           产品主图上确实能抠出 1 条轮廓，于是按钮消失。
-                       ★现在的判断只问一件事：**这个卡上有没有用料表的行**。
-                         有行就该能按行生成矩形（这是纯手动入口，多一个按钮不会自己改数据）。
-                    */}
+                     * ★ 2026-11-16 语义定稿（用户）：几何来源做成**明说的二选一**。
+                     *   「提取轮廓」= 从底图提取（有底图才可点）
+                     *   「生成轮廓」= 按核对表/用料表的行生成标准矩形（无底图才可点）
+                     *   不适用的那颗**禁用而不是隐藏** —— 隐藏会让人以为功能不存在，
+                     *   禁用 + title 能同时解释"为什么另一颗不能点"。
+                     */}
+                    <button
+                        type="button"
+                        className="generation-card-run generation-card-graph-run"
+                        disabled={!editable || busy || !underlay}
+                        title={
+                            underlay
+                                ? busy
+                                    ? "正在从底图提取…"
+                                    : "从底图提取轮廓（参数改完后点这里生效）"
+                                : "这张卡没有底图 · 连上模板图片（image 口）才能提取；只有数值的话用旁边的「生成轮廓」"
+                        }
+                        onClick={() => void onReExtract()}
+                        {...V}
+                    >
+                        <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.GRAPH_RUN }} {...V} />
+                        <b {...V}>{busy ? "提取中…" : "提取轮廓"}</b>
+                    </button>
                     {rows.length > 0 ? (
                         <button
                             type="button"
                             className="generation-card-run"
-                            disabled={!editable}
-                            title={`按用料表生成矩形轮廓（读到 ${rows.length} 行）：取「环保板材 / 海绵」，尺寸用「尺寸」列（cm→mm），一个类别一张图`}
+                            disabled={!editable || underlay}
+                            title={
+                                underlay
+                                    ? "已有底图 · 轮廓应从底图提取，不按行生成（断开底图连线才能用这个）"
+                                    : `按核对表/用料表的行生成轮廓（读到 ${rows.length} 行）：取「环保板材 / 海绵」，尺寸用「尺寸」列（cm→mm），一个类别一张图`
+                            }
                             onClick={generateSynthContours}
                             {...V}
                         >
                             <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.RUN }} {...V} />
-                            <b {...V}>生成矩形</b>
+                            <b {...V}>生成轮廓</b>
                         </button>
                     ) : null}
                     <button
@@ -827,17 +909,6 @@ export function ContourNode({ node }: NodeBodyProps) {
                     >
                         <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.RUN }} {...V} />
                         <b {...V}>{alignMode === "auto" ? "自动" : "手动"}</b>
-                    </button>
-                    <button
-                        type="button"
-                        className="generation-card-run generation-card-graph-run"
-                        disabled={!editable || busy}
-                        title="重新从底图提取轮廓（参数改完后点这里生效）"
-                        onClick={() => void onReExtract()}
-                        {...V}
-                    >
-                        <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.GRAPH_RUN }} {...V} />
-                        <b {...V}>{busy ? "提取中…" : "重新提取"}</b>
                     </button>
                 </span>
             }

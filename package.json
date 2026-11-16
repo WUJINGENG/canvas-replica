@@ -29,7 +29,8 @@
     "check:frames": "node scripts/assert-frame-equivalence.mjs",
     "check:rowsel": "node scripts/assert-rowsel.mjs",
     "check:assetshell": "node scripts/assert-assetshell.mjs",
-    "check:ctxcreate": "node scripts/assert-ctxcreate.mjs"
+    "check:ctxcreate": "node scripts/assert-ctxcreate.mjs",
+    "check:bind": "node scripts/assert-bind.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.3",

@@ -14,7 +14,6 @@
 import { businessOf, withBusiness } from "../../types";
 import { frameIdOf, framesOf, withSources } from "../../contour/frames";
 import type { BusinessContourFrame, BusinessContourSource } from "../../types";
-import { baseImagePathOf } from "../queries";
 import { registerDeriver, type Deriver } from "../derive";
 
 /** 帧是否需要补提（没有几何且没在跑/没失败）*/
@@ -38,41 +37,32 @@ const derive: Deriver = (node, sources, _ctx) => {
     /**
      * ① 底图来源 → 帧集合（身份决定保留/新建/丢弃）
      *
-     * 两种来法（都合法，用户口径 A2：不同形态的数据源由接收方统一成同一套呈现）：
-     *   · 直连图片：image 来源，路径就是底图
-     *   · 连核对表：它带来的是**行**（rows），但行属于某张底图 —— 那张底图记在核对表的
-     *     business.sync.fromSha 上。所以穿透取它建帧（帧 nodeId 用**核对表 id**，
-     *     这样同一张核对表重连时帧身份不变，已提取的轮廓不会丢）
+     * ★ 2026-11-16 口径定稿（用户）：**底图只是底图，不穿透。**
+     *   原来这里对 `rows` 来源还做一次"穿透到上游图片"（baseImagePathOf），
+     *   理由是"只连核对表一条线也能同时拿到行+底图"（旧口径 A2）。实测暴露两个问题：
+     *
+     *   ① 穿透沿 rows 链往上找，会找到**图纸文件**而不是图片。
+     *      DB 实测（5 张画布）：dxf→review→sheet→（rows 口）→轮廓卡，
+     *      于是 KS1077/KS1075/KS1076/KS1271 各被建出一个 path=`….dxf`、
+     *      mimeType 硬写 `image/png` 的**空壳帧**（轮廓 0 条、imageWidth×Height=0×0）。
+     *      而连线表里 `dxf → 轮廓卡` 是 **0 条** —— 这帧根本不是用户连出来的，是算出来的。
+     *   ② 它让"有没有底图"这个问题出现两个答案（image 口说没有、穿透说有），
+     *      于是"有底图就不该生成矩形"这条规则无法成立。
+     *
+     *   现在只认一条：**轮廓卡的 image 口连了什么，底图就是什么。**
+     *   行数据（rows 口）只提供行，永远不再带出底图。
+     *   副作用是正向的：上面那 4 个空壳帧不再被声明 → 按既有身份规则自动消失，无需清理代码。
      */
     const imageSources: BusinessContourSource[] = [];
     const seenPath = new Set<string>();
     for (const s of sources) {
-        if (s.sourceKind === "image") {
-            if (seenPath.has(s.identity)) continue;
-            seenPath.add(s.identity);
-            imageSources.push({
-                nodeId: s.fromNodeId,
-                path: s.identity,
-                mimeType: String((s.payload as { mimeType?: string }).mimeType ?? "image/png"),
-            });
-            continue;
-        }
-        if (s.sourceKind !== "rows") continue;
-        /**
-         * 行来源（核对表 / 别的表）→ **穿透到上游那张图片**取底图。
-         *
-         * ★ 不能读核对表自己的 business.sync.fromSha：
-         *   识别改写真身后，图片识别不再写核对表的 fromSha
-         *   （只剩 DXF 同步会写，值是图纸哈希不是图片）→ 永远拿到空 → 帧建不出来。
-         * 这样"只连核对表一条线"也能同时拿到「行 + 底图」（用户的期望）。
-         */
-        const path = baseImagePathOf(_ctx.nodes, _ctx.connections, s.fromNodeId);
-        if (!path || seenPath.has(path)) continue;
-        seenPath.add(path);
+        if (s.sourceKind !== "image") continue;
+        if (seenPath.has(s.identity)) continue;
+        seenPath.add(s.identity);
         imageSources.push({
-            nodeId: s.fromNodeId, // 核对表的 id（帧身份因此稳定）
-            path,
-            mimeType: "image/png", // 底图 MIME 由显示端按扩展名判断；这里不猜
+            nodeId: s.fromNodeId,
+            path: s.identity,
+            mimeType: String((s.payload as { mimeType?: string }).mimeType ?? "image/png"),
         });
     }
     /**

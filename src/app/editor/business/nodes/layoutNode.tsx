@@ -933,6 +933,27 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                  *   非排样料 → 五金/杂项（螺丝、打孔枪钉、拉手、脚…）压根不排
                                  * 判据在 materialRules.isNestable2D（白名单），这里只显示统计。
                                  */}
+                                {/*
+                                 * ★ 2026-11-16（用户选「严」）：未绑定核对表行的轮廓**不进排样**，
+                                 *   而且必须把条数说出来 —— 静默少零件比直接报错难查得多
+                                 *   （用户只会看到"排出来的件数不对"，却不知道原因）。
+                                 *   以前它们会靠「物料文本」撞名称混进排样，造成
+                                 *   "看起来排了、其实身份没绑"的假成功（现在已删那条回退）。
+                                 */}
+                                {model.unboundContours > 0 ? (
+                                    <div
+                                        className="layout-skip-hint"
+                                        style={{ fontSize: 12, opacity: 0.8, padding: "2px 0 6px", color: "var(--status-warn, #b45309)" }}
+                                        title={
+                                            `轮廓卡里有 ${model.unboundContours} 条没有绑定核对表/用料表的行（partRowId 为空）。\n` +
+                                            "它们不知道自己是哪个零件，所以不参与排样。\n" +
+                                            "修法：到轮廓卡选中那条 → 展开「部件」→「绑定行」选一行。"
+                                        }
+                                        {...V}
+                                    >
+                                        ⚠ {model.unboundContours} 条轮廓未绑定核对表行 → 不参与排样（去轮廓卡「部件 · 绑定行」指定）
+                                    </div>
+                                ) : null}
                                 {model.skippedRows.wood + model.skippedRows.unnested > 0 ? (
                                     <div
                                         className="layout-skip-hint"

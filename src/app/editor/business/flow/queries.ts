@@ -91,12 +91,19 @@ export function rowsContextOf(
             };
         });
     void byId;
+    void connections;
     /**
-     * 底图走**统一来源**：穿透到上游那张图片（baseImagePathOf）。
-     * 不能读核对表自己的 business.sync.fromSha —— 识别改写真身后它不再被写，永远空，
-     * 于是轮廓卡会一直显示"还没有底图"（实测踩过）。
+     * ★ 2026-11-16 口径定稿（用户）：**底图只是底图，不穿透。**
+     *   原来这里穿透到上游找图（baseImagePathOf），实测会把**图纸文件**当底图：
+     *   dxf→review→sheet→（rows 口）→轮廓卡，于是 4 张画布各多出一个
+     *   path=`….dxf`、轮廓 0 条的空壳帧，而连线表里 `dxf→轮廓卡` 是 0 条。
+     *   现在只认本节点 image 口连来的那张图 —— 与 derivers/contour.ts 建帧的来源**同一个口**，
+     *   所以 extract.ts:74 那句「只有 path 等于 reviewImagePath 的帧参与配对」必然对得上。
+     *
+     *   多图限制（与既有口径一致，不新增规则）：一行属于一张图，
+     *   所以这里取第一个 image 来源；本节点若连了多张图，配对只认第一张。
      */
-    const imagePath = baseImagePathOf(nodes, connections, rowSource.fromNodeId);
+    const imagePath = String(sources.find((s) => s.sourceKind === "image")?.identity ?? "");
     return { reviewNodeId: rowSource.fromNodeId, rows, imagePath };
 }
 
@@ -238,65 +245,6 @@ export function upstreamImageIdOf(
     return null;
 }
 
-/**
- * 某节点对应的**底图路径**（识别/提取用的那张图）。
- *
- * 判定顺序：
- *   ① 自己或**任一祖先**有附件 → 就是它（就近优先）
- *   ② 兜底：节点 business.sync.fromSha（兼容历史数据）
- *
- * ★ 为什么需要：识别结果现在存图片节点（真身），核对表只存投影，
- *   它自己的 business.sync.fromSha 不再由图片识别写入
- *   （只剩 DXF 同步会写，值是图纸哈希）→ 读它会永远拿到空。
- *
- * ★ 2026-11-14 修：原来是**只穿一层**（只查 `conn.to === nodeId` 的直接上游），
- *   而业务链路是 **图片 → 核对表 → 用料表 → 轮廓卡**（表可以套表）：
- *     · 轮廓卡连核对表 → 直接上游就是图片 ✅
- *     · 轮廓卡连用料表 → 直接上游是核对表（表格节点没有 attachment）→ 返回空
- *       → 帧建不出来 → withSources 把帧清空 → 表现为"用料表连过来没有轮廓了"
- *   现在改成**向上多跳穿透**（广度优先、就近优先、带环检测），
- *   两跳、三跳都能找到最初那张底图。
- *
- * @returns 去掉 /uploads/ 前缀的路径；找不到返回空串
- */
-export function baseImagePathOf(
-    nodes: readonly NodeModel[],
-    connections: readonly { from: string; to: string }[],
-    nodeId: string,
-): string {
-    const byId = new Map(nodes.map((n) => [n.id, n]));
-    const attachmentPathOf = (target: NodeModel | undefined): string => {
-        const biz = businessOf(target ?? ({} as never)) as { attachment?: { path?: string } } | undefined;
-        return String(biz?.attachment?.path ?? "").replace(/^\/uploads\//, "");
-    };
-    const node = byId.get(nodeId);
-    if (!node) return "";
-
-    /*
-     * 向上穿透：BFS，**就近优先**（层数越少越可能是用户想的那张图）。
-     * `seen` 同时兼作环检测 —— 画布允许互相连线，没有它可能死循环。
-     */
-    const seen = new Set<string>();
-    const queue: string[] = [nodeId];
-    while (queue.length) {
-        const current = queue.shift() as string;
-        if (seen.has(current)) continue;
-        seen.add(current);
-        const target = byId.get(current);
-        if (!target) continue;
-        const own = attachmentPathOf(target);
-        if (own) return own;
-        for (const conn of connections) {
-            if (conn.to !== current) continue;
-            if (!seen.has(conn.from)) queue.push(conn.from);
-        }
-    }
-
-    const biz = businessOf(node) as { sync?: { fromSha?: string } } | undefined;
-    return String(biz?.sync?.fromSha ?? "").replace(/^\/uploads\//, "");
-}
-
-/* ════════════════ 排版派生模型（排版节点用；纯函数，不写节点）════════════════ */
 
 /** 排版里的一个零件（= 核对表一行 + 匹配到的几何）*/
 export type LayoutPart = {
@@ -358,6 +306,13 @@ export type LayoutModel = {
      * 卡片必须显示它：静默丢数据比跳过滤更糟（用户只会看到"数据变少了"）。
      */
     skippedRows: { wood: number; unnested: number };
+    /**
+     * ★ 2026-11-16：上游轮廓里**未绑定核对表行**的条数。
+     *   口径（用户选「严」）：没有 partRowId 的轮廓不进排样 —— 它不知道自己是哪个零件，
+     *   拿名称去猜会造成"看起来排了、其实身份没绑"的假成功。
+     *   卡片必须显示它：静默少零件比报错难查。
+     */
+    unboundContours: number;
     /** 有没有收到行数据（核对表）*/
     hasRows: boolean;
     /** 有没有收到几何（DXF 裁片 / 轮廓）*/
@@ -409,6 +364,8 @@ export function layoutModelOf(
     const geoByRid = new Map<string, { points: Array<[number, number]>; pieceKey?: string }>();
     let sawDxf = false;
     let sawContour = false;
+    /** ★ 2026-11-16：未绑定行身份的轮廓条数（它们不参与排样，必须报给界面）*/
+    let unboundContours = 0;
     for (const s of geoSources) {
         if (s.sourceKind === "dxf") {
             const payload = s.payload as { parts?: Array<{ pieceName?: string; points?: Array<[number, number]> }> };
@@ -445,15 +402,26 @@ export function layoutModelOf(
                 }>;
             };
             const parts = contoursToParts(payload.contours as never);
+            let unboundHere = 0;
             for (const part of parts) {
                 if (part.points.length < 3) continue;
-                /* 行身份索引：核对表行的 rid → 这条轮廓的几何（最可靠的匹配）*/
+                /* 行身份索引：核对表行的 rid → 这条轮廓的几何（唯一可靠匹配）*/
                 const rid = String(part.partRowId ?? "").trim();
                 if (rid && !geoByRid.has(rid)) geoByRid.set(rid, { points: part.points });
-                /* 名称索引：没有 rid 时的回退（用户手填了 partName 的情况）*/
-                const name = String(part.pieceName ?? "").trim();
-                if (name && !geoByName.has(name)) geoByName.set(name, { points: part.points });
+                /*
+                 * ★ 2026-11-16 口径定稿（用户选「严」）：**轮廓不再按名称回退进排样。**
+                 *   原来这里有一条 `geoByName.set(part.pieceName)` 兜底，后果是：
+                 *     用户在部件区手填「物料」文本 → 名称撞上表里的子部件名称 → 排版能排出来，
+                 *     但 partRowId 仍然是空的 —— **看起来绑好了，实际没绑**。
+                 *     而且 aiRead.ts:513 早就记过这种匹配会断：「实测用户把 9MM夹板 改名成 8MM
+                 *     后，靠名称反查就断了」。
+                 *   现在只认行身份：没绑定 = 不参与排样，并且把条数报给界面（不静默少东西）。
+                 *   ⚠ DXF 那条路仍然按 pieceName 匹配（上面 :367）—— 那是合法的：
+                 *     DXF 裁片的 pieceName 本来就是写进「子部件名称」列的值，不是用户另填的文本。
+                 */
+                if (!rid) unboundHere += 1;
             }
+            unboundContours += unboundHere;
             if (parts.length) sawContour = true;
         }
     }
@@ -562,6 +530,7 @@ export function layoutModelOf(
         pickerGroups: visibleGroups,
         excludedGroups: allGroups.filter((g) => isExcluded(excludedKeys, g.key)),
         skippedRows: skipped,
+        unboundContours,
         hasRows,
         hasGeometry: sawDxf || sawContour,
         geometryFrom,

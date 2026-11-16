@@ -227,10 +227,34 @@ export function withFramePatch(node: NodeModel, frameId: string, patch: Partial<
  * 取不到路径 → 返回空串，由调用方退回"第 N 张图"（不猜文件名）。
  */
 export function frameLabelOf(source: BusinessContourSource | null | undefined): string {
+    /*
+     * ★ 2026-11-16（语义定稿）：合成帧的标签用**类别名**。
+     *   原来 path 为空 → 返回空串 → 调用方退回「未命名图」，
+     *   于是"按核对表生成的环保板材矩形"显示成「未命名图」，
+     *   用户完全看不出这张"图"不是照片、而是行数据生成的轮廓列表。
+     */
+    const synth = String(source?.synthetic?.category ?? "").trim();
+    if (synth) return `${synth}（按行生成）`;
     const raw = String(source?.path ?? "").trim();
     if (!raw) return "";
     const file = raw.split("/").pop() ?? "";
     // 去掉 "-<16位hash>" 后再拼回扩展名：xxx-7c9dfdce7507d67a.png → xxx.png
     const stripped = file.replace(/-[0-9a-f]{16}(\.[A-Za-z0-9]+)?$/, "$1");
     return stripped || file;
+}
+
+/**
+ * ★ 2026-11-16 口径定稿（用户）：**底图只是底图** —— 轮廓卡有没有底图，
+ * 只由它的 **image 口连没连上图片** 决定，绝不从 rows 来源穿透去找。
+ *
+ * 为什么必须是单点判据（原来在三个地方各判一次，答案还不一致）：
+ *   · 穿透会沿 dxf→review→sheet→(rows)→轮廓卡 找到**图纸文件**，
+ *     给 4 张画布各建出一个 path=`….dxf`、轮廓 0 条的空壳帧（DB 实测）；
+ *   · 于是"有没有底图"同时存在"没有"（image 口）和"有"（穿透）两个答案，
+ *     「有底图就不该生成矩形」这条规则根本无法成立。
+ *
+ * @param sources 本节点的直接上游来源（flow/queries.sourcesOfNode 的产物）
+ */
+export function hasImageUnderlay(sources: readonly { sourceKind: string }[]): boolean {
+    return sources.some((s) => s.sourceKind === "image");
 }
