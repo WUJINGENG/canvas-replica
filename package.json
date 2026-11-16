@@ -27,7 +27,8 @@
     "check:thickness": "node scripts/assert-thickness.mjs",
     "check:rowid": "node scripts/assert-rowid.mjs",
     "check:frames": "node scripts/assert-frame-equivalence.mjs",
-    "check:rowsel": "node scripts/assert-rowsel.mjs"
+    "check:rowsel": "node scripts/assert-rowsel.mjs",
+    "check:assetshell": "node scripts/assert-assetshell.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.3",

@@ -3701,7 +3701,11 @@ button.bom-alert:disabled {
     display: grid;
     gap: 22px;
     align-content: start;
-    padding: 2px 2px 96px;
+    /* ★ 2026-11-16：左右 28px 对齐首页内容网格（.grid 的 padding:22px 28px 34px）。
+       原来这里只有 2px → 文件夹标题贴死左边缘、而卡片又被 .asset-items 缩进 24px，
+       两者不在一条竖线上（截图里 KS1077 明显贴边）。现在缩进只在这里给一次，
+       .asset-items 的 padding 已归零。 */
+    padding: 22px 28px 34px;
 }
 
 .asset-folder[data-v-11564ed9] {

@@ -161,70 +161,87 @@ export function AssetLibraryPage({
         return out;
     }, [assets, kindFilter, q]);
 
-    const totalFiles = visible.reduce((s, g) => s + g.files.length, 0);
-
     return (
-        <div className="project-layout" {...V}>
-            <main className="project-main" {...V}>
-                {/* 顶栏（外壳照标的，不动样式） */}
-                <div className="project-commandbar" {...V}>
-                    <div className="project-identity" {...V}>
-                        <h1 {...V}>资产库</h1>
-                        <span {...V}>{`${assets.length} 个画布文件夹 · ${assets.reduce((s, g) => s + g.files.length, 0)} 个文件`}</span>
+        /*
+         * ★ 2026-11-16 方案乙（用户定稿）：外壳改用**首页那套** .gallery-main / .gallery-head。
+         *
+         * 原来这里是 project-layout > project-main > project-commandbar（另一套骨架），后果：
+         *   · 左右内边距 24px，而首页口径是 30px（new-site.css:10「与标题区同一条竖线」）
+         *     → 切页面内容横向跳 6px
+         *   · 标题形态不同：首页是 118px 大标题块（58px 顶留白），这里是 58px 紧凑顶栏
+         *     → 两个同层级页面的「标题在哪」不一样
+         *   · .project-main 又画了一遍背景（与 .gallery-main 的 radial-gradient 完全同参）
+         *     → 同一条样式两份定义
+         *
+         * 现在：类名与结构都跟 GalleryMain 对齐，样式一律由 canvas-app.css 里既有规则提供，
+         * 本页不再自带外壳样式。删掉的是重复，不是加层。
+         */
+        <div className="gallery-main" {...V}>
+            <header className="gallery-head" {...V}>
+                <div {...V}>
+                    <div className="gallery-title-row" {...V}>
+                        <div {...V}>
+                            <span className="gallery-eyebrow" {...V}>
+                                ASSETS
+                            </span>
+                            <h1 {...V}>资产库</h1>
+                        </div>
                     </div>
-                    <div className="browser-controls" {...V}>
-                        <label className="search-box" {...V}>
-                            <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.SEARCH }} {...V} />
-                            <input
-                                type="search"
-                                placeholder="搜索画布名称或文件名…"
-                                value={query}
-                                onChange={(e) => setQuery(e.target.value)}
-                                aria-label="搜索资产"
-                                {...V}
-                            />
-                        </label>
-                    </div>
+                    {/*
+                     * 统计只在这里出现一次。
+                     * 原来副标题写一遍、右侧工具栏又写一遍（「5 个画布文件夹 · 10 个文件」
+                     * 与「5 个文件夹 · 10 个文件」），同一信息两处显示 —— 顺手去掉重复。
+                     */}
+                    <p className="gallery-sub" {...V}>
+                        {`${assets.length} 个画布文件夹 · ${assets.reduce((s, g) => s + g.files.length, 0)} 个文件`}
+                    </p>
                 </div>
 
-                {/* 分类标签 */}
-                <nav className="asset-type-tabs asset-category-tabs" aria-label="素材分类" {...V}>
-                    {TABS.map((t) => (
-                        <button
-                            key={t.key}
-                            type="button"
-                            className={tab === t.key ? "on" : ""}
-                            aria-pressed={tab === t.key}
-                            aria-label={t.label}
-                            onClick={() => setTab(t.key)}
+                <div className="gallery-head-actions" {...V}>
+                    <label className="search-box" {...V}>
+                        <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.SEARCH }} {...V} />
+                        <input
+                            type="search"
+                            placeholder="搜索画布名称或文件名…"
+                            value={query}
+                            onChange={(e) => setQuery(e.target.value)}
+                            aria-label="搜索资产"
                             {...V}
-                        >
-                            <span className="library-icon" dangerouslySetInnerHTML={{ __html: t.icon }} {...V} />
-                            <span {...V}>{t.label}</span>
-                        </button>
-                    ))}
-                </nav>
-
-                {/* 工具栏：计数 + 密度（排序/全选那些是标的装饰，本轮不接） */}
-                <div className="workspace-toolbar category-toolbar" {...V}>
-                    <div className="collection-heading" {...V}>
-                        <span {...V}>{`${visible.length} 个文件夹 · ${totalFiles} 个文件`}</span>
-                    </div>
-                    <div className="browser-controls" {...V}>
-                        <button
-                            type="button"
-                            className="density-toggle"
-                            aria-pressed={density}
-                            aria-label="切换紧凑布局"
-                            title="切换紧凑布局"
-                            onClick={() => setDensity((v) => !v)}
-                            {...V}
-                        >
-                            <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.GRID }} {...V} />
-                            <span {...V}>{density ? "紧凑" : "舒适"}</span>
-                        </button>
-                    </div>
+                        />
+                    </label>
+                    {/* 密度切换：改用首页的 .ghost 按钮（原来是自己一套 density-toggle 样式）*/}
+                    <button
+                        type="button"
+                        className="ghost"
+                        aria-pressed={density}
+                        aria-label="切换紧凑布局"
+                        title="切换紧凑布局"
+                        onClick={() => setDensity((v) => !v)}
+                        {...V}
+                    >
+                        <span className="library-icon" dangerouslySetInnerHTML={{ __html: ASSET_ICONS.GRID }} {...V} />
+                        {density ? "紧凑" : "舒适"}
+                    </button>
                 </div>
+            </header>
+
+            {/* 分类标签：资产库特有（首页无对应需求），保留；内边距与标题区同一条竖线 */}
+            <nav className="asset-type-tabs asset-category-tabs" aria-label="素材分类" {...V}>
+                {TABS.map((t) => (
+                    <button
+                        key={t.key}
+                        type="button"
+                        className={tab === t.key ? "on" : ""}
+                        aria-pressed={tab === t.key}
+                        aria-label={t.label}
+                        onClick={() => setTab(t.key)}
+                        {...V}
+                    >
+                        <span className="library-icon" dangerouslySetInnerHTML={{ __html: t.icon }} {...V} />
+                        <span {...V}>{t.label}</span>
+                    </button>
+                ))}
+            </nav>
 
                 {tab === "materials" ? (
                     <MaterialConfigTable />
@@ -278,7 +295,6 @@ export function AssetLibraryPage({
                         ))}
                     </div>
                 )}
-            </main>
         </div>
     );
 }

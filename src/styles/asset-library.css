@@ -22,126 +22,18 @@
  *   --glass-hi / --accent / --canvas-param-popover / --canvas-param-fill / --canvas-composer-line / --font
  */
 
-.project-layout {
-    flex: 1;
-    display: flex;
-    min-height: 0;
-    min-width: 0;
-}
 
-.project-main {
-    flex: 1;
-    min-width: 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    background:
-        radial-gradient(circle at 82% -20%, color-mix(in srgb, var(--accent) 5%, transparent), transparent 38%),
-        color-mix(in srgb, var(--solid) 94%, var(--glass));
-    color: var(--ink);
-    font-family: var(--font);
-}
 
-/* ═══════ 顶栏 ═══════ */
-.project-commandbar {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-height: 58px;
-    padding: 10px 24px;
-    border-bottom: 1px solid var(--line-soft);
-    background: var(--canvas-param-popover);
-}
-
-/* 通用按钮（顶栏/工具栏内） */
-.project-commandbar button,
-.workspace-toolbar button {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    min-height: 32px;
-    padding: 0 11px;
-    border: 1px solid var(--canvas-composer-line);
-    border-radius: 9px;
-    background: var(--canvas-param-popover);
-    color: var(--ink);
-    font: inherit;
-    font-size: 11.5px;
-    cursor: pointer;
-    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
-}
-.project-commandbar button:hover,
-.workspace-toolbar button:hover {
-    background: var(--control-hover, color-mix(in srgb, var(--ink) 7%, transparent));
-    color: var(--ink);
-}
-.project-commandbar .primary {
-    border-color: transparent;
-    background: var(--accent);
-    color: var(--on-accent, #fff);
-    font-size: 11px;
-    padding: 7px 11px;
-}
-.project-commandbar .primary:hover {
-    background: var(--accent-hover, var(--accent));
-    color: var(--on-accent, #fff);
-}
-.project-commandbar .icon-button {
-    min-width: 32px;
-    padding: 0 7px;
-}
-.project-commandbar .project-back {
-    border: 0;
-    background: transparent;
-    font-size: 15px;
-}
-
-/* 项目标识 */
-.project-identity {
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    margin-right: auto;
-}
-.project-identity h1 {
-    margin: 0;
-    font-size: 17px;
-    font-weight: 700;
-    line-height: 1.3;
-}
-.project-identity > span {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    color: var(--ink-faint);
-    font-size: 10.5px;
-}
-.project-identity i {
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: currentColor;
-    opacity: 0.6;
-}
-
-/* 右侧控件组 */
-.browser-controls {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex: none;
-}
-
+/* ═══════ 搜索框 ═══════
+   ★ 2026-11-16：放在 .gallery-head-actions 里（与首页同一位置），
+   高度 34px 对齐那里的 .ghost 按钮；边框/圆角用与 .ghost 相同的令牌（var(--line) / 9px）。*/
 .search-box {
     display: flex;
     align-items: center;
     gap: 6px;
-    height: 32px;
-    padding: 0 10px;
-    border: 1px solid var(--canvas-composer-line);
+    height: 34px;
+    padding: 0 11px;
+    border: 1px solid var(--line);
     border-radius: 9px;
     background: var(--canvas-param-fill);
 }
@@ -164,7 +56,7 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 8px 24px;
+    padding: 2px 30px;
     border-bottom: 1px solid var(--line-soft);
     overflow-x: auto;
     scrollbar-width: none;
@@ -206,74 +98,6 @@
     color: color-mix(in srgb, var(--accent) 72%, transparent);
 }
 
-/* ═══════ 工具栏 ═══════ */
-.workspace-toolbar {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 8px 24px;
-    border-bottom: 1px solid var(--line-soft);
-}
-.workspace-toolbar nav {
-    display: flex;
-    gap: 4px;
-}
-.workspace-toolbar nav button {
-    border: 0;
-    background: transparent;
-    color: var(--ink-soft);
-    font-size: 11.5px;
-    padding: 0 10px;
-}
-.workspace-toolbar nav button.on {
-    background: color-mix(in srgb, var(--accent) 13%, transparent);
-    color: var(--accent);
-    font-weight: 650;
-}
-.collection-heading {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-left: auto;
-    color: var(--ink-faint);
-    font-size: 11px;
-}
-.workspace-toolbar .group-settings {
-    border: 0;
-    background: transparent;
-    color: var(--ink-soft);
-    font-size: 11px;
-    padding: 0 4px;
-}
-.workspace-toolbar .group-settings:hover {
-    background: transparent;
-    color: var(--accent);
-}
-.workspace-toolbar .browser-controls label {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    color: var(--ink-soft);
-}
-.workspace-toolbar select {
-    border: 0;
-    outline: 0;
-    background: transparent;
-    color: var(--ink);
-    font: inherit;
-    font-size: 11.5px;
-    cursor: pointer;
-}
-.workspace-toolbar .density-toggle,
-.workspace-toolbar .select-all {
-    border: 0;
-    background: transparent;
-    color: var(--ink-soft);
-    font-size: 11.5px;
-    padding: 0 8px;
-}
-
 /* ═══════ 卡片区 ═══════ */
 .asset-items {
     flex: 1;
@@ -283,7 +107,7 @@
     grid-auto-rows: max-content;
     gap: 19px;
     align-content: start;
-    padding: 22px 24px 34px;
+    padding: 0;
     overflow-y: auto;
 }
 .asset-items.compact {
@@ -308,29 +132,6 @@
 }
 
 /* 左上角「系统」标签 */
-.select-item {
-    position: absolute;
-    z-index: 2;
-    top: 10px;
-    left: 10px;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 3px 9px;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--canvas-param-popover) 92%, transparent);
-    color: var(--ink-soft);
-    font-size: 10.5px;
-    box-shadow: 0 2px 8px -4px rgb(0 0 0 / 0.3);
-}
-.select-item input {
-    width: 12px;
-    height: 12px;
-    accent-color: var(--accent);
-}
-.select-item.protected input {
-    display: none;
-}
 
 /* 提示词预览 */
 .item-preview {
@@ -445,7 +246,6 @@
     height: 100%;
     fill: currentColor;
 }
-.project-commandbar .library-icon,
 .asset-type-tabs .library-icon {
     width: 15px;
     height: 15px;
@@ -471,18 +271,6 @@
 }
 .action-menu > summary::-webkit-details-marker {
     display: none;
-}
-.project-commandbar .action-menu > summary {
-    height: 34px;
-    width: 34px;
-    min-height: 34px;
-    padding: 0;
-    display: inline-grid;
-    place-items: center;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--canvas-param-popover);
-    color: var(--ink);
 }
 .create-asset-menu > summary {
     width: auto;
@@ -655,4 +443,14 @@
 .asset-rule-row-ops button:disabled {
     opacity: .45;
     cursor: default;
+}
+
+/* ═══════ 空 / 加载 / 错误态 ═══════
+   ★ 2026-11-16：原来这三个状态**没有任何样式**（裸奔的 11px 黑字），
+   现在补上：左右内边距对齐首页内容网格（.grid 的 28px），字号颜色走既有令牌。 */
+.asset-library-empty {
+    margin: 0 28px;
+    padding: 30px 0;
+    color: var(--ink-faint);
+    font: 400 11.5px/1.6 var(--font);
 }
