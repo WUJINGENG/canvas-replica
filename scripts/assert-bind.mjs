@@ -117,5 +117,21 @@ console.log("\n── 七、手动绑定补丁的实际内容（真函数，不�
     eq("空行不炸（返回空补丁）", Object.keys(RB.manualBindPatch(null)).length, 0, "");
 }
 
+console.log("\n── 八、提取也是纯手动（语义统一，2026-11-16）──");
+{
+    const flowIdx = codeOnly(readFileSync(join(ROOT, "src/app/editor/business/flow/index.ts"), "utf8"));
+    const deriveT = codeOnly(readFileSync(join(ROOT, "src/app/editor/business/flow/derive.ts"), "utf8"));
+    eq("deriver 不再声明 extract-contours 任务", /kind: "extract-contours"/.test(deriv), false, "只许在注释里");
+    eq("卡片没有自动重提 effect（autoExtractRef 已删）", /autoExtractRef/.test(node), false, "");
+    eq("derive.ts 里该任务类型已删", /kind: "extract-contours"/.test(deriveT), false, "不留无法产生的类型");
+    eq("runner 注册已删", /runners\/contours/.test(flowIdx), false, "flow/index.ts");
+    eq("runner 文件已删（死代码不留）", existsSync(join(ROOT, "src/app/editor/business/flow/runners/contours.ts")), false, "它还带着 fromSha 旧口径");
+    /* 谎话检查：自动重提没了，任何"正在自动…"的文案都必须消失 */
+    eq("不再说「正在自动更新轮廓」", /正在自动更新轮廓/.test(node), false, "★说了就是骗用户干等");
+    eq("不再说「正在按新参数重新提取」", /正在按新参数重新提取/.test(node), false, "");
+    eq("参数改了给的是指路文案", /点「提取轮廓」按新参数生效/.test(node), true, "");
+    eq("底图换了给的也是指路文案", /点「提取轮廓」更新/.test(node), true, "");
+}
+
 console.log(`\n[几何来源与行绑定] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

@@ -18,7 +18,7 @@
  *   · 底部按钮用项目现成运行键配色与图标（RUN / GRAPH_RUN）
  *   · 轮廓列表要显示轮廓形状；列表按钮用图标（自绘，见 contourIcons.ts）
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
@@ -368,9 +368,13 @@ export function ContourNode({ node }: NodeBodyProps) {
             if (!prev) return cur;
             return withBusiness(cur, { contour: { ...prev, params: { ...contourParamsOf(prev), [key]: value } } as never });
         });
-        /* 2026-11-11：不再要求用户点「重新提取」—— 参数变了就自动重算（见下方 effect）。
-           这里只给即时反馈，避免"改了没反应"的错觉。 */
-        setNotice("参数已改 · 正在按新参数重新提取…");
+        /*
+         * ★ 2026-11-16 口径定稿：提取改成纯手动，所以这句话必须跟着改。
+         *   原来写的是「正在按新参数重新提取…」—— 那是自动重提还在跑时的实话，
+         *   现在删了自动重提，再说这句就是**骗用户**（参数存下了，但轮廓没重算）。
+         *   改成陈述事实 + 指路。
+         */
+        setNotice("参数已存下 · 点「提取轮廓」按新参数生效");
     };
 
     /** 改 mm 尺寸（比例锁联动另一边；**几何不动**，源项目口径） */
@@ -403,43 +407,14 @@ export function ContourNode({ node }: NodeBodyProps) {
         }
     };
 
-    /**
-     * ★ 2026-11-11 参数改了 → **自动重算**（用户：「在架构允许情况下应该改成自动」）。
-     *
-     * 为什么以前要手动：提取是本地的 CPU 计算，但实现上接了按钮 —— 属于"架构允许却没自动"。
-     *
-     * 用什么做判据：**参数指纹**（只有提取参数变了才重跑）。
-     *   · 用指纹而不是"业务对象变了"，是因为业务对象上还存着选中态、activeId、拉直模式等，
-     *     那些变化不该重跑提取（否则点一下轮廓就重算一次）。
-     *   · 防抖 400ms：拖滑块时连续变化只算最后那次。
-     *   · 首帧跳过：挂载时不该自动跑一遍（用户可能是只想看看旧结果）。
+    /*
+     * ★ 2026-11-16 口径定稿（用户：「提取轮廓也改为用户手动点击，语义统一」）：
+     *   删掉"参数/底图指纹变化 → 防抖 400ms 自动重提"的 effect。
+     *   原来这里 + derivers/contour.ts 的任务声明，合起来造成"连上图就自己出轮廓、
+     *   改了参数自己重算"，而「生成轮廓」却是手动的 —— 同一张卡两种语义，用户分不清
+     *   什么时候系统动、什么时候自己动。现在统一：底部两颗按钮都是纯手动。
+     *   改了参数不再自动重算，提示语也相应改成"点提取生效"（见 onParam）。
      */
-    /**
-     * 自动重提的判据 = **参数指纹 + 底图指纹**（两者任一变化都要重算）：
-     *   · 参数变了（拖滑块）→ 轮廓形状会变
-     *   · 底图变了（换了模板图 / 上游表指向另一张图）→ 坐标系都变了，旧轮廓作废
-     * 不放进来的：选中态 / activeId / 拉直模式（它们不影响提取结果，
-     *   放进来会导致"点一下轮廓就重算一次"）。
-     */
-    const paramKey = JSON.stringify(contourParamsOf(data)) + "|" + (data?.framesKey ?? "");
-    const autoExtractRef = useRef<{ key: string; timer: number | null }>({ key: "", timer: null });
-    useEffect(() => {
-        const prev = autoExtractRef.current;
-        if (!prev.key) { prev.key = paramKey; return; } // 首帧只记基线
-        if (prev.key === paramKey) return;
-        prev.key = paramKey;
-        if (!editable) return;
-        if (prev.timer) window.clearTimeout(prev.timer);
-        prev.timer = window.setTimeout(() => {
-            prev.timer = null;
-            void onReExtract();
-        }, 400);
-        return () => {
-            if (prev.timer) { window.clearTimeout(prev.timer); prev.timer = null; }
-        };
-        // 只跟参数指纹；onReExtract 每次渲染都是新函数，不放进依赖（否则会无限触发）
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [paramKey, editable]);
 
     /** 手动模式：点在预览上的位置 → 该帧最近那条边所在的轮廓 → 转正那条边 */
     const onPickEdge = (frameId: string, point: { x: number; y: number }) => {
@@ -473,9 +448,13 @@ export function ContourNode({ node }: NodeBodyProps) {
     })();
 
     const note = notice
-        /* 2026-11-11：底图/参数变化已自动重提（见上方 effect），这里只陈述正在发生的事实，
-           不再要求用户点按钮。提取完成后 mismatch 会自然变 false。 */
-        || (mismatch ? "底图已更换 · 正在自动更新轮廓…" : "")
+        /*
+         * ★ 2026-11-16 口径定稿：提取改为纯手动，这句必须改。
+         *   原来写「底图已更换 · 正在自动更新轮廓…」—— 那是自动重提还在跑时的实话。
+         *   现在没有自动重提了，再说这句就是**谎话**：用户会干等，而系统什么也不会做。
+         *   改成陈述事实 + 指路（mismatch 就是"轮廓还是旧图的"，要点「提取轮廓」）。
+         */
+        || (mismatch ? "底图已更换 · 轮廓仍是旧图的，点「提取轮廓」更新" : "")
         || (staleCount ? `${staleCount} 条轮廓的行已不存在（源头行被删）` : "")
         || (alignMode === "manual" ? "手动拉直：点轮廓上的某条边即转正" : "")
         || (active ? `已选中：${contourName(active, contours.indexOf(active))}` : "点预览或「轮廓」里的条目选中");

@@ -41,9 +41,7 @@ export type DeriveContext = {
  */
 export type FlowTask =
     /** 让后端识别这张图，结果写进目标核对表 */
-    | { kind: "recognize-image"; fromNodeId: string; imagePath: string; targetNodeId: string }
-    /** 从这张底图提取轮廓（解码 + 提取），结果写进目标轮廓节点 */
-    | { kind: "extract-contours"; fromNodeId: string; imagePath: string; targetNodeId: string };
+    | { kind: "recognize-image"; fromNodeId: string; imagePath: string; targetNodeId: string };
 
 export type DeriveResult = {
     node: NodeModel;

@@ -9,20 +9,13 @@
  * ══════════ 断线怎么清（不写清理代码）══════════
  *   · 底图线断 → 该来源的 identity 不在 sources 里 → 帧不在结果里 → 几何消失
  *   · 核对表线断 → 它的行 identity 不在 sources 里 → 绑定的 partRowId 不在活行集合里 → 绑定清掉
- *   · 几何提取（解码图片）是异步的 → 声明 extract-contours 任务，由引擎执行
+ *   · **几何提取不再自动**（2026-11-16 口径定稿）：本派生只建帧与清绑定，
+ *     不声明 extract-contours 任务 —— 提取由用户在轮廓卡上点「提取轮廓」触发。
  */
 import { businessOf, withBusiness } from "../../types";
 import { frameIdOf, framesOf, withSources } from "../../contour/frames";
-import type { BusinessContourFrame, BusinessContourSource } from "../../types";
+import type { BusinessContourSource } from "../../types";
 import { registerDeriver, type Deriver } from "../derive";
-
-/** 帧是否需要补提（没有几何且没在跑/没失败）*/
-function frameNeedsExtract(frame: BusinessContourFrame): boolean {
-    const status = String(frame.status ?? "");
-    const hasGeometry = (frame.contours ?? []).length > 0;
-    if (status === "done" || status === "failed" || status === "extracting") return false;
-    return !hasGeometry;
-}
 
 const derive: Deriver = (node, sources, _ctx) => {
     /**
@@ -124,17 +117,19 @@ const derive: Deriver = (node, sources, _ctx) => {
         });
     }
 
-    /* ③ 需要几何的帧 → 声明提取任务（异步解码在引擎侧执行）*/
-    const tasks = framesOf(businessOf(next)?.contour)
-        .filter((f) => !!f.source?.path && frameNeedsExtract(f))
-        .map((f) => ({
-            kind: "extract-contours" as const,
-            fromNodeId: String(f.source?.nodeId ?? ""),
-            imagePath: String(f.source?.path ?? ""),
-            targetNodeId: node.id,
-        }));
-
-    return { node: next, ...(tasks.length ? { tasks } : {}) };
+    /*
+     * ③ ★ 2026-11-16 口径定稿（用户：「提取轮廓也改为用户手动点击，语义统一」）
+     *   原来这里会为"有底图但还没有几何"的帧声明 extract-contours 任务，
+     *   引擎拿去异步解码 → 表现为"连上模板图片，轮廓自己就出来了"。
+     *
+     *   现在不声明了。轮廓卡底部两颗按钮都是**纯手动**，语义一致：
+     *     「提取轮廓」= 用户点一下，才从底图提取（contourNode.onReExtract → extractContoursIntoNode）
+     *     「生成轮廓」= 用户点一下，才按行生成（无底图时）
+     *   系统不再自己长数据 —— 与"删掉自动生成矩形"是同一条规矩，不是特例。
+     *
+     *   手动那条路不依赖任务系统（直接调 extractContoursIntoNode），所以删除后功能完整。
+     */
+    return { node: next };
 };
 
 registerDeriver("contour", derive);

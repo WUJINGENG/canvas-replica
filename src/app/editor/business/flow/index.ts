@@ -20,7 +20,6 @@ import "./derivers/contour";
 import "./derivers/layout";
 import "./derivers/bom";
 import "./runners/recognize";
-import "./runners/contours";
 
 export {
     runFlowEngine,
