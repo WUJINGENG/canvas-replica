@@ -412,5 +412,39 @@ console.log("\n── 十六、S6 拖入链路接通了（源码级；交互交�
     eq("组框有颜色过渡（标的自带 .16s）", /transition: border-color 0\.16s ease/.test(css), true, "硬跳会显得闪烁");
 }
 
+console.log("\n── 十七、P1 成员排序照标的 RH（分行容差 24px，L6724-6738）──");
+{
+    const ids = (list) => list.map((c) => c.id);
+    /* 同一排但 y 有参差：硬 (y,x) 会拆成三行，RH 必须归为一行并按 x 排 */
+    const row = [
+        { id: "c3", x: 800, y: 112 },
+        { id: "c1", x: 100, y: 100 },
+        { id: "c2", x: 400, y: 124 },
+    ];
+    eq("y 差 24px 内视为同一排，行内按 x", ids(G.groupOrderOf(row)), ["c1", "c2", "c3"], "硬排序会得到 c1,c3,c2");
+    eq("容差边界：24px 归一行", ids(G.groupOrderOf([{ id: "a", x: 0, y: 100 }, { id: "b", x: 10, y: 124 }])), ["a", "b"], "");
+    eq("超过容差：25px 分两排", ids(G.groupOrderOf([{ id: "a", x: 0, y: 100 }, { id: "b", x: 10, y: 125 }])), ["a", "b"], "顺序仍 a,b（按 y 分行）");
+    eq("两排时先上排后下排", ids(G.groupOrderOf([
+        { id: "d1", x: 500, y: 300 },
+        { id: "a1", x: 100, y: 100 },
+        { id: "a2", x: 50, y: 110 },
+        { id: "d2", x: 100, y: 305 },
+    ])), ["a2", "a1", "d2", "d1"], "行内按 x：a2(50) 在 a1(100) 前");
+    eq("同位置按 id 稳定（不随入参顺序变）", ids(G.groupOrderOf([
+        { id: "z", x: 10, y: 10 }, { id: "a", x: 10, y: 10 },
+    ])), ["a", "z"], "");
+    const input = [{ id: "b", x: 2, y: 2 }, { id: "a", x: 1, y: 1 }];
+    G.groupOrderOf(input);
+    eq("不改动入参数组", ids(input), ["b", "a"], "标的也是 [...n] 再排");
+    eq("空数组安全", G.groupOrderOf([]), [], "");
+    /* 排序必须只有一个 owner */
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const rules = strip(readFileSync(join(ROOT, "src/app/editor/business/groupRules.ts"), "utf8"));
+    const src = strip(readFileSync(join(ROOT, "src/app/editor/business/flow/source.ts"), "utf8"));
+    eq("网格内部走 groupOrderOf（不再自己 sort y,x）", /groupOrderOf\(members\)/.test(rules) && !/members\.slice\(\)\.sort\(\(a, b\) => a\.y - b\.y/.test(rules), true, "");
+    eq("折叠展开也走 groupOrderOf", /groupOrderOf\(nodes\.filter/.test(src), true, "★展开顺序=下游数据顺序，必须同口径");
+    eq("容差常量只有一个值", G.GROUP_ROW_TOLERANCE, 24, "标的 L6732 的 24");
+}
+
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

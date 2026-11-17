@@ -22,6 +22,7 @@
  *   每套对"什么算上游""哪个端口"各有各的理解 → 加一种节点要改三处。
  *   现在只有 collectInboundSources 一处。
  */
+import { groupOrderOf } from "../groupRules";
 import type { NodeModel } from "../../nodes/nodeModel";
 import type { ConnectionModel } from "../../nodes/demoConnections";
 
@@ -164,10 +165,10 @@ export function collectInboundSources(
          *    下游与断言要靠它区分"直连"和"经组折叠"，将来提示"这 3 份来自分组"也用它。
          */
         if (upstream.kind === "group") {
-            const members = nodes
-                .filter((n) => n.groupId === upstream.id)
-                .slice()
-                .sort((a, b) => a.y - b.y || a.x - b.x);
+            /* ★ 2026-11-17（P1）：成员顺序照标的 RH（分行容差 24px），不是硬 (y,x)。
+               折叠展开的顺序 = 下游收到数据的顺序，必须与整理/网格用同一口径，
+               否则"同一排 y 差 10px"会被拆成两排，下游行序与画布视觉对不上。*/
+            const members = groupOrderOf(nodes.filter((n) => n.groupId === upstream.id));
             for (const member of members) {
                 const produce = producers.get(nodeTypeOf(member));
                 if (!produce) continue; // 成员不产原始数据 → 和直连时一样，不出现在结果里（不猜）

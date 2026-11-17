@@ -313,6 +313,37 @@ export function canDropIntoGroup(
     return null;
 }
 
+/**
+ * ★ 2026-11-17（P1）成员排序 —— **逐行照抄标的 `RH` L6724-6738**（全量存档见
+ *   docs/标的分组连线全量.md）。
+ *
+ * 为什么不能用简单的 `(y, x)` 硬排序（我之前就是这么写的，是错的）：
+ *   标的先把成员按 y 排，然后**从每行第一个元素的 y 起**，把
+ *   `a[p].y - 行首y <= 24` 的都归为**同一行**，行内再按 `x, y, id` 重排。
+ *   也就是说"同一排"允许 24px 的参差 —— 用户摆卡片不可能像素对齐，
+ *   硬按 y 排序会把明明同排的卡拆成好几行，网格列数、行高、组框尺寸全都跟着算错。
+ *
+ * 三处排序键都照原文：
+ *   ① 预排序 `d.y - p.y || d.x - p.x || d.id.localeCompare(p.id)`
+ *   ② 归行判据 `a[p].y - d <= 24`（注意是与**行首**比，不是与上一个元素比）
+ *   ③ 行内重排 `v.x - h.x || v.y - h.y || v.id.localeCompare(h.id)`
+ *
+ * 不改动入参数组（先浅拷贝再 sort）—— 标的也是 `[...n]`。
+ */
+export const GROUP_ROW_TOLERANCE = 24;
+
+export function groupOrderOf<T extends { x: number; y: number; id: string }>(members: readonly T[]): T[] {
+    const rest = [...members].sort((a, b) => a.y - b.y || a.x - b.x || a.id.localeCompare(b.id));
+    const out: T[] = [];
+    while (rest.length) {
+        const rowTop = rest[0].y;
+        let take = 1;
+        while (take < rest.length && rest[take].y - rowTop <= GROUP_ROW_TOLERANCE) take += 1;
+        out.push(...rest.splice(0, take).sort((a, b) => a.x - b.x || a.y - b.y || a.id.localeCompare(b.id)));
+    }
+    return out;
+}
+
 /* ══════════ 2026-11-17（S7）组卡顶部的「一键整理分组内容」══════════
  *
  * ★ 为什么必须单独一套算法，不能复用画布整理（用户实测指出、已核对原文）：
@@ -364,8 +395,8 @@ export function groupGridArrange(
 ): GroupGridResult | null {
     const n = members.length;
     if (!n) return null;
-    /* ① 按 (y, x) 排序 —— 复制一份，不改调用方数组 */
-    const ordered = members.slice().sort((a, b) => a.y - b.y || a.x - b.x);
+    /* ① 排序照标的 RH（分行容差 24px），不是硬 (y,x) —— 见 groupOrderOf 注释 */
+    const ordered = groupOrderOf(members);
 
     /* ② 现有分布的宽高比 */
     const gLeft = Math.min(...ordered.map((c) => c.x));
