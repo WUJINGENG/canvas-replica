@@ -63,6 +63,15 @@ export type FlowSource = {
      *   源头 producer 自己不用填（它不知道会被接到哪）。
      */
     toPort?: string;
+    /**
+     * ★ 2026-11-17：这份数据是**从哪个分组卡展开**来的（折叠语义）。
+     *   直连时没有这个字段；经组折叠时 = 组卡 id。
+     *   用途：① 断言要能区分"1 条组线"和"N 条直连线"产生的数据是否等价；
+     *   ② 界面提示「这 3 份来自分组 XX」；③ 将来排查"数据重复"时能一眼看出来源。
+     *   ⚠ 它**不参与** identity 计算（见下方 sourceKeyOf）—— 同一张卡直连和经组连，
+     *     必须是同一份原始数据，否则去重会失效、下游会收到双份。
+     */
+    viaGroupId?: string;
     /** 数据形态（接收方据此解释 payload）*/
     sourceKind: SourceKind;
     /**
@@ -109,13 +118,21 @@ export function inboundConnections(
  * **取一个节点的全部上游原始数据**（全项目唯一实现）。
  *
  * 纪律：
- *   · 只按**连线**取，不看节点分组、不看顺序、不看"第一张图"—— 连几份就是几份；
+ *   · 只按**连线**取，不看顺序、不看"第一张图"—— 连几份就是几份；
  *   · 同一条线的端口原样带上（接收方自己决定这个端口收不收）；
  *   · 取不到（上游没有产出、或形态不支持）就**不出现在结果里**，不猜、不造默认值。
  *
  * ★ 2026-11-11 加 `opts.toPort`：按**目标端口**过滤（只取接在这个口上的线）。
  *   用可选参数而不是另写一个读取函数 —— 同一件事只留一份实现。
  *   不传 = 沿用旧行为（该节点所有入线），迁移期其它调用方零影响。
+ *
+ * ★ 2026-11-17 新增：**上游是分组卡时展开成组内每一张卡**（用户定稿「折叠语义」）。
+ *   画布上只有 1 条线（组 → 下游），下游却收到组内 N 张卡的数据 ——
+ *   等价于用户手动连 N 条线，但省掉了连线。
+ *   对应标的：`_a(t) = wr(t).map(to).filter(non-null)`（L60591）与四处读输入的地方
+ *   （L58866 / L58971 / L60634 / L60648）。
+ *   我们比标的简单：标的把输入存在每张卡的 `inputs` 数组里所以要改 4 处，
+ *   我们连线是文档级 `connections` + 这一个读取入口，**改一处就全链生效**。
  */
 export function collectInboundSources(
     nodes: readonly NodeModel[],
@@ -130,6 +147,41 @@ export function collectInboundSources(
     for (const conn of inboundConnections(connections, nodeId)) {
         const upstream = byId.get(conn.from);
         if (!upstream) continue;
+        /*
+         * ── 分组卡：展开成组内成员，逐个取源 ──
+         *
+         * 三个必须说清的细节：
+         * ① **成员按 (y, x) 排序**（标的 L50938 同口径）：
+         *    文档数组顺序会随复制/粘贴/撤销变动，展开顺序跟着变就等于
+         *    "没改任何东西但下游顺序变了"。位置顺序是用户看得见、可预期的。
+         * ② **fromPort 用成员自己的出口**，不是这条组线的：
+         *    组没有出口（ports.ts `builtin.group: { inputs: [], outputs: [] }`），
+         *    所以 conn.fromPort 必为空，下面 `conn.fromPort || source.fromPort` 自然回落到
+         *    成员 producer 产出的真实口（89b59d7 已把 8 处 producer 的 fromPort 填实）。
+         *    toPort 则**沿用组这条线的目标口** —— 用户把组接到"排样数据"口，
+         *    展开后每张成员就该喂那个口。
+         * ③ **`viaGroupId` 记录这条源是从哪个组展开来的**：
+         *    下游与断言要靠它区分"直连"和"经组折叠"，将来提示"这 3 份来自分组"也用它。
+         */
+        if (upstream.kind === "group") {
+            const members = nodes
+                .filter((n) => n.groupId === upstream.id)
+                .slice()
+                .sort((a, b) => a.y - b.y || a.x - b.x);
+            for (const member of members) {
+                const produce = producers.get(nodeTypeOf(member));
+                if (!produce) continue; // 成员不产原始数据 → 和直连时一样，不出现在结果里（不猜）
+                for (const source of produce(member, ctx)) {
+                    out.push({
+                        ...source,
+                        fromPort: String(conn.fromPort || source.fromPort || ""),
+                        toPort: String(conn.toPort ?? ""),
+                        viaGroupId: upstream.id,
+                    });
+                }
+            }
+            continue;
+        }
         const produce = producers.get(nodeTypeOf(upstream));
         if (!produce) continue; // 这个上游不产出原始数据（纯展示节点）→ 不参与
         for (const source of produce(upstream, ctx)) {

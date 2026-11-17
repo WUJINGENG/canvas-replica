@@ -120,5 +120,99 @@ console.log("\n── 七、owner 唯一性（源码级）──");
     eq("角色中文名只有一份", (readFileSync(join(ROOT, "src/app/editor/business/types.ts"), "utf8").match(/export const BUSINESS_ROLE_LABEL/g) ?? []).length, 1, "");
 }
 
+console.log("\n── 八、S2 折叠展开：1 条组线 ≡ N 条直连线（跑真 producer 链）──");
+{
+    const P = await bundle("src/app/editor/business/flow/producers.ts", join(HERE, "_gm2.mjs"));
+    const SRC = await bundle("src/app/editor/business/flow/source.ts", join(HERE, "_gm3.mjs"));
+    const producers = P.SOURCE_PRODUCERS;
+
+    /* 三张核对表，各带 2/1/1 行
+       ★ 行数据必须放 params.protocolParams.table.rowCards —— rowsProducer(producers.ts:210)
+         读的是 tableConfigOf(node).rowCards，不是 business.rows（放错就 0 份，
+         而"两边都 0 份"会让所有相等断言假通过，所以下面专门加了一条 >0 的守卫）*/
+    const mkReview = (id, x, rows, groupId) => ({
+        id,
+        nodeType: T.review,
+        kind: "review",
+        x,
+        y: 0,
+        w: 300,
+        h: 200,
+        ...(groupId ? { groupId } : {}),
+        params: {
+            protocolParams: {
+                /**
+                 * ★ 必须同时给 columns —— tableModel.ts:269 的 usable() 要求
+                 *   `Array.isArray(cand.columns)`，只给 rowCards 会整表被判空，
+                 *   结果 producer 产出 0 份（本轮就是这么假通过的，靠守卫抓出来）。
+                 */
+                table: {
+                    columns: COLS12(["类别", "名称", "子部件名称", "尺寸", "数量", "利用率", "", "", "", "", "", "备注"]),
+                    rowCards: rows.map((r, i) => ({ rid: `${id}-r${i}`, c: r })),
+                },
+            },
+            business: { role: "review", rows: [] },
+        },
+    });
+    const COLS12 = (arr) => {
+        const out = arr.slice();
+        while (out.length < 12) out.push("");
+        return out;
+    };
+    const r1 = mkReview("rv1", 0, [COLS12(["环保板材", "A", "侧板", "60*40", "2"]), COLS12(["环保板材", "A", "顶板", "80*40", "1"])]);
+    const r2 = mkReview("rv2", 400, [COLS12(["环保板材", "B", "门板", "70*45", "3"])]);
+    const r3 = mkReview("rv3", 800, [COLS12(["环保板材", "C", "背板", "90*50", "1"])]);
+    const group = { id: "grp1", nodeType: "infinite-canvas.group", kind: "group", x: -18, y: -70, w: 1200, h: 300, params: {} };
+    const downstream = { id: "sheet1", nodeType: T.sheet, kind: "sheet", x: 0, y: 600, w: 300, h: 200, params: {} };
+
+    /* 甲：三张核对表直连下游（N 条线）*/
+    const directConns = [r1, r2, r3].map((rv) => ({ id: `c-${rv.id}`, from: rv.id, to: "sheet1", toPort: "rows" }));
+    const nodesDirect = [r1, r2, r3, downstream];
+    const A = SRC.collectInboundSources(nodesDirect, directConns, "sheet1", producers);
+
+    /* 乙：三张核对表进组，只连 1 条组线（折叠）*/
+    const grouped = [r1, r2, r3].map((rv) => ({ ...rv, groupId: "grp1" }));
+    const groupConns = [{ id: "c-grp", from: "grp1", to: "sheet1", toPort: "rows" }];
+    const nodesGroup = [...grouped, group, downstream];
+    const B = SRC.collectInboundSources(nodesGroup, groupConns, "sheet1", producers);
+
+    /* 逐字段比较（剥掉 viaGroupId —— 它就是用来区分两条路径的，不参与等价性）*/
+    const strip = (list) => list.map((s) => ({ ...s, viaGroupId: undefined }));
+    const norm = (list) => JSON.stringify(strip(list).slice().sort((a, b) => a.identity.localeCompare(b.identity)));
+    /*
+     * ★ 守卫：必须先证明"真的产出了数据"，否则下面所有相等比较都是 0 == 0 的假通过。
+     *   （本轮实测就是这样：测试数据把行放错位置 → 两边都 0 份 → 七条全绿，全是假的。）
+     */
+    eq("守卫：直连确实产出了 4 份行数据（不是空对空）", A.length, 4, `实测 ${A.length}`);
+    eq("折叠后下游收到的份数 = 直连的份数", B.length, A.length, `${A.length} 份`);
+    eq("折叠与直连的数据**逐字段相同**", norm(B), norm(A), "★这就是折叠语义的验收标准");
+    eq("每份的 fromNodeId 是成员卡而不是组（绑定/回溯靠它）", B.every((s) => ["rv1", "rv2", "rv3"].includes(s.fromNodeId)), true, "");
+    eq("toPort 沿用组这条线的目标口", B.every((s) => s.toPort === "rows"), true, "");
+    eq("viaGroupId 标出来源组（界面与断言可区分）", B.every((s) => s.viaGroupId === "grp1"), true, "");
+    eq("直连时没有 viaGroupId", A.every((s) => s.viaGroupId === undefined), true, "");
+    /* 成员按 (y,x) 排序 → rv1(x=0) 的两行在前，再 rv2(x=400)，再 rv3(x=800)。
+       ★ 不是"每张卡一份"：一张核对表有几行就产几份（与直连完全一致）。 */
+    const order = B.map((s) => s.fromNodeId);
+    eq("展开顺序按位置：rv1 两行 → rv2 → rv3", order, ["rv1", "rv1", "rv2", "rv3"], `实测 ${JSON.stringify(order)}`);
+    eq("成员越靠左上越先出现（不是文档/粘贴顺序）", order.indexOf("rv1") < order.indexOf("rv2") && order.indexOf("rv2") < order.indexOf("rv3"), true, "");
+    /* 反例：文档顺序被打乱，展开顺序必须不变 */
+    const B2 = SRC.collectInboundSources([group, r3 && { ...r3, groupId: "grp1" }, r2 && { ...r2, groupId: "grp1" }, r1 && { ...r1, groupId: "grp1" }, downstream], groupConns, "sheet1", producers);
+    eq("文档顺序变了，展开顺序仍按位置（不抖动）", norm(B2), norm(B), "★否则下游 rows 顺序会随粘贴/撤销变");
+    /* 空组 */
+    const emptyGroupConns = [{ id: "c-eg", from: "grp9", to: "sheet1", toPort: "rows" }];
+    const emptyNodes = [{ id: "grp9", nodeType: "infinite-canvas.group", kind: "group", x: 0, y: 0, w: 300, h: 200, params: {} }, downstream];
+    eq("空组连过来 → 0 份（不猜、不报错，但界面会提示组是空的）", SRC.collectInboundSources(emptyNodes, emptyGroupConns, "sheet1", producers).length, 0, "");
+}
+
+console.log("\n── 九、S2 源码级：折叠只有一个入口 ──");
+{
+    const src = readFileSync(join(ROOT, "src/app/editor/business/flow/source.ts"), "utf8");
+    const codeOnly = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const body = codeOnly(src);
+    eq("展开只在 collectInboundSources 一处", (body.match(/kind === "group"/g) ?? []).length, 1, "★出现第二处就是第二个 owner");
+    eq("去重键不含 viaGroupId（否则折叠会被算成两份）", /`\$\{s\.fromNodeId\}\|\$\{s\.sourceKind\}\|\$\{s\.identity\}`/.test(src), true, "");
+    eq("FlowSource 声明了 viaGroupId 为可选", /viaGroupId\?: string;/.test(src), true, "");
+}
+
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);
