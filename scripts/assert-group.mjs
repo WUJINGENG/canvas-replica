@@ -907,5 +907,36 @@ console.log("\n── 三十、选中蓝框覆盖所有卡种（含产品主图/
         eq(`选中蓝框覆盖 .${k}`, new RegExp(`\\.node[^{]*\\.selected[^{]*\\.${k}`).test(css), true, "");
     }
 }
+console.log("\n── 三十一、表格路径支持组 + 幂等（照标的 Op L60834-60855）──");
+{
+    const DTI = await bundle("src/app/editor/deriveTableInputs.js", join(HERE, "_gm31.mjs"));
+    const helpers = {
+        configOf: (n) => n.params.protocolParams.table,
+        channelsOf: (n) => n.params.protocolParams.tableInputChannels || [{ id: "input-1" }],
+        isImageCompare: () => false, isMosaic: () => false, isColorRestore: () => false, isGenerator: () => false,
+    };
+    const G = { id: "G", kind: "group", x: 0, y: 0, w: 400, h: 300, params: {} };
+    const mk = (id, gid) => ({ id, kind: "image", groupId: gid, x: 10, y: 10, w: 100, h: 100, result: { nodeId: id, kind: "image", url: "/x" + id }, params: { protocolParams: {} } });
+    const P1 = mk("P1", "G"), P2 = mk("P2", "G");
+    const T = { id: "T", kind: "table", x: 600, y: 0, w: 300, h: 200, inputs: [], params: { protocolParams: { table: { columns: ["a"], rows: [], rowCards: [] }, tableInputChannels: [{ id: "input-1" }] } } };
+    const conns = [{ id: "c1", from: "G", to: "T", fromPort: "", toPort: "input-1", kind: "ref" }];
+    const run = (cards, table) => DTI.deriveTableInputs(table, { cards, connections: conns }, helpers);
+
+    const r1 = run([G, P1, P2, T], T);
+    eq("★组作为上游 → 表格拿到全部成员", (r1.node.inputs || []).map((i) => i.nodeId), ["P1", "P2"], "原来 L189 写死 group?[]:… 一个都拿不到");
+    const r2 = run([G, P1, P2, T], r1.node);
+    eq("★幂等：同样输入再跑不改变", r2.changed, false, "标的 Op L60846 逐位比较 nodeId 序列");
+    const r3 = run([G, P1, { ...P2, groupId: undefined }, T], r1.node);
+    eq("★成员移出组 → 表格输入立刻少一个", (r3.node.inputs || []).map((i) => i.nodeId), ["P1"], "用户实测标的会即时反馈");
+    const r4 = run([G, T], T);
+    eq("空组 → 不产生输入", (r4.node.inputs || []).length, 0, "");
+
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const dti = strip(readFileSync(join(ROOT, "src/app/editor/deriveTableInputs.js"), "utf8"));
+    const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+    eq("deriveTableInputs 展开组成员（不再写死空数组）", /Ne\.kind === "group"[\s\S]{0,120}ctx\.cards\.filter/.test(dti), true, "");
+    eq("deriveTableInputs 有幂等保护（逐位比较 nodeId）", /prevIds\.length !== nextIds\.length \|\| nextIds\.some/.test(dti), true, "★没有它就不能扩触发依赖，会死循环");
+    eq("触发依赖含组归属签名（成员进出也能重算）", /groupSig/.test(stage) && /\}, \[connections, groupSig\]\);/.test(stage), true, "");
+}
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

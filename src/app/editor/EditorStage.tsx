@@ -393,8 +393,27 @@ export function EditorStage({
     };
     /**
      * 连线变化 → 表格 inputs 派生（源码：Xi 建线成功后调 Op(u,c)，c 为 table 时走 Tf L59741）。
-     * 单一 owner：只在连线集合变化时派生，渲染期不再重复计算。
+     *
+     * ★ 2026-11-17 **触发条件扩到"组归属"**（不再只看 connections 引用）。
+     *
+     * 为什么必须扩（用户实测）：
+     *   标的里"组 → 生成图卡"后，把一张参考图从组里移出，生成卡**立刻**不再引用它。
+     *   而我们的成员进出组**不改 connections**，所以 `[connections]` 依赖根本不会触发，
+     *   表格的 inputs 停在旧值 → "移出组了，下游没反应"。
+     *
+     * 为什么现在敢扩：`deriveTableInputs` 已经按标的 `Op` L60837/60846 加了幂等保护
+     *   （逐位比较 inputs 的 nodeId 序列），没有真实变化就返回 `changed:false`，
+     *   不会写回节点 → 不会触发二次重算 → 不会死循环。
+     *   之前不敢扩正是因为那个函数恒返回 `changed:true`。
+     *
+     * 依赖用 `groupSig`（各节点的 组归属签名）而不是整个 nodes：
+     *   · 位置/尺寸/内容变化都不该引起这里重跑（那是 deriver 的事）
+     *   · 只有"谁在哪个组里"变了才需要重算表格输入
      */
+    const groupSig = useMemo(
+        () => nodes.map((n) => `${n.id}>${n.groupId ?? ""}`).join("|"),
+        [nodes],
+    );
     useEffect(() => {
         setNodes((prev) => {
             const ctx = { cards: prev, connections };
@@ -417,7 +436,7 @@ export function EditorStage({
             });
             return touched ? next : prev;
         });
-    }, [connections]);
+    }, [connections, groupSig]);
 
     /**
      * 加载后**全量重算一次**：让所有接收节点按当前来源收敛（历史中间态自愈）。

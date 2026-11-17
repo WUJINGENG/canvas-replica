@@ -186,7 +186,26 @@ export function deriveTableInputs(node, ctx, helpers) {
         if (parseCellPort(ye.toPort)) continue; // 格口连接交给 DH
         if (ye.kind === "flow" && (Ne.kind === "llm" || (pp.pluginGeneratedOutput === true && false))) continue;
         const ce = Math.max(0, channels.findIndex((le) => le.id === ye.toPort));
-        const O = Ne.kind === "group" ? [] : [Ne]; // group 展开未实现
+        /*
+         * ★ 2026-11-17 组展开（照标的 `Op` L60834-60855 的组分支）。
+         *
+         * 原来这里写死 `Ne.kind === "group" ? [] : [Ne]`（注释"group 展开未实现"）——
+         * 后果：**组卡作为上游时一个输入都不产生**，于是
+         *   · 组 → 生成图卡，生成卡拿不到任何参考图（数据从来没进来过）
+         *   · 把图片从组里移出时也就谈不上"消失"（用户实测：标的会立刻反馈，我们的不会）
+         *
+         * 标的的做法（`_a(t)` = 组成员）：
+         *   const M = _a(t);                            // 组成员
+         *   e.inputs = [...e.inputs, ...缺的成员]
+         *   e.inputs = HH(e.inputs, M);                 // 按组顺序规整
+         * 即：**组在上游时，下游拿到的是"成员逐一的输出"，与逐条连线等价。**
+         *
+         * 成员顺序用 array 顺序（与标的 `_a` 一致；组内顺序的视觉化由 groupOrderOf 负责，
+         * 那是排布层的事，不在这里重新发明）。
+         */
+        const O = Ne.kind === "group"
+            ? ctx.cards.filter((c) => c.groupId === Ne.id && c.kind !== "group")
+            : [Ne];
         for (const le of O) {
             const fe = cardOutput(le, helpers);
             if (fe) {
@@ -239,5 +258,28 @@ export function deriveTableInputs(node, ctx, helpers) {
         },
     };
     // syncTableNodeSize 未实现（依赖 LI/Ibe，未读全）→ 不改 w/h
+    /*
+     * ★ 2026-11-17 **幂等保护**（照标的 `Op` L60837/L60846）。
+     *
+     * 原来这里恒 `return { changed: true }` —— 后果有两个：
+     *   ① 上游没变也会被当成"变了"，每次都写回节点 → 触发再次重算 → 死循环
+     *      这就是我上次把触发依赖扩到 nodes 后必须退回 connections 的原因；
+     *   ② 现在组要支持"成员进出即时生效"，触发依赖必须扩到"组归属"，
+     *      没有幂等保护就会无限循环。
+     *
+     * 标的的判据（L60837-60846）：
+     *   const E = e.inputs.map(de => de.nodeId);          // 改动前的身份序列
+     *   ...改写 inputs...
+     *   const W = e.inputs.some((de, se) => de.nodeId !== E[se]);  // 逐位比较
+     *   只有 W 为 true 才 Ru(e, E) 重算并返回 true
+     *
+     * 注意它比的是 **nodeId 序列（含顺序）**，不是内容 —— 与标的一致。
+     * 内容层面的重算由各自的 deriver（review/sheet/...）负责，不在这里重复判。
+     */
+    const prevIds = (node.inputs || []).map((x) => x && x.nodeId);
+    const nextIds = inputs.map((x) => x && x.nodeId);
+    const identitiesChanged =
+        prevIds.length !== nextIds.length || nextIds.some((id, i) => id !== prevIds[i]);
+    if (!identitiesChanged) return { changed: false, node };
     return { changed: true, node: next };
 }
