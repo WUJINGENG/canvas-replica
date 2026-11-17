@@ -960,6 +960,30 @@ export function EditorStage({
             }
             return false;
         },
+        /**
+         * ★ 2026-11-17：**连线契约校验用的上游角色**（唯一解析出口）。
+         *
+         * 角色有两个来源，这里是它们汇合的地方：
+         *   · 单卡 → 查类型表（businessRoleOfType）
+         *   · 组容器 → **继承成员**（用户口径：组只是容器，本身没有业务角色）
+         *
+         * 为什么必须在这里做：只有 EditorStage 同时持有 nodes 与 connections，
+         *   能回答"这个组有哪些成员"。hook 只持单卡几何，让它去遍历节点就是反向依赖。
+         *
+         * 空组 → null（容器还没有内容，不算角色 → 不做契约拦截，但也不放行到业务语义里）。
+         * 成员混角色 → null（建组/拖入时已强制同角色，出现混角色说明是脏数据，宁可不放行）。
+         */
+        roleOf: (cardId) => {
+            const card = nodes.find((n) => n.id === cardId);
+            if (!card) return null;
+            if (card.kind !== "group") return businessRoleOfType(card.nodeType) ?? null;
+            const members = nodes.filter((n) => n.groupId === card.id && n.kind !== "group");
+            if (!members.length) return null;
+            const roles = members.map((m) => businessRoleOfType(m.nodeType)).filter(Boolean) as BusinessRole[];
+            if (!roles.length) return null;
+            const first = roles[0]!;
+            return roles.every((r) => r === first) ? first : null;
+        },
         onSelectCard: (cid) => setSelection([cid]),
         onSelectCardAtStart: (cid) => { if (!selection.includes(cid)) setSelection([cid]); },
         /**

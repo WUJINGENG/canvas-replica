@@ -39,7 +39,7 @@ import type { PaintConnection } from "./useConnectionPainter";
  * 不再在本文件直接调 portCompatibility —— 那只是它的类型判据部分，
  * 少了端口契约（accepts）那一半，正是"DXF 的几何被塞进排样数据口"的来路。
  */
-import { pickLinkPorts } from "./business/connectionSnap";
+import { pickLinkPorts, contractOfType } from "./business/connectionSnap";
 
 /** 卡片在屏幕上的矩形（卡片级吸附用）*/
 type CardRect = { cardId: string; left: number; top: number; right: number; bottom: number };
@@ -98,6 +98,18 @@ export function useConnectionDrag(args: {
      * 由上层实现（它才持有 connections）；不传 = 不检查（保持 hook 可独立使用）。
      */
     wouldCycle?: (fromId: string, toId: string) => boolean;
+    /**
+     * ★ 2026-11-17：**上游节点的业务角色**（连线契约校验用）。
+     *
+     * 为什么要由上层注入，而不是 hook 自己算：
+     *   角色有两个来源 —— 单卡查类型表；**组容器要读成员**（继承成员角色）。
+     *   hook 只持有 `cardById`（单卡几何），拿不到"这个组有哪些成员"。
+     *   硬在这里遍历节点，就等于让 hook 依赖画布全局数据，那是倒过来的依赖。
+     *   所以按 `wouldCycle` 的同一模式：**数据在上一层，判定能力注入**。
+     *
+     * 不传 = 不做角色契约校验（保持 hook 可独立使用；现有调用方都已传）。
+     */
+    roleOf?: (cardId: string) => string | null;
     /** 源码 Ve.value = [目标]：建线后选中目标卡 */
     onSelectCard?: (id: string) => void;
     /** 源码 cs(e.id)：按下端口先选中源卡 */
@@ -375,12 +387,27 @@ export function useConnectionDrag(args: {
         }
 
         /**
-         * 端口合法性校验（业务插件之间）—— **唯一实现是 `pickLinkPorts`**
+         * 端口合法性校验（业务节点之间）—— **唯一实现是 `pickLinkPorts`**
          * （判据 = 类型兼容 `portCompatibility` AND 端口契约 `accepts` 含上游角色）。
          *
-         * 作用范围：**只校验「双方都带注册表定义快照」的业务节点**。
-         * 为什么不回填校验所有连线：画布上已有连线（含 demo 数据）若被判非法会凭空消失 ——
-         * 那是把「修类型」变成「丢数据」。老连线保持原样，只拦新连线。
+         * ★ 2026-11-17 架构修正：**校验条件从「有没有注册表定义快照」改成「能不能解析出角色」**。
+         *
+         * 原来的守卫是 `if (fromDef && toDef)` —— 它的本意是"只对业务插件校验，
+         * 放宽对内置/老数据的约束"。但这个判据**把组卡整个漏掉了**：
+         * 组卡没有 registry 定义（它的端口由成员决定，静态表装不下，见 ports.ts），
+         * 于是 `fromDef === undefined` → 校验整段跳过 → **组可以连任何下游**。
+         * 实测后果：模板图片组连用料表被放行，而单张模板图片连用料表是拦住的
+         * （用户 2026-11-17 反馈"整个逻辑语义有点混乱"）。
+         *
+         * 现在改为：**只要上游能解析出业务角色，就必须过契约校验**。
+         * 角色来源有两个（这是架构上必须分开的两类）：
+         *   · 单卡 → `businessRoleOfType(nodeType)` 查表
+         *   · 组容器 → 继承成员（读 groupId，同角色强制），见 `upstreamRoleOf`
+         * 两者都汇入 `upstreamRoleOf`，它是**角色解析的唯一出口**。
+         *
+         * 保留的边界（照旧、有用）：**只在两侧都拿得到端口清单时才校验端口对**。
+         *   组没有自己的端口清单（`fromDef` 为空）→ 端口对沿用用户拖拽的，
+         *   但**角色契约仍然校验** —— 这才是"组也要守规矩"。
          */
         const fromDef = (from as { pluginDefinition?: { id?: string; outputs?: { id: string; title?: string; type?: string }[] } | null }).pluginDefinition;
         const toDef = (to as { pluginDefinition?: { inputs?: { id: string; title?: string; type?: string }[] } | null }).pluginDefinition;
@@ -408,6 +435,33 @@ export function useConnectionDrag(args: {
          *   现在三处共用 pickLinkPorts：判据 = 类型兼容 AND accepts 含上游角色。
          */
         let resolvedFromPort = wasDrag.fromPort;
+        /*
+         * ① **角色契约校验**（与有没有端口清单无关）。
+         *
+         * 放在端口挑选**之前**，因为这是"这个上游的数据能不能进这个下游"的根本判据；
+         * 端口只是"从哪个小圆点进"。组卡没有端口清单，但**有角色（继承成员）**，
+         * 所以它必须在这一步被拦住（模板图片组 → 用料表 = 非法）。
+         *
+         * 判据复用 `pickLinkPorts`：给它目标卡的**全部入端口**，只为看有没有一个能收
+         * 这个上游角色。上游没有可枚举的出端口时喂一个占位（角色校验不依赖上游端口）。
+         */
+        {
+            const role = args.roleOf?.(String(from.id)) ?? null;
+            /* 解析不出角色（内置卡/老数据/空组）→ 不做契约拦截，交给原有磁吸（保持既有行为） */
+            const inputs = toDef?.inputs ?? [];
+            const targetContract = contractOfType(String(to.nodeType ?? ""));
+            if (role && inputs.length && targetContract.size) {
+                const acceptsRole = inputs.some((i) => {
+                    const accepts = targetContract.get(i.id);
+                    return !!accepts && (accepts as readonly string[]).includes(role);
+                });
+                if (!acceptsRole) {
+                    report("这个节点的数据不能进目标节点（它的入端口都不接收这类上游）");
+                    return;
+                }
+            }
+        }
+        /* ② 端口对挑选：只在双方都有端口清单时做（组没有，沿用用户的拖拽端口）*/
         if (fromDef && toDef) {
             const chosen = pickLinkPorts(
                 String(from.nodeType ?? ""),

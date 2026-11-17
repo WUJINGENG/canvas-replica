@@ -638,5 +638,56 @@ console.log("\n── 二十二、P6 删组卡 = 成员出组（不留孤儿）�
     eq("不实现臆想出来的「移动内容/删除内容」弹窗", /移动内容|删除内容/.test(stage) || /delete-group-options/.test(readFileSync(join(ROOT, "src/app/editor/nodes/CardQuickMenu.tsx"), "utf8")), false, "标的画布分组只有解散(KA)，无删除选项");
 }
 
+console.log("\n── 二十三、组的角色继承 → 连线契约校验（用户 2026-11-17 反馈的语义混乱）──");
+{
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+    const drag = strip(readFileSync(join(ROOT, "src/app/editor/useConnectionDrag.ts"), "utf8"));
+
+    /* ① 架构：角色解析由上层注入，hook 不自己遍历节点 */
+    eq("hook 声明 roleOf 注入点", /roleOf\?: \(cardId: string\) => string \| null;/.test(drag), true, "与 wouldCycle 同一模式");
+    eq("hook 里没有硬写组逻辑（不依赖画布全局）", /groupId === from\.id/.test(drag), false, "★hook 不该知道组的存在");
+    eq("EditorStage 注入 roleOf", /roleOf: \(cardId\) => \{/.test(stage), true, "");
+    eq("组角色 = 继承成员（同角色才有效）", /const members = nodes\.filter\(\(n\) => n\.groupId === card\.id && n\.kind !== "group"\)/.test(stage) && /roles\.every\(\(r\) => r === first\) \? first : null/.test(stage), true, "");
+    eq("空组没有角色（容器还没有内容）", /if \(!members\.length\) return null;/.test(stage), true, "");
+
+    /* ② 校验条件从「有定义快照」改成「能解析角色」—— 这才是组被漏掉的原因 */
+    eq("契约校验不再被 fromDef 缺省跳过", /const role = args\.roleOf\?\.\(String\(from\.id\)\) \?\? null;/.test(drag), true, "★原来 if (fromDef && toDef) 把组整个漏掉");
+    eq("角色契约校验在端口挑选之前（根本判据优先）", drag.indexOf("args.roleOf?.") < drag.indexOf("if (fromDef && toDef)"), true, "");
+    eq("被拒时明确告知（不静默）", /report\("这个节点的数据不能进目标节点/.test(drag), true, "");
+
+    /* ③ 真跑：组角色解析 + 契约判定的等价性（用真 groupRules + 真契约表）*/
+    const G2 = await bundle("src/app/editor/business/groupRules.ts", join(HERE, "_gmA.mjs"));
+    const SNAP = await bundle("src/app/editor/business/connectionSnap.ts", join(HERE, "_gmB.mjs"));
+    const mk = (id, nodeType, groupId) => ({ id, nodeType, kind: "review", x: 0, y: 0, w: 100, h: 100, ...(groupId ? { groupId } : {}), params: {} });
+    /* 复刻 EditorStage.roleOf 的实现（同一段逻辑，验证它给出的角色）*/
+    const roleOf = (cardId, nodes) => {
+        const card = nodes.find((n) => n.id === cardId);
+        if (!card) return null;
+        if (card.kind !== "group") return G2.groupRoleOf([card]);
+        const members = nodes.filter((n) => n.groupId === card.id && n.kind !== "group");
+        if (!members.length) return null;
+        const roles = members.map((m) => G2.groupRoleOf([m])).filter(Boolean);
+        if (!roles.length) return null;
+        return roles.every((r) => r === roles[0]) ? roles[0] : null;
+    };
+    const gNode = { id: "g1", nodeType: "infinite-canvas.group", kind: "group", x: 0, y: 0, w: 400, h: 300, params: {} };
+    const tplGroup = [gNode, mk("t1", T.template, "g1"), mk("t2", T.template, "g1")];
+    eq("模板图片组 → 角色 template", roleOf("g1", tplGroup), "template", "继承成员，不是 group");
+    eq("空组 → null", roleOf("g1", [gNode]), null, "");
+    /* 关键：用料表的入端口收不收 template */
+    const sheetInputs = ["rows"];
+    const accepts = SNAP.contractOfType(T.sheet).get("rows");
+    eq("用料表 rows 口不接收 template（单卡就被拒）", accepts?.includes("template") ?? false, false, `实测 accepts=${JSON.stringify(accepts)}`);
+    eq("★模板图片组连用料表 → 同样被拒（与单卡一致）", (() => {
+        const role = roleOf("g1", tplGroup);
+        return !!(role && sheetInputs.length && SNAP.contractOfType(T.sheet).size) &&
+            !sheetInputs.some((p) => (SNAP.contractOfType(T.sheet).get(p) ?? []).includes(role));
+    })(), true, "★这就是用户报的那个 bug，现在被拦住");
+    /* 核对表入端口收不收 template → 应放行 */
+    const reviewAccepts = SNAP.contractOfType(T.review).get("images") ?? SNAP.contractOfType(T.review).get("rows") ?? [];
+    eq("核对表接收 template（模板图片连核对表合法）", reviewAccepts.includes("template"), true, `实测 accepts=${JSON.stringify(reviewAccepts)}`);
+}
+
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

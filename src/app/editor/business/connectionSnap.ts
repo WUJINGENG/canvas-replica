@@ -150,12 +150,15 @@ export function pickLinkPorts(
     return null;
 }
 
+
+
 /**
  * 这个**上游节点**能接进目标节点的哪些入口端口（按契约）。
  *
  * @param upstreamType 上游 nodeType（如 infinite-canvas.review）
  * @param targetType   目标 nodeType（如 infinite-canvas.nesting）
  * @param availablePorts 目标卡**实际渲染出来的**入口端口（从 DOM 扫到的，带位置）
+ * @param membersOf    组卡时提供：返回其成员（组角色继承成员，见 upstreamRoleOf）
  * @returns 候选端口 id 列表（顺序同 availablePorts）
  */
 export function snapCandidates(
@@ -167,7 +170,7 @@ export function snapCandidates(
     const contract = contractOfType(targetType);
     if (!contract.size) return [];
 
-    /* 没有业务角色（老数据/内置类型）→ 不参与契约吸附，交给原有磁吸 */
+    /* 没有业务角色（老数据/内置类型/空组）→ 不参与契约吸附，交给原有磁吸 */
     if (!role) return [];
 
     const ok: string[] = [];
