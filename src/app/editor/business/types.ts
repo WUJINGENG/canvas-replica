@@ -57,6 +57,27 @@ export type BusinessRole =
     | "transform";
 
 /**
+ * 业务角色的**中文名**（唯一一份）。
+ *
+ * 为什么要单独成表而不是各处写死：分组摘要要显示「核对表 3 · 轮廓 2」、
+ *   建组提示要说「已排除 N 张非业务卡」、菜单与断言都要引用同一个名字。
+ *   散着写就会出现「review / 核对表 / 校对表」三种叫法。
+ *
+ * ★ 加新 role 时必须在这里补一行 —— 漏了会退化成显示英文 role（比空着更难查）。
+ */
+export const BUSINESS_ROLE_LABEL: Record<BusinessRole, string> = {
+    product: "产品主图",
+    template: "模板图片",
+    dxf: "DXF 图纸",
+    review: "核对表",
+    sheet: "用料表",
+    nesting: "排版",
+    bom: "BOM",
+    contour: "轮廓",
+    transform: "变换",
+};
+
+/**
  * 附件（原图存后端附件仓库，节点只存相对路径）。
  * 字段口径照源项目 `types/canvas.ts` 的 CanvasAttachmentFile。
  */

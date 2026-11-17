@@ -93,6 +93,26 @@ export function businessRoleOfType(nodeType: string | null | undefined): Busines
     return BUSINESS_ROLE_OF_TYPE[nodeType] ?? null;
 }
 
+/**
+ * 按业务角色反查节点类型（`BUSINESS_ROLE_OF_TYPE` 的反向索引）。
+ *
+ * ★ 为什么必须由原表**生成**而不是再写一张：
+ *   组的下游要按角色查（见 business/groupRules.ts —— 同角色才能成组，
+ *   所以"组的下游"= "该角色节点的下游"）。如果这里手抄一份 role→type 表，
+ *   将来加业务节点只改 BUSINESS_ROLE_OF_TYPE，反查表就会漏 —— 组连不上新节点，
+ *   而且现象是"菜单里不给建这条线"，很难查（本项目最忌讳的"连了但什么都不发生"）。
+ *
+ * 一个角色只对应一个类型（原表本身是 type→role 的函数），所以反查取第一个命中即可；
+ * 若将来某角色有多个类型，这里会返回第一个 —— 那是**该改原表设计**的信号，不是这里兜底。
+ */
+export function nodeTypeOfRole(role: BusinessRole | null | undefined): string | null {
+    if (!role) return null;
+    for (const [type, r] of Object.entries(BUSINESS_ROLE_OF_TYPE)) {
+        if (r === role) return type;
+    }
+    return null;
+}
+
 export const BUSINESS_FLOW: Record<string, readonly string[]> = {
     [BUSINESS_NODE_TYPES.productImage]: [BUSINESS_NODE_TYPES.templateImage, BUSINESS_NODE_TYPES.dxf],
     [BUSINESS_NODE_TYPES.templateImage]: [BUSINESS_NODE_TYPES.review, FUTURE_NODE_TYPES.contour],

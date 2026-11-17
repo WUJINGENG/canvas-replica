@@ -1,0 +1,124 @@
+/**
+ * assert-group.mjs —— 分组卡片规则层（2026-11-17 用户定稿：折叠语义 + 同角色成组）
+ *
+ * 【口径】
+ *  ① 连线 = 标的的**折叠**：画布上 1 条线（组→下游），下游收到组内每一张卡。
+ *     不选"快捷创建 N 条线"，因为那种做法下后来加进组的卡不会自动连到下游。
+ *  ② 同角色才能成组 → 组的下游永远唯一。
+ *  ③ 组的下游**不另写表**，直接查 BUSINESS_FLOW（否则第二个 owner 必漂移）。
+ *  ④ 组角色**不存字段**，由子卡现算（存了就会有"成员变了 role 没跟着变"）。
+ *  ⑤ 只有业务节点能入组。
+ *
+ * 【阶段】本脚本先锁 S1 规则层；S2 折叠展开、S3 解散还原、S4 UI 各自补条目。
+ */
+import { execFileSync } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(HERE, "..");
+
+let pass = 0;
+const fails = [];
+const eq = (name, a, b, ev) => {
+    const same = JSON.stringify(a) === JSON.stringify(b);
+    if (same) {
+        pass += 1;
+        console.log(`  ✅ ${name}${ev ? `  [${ev}]` : ""}`);
+    } else {
+        fails.push(name);
+        console.log(`  ❌ ${name}${ev ? `  [${ev}]` : ""}\n      期望 ${JSON.stringify(b)}\n      实际 ${JSON.stringify(a)}`);
+    }
+};
+
+async function bundle(entry, out) {
+    execFileSync("npx", ["esbuild", join(ROOT, entry), "--bundle", "--platform=node", "--format=esm", "--external:react", "--external:react-dom", "--loader:.css=empty", `--outfile=${out}`], { cwd: ROOT, stdio: "pipe", shell: true });
+    const m = await import(pathToFileURL(out).href + "?t=" + Date.now());
+    if (existsSync(out)) unlinkSync(out);
+    return m;
+}
+
+const G = await bundle("src/app/editor/business/groupRules.ts", join(HERE, "_gm1.mjs"));
+
+/* 造节点：nodeType 决定角色（BUSINESS_ROLE_OF_TYPE）*/
+const T = {
+    review: "infinite-canvas.review",
+    sheet: "infinite-canvas.sheet",
+    contour: "infinite-canvas.contour",
+    nesting: "infinite-canvas.nesting",
+    template: "infinite-canvas.template-image",
+    image: "infinite-canvas.image",
+};
+const mk = (nodeType, x, y, w = 300, h = 200) => ({ id: `${nodeType}-${x}-${y}`, nodeType, kind: "card", x, y, w, h, params: {} });
+
+console.log("\n── 一、组角色：同角色才有值，混了/含非业务卡就 null ──");
+eq("三张核对表 → review", G.groupRoleOf([mk(T.review, 0, 0), mk(T.review, 400, 0), mk(T.review, 800, 0)]), "review", "");
+eq("混了核对表+轮廓 → null（口径②）", G.groupRoleOf([mk(T.review, 0, 0), mk(T.contour, 400, 0)]), null, "");
+eq("含非业务节点（image）→ null（口径⑤）", G.groupRoleOf([mk(T.review, 0, 0), mk(T.image, 400, 0)]), null, "");
+eq("空组 → null（没成员就没角色，不猜）", G.groupRoleOf([]), null, "");
+
+console.log("\n── 二、组的下游：查 BUSINESS_FLOW，不另写表 ──");
+eq("核对表组 → 轮廓/用料表/排版", [...G.groupDownstreamOf([mk(T.review, 0, 0), mk(T.review, 400, 0)])].sort(), [T.contour, T.nesting, T.sheet].sort(), "★与单张核对表的下游一致");
+eq("模板图片组 → 核对表/轮廓", [...G.groupDownstreamOf([mk(T.template, 0, 0), mk(T.template, 400, 0)])].sort(), [T.contour, T.review].sort(), "用户场景 1");
+eq("轮廓组 → 排版", [...G.groupDownstreamOf([mk(T.contour, 0, 0), mk(T.contour, 400, 0)])], [T.nesting], "用户场景 3");
+eq("排版组 → 变换", G.groupDownstreamOf([mk(T.nesting, 0, 0), mk(T.nesting, 400, 0)])?.length, 1, "用户场景 4");
+eq("混角色的组 → null（不是空数组，两者语义不同）", G.groupDownstreamOf([mk(T.review, 0, 0), mk(T.contour, 400, 0)]), null, "null=组不合法；[]=没有下游");
+
+console.log("\n── 三、组框公式（逐条对应标的 L41646-41657）──");
+{
+    const kids = [mk(T.review, 100, 100, 300, 200), mk(T.review, 500, 400, 300, 200)];
+    const b = G.groupBoundsOf(kids, (n) => n.h);
+    eq("x = min(子卡x) − 18", b.x, 100 - 18, "");
+    eq("y = min(子卡y) − 52 − 18", b.y, 100 - 52 - 18, "52 是头部高度");
+    eq("w = max(280, 跨度 + 36)", b.w, 800 - 100 + 36, "");
+    eq("h = max(180, 跨度 + 52 + 36)", b.h, 600 - 100 + 52 + 36, "");
+    eq("空组返回 null（不给一个默认框骗人）", G.groupBoundsOf([]), null, "");
+    /* 最小尺寸兜底 */
+    const tiny = G.groupBoundsOf([mk(T.review, 0, 0, 50, 40)], (n) => n.h);
+    eq("单张小卡也要有最小宽 280", tiny.w, 280, "");
+    eq("单张小卡也要有最小高 180", tiny.h, 180, "");
+}
+
+console.log("\n── 四、±1px 不写回（防抖，标的 L41658）──");
+eq("差 1px → 不写回", G.groupBoundsChanged({ x: 100, y: 100, w: 400, h: 300 }, { x: 101, y: 100, w: 400, h: 300 }), false, "");
+eq("差 2px → 写回", G.groupBoundsChanged({ x: 100, y: 100, w: 400, h: 300 }, { x: 102, y: 100, w: 400, h: 300 }), true, "");
+eq("只有高度变也要写回", G.groupBoundsChanged({ x: 100, y: 100, w: 400, h: 300 }, { x: 100, y: 100, w: 400, h: 320 }), true, "");
+
+console.log("\n── 五、摘要按业务角色计数（口径换成我们的表）──");
+eq("三张核对表", G.groupSummaryOf([mk(T.review, 0, 0), mk(T.review, 1, 0), mk(T.review, 2, 0)]), "核对表 3", "");
+eq("核对表 2 + 用料表 1（顺序固定，不随插入序变）", G.groupSummaryOf([mk(T.sheet, 0, 0), mk(T.review, 1, 0), mk(T.review, 2, 0)]), "核对表 2 · 用料表 1", "");
+eq("空组", G.groupSummaryOf([]), "暂无业务节点", "");
+/* ⚠ 判据必须跑在**剥离注释后**的代码上 —— 本项目已三次栽在"注释里引用旧代码，断言以为它还在" */
+    const gnode = readFileSync(join(ROOT, "src/app/editor/nodes/GroupNode.tsx"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    eq("原来写死的「暂无可输出内容」已不在代码里", gnode.includes("暂无可输出内容"), false, "已改走 groupSummaryOf");
+    eq("摘要确实调用规则层（不是卡片自己拼）", /groupSummaryOf\(children\)/.test(gnode), true, "");
+
+console.log("\n── 六、建组校验的三条拒绝路径（提示必须不同）──");
+{
+    const one = G.evaluateGroupMembers([mk(T.review, 0, 0)]);
+    eq("只选 1 张 → 拒绝", one.ok, false, "");
+    eq("提示说「至少两张」", one.message.includes("至少需要两张"), true, "");
+    const mixed = G.evaluateGroupMembers([mk(T.review, 0, 0), mk(T.contour, 400, 0)]);
+    eq("混角色 → 拒绝", mixed.ok, false, "");
+    eq("提示列出混了哪几类", mixed.message.includes("核对表") && mixed.message.includes("轮廓"), true, `实测：${mixed.message}`);
+    const withImage = G.evaluateGroupMembers([mk(T.review, 0, 0), mk(T.review, 400, 0), mk(T.image, 800, 0)]);
+    eq("混入非业务卡 → 排除它、照常建组", withImage.ok, true, "口径⑤：不静默吞掉，但也不拦路");
+    eq("被排除的要报出来", withImage.excluded.length, 1, "");
+    eq("included 只含业务卡", withImage.included.length, 2, "");
+    eq("角色仍是 review", withImage.role, "review", "");
+}
+
+console.log("\n── 七、owner 唯一性（源码级）──");
+{
+    const rules = readFileSync(join(ROOT, "src/app/editor/business/groupRules.ts"), "utf8");
+    const flow = readFileSync(join(ROOT, "src/app/editor/business/businessFlow.ts"), "utf8");
+    eq("组下游查 BUSINESS_FLOW，没有第二张表", /GROUP_DOWNSTREAM\s*=|const groupDownstreamTable/.test(rules), false, "★出现就是第二个 owner");
+    eq("groupDownstreamOf 走 nodeTypeOfRole + BUSINESS_FLOW", /BUSINESS_FLOW\[type\]/.test(rules), true, "");
+    eq("nodeTypeOfRole 由 BUSINESS_ROLE_OF_TYPE 生成（不手抄）", /Object\.entries\(BUSINESS_ROLE_OF_TYPE\)/.test(flow), true, "");
+    eq("组角色不存字段", /group\.role|business\.group\?\.\s*role/.test(rules), false, "★存了就会有成员/角色不同步");
+    eq("角色中文名只有一份", (readFileSync(join(ROOT, "src/app/editor/business/types.ts"), "utf8").match(/export const BUSINESS_ROLE_LABEL/g) ?? []).length, 1, "");
+}
+
+console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
+if (fails.length) process.exit(1);
