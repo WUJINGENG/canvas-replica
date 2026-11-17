@@ -3802,3 +3802,103 @@ button.bom-alert:disabled {
     color: var(--ink-faint);
     font-size: 9.5px;
 }
+
+
+/* ══════════════════════════════════════════════════════════════════
+ * 分组卡片（group-node）全套样式 —— 2026-11-17 补齐
+ *
+ * 原来整个文件只有 1 处 group-node（压缩行里的基础样式），标的有 15 处。
+ * 也就是说：选中态、拖入高亮、头部、输入框、空态**全都没移植**，
+ * 所以"拖卡片进组时组框变绿"这个反馈根本不可能出现 —— 类名 NodeCard 早就
+ * 支持了（L111 dropTarget / L138 "drop-target"），只是没人传值、也没样式。
+ *
+ * 逐条照标的 03-样式与入口\css\rrBi3HVh.css（scope 标记换成我们的 11564ed9）。
+ * ══════════════════════════════════════════════════════════════════ */
+.group-node[data-v-11564ed9] {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    border: 1.5px solid color-mix(in srgb, var(--ink-faint) 48%, transparent);
+    border-radius: 18px;
+    background: var(--canvas-group-node-surface);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--solid) 48%, transparent);
+    /* 过渡是标的自带的：拖入/移出时颜色渐变，不是硬跳 */
+    transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+/* 选中态（蓝）—— 与拖入态（绿）必须能区分开，否则用户分不清"我选中了它"还是"我要进它" */
+.node.kind-group.selected[data-v-11564ed9] { z-index: 0 }
+.node.kind-group.selected .group-node[data-v-11564ed9] {
+    border-color: #2698ff;
+    box-shadow: 0 0 0 2px color-mix(in srgb, #2698ff 20%, transparent),
+        inset 0 0 0 1px color-mix(in srgb, var(--solid) 55%, transparent);
+}
+
+/* ★ 拖入态（绿）：拖动中有卡片压着本组框 */
+.node.kind-group.drop-target .group-node[data-v-11564ed9] {
+    border-color: #22a467;
+    background: color-mix(in srgb, #22c55e 9%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, #22c55e 15%, transparent),
+        inset 0 0 0 1px color-mix(in srgb, #22c55e 26%, transparent);
+}
+
+.group-node-head[data-v-11564ed9] {
+    height: 52px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 0 11px 0 14px;
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+    background: color-mix(in srgb, var(--solid) 70%, transparent);
+    cursor: grab;
+    -webkit-user-select: none;
+    user-select: none;
+}
+.group-node-head > span[data-v-11564ed9] { display: grid; width: 18px; height: 18px; place-items: center; color: var(--ink-soft) }
+.group-node-head > span svg { width: 100%; height: 100%; fill: currentColor }
+.group-node-head input[data-v-11564ed9] {
+    field-sizing: content;
+    width: auto;
+    min-width: 56px;
+    max-width: 240px;
+    flex: 0 1 auto;
+    border: 1px solid transparent;
+    outline: 0;
+    border-radius: 6px;
+    padding: 5px;
+    background: transparent;
+    color: var(--ink);
+    font: 700 13px/1 inherit;
+    cursor: text;
+    -webkit-user-select: text;
+    user-select: text;
+}
+.group-node-head input[data-v-11564ed9]:hover { background: color-mix(in srgb, var(--control-hover) 70%, transparent) }
+.group-node-head input[data-v-11564ed9]:focus {
+    border-color: color-mix(in srgb, var(--accent) 38%, transparent);
+    background: var(--solid);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.group-head-drag-space[data-v-11564ed9] { min-width: 32px; height: 100%; flex: 1 }
+.group-node-head small[data-v-11564ed9] { color: var(--ink-faint); font-size: 10px; white-space: nowrap }
+
+.group-node-empty[data-v-11564ed9] {
+    position: absolute;
+    top: 52px;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: grid;
+    place-items: center;
+    color: var(--ink-faint);
+    font-size: 11px;
+    opacity: 0.55;
+    cursor: grab;
+    -webkit-user-select: none;
+    user-select: none;
+}
+.group-node-empty[data-v-11564ed9]:active { cursor: grabbing }
+/* 拖入时空态文案也变绿（标的同条）*/
+.node.kind-group.drop-target .group-node-empty[data-v-11564ed9] { color: #178653; opacity: 1 }
+.group-resize[data-v-11564ed9] { --resize-accent: #64748b }

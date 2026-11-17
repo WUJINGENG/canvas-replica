@@ -64,7 +64,7 @@ import { businessOf, BUSINESS_ROLE_LABEL, type BusinessRole } from "./business/t
 import { layoutModelOf } from "./business/flow/queries";
 import { pickLinkPorts } from "./business/connectionSnap";
 import { makeConnection } from "./business/relations";
-import { restoreGroupLines, evaluateGroupMembers, groupBoundsOf } from "./business/groupRules";
+import { restoreGroupLines, evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, canDropIntoGroup } from "./business/groupRules";
 import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
@@ -229,6 +229,8 @@ export function EditorStage({
     if (!historyRef.current) historyRef.current = new CanvasHistory();
     /** 选中的连线（源码 na.value） */
     const [selectedConnection, setSelectedConnection] = useState<string | null>(null);
+    /* ★ 2026-11-17（S6-3）：拖动中当前压着哪个组框（只为绿色高亮，不改数据）*/
+    const [dropTarget, setDropTarget] = useState<string | null>(null);
     /**
      * 已折叠的 Agent 运行 id 列表 —— 源码 Wo（L40344 `const Wo = P([])`）与
      * gi(agentRunId)（L40345：已存在则移除，否则加入）。属 UI 层状态，不进文档。
@@ -1459,13 +1461,108 @@ export function EditorStage({
     };
 
     /**
-     * 一键整理（源码 Qh L41552-41660）。
+     * ★ 2026-11-17（S6-2）：松手提交「拖入 / 拖出分组」。
+     *
+     * 照标的 `s0` L65047-65080 四条行为，逐条对应：
+     *   ① 命中组框 → 入组（L65064 `g.groupId = k.id`）
+     *   ② **没命中 → 出组**（L65066 `delete g.groupId`）
+     *      —— 这是用户批准保留的标的行为（我上一轮建议过"拖出不算出组"，那是错的，已撤回）
+     *   ③ 拖的是组卡本身时不动它的成员（L65058 的两个排除条件）
+     *   ④ 涉及的组（**旧组和新组都要**）重算组框，并沿 groupId 递归到祖先组（`Kg` L51062-51072）
+     *
+     * 再加一条我们自己的规则（用户批准「冲突1 甲」）：
+     *   ⑤ 入组前校验同角色；不合格**拒绝并 toast**，不静默不进。
+     *
+     * ★ 为什么先算再写而不是 `setNodes(prev => …)`：
+     *   拒绝提示要在写入之后立刻发，而 React 的 updater 在渲染期才执行 ——
+     *   在 updater 里给变量赋值再读，读到的永远是初始值（而且 StrictMode 下 updater 跑两遍）。
+     *   这里拖动中组框位置本身没变（除非拖的是组卡，那条走 ③ 排除），
+     *   所以用当前 `nodes` + `items`（最终坐标）先算出全部变化，再一次性写入，语义与标的等价。
+     */
+    const commitGroupMembership = (items: readonly { id: string; x: number; y: number }[]) => {
+        const byId = new Map(nodes.map((n) => [n.id, n]));
+        const visualH = (n: NodeModel) => visualHeightOf(n, measured[n.id] ?? null);
+        const groupRects = nodes
+            .filter((n) => n.kind === "group")
+            .map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: visualH(n) }));
+        if (!groupRects.length) return; // 画布上没有组 → 这件事根本不发生，不空跑一遍 map
+
+        let denied: string | null = null;
+        const touchedGroups = new Set<string>();
+        const updates = new Map<string, Partial<NodeModel>>();
+
+        for (const it of items) {
+            const node = byId.get(it.id);
+            if (!node || node.kind === "group") continue; // ③ 组卡自己：不动成员
+            const hit = groupHitOf(
+                { id: node.id, x: it.x, y: it.y, w: node.w, h: visualH(node) },
+                groupRects,
+                (id) => byId.get(id),
+            );
+            const before = node.groupId;
+            if (!hit) {
+                /* ② 没命中任何组框 → 出组（原来在组里的才要动）*/
+                if (!before) continue;
+                updates.set(node.id, { groupId: undefined });
+                touchedGroups.add(before); // ④ 旧组要重算
+                continue;
+            }
+            if (before === hit.id) continue; // 本来就在这组里，不算变化
+            /* ⑤ 同角色校验（口径①）：组里已有成员时以它们为准，空组接受任何业务卡 */
+            const members = nodes.filter((m) => m.groupId === hit.id && m.id !== node.id);
+            const deny = canDropIntoGroup(
+                [businessRoleOfType(node.nodeType)],
+                members.map((m) => businessRoleOfType(m.nodeType)),
+                (role) => BUSINESS_ROLE_LABEL[role],
+            );
+            if (deny) {
+                denied = deny;
+                continue; // 拒绝：位置照提交，但不进组（用户看得见卡停在原地附近，同时拿到原因）
+            }
+            updates.set(node.id, { groupId: hit.id });
+            if (before) touchedGroups.add(before);
+            touchedGroups.add(hit.id);
+        }
+
+        if (!updates.size && !denied) return;
+        setNodes((prev) => {
+            const next = prev.map((n) => {
+                const u = updates.get(n.id);
+                return u ? { ...n, ...u, updatedAt: Date.now() } : n;
+            });
+            /* ④ 重算被涉及的组框，并沿 groupId 递归到祖先（标的 Kg L51062-51072 带防环）*/
+            const byIdNext = new Map(next.map((n) => [n.id, n]));
+            const queue = [...touchedGroups];
+            const seen = new Set<string>();
+            while (queue.length) {
+                const gid = queue.shift() as string;
+                if (seen.has(gid)) continue;
+                seen.add(gid);
+                const g = byIdNext.get(gid);
+                if (!g || g.kind !== "group") continue;
+                const kids = next.filter((c) => c.groupId === gid);
+                const b = groupBoundsOf(kids, visualH);
+                if (b && groupBoundsChanged({ x: g.x, y: g.y, w: g.w, h: g.h }, b)) {
+                    Object.assign(g, b, { updatedAt: Date.now() });
+                }
+                /* 组卡自己也有父组 → 父组同样要跟着长大（嵌套将来的路，现在就走通）*/
+                if (g.groupId) queue.push(g.groupId);
+            }
+            return next;
+        });
+        if (denied) setToast(denied);
+        onSave();
+    };
+
+    /**
      *
      * ★ 2026-11-17 从 StageMinimap 的 onOrganize 回调里**抽出来**，因为现在有两个入口：
      *   ① 小地图/工具条的「整理」（作用域 = 当前选中，没选就整理全画布）
      *   ② 分组卡右键菜单的「一键整理分组内容」（L68460）—— 这个按钮之前**没有 handler**，
      *      点了什么都不发生（本项目明令禁止"界面有按钮、没报错、数据没动"）。
      *   两个入口共用这一个函数：算法、策略游标、存档、提示全在一处，不写第二套。
+     *
+     * 一键整理（源码 Qh L41552-41660）。
      *
      * 作用域不需要自己过滤组成员：organize.js 已移植标的的**归并规则**
      *   （L27 = 标的 L41570 `be.groupId || be.id`：选中的卡若属于某组，用组 id 代表它；
@@ -1543,6 +1640,8 @@ export function EditorStage({
          */
         onDragMove: (ids, dx, dy, items) => {
             if (items && items.length) {
+                /* ★ 2026-11-17（S6-2）：同一批最终坐标先提交分组归属，再写位置 —— 见 commitGroupMembership */
+                commitGroupMembership(items);
                 const byId = new Map(items.map((it) => [it.id, it]));
                 setNodes((prev) =>
                     prev.map((n) => {
@@ -1577,6 +1676,31 @@ export function EditorStage({
              */
             dragTransientRef.current = { ids: new Set(ids), dx, dy };
             dragRepaintRef.current?.();
+            /*
+             * ★ 2026-11-17（S6-3）：拖动中算"现在压着哪个组框"，用于绿色高亮。
+             *   照标的 L64986-64990 —— `if (Cn.value !== k) Cn.value = k`：**只在变化时写**，
+             *   否则每帧 setState 会把整棵卡片树重渲染（拖动就卡了）。
+             *   这里只是视觉；真正入组以松手时的 commitGroupMembership 为准
+             *   （标的也是拖动用 HE、提交用 vC，两边同一判据但各算一次）。
+             */
+            const byId = new Map(nodes.map((n) => [n.id, n]));
+            const groupRects = nodes
+                .filter((n) => n.kind === "group")
+                .map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: visualHeightOf(n, measured[n.id] ?? null) }));
+            let hit: string | null = null;
+            if (groupRects.length) {
+                /* 标的用单值 Cn（一次只高亮一个组）；多选时以第一张非组卡为准 */
+                const card = ids.map((id) => byId.get(id)).find((n) => n && n.kind !== "group");
+                if (card) {
+                    const g = groupHitOf(
+                        { id: card.id, x: card.x + dx, y: card.y + dy, w: card.w, h: visualHeightOf(card, measured[card.id] ?? null) },
+                        groupRects,
+                        (id) => byId.get(id),
+                    );
+                    hit = g?.id ?? null;
+                }
+            }
+            setDropTarget((prev) => (prev === hit ? prev : hit));
         },
         /* 命令式更新参考线：只重渲染那两个 div，不重渲染卡片树 */
         onGuides: (g) => guideHandleRef.current?.set(g),
@@ -1814,6 +1938,8 @@ export function EditorStage({
         onDragEnd: () => {
             // 第二阶段：提交。位置已在 state 里，这里只清掉拖拽基准
             dragBase.current = null;
+            /* ★ 松手清高亮（标的 L65019/L65120 `Cn.value = null`）*/
+            setDropTarget(null);
             /*
              * ★ 清 transient 位移（2026-11-11）
              *   松手后数据里的坐标已经更新 → 若不清，painter 会把位移**再加一遍**，
@@ -2024,6 +2150,8 @@ export function EditorStage({
                                      *   不需要在这里再写一套组内布局。
                                      */
                                     onArrange={n.kind === "group" ? () => runOrganize([n.id]) : undefined}
+                    /* ★ 2026-11-17（S6-3）：拖动中有卡片压着这个组框 → 绿色高亮（标的 .drop-target）*/
+                    dropTarget={dropTarget === n.id}
                                     onOpenCard={() => openCardByDoubleClick(n.id)}
                                     onCardPointerDown={(e) => stagePointerDownRef.current?.(e.nativeEvent)}
                                     onCardContextMenu={(e) => {

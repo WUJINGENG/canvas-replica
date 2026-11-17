@@ -378,5 +378,39 @@ console.log("\n── 十五、S6 命中判定（照标的 vC L64661-64664 矩�
     eq("拖两张不同角色的卡进同一个组 → 拒绝", G.canDropIntoGroup(["review", "sheet"], [], label), "这个组是「核对表」组，只能放同类卡", "多选一起拖也不能混");
 }
 
+console.log("\n── 十六、S6 拖入链路接通了（源码级；交互交用户手测）──");
+{
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+    const ncard = strip(readFileSync(join(ROOT, "src/app/editor/nodes/NodeCard.tsx"), "utf8"));
+    const css = readFileSync(join(ROOT, "src/styles/canvas-app.css"), "utf8");
+
+    /* ① 拖动中的高亮 */
+    eq("有 dropTarget 状态", /const \[dropTarget, setDropTarget\] = useState<string \| null>\(null\)/.test(stage), true, "");
+    eq("拖动中算命中（用原坐标+位移，不读 state 新值）", /groupHitOf\(\s*\{ id: card\.id, x: card\.x \+ dx, y: card\.y \+ dy/.test(stage), true, "标的 HE 就是 e.x + lastDx");
+    eq("只在变化时写（不每帧 setState）", /setDropTarget\(\(prev\) => \(prev === hit \? prev : hit\)\)/.test(stage), true, "标的 L64988");
+    eq("松手清除高亮", /setDropTarget\(null\)/.test(stage), true, "标的 L65019/L65120");
+    eq("画布没有组时不空跑一遍", /if \(groupRects\.length\)/.test(stage), true, "");
+
+    /* ② 提交 */
+    eq("提交点在松手那一次（onDragMove 带 items 的分支）", /commitGroupMembership\(items\)/.test(stage), true, "");
+    eq("提交只有一处调用（定义行是 `= (items` 不计入）", (stage.match(/commitGroupMembership\(/g) ?? []).length, 1, "★多处调用就是多套入组规则");
+    eq("命中→入组", /updates\.set\(node\.id, \{ groupId: hit\.id \}\)/.test(stage), true, "标的 L65064");
+    eq("没命中→出组（标的 L65066 的行为）", /updates\.set\(node\.id, \{ groupId: undefined \}\)/.test(stage), true, "用户批准的标的语义，不是我的建议");
+    eq("拖组卡本身不动成员", /if \(!node \|\| node\.kind === "group"\) continue;/.test(stage), true, "标的 L65058");
+    eq("角色不合就拒绝入组", /if \(deny\) \{\s*denied = deny;\s*continue;/.test(stage), true, "口径①");
+    eq("拒绝必须 toast，不静默", /if \(denied\) setToast\(denied\)/.test(stage), true, "");
+    eq("旧组和新组都要重算", /if \(before\) touchedGroups\.add\(before\);\s*\n\s*touchedGroups\.add\(hit\.id\)/.test(stage), true, "标的 L65069-65074");
+    eq("组框重算沿 groupId 递归到父组（带 seen 防环）", /if \(g\.groupId\) queue\.push\(g\.groupId\)/.test(stage) && /if \(seen\.has\(gid\)\) continue;/.test(stage), true, "标的 Kg L51062-51072");
+
+    /* ③ 渲染与样式 */
+    eq("EditorStage 把 dropTarget 传给卡片", /dropTarget=\{dropTarget === n\.id\}/.test(stage), true, "标的 L68071 Cn.value === l.id");
+    eq("NodeCard 有 drop-target 类", /dropTarget \? "drop-target" : ""/.test(ncard), true, "该类早就在，只是没人传值");
+    eq("CSS 有拖入态（绿）", /\.node\.kind-group\.drop-target \.group-node\[data-v-11564ed9\][\s\S]{0,220}#22a467/.test(css), true, "照标的 rrBi3HVh.css");
+    eq("CSS 有选中态（蓝）—— 两态必须能区分", /\.node\.kind-group\.selected \.group-node\[data-v-11564ed9\][\s\S]{0,160}#2698ff/.test(css), true, "★只有一种颜色就分不出意图");
+    eq("空态文案在拖入时也变绿（标的同条）", /drop-target \.group-node-empty[\s\S]{0,80}#178653/.test(css), true, "");
+    eq("组框有颜色过渡（标的自带 .16s）", /transition: border-color 0\.16s ease/.test(css), true, "硬跳会显得闪烁");
+}
+
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);
