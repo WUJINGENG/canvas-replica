@@ -938,5 +938,37 @@ console.log("\n── 三十一、表格路径支持组 + 幂等（照标的 Op 
     eq("deriveTableInputs 有幂等保护（逐位比较 nodeId）", /prevIds\.length !== nextIds\.length \|\| nextIds\.some/.test(dti), true, "★没有它就不能扩触发依赖，会死循环");
     eq("触发依赖含组归属签名（成员进出也能重算）", /groupSig/.test(stage) && /\}, \[connections, groupSig\]\);/.test(stage), true, "");
 }
+console.log("\n── 三十二、成员进出组 → 下游即时生效（业务节点全链路）──");
+{
+    const SRC2 = await bundle("src/app/editor/business/flow/source.ts", join(HERE, "_gm32a.mjs"));
+    const P2 = await bundle("src/app/editor/business/flow/producers.ts", join(HERE, "_gm32b.mjs"));
+    const ENG2 = await bundle("src/app/editor/business/flow/engine.ts", join(HERE, "_gm32c.mjs"));
+    const COLS = ["类别", "名称", "子部件名称", "尺寸", "数量", "", "", "", "", "", "", "备注"];
+    const tpl = (id) => ({ id, nodeType: "infinite-canvas.template-image", kind: "image", x: 0, y: 0, w: 300, h: 400, groupId: "G",
+        params: { business: { role: "template", attachment: { path: "/u/" + id + ".png" }, rows: [] }, protocolParams: {} } });
+    const G = { id: "G", nodeType: "builtin.group", kind: "group", x: 0, y: 0, w: 500, h: 500, params: {} };
+    const R = { id: "R", nodeType: "infinite-canvas.review", kind: "review", x: 900, y: 0, w: 400, h: 300,
+        params: { business: { role: "review" }, protocolParams: { table: { columns: COLS, rowCards: [] } } } };
+    const conns = [{ id: "c1", from: "G", to: "R", fromPort: "", toPort: "rows", kind: "ref" }];
+    const srcOf = (nodes) => SRC2.collectInboundSources(nodes, conns, "R", P2.SOURCE_PRODUCERS).map((s) => s.fromNodeId);
+
+    const base = [tpl("T1"), tpl("T2"), tpl("T3"), G, R];
+    eq("组内 3 张 → 下游收到 3 份", srcOf(base), ["T1", "T2", "T3"], "");
+    /* 移出一张：不清连线、不改 connections，只改 groupId */
+    const out2 = base.map((n) => (n.id === "T2" ? { ...n, groupId: undefined } : n));
+    eq("★移出一张 → 数据即时少一份（无需重连线）", srcOf(out2), ["T1", "T3"], "用户口径：移出即时消失");
+    /* 塞进一张：同样只改 groupId */
+    const in4 = [...base, tpl("T4")];
+    eq("★塞入一张 → 数据即时多一份（无需重连线）", srcOf(in4), ["T1", "T2", "T3", "T4"], "用户口径：塞入即时出现");
+    /* 以组为起点能找到下游 → 这是"触发重算"的依据 */
+    eq("以组 id 为起点能找到下游节点", [...ENG2.downstreamOf(conns, ["G"], (id) => in4.find((n) => n.id === id)?.groupId)], ["R"], "recomputeDownstream 的起点");
+
+    /* 源码级：接线检查 */
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+    eq("成员进出组后触发下游重算", /recomputeDownstream\(ops, \[\.\.\.touchedGroups\]/.test(stage), true, "★动作驱动，不靠 useEffect 依赖");
+    eq("重算用本次已算好的新节点表（不是 nodesLiveRef）", /const nextNodes = nodes\.map\(\(n\) => \{/.test(stage), true, "★用旧快照会算出旧结果");
+    eq("只在真的发生归属变化时才触发", /if \(touchedGroups\.size\) \{/.test(stage), true, "");
+}
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

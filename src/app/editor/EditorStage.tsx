@@ -1693,6 +1693,51 @@ export function EditorStage({
             });
         });
         if (denied) setToast(denied);
+        /*
+         * ★ 2026-11-17（用户口径）：**成员进出组 = 数据源变了，下游必须当场重算**。
+         *
+         * 用户原话：「从组里面移除一张卡片，对应该卡片数据即时消失；
+         *            从外面塞进一张卡片，对应数据立马出现。两种方式都要实现，
+         *            无需重新连线，即时反馈」。
+         *
+         * 为什么必须在这里显式触发（而不是靠 useEffect 依赖）：
+         *   成员进出组**不改 connections**，所以那个 `useEffect([connections])` 根本不会跑；
+         *   而我们的大架构是「数据现算、不存 inputs」，没有标的那种"同步维护 inputs"的机制
+         *   会自动把变化推下去。所以只能由**这个动作本身**去叫下游重算 ——
+         *   这也正是标的 `Op`/`Io` 的做法（事件驱动，不是 diff）。
+         *
+         * 为什么参数是「组 id」而不是成员 id：
+         *   `downstreamOf` 认 `groupId` 这条隐式边（成员→组），所以传组 id 能直接
+         *   沿组线找到下游；而 `groupProducer` 会按**当前**成员现算，
+         *   所以移出/塞进的结果立刻生效。
+         *
+         * 只在真的发生了归属变化时才跑（touchedGroups 非空），没变化就什么都不做。
+         */
+        if (touchedGroups.size) {
+            /*
+             * ⚠ 时序坑（我第一版就踩了）：`nodesLiveRef` 是在 `useEffect` 里更新的，
+             *   而 `setNodes` 是异步的 —— 此刻 ref 里还是**成员进出组之前**的旧快照。
+             *   用它去重算，等于"拿旧成员表算新结果"，下游会算出旧值。
+             *
+             * 所以这里用**本次已算好的新节点表**（`prev` 应用 `updates` 之后的结果）
+             * 作为计算快照：先算出 nextNodes，再让 ops 读它。
+             */
+            const nextNodes = nodes.map((n) => {
+                const u = updates.get(n.id);
+                return u ? { ...n, ...u, updatedAt: Date.now() } : n;
+            });
+            const ops: CanvasOps = {
+                getNodes: () => nextNodes,
+                getConnections: () => connections,
+                patchNodes: (fn) => setNodes((p) => fn(p)),
+                patchConnections: (fn) => setConnections((p) => fn(p)),
+            };
+            /* 用组 id 作起点：组线的下游 + 组内成员的直连下游都会被覆盖 */
+            recomputeDownstream(ops, [...touchedGroups], {
+                canvasId,
+                ...(modelNumber ? { modelNumber } : {}),
+            });
+        }
         onSave();
     };
 

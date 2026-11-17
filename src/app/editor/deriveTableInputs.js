@@ -187,21 +187,15 @@ export function deriveTableInputs(node, ctx, helpers) {
         if (ye.kind === "flow" && (Ne.kind === "llm" || (pp.pluginGeneratedOutput === true && false))) continue;
         const ce = Math.max(0, channels.findIndex((le) => le.id === ye.toPort));
         /*
-         * ★ 2026-11-17 组展开（照标的 `Op` L60834-60855 的组分支）。
+         * ── 组展开（2026-11-17）──
          *
-         * 原来这里写死 `Ne.kind === "group" ? [] : [Ne]`（注释"group 展开未实现"）——
-         * 后果：**组卡作为上游时一个输入都不产生**，于是
-         *   · 组 → 生成图卡，生成卡拿不到任何参考图（数据从来没进来过）
-         *   · 把图片从组里移出时也就谈不上"消失"（用户实测：标的会立刻反馈，我们的不会）
+         * 原来写死 `Ne.kind === "group" ? [] : [Ne]`（注释"group 展开未实现"）。
+         * 现在展开成成员：组在上游时，下游拿到"成员逐一的输出"，与逐条连线等价。
          *
-         * 标的的做法（`_a(t)` = 组成员）：
-         *   const M = _a(t);                            // 组成员
-         *   e.inputs = [...e.inputs, ...缺的成员]
-         *   e.inputs = HH(e.inputs, M);                 // 按组顺序规整
-         * 即：**组在上游时，下游拿到的是"成员逐一的输出"，与逐条连线等价。**
-         *
-         * 成员顺序用 array 顺序（与标的 `_a` 一致；组内顺序的视觉化由 groupOrderOf 负责，
-         * 那是排布层的事，不在这里重新发明）。
+         * ⚠ 适用范围：本函数只服务 `kind === "table"`（通用表格卡，见 EditorStage 的
+         *   `if (n.kind !== "table") return n`）。**业务节点（核对表/用料表/轮廓/排版/BOM）
+         *   不走这里** —— 它们走 flow/engine 的 collectInboundSources + deriver。
+         *   所以这条改动只是让通用表格也支持组，不是业务节点的数据通路。
          */
         const O = Ne.kind === "group"
             ? ctx.cards.filter((c) => c.groupId === Ne.id && c.kind !== "group")
