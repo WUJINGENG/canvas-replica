@@ -305,5 +305,19 @@ console.log("\n── 十二、S4-b 组框重算（照标的 zy/s6 的三个时�
     eq("zy 常量：最小高 180", G.GROUP_MIN_H, 180, "");
 }
 
+console.log("\n── 十三、S4-c 分组改名（照标的 L68938-68951 四个行为）──");
+{
+    const gnode = readFileSync(join(ROOT, "src/app/editor/nodes/GroupNode.tsx"), "utf8");
+    const codeOnly = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const body = codeOnly(gnode);
+    eq("不再无条件 readOnly（只读画布才锁）", /readOnly=\{!editable\}/.test(body), true, "");
+    eq("受控值用 node.title（标的 v-model=l.title）", /value=\{node\.title \?\? ""\}/.test(body), true, "");
+    eq("写入走 doc.updateNode（不另造入口）", /doc\.updateNode\(node\.id, \(cur\) => \(\{ \.\.\.cur, title: next \}\)\)/.test(body), true, "惯例同 ImageBizNode:214");
+    eq("有「点击修改分组名称」提示（标的同名）", /title="点击修改分组名称"/.test(body), true, "");
+    eq("pointerdown 阻止冒泡（否则改名会把整组拖走）", /onPointerDown=\{\(e\) => e\.stopPropagation\(\)\}/.test(body), true, "★标的 L68942 就是这个 stop");
+    eq("只读时 onChange 也拦住（不只靠 readOnly 属性）", /if \(!editable\) return;/.test(body), true, "");
+    eq("editable 用 doc.editable（不自己判权限）", /doc\.editable\(node\.id\)/.test(body), true, "");
+}
+
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

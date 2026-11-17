@@ -17,6 +17,8 @@ const GROUP_ICON = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 
 export function GroupNode({ node }: NodeBodyProps) {
     // 子卡数与内容摘要依赖文档（源码 L68958 `${count} 张 · ${ux(l)}`）
     const doc = useBodyDoc();
+    /** 只读画布不给改名（与卡片其它写入口同一判据，不自己判权限）*/
+    const editable = doc.editable(node.id);
     const children = doc.childrenOf(node.id);
     /**
      * ★ 2026-11-17：摘要改走规则层 groupSummaryOf。
@@ -31,11 +33,28 @@ export function GroupNode({ node }: NodeBodyProps) {
         <div className="group-node" data-v-11564ed9="">
             <div className="group-node-head" title="拖动分组" data-v-11564ed9="">
                 <span dangerouslySetInnerHTML={{ __html: GROUP_ICON }} data-v-11564ed9="" />
+                {/*
+                 * ★ 2026-11-17（S4-c）：去掉 readOnly —— 原来分组名**根本改不了**。
+                 *   照标的 L68938-68951 四个行为逐条对应：
+                 *     ① 受控值 = node.title（标的 v-model=l.title）
+                 *     ② 写入走 doc.updateNode（与 ImageBizNode.tsx:214 同一惯例，不自造入口）
+                 *     ③ title="点击修改分组名称"（标的同名提示）
+                 *     ④ onPointerDown stopPropagation —— 头部整条是"拖动分组"的把手，
+                 *        不挡住这里就会"想改名字却把组拖走了"（标的 L68942 就是这个 stop）
+                 *   只读判断用 doc.editable：只读画布上不给改（与卡片其它写入口一致）。
+                 */}
                 <input
                     className="group-title-input"
-                    defaultValue={node.title ?? ""}
-                    readOnly
+                    value={node.title ?? ""}
+                    readOnly={!editable}
+                    title="点击修改分组名称"
                     aria-label="分组名称"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onChange={(e) => {
+                        if (!editable) return;
+                        const next = e.target.value;
+                        doc.updateNode(node.id, (cur) => ({ ...cur, title: next }));
+                    }}
                     data-v-11564ed9=""
                 />
                 <i className="group-head-drag-space" data-v-11564ed9="" />
