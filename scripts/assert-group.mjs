@@ -994,5 +994,27 @@ console.log("\n── 三十三、UI 只保留在用的卡片（用户 2026-11-1
     }
     eq("业务节点（含变换）仍出现在「业务流程」分区", /visibleBusinessItems\.length \? \(/.test(live) && /BUSINESS_NODE_SPECS\.filter\(\(spec\) => spec\.menu\)/.test(live), true, "9 个业务节点都带 menu");
 }
+console.log("\n── 三十四、便签可编辑（原来只读 = 功能没打通）──");
+{
+    /*
+     * 用户报：便签节点功能没打通。
+     * 根因：原实现 `readOnly` 恒为 true + `defaultValue` 且无 onInput → 完全不能输入。
+     *
+     * 标的（L70573-70580）：
+     *   onUpdate:modelValue: (_) => l.params.prompt = _   ← 双向绑定
+     *   readonly: !je.value                                ← 只读取决于画布可编辑
+     *   onInput: (_) => Hp(l, l.params.prompt)             ← 写回 + 下游 + 落库
+     */
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const sticky = strip(readFileSync(join(ROOT, "src/app/editor/nodes/StickyNode.tsx"), "utf8"));
+
+    eq("便签用受控 value（不是 defaultValue）", /value=\{text\}/.test(sticky), true, "★defaultValue 只能显示不能改");
+    eq("便签不再是永久只读", /readOnly=\{readOnly\}/.test(sticky) && /const readOnly = !doc\.editable\(node\.id\)/.test(sticky), true, "照标的 readonly: !je.value");
+    eq("输入写回 params.prompt", /params: \{ \.\.\.\(cur\.params \?\? \{\}\), prompt: next \}/.test(sticky), true, "照标的 onUpdate:modelValue");
+    eq("走 doc.updateNode（唯一写入口）", /doc\.updateNode\(node\.id/.test(sticky), true, "历史/落库由管线负责");
+    eq("点进输入框不触发拖卡", /onPointerDown=\{\(e\) => e\.stopPropagation\(\)\}/.test(sticky), true, "照标的 L70577");
+    eq("滚轮不冒泡", /onWheel=\{\(e\) => e\.stopPropagation\(\)\}/.test(sticky), true, "照标的 L70563");
+    eq("六色背景仍来自 stickyColor", /STICKY_COLORS\.find/.test(sticky), true, "照标的 n9/L54204");
+}
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);
