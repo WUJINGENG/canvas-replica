@@ -465,5 +465,59 @@ console.log("\n── 十八、P2 组框写回产生新对象 + 拖组/拖子卡
     eq("集合扩展只有一处（不是拖拽与提交各写一套）", (inter.match(/expandGroups\(/g) ?? []).length, 1, "★两处就是第二个 owner");
 }
 
+console.log("\n── 十九、P3 自动收纳照标的 zA（载入修复，不是拖入）──");
+{
+    const G = await bundle("src/app/editor/business/groupRules.ts", join(HERE, "_gm7.mjs"));
+    const vh = (n) => n.h;
+    const grp = (id, x, y, w, h, groupId) => ({ id, kind: "group", nodeType: "infinite-canvas.group", x, y, w, h, ...(groupId ? { groupId } : {}), params: {} });
+    const kid = (id, x, y, w, h, groupId) => ({ id, kind: "review", nodeType: T.review, x, y, w, h, groupId, params: {} });
+
+    /* 脱节：组框在 (0,0,400,300)，成员跑到 (2000,2000) 完全不交 → 成员应被平移回框内 */
+    {
+        const g = grp("g1", 0, 0, 400, 300);
+        const m = [kid("m1", 2000, 2000, 300, 200, "g1"), kid("m2", 2400, 2000, 300, 200, "g1")];
+        const r = G.groupReflowOnLoad([g, ...m], vh);
+        eq("脱节时返回结果（相交时返回 null）", !!r, true, "");
+        /* 标的 L51031-51032：dx = 组x + 18 - 成员minX，dy = 组y + 52 + 18 - 成员minY */
+        eq("第一张平移到 组x+18", r.nodes.find((n) => n.id === "m1").x, 0 + 18, "照 L51031");
+        eq("第一张平移到 组y+52+18", r.nodes.find((n) => n.id === "m1").y, 0 + 52 + 18, "52 是头部，成员永远在头部下方");
+        eq("整体位移一致（m2 与 m1 相对位置不变）", r.nodes.find((n) => n.id === "m2").x - r.nodes.find((n) => n.id === "m1").x, 400, "");
+        eq("组框宽按成员跨度重算", r.nodes.find((n) => n.id === "g1").w, Math.max(280, 2700 - 2000 + 36), "L51036 W-E+36");
+        eq("组框高含头部", r.nodes.find((n) => n.id === "g1").h, Math.max(180, 2200 - 2000 + 52 + 36), "L51037 de-L+52+36");
+        eq("平移了几张", r.movedCards, 2, "");
+    }
+    /* 没脱节 → 一律不动，并返回 null（据此不写盘）*/
+    {
+        const g = grp("g1", 0, 0, 800, 600);
+        const m = [kid("m1", 100, 100, 300, 200, "g1")];
+        eq("成员在框内 → null（不动、不写盘）", G.groupReflowOnLoad([g, ...m], vh), null, "★打开一次就脏一遍是错的");
+    }
+    /* 部分压边（相交）也不算脱节 */
+    {
+        const g = grp("g1", 0, 0, 400, 300);
+        const m = [kid("m1", 380, 280, 300, 200, "g1")];
+        eq("只压到一点边（相交）→ 不动", G.groupReflowOnLoad([g, ...m], vh), null, "L51025 判据是不相交才动");
+    }
+    /* 嵌套：先收纳最深层，父组随后重算 */
+    {
+        const outer = grp("gOuter", 0, 0, 400, 300);
+        const inner = grp("gInner", 0, 0, 300, 200, "gOuter");
+        const m = kid("m1", 3000, 3000, 300, 200, "gInner");
+        const r = G.groupReflowOnLoad([outer, inner, m], vh);
+        eq("有脱节的嵌套组也会处理", !!r, true, "");
+        eq("内层成员落回内层框", r.nodes.find((n) => n.id === "m1").x, 18, "最深层先收纳");
+        eq("内层组仍在原位（它自己没被移动，只是子卡回来）", r.nodes.find((n) => n.id === "gInner").x, 0, "");
+        eq("父组包围盒随后重算（照 Kg 递归）", r.nodes.find((n) => n.id === "gOuter").w >= 280, true, `实测 ${r.nodes.find((n) => n.id === "gOuter").w}`);
+    }
+    /* 拖入提交路径里不该有收纳（zA 只属于载入修复）*/
+    {
+        const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+        const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+        const mig = strip(readFileSync(join(ROOT, "src/app/editor/business/migrate.ts"), "utf8"));
+        eq("收纳只接进载入修复链", /migrateGroupReflow\(current\)/.test(mig) && /groupReflowOnLoad\(nodes/.test(mig), true, "标的 zA 在 L48207 修复串");
+        eq("拖入提交里没有收纳（我原先排错了位置）", /groupReflowOnLoad/.test(stage), false, "★出现就是把修复当交互");
+    }
+}
+
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

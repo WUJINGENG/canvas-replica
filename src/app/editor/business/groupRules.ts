@@ -90,9 +90,9 @@ export function groupDownstreamOf(children: readonly NodeModel[]): readonly stri
  *   组成员是业务卡（核对表/用料表/轮廓/排版…）没有 llm 实测这一路，传 null 走公式分支即可。
  *   留成参数是为了 S4 在视图层能把 measured 注入进来，不必在这里改签名。
  */
-export function groupBoundsOf(
-    children: readonly NodeModel[],
-    visualH: (node: NodeModel) => number = (n) => visualHeightOf(n as never, null),
+export function groupBoundsOf<T extends { x: number; y: number; w: number }>(
+    children: readonly T[],
+    visualH: (node: T) => number = (n) => visualHeightOf(n as never, null),
 ): GroupBounds | null {
     if (!children.length) return null;
     const left = Math.min(...children.map((c) => c.x));
@@ -446,6 +446,155 @@ export function groupGridArrange(
         columns,
         rows,
     };
+}
+
+/* ══════════ 2026-11-17（P3）自动收纳 —— 画布载入后的数据修复 ══════════
+ *
+ * ★ 落点是「载入修复」而不是「拖入提交」：标的 `zA` 的调用点在 L48207，
+ *   那一排是**打开画布时的数据修复串**（`Y_ / BA / zA / LL / NL / rX / EL / _9`）。
+ *   拖入后组框不包围的真因是原地改对象（已在 P2 修），与 zA 无关 ——
+ *   我原先的方案把 zA 接到拖入里，是理解错了，这里按原文归位。
+ *
+ * 它修的是这种情况：历史数据里组框和成员已经脱节（比如成员被别的画布操作挪走、
+ *   或者老版本重算失败），打开时把**成员平移回组框内**，而不是把框放大去够成员。
+ */
+
+/** 收纳所需的最小节点形态（用泛型避免和 NodeModel 绑死，migrate 层可直接用）*/
+export type ReflowNode = {
+    id: string;
+    kind?: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    groupId?: string;
+    updatedAt?: number;
+};
+
+/**
+ * 照标的 `zA` L50997-51049 逐行实现。
+ *
+ * 关键顺序与判据（都有原文行号）：
+ *   ① 组按**嵌套深度降序**排（L51015 `sort((M,T)=>y(T)-y(M))`，深度 = `pg` L43965 沿 groupId 上溯带防环）
+ *      —— 先收纳最深层，父组之后才能量到正确的成员包围盒
+ *   ② 成员包围盒与组框**相交就跳过**（L51025：`!(W<=M.x || E>=M.x+M.w || de<=M.y || L>=M.y+rn(M))` → continue）
+ *      —— 只在真的脱节时才动，正常画布一次都不会平移任何东西
+ *   ③ 脱节时把成员整体平移：偏移 `M.x + 18 - E` / `M.y + 52 + 18 - L`（L51031-51032）
+ *      —— 目标是让成员左上角落在「组框 + 18 留白 + 52 头部」处，与 `zy` 的公式互为逆运算
+ *   ④ 平移走 `kp`（L50798-50825）语义：**成员里如果还是组，递归带着它的子组一起走**
+ *   ⑤ 组框尺寸按成员跨度重算（L51036-51037）
+ *   ⑥ 被改动过的组的父组，最后统一再算一次（L51040-51047 的 `Kg` 队列）
+ *
+ * 不实现：标的 L51028 的结果组分支（`generatedFrom` / `canvasAgentSkillOutput` → `qy`），
+ *   理由见重构方案 §六裁剪清单（我们没有生成器结果组）。
+ *
+ * @returns null = 没有任何改动（调用方据此**不写盘**，避免打开一次画布就脏一遍）
+ */
+export function groupReflowOnLoad<T extends ReflowNode>(
+    nodes: readonly T[],
+    visualH: (node: T) => number,
+): { nodes: T[]; movedCards: number; resizedGroups: number } | null {
+    /* 工作副本：全程只改这份的字段，最后一次性返回新数组 */
+    const work: T[] = nodes.map((n) => ({ ...n }));
+    const workById = new Map(work.map((n) => [n.id, n]));
+    const kidsOf = (gid: string) => work.filter((n) => n.groupId === gid);
+
+    /* ① 嵌套深度（照 pg L43965-43976：沿 groupId 上溯 + seen 防环）*/
+    const depthOf = (n: T): number => {
+        let d = 0;
+        let cur = n.groupId;
+        const seen = new Set<string>();
+        while (cur && !seen.has(cur)) {
+            seen.add(cur);
+            d += 1;
+            const owner = workById.get(cur);
+            cur = owner?.kind === "group" ? owner.groupId : undefined;
+        }
+        return d;
+    };
+    const groups = work
+        .filter((n) => n.kind === "group")
+        .sort((a, b) => depthOf(b) - depthOf(a));
+
+    /* ④ 移动一张卡；组成员若是组，递归带它的子组一起位移（照 kp L50798-50825）*/
+    const moveNode = (node: T, x: number, y: number): void => {
+        const dx = x - node.x;
+        const dy = y - node.y;
+        node.x = x;
+        node.y = y;
+        node.updatedAt = Date.now();
+        if (node.kind !== "group" || (!dx && !dy)) return;
+        const stack = [node.id];
+        const seen = new Set<string>();
+        while (stack.length) {
+            const gid = stack.pop() as string;
+            if (seen.has(gid)) continue;
+            seen.add(gid);
+            for (const child of kidsOf(gid)) {
+                child.x += dx;
+                child.y += dy;
+                child.updatedAt = Date.now();
+                if (child.kind === "group") stack.push(child.id);
+            }
+        }
+    };
+
+    let movedCards = 0;
+    let resizedGroups = 0;
+    const parentQueue = new Set<string>();
+
+    for (const g of groups) {
+        const kids = kidsOf(g.id);
+        if (!kids.length) continue;
+        const E = Math.min(...kids.map((c) => c.x));
+        const L = Math.min(...kids.map((c) => c.y));
+        const W = Math.max(...kids.map((c) => c.x + c.w));
+        const de = Math.max(...kids.map((c) => c.y + visualH(c)));
+        /* ② 相交（没脱节）→ 不动 */
+        if (!(W <= g.x || E >= g.x + g.w || de <= g.y || L >= g.y + visualH(g))) continue;
+        /* ③ 平移成员回框内（照 L51031-51032 的偏移公式）*/
+        const ce = g.x + GROUP_PAD - E;
+        const O = g.y + GROUP_HEAD + GROUP_PAD - L;
+        for (const le of kids) {
+            moveNode(le, le.x + ce, le.y + O);
+            movedCards += 1;
+        }
+        /* ⑤ 组框按成员跨度重算（跨度没变，所以尺寸就是原来的跨度公式）*/
+        g.w = Math.max(GROUP_MIN_W, W - E + GROUP_PAD * 2);
+        g.h = Math.max(GROUP_MIN_H, de - L + GROUP_HEAD + GROUP_PAD * 2);
+        g.updatedAt = Date.now();
+        resizedGroups += 1;
+        /* ⑥ 父组要跟着重算 */
+        if (g.groupId) parentQueue.add(g.groupId);
+    }
+
+    if (!movedCards) return null;
+
+    /* ⑥ 沿 groupId 逐层重算祖先包围盒（照 Kg L51062-51072：qy + 递归 + 防环）*/
+    const queue = [...parentQueue];
+    const seenG = new Set<string>();
+    while (queue.length) {
+        const gid = queue.shift() as string;
+        if (seenG.has(gid)) continue;
+        seenG.add(gid);
+        const g = workById.get(gid);
+        if (!g || g.kind !== "group") continue;
+        const b = groupBoundsOf(work.filter((c) => c.groupId === gid), visualH);
+        if (b && groupBoundsChanged({ x: g.x, y: g.y, w: g.w, h: g.h }, b)) {
+            /*
+             * ⚠ 这里的 `Object.assign` **不是** P2 那个 bug：
+             *   函数开头已经把整份 nodes 复制成 `work`（`nodes.map(n => ({ ...n }))`），
+             *   `g` 是副本，不是调用方的 state 对象 → 原地改不会让引用不变，
+             *   因为返回的是全新的 work 数组，React 拿到的每个元素都是新引用。
+             *   （P2 的错在于当时 `g` 直接来自 `prev` 数组 —— 那才是原地改 state。）
+             *   这个区别必须写清楚，否则下一个读代码的人会以为又踩同一个坑。
+             */
+            Object.assign(g, b, { updatedAt: Date.now() });
+            resizedGroups += 1;
+        }
+        if (g.groupId) queue.push(g.groupId);
+    }
+    return { nodes: work, movedCards, resizedGroups };
 }
 
 /* ══════════ 建组校验（S4 用，这里先把规则定死）══════════ */

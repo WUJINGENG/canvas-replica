@@ -24,6 +24,7 @@
  */
 import type { NodeModel } from "../nodes/nodeModel";
 import { businessRoleOfType } from "./businessFlow";
+import { groupReflowOnLoad } from "./groupRules";
 import { BUSINESS_NODE_TYPES } from "./plugin";
 import { frameIdOf } from "./contour/frames";
 import { LEGACY_BUSINESS_KEYS, assertNoLegacyBusinessKeys, type BusinessData } from "./types";
@@ -239,5 +240,32 @@ export function migrateAllBusiness(nodes: NodeModel[]): NodeModel[] | null {
         current = third;
         changed = true;
     }
+    const fourth = migrateGroupReflow(current);
+    if (fourth) {
+        current = fourth;
+        changed = true;
+    }
     return changed ? current : null;
+}
+
+/**
+ * ★ 2026-11-17（P3）：组框与成员脱节时自动收纳 —— 照标的 `zA` L50997-51049。
+ *
+ * 落点为什么在这里：标的 `zA` 的调用点在 **L48207**，那一排是打开画布时的数据修复串
+ *   （`Y_(c) / BA(c) / zA(c) / LL(c) / NL(c) / rX(c) / EL(c) / _9(c)`）。
+ *   所以"收纳"是**修历史脏数据**，不是拖入时的行为 —— 我原先把它排到拖入提交里，
+ *   读完调用点才确认归位错了。拖入后组框不包围的真因是原地改对象，已在 P2 修掉。
+ *
+ * ⚠ 视觉高度的取法与局限（登记，不当已解决）：
+ *   标的用 `rn(M)`（运行时视觉高度），而**载入阶段 DOM 还没渲染、拿不到实测高**，
+ *   只能用节点里的 `h`。对折叠态卡片 `h` 与显示高不同 → 判"是否脱节"可能偏保守
+ *   （本该判脱节的没判到）。因为判据是"完全不相交才动"（L51025），
+ *   偏差只会少动不会多动，不会把没脱节的画布搞乱 —— 这是可接受的取舍。
+ *   真要精确，得在首帧渲染后再跑一次；那属于另一件事，本次不做。
+ *
+ * @returns null = 没有脱节的组（调用方据此不写盘，避免打开一次画布就脏一遍）
+ */
+export function migrateGroupReflow(nodes: NodeModel[]): NodeModel[] | null {
+    const result = groupReflowOnLoad(nodes, (n) => Number(n.h) || 0);
+    return result ? result.nodes : null;
 }
