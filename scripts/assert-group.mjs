@@ -319,5 +319,27 @@ console.log("\n── 十三、S4-c 分组改名（照标的 L68938-68951 四个
     eq("editable 用 doc.editable（不自己判权限）", /doc\.editable\(node\.id\)/.test(body), true, "");
 }
 
+console.log("\n── 十四、S5 清理：按钮不能只有 UI 没有行为 ──");
+{
+    const menu = readFileSync(join(ROOT, "src/app/editor/nodes/CardQuickMenu.tsx"), "utf8");
+    const stage = readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8");
+    const flow = readFileSync(join(ROOT, "src/app/editor/business/businessFlow.ts"), "utf8");
+    const codeOnly = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const menuBody = codeOnly(menu);
+    const stageBody = codeOnly(stage);
+    eq("arrange 按钮有 handler 了", /rule\.id === "arrange"\) onArrange\?\.\(\)/.test(menuBody), true, "★之前有 UI 无行为，点了什么都不发生");
+    eq("onArrange 三层都接通（声明/解构/传递/调用）", [
+        /onArrange\?: \(\) => void;/.test(menuBody),
+        /onArrange,/.test(menuBody),
+        /onArrange=\{onArrange\}/.test(codeOnly(readFileSync(join(ROOT, "src/app/editor/nodes/NodeCard.tsx"), "utf8"))),
+        /onArrange=\{n\.kind === "group" \? \(\) => runOrganize\(\[n\.id\]\)/.test(stageBody),
+    ], [true, true, true, true], "EditorStage → NodeCard → CardQuickMenu");
+    eq("整理逻辑只有一个实现（Minimap 不再内联一份）", (stageBody.match(/organizeCanvas\(/g) ?? []).length, 1, "★两处就是第二个 owner");
+    eq("分组整理复用同一个 runOrganize（没写组内布局第二套）", /runOrganize\(\[n\.id\]\)/.test(stageBody) && !/arrangeGroup|organizeGroup/.test(stageBody), true, "");
+    eq("group-download 死菜单项已移除", /group-download/.test(menuBody), false, "业务节点没有下载组内图片");
+    eq("businessFlow 不再宣称「各连一条」（那是错误注释）", /组内每张核对表各连一条/.test(codeOnly(flow)), false, "★错误注释会误导下一个改代码的人");
+    eq("注释改正为折叠语义", /组是\*\*折叠\*\*/.test(flow), true, "");
+}
+
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

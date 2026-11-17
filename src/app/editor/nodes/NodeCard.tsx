@@ -47,6 +47,7 @@ export function NodeCard({
     onDelete,
     onExpand,
     onReParse,
+    onArrange,
     onOpenCard,
     onCardPointerDown,
     onCardContextMenu,
@@ -79,6 +80,8 @@ export function NodeCard({
     onExpand?: () => void;
     /** 「重新解析」（DXF 卡） */
     onReParse?: () => void;
+    /** 一键整理分组内容（转给 CardQuickMenu；实现只在 EditorStage.runOrganize 一处）*/
+    onArrange?: () => void;
     /** 卡片双击（源码 yf(l)：表格→打开全屏；媒体→查看器） */
     onOpenCard?: () => void;    /** 源码 Ai L64744 的入口（卡片按下 = 拖卡/选中）：由视图层注入，卡片自身不处理指针 */
     onCardPointerDown?: (e: React.PointerEvent<HTMLElement>) => void;
@@ -265,6 +268,7 @@ export function NodeCard({
                             onDelete={onDelete}
                             onExpand={onExpand}
                             onReParse={onReParse}
+                    onArrange={onArrange}
                             {...V}
                         />
                     ) : null}

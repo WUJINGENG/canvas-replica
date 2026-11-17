@@ -116,7 +116,9 @@ export const QUICK_MENU_RULES: {
     { id: "audio-crop", label: "裁切音频", title: "裁切音频", icon: "SETTINGS", source: "L68384", unsupported: true, when: () => false },
     { id: "asset-library", label: "加入资产库", title: "加入资产库", icon: "COPY", source: "L68398", unsupported: true, when: () => false },
     { id: "download", label: "下载", title: "下载", icon: "COPY", source: "L68410", unsupported: true, when: () => false },
-    { id: "group-download", label: "下载全部", title: "下载分组内所有图片", icon: "COPY", source: "L68430", unsupported: true, when: () => false },
+    // ★ 2026-11-17（S5）移除 group-download「下载分组内所有图片」：
+    //   标的有这条（L68430）是因为它的组成员是图片资产；我们的组只收业务节点
+    //   （核对表/用料表/轮廓/排版…），没有"下载组内图片"这回事。留一个 unsupported 项 = 空头承诺。
     { id: "merge-grid", label: "合并宫格", title: "合并多宫格", icon: "GRID", source: "L68446", unsupported: true, when: () => false },
     { id: "delete", label: "删除", title: "删除卡片", icon: "DELETE", cls: "danger", source: "L68517", when: () => true },
 ];
@@ -153,6 +155,7 @@ export function CardQuickMenu({
     onDelete,
     onExpand,
     onReParse,
+    onArrange,
 }: {
     node: NodeModel;
     settingsOpen: boolean;
@@ -163,6 +166,8 @@ export function CardQuickMenu({
     onExpand?: () => void;
     /** 「重新解析」（DXF 卡）：用原文件重跑解析，行数据与几何一起刷新 */
     onReParse?: () => void;
+    /** ★ 2026-11-17（S5）：一键整理分组内容（标的 L68460）。之前这个按钮**没有 handler**，点了什么都不发生。 */
+    onArrange?: () => void;
 }) {
     const extra = node.kind === "prompt" || node.kind === "table" ? 28 : 0;
     const style = {
@@ -201,6 +206,7 @@ export function CardQuickMenu({
                     if (rule.id === "settings") onToggleSettings();
                     if (rule.id === "delete") onDelete?.();
                     if (rule.id === "reparse-dxf") onReParse?.();
+                    if (rule.id === "arrange") onArrange?.();
                 }}
                 data-v-11564ed9=""
             >

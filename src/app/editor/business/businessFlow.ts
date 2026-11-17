@@ -22,7 +22,11 @@ import type { BusinessRole } from "./types";
  *   TemplateImage→ [Review, Contour]        模板图片同样是"一页图纸"
  *   ProductImage → [TemplateImage, Dxf]     产品主图是流程源头，下游是模板图与 DXF
  *   Review       → [Contour, Sheet]         核对完成后 → 轮廓 / 用料表
- *   Group        → [Sheet]                  组是批量连线的快捷方式（组内每张核对表各连一条）
+ *   Group        → 按成员角色查 BUSINESS_FLOW（不另写表，见 business/groupRules.groupDownstreamOf）
+ *                  ★2026-11-17 语义定稿：组是**折叠**，不是"快捷创建 N 条线" ——
+ *                    画布上只有 1 条线（组→下游），下游收到组内每一张卡的数据。
+ *                    旧注释写"组内每张各连一条"是错的：那样后来加进组的卡不会自动连过去。
+ *                    实现见 flow/source.ts 的 collectInboundSources（唯一展开点）。
  *   Sheet        → [Nesting, Costing]       用料表完成 → 排版 / 直接进核算
  *   Nesting      → [Costing]                排版完成 → 核算
  *   Costing      → [Bom]                    核算完成 → BOM

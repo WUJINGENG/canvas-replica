@@ -1458,6 +1458,56 @@ export function EditorStage({
         }
     };
 
+    /**
+     * 一键整理（源码 Qh L41552-41660）。
+     *
+     * ★ 2026-11-17 从 StageMinimap 的 onOrganize 回调里**抽出来**，因为现在有两个入口：
+     *   ① 小地图/工具条的「整理」（作用域 = 当前选中，没选就整理全画布）
+     *   ② 分组卡右键菜单的「一键整理分组内容」（L68460）—— 这个按钮之前**没有 handler**，
+     *      点了什么都不发生（本项目明令禁止"界面有按钮、没报错、数据没动"）。
+     *   两个入口共用这一个函数：算法、策略游标、存档、提示全在一处，不写第二套。
+     *
+     * 作用域不需要自己过滤组成员：organize.js 已移植标的的**归并规则**
+     *   （L27 = 标的 L41570 `be.groupId || be.id`：选中的卡若属于某组，用组 id 代表它；
+     *    L99 = 标的 L41642 整理后按成员包围盒重算组框，含 ±1px 防抖）。
+     *   所以传组卡 id 进去，它就是"整理这个组的内部并重算它的框"。
+     *
+     * @param scopeIds 作用域（不传 = 当前选中；空数组 = 全画布）
+     */
+    const runOrganize = (scopeIds?: string[]) => {
+        const nodeById = new Map(nodes.map((n) => [n.id, n]));
+        /* 点一次换一种排布，四种循环；第一下仍是标的原算法（按连线分层）*/
+        const strategy = STRATEGY_CYCLE[organizeStrategyIdxRef.current % STRATEGY_CYCLE.length];
+        organizeStrategyIdxRef.current += 1;
+        const scope = scopeIds !== undefined ? scopeIds : selection.length ? selection : undefined;
+        const result = organizeCanvas(scope, {
+            // 投影唯一实现见 cardProjections.toOrganizeCard（字段清单只许在那一处写）
+            cards: nodes.map(toOrganizeCard),
+            // 标的 Qh 用 C.value.connections 建依赖边（L41586-41587、L41606 分层依据）。
+            // 以前传空数组 → 整理永远走「网格回退」，连线关系不参与布局，结果与标的不同。
+            connections,
+            canEdit: true,
+            visualH: (c) => {
+                const n = nodeById.get(c.id);
+                return n ? visualHeightOf(n, measured[n.id] ?? null) : c.h;
+            },
+        }, { strategy });
+        if (result.ok && result.updates?.length) {
+            const byId = new Map(result.updates.map((u) => [u.id, u]));
+            setNodes((prev) =>
+                prev.map((n) => {
+                    const u = byId.get(n.id);
+                    return u ? { ...n, x: u.x, y: u.y } : n;
+                }),
+            );
+        }
+        // 源码 h.notify(message)：宿主能力不可复制，走本地位移提示（同一文案）
+        /* 文案后标注本次策略名：用户连点几次就能对上"哪种排布"*/
+        setToast(`${result.message}（${STRATEGY_LABEL[strategy]}）`);
+        // 源码 ke()：整理后存档（本层只管排队，后端实现由 platform/backend 决定）
+        onSave();
+    };
+
     useViewportInteraction(stageRef, viewport, setViewport, tool, {
         // 吸附必须用**实时**节点坐标（原来用静态 DEMO_NODES，拖过之后吸附基准就错了）
         // 投影唯一实现见 cardProjections.toSnapCard
@@ -1965,6 +2015,15 @@ export function EditorStage({
                                             ? () => void reparseDxfNode(n, setNodes)
                                             : undefined
                                     }
+                                    /*
+                                     * ★ 2026-11-17（S5）：一键整理分组内容（标的 L68460）。
+                                     *   之前这个按钮有 UI 没 handler，点了什么都不发生。
+                                     *   作用域只传这张组卡 id：organize.js 已移植标的的归并规则
+                                     *   （L27=标的 L41570 用 groupId 代表成员、L99=L41642 整理后重算组框），
+                                     *   所以传组 id 进去就是"整理这个组的内部并重算它的框"，
+                                     *   不需要在这里再写一套组内布局。
+                                     */
+                                    onArrange={n.kind === "group" ? () => runOrganize([n.id]) : undefined}
                                     onOpenCard={() => openCardByDoubleClick(n.id)}
                                     onCardPointerDown={(e) => stagePointerDownRef.current?.(e.nativeEvent)}
                                     onCardContextMenu={(e) => {
@@ -2212,38 +2271,8 @@ export function EditorStage({
             <StageMinimap
                 collapsed={minimapCollapsed}
                 onToggle={() => setMinimapCollapsed((v) => !v)}
-                onOrganize={() => {
-                    const nodeById = new Map(nodes.map((n) => [n.id, n]));
-                    /* 点一次换一种排布，四种循环；第一下仍是标的原算法（按连线分层）*/
-                    const strategy = STRATEGY_CYCLE[organizeStrategyIdxRef.current % STRATEGY_CYCLE.length];
-                    organizeStrategyIdxRef.current += 1;
-                    const result = organizeCanvas(selection.length ? selection : undefined, {
-                        // 投影唯一实现见 cardProjections.toOrganizeCard（字段清单只许在那一处写）
-                        cards: nodes.map(toOrganizeCard),
-                        // 标的 Qh 用 C.value.connections 建依赖边（L41586-41587、L41606 分层依据）。
-                        // 以前传空数组 → 整理永远走「网格回退」，连线关系不参与布局，结果与标的不同。
-                        connections,
-                        canEdit: true,
-                        visualH: (c) => {
-                            const n = nodeById.get(c.id);
-                            return n ? visualHeightOf(n, measured[n.id] ?? null) : c.h;
-                        },
-                    }, { strategy });
-                    if (result.ok && result.updates?.length) {
-                        const byId = new Map(result.updates.map((u) => [u.id, u]));
-                        setNodes((prev) =>
-                            prev.map((n) => {
-                                const u = byId.get(n.id);
-                                return u ? { ...n, x: u.x, y: u.y } : n;
-                            }),
-                        );
-                    }
-                    // 源码 h.notify(message)：宿主能力不可复制，走本地位移提示（同一文案）
-                    /* 文案后标注本次策略名：用户连点几次就能对上"哪种排布"*/
-                    setToast(`${result.message}（${STRATEGY_LABEL[strategy]}）`);
-                    // 源码 ke()：整理后存档（本层只管排队，后端实现由 platform/backend 决定）
-                    onSave();
-                }}
+                /* ★ 2026-11-17：整理逻辑已抽成 runOrganize（分组卡也用它），这里只传当前作用域 */
+                onOrganize={() => runOrganize()}
                 stageW={size.w}
                 stageH={size.h}
                 viewport={viewport}
