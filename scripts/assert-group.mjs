@@ -261,32 +261,26 @@ console.log("\n── 十、S3 解散还原：解散前后下游数据必须一�
     eq("守卫：解散前确实有 3 份数据", before.length, 3, `实测 ${before.length}`);
 
     /* 还原：调纯函数（端口选择用真 pickLinkPorts） */
-    const SNAP = await bundle("src/app/editor/business/connectionSnap.ts", join(HERE, "_gm6.mjs"));
-    const { restored, dropped, missingTarget } = G.restoreGroupLines(
-        [{ id: "c1", from: "grp1", to: "sheet1", toPort: "rows" }],
-        (gid) => members.filter((m) => m.groupId === gid),
-        (id) => (id === "sheet1" ? target : undefined),
-        SNAP.pickLinkPorts,
+    /*
+     * ★ 2026-11-17 架构变更：解散改走 groupLinks.unfoldOnUngroup（restoreGroupLines 已删除）。
+     *   关键不变式不变：**解散前后下游收到的数据逐字段相同**。
+     */
+    const GL = await bundle("src/app/editor/business/groupLinks.ts", join(HERE, "_gm6.mjs"));
+    const restored = GL.unfoldOnUngroup(
+        [{ id: "c1", from: "grp1", to: "sheet1", fromPort: "", toPort: "rows", kind: "ref" }],
+        ["rv1", "rv2", "rv3"],
+        "grp1",
     );
-    eq("还原出 3 条线（每个成员一条）", restored.length, 3, `实测 ${restored.length}`);
-    eq("没有线被丢弃", dropped, 0, "★丢了就是静默数据损失");
-    eq("目标卡存在时 missingTarget=0", missingTarget, 0, "");
-    eq("还原的 from 是成员而不是组", restored.every((r) => ["rv1", "rv2", "rv3"].includes(r.from)), true, "");
-    eq("还原的 toPort 沿用组那条线", restored.every((r) => r.toPort === "rows"), true, "用户接哪个口就还原成哪个口");
-    /* ★ 锁死：fromPort 必须留空，由 producer 的真实口回落。
-       填 picked.fromPort 会被挑成 outputs[0]（实测是 table），
-       于是折叠时 rows、还原后 table —— 同一个零件两个来源口。 */
-    eq("还原的 fromPort 留空（不猜端口，回落 producer 真实口）", restored.every((r) => r.fromPort === ""), true, "★填了就破坏折叠/还原一致性");
+    eq("解散展开出 3 条成员线", restored.length, 3, `实测 ${restored.length}`);
+    eq("展开的 from 是成员而不是组", restored.every((r) => ["rv1", "rv2", "rv3"].includes(r.from)), true, "");
+    eq("展开的 toPort 沿用组那条线", restored.every((r) => r.toPort === "rows"), true, "");
+    eq("展开的 fromPort 留空（回落 producer 真实口）", restored.every((r) => r.fromPort === ""), true, "★填了会造成折叠/展开不一致");
 
     /* 解散后：N 条直连线，下游收到的数据必须与解散前一致 */
-    const after = SRC.collectInboundSources(members.map((m) => ({ ...m, groupId: undefined })), restored.map((r, i) => ({ id: `n${i}`, ...r })), "sheet1", producers);
+    const after = SRC.collectInboundSources(members.map((m) => ({ ...m, groupId: undefined })), restored.map((r, i) => ({ ...r, id: `n${i}` })), "sheet1", producers);
     const strip = (list) => list.map((s) => ({ ...s, viaGroupId: undefined }));
     const norm = (list) => JSON.stringify(strip(list).slice().sort((a, b) => a.identity.localeCompare(b.identity)));
     eq("★解散前后下游收到的数据逐字段相同（数据流没断）", norm(after), norm(before), `${after.length} 份 vs ${before.length} 份`);
-
-    /* 下游卡已不存在 */
-    const gone = G.restoreGroupLines([{ id: "c9", from: "grp1", to: "ghost", toPort: "rows" }], (gid) => members.filter((m) => m.groupId === gid), () => undefined, SNAP.pickLinkPorts);
-    eq("下游卡没了 → 不还原也不报丢（missingTarget 计数）", gone, { restored: [], dropped: 0, missingTarget: 1 }, "");
 }
 
 console.log("\n── 十一、S4-a 建组校验确实消费了规则层（源码级）──");
@@ -751,5 +745,81 @@ console.log("\n── 二十四、组对业务透明：单卡 ≡ 含它的组�
     })(), true, "★原来会被「没有可批量连接的下游」拒掉");
 }
 
+console.log("\n── 二十五、五个动作直接改连线（用户口径乙：连线数据永远是对的）──");
+{
+    const GL = await bundle("src/app/editor/business/groupLinks.ts", join(HERE, "_gm25.mjs"));
+    const ln = (from, to, toPort = "rows") => ({ id: `l-${from}-${to}`, from, to, fromPort: "rows", toPort, kind: "ref" });
+
+    /* ① 建组：3 张成员都连 s1 → 折叠成 1 条组线 */
+    {
+        const conns = [ln("a", "s1"), ln("b", "s1"), ln("c", "s1"), ln("z", "s1")];
+        const out = GL.foldOnGroup(conns, ["a", "b", "c"], "G");
+        eq("建组：出现组线", out.some((c) => c.from === "G" && c.to === "s1"), true, "一条线代表整组");
+        eq("建组：3 条成员线被收走", out.filter((c) => ["a", "b", "c"].includes(c.from)).length, 0, "");
+        eq("建组：组外的线不动", out.filter((c) => c.from === "z").length, 1, "★只动成员自己的线");
+        eq("建组：总条数 = 1 组线 + 1 无关线", out.length, 2, `实测 ${out.length}`);
+    }
+    {
+        const conns = [ln("a", "s1"), ln("b", "s2")];
+        const out = GL.foldOnGroup(conns, ["a", "b"], "G");
+        eq("单成员连的下游不折叠（没必要绕一层）", out.filter((c) => c.from === "G").length, 0, "");
+    }
+    {
+        const conns = [ln("a", "b"), ln("b", "a"), ln("a", "s1"), ln("b", "s1")];
+        const out = GL.foldOnGroup(conns, ["a", "b"], "G");
+        eq("组内互连保持原样", out.filter((c) => c.to === "b" || c.to === "a").length, 2, "");
+    }
+    /* ② 入组 */
+    {
+        const conns = [ln("G", "s1"), ln("d", "s1"), ln("d", "s2")];
+        const out = GL.absorbIntoGroup(conns, ["d"], "G");
+        eq("入组：已有组线目标不重复建", out.filter((c) => c.from === "G" && c.to === "s1").length, 1, "");
+        eq("入组：新下游产生组线", out.some((c) => c.from === "G" && c.to === "s2"), true, "");
+        eq("入组：成员自己的线被收走", out.filter((c) => c.from === "d").length, 0, "");
+    }
+    /* ③ 出组 */
+    {
+        const out = GL.splitOutOfGroup([ln("G", "s1")], "d", "G", ["a", "b"]);
+        eq("出组：组线保留（代表剩下的人）", out.some((c) => c.from === "G"), true, "");
+        eq("出组：成员补回自己的线", out.some((c) => c.from === "d" && c.to === "s1"), true, "");
+        eq("出组：toPort 原样沿用", out.find((c) => c.from === "d").toPort, "rows", "");
+    }
+    {
+        const out = GL.splitOutOfGroup([ln("G", "s1")], "d", "G", []);
+        eq("最后一个成员出组：组线消失", out.some((c) => c.from === "G"), false, "");
+        eq("最后一个成员出组：线归它自己", out.some((c) => c.from === "d"), true, "");
+    }
+    /* ④ 解散 */
+    {
+        const out = GL.unfoldOnUngroup([ln("G", "s1"), ln("x", "s9")], ["a", "b", "c"], "G");
+        eq("解散：展开成 3 条", out.filter((c) => ["a", "b", "c"].includes(c.from)).length, 3, "");
+        eq("解散：组线消失", out.some((c) => c.from === "G"), false, "");
+        eq("解散：无关线保留", out.filter((c) => c.from === "x").length, 1, "");
+    }
+    /* ⑤ 删组 */
+    {
+        const out = GL.dropOnGroupDelete([ln("G", "s1"), ln("x", "G"), ln("x", "s9")], "G");
+        eq("删组：组相关线全清", out.filter((c) => c.from === "G" || c.to === "G").length, 0, "★不还原成 N 条");
+        eq("删组：无关线保留", out.length, 1, "");
+    }
+    /* 折叠→解散 可逆 */
+    {
+        const orig = [ln("a", "s1"), ln("b", "s1")];
+        const back = GL.unfoldOnUngroup(GL.foldOnGroup(orig, ["a", "b"], "G"), ["a", "b"], "G");
+        eq("折叠→解散 往返条数一致", back.length, orig.length, `${back.length} vs ${orig.length}`);
+        eq("往返后目标口不变", back.every((c) => c.toPort === "rows"), true, "");
+    }
+
+    /* 接线核查 */
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+    const doc = strip(readFileSync(join(ROOT, "src/app/editor/state/useCanvasDoc.ts"), "utf8"));
+    eq("建组 → foldOnGroup", /foldOnGroup\(prev, \[\.\.\.childIds\], group\.id\)/.test(stage), true, "");
+    eq("解散 → unfoldOnUngroup", /unfoldOnUngroup\(cur, members, g\.id\)/.test(stage), true, "");
+    eq("入组 → absorbIntoGroup", /absorbIntoGroup\(cur, ids, gid\)/.test(stage), true, "");
+    eq("出组 → splitOutOfGroup", /splitOutOfGroup\(cur, id, gid, remaining\)/.test(stage), true, "");
+    eq("删组 → dropOnGroupDelete", /dropOnGroupDelete\(cur, gid\)/.test(doc), true, "");
+    eq("restoreGroupLines 已删除", /restoreGroupLines/.test(stage), false, "");
+}
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

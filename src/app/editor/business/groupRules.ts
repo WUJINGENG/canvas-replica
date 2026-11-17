@@ -136,6 +136,9 @@ export function groupBoundsChanged(current: GroupBounds, next: GroupBounds, eps 
     );
 }
 
+/** 一张卡的矩形（高度必须用视觉高度，标的 `rn(t)`；用 node.h 会算错折叠卡）*/
+export type Rect = { x: number; y: number; w: number; h: number };
+
 /**
  * 组摘要（对应标的 ux(l) 的**结构**，但口径换成业务角色）。
  *
@@ -166,87 +169,7 @@ export function groupSummaryOf(children: readonly NodeModel[]): string {
     return parts.join(" · ") || "暂无业务节点";
 }
 
-/**
- * ★ 2026-11-17（S3）：解散分组时，把「组 → 下游」的折叠线**还原成「每个成员 → 下游」**。
- *
- * 对应标的 `KA` 第⑤步（L51439-51441 的 `H1(y, c)`）。
- * 之所以抽成纯函数放在这里而不是写在 EditorStage 里：
- *   这是**数据流规则**（解散前后下游必须收到同一批数据），必须能被断言覆盖；
- *   留在渲染组件里就只能靠手测，而"丢线"这种问题手测很难发现（卡片还在、数据没了）。
- *
- * 端口一律走 `pickLinkPorts`（连线端口的唯一实现），这里不自己判兼容；
- * 挑不出合法端口的**计数返回**，由调用方明确提示用户 —— 不静默丢线。
- *
- * @param lines     以组为上游的连线（调用方先 filter 好）
- * @param membersOf 取某个组的成员卡
- * @param nodeById  按 id 找节点（下游目标）
- */
-export function restoreGroupLines(
-    lines: readonly { id: string; from: string; to: string; toPort?: string }[],
-    membersOf: (groupId: string) => readonly NodeModel[],
-    nodeById: (id: string) => NodeModel | undefined,
-    pickPorts: (
-        upstreamType: string,
-        targetType: string,
-        upstreamOutputs: readonly { id: string; type?: string }[],
-        targetInputs: readonly { id: string; type?: string }[],
-        hint?: { toPort?: string },
-    ) => { fromPort: string; toPort: string } | null,
-): { restored: Array<{ from: string; to: string; fromPort: string; toPort: string }>; dropped: number; missingTarget: number } {
-    const restored: Array<{ from: string; to: string; fromPort: string; toPort: string }> = [];
-    let dropped = 0;
-    let missingTarget = 0;
-    for (const line of lines) {
-        const target = nodeById(line.to);
-        if (!target) {
-            /* 下游卡已经不在了：这条线本来就该消失，不算丢数据，但计数让调用方可诊断 */
-            missingTarget += 1;
-            continue;
-        }
-        for (const member of membersOf(line.from)) {
-            const picked = pickPorts(
-                String(member.nodeType ?? ""),
-                String(target.nodeType ?? ""),
-                (member as { pluginDefinition?: { outputs?: { id: string; type?: string }[] } | null }).pluginDefinition?.outputs ?? [],
-                (target as { pluginDefinition?: { inputs?: { id: string; type?: string }[] } | null }).pluginDefinition?.inputs ?? [],
-                /* 目标口沿用组那条线：用户把组接到哪个口，还原后每张成员就接同一个口 */
-                { toPort: line.toPort || undefined },
-            );
-            if (!picked) {
-                dropped += 1;
-                continue;
-            }
-            /*
-             * ★ fromPort **留空**，不填 picked.fromPort。
-             *
-             * 为什么：拖线时 picked.fromPort 是"用户点了哪个口 + 兼容性挑出来的口"，
-             *   而解散还原没有用户 hint，pickLinkPorts 会在多个候选里按数组顺序取第一个 ——
-             *   实测它取的是 `table`（outputs[0]），而 rowsProducer 的真实产出口是 `rows`。
-             *   填进去会让 collectInboundSources 的 `conn.fromPort || source.fromPort`
-             *   被这个错值覆盖，于是"折叠时 fromPort=rows、还原后 fromPort=table"，
-             *   同一个零件的数据在解散前后出现两个不同的来源口 —— 断言第十节就是为抓它而写。
-             *
-             *   留空则回落到 producer 的真实口（source.ts:139 那条回落就是为此存在的），
-             *   折叠与还原**必然一致**，而且不依赖端口挑选的猜测。
-             *
-             * 代价（需要你手测确认）：线起点端口的锚点位置。渲染层对空 fromPort 有兜底，
-             *   但具体落点要实测看一眼 —— 数据正确性优先于锚点美观。
-             */
-            restored.push({ from: member.id, to: target.id, fromPort: "", toPort: picked.toPort || line.toPort || "" });
-        }
-    }
-    return { restored, dropped, missingTarget };
-}
-
-/* ══════════ 2026-11-17（S6）拖卡片入组：命中判定 ══════════
- *
- * 标的原文：`vC` L64661-64664（提交时判定）与 `HE` L64733-64743（拖动中判定）——
- * 两者**同一个判据**，所以我们也必须只用一个函数，否则会出现
- * "拖动时高亮的是 A 组、松手却进了 B 组"。
- */
-
-/** 一张卡的矩形（高度必须用视觉高度，标的 `rn(t)`；用 node.h 会算错折叠卡）*/
-export type Rect = { x: number; y: number; w: number; h: number };
+;
 
 /**
  * 沿 groupId 上溯判断「组 `group` 是不是 `cardId` 的祖先（含递归祖先）」。

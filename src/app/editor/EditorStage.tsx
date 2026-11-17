@@ -63,8 +63,8 @@ import { migrateAllBusiness } from "./business/migrate";
 import { businessOf, BUSINESS_ROLE_LABEL, type BusinessRole } from "./business/types";
 import { layoutModelOf } from "./business/flow/queries";
 import { pickLinkPorts } from "./business/connectionSnap";
-import { makeConnection } from "./business/relations";
-import { restoreGroupLines, evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf } from "./business/groupRules";
+import { foldOnGroup, unfoldOnUngroup, absorbIntoGroup, splitOutOfGroup } from "./business/groupLinks";
+import { evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf } from "./business/groupRules";
 import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
@@ -1447,6 +1447,18 @@ export function EditorStage({
             y,
         };
         const childIds = new Set(picked.map((n) => n.id));
+        /*
+         * ★ 2026-11-17（用户口径乙）：**建组就把成员到组外的 N 条线折叠成 1 条组线**。
+         *
+         * 原来这里只设 groupId、连线一条不动 —— 于是画布上仍是 N 条成员线，
+         * 用户还得自己再画一条组线；而"组线代表整组"只能靠读取端穿透去圆，
+         * 导致同一张图两套可达性（删成员数据不变等一连串现象）。
+         *
+         * 现在：连线数据当场改对，之后所有图算法（找下游/判环/整理）都不必知道组。
+         * 折叠规则收在 business/groupLinks.foldOnGroup（纯函数、可断言）：
+         *   只有 ≥2 个成员连到同一下游时才折叠（1 条没必要绕一层）。
+         */
+        setConnections((prev) => foldOnGroup(prev, [...childIds], group.id));
         setNodes((prev) => [...prev.map((n) => (childIds.has(n.id) ? { ...n, groupId: group.id, updatedAt: Date.now() } : n)), group]);
         setSelection([group.id]);
     };
@@ -1475,25 +1487,24 @@ export function EditorStage({
         const ids = new Set(groups.map((g) => g.id));
         const freed = nodes.filter((n) => n.groupId && ids.has(n.groupId)).map((n) => n.id);
 
-        /* ② 组的出线（以组为上游的线）*/
-        const groupOutLines = connections.filter((c) => ids.has(c.from));
-        /* ②⑤ 还原出线：规则在 business/groupRules.restoreGroupLines（纯函数、可断言），
-           这里只做文档级写入 —— 渲染层不装数据流规则。 */
-        const { restored, dropped } = restoreGroupLines(
-            groupOutLines,
-            (gid) => nodes.filter((n) => n.groupId === gid),
-            (id) => nodes.find((n) => n.id === id),
-            pickLinkPorts as never,
-        );
-        const newLines = restored.map((r) => makeConnection(r));
-
+        /*
+         * ★ 2026-11-17（用户口径乙）：解散 = 组线展开成「每个成员 → 该下游」。
+         *
+         * 规则收在 business/groupLinks.unfoldOnUngroup（纯函数、可断言，与 foldOnGroup 互逆）。
+         * 这里不再自己算端口（原来走 pickLinkPorts + restoreGroupLines，还带 dropped 提示）——
+         * 展开就是把目标口原样复制给每个成员，与折叠时存下来的 toPort 一致，
+         * 不会出现"折叠前 rows、展开后 table"那种不自洽（S3 踩过）。
+         */
+        setConnections((prev) => {
+            let cur = prev;
+            for (const g of groups) {
+                const members = nodes.filter((n) => n.groupId === g.id && n.kind !== "group").map((n) => n.id);
+                cur = unfoldOnUngroup(cur, members, g.id);
+            }
+            return cur;
+        });
         setNodes((prev) => prev.filter((n) => !ids.has(n.id)).map((n) => (n.groupId && ids.has(n.groupId) ? { ...n, groupId: undefined, updatedAt: Date.now() } : n)));
-        /* ④ 删组相关线 + ⑤ 接上还原出来的 N 条 */
-        setConnections((prev) => [...prev.filter((c) => !ids.has(c.from) && !ids.has(c.to)), ...newLines]);
         setSelection(freed);
-        if (dropped) {
-            setToast(`解散分组：${dropped} 条线找不到合法端口，已丢弃 —— 请手动重连`);
-        }
     };
 
     /**
@@ -1561,6 +1572,49 @@ export function EditorStage({
         }
 
         if (!updates.size && !denied) return;
+        /*
+         * ★ 2026-11-17（用户口径乙）：成员进/出组时，**连线数据当场改对**。
+         *
+         *   · 进组 → 成员原有的出线并入组线（`absorbIntoGroup`）
+         *   · 出组 → 从组线里拆出来，给它补回自己的线（`splitOutOfGroup`）
+         *
+         * 这样"下游数据跟着出现/消失"由**连线本身**决定，不需要任何读取端穿透：
+         *   下游每次重算都重新 collectInboundSources，
+         *   组线在 → 组 producer 按当前成员产出；成员不在组里 → 它自己那条线生效。
+         *
+         * 注意顺序：先把连线改好，再写节点（两者在同一次交互里完成，
+         *   引擎由 connections diff 驱动，会读到最后一致的快照）。
+         */
+        const joining = [...updates.entries()].filter(([, u]) => u.groupId).map(([id, u]) => ({ id, gid: String(u.groupId) }));
+        const leaving = [...updates.entries()].filter(([, u]) => u.groupId === undefined).map(([id]) => id);
+        if (joining.length || leaving.length) {
+            setConnections((prev) => {
+                let cur = prev;
+                /* 出组：逐个拆（组里还剩谁要一起算，所以先算剩余成员）*/
+                for (const id of leaving) {
+                    const gid = nodes.find((n) => n.id === id)?.groupId;
+                    if (!gid) continue;
+                    const remaining = nodes
+                        .filter((n) => n.groupId === gid && n.id !== id && n.kind !== "group")
+                        .map((n) => n.id);
+                    cur = splitOutOfGroup(cur, id, gid, remaining);
+                }
+                /* 入组：把**刚进组的卡**的出线并进组线。
+                   ⚠ 只传新进组的 id —— 原本就在组里的成员根本没有自己的线
+                     （它们早被折叠掉了），把它们也算进来不会有额外效果，反而让
+                     调用方误以为"每张成员都还留着线"。 */
+                const byGroup = new Map<string, string[]>();
+                for (const { id, gid } of joining) {
+                    const list = byGroup.get(gid) ?? [];
+                    list.push(id);
+                    byGroup.set(gid, list);
+                }
+                for (const [gid, ids] of byGroup) {
+                    cur = absorbIntoGroup(cur, ids, gid);
+                }
+                return cur;
+            });
+        }
         setNodes((prev) => {
             const next = prev.map((n) => {
                 const u = updates.get(n.id);

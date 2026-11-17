@@ -10,6 +10,7 @@
  * 转接点重排等；我们模型暂无连线/生成任务，所以这里只做数据层部分，
  * 删除后的 UI 收尾（清图片设置面板）留在视图层的 `deleteCards` 包装里。
  */
+import { dropOnGroupDelete } from "../business/groupLinks";
 import { useState, type Dispatch, type SetStateAction } from "react";
 import type { NodeModel } from "../nodes/nodeModel";
 import { DEMO_NODES } from "../nodes/demoNodes";
@@ -96,6 +97,24 @@ export function useCanvasDoc(initial?: CanvasGraph | null): CanvasDocState {
             return kept.map((n) =>
                 n.groupId && doomedGroups.has(n.groupId) ? { ...n, groupId: undefined, updatedAt: Date.now() } : n,
             );
+        });
+        /*
+         * ★ 2026-11-17（用户口径乙）：**删组时它的连线一并清掉，不还原成 N 条**。
+         *
+         * 用户口径原话：「当组被删除或者组被取消后，连线自然消失，数据也自然消失」。
+         * 这与"解散"是两件事（解散见 EditorStage.ungroupSelection -- 那边会展开成 N 条）：
+         *   · 解散 = 我还要继续用这些卡，把折叠的线拆开
+         *   · 删组 = 这组不要了，线跟着走
+         * 规则收在 business/groupLinks.dropOnGroupDelete（纯函数）。
+         */
+        setConnections((prev) => {
+            let cur = prev;
+            for (const gid of idSet) {
+                /* 只有真的删的是组卡才清（删普通卡时它的线也要清）*/
+                const wasGroup = nodes.some((n) => n.id === gid && n.kind === "group");
+                cur = wasGroup ? dropOnGroupDelete(cur, gid) : cur.filter((c) => c.from !== gid && c.to !== gid);
+            }
+            return cur;
         });
         setSelection((prev) => prev.filter((id) => !idSet.has(id)));
     };
