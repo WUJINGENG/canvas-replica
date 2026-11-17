@@ -54,6 +54,37 @@ export function businessLink(fromId: string, toId: string): ConnectionModel {
 }
 
 /**
+ * ★ 2026-11-17（S3 解散分组还原连线）：**通用连线构造器**。
+ *
+ * 【为什么不复用 businessLink】
+ *   上面那个是"自动补线规则"专用的：端口写死 `rows`、id 用 `auto-link:from->to` 幂等键
+ *   （同一对卡重复调用只该有一条）。而解散分组要还原的是**用户原来那条线的端口**
+ *   （可能接 rows，也可能接 parts / util / sheet 旧口），幂等键也会和已有线冲突。
+ *   所以另开一个入口，但仍在同一个文件 —— 连线构造的 owner 就该只有 relations.ts。
+ *
+ * 【纪律】新代码一律走这里，不要再内联 `crypto.randomUUID?.() || conn_…`。
+ *   现状另有 6 处内联（EditorStage:1273/1650/1651/2081、useConnectionDrag:438、本文件 :50），
+ *   那是历史欠账，**收敛它属于独立任务**，不在本次范围（本次只保证不再加第 7 处）。
+ */
+export function makeConnection(input: {
+    from: string;
+    to: string;
+    fromPort: string;
+    toPort: string;
+    kind?: "ref" | "flow";
+}): ConnectionModel {
+    const { from, to, fromPort, toPort, kind = "ref" } = input;
+    return {
+        id: crypto.randomUUID?.() || `conn_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        from,
+        to,
+        fromPort,
+        toPort,
+        kind,
+    };
+}
+
+/**
  * 算出还需要补的自动连线。两条规则都收在这一个函数里（唯一判据）：
  *
  * 【规则 1】产品主图 → 模板图片 / DXF

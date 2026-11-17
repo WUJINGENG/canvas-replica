@@ -63,6 +63,8 @@ import { migrateAllBusiness } from "./business/migrate";
 import { businessOf } from "./business/types";
 import { layoutModelOf } from "./business/flow/queries";
 import { pickLinkPorts } from "./business/connectionSnap";
+import { makeConnection } from "./business/relations";
+import { restoreGroupLines } from "./business/groupRules";
 import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
@@ -1379,15 +1381,50 @@ export function EditorStage({
         setNodes((prev) => [...prev.map((n) => (childIds.has(n.id) ? { ...n, groupId: group.id, updatedAt: Date.now() } : n)), group]);
         setSelection([group.id]);
     };
-    /** 源码 KA L51420：Cmd/Ctrl+Shift+G 解散选中分组（把子卡切出来，去掉与组相关的连线） */
+    /**
+     * 解散选中分组 —— 源码 `KA` L51420-51448 六步逐条对应：
+     *   ① 记下每个组的成员（标的 `_a(u).map(y => y.nodeId)`）
+     *   ② 记下组的**出线**指向哪些下游卡（`connections.filter(y => y.from === u.id).map(...)`）
+     *   ③ 成员出组（`delete y.groupId`）
+     *   ④ 删掉与组相关的所有线
+     *   ⑤ ★**把组的每条出线还原成「每个成员 → 该下游」**（标的 `H1(y, c)` L61004）
+     *   ⑥ 删组卡、选中集换成解放出来的成员
+     *
+     * ★ 2026-11-17 补上第⑤步。原来这里只有 ③④⑥ —— 把组的线**直接删掉**，
+     *   于是"三张核对表打组 → 连到用料表"解散后，下游用料表**失去全部输入**，
+     *   用户看到的是"卡片还在、数据没了"。而折叠语义（S2）承诺的就是：
+     *   1 条组线 ≡ N 条直连线，所以解散必须还原成那 N 条，数据流才不断。
+     *
+     * 端口不自己猜：走 `pickLinkPorts`（连线端口的唯一实现，connectionSnap.ts:102），
+     *   目标口用 `{ toPort: 组那条线的 toPort }` 作 hint —— 用户当初把组接到哪个口，
+     *   还原后每张成员就该接同一个口。挑不出合法端口时**明确 toast 报出来**，
+     *   不静默丢线（本项目最忌讳"连了线、没报错、数据却没动"）。
+     */
     const ungroupSelection = () => {
         const groups = nodes.filter((n) => selection.includes(n.id) && n.kind === "group");
         if (!groups.length) return;
         const ids = new Set(groups.map((g) => g.id));
         const freed = nodes.filter((n) => n.groupId && ids.has(n.groupId)).map((n) => n.id);
-        setNodes((prev) => prev.filter((n) => !ids.has(n.id)).map((n) => (ids.has(n.groupId ?? "") ? { ...n, groupId: undefined, updatedAt: Date.now() } : n)));
-        setConnections((prev) => prev.filter((c) => !ids.has(c.from) && !ids.has(c.to)));
+
+        /* ② 组的出线（以组为上游的线）*/
+        const groupOutLines = connections.filter((c) => ids.has(c.from));
+        /* ②⑤ 还原出线：规则在 business/groupRules.restoreGroupLines（纯函数、可断言），
+           这里只做文档级写入 —— 渲染层不装数据流规则。 */
+        const { restored, dropped } = restoreGroupLines(
+            groupOutLines,
+            (gid) => nodes.filter((n) => n.groupId === gid),
+            (id) => nodes.find((n) => n.id === id),
+            pickLinkPorts as never,
+        );
+        const newLines = restored.map((r) => makeConnection(r));
+
+        setNodes((prev) => prev.filter((n) => !ids.has(n.id)).map((n) => (n.groupId && ids.has(n.groupId) ? { ...n, groupId: undefined, updatedAt: Date.now() } : n)));
+        /* ④ 删组相关线 + ⑤ 接上还原出来的 N 条 */
+        setConnections((prev) => [...prev.filter((c) => !ids.has(c.from) && !ids.has(c.to)), ...newLines]);
         setSelection(freed);
+        if (dropped) {
+            setToast(`解散分组：${dropped} 条线找不到合法端口，已丢弃 —— 请手动重连`);
+        }
     };
 
     useViewportInteraction(stageRef, viewport, setViewport, tool, {

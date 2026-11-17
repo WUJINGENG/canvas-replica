@@ -214,5 +214,61 @@ console.log("\n── 九、S2 源码级：折叠只有一个入口 ──");
     eq("FlowSource 声明了 viaGroupId 为可选", /viaGroupId\?: string;/.test(src), true, "");
 }
 
+console.log("\n── 十、S3 解散还原：解散前后下游数据必须一模一样 ──");
+{
+    const P = await bundle("src/app/editor/business/flow/producers.ts", join(HERE, "_gm4.mjs"));
+    const SRC = await bundle("src/app/editor/business/flow/source.ts", join(HERE, "_gm5.mjs"));
+    const producers = P.SOURCE_PRODUCERS;
+    const COLS12b = (arr) => { const o = arr.slice(); while (o.length < 12) o.push(""); return o; };
+    /* 端口定义照真实节点（DB 实测 KS1271/KS1077/KS1076 的 sheet 节点）：
+       pluginDefinition 在**顶层**，不在 params 里。缺了它 pickLinkPorts 挑不出端口。 */
+    const PD_OUT = [{ id: "table", type: "table", title: "表格" }, { id: "rows", type: "json", title: "行", multiple: true }];
+    const PD_IN = [{ id: "rows", type: "artifact", title: "输入", multiple: true }];
+    const mkRev = (id, x, rows) => ({
+        id, nodeType: T.review, kind: "review", x, y: 0, w: 300, h: 200, groupId: "grp1",
+        pluginDefinition: { outputs: PD_OUT, inputs: PD_IN },
+        params: { protocolParams: { table: { columns: COLS12b(["类别", "名称", "子部件名称", "尺寸", "数量", "", "", "", "", "", "", "备注"]), rowCards: rows.map((r, i) => ({ rid: `${id}-r${i}`, c: r })) } }, business: { role: "review", rows: [] } },
+    });
+    const members = [
+        mkRev("rv1", 0, [COLS12b(["环保板材", "A", "侧板", "60*40", "2"])]),
+        mkRev("rv2", 400, [COLS12b(["环保板材", "B", "门板", "70*45", "3"])]),
+        mkRev("rv3", 800, [COLS12b(["环保板材", "C", "背板", "90*50", "1"])]),
+    ];
+    const group = { id: "grp1", nodeType: "infinite-canvas.group", kind: "group", x: -18, y: -70, w: 1200, h: 300, params: {} };
+    const target = { id: "sheet1", nodeType: T.sheet, kind: "sheet", x: 0, y: 600, w: 300, h: 200, pluginDefinition: { outputs: PD_OUT, inputs: PD_IN }, params: { business: { role: "sheet" } } };
+
+    /* 解散前：1 条组线 */
+    const before = SRC.collectInboundSources([...members, group, target], [{ id: "c1", from: "grp1", to: "sheet1", toPort: "rows" }], "sheet1", producers);
+    eq("守卫：解散前确实有 3 份数据", before.length, 3, `实测 ${before.length}`);
+
+    /* 还原：调纯函数（端口选择用真 pickLinkPorts） */
+    const SNAP = await bundle("src/app/editor/business/connectionSnap.ts", join(HERE, "_gm6.mjs"));
+    const { restored, dropped, missingTarget } = G.restoreGroupLines(
+        [{ id: "c1", from: "grp1", to: "sheet1", toPort: "rows" }],
+        (gid) => members.filter((m) => m.groupId === gid),
+        (id) => (id === "sheet1" ? target : undefined),
+        SNAP.pickLinkPorts,
+    );
+    eq("还原出 3 条线（每个成员一条）", restored.length, 3, `实测 ${restored.length}`);
+    eq("没有线被丢弃", dropped, 0, "★丢了就是静默数据损失");
+    eq("目标卡存在时 missingTarget=0", missingTarget, 0, "");
+    eq("还原的 from 是成员而不是组", restored.every((r) => ["rv1", "rv2", "rv3"].includes(r.from)), true, "");
+    eq("还原的 toPort 沿用组那条线", restored.every((r) => r.toPort === "rows"), true, "用户接哪个口就还原成哪个口");
+    /* ★ 锁死：fromPort 必须留空，由 producer 的真实口回落。
+       填 picked.fromPort 会被挑成 outputs[0]（实测是 table），
+       于是折叠时 rows、还原后 table —— 同一个零件两个来源口。 */
+    eq("还原的 fromPort 留空（不猜端口，回落 producer 真实口）", restored.every((r) => r.fromPort === ""), true, "★填了就破坏折叠/还原一致性");
+
+    /* 解散后：N 条直连线，下游收到的数据必须与解散前一致 */
+    const after = SRC.collectInboundSources(members.map((m) => ({ ...m, groupId: undefined })), restored.map((r, i) => ({ id: `n${i}`, ...r })), "sheet1", producers);
+    const strip = (list) => list.map((s) => ({ ...s, viaGroupId: undefined }));
+    const norm = (list) => JSON.stringify(strip(list).slice().sort((a, b) => a.identity.localeCompare(b.identity)));
+    eq("★解散前后下游收到的数据逐字段相同（数据流没断）", norm(after), norm(before), `${after.length} 份 vs ${before.length} 份`);
+
+    /* 下游卡已不存在 */
+    const gone = G.restoreGroupLines([{ id: "c9", from: "grp1", to: "ghost", toPort: "rows" }], (gid) => members.filter((m) => m.groupId === gid), () => undefined, SNAP.pickLinkPorts);
+    eq("下游卡没了 → 不还原也不报丢（missingTarget 计数）", gone, { restored: [], dropped: 0, missingTarget: 1 }, "");
+}
+
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);
