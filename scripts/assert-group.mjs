@@ -332,10 +332,18 @@ console.log("\n── 十四、S5 清理：按钮不能只有 UI 没有行为 �
         /onArrange\?: \(\) => void;/.test(menuBody),
         /onArrange,/.test(menuBody),
         /onArrange=\{onArrange\}/.test(codeOnly(readFileSync(join(ROOT, "src/app/editor/nodes/NodeCard.tsx"), "utf8"))),
-        /onArrange=\{n\.kind === "group" \? \(\) => runOrganize\(\[n\.id\]\)/.test(stageBody),
+        /* ★ P4 起落点改成 arrangeGroupContents（组内网格），不再是 runOrganize */
+        /onArrange=\{n\.kind === "group" \? \(\) => arrangeGroupContents\(n\.id\)/.test(stageBody),
     ], [true, true, true, true], "EditorStage → NodeCard → CardQuickMenu");
     eq("整理逻辑只有一个实现（Minimap 不再内联一份）", (stageBody.match(/organizeCanvas\(/g) ?? []).length, 1, "★两处就是第二个 owner");
-    eq("分组整理复用同一个 runOrganize（没写组内布局第二套）", /runOrganize\(\[n\.id\]\)/.test(stageBody) && !/arrangeGroup|organizeGroup/.test(stageBody), true, "");
+    /*
+     * ★ 2026-11-17（P4）修正：S5 这里原本断言"分组整理复用 runOrganize"——**那条是错的**。
+     *   画布整理 Qh 的作用域 `!be.groupId`（L41608）排除组成员，接过去等于点了没反应；
+     *   标的组内整理是 FA 网格（L50934）。所以现在要断言的是**两者各走各的**：
+     *   组卡 → groupGridArrange；画布 → organizeCanvas；谁都不许冒充谁。
+     */
+    eq("组内整理走网格（FA），与画布整理分离", /arrangeGroupContents/.test(stageBody) && /groupGridArrange\(/.test(stageBody), true, "P4 纠正了 S5 的错接");
+    eq("组卡整理不再调画布整理", /onArrange=\{[^}]*runOrganize/.test(stageBody), false, "");
     eq("group-download 死菜单项已移除", /group-download/.test(menuBody), false, "业务节点没有下载组内图片");
     eq("businessFlow 不再宣称「各连一条」（那是错误注释）", /组内每张核对表各连一条/.test(codeOnly(flow)), false, "★错误注释会误导下一个改代码的人");
     eq("注释改正为折叠语义", /组是\*\*折叠\*\*/.test(flow), true, "");
@@ -516,6 +524,65 @@ console.log("\n── 十九、P3 自动收纳照标的 zA（载入修复，不�
         const mig = strip(readFileSync(join(ROOT, "src/app/editor/business/migrate.ts"), "utf8"));
         eq("收纳只接进载入修复链", /migrateGroupReflow\(current\)/.test(mig) && /groupReflowOnLoad\(nodes/.test(mig), true, "标的 zA 在 L48207 修复串");
         eq("拖入提交里没有收纳（我原先排错了位置）", /groupReflowOnLoad/.test(stage), false, "★出现就是把修复当交互");
+    }
+}
+
+console.log("\n── 二十、P4 组内整理照标的 FA（网格，不是画布整理）──");
+{
+    const G = await bundle("src/app/editor/business/groupRules.ts", join(HERE, "_gm8.mjs"));
+    const G0 = { x: 1000, y: 500 };
+    const card = (id, x, y, w = 300, h = 200) => ({ id, x, y, w, h });
+
+    /* 4 张等大卡、排成 2×2 → FA 应算出 2 列 2 行 */
+    {
+        const m = [card("a", 0, 0), card("b", 400, 0), card("c", 0, 300), card("d", 400, 300)];
+        const r = G.groupGridArrange(G0, m);
+        eq("4 张排成 2 列", r.columns, 2, "round(sqrt(4*1))=2");
+        eq("4 张排成 2 行", r.rows, 2, "");
+        eq("第 1 张落在 组x+18", r.positions[0].x, 1000 + 18, "L50961 组x+18+colX");
+        eq("第 1 张落在 组y+52+18", r.positions[0].y, 500 + 52 + 18, "52 头部 + 18 留白");
+        eq("第 2 张 = 第1张 + 列宽 + 16 间距", r.positions[1].x - r.positions[0].x, 300 + 16, "L50958 Ne*16");
+        eq("第 3 张换行 = 第1张 + 行高 + 16", r.positions[2].y - r.positions[0].y, 200 + 16, "L50959");
+        eq("组框宽 = 36 + 2*300 + 1*16", r.bounds.w, Math.max(280, 36 + 600 + 16), "L50963");
+        eq("组框高 = 88 + 2*200 + 1*16", r.bounds.h, Math.max(180, 88 + 400 + 16), "L50964");
+    }
+    /* 空组 → null（调用方提示「分组内没有需要整理的节点」）*/
+    eq("空组返回 null", G.groupGridArrange(G0, []), null, "标的 L50940");
+    /* 单张 → 1 列 1 行，组框仍满足最小尺寸 */
+    {
+        const r = G.groupGridArrange(G0, [card("a", 0, 0, 100, 80)]);
+        eq("单张 = 1 列 1 行", [r.columns, r.rows], [1, 1], "");
+        eq("单张也满足最小宽 280", r.bounds.w, 280, "");
+        eq("单张也满足最小高 180", r.bounds.h, 180, "");
+    }
+    /* 宽扁分布（宽高比被钳到 3）→ 列数 = round(sqrt(n*3)) */
+    {
+        const m = [];
+        for (let i = 0; i < 9; i += 1) m.push(card("m" + i, i * 400, 0));
+        const r = G.groupGridArrange(G0, m);
+        eq("9 张宽扁 → 列数按 clamp(3) 算", r.columns, Math.max(1, Math.min(9, Math.round(Math.sqrt(9 * 3)))), "L50949-50950");
+    }
+    /* 大小不一 → 列宽取该列最大、行高取该列最大 */
+    {
+        const m = [card("a", 0, 0, 100, 50), card("b", 200, 0, 400, 300)];
+        const r = G.groupGridArrange(G0, m);
+        eq("列宽取该列最大值（不是平均）", r.bounds.w >= 36 + 400, true, "L50954 max，避免互相压叠");
+    }
+    /* 落位必须用 groupOrderOf 的顺序（P1 已锁）*/
+    {
+        const m = [card("c3", 800, 112), card("c1", 100, 100), card("c2", 400, 124)];
+        const r = G.groupGridArrange(G0, m);
+        eq("同日排按 x 落位（c1 在前）", r.positions.map((p) => p.id), ["c1", "c2", "c3"], "P1 的 RH 排序生效");
+    }
+    /* 接线：组卡整理必须走网格，不许再走画布整理 */
+    {
+        const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+        const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+        eq("组卡整理调 arrangeGroupContents", /onArrange=\{n\.kind === "group" \? \(\) => arrangeGroupContents\(n\.id\)/.test(stage), true, "");
+        eq("组卡整理不再调 runOrganize", /onArrange=\{[^}]*runOrganize/.test(stage), false, "★Qh 排除组成员，接它是「点了没反应」");
+        eq("网格算法只在一处", /groupGridArrange\(/.test(stage), true, "调 groupRules 的实现");
+        eq("空组提示照标的文案", /"分组内没有需要整理的节点"/.test(stage), true, "L50940");
+        eq("成功提示照标的文案", /已整理分组内 \$\{members\.length\} 个节点/.test(stage), true, "L50968");
     }
 }
 

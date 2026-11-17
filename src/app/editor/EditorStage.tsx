@@ -64,7 +64,7 @@ import { businessOf, BUSINESS_ROLE_LABEL, type BusinessRole } from "./business/t
 import { layoutModelOf } from "./business/flow/queries";
 import { pickLinkPorts } from "./business/connectionSnap";
 import { makeConnection } from "./business/relations";
-import { restoreGroupLines, evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, canDropIntoGroup } from "./business/groupRules";
+import { restoreGroupLines, evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, canDropIntoGroup, groupGridArrange } from "./business/groupRules";
 import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
@@ -1614,6 +1614,45 @@ export function EditorStage({
         onSave();
     };
 
+    /**
+     * ★ 2026-11-17（P4）：组卡「一键整理分组内容」—— 照标的 `FA` L50934-50969。
+     *
+     * ⚠ **不能**复用上面的 `runOrganize`（我先前的错）：
+     *   画布整理 `Qh` 的作用域是 `cards.filter(be => !be.groupId && …)`（L41608），
+     *   组内成员因为带 groupId 被**整体排除** → 接过去就是"点了提示成功、其实什么都没排"。
+     *   标的给组单开了 `FA`：自适应**网格**，完全不看连线（组里的卡之间本来就没线）。
+     *
+     * 排布公式全在 business/groupRules.groupGridArrange（P1 已改为走 groupOrderOf），
+     * 这里只做文档写入 + 提示（文案也照标的 L50940 / L50968）。
+     */
+    const arrangeGroupContents = (groupId: string) => {
+        const group = nodes.find((n) => n.id === groupId && n.kind === "group");
+        if (!group) return;
+        const members = nodes.filter((n) => n.groupId === groupId && n.kind !== "group");
+        if (!members.length) {
+            setToast("分组内没有需要整理的节点"); // 标的 L50940
+            return;
+        }
+        const visualH = (n: NodeModel) => visualHeightOf(n, measured[n.id] ?? null);
+        const grid = groupGridArrange(
+            { x: group.x, y: group.y },
+            members.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: visualH(n) })),
+        );
+        if (!grid) return;
+        const posById = new Map(grid.positions.map((p) => [p.id, p]));
+        setNodes((prev) =>
+            prev.map((n) => {
+                if (n.id === groupId) {
+                    return { ...n, w: grid.bounds.w, h: grid.bounds.h, updatedAt: Date.now() };
+                }
+                const p = posById.get(n.id);
+                return p ? { ...n, x: p.x, y: p.y, updatedAt: Date.now() } : n;
+            }),
+        );
+        setToast(`已整理分组内 ${members.length} 个节点`); // 标的 L50968
+        onSave();
+    };
+
     useViewportInteraction(stageRef, viewport, setViewport, tool, {
         // 吸附必须用**实时**节点坐标（原来用静态 DEMO_NODES，拖过之后吸附基准就错了）
         // 投影唯一实现见 cardProjections.toSnapCard
@@ -2158,7 +2197,7 @@ export function EditorStage({
                                      *   所以传组 id 进去就是"整理这个组的内部并重算它的框"，
                                      *   不需要在这里再写一套组内布局。
                                      */
-                                    onArrange={n.kind === "group" ? () => runOrganize([n.id]) : undefined}
+                                    onArrange={n.kind === "group" ? () => arrangeGroupContents(n.id) : undefined}
                     /* ★ 2026-11-17（S6-3）：拖动中有卡片压着这个组框 → 绿色高亮（标的 .drop-target）*/
                     dropTarget={dropTarget === n.id}
                                     onOpenCard={() => openCardByDoubleClick(n.id)}
