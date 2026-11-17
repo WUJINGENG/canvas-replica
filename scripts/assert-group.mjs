@@ -270,5 +270,19 @@ console.log("\n── 十、S3 解散还原：解散前后下游数据必须一�
     eq("下游卡没了 → 不还原也不报丢（missingTarget 计数）", gone, { restored: [], dropped: 0, missingTarget: 1 }, "");
 }
 
+console.log("\n── 十一、S4-a 建组校验确实消费了规则层（源码级）──");
+{
+    const stage = readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8");
+    const codeOnly = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const body = codeOnly(stage);
+    const seg = body.slice(body.indexOf("const groupSelection"), body.indexOf("const ungroupSelection"));
+    eq("groupSelection 确实调了 evaluateGroupMembers", /evaluateGroupMembers\(selected\)/.test(seg), true, "★规则不许在组件里重写一遍");
+    eq("被拒时把原因 toast 出来（不静默返回）", /if \(!verdict\.ok\) \{\s*setToast\(verdict\.message\)/.test(seg), true, "");
+    eq("排除非业务卡时报出数量", /verdict\.excluded\.length/.test(seg), true, "");
+    eq("入组的只有 verdict.included（不是原始 selected）", /const picked = verdict\.included;/.test(seg), true, "★用 selected 就等于绕过校验");
+    eq("标题按成员角色命名（不再写死「新建分组」）", /BUSINESS_ROLE_LABEL\[verdict\.role/.test(seg) && !/title: "新建分组"/.test(seg), true, "");
+    eq("校验规则只在 groupRules 一处（组件里没有混角色判断）", /role !== r|groupRoleOf/.test(seg), false, "出现就是第二个 owner");
+}
+
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

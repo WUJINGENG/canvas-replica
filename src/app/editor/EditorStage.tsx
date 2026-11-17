@@ -60,11 +60,11 @@ import { TableFullscreenPanel } from "./view/TableFullscreenPanel";
 import { CanvasHistoryPanel } from "./view/CanvasHistoryPanel";
 import { reparseDxfNode } from "./business/dxf/reparse";
 import { migrateAllBusiness } from "./business/migrate";
-import { businessOf } from "./business/types";
+import { businessOf, BUSINESS_ROLE_LABEL, type BusinessRole } from "./business/types";
 import { layoutModelOf } from "./business/flow/queries";
 import { pickLinkPorts } from "./business/connectionSnap";
 import { makeConnection } from "./business/relations";
-import { restoreGroupLines } from "./business/groupRules";
+import { restoreGroupLines, evaluateGroupMembers } from "./business/groupRules";
 import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
@@ -1363,10 +1363,30 @@ export function EditorStage({
      *     x = 子卡 min(x) - 18；y = 子卡 min(y) - 52 - 18；
      *     w = max(280, 跨度 + 18*2)；h = max(180, 跨度 + 52 + 18*2)
      *   ⚠ 不能手搓 group 卡：NodeCard 需要 classes/ports，手搓会崩（已实测过一次）。
+     *
+     * ★ 2026-11-17 加两道校验（用户口径：分组只给业务节点配 + 同角色才能成组）：
+     *   ① 非业务节点（图片/文本/便签…）**排除**，其余照常建组并 toast 报出排除数
+     *      —— 不静默吞卡，也不因为混了一张图就拦路；
+     *   ② 剩下的**混了不同角色就拒绝**，并列出混了哪几类。
+     *      为什么必须拒：组的下游 = 成员角色的下游（查 BUSINESS_FLOW）。混角色时
+     *      下游是交集，常常为空 → 组连不出去，而界面上一句提示都没有。
+     *   规则全在 business/groupRules.evaluateGroupMembers（纯函数、已断言），这里只消费。
+     *
+     * ⚠ 这里算 bottom 用的是 `n.h`，而标的用视觉高度 `rn(M)`（折叠态/媒体比例会变）。
+     *   统一走 groupBoundsOf 属于 S4-b（组框自适应），不在本步范围。
      */
     const groupSelection = () => {
-        const picked = nodes.filter((n) => selection.includes(n.id) && n.kind !== "group");
-        if (!picked.length) return;
+        const selected = nodes.filter((n) => selection.includes(n.id) && n.kind !== "group");
+        if (!selected.length) return;
+        const verdict = evaluateGroupMembers(selected);
+        if (!verdict.ok) {
+            setToast(verdict.message);
+            return;
+        }
+        const picked = verdict.included;
+        if (verdict.excluded.length) {
+            setToast(`已排除 ${verdict.excluded.length} 张非业务卡（分组只收业务节点：核对表/用料表/轮廓/排版…）`);
+        }
         const left = Math.min(...picked.map((n) => n.x));
         const top = Math.min(...picked.map((n) => n.y));
         const right = Math.max(...picked.map((n) => n.x + n.w));
@@ -1376,7 +1396,15 @@ export function EditorStage({
         // createCardAt 会把卡居中到落点 → 反推落点让左上角落在 (left-18, top-70)
         const created = createCardAt("group", left - 18 + w / 2, top - 70 + h / 2);
         if (!created) return;
-        const group: NodeModel = { ...created, title: "新建分组", w, h, x: left - 18, y: top - 70 };
+        /* 标题带上成员类型：一组都是同角色（上面已校验），所以这个名字永远准确 */
+        const group: NodeModel = {
+            ...created,
+            title: `${BUSINESS_ROLE_LABEL[verdict.role as BusinessRole] ?? "分组"}`,
+            w,
+            h,
+            x: left - 18,
+            y: top - 70,
+        };
         const childIds = new Set(picked.map((n) => n.id));
         setNodes((prev) => [...prev.map((n) => (childIds.has(n.id) ? { ...n, groupId: group.id, updatedAt: Date.now() } : n)), group]);
         setSelection([group.id]);
