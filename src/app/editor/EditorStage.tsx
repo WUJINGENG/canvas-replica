@@ -64,7 +64,7 @@ import { businessOf, BUSINESS_ROLE_LABEL, type BusinessRole } from "./business/t
 import { layoutModelOf } from "./business/flow/queries";
 import { pickLinkPorts } from "./business/connectionSnap";
 import { makeConnection } from "./business/relations";
-import { restoreGroupLines, evaluateGroupMembers } from "./business/groupRules";
+import { restoreGroupLines, evaluateGroupMembers, groupBoundsOf } from "./business/groupRules";
 import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
@@ -1387,14 +1387,17 @@ export function EditorStage({
         if (verdict.excluded.length) {
             setToast(`已排除 ${verdict.excluded.length} 张非业务卡（分组只收业务节点：核对表/用料表/轮廓/排版…）`);
         }
-        const left = Math.min(...picked.map((n) => n.x));
-        const top = Math.min(...picked.map((n) => n.y));
-        const right = Math.max(...picked.map((n) => n.x + n.w));
-        const bottom = Math.max(...picked.map((n) => n.y + n.h));
-        const w = Math.max(280, right - left + 18 * 2);
-        const h = Math.max(180, bottom - top + 52 + 18 * 2);
-        // createCardAt 会把卡居中到落点 → 反推落点让左上角落在 (left-18, top-70)
-        const created = createCardAt("group", left - 18 + w / 2, top - 70 + h / 2);
+        /*
+         * ★ 2026-11-17：组框尺寸改走 groupBoundsOf（标的 zy L50980-50996 的公式）。
+         *   原来这里用 `n.h` 算底边，而标的用视觉高度 `rn(M)` ——
+         *   卡片折叠态/媒体比例下 h 与实际显示高不同，于是组框会**框不住底部内容**。
+         *   公式与常量收在 business/groupRules（唯一实现），这里只传 measured 视觉高度。
+         */
+        const bounds = groupBoundsOf(picked, (n) => visualHeightOf(n, measured[n.id] ?? null));
+        if (!bounds) return;
+        const { x, y, w, h } = bounds;
+        // createCardAt 会把卡居中到落点 → 反推落点让左上角落在 (x, y)
+        const created = createCardAt("group", x + w / 2, y + h / 2);
         if (!created) return;
         /* 标题带上成员类型：一组都是同角色（上面已校验），所以这个名字永远准确 */
         const group: NodeModel = {
@@ -1402,8 +1405,8 @@ export function EditorStage({
             title: `${BUSINESS_ROLE_LABEL[verdict.role as BusinessRole] ?? "分组"}`,
             w,
             h,
-            x: left - 18,
-            y: top - 70,
+            x,
+            y,
         };
         const childIds = new Set(picked.map((n) => n.id));
         setNodes((prev) => [...prev.map((n) => (childIds.has(n.id) ? { ...n, groupId: group.id, updatedAt: Date.now() } : n)), group]);
@@ -1631,6 +1634,27 @@ export function EditorStage({
         },
         onMultiResizeEnd: () => {
             multiBase.current = null;
+            /*
+             * ★ 2026-11-17 补：框选整体缩放结束后重算父组框 —— 标的 `s6()` L46963-46967
+             *   正是这一步（遍历 ki.parentGroupIds 对每个组调 zy）。
+             *   原来这里只清基准，于是"框选一组卡整体放大后，组框还停在旧尺寸"。
+             *   注意标的只在这三个时机重算（建组 / 整理 / 整体缩放结束），
+             *   **拖动单张子卡不重算** —— 本实现照此，不自作主张加第四个时机。
+             */
+            setNodes((prev) => {
+                const byId = new Map(prev.map((n) => [n.id, n]));
+                const parentIds = new Set(
+                    selection.map((id) => byId.get(id)?.groupId).filter((g): g is string => !!g),
+                );
+                if (!parentIds.size) return prev;
+                return prev.map((n) => {
+                    if (!parentIds.has(n.id) || n.kind !== "group") return n;
+                    const kids = prev.filter((c) => c.groupId === n.id);
+                    const b = groupBoundsOf(kids, (c) => visualHeightOf(c, measured[c.id] ?? null));
+                    if (!b) return n;
+                    return { ...n, ...b, updatedAt: Date.now() };
+                });
+            });
         },
         onResizeBegin: (id) => {
             // 源码 a6：按 kind 置手动尺寸标志（与多选缩放同一函数）

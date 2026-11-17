@@ -284,5 +284,26 @@ console.log("\n── 十一、S4-a 建组校验确实消费了规则层（源�
     eq("校验规则只在 groupRules 一处（组件里没有混角色判断）", /role !== r|groupRoleOf/.test(seg), false, "出现就是第二个 owner");
 }
 
+console.log("\n── 十二、S4-b 组框重算（照标的 zy/s6 的三个时机）──");
+{
+    const stage = readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8");
+    const codeOnly = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const body = codeOnly(stage);
+    const seg = body.slice(body.indexOf("const groupSelection"), body.indexOf("const ungroupSelection"));
+    eq("建组走 groupBoundsOf（不再自己写公式）", /groupBoundsOf\(picked/.test(seg), true, "");
+    eq("建组用视觉高度而不是 n.h", /visualHeightOf\(n, measured\[n\.id\]/.test(seg), true, "标的 zy 用的是 rn(M)");
+    eq("公式常量不在组件里重写（280/180 只该在 groupRules）", /Math\.max\(280,/.test(body), false, "★出现就是第二个 owner");
+    eq("整体缩放结束重算父组框", /onMultiResizeEnd[\s\S]{0,900}groupBoundsOf\(kids/.test(body), true, "标的 s6 L46963");
+    eq("重算前先确认有父组（无组时原样返回 prev，不空转）", /if \(!parentIds\.size\) return prev;/.test(body), true, "");
+    /* 标的只在三个时机重算：建组 / 整理 / 整体缩放结束。拖单张卡不重算。 */
+    const dragSeg = body.slice(body.indexOf("onDragEnd"), body.indexOf("onDragEnd") + 1600);
+    eq("拖动单张卡后不重算组框（照标的，不自作主张加第四个时机）", /groupBoundsOf/.test(dragSeg), false, "要放开需用户先批准");
+    /* 规则层公式与标的逐条对应 */
+    eq("zy 常量：留白 18", G.GROUP_PAD, 18, "标的 He=18 / s=18");
+    eq("zy 常量：头部 52", G.GROUP_HEAD, 52, "标的 mt=52 / u=52");
+    eq("zy 常量：最小宽 280", G.GROUP_MIN_W, 280, "");
+    eq("zy 常量：最小高 180", G.GROUP_MIN_H, 180, "");
+}
+
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);
