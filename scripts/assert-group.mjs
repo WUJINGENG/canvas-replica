@@ -970,5 +970,29 @@ console.log("\n── 三十二、成员进出组 → 下游即时生效（业�
     eq("重算用本次已算好的新节点表（不是 nodesLiveRef）", /const nextNodes = nodes\.map\(\(n\) => \{/.test(stage), true, "★用旧快照会算出旧结果");
     eq("只在真的发生归属变化时才触发", /if \(touchedGroups\.size\) \{/.test(stage), true, "");
 }
+console.log("\n── 三十三、UI 只保留在用的卡片（用户 2026-11-17 口径）──");
+{
+    /*
+     * 用户口径：除「业务节点 + 分组 + 便签 + 变换节点」外，其余卡片从 UI 列表隐藏。
+     * 注意：变换节点本身是业务节点之一（BUSINESS_NODE_TYPES.transform），
+     *   走「业务流程」分区，不在「添加卡片」的手写列表里。
+     */
+    const panel = readFileSync(join(ROOT, "src/app/editor/QuickCreatePanel.tsx"), "utf8");
+    /* 只检查未被注释的行 */
+    const live = panel
+        .split(/\r?\n/)
+        .filter((l) => !/^\s*\/\//.test(l))
+        .join("\n");
+
+    const keep = ["分组", "便签"];
+    const hide = ["文本节点", "上传文件", "图像对比", "修复色调节点", "转接点", "生成卡片", "Midjourney", "Agent 节点", "多维表格节点", "3D 导演台"];
+    for (const label of keep) {
+        eq(`保留「${label}」在菜单`, new RegExp(`\\{ label: "${label}"`).test(live), true, "");
+    }
+    for (const label of hide) {
+        eq(`隐藏「${label}」`, new RegExp(`\\{ label: "${label}"`).test(live), false, "★已从 UI 列表隐藏");
+    }
+    eq("业务节点（含变换）仍出现在「业务流程」分区", /visibleBusinessItems\.length \? \(/.test(live) && /BUSINESS_NODE_SPECS\.filter\(\(spec\) => spec\.menu\)/.test(live), true, "9 个业务节点都带 menu");
+}
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

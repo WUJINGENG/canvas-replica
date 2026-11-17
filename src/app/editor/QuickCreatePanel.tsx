@@ -56,33 +56,50 @@ export type QuickPick = { kind: "label"; label: string } | { kind: "type"; type:
 type Item = { label: string; icon: string };
 type Section = { title: string; resource?: boolean; items: Item[] };
 
-/** 分区与条目（顺序、文案均来自活体 DOM；图标取 QUICK_MENU_ICONS 原值） */
+/**
+ * 分区与条目（顺序、文案均来自活体 DOM；图标取 QUICK_MENU_ICONS 原值）
+ *
+ * ★ 2026-11-17 用户口径：**只保留在用的卡片，其余从 UI 列表隐藏**。
+ *   保留：业务节点（核对表/用料表/轮廓/排版/变换/BOM，走 createCardOfRegisteredType 另一条入口）、
+ *        **分组**、**便签**。
+ *   隐藏：文本节点 / 上传文件 / 图像对比 / 修复色调节点 / 转接点 /
+ *        生成卡片 / Midjourney / Agent 节点 / 多维表格节点 / 3D 导演台 / 从历史资产选择。
+ *
+ *   为什么用「注释掉」而不是删除：
+ *     这些卡片的创建实现、渲染组件都还在（标的原样），只是当前业务用不到。
+ *     将来要用时**取消注释即可**，不必重读反编译源码重建。
+ *     若直接删除，以后恢复会丢失图标/标签/顺序这些已对齐过的细节。
+ *
+ *   ⚠ 注意：隐藏的只是**创建入口**，不影响已经存在的卡片渲染。
+ */
 export const QUICK_MENU_SECTIONS: Section[] = [
     {
         title: "添加卡片",
         items: [
-            { label: "文本节点", icon: QUICK_MENU_ICONS.TEXT },
-            { label: "上传文件", icon: QUICK_MENU_ICONS.UPLOAD },
-            { label: "图像对比", icon: QUICK_MENU_ICONS.IMAGE_COMPARE },
-            { label: "修复色调节点", icon: QUICK_MENU_ICONS.TONE },
+            // { label: "文本节点", icon: QUICK_MENU_ICONS.TEXT },
+            // { label: "上传文件", icon: QUICK_MENU_ICONS.UPLOAD },
+            // { label: "图像对比", icon: QUICK_MENU_ICONS.IMAGE_COMPARE },
+            // { label: "修复色调节点", icon: QUICK_MENU_ICONS.TONE },
             { label: "分组", icon: QUICK_MENU_ICONS.GROUP },
-            { label: "转接点", icon: QUICK_MENU_ICONS.JUNCTION },
+            // { label: "转接点", icon: QUICK_MENU_ICONS.JUNCTION },
             { label: "便签", icon: QUICK_MENU_ICONS.STICKY },
         ],
     },
-    {
-        title: "生成节点",
-        items: [
-            { label: "生成卡片", icon: QUICK_MENU_ICONS.GENERATOR },
-            { label: "Midjourney", icon: QUICK_MENU_ICONS.MIDJOURNEY },
-            { label: "Agent 节点", icon: QUICK_MENU_ICONS.AGENT },
-            { label: "多维表格节点", icon: QUICK_MENU_ICONS.TABLE },
-        ],
-    },
-    {
-        title: "创作工具",
-        items: [{ label: "3D 导演台", icon: QUICK_MENU_ICONS.DIRECTOR3D }],
-    },
+    // 生成节点分区：整块隐藏（生成卡片 / Midjourney / Agent / 多维表格都不在用）
+    // {
+    //     title: "生成节点",
+    //     items: [
+    //         { label: "生成卡片", icon: QUICK_MENU_ICONS.GENERATOR },
+    //         { label: "Midjourney", icon: QUICK_MENU_ICONS.MIDJOURNEY },
+    //         { label: "Agent 节点", icon: QUICK_MENU_ICONS.AGENT },
+    //         { label: "多维表格节点", icon: QUICK_MENU_ICONS.TABLE },
+    //     ],
+    // },
+    // 创作工具分区：整块隐藏（3D 导演台）
+    // {
+    //     title: "创作工具",
+    //     items: [{ label: "3D 导演台", icon: QUICK_MENU_ICONS.DIRECTOR3D }],
+    // },
     {
         title: "添加资源",
         resource: true,
