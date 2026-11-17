@@ -586,5 +586,36 @@ console.log("\n── 二十、P4 组内整理照标的 FA（网格，不是画�
     }
 }
 
+console.log("\n── 二十一、P5 整理双语义（连通体扩展，照 Qh L41571-41608）──");
+{
+    const G = await bundle("src/app/editor/business/groupRules.ts", join(HERE, "_gm9.mjs"));
+    const cards = [
+        { id: "a" }, { id: "b" }, { id: "c" }, { id: "x" },
+        { id: "g1", groupId: undefined }, { id: "m1", groupId: "g1" }, { id: "m2", groupId: "g1" },
+    ];
+    const conns = [
+        { from: "a", to: "b" }, { from: "b", to: "c" },
+        { from: "g1", to: "x" },
+    ];
+
+    eq("没选中 → null（整理全画布）", G.connectivityScopeOf([], conns, cards), null, "Qh L41567");
+    eq("选中链上一张 → 扩展成整条链", G.connectivityScopeOf(["a"], conns, cards), ["a", "b", "c"], "★这就是「整理连接节点」");
+    eq("选中链中间一张 → 同样整条链", G.connectivityScopeOf(["b"], conns, cards), ["a", "b", "c"], "BFS 双向扩张");
+    eq("孤立节点 → 只有自己", G.connectivityScopeOf(["a"], [], cards), ["a"], "");
+    eq("选中多张 → 不扩展（用户意图是整理他选的）", G.connectivityScopeOf(["a", "x"], conns, cards), ["a", "x"], "★扩展会挪走他没选的卡 = 越权");
+    /* g1 自身没有 groupId → 它是"顶层节点"，应当进作用域（组织者），
+       真正被 !groupId 挡掉的是**组内成员** m1/m2。 */
+    eq("选中组内成员 → 归并到组，作用域含组卡与它的邻居", G.connectivityScopeOf(["m1"], conns, cards), ["x", "g1"], "归并成 g1，g1 连 x；m1 自身被 !groupId 挡掉");
+    eq("组成员自身不进作用域（被 !groupId 挡掉）", G.connectivityScopeOf(["m1", "m2"], conns, cards), ["x", "g1"], "两只归并成同一个组 → 不会把 m1/m2 也算进作用域");
+
+    /* 接线与文案 */
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+    const mini = strip(readFileSync(join(ROOT, "src/app/editor/StageMinimap.tsx"), "utf8"));
+    eq("runOrganize 作用域走 connectivityScopeOf", /connectivityScopeOf\(selection, connections, nodes\)/.test(stage), true, "");
+    eq("小地图按钮 title 双语义（照 L75102）", /selectionCount > 0 \? "整理当前选择或连接流程" : "一键整理画布"/.test(mini), true, "");
+    eq("按钮 on 态看选中数", /selectionCount > 0 \? "on" : ""/.test(mini), true, "");
+}
+
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

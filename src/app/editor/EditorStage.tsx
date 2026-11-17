@@ -64,7 +64,7 @@ import { businessOf, BUSINESS_ROLE_LABEL, type BusinessRole } from "./business/t
 import { layoutModelOf } from "./business/flow/queries";
 import { pickLinkPorts } from "./business/connectionSnap";
 import { makeConnection } from "./business/relations";
-import { restoreGroupLines, evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, canDropIntoGroup, groupGridArrange } from "./business/groupRules";
+import { restoreGroupLines, evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, canDropIntoGroup, groupGridArrange, connectivityScopeOf } from "./business/groupRules";
 import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
@@ -1585,7 +1585,14 @@ export function EditorStage({
         /* 点一次换一种排布，四种循环；第一下仍是标的原算法（按连线分层）*/
         const strategy = STRATEGY_CYCLE[organizeStrategyIdxRef.current % STRATEGY_CYCLE.length];
         organizeStrategyIdxRef.current += 1;
-        const scope = scopeIds !== undefined ? scopeIds : selection.length ? selection : undefined;
+        /*
+         * ★ 2026-11-17（P5）：作用域照标的 Qh L41567-41608 —— 选中集先归并到组，
+         *   归并后只剩 1 个时沿连线 BFS 扩展成**整个连通体**（"整理连接节点"）。
+         *   否则用户只点一张卡点整理，得到的是"按这一张整理全画布"，不是他要的。
+         */
+        const scope = scopeIds !== undefined
+            ? scopeIds
+            : (connectivityScopeOf(selection, connections, nodes) ?? undefined);
         const result = organizeCanvas(scope, {
             // 投影唯一实现见 cardProjections.toOrganizeCard（字段清单只许在那一处写）
             cards: nodes.map(toOrganizeCard),

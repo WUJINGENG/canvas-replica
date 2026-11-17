@@ -597,6 +597,80 @@ export function groupReflowOnLoad<T extends ReflowNode>(
     return { nodes: work, movedCards, resizedGroups };
 }
 
+/* ══════════ 2026-11-17（P5）整理作用域扩展 —— 照标的 Qh L41571-41607 ══════════
+ *
+ * 标的整理按钮是**双语义**（L74423 `Ve.length===1 ? "整理连接节点" : "一键整理"`），
+ * 对应 Qh 里的这段逻辑：
+ *   ① 选中集先**归并到组**：`be(id) = e.get(id)?.groupId || id`（L41572）
+ *   ② 归并后若只剩 **1 个**（`s.size === 1`，L41571），就为它建一张**无向邻接表**（L41573-41594）：
+ *        · 连线两端都归并到组后再连边（L41586-41587 `He(be(from), be(to))`）
+ *        · 另外把"生成来源"当边（L41589-41593，`generatedFrom`）—— 我们没有生成器，跳过
+ *   ③ 从这 1 个点 BFS，把**整个连通体**都纳入作用域（L41595-41606）
+ *   ④ 最终作用域 = `cards.filter(!groupId && (!s || s.has(id)))`（L41608）
+ *
+ * 为什么需要它：用户只点选一条链里的**一张**卡再点整理，
+ *   标的会把整条链一起排整齐；我们没有这一步的话，用户得到的是"按这张卡整理全画布"，
+ *   结果完全不是他想要的 —— 这正是"整理按钮双语义"里的"整理连接节点"。
+ */
+
+/**
+ * 计算整理的**实际作用域**（照 Qh L41567-41608）。
+ *
+ * @param selectedIds 用户选中的卡 id
+ * @param connections 全部连线
+ * @param cards       全部卡（要 `id` / `kind` / `groupId`）
+ * @returns `null` = 整理全画布（没选中任何东西）；否则 = 要整理的具体节点 id 集合
+ */
+export function connectivityScopeOf(
+    selectedIds: readonly string[],
+    connections: readonly { from: string; to: string }[],
+    cards: readonly { id: string; groupId?: string }[],
+): string[] | null {
+    if (!selectedIds.length) return null; // 没选 → 整理全画布（Qh L41567 的 `o ? … : null`）
+
+    const parentOf = new Map(cards.map((c) => [c.id, c.groupId]));
+    /* ① 归并到组：选中的卡若属于某组，用组 id 代表它（L41572）*/
+    const merge = (id: string) => parentOf.get(id) || id;
+    const merged = new Set(selectedIds.map(merge));
+
+    /*
+     * ③ BFS 扩展 —— **只在归并后恰好 1 个**时才做（L41571 `s?.size === 1`）。
+     *   为什么限制 1 个：选中多张时用户意图是"整理我选的这些"，
+     *   若还去扩展连通体，会把他没选的卡也挪走 —— 那是越权。
+     */
+    if (merged.size === 1) {
+        /* ② 无向邻接表（L41573-41588），两端都归并到组后再连边 */
+        const adj = new Map<string, Set<string>>();
+        const link = (a: string, b: string) => {
+            if (!a || !b || a === b) return;
+            if (!adj.has(a)) adj.set(a, new Set());
+            if (!adj.has(b)) adj.set(b, new Set());
+            adj.get(a)!.add(b);
+            adj.get(b)!.add(a);
+        };
+        for (const conn of connections) link(merge(conn.from), merge(conn.to));
+
+        /* BFS（L41595-41606）：只沿边扩张，seen 由 set 自身承担 */
+        const queue = [...merged];
+        while (queue.length) {
+            const cur = queue.shift() as string;
+            for (const next of adj.get(cur) ?? []) {
+                if (!merged.has(next)) {
+                    merged.add(next);
+                    queue.push(next);
+                }
+            }
+        }
+    }
+
+    /*
+     * ④ 最终作用域（L41608）：`!groupId && (!s || s.has(id))`
+     *   注意 `!groupId` —— **组成员不直接进作用域**，它们是跟着"组 id"走的
+     *   （归并后组 id 在集合里，组成员由 organize.js 的归并规则带出）。
+     */
+    return cards.filter((c) => !c.groupId && merged.has(c.id)).map((c) => c.id);
+}
+
 /* ══════════ 建组校验（S4 用，这里先把规则定死）══════════ */
 
 export type GroupCandidate = {
