@@ -341,5 +341,42 @@ console.log("\n── 十四、S5 清理：按钮不能只有 UI 没有行为 �
     eq("注释改正为折叠语义", /组是\*\*折叠\*\*/.test(flow), true, "");
 }
 
+console.log("\n── 十五、S6 命中判定（照标的 vC L64661-64664 矩形相交）──");
+{
+    const mkCard = (id, x, y, w, h) => ({ id, x, y, w, h });
+    /* 两个**真的互相重叠**的组框（gA 0-400，gB 300-700 → 300-400 是重叠带）*/
+    const groups = [mkCard("gA", 0, 0, 400, 300), mkCard("gB", 300, 0, 400, 300)];
+    const noParent = () => undefined;
+
+    eq("完全在组框内 → 命中", G.groupHitOf(mkCard("c1", 100, 100, 60, 60), groups, noParent)?.id, "gA", "");
+    eq("压到组框边也算（标的就是相交，不是中心点）", G.groupHitOf(mkCard("c2", 380, 100, 60, 60), groups, noParent)?.id, "gA", "★不要自作主张改成中心点判定");
+    eq("两个组框都不挨着 → 不命中", G.groupHitOf(mkCard("c3", 2000, 100, 60, 60), groups, noParent), null, "");
+    eq("刚好贴边不重叠 → 不命中（严格大于）", G.groupHitOf(mkCard("c4", -60, 100, 60, 60), groups, noParent), null, "right=0 不 > gA.x=0");
+    eq("落在两框重叠带里 → 取候选数组第一个（照标的 HE 的 [0]）", G.groupHitOf(mkCard("c5", 320, 100, 20, 20), groups, noParent)?.id, "gA", "顺序依据标的未明，已登记");
+    eq("组卡拖到自己身上不算（s.id !== card.id）", G.groupHitOf(mkCard("gA", 100, 100, 60, 60), groups, noParent)?.id, undefined, "gA 被跳过；gA 的框也不与 gB 相交");
+    eq("组卡拖到另一个组框里 → 可以命中（那是跨组移动，由提交侧处理）", G.groupHitOf(mkCard("gA", 400, 100, 60, 60), groups, noParent)?.id, "gB", "");
+
+    /* 防重复入组：c9 已在 gA 里 → gA 不算命中（标的 Cw 排除） */
+    const parentOf = { c9: { groupId: "gA" } };
+    eq("已在该组内的卡，拖进同一个组不算命中", G.groupHitOf(mkCard("c9", 100, 100, 60, 60), groups, (id) => parentOf[id]), null, "gA 排除；gB 与它不相交");
+    eq("已在 gA 里的卡拖到 gB 框内 → 命中 gB（跨组移动）", G.groupHitOf(mkCard("c9", 400, 100, 60, 60), groups, (id) => parentOf[id])?.id, "gB", "");
+    /* 环：gA.groupId=gB、gB.groupId=gA、cX 在 gA 里 → 上溯必须终止，且两个组都被当祖先排除 */
+    const cyclic = { gA: { groupId: "gB" }, gB: { groupId: "gA" }, cX: { groupId: "gA" } };
+    const t0 = Date.now();
+    const r = G.groupHitOf(mkCard("cX", 400, 100, 60, 60), groups, (id) => cyclic[id]);
+    eq("数据成环也不死循环（seen 防环，立刻返回）", Date.now() - t0 < 10, true, `实测 ${Date.now() - t0}ms`);
+    eq("环上的组都被当祖先排除 → 不命中（与标的 Cw 同结果）", r, null, "★脏数据下宁可进不去，也不要绕死");
+    /* 空候选 */
+    eq("画布上没有组 → 不命中且不报错", G.groupHitOf(mkCard("c6", 0, 0, 60, 60), [], noParent), null, "");
+
+    /* 拖入的角色校验（标的没这限制，是我们口径①要求的） */
+    const label = (x) => ({ review: "核对表", sheet: "用料表", contour: "轮廓" })[x] ?? x;
+    eq("核对表拖进核对表组 → 放行", G.canDropIntoGroup(["review"], ["review", "review"], label), null, "");
+    eq("核对表拖进用料表组 → 拒绝并说明", G.canDropIntoGroup(["review"], ["sheet", "sheet"], label), "这个组是「用料表」组，只能放同类卡", "");
+    eq("非业务卡（role=null）拖入 → 拒绝", G.canDropIntoGroup([null], ["review"], label), "分组只收业务节点（核对表 / 用料表 / 轮廓 / 排版…）", "");
+    eq("空组接受任何业务卡（还没有角色可对比）", G.canDropIntoGroup(["contour"], [], label), null, "");
+    eq("拖两张不同角色的卡进同一个组 → 拒绝", G.canDropIntoGroup(["review", "sheet"], [], label), "这个组是「核对表」组，只能放同类卡", "多选一起拖也不能混");
+}
+
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

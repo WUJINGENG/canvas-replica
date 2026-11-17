@@ -219,6 +219,100 @@ export function restoreGroupLines(
     return { restored, dropped, missingTarget };
 }
 
+/* ══════════ 2026-11-17（S6）拖卡片入组：命中判定 ══════════
+ *
+ * 标的原文：`vC` L64661-64664（提交时判定）与 `HE` L64733-64743（拖动中判定）——
+ * 两者**同一个判据**，所以我们也必须只用一个函数，否则会出现
+ * "拖动时高亮的是 A 组、松手却进了 B 组"。
+ */
+
+/** 一张卡的矩形（高度必须用视觉高度，标的 `rn(t)`；用 node.h 会算错折叠卡）*/
+export type Rect = { x: number; y: number; w: number; h: number };
+
+/**
+ * 沿 groupId 上溯判断「组 `group` 是不是 `cardId` 的祖先（含递归祖先）」。
+ *
+ * 抄标的 `Cw` L64666-64678：while 上溯 + `seen` 防环。
+ * 为什么必须有防环：画布允许把 A 组的 groupId 指到 B 组、B 又指回 A（数据被手改或迁移出错时），
+ * 没有 seen 就是死循环 —— 标的专门写了这个保护，我们照做。
+ *
+ * ★ 现在（口径：暂不支持嵌套组）它的作用只有一个：
+ *   防止"把组卡拖进它自己的成员里"这类自指。
+ *   将来放开嵌套时，这个函数**不用改**，直接就能用 —— 这是用户批准的"按可递归方式写"。
+ */
+export function isAncestorGroupOf(
+    group: { id: string },
+    cardId: string,
+    nodeById: (id: string) => { groupId?: string } | undefined,
+): boolean {
+    const seen = new Set<string>();
+    let current = nodeById(cardId)?.groupId;
+    while (current && !seen.has(current)) {
+        if (current === group.id) return true;
+        seen.add(current);
+        current = nodeById(current)?.groupId;
+    }
+    return false;
+}
+
+/**
+ * 拖动中的卡片落在哪个组框里（命中判定唯一实现）。
+ *
+ * 判据照标的 `vC` L64664：**矩形相交**（不是中心点、不是完全包含）：
+ *   cardRight > groupLeft && cardLeft < groupRight && cardBottom > groupTop && cardTop < groupBottom
+ * 所以卡片**只要压到组框边**就算进组 —— 这是标的行为，我不自作主张改成"中心点才入组"。
+ *
+ * 三个排除（逐条对应标的）：
+ *   ① `s.id !== card.id` —— 组卡拖不进自己
+ *   ② `!isAncestorGroupOf(...)` —— 拖不进自己已在的组（否则等于原地打转还触发重算）
+ *   ③ 只认 `kind === "group"` 的候选
+ *
+ * 命中多个组框时取**候选数组的第一个**（照标的 `HE` L64742 的 `[0]`）。
+ * ⚠ 登记一个未定位：标的 `fv` 走空间网格索引，多个命中时的**顺序依据我没读出来**，
+ *   所以重叠组框下选哪张可能与标的不一致。真出现重叠再定优先级（比如取面积小的）。
+ *
+ * @param card   被拖动卡的当前矩形（含拖动位移，视觉高度）
+ * @param groups 候选组卡（调用方负责只传 kind==="group" 的）
+ * @param nodeById 按 id 取节点（上溯祖先用）
+ */
+export function groupHitOf(
+    card: { id: string } & Rect,
+    groups: readonly ({ id: string } & Rect)[],
+    nodeById: (id: string) => { groupId?: string } | undefined,
+): { id: string } | null {
+    const right = card.x + card.w;
+    const bottom = card.y + card.h;
+    for (const g of groups) {
+        if (g.id === card.id) continue;
+        if (isAncestorGroupOf(g, card.id, nodeById)) continue;
+        if (right > g.x && card.x < g.x + g.w && bottom > g.y && card.y < g.y + g.h) return g;
+    }
+    return null;
+}
+
+/**
+ * 拖入前能不能进这个组（用户口径①：同角色才能成组）。
+ *
+ * 标的**没有这个限制**（任何卡都能进任何组），是我们加的 ——
+ * 因为组的下游 = 成员角色的下游（查 BUSINESS_FLOW），混角色会让组的下游变成不确定。
+ * 所以拖入时必须校验；被拒时调用方必须 toast，不能静默不进（否则用户以为进去了）。
+ *
+ * @returns null = 可以入组；字符串 = 拒绝原因（直接给用户看）
+ */
+export function canDropIntoGroup(
+    draggedRoles: readonly (BusinessRole | null)[],
+    memberRoles: readonly (BusinessRole | null)[],
+    labelOf: (role: BusinessRole) => string,
+): string | null {
+    const roles = [...draggedRoles, ...memberRoles];
+    if (roles.some((r) => !r)) return "分组只收业务节点（核对表 / 用料表 / 轮廓 / 排版…）";
+    const set = new Set(roles.filter(Boolean) as BusinessRole[]);
+    if (set.size > 1) {
+        return `这个组是「${labelOf(memberRoles[0] ?? set.values().next().value as BusinessRole)}」组，只能放同类卡`;
+    }
+    return null;
+}
+
 /* ══════════ 建组校验（S4 用，这里先把规则定死）══════════ */
 
 export type GroupCandidate = {
