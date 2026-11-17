@@ -171,31 +171,7 @@ export function groupSummaryOf(children: readonly NodeModel[]): string {
 
 ;
 
-/**
- * 沿 groupId 上溯判断「组 `group` 是不是 `cardId` 的祖先（含递归祖先）」。
- *
- * 抄标的 `Cw` L64666-64678：while 上溯 + `seen` 防环。
- * 为什么必须有防环：画布允许把 A 组的 groupId 指到 B 组、B 又指回 A（数据被手改或迁移出错时），
- * 没有 seen 就是死循环 —— 标的专门写了这个保护，我们照做。
- *
- * ★ 现在（口径：暂不支持嵌套组）它的作用只有一个：
- *   防止"把组卡拖进它自己的成员里"这类自指。
- *   将来放开嵌套时，这个函数**不用改**，直接就能用 —— 这是用户批准的"按可递归方式写"。
- */
-export function isAncestorGroupOf(
-    group: { id: string },
-    cardId: string,
-    nodeById: (id: string) => { groupId?: string } | undefined,
-): boolean {
-    const seen = new Set<string>();
-    let current = nodeById(cardId)?.groupId;
-    while (current && !seen.has(current)) {
-        if (current === group.id) return true;
-        seen.add(current);
-        current = nodeById(current)?.groupId;
-    }
-    return false;
-}
+
 
 /**
  * 拖动中的卡片落在哪个组框里（命中判定唯一实现）。
@@ -206,7 +182,6 @@ export function isAncestorGroupOf(
  *
  * 三个排除（逐条对应标的）：
  *   ① `s.id !== card.id` —— 组卡拖不进自己
- *   ② `!isAncestorGroupOf(...)` —— 拖不进自己已在的组（否则等于原地打转还触发重算）
  *   ③ 只认 `kind === "group"` 的候选
  *
  * 命中多个组框时取**候选数组的第一个**（照标的 `HE` L64742 的 `[0]`）。
@@ -220,13 +195,30 @@ export function isAncestorGroupOf(
 export function groupHitOf(
     card: { id: string } & Rect,
     groups: readonly ({ id: string } & Rect)[],
-    nodeById: (id: string) => { groupId?: string } | undefined,
+    nodeById?: (id: string) => { groupId?: string } | undefined,
 ): { id: string } | null {
     const right = card.x + card.w;
     const bottom = card.y + card.h;
     for (const g of groups) {
         if (g.id === card.id) continue;
-        if (isAncestorGroupOf(g, card.id, nodeById)) continue;
+        /*
+         * ★ 2026-11-17 **完全照标的**：这里**不排除"卡片当前所在的组"**。
+         *
+         * 原来这里有一行 `if (isAncestorGroupOf(g, card.id, nodeById)) continue;`，
+         * 本意是"D 已经在 G 里就别再高亮 G"，但标的实际不是这样。
+         *
+         * 标的 Ai L64829：
+         *   w8.value.filter(ye => ye.id !== we.id && !Cw(ye, we.id))
+         * 其中 Cw(t, e)（L64666）读的是 **t 自己的 groupId 祖先链**；
+         * 传进来的 t 是**组** ye，而 e 是**卡片 id** —— 组的祖先只能是组，
+         * 永远不会等于卡 id，所以 `Cw(ye, we.id)` **恒为 false**，这个条件不排除任何组。
+         *
+         * 后果（用户实测标的）：从组里把卡拖出来的过程中，原组框**照样会变绿**，
+         * 与拖进去完全一样。用户明确要求"完全按标的"。
+         *
+         * nodeById 参数保留但不再使用 —— 只为不再改动调用点签名。
+         */
+        void nodeById;
         if (right > g.x && card.x < g.x + g.w && bottom > g.y && card.y < g.y + g.h) return g;
     }
     return null;

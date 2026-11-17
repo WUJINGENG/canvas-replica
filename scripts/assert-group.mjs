@@ -345,14 +345,14 @@ console.log("\n── 十五、S6 命中判定（照标的 vC L64661-64664 矩�
 
     /* 防重复入组：c9 已在 gA 里 → gA 不算命中（标的 Cw 排除） */
     const parentOf = { c9: { groupId: "gA" } };
-    eq("已在该组内的卡，拖进同一个组不算命中", G.groupHitOf(mkCard("c9", 100, 100, 60, 60), groups, (id) => parentOf[id]), null, "gA 排除；gB 与它不相交");
+    eq("★已在该组内的卡，仍算命中（完全照标的）", G.groupHitOf(mkCard("c9", 100, 100, 60, 60), groups, (id) => parentOf[id])?.id ?? null, "gA", "标的 Cw(ye,we.id) 恒 false → 不排除当前组");
     eq("已在 gA 里的卡拖到 gB 框内 → 命中 gB（跨组移动）", G.groupHitOf(mkCard("c9", 400, 100, 60, 60), groups, (id) => parentOf[id])?.id, "gB", "");
     /* 环：gA.groupId=gB、gB.groupId=gA、cX 在 gA 里 → 上溯必须终止，且两个组都被当祖先排除 */
     const cyclic = { gA: { groupId: "gB" }, gB: { groupId: "gA" }, cX: { groupId: "gA" } };
     const t0 = Date.now();
     const r = G.groupHitOf(mkCard("cX", 400, 100, 60, 60), groups, (id) => cyclic[id]);
     eq("数据成环也不死循环（seen 防环，立刻返回）", Date.now() - t0 < 10, true, `实测 ${Date.now() - t0}ms`);
-    eq("环上的组都被当祖先排除 → 不命中（与标的 Cw 同结果）", r, null, "★脏数据下宁可进不去，也不要绕死");
+    eq("★环上的组也算命中（不再靠祖先排除）", r?.id ?? null, "gB", "与标的同结果；环绕风险另有防护");
     /* 空候选 */
     eq("画布上没有组 → 不命中且不报错", G.groupHitOf(mkCard("c6", 0, 0, 60, 60), [], noParent), null, "");
 
@@ -870,6 +870,25 @@ console.log("\n── 二十八、渲染顺序：组卡在下、成员在上（�
     eq("层级浅的排前面（第二优先级，标的一致）", /\(depth\.get\(a\.id\) \?\? 0\) - \(depth\.get\(b\.id\) \?\? 0\)/.test(stage), true, "外层组在下、内层组在上");
     eq("层级沿 groupId 递归计数（标的 pg L43965）", /while \(gid && !seen\.has\(gid\)\)/.test(stage), true, "带防环");
     eq("没有组时跳过排序（不浪费）", /if \(!nodes\.some\(\(n\) => n\.kind === "group"\)\) return nodes;/.test(stage), true, "");
+}
+console.log("\n── 二十九、命中判定完全照标的：拖出过程中原组框也变绿 ──");
+{
+    const G4 = await bundle("src/app/editor/business/groupRules.ts", join(HERE, "_gm29.mjs"));
+    const groups = [{ id: "G", x: 100, y: 100, w: 400, h: 300 }];
+    const byId = (id) => ({ A: { groupId: "G" } })[id];
+    const hit = (x, w = 100) => G4.groupHitOf({ id: "A", x, y: 150, w, h: 80 }, groups, byId)?.id ?? null;
+
+    eq("卡片在组内 → 命中（绿色）", hit(150), "G", "");
+    eq("★卡片半出（部分相交）→ 仍命中（标的也变绿）", hit(420, 200), "G", "用户实测标的：拖出过程中组框底变绿");
+    eq("卡片完全拖出 → 不命中", hit(700, 200), null, "");
+    /*
+     * 标的 Ai L64829 的 `!Cw(ye, we.id)` 实际不排除任何组：
+     * Cw 读的是"组自己的 groupId 祖先链"，而组祖先是组、不等于卡 id → 恒 false。
+     * 所以这里不该有"排除卡当前所在的组"的逻辑。
+     */
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const rules = strip(readFileSync(join(ROOT, "src/app/editor/business/groupRules.ts"), "utf8"));
+    eq("groupHitOf 不再排除卡片当前所在的组", /isAncestorGroupOf/.test(rules), false, "★标的 Cw(ye, we.id) 恒 false，不排除");
 }
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);
