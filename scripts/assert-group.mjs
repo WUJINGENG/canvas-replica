@@ -446,5 +446,24 @@ console.log("\n── 十七、P1 成员排序照标的 RH（分行容差 24px�
     eq("容差常量只有一个值", G.GROUP_ROW_TOLERANCE, 24, "标的 L6732 的 24");
 }
 
+console.log("\n── 十八、P2 组框写回产生新对象 + 拖组/拖子卡双向带动 ──");
+{
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+    const inter = strip(readFileSync(join(ROOT, "src/app/editor/useViewportInteraction.ts"), "utf8"));
+
+    /* ① 组框写回必须是新对象（标的 Object.assign 靠 Vue 可变对象生效，我们照抄会静默失效）*/
+    eq("组框写回不再原地 Object.assign", /Object\.assign\(\s*g\s*,/.test(stage), false, "★引用不变→memo 判定无变化→界面不动");
+    eq("改为 boundsPatch 新对象映射", /boundsPatch\.set\(gid, \{ \.\.\.b, updatedAt: Date\.now\(\) \}\)/.test(stage) && /return p \? \{ \.\.\.n, \.\.\.p \} : n;/.test(stage), true, "");
+    eq("无变化时直接返回原数组（不空转重渲染）", /if \(!boundsPatch\.size\) return next;/.test(stage), true, "");
+
+    /* ② 拖组带动成员 + 拖子卡带动整组（标的 Ai L64783-64795 / RE / L64787）*/
+    eq("有 expandGroups 递归纳入子卡", /const expandGroups = \(ids: Set<string>\) => \{/.test(inter), true, "");
+    eq("递归包含嵌套组（子卡是组就继续入栈）", /if \(child\.kind === "group"\) stack\.push\(child\.id\)/.test(inter), true, "照标的 RE L64679");
+    eq("带 seen 防环", /if \(seen\.has\(gid\)\) continue;/.test(inter), true, "");
+    eq("拖子卡时把所属组也纳入（标的 L64787）", /const owner = all\.find\(\(x\) => x\.id === id\)\?\.groupId;\s*\n\s*if \(owner\) idSet\.add\(owner\);/.test(inter), true, "");
+    eq("集合扩展只有一处（不是拖拽与提交各写一套）", (inter.match(/expandGroups\(/g) ?? []).length, 1, "★两处就是第二个 owner");
+}
+
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);
