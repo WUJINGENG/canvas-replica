@@ -45,8 +45,15 @@ export function StickyNode({ node }: NodeBodyProps) {
     const color = STICKY_COLORS.find((c) => c.id === colorId) ?? STICKY_COLORS[0];
     const text = String(params.prompt ?? "");
 
-    /* 标的 `je.value`（画布可编辑）→ 我们的 doc.canEdit；不可编辑时只读 */
-    const readOnly = !doc.editable(node.id);
+    /*
+     * ★ 标的 `readonly: !je.value`，而 `je = (C.value?.access !== "read")`（L40370）——
+     *   即**只取决于文档权限**，与视口缩放无关。
+     *
+     * 我第一版误用了 `doc.editable(node.id)`（那是标的 `x1(l)`：全屏编辑 或 scale>=0.72），
+     * 于是缩放 <0.72 时便签被判只读 —— 用户实测"连文字都输入不了"。
+     * 正确来源是 `doc.canEdit`。
+     */
+    const readOnly = !doc.canEdit;
 
     return (
         <div

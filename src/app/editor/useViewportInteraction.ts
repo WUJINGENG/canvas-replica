@@ -342,6 +342,26 @@ export function useViewportInteraction(
 
             // 左键落在卡片上 → 拖卡（源码 L64796-64839 的 type:"move"）
             if (e.button === 0) {
+                /*
+                 * ★ 2026-11-17 **输入控件豁免**（修「便签连文字都输入不了」）。
+                 *
+                 * 原来这里只要命中 `[data-card-id]` 就无条件 `e.preventDefault()`，
+                 * 于是 pointerdown 落在便签的 textarea 上时：
+                 *   ① 默认行为被阻止 → **textarea 拿不到焦点**
+                 *   ② 同时还启动了拖卡手势
+                 * 结果：便签看得见、点得动（能拖），但**一个字都输不进去**（用户实测）。
+                 *
+                 * 标的的做法：`Ai` 里 `if (e.kind === "sticky" || e.kind === "prompt") preventDefault()`
+                 * 看上去与我们相同，但它靠 textarea 自己的 `onPointerdown: stop`（L70577）
+                 * 让事件**根本到不了卡片**——所以两者不冲突。
+                 * 我们的卡片更靠内层 stop 不够可靠（舞台监听在 el 上），
+                 * 所以在这里直接按 target 豁免，语义等价且更稳：
+                 *   target 落在 input/textarea/select/contenteditable/role=textbox
+                 *   → 既不 preventDefault（让控件正常聚焦），也不启动拖卡。
+                 *
+                 * 判定复用键盘那份 `isTypingTarget`（同一套标签集合，不写第二份）。
+                 */
+                if (isTypingTarget(e.target)) return;
                 const cardEl = (e.target as Element | null)?.closest?.("[data-card-id]");
                 const id = cardEl?.getAttribute("data-card-id");
                 if (id) {

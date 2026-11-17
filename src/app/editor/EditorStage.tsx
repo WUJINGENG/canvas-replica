@@ -39,6 +39,9 @@ import { isImageCompare, isMosaic, isColorRestore, isGenerator, Un } from "./con
 import { toGeoCard, toOrganizeCard, toSnapCard, toMinimapNode } from "./cardProjections";
 import { worldUiVars } from "./fixedUi";
 import { NodeCard } from "./nodes/NodeCard";
+import { SelectionMenu } from "./SelectionMenu";
+import { downstreamOptionsOf } from "./business/downstreamOptions";
+import { makeConnection } from "./business/relations";
 
 /**
  * 记忆化的卡片。
@@ -1742,6 +1745,58 @@ export function EditorStage({
     };
 
     /**
+     * ★ 2026-11-17 **新建下游卡并自动连线**（照标的 `_4` L53589-53609）。
+     *
+     * 标的做法：
+     *   · 位置 L53598-53601：`x = o.x + o.w + 56 + defaultW/2`、`y = o.y + 120`
+     *     （落在源卡右侧、垂直略下移）
+     *   · `Qg(type, pos, connectFromId)` 建卡并自动连线；连不上时明确提示
+     *     （L53607 `已添加「X」，当前节点的输出类型不兼容，未自动连线`）
+     *
+     * 我们这边：
+     *   · 落点用「源卡右边界 + 56」作**左上角**（不居中再反推，少一次换算）
+     *   · 端口走 `pickLinkPorts`（连线端口的唯一实现），挑不出就不连线并提示
+     *   · 建卡走 `createCardOfRegisteredType`（业务节点唯一建卡入口）
+     */
+    const createAndConnectDownstream = (type: string, label: string) => {
+        const src = selection.length === 1 ? nodes.find((n) => n.id === selection[0]) : null;
+        const created = createCardOfRegisteredType(type, 0, 0);
+        if (!created) {
+            setToast(`「${label}」未注册，无法创建`);
+            closeMenu();
+            return;
+        }
+        const placed = src ? { ...created, x: src.x + src.w + 56, y: src.y + 120 } : created;
+        let conn: ConnectionModel | null = null;
+        if (src) {
+            const srcDef = (src as { pluginDefinition?: { outputs?: { id: string; title?: string; type?: string }[] } | null }).pluginDefinition;
+            const toDef = (placed as { pluginDefinition?: { inputs?: { id: string; title?: string; type?: string }[] } | null }).pluginDefinition;
+            const chosen = pickLinkPorts(
+                String(src.nodeType ?? ""),
+                type,
+                srcDef?.outputs ?? [],
+                toDef?.inputs ?? [],
+                {},
+            );
+            if (chosen) {
+                conn = makeConnection({
+                    from: src.id,
+                    to: placed.id,
+                    fromPort: chosen.fromPort,
+                    toPort: chosen.toPort,
+                });
+            }
+        }
+        setNodes((prev) => [...prev, placed]);
+        if (conn) setConnections((prev) => [...prev, conn]);
+        setSelection([placed.id]);
+        closeMenu();
+        if (src) {
+            setToast(conn ? `已添加并连接「${label}」` : `已添加「${label}」，但端口不兼容，未自动连线`);
+        }
+    };
+
+    /**
      *
      * ★ 2026-11-17 从 StageMinimap 的 onOrganize 回调里**抽出来**，因为现在有两个入口：
      *   ① 小地图/工具条的「整理」（作用域 = 当前选中，没选就整理全画布）
@@ -2296,6 +2351,7 @@ export function EditorStage({
                    `if (window._spaceKeyPressed) return;`（L99993）同语义。 */
                 tool={effectiveTool}
                 changeTool={(t) => changeTool(t)}
+                canEdit={canEdit}
                 editable={(id) => isEditable({ scale: viewport.scale, editingCardId: tableFullscreenId, passive: true }) && Boolean(id)}
                 openTableFullscreen={openTableFullscreen}
                 onHighlightRid={handleHighlightRid}
@@ -2383,20 +2439,39 @@ export function EditorStage({
                                      *   不需要在这里再写一套组内布局。
                                      */
                                     onArrange={n.kind === "group" ? () => arrangeGroupContents(n.id) : undefined}
+                                    /*
+                                     * ★ 2026-11-17 便签换色（标的 `o9` L54211）。
+                                     * 判据照标的：文档可写 + 是便签 + 颜色确实变了。
+                                     * 写回 params.stickyColor —— 便签背景由 tb/n9 读这个字段。
+                                     */
+                                    onPickStickyColor={(colorId: string) => {
+                                        if (!canEdit) return;
+                                        setNodes((prev) =>
+                                            prev.map((x) =>
+                                                x.id === n.id && x.kind === "sticky"
+                                                    ? {
+                                                          ...x,
+                                                          params: { ...(x.params ?? {}), stickyColor: colorId },
+                                                          updatedAt: Date.now(),
+                                                      }
+                                                    : x,
+                                            ),
+                                        );
+                                    }}
                     /* ★ 2026-11-17（S6-3）：拖动中有卡片压着这个组框 → 绿色高亮（标的 .drop-target）*/
                     dropTarget={dropTarget === n.id}
                                     onOpenCard={() => openCardByDoubleClick(n.id)}
                                     onCardPointerDown={(e) => stagePointerDownRef.current?.(e.nativeEvent)}
                                     onCardContextMenu={(e) => {
                                         // 源码 _T（L53249）：未选中则先选中该卡；关其它面板；
-                                        // 以鼠标位置（舞台局部 +8）打开同一个创建面板
-                                        if (!selection.includes(n.id)) setSelection([n.id]);
+                                        // 源码 _T（L53249）：未选中则先选中该卡；关其它面板；
+                                        // ★ 2026-11-17 改成"选中节点菜单"（标的 ji L74347）：
                                         setSettingsCardId(null);
                                         const rect = stageRef.current?.getBoundingClientRect();
                                         if (!rect) return;
                                         setMenuPos({ x: e.clientX - rect.left + 8, y: e.clientY - rect.top + 8 });
                                         setMenuArrange(true);
-                                        setCreateOpen(true);
+                                        setCreateOpen(false);
                                     }}
                                 />
                             ))}
@@ -2498,6 +2573,65 @@ export function EditorStage({
                 />
             ) : null}
 
+            {/*
+             * ★ 2026-11-17 **选中节点右键菜单**（标的 `ji` 那一支，L74347-74460）。
+             *
+             * 与「创建菜单」是两个不同语境，用 `menuArrange`（= 标的 ji）区分：
+             *   · 卡片右键 → menuArrange=true  → 这里：分组 / 整理连接节点 / 连接{下游}
+             *   · 空白右键 → menuArrange=false → 下面那个创建菜单
+             *
+             * 菜单内容随选中节点变化：下游项由 downstreamOptionsOf 按该节点的
+             * 下游规则派生（规则只在 businessFlow.allowedDownstreamOf 一处）。
+             */}
+            {menuArrange && menuPos ? (
+                <SelectionMenu
+                    count={selection.length}
+                    /*
+                     * 分组可用性 —— **照标的 `a4`（L51419）原文**：
+                     *   const a4 = Le(() => je.value && Et.value.some(t =>
+                     *       Ve.value.includes(t.id) && t.kind !== "group"));
+                     * 即：文档可写 + 选中的卡里**有任意一张不是组**（单张也行，不要求同类）。
+                     *
+                     * 原来我们写的是 `>=2 张 && evaluateGroupMembers().ok`（要求同类），
+                     * 比标的窄得多 —— 用户实测「很多节点都用不了分组」就是这条卡出来的。
+                     *
+                     * 点下去仍走 groupSelection（业务口径：同角色才能成组）。
+                     * 若被业务规则拒绝，会 toast 说明原因，不是静默无反应。
+                     */
+                    canGroup={canEdit && nodes.some((n) => selection.includes(n.id) && n.kind !== "group")}
+                    /*
+                     * 下游选项：**组对业务透明**（用成员的规则，不是"组自己的规则"）。
+                     * 与创建面板同一条穿透（businessNodesOf）：组 → 成员，
+                     * 否则右键组卡会得到空菜单，而用户期望看到"连接 核对表 / 轮廓"。
+                     */
+                    downstream={
+                        selection.length === 1
+                            ? (() => {
+                                  const sel = nodes.find((n) => n.id === selection[0]);
+                                  if (!sel) return [];
+                                  const biz = businessNodesOf(sel, nodes);
+                                  return downstreamOptionsOf(biz[0]?.nodeType);
+                              })()
+                            : []
+                    }
+                    pos={menuPos}
+                    onGroup={() => {
+                        closeMenu();
+                        groupSelection();
+                    }}
+                    onOrganize={() => {
+                        closeMenu();
+                        runOrganize(selection.length ? selection.slice() : undefined);
+                    }}
+                    onConnectDownstream={(type) => {
+                        const sel = nodes.find((n) => n.id === selection[0]);
+                        const biz = sel ? businessNodesOf(sel, nodes) : [];
+                        const label =
+                            downstreamOptionsOf(biz[0]?.nodeType).find((o) => o.type === type)?.label ?? "下游节点";
+                        createAndConnectDownstream(type, label);
+                    }}
+                />
+            ) : null}
             {/* 创建菜单：结构/文案/图标均照抄活体（35-创建菜单.html） */}
             {createOpen ? (
                 <QuickCreatePanel
@@ -2673,6 +2807,7 @@ export function EditorStage({
                     tool={effectiveTool}
                     changeTool={(t) => changeTool(t)}
                     editable={() => true}
+                    canEdit={true}
                 connections={() => connections}
                 runIntent={runIntentForDoc}
                     openTableFullscreen={openTableFullscreen}

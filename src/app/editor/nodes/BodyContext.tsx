@@ -66,6 +66,16 @@ export type BodyDoc = {
     /** 该卡当前是否可编辑（唯一来源 state/editability.isEditable） */
     editable: (nodeId: string) => boolean;
     /**
+     * ★ 2026-11-17 **文档级可写**（标的 `je`，L40370 `C.value?.access !== "read"`）。
+     *
+     * 与 `editable(nodeId)` 是**两个不同概念**，不要混：
+     *   · `editable(id)` = 卡片正文可编辑（标的 `x1(l)` L58285：全屏编辑该卡 或 scale>=0.72）
+     *   · `canEdit`      = 文档可写（权限）。**便签的 readonly 用的是这个**（标的 L70575）。
+     * 混用的后果（用户实测"便签连文字都输入不了"）：视图缩到 0.72 以下时，
+     *   便签会被判成只读 —— 而标的的便签只要文档不是只读就随时能输入。
+     */
+    canEdit: boolean;
+    /**
      * 切换画布工具（唯一入口仍是 state/useCanvasToolState.changeTool，这里只转发）。
      *
      * 【为什么需要】钢笔全屏绘制面板（PenDrawOverlay）的"完成"按钮要退出绘制态。
@@ -213,6 +223,7 @@ export function BodyDocProvider({
     scale,
     tool,
     editable,
+    canEdit,
     changeTool,
     onUpdateNode,
     onPatchNodes,
@@ -259,6 +270,8 @@ export function BodyDocProvider({
     /** 当前工具（ToolId 的值；真相在 state/useCanvasToolState，这里只转发）*/
     tool: string;
     editable: (nodeId: string) => boolean;
+    /** 文档级可写（见 BodyDoc.canEdit 注释：与 editable 是两个概念） */
+    canEdit: boolean;
     /** 切工具（转发 changeTool；钢笔面板"完成"要用它退出绘制态）*/
     changeTool: (tool: ToolId) => void;
     onUpdateNode: (id: string, updater: (node: NodeModel) => NodeModel) => void;
@@ -343,6 +356,7 @@ export function BodyDocProvider({
         openExpanded,
         closeExpanded,
         canvasIdentity,
+        canEdit,
         updateNode: onUpdateNode,
         patchNodes: onPatchNodes,
         connections,

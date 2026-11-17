@@ -1009,12 +1009,65 @@ console.log("\n── 三十四、便签可编辑（原来只读 = 功能没打�
     const sticky = strip(readFileSync(join(ROOT, "src/app/editor/nodes/StickyNode.tsx"), "utf8"));
 
     eq("便签用受控 value（不是 defaultValue）", /value=\{text\}/.test(sticky), true, "★defaultValue 只能显示不能改");
-    eq("便签不再是永久只读", /readOnly=\{readOnly\}/.test(sticky) && /const readOnly = !doc\.editable\(node\.id\)/.test(sticky), true, "照标的 readonly: !je.value");
+    eq("便签不再是永久只读", /readOnly=\{readOnly\}/.test(sticky) && /const readOnly = !doc\.canEdit/.test(sticky), true, "照标的 readonly: !je.value（= 文档权限，不是缩放）");
     eq("输入写回 params.prompt", /params: \{ \.\.\.\(cur\.params \?\? \{\}\), prompt: next \}/.test(sticky), true, "照标的 onUpdate:modelValue");
     eq("走 doc.updateNode（唯一写入口）", /doc\.updateNode\(node\.id/.test(sticky), true, "历史/落库由管线负责");
     eq("点进输入框不触发拖卡", /onPointerDown=\{\(e\) => e\.stopPropagation\(\)\}/.test(sticky), true, "照标的 L70577");
     eq("滚轮不冒泡", /onWheel=\{\(e\) => e\.stopPropagation\(\)\}/.test(sticky), true, "照标的 L70563");
     eq("六色背景仍来自 stickyColor", /STICKY_COLORS\.find/.test(sticky), true, "照标的 n9/L54204");
+}
+console.log("\n── 三十五、选中卡右键 = 选中节点菜单（不是创建面板）──");
+{
+    /*
+     * 用户 2026-11-17 纠正：「选中卡片右键是直接跳转到新建卡片了，而标的根据每个节点定义，
+     *   会根据其需求出现不同节点，比如分组、一键整理连接节点、还有下游节点、或其他快捷按钮」。
+     *
+     * 标的（L74347-74460）：
+     *   L74371 已选择 N 个节点（标题）
+     *   L74372 分组（canGroup）
+     *   L74417 整理连接节点 / 一键整理（恒显示，文案随选中数）
+     *   L74433/74442/74451 连接 {下游节点}（单选，随该节点定义变化）
+     */
+    const DO = await bundle("src/app/editor/business/downstreamOptions.ts", join(HERE, "_gm35.mjs"));
+    const opt = (type) => DO.downstreamOptionsOf(type).map((o) => o.label);
+
+    /* 下游选项由节点定义派生（这就是"随节点变化"） */
+    eq("模板图片 → 核对表/轮廓", opt("infinite-canvas.template-image"), ["核对表", "轮廓"], "");
+    eq("核对表 → 用料表/轮廓/排版", opt("infinite-canvas.review"), ["用料表", "轮廓", "排版"], "");
+    eq("BOM 无下游 → 空", opt("infinite-canvas.bom"), [], "菜单不显示下游组");
+    /* 组本身无业务角色 → 由调用方穿透成成员（菜单里做，不在本函数里猜） */
+    eq("组类型自身不产出下游（靠穿透）", opt("builtin.group"), [], "穿透在 EditorStage，与创建面板同一条");
+
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+    const menu = strip(readFileSync(join(ROOT, "src/app/editor/SelectionMenu.tsx"), "utf8"));
+    eq("卡片右键不再打开创建面板", /setMenuArrange\(true\);\s*setCreateOpen\(false\);/.test(stage), true, "★原来 setCreateOpen(true) = 右键跳去新建");
+    eq("menuArrange 时渲染 SelectionMenu", /menuArrange && menuPos \? \(\s*<SelectionMenu/.test(stage), true, "menuArrange 即标的 ji");
+    eq("标题「已选择 N 个节点」", /已选择 \{count\} 个节点/.test(menu), true, "L74371");
+    eq("分组项（canGroup 时）", /canGroup \? \(/.test(menu), true, "L74372");
+    eq("整理项文案随选中数变化", /count === 1 \? "整理连接节点" : "一键整理"/.test(menu), true, "L74423 原文");
+    eq("下游项按定义动态生成", /downstream\.map\(\(opt\)/.test(menu), true, "L74433/74442/74451");
+    eq("组在菜单里穿透成成员类型", /const biz = businessNodesOf\(sel, nodes\);\s*return downstreamOptionsOf\(biz\[0\]\?\.nodeType\)/.test(stage), true, "与创建面板同一条穿透");
+}
+console.log("\n── 三十六、图标复用节点自带 + 分组判据照标的 a4 ──");
+{
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const menu = strip(readFileSync(join(ROOT, "src/app/editor/SelectionMenu.tsx"), "utf8"));
+    const icons = strip(readFileSync(join(ROOT, "src/app/editor/quickMenuIcons.ts"), "utf8"));
+    const dopt = strip(readFileSync(join(ROOT, "src/app/editor/business/downstreamOptions.ts"), "utf8"));
+    const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+
+    /* 图标全部复用，不手造 */
+    eq("分组项用现成 GROUP 图标", /QUICK_MENU_ICONS\.GROUP/.test(menu), true, "GROUP 即标的 Ic（同一张图，仅 /> 写法差异）");
+    eq("整理项用现成 ARRANGE 图标", /QUICK_MENU_ICONS\.ARRANGE/.test(menu), true, "标的 vi L31022");
+    eq("ARRANGE 已进图标表（从标的原样取出）", /ARRANGE:\s*"<svg/.test(icons), true, "不手造，抄标的");
+    eq("下游项用节点自己的图标", /__html: opt\.icon/.test(menu), true, "和节点共用");
+    eq("下游图标来源 = spec.menu.icon", /icon: spec\.menu\?\.icon/.test(dopt), true, "与创建菜单同一张");
+    eq("★不再有手造 SVG 常量", /GROUP_ICON|ARRANGE_ICON|LINK_ICON/.test(menu), false, "已删干净");
+
+    /* 分组判据照标的 a4 */
+    eq("★分组判据 = 有任意非组卡即可（照标的 a4）", /canGroup=\{canEdit && nodes\.some\(\(n\) => selection\.includes\(n\.id\) && n\.kind !== "group"\)\}/.test(stage), true, "L51419 原文：je.value && some(非组卡)");
+    eq("旧的 >=2 张 + 同角色 判据已移除", /picked\.length >= 2 && evaluateGroupMembers/.test(stage), false, "★原来这条让很多节点都用不了分组");
 }
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

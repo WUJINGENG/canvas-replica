@@ -156,6 +156,8 @@ export function CardQuickMenu({
     onExpand,
     onReParse,
     onArrange,
+    onPickStickyColor,
+    canEdit = true,
 }: {
     node: NodeModel;
     settingsOpen: boolean;
@@ -168,6 +170,10 @@ export function CardQuickMenu({
     onReParse?: () => void;
     /** ★ 2026-11-17（S5）：一键整理分组内容（标的 L68460）。之前这个按钮**没有 handler**，点了什么都不发生。 */
     onArrange?: () => void;
+    /** 选便签颜色（标的 o9 L54211）；走回调，与本组件其它动作同一模式 */
+    onPickStickyColor?: (colorId: string) => void;
+    /** 文档是否可写（标的 je.value）；只读时色块不响应 */
+    canEdit?: boolean;
 }) {
     const extra = node.kind === "prompt" || node.kind === "table" ? 28 : 0;
     const style = {
@@ -221,19 +227,41 @@ export function CardQuickMenu({
         node.kind === "sticky" ? (
             <>
                 <div className="sticky-color-options" aria-label="便签颜色" data-v-11564ed9="">
-                    {STICKY_COLORS.map((c) => (
-                        <button
-                            key={c.id}
-                            type="button"
-                            className="sticky-color-option"
-                            title={c.label}
-                            aria-label={`${c.label}便签`}
-                            aria-pressed={false}
-                            data-v-11564ed9=""
-                        >
-                            <span style={{ background: c.background }} data-v-11564ed9="" />
-                        </button>
-                    ))}
+                    {STICKY_COLORS.map((c) => {
+                        const current = String((node.params as Record<string, unknown> | undefined)?.stickyColor ?? "yellow");
+                        return (
+                            <button
+                                key={c.id}
+                                type="button"
+                                /* 标的 CSS 用 .active 表示当前色，原来没加类 → 看不出选中哪个 */
+                                className={`sticky-color-option${current === c.id ? " active" : ""}`}
+                                title={c.label}
+                                aria-label={`${c.label}便签`}
+                                /* 标的 `aria-pressed` 反映当前选中色（原来恒 false，看不出选的是哪个）*/
+                                aria-pressed={current === c.id}
+                                /*
+                                 * ★ 2026-11-17 补 onClick —— 原来这个按钮**没有 onClick**，
+                                 *   点了完全没反应（用户实测"点上面颜色没有反应"）。
+                                 *
+                                 * 标的 `o9`（L54211-54213）：
+                                 *   if (!(!je.value || t.kind !== "sticky" || t.params.stickyColor === e)) {
+                                 *       t.params.stickyColor = e;
+                                 *       ...
+                                 *   }
+                                 * 判据：文档可写 + 是便签 + 颜色确实变了 → 写回 params.stickyColor。
+                                 */
+                                onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    if (!canEdit) return; // 只读文档不可改（标的 je.value）
+                                    if (current === c.id) return; // 颜色没变，不写（标的同款判据）
+                                    onPickStickyColor?.(c.id);
+                                }}
+                                data-v-11564ed9=""
+                            >
+                                <span style={{ background: c.background }} data-v-11564ed9="" />
+                            </button>
+                        );
+                    })}
                 </div>
                 <i data-v-11564ed9="" />
             </>
