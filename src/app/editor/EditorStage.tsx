@@ -1061,7 +1061,46 @@ export function EditorStage({
     const multiBase = useRef<{ corner: string; items: ResizeItem[]; bounds: Bounds } | null>(null);
 
     /** 渲染与交互共用同一份节点表 */
-    const positionedNodes = nodes;
+    /*
+     * ★ 2026-11-17：**渲染顺序必须排序**（照标的 L43978-43979）。
+     *
+     * 标的原文：
+     *   [...Et.value].sort((t, e) =>
+     *       +(t.kind !== "group") - +(e.kind !== "group")   // ① 组排前面
+     *       || pg(t) - pg(e))                                // ② 层级浅的排前面
+     *
+     * 为什么必须排（用户实测"点中卡片却选中了组框"的根因）：
+     *   · DOM 顺序 = 渲染顺序，**后渲染的在上层**
+     *   · 组卡建组时被 push 到 nodes 数组末尾 → 它最后渲染 → **盖在成员之上**
+     *   · 组框是整块矩形（`.group-node` 有 background），把成员完全遮住
+     *   · 于是点击命中组框 → 选中/拖动都变成组，用户点不到里面的卡片
+     *
+     * 排序后：组卡先渲染（在下层）→ 成员后渲染（在上层）→ 点卡片命中卡片。
+     * 这也正是标的"组框能被看见、成员能被点到"的实现方式。
+     *
+     * `groupDepthOf`：节点被嵌套的层数（标的 `pg` L43965-43976），
+     *   沿 groupId 逐级向上数，带防环。层级浅的先渲染（外层组在下、内层在上）。
+     */
+    const positionedNodes = useMemo(() => {
+        if (!nodes.some((n) => n.kind === "group")) return nodes; // 没有组就不排，保持原顺序
+        const byId = new Map(nodes.map((n) => [n.id, n]));
+        const depthOf = (n: NodeModel): number => {
+            let d = 0;
+            let gid = n.groupId;
+            const seen = new Set<string>();
+            while (gid && !seen.has(gid)) {
+                seen.add(gid);
+                d += 1;
+                const owner = byId.get(gid);
+                gid = owner?.kind === "group" ? owner.groupId : undefined;
+            }
+            return d;
+        };
+        const depth = new Map(nodes.map((n) => [n.id, depthOf(n)]));
+        return [...nodes].sort(
+            (a, b) => Number(a.kind !== "group") - Number(b.kind !== "group") || (depth.get(a.id) ?? 0) - (depth.get(b.id) ?? 0),
+        );
+    }, [nodes]);
 
     /* 滚轮缩放 / 中键或手型工具平移：**唯一入口**，组件内不再有第二处处理视口 */
 

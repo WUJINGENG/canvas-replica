@@ -856,5 +856,20 @@ console.log("\n── 二十七、成员出口归组（组内成员不再有输�
      * 这样"一条线代表整组"由**端口可见性**保证，不靠任何运行时穿透。
      */
 }
+console.log("\n── 二十八、渲染顺序：组卡在下、成员在上（点得到卡片）──");
+{
+    /*
+     * 用户实测根因：DOM 顺序 = 渲染顺序，后渲染者在上层。
+     * 组卡建组时被 push 到数组末尾 → 盖在成员上 → 点"卡片"实际点中组框。
+     * 标的 L43978-43979 的排序：组排前（下层）+ 层级浅的排前。
+     */
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+    eq("渲染列表不再是 nodes 原样", /const positionedNodes = nodes;/.test(stage), false, "★原来 DOM 顺序=数组顺序，组卡在末尾盖住成员");
+    eq("组卡排前面（第一优先级，标的一致）", /Number\(a\.kind !== "group"\) - Number\(b\.kind !== "group"\)/.test(stage), true, "组在下层");
+    eq("层级浅的排前面（第二优先级，标的一致）", /\(depth\.get\(a\.id\) \?\? 0\) - \(depth\.get\(b\.id\) \?\? 0\)/.test(stage), true, "外层组在下、内层组在上");
+    eq("层级沿 groupId 递归计数（标的 pg L43965）", /while \(gid && !seen\.has\(gid\)\)/.test(stage), true, "带防环");
+    eq("没有组时跳过排序（不浪费）", /if \(!nodes\.some\(\(n\) => n\.kind === "group"\)\) return nodes;/.test(stage), true, "");
+}
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);
