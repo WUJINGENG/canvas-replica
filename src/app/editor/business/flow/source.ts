@@ -22,7 +22,6 @@
  *   每套对"什么算上游""哪个端口"各有各的理解 → 加一种节点要改三处。
  *   现在只有 collectInboundSources 一处。
  */
-import { groupOrderOf } from "../groupRules";
 import type { NodeModel } from "../../nodes/nodeModel";
 import type { ConnectionModel } from "../../nodes/demoConnections";
 
@@ -149,40 +148,17 @@ export function collectInboundSources(
         const upstream = byId.get(conn.from);
         if (!upstream) continue;
         /*
-         * ── 分组卡：展开成组内成员，逐个取源 ──
+         * ★ 2026-11-17（用户口径乙）**这里不再有"组"的特判**。
          *
-         * 三个必须说清的细节：
-         * ① **成员按 (y, x) 排序**（标的 L50938 同口径）：
-         *    文档数组顺序会随复制/粘贴/撤销变动，展开顺序跟着变就等于
-         *    "没改任何东西但下游顺序变了"。位置顺序是用户看得见、可预期的。
-         * ② **fromPort 用成员自己的出口**，不是这条组线的：
-         *    组没有出口（ports.ts `builtin.group: { inputs: [], outputs: [] }`），
-         *    所以 conn.fromPort 必为空，下面 `conn.fromPort || source.fromPort` 自然回落到
-         *    成员 producer 产出的真实口（89b59d7 已把 8 处 producer 的 fromPort 填实）。
-         *    toPort 则**沿用组这条线的目标口** —— 用户把组接到"排样数据"口，
-         *    展开后每张成员就该喂那个口。
-         * ③ **`viaGroupId` 记录这条源是从哪个组展开来的**：
-         *    下游与断言要靠它区分"直连"和"经组折叠"，将来提示"这 3 份来自分组"也用它。
+         * 原来这里有一整段 `if (upstream.kind === "group") { 展开成员… }`，
+         * 那是"读取端穿透"：只有读数据这一处知道组，其他按图遍历的地方
+         * （downstreamOf / wouldCycle / 整理作用域）全都不知道 —— 同一张图
+         * 出现两套可达性，于是"删掉组内卡片下游数据不变"这类现象反复出现。
+         *
+         * 现在组是**一个普通产出者**（producers.ts 的 groupProducer），
+         * 它产出的就是成员源合集。读取端对组与对核对表/DXF 完全一样，
+         * 不需要任何特判 —— "组代表成员数据"这件事只存在于产出端一处。
          */
-        if (upstream.kind === "group") {
-            /* ★ 2026-11-17（P1）：成员顺序照标的 RH（分行容差 24px），不是硬 (y,x)。
-               折叠展开的顺序 = 下游收到数据的顺序，必须与整理/网格用同一口径，
-               否则"同一排 y 差 10px"会被拆成两排，下游行序与画布视觉对不上。*/
-            const members = groupOrderOf(nodes.filter((n) => n.groupId === upstream.id));
-            for (const member of members) {
-                const produce = producers.get(nodeTypeOf(member));
-                if (!produce) continue; // 成员不产原始数据 → 和直连时一样，不出现在结果里（不猜）
-                for (const source of produce(member, ctx)) {
-                    out.push({
-                        ...source,
-                        fromPort: String(conn.fromPort || source.fromPort || ""),
-                        toPort: String(conn.toPort ?? ""),
-                        viaGroupId: upstream.id,
-                    });
-                }
-            }
-            continue;
-        }
         const produce = producers.get(nodeTypeOf(upstream));
         if (!produce) continue; // 这个上游不产出原始数据（纯展示节点）→ 不参与
         for (const source of produce(upstream, ctx)) {

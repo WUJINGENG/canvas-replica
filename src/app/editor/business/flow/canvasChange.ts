@@ -86,8 +86,26 @@ export function diffContent(prev: ReadonlyMap<string, string>, nodes: readonly N
         next.set(node.id, sig);
         if (!first && prev.get(node.id) !== sig) changed.push(node.id);
     }
-    /* 被删掉的节点不需要传播（它的下游会因为来源消失自己收敛）；
-       但要让调用方知道基线已更新：next 里自然不包含它。 */
+    /*
+     * ★ 2026-11-17 **删掉的节点也必须进 changed**。
+     *
+     * 原来这里写着「被删掉的节点不需要传播（它的下游会因为来源消失自己收敛）」——
+     * **那个假设是错的**：下游"自己收敛"的前提是**有人触发它重算**，
+     * 而触发靠的就是 changed 里的 id 沿连线找下游。删掉的 id 不进 changed
+     * → 没有任何触发 → 下游数据永远停在删除前的样子（用户实测：删了组内卡片数据不变）。
+     *
+     * 让被删的 id 进 changed 之后，链路才闭合：
+     *   changed=[被删卡] → downstreamOf 穿透到它所属的组 → 找到组线的下游 → 重算
+     *   → 下游重新 collectInboundSources 时，那份源已经不存在 → 自己收敛。
+     *
+     * 注意：调用方拿到的 id 已经不在 nodes 里，所以 downstreamOf 的 groupIdOf
+     *       查不到它的组 —— 那条路由调用方补（把组 id 一并作为起点），见 EditorStage。
+     */
+    if (!first) {
+        for (const id of prev.keys()) {
+            if (!next.has(id)) changed.push(id);
+        }
+    }
 
     return { changed, next, first };
 }

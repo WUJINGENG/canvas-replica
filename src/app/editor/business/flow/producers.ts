@@ -21,6 +21,7 @@ import { businessOf } from "../types";
 import { ridOfTaskRow, tableConfigOf } from "../../nodes/table/tableModel";
 import type { FlowSource, SourceProducer } from "./source";
 import { nodeTypeOf } from "./source";
+import { groupOrderOf } from "../groupRules";
 import { utilIdentityKey } from "../layout/metrics";
 import { LAYOUT_ROW_PORTS, sourcesAtPorts } from "./source";
 import { buildWoodGroups, layoutWood, DEFAULT_KERF_MM } from "../layout/wood1d";
@@ -504,6 +505,47 @@ const nestingProducer: SourceProducer = (node, ctx) => {
     return out;
 };
 
+/**
+ * ★ 2026-11-17（用户口径乙）：**组是一个普通产出者**，它产出的就是「成员的源合集」。
+ *
+ * 为什么这样做（而不是在读取端"穿透展开"）：
+ *   用户口径：「组只是把同一个业务卡集中到一起，然后可以集中连线…
+ *              组就相当于一个容器，不改变任何业务逻辑」。
+ *   把"组代表成员数据"做成**组的产出**，那么：
+ *     · `collectInboundSources` 不需要认识组 —— 所有 producer 一视同仁（无穿透）
+ *     · 下游拿到的源与"逐条连线"时完全一样，`viaGroupId` 只作溯源标记
+ *     · 加一个新的组或新的成员类型，本函数与注册表自动覆盖
+ *   这是本架构里组唯一存在的地方：**产出端**。
+ *
+ * 三条纪律：
+ *   ① 成员顺序走 `groupOrderOf`（照标的 RH 分行容差），与整理/网格同口径 ——
+ *      否则同一排 y 差 10px 会被拆成两排，下游行序与画布视觉对不上。
+ *   ② 每个成员用它**自己的 producer**（不在这里重写各类卡的产出逻辑）。
+ *   ③ 空组产出空数组（容器里没东西 → 没有数据可流，不猜）。
+ */
+const groupProducer: SourceProducer = (node, ctx) => {
+    /* ctx 可选（SourceProducer 签名如此）：没有上下文就无从知道成员，直接不产出，不猜 */
+    if (!ctx) return [];
+    const members = groupOrderOf(ctx.nodes.filter((n) => n.groupId === node.id && n.kind !== "group"));
+    const out: FlowSource[] = [];
+    for (const member of members) {
+        const produce = ctx.producers.get(nodeTypeOf(member));
+        if (!produce) continue; // 成员不产原始数据 → 与直连时一致：不出现在结果里
+        for (const source of produce(member, ctx)) {
+            out.push({
+                ...source,
+                /*
+                 * fromPort 用成员自己的真实出口（成员 producer 已填）。
+                 * 这里**不改**它 —— 组线没有自己的端口语义，硬塞一个会覆盖真实口，
+                 * 造成"折叠时 rows、还原后 table"那种不一致（S3 踩过）。
+                 */
+                viaGroupId: node.id,
+            });
+        }
+    }
+    return out;
+};
+
 export const SOURCE_PRODUCERS: ReadonlyMap<string, SourceProducer> = new Map<string, SourceProducer>([
     ["product-image", imageProducer],
     ["template-image", imageProducer],
@@ -518,6 +560,8 @@ export const SOURCE_PRODUCERS: ReadonlyMap<string, SourceProducer> = new Map<str
      * 用户 2026-11-11 定稿：变换只作用在用料表上，输出仍是用料表 → BOM 调引擎。
      */
     ["transform", transformProducer],
+    /* ★ 2026-11-17：组 —— 产出成员源合集（唯一存在组的地方，见 groupProducer 注释）*/
+    ["group", groupProducer],
 ]);
 
 /** 这个节点会不会产出原始数据（= 能不能当上游）*/

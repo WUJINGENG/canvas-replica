@@ -89,6 +89,13 @@ export const BUSINESS_ROLE_OF_TYPE: Record<string, BusinessRole> = {
     [FUTURE_NODE_TYPES.nesting]: "nesting",
     /** 变换：改规格/尺寸/单价/利用率，下游只有 BOM（用户 2026-11-10 定稿） */
     [BUSINESS_NODE_TYPES.transform]: "transform",
+    /**
+     * ★ 2026-11-17 补漏：`BusinessRole` 声明了 `bom`、`BUSINESS_FLOW` 里也有 `Bom → []`，
+     *   但这张映射表当初漏了 bom —— 后果是 `businessRoleOfType(bom)` 返回 null，
+     *   BOM 卡被判成"非业务节点"：不能打组、不参与业务判定、连线契约也不校验它。
+     *   （由「BOM 是终点没有下游，但两张 BOM 打组完全合理」这条口径测出来的。）
+     */
+    [FUTURE_NODE_TYPES.bom]: "bom",
 };
 
 /** 按节点类型查业务角色（没有 = 不是业务节点，返回 null，不猜） */
@@ -97,25 +104,7 @@ export function businessRoleOfType(nodeType: string | null | undefined): Busines
     return BUSINESS_ROLE_OF_TYPE[nodeType] ?? null;
 }
 
-/**
- * 按业务角色反查节点类型（`BUSINESS_ROLE_OF_TYPE` 的反向索引）。
- *
- * ★ 为什么必须由原表**生成**而不是再写一张：
- *   组的下游要按角色查（见 business/groupRules.ts —— 同角色才能成组，
- *   所以"组的下游"= "该角色节点的下游"）。如果这里手抄一份 role→type 表，
- *   将来加业务节点只改 BUSINESS_ROLE_OF_TYPE，反查表就会漏 —— 组连不上新节点，
- *   而且现象是"菜单里不给建这条线"，很难查（本项目最忌讳的"连了但什么都不发生"）。
- *
- * 一个角色只对应一个类型（原表本身是 type→role 的函数），所以反查取第一个命中即可；
- * 若将来某角色有多个类型，这里会返回第一个 —— 那是**该改原表设计**的信号，不是这里兜底。
- */
-export function nodeTypeOfRole(role: BusinessRole | null | undefined): string | null {
-    if (!role) return null;
-    for (const [type, r] of Object.entries(BUSINESS_ROLE_OF_TYPE)) {
-        if (r === role) return type;
-    }
-    return null;
-}
+
 
 export const BUSINESS_FLOW: Record<string, readonly string[]> = {
     [BUSINESS_NODE_TYPES.productImage]: [BUSINESS_NODE_TYPES.templateImage, BUSINESS_NODE_TYPES.dxf],
@@ -209,11 +198,21 @@ export const GROUP_NODE_TYPE = "builtin.group";
  *
  * @param upstreamType 上游节点类型；传 null（从空白处新建）→ 返回 null 表示"不限制"
  * @returns 允许的下游类型集合；null 表示没有上游（不过滤）
+ *
+ * ★ 2026-11-17 用户口径纠正：「组不改变任何业务逻辑和流程，只是集中连线而已」。
+ *
+ *   原来这里有一行 `if (upstreamType === GROUP_NODE_TYPE) return new Set([sheet])`
+ *   （从标的 `Group → [Sheet]` 抄来的）——**那是错的**：
+ *   它给容器编了一套独立的业务语义，于是"模板图片组"能连用料表、
+ *   而"模板图片"不能，两者行为不一致，用户实测报「逻辑语义混乱」。
+ *
+ *   正确做法：**组在业务判定时透明穿透成成员**（见 EditorStage 的 membersOf / roleOf），
+ *   所以本函数**永远不会收到组类型** —— 调用方必须先穿透。
+ *   真收到了（老数据/异常路径），走下面的默认分支：表里没有 → 不让接，
+ *   这是"未知类型不放行"的安全默认，而不是给组编规则。
  */
 export function allowedDownstreamOf(upstreamType: string | null | undefined): Set<string> | null {
     if (!upstreamType) return null;
-    // 编组比较特殊：源项目 [Group]: [Sheet]
-    if (upstreamType === GROUP_NODE_TYPE) return new Set([BUSINESS_NODE_TYPES.sheet]);
     const list = BUSINESS_FLOW[upstreamType];
     return list ? new Set(list) : new Set(); // 表里没有 = 不认识这种上游 → 不让接任何下游
 }

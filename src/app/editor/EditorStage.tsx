@@ -64,7 +64,7 @@ import { businessOf, BUSINESS_ROLE_LABEL, type BusinessRole } from "./business/t
 import { layoutModelOf } from "./business/flow/queries";
 import { pickLinkPorts } from "./business/connectionSnap";
 import { makeConnection } from "./business/relations";
-import { restoreGroupLines, evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, canDropIntoGroup, groupGridArrange, connectivityScopeOf } from "./business/groupRules";
+import { restoreGroupLines, evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf } from "./business/groupRules";
 import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
@@ -961,25 +961,23 @@ export function EditorStage({
             return false;
         },
         /**
-         * ★ 2026-11-17：**连线契约校验用的上游角色**（唯一解析出口）。
+         * ★ 2026-11-17：**连线契约校验用的上游角色** —— 也是靠穿透，不是给组编角色。
          *
-         * 角色有两个来源，这里是它们汇合的地方：
-         *   · 单卡 → 查类型表（businessRoleOfType）
-         *   · 组容器 → **继承成员**（用户口径：组只是容器，本身没有业务角色）
+         * 用户口径：「组不改变任何业务逻辑和流程，只是集中连线而已」。
+         * 所以：把组穿透成成员（businessNodesOf），取成员自己的角色。
+         *   · 单卡 → 它自己的角色
+         *   · 组   → 成员的角色（同角色强制后必然相同）
+         *   · 空组 → null（组里没东西，没有业务语义可判）
          *
-         * 为什么必须在这里做：只有 EditorStage 同时持有 nodes 与 connections，
-         *   能回答"这个组有哪些成员"。hook 只持单卡几何，让它去遍历节点就是反向依赖。
-         *
-         * 空组 → null（容器还没有内容，不算角色 → 不做契约拦截，但也不放行到业务语义里）。
-         * 成员混角色 → null（建组/拖入时已强制同角色，出现混角色说明是脏数据，宁可不放行）。
+         * 这样"模板图片组连用料表"被拒的依据是**成员是模板图片**，
+         * 而不是"组有什么特殊规则" —— 与单张模板图片走的是同一个判据。
          */
         roleOf: (cardId) => {
             const card = nodes.find((n) => n.id === cardId);
             if (!card) return null;
-            if (card.kind !== "group") return businessRoleOfType(card.nodeType) ?? null;
-            const members = nodes.filter((n) => n.groupId === card.id && n.kind !== "group");
-            if (!members.length) return null;
-            const roles = members.map((m) => businessRoleOfType(m.nodeType)).filter(Boolean) as BusinessRole[];
+            const biz = businessNodesOf(card, nodes);
+            if (!biz.length) return null;
+            const roles = biz.map((n) => businessRoleOfType(n.nodeType)).filter(Boolean) as BusinessRole[];
             if (!roles.length) return null;
             const first = roles[0]!;
             return roles.every((r) => r === first) ? first : null;
@@ -2371,7 +2369,23 @@ export function EditorStage({
                      *   · 从空白处双击/右键新建 → 无上游 → 不过滤。
                      * 规则表见 business/businessFlow.ts（BUSINESS_FLOW），菜单不自己判断。
                      */
-                    upstreamType={nodes.find((n) => n.id === pendingLink?.cardId)?.nodeType ?? null}
+                    /*
+                     * ★ 2026-11-17：**组对业务透明** —— 菜单要看到成员，不是看到"组"。
+                     *
+                     * 用户口径：「该节点原来是什么样的打组后就是什么样，打组不改变任何业务逻辑」。
+                     * 所以这里穿透：上游是组 → 用它的**成员类型**去查下游规则。
+                     * 于是"模板图片组"的右键候选 = "模板图片"的候选（核对表 / 轮廓），
+                     * 用料表不会出现 —— 与单卡完全一致。
+                     *
+                     * 空组 → 传 null → 不过滤。等用户往里放卡后再有候选，
+                     * 而不是当场判定"组没有下游"这种给容器编语义的错误。
+                     */
+                    upstreamType={(() => {
+                        const src = nodes.find((n) => n.id === pendingLink?.cardId);
+                        if (!src) return null;
+                        const biz = businessNodesOf(src, nodes);
+                        return biz[0]?.nodeType ?? null;
+                    })()}
                     panelRef={(el) => {
                         // 源码 _T 里的 Qt 回调：把面板夹进舞台，保留 10px 边距
                         if (!el || !menuPos) return;

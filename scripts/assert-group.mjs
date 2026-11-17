@@ -58,13 +58,32 @@ eq("混了核对表+轮廓 → null（口径②）", G.groupRoleOf([mk(T.review,
 eq("含非业务节点（image）→ null（口径⑤）", G.groupRoleOf([mk(T.review, 0, 0), mk(T.image, 400, 0)]), null, "");
 eq("空组 → null（没成员就没角色，不猜）", G.groupRoleOf([]), null, "");
 
-console.log("\n── 二、组的下游：查 BUSINESS_FLOW，不另写表 ──");
-eq("核对表组 → 轮廓/用料表/排版", [...G.groupDownstreamOf([mk(T.review, 0, 0), mk(T.review, 400, 0)])].sort(), [T.contour, T.nesting, T.sheet].sort(), "★与单张核对表的下游一致");
-eq("模板图片组 → 核对表/轮廓", [...G.groupDownstreamOf([mk(T.template, 0, 0), mk(T.template, 400, 0)])].sort(), [T.contour, T.review].sort(), "用户场景 1");
-eq("轮廓组 → 排版", [...G.groupDownstreamOf([mk(T.contour, 0, 0), mk(T.contour, 400, 0)])], [T.nesting], "用户场景 3");
-eq("排版组 → 变换", G.groupDownstreamOf([mk(T.nesting, 0, 0), mk(T.nesting, 400, 0)])?.length, 1, "用户场景 4");
-eq("混角色的组 → null（不是空数组，两者语义不同）", G.groupDownstreamOf([mk(T.review, 0, 0), mk(T.contour, 400, 0)]), null, "null=组不合法；[]=没有下游");
+console.log("\n── 二、组对业务透明：下游 = 成员的规则（不是给组另编一套）──");
+{
+    /*
+     * ★ 2026-11-17 用户口径纠正后重写这一节。
+     *   原来这里断言「组的下游 = 查 BUSINESS_FLOW 得到的角色下游」——
+     *   那仍然是在给"组"算一套下游，属于架构错误（组只是容器）。
+     *   现在断言的是：**组穿透成成员后，用它自己去查**，
+     *   结论必须与单卡严格相等。
+     */
+    const FLOW2 = await bundle("src/app/editor/business/businessFlow.ts", join(HERE, "_gmE.mjs"));
+    const downstreamViaPenetration = (nodes, gid) => {
+        const biz = G.businessNodesOf(nodes.find((n) => n.id === gid), nodes);
+        return FLOW2.allowedDownstreamOf(biz[0]?.nodeType ?? null);
+    };
+    const g = (id, nodeType) => ({ id, kind: "group", nodeType: "builtin.group", x: 0, y: 0, w: 100, h: 100, params: {} });
+    const m = (id, nodeType, gid) => ({ id, kind: "card", nodeType, x: 0, y: 0, w: 100, h: 100, groupId: gid, params: {} });
 
+    eq("核对表组 ⇒ 与单张核对表相同的下游",
+        [...(downstreamViaPenetration([g("g1"), m("r1", T.review, "g1")], "g1") ?? [])].sort(),
+        [...(FLOW2.allowedDownstreamOf(T.review) ?? [])].sort(), "★不增不减");
+    eq("模板图片组 ⇒ 与单张模板图片相同（不含用料表）",
+        [...(downstreamViaPenetration([g("g2"), m("t1", T.template, "g2")], "g2") ?? [])].sort(),
+        [...(FLOW2.allowedDownstreamOf(T.template) ?? [])].sort(), "用户场景 1");
+    eq("空组 ⇒ null（组里没东西，没有业务语义可判）",
+        downstreamViaPenetration([g("g3")], "g3"), null, "而不是「组不能连」" );
+}
 console.log("\n── 三、组框公式（逐条对应标的 L41646-41657）──");
 {
     const kids = [mk(T.review, 100, 100, 300, 200), mk(T.review, 500, 400, 300, 200)];
@@ -114,8 +133,6 @@ console.log("\n── 七、owner 唯一性（源码级）──");
     const rules = readFileSync(join(ROOT, "src/app/editor/business/groupRules.ts"), "utf8");
     const flow = readFileSync(join(ROOT, "src/app/editor/business/businessFlow.ts"), "utf8");
     eq("组下游查 BUSINESS_FLOW，没有第二张表", /GROUP_DOWNSTREAM\s*=|const groupDownstreamTable/.test(rules), false, "★出现就是第二个 owner");
-    eq("groupDownstreamOf 走 nodeTypeOfRole + BUSINESS_FLOW", /BUSINESS_FLOW\[type\]/.test(rules), true, "");
-    eq("nodeTypeOfRole 由 BUSINESS_ROLE_OF_TYPE 生成（不手抄）", /Object\.entries\(BUSINESS_ROLE_OF_TYPE\)/.test(flow), true, "");
     eq("组角色不存字段", /group\.role|business\.group\?\.\s*role/.test(rules), false, "★存了就会有成员/角色不同步");
     eq("角色中文名只有一份", (readFileSync(join(ROOT, "src/app/editor/business/types.ts"), "utf8").match(/export const BUSINESS_ROLE_LABEL/g) ?? []).length, 1, "");
 }
@@ -209,7 +226,9 @@ console.log("\n── 九、S2 源码级：折叠只有一个入口 ──");
     const src = readFileSync(join(ROOT, "src/app/editor/business/flow/source.ts"), "utf8");
     const codeOnly = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
     const body = codeOnly(src);
-    eq("展开只在 collectInboundSources 一处", (body.match(/kind === "group"/g) ?? []).length, 1, "★出现第二处就是第二个 owner");
+    /* ★ 2026-11-17 架构变更：组的展开从"读取端穿透"移到"产出端 producer"（用户口径乙），
+       所以 source.ts 里**一处都不该有**组特判；组只活在 producers.ts 的 groupProducer。 */
+    eq("读取端没有组特判（无穿透）", (body.match(/kind === "group"/g) ?? []).length, 0, "★组只在产出端存在");
     eq("去重键不含 viaGroupId（否则折叠会被算成两份）", /`\$\{s\.fromNodeId\}\|\$\{s\.sourceKind\}\|\$\{s\.identity\}`/.test(src), true, "");
     eq("FlowSource 声明了 viaGroupId 为可选", /viaGroupId\?: string;/.test(src), true, "");
 }
@@ -450,7 +469,8 @@ console.log("\n── 十七、P1 成员排序照标的 RH（分行容差 24px�
     const rules = strip(readFileSync(join(ROOT, "src/app/editor/business/groupRules.ts"), "utf8"));
     const src = strip(readFileSync(join(ROOT, "src/app/editor/business/flow/source.ts"), "utf8"));
     eq("网格内部走 groupOrderOf（不再自己 sort y,x）", /groupOrderOf\(members\)/.test(rules) && !/members\.slice\(\)\.sort\(\(a, b\) => a\.y - b\.y/.test(rules), true, "");
-    eq("折叠展开也走 groupOrderOf", /groupOrderOf\(nodes\.filter/.test(src), true, "★展开顺序=下游数据顺序，必须同口径");
+    const prod = strip(readFileSync(join(ROOT, "src/app/editor/business/flow/producers.ts"), "utf8"));
+    eq("组 producer 用 groupOrderOf 定序", /groupOrderOf\(ctx\.nodes\.filter/.test(prod), true, "★成员顺序=下游数据顺序，与整理同口径");
     eq("容差常量只有一个值", G.GROUP_ROW_TOLERANCE, 24, "标的 L6732 的 24");
 }
 
@@ -648,8 +668,8 @@ console.log("\n── 二十三、组的角色继承 → 连线契约校验（�
     eq("hook 声明 roleOf 注入点", /roleOf\?: \(cardId: string\) => string \| null;/.test(drag), true, "与 wouldCycle 同一模式");
     eq("hook 里没有硬写组逻辑（不依赖画布全局）", /groupId === from\.id/.test(drag), false, "★hook 不该知道组的存在");
     eq("EditorStage 注入 roleOf", /roleOf: \(cardId\) => \{/.test(stage), true, "");
-    eq("组角色 = 继承成员（同角色才有效）", /const members = nodes\.filter\(\(n\) => n\.groupId === card\.id && n\.kind !== "group"\)/.test(stage) && /roles\.every\(\(r\) => r === first\) \? first : null/.test(stage), true, "");
-    eq("空组没有角色（容器还没有内容）", /if \(!members\.length\) return null;/.test(stage), true, "");
+    eq("组角色 = 穿透成员（同角色才有效）", /const biz = businessNodesOf\(card, nodes\)/.test(stage) && /roles\.every\(\(r\) => r === first\) \? first : null/.test(stage), true, "★改用 businessNodesOf 穿透");
+    eq("空组没有角色（容器还没有内容）", /if \(!biz\.length\) return null;/.test(stage), true, "");
 
     /* ② 校验条件从「有定义快照」改成「能解析角色」—— 这才是组被漏掉的原因 */
     eq("契约校验不再被 fromDef 缺省跳过", /const role = args\.roleOf\?\.\(String\(from\.id\)\) \?\? null;/.test(drag), true, "★原来 if (fromDef && toDef) 把组整个漏掉");
@@ -687,6 +707,48 @@ console.log("\n── 二十三、组的角色继承 → 连线契约校验（�
     /* 核对表入端口收不收 template → 应放行 */
     const reviewAccepts = SNAP.contractOfType(T.review).get("images") ?? SNAP.contractOfType(T.review).get("rows") ?? [];
     eq("核对表接收 template（模板图片连核对表合法）", reviewAccepts.includes("template"), true, `实测 accepts=${JSON.stringify(reviewAccepts)}`);
+}
+
+console.log("\n── 二十四、组对业务透明：单卡 ≡ 含它的组（用户 2026-11-17 口径）──");
+{
+    const G3 = await bundle("src/app/editor/business/groupRules.ts", join(HERE, "_gmC.mjs"));
+    const FLOW = await bundle("src/app/editor/business/businessFlow.ts", join(HERE, "_gmD.mjs"));
+
+    /* businessNodesOf：穿透唯一实现 */
+    const gNode = { id: "g1", kind: "group", nodeType: "builtin.group" };
+    const t1 = { id: "t1", kind: "image", nodeType: T.template, groupId: "g1" };
+    const t2 = { id: "t2", kind: "image", nodeType: T.template, groupId: "g1" };
+    const solo = { id: "t9", kind: "image", nodeType: T.template };
+
+    eq("单卡穿透 = 它自己", G3.businessNodesOf(solo, [solo]).map((n) => n.id), ["t9"], "");
+    eq("组穿透 = 成员（不是组本身）", G3.businessNodesOf(gNode, [gNode, t1, t2]).map((n) => n.id), ["t1", "t2"], "★业务判定永远看不到「组」");
+    eq("空组穿透 = 空数组", G3.businessNodesOf(gNode, [gNode]), [], "组里没东西 → 没有业务语义");
+
+    /* 核心断言：菜单候选严格相等 */
+    const typeOfGroupByPenetration = (nodes, gid) => G3.businessNodesOf(nodes.find((n) => n.id === gid), nodes)[0]?.nodeType ?? null;
+    const soloDown = FLOW.allowedDownstreamOf(T.template);
+    const groupDown = FLOW.allowedDownstreamOf(typeOfGroupByPenetration([gNode, t1, t2], "g1"));
+    eq("★模板图片组的下游规则 = 单张模板图片的规则", [...(groupDown ?? [])].sort(), [...(soloDown ?? [])].sort(), "★这就是「打组不改变业务逻辑」");
+    eq("模板图片的下游不含用料表", (soloDown ?? new Set()).has("infinite-canvas.sheet"), false, "你报的 bug 的源头");
+    eq("allowedDownstreamOf 不再给组硬编码（传 group 类型 → 空集）", [...(FLOW.allowedDownstreamOf("builtin.group") ?? new Set())], [], "★原来硬编码返回 [sheet]，已删");
+
+    /* 源码级：整层错误概念已清除 */
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const rules = strip(readFileSync(join(ROOT, "src/app/editor/business/groupRules.ts"), "utf8"));
+    const flow = strip(readFileSync(join(ROOT, "src/app/editor/business/businessFlow.ts"), "utf8"));
+    const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+    eq("groupDownstreamOf 已删除", /groupDownstreamOf/.test(rules), false, "★给容器编下游 = 架构错误");
+    eq("nodeTypeOfRole 已删除（死代码）", /nodeTypeOfRole/.test(flow), false, "");
+    eq("businessFlow 里没有 group 特例", /GROUP_NODE_TYPE\)\s*return new Set/.test(flow), false, "★原来那行硬编码");
+    eq("菜单上游类型走穿透", /businessNodesOf\(src, nodes\)/.test(stage), true, "");
+    eq("连线校验角色走穿透", /const biz = businessNodesOf\(card, nodes\);/.test(stage), true, "");
+    eq("穿透只有一处实现", (rules.match(/export function businessNodesOf/g) ?? []).length, 1, "");
+    /* 建组不再因"没有下游"被拒 */
+    eq("BOM（终点，无下游）也能打组", (() => {
+        const bom = (id) => ({ id, kind: "card", nodeType: "infinite-canvas.bom", x: 0, y: 0, w: 100, h: 100, params: {} });
+        const r = G3.evaluateGroupMembers([bom("b1"), bom("b2")]);
+        return r.ok;
+    })(), true, "★原来会被「没有可批量连接的下游」拒掉");
 }
 
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);

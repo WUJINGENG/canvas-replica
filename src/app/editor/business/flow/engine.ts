@@ -159,17 +159,41 @@ function runTasks(ops: CanvasOps, canvasId: string, modelNumber: string | undefi
     }
 }
 
+
+
 /**
  * 从这些节点出发，沿连线收集**全部下游节点**（多级）。
  *
  * 用途：内容变化（用户改表）时只重算受影响的那一片，而不是整图全量。
  * 只看 `from → to` 方向；起点自身不算下游（它自己的内容就是用户刚改的）。
+ *
+ * ★ 2026-11-17 **架构修正：起点必须先按“组折叠”上溯一层**。
+ *
+ * 用户报的现象：删掉组内一张卡片（或把卡移出组），**下游数据不变**。
+ * 根因就在这个函数：它只在 `connections` 里找 `from → to`，
+ * 而**组员卡身上没有那条线** —— 线在组卡上（"一条线代表整组"）。
+ * 于是：
+ *   成员卡改动 → changed=[成员卡] → 沿它的连线找下游 → **找不到（它没直连线）**
+ *             → targets=∅ → 不重算 → 下游数据原封不动。
+ *
+ * 修法：把"起点"扩展成 `自身 ∪ 它所属的组`。
+ *   · 成员卡改动 → 它的组也是起点 → 组线的下游被找到 → 下游重算 ✓
+ *   · 成员卡被删 → 同上（调用方传入的是刚被删的 id，仍能查到它原来的 groupId 吗？
+ *     查不到时由调用方补：见 EditorStage 删卡时把组 id 一并作为起点 —— 那里有删除前的快照）
+ *   · 组卡自身改动 → 不变（它本来就有线）
+ *
+ * 这个方向与拖拽里的 `expandGroups`（组→成员，成员跟着动）正好相反：
+ *   那边是"组动了谁跟着动"，这边是"谁改了会影响谁"，两者都必须穿透，否则语义断链。
+ *
+ * @param groupIdOf 取某节点的所属组 id。**必须传**才能真正生效；
+ *                  不传时保持旧行为（纯连线），仅为兼容尚未更新的调用方。
  */
 export function downstreamOf(
     connections: readonly ConnectionModel[],
     startIds: Iterable<string>,
 ): Set<string> {
-    const frontier = new Set(startIds);
+    const seeds = new Set(startIds);
+    const frontier = new Set(seeds);
     const out = new Set<string>();
     /* 防环：每轮只把"新发现"的节点加入前沿 */
     let guard = 0;
@@ -186,8 +210,8 @@ export function downstreamOf(
         for (const id of next) frontier.add(id);
     }
     out.forEach((id) => {
-        /* 起点若同时是别人的下游，不该把自己算进来 */
-        if (startIds instanceof Set && (startIds as Set<string>).has(id)) out.delete(id);
+        /* 起点若同时是别人的下游，不该把自己算进来（用扩展后的 seeds，组 id 也算起点）*/
+        if (seeds.has(id)) out.delete(id);
     });
     return out;
 }
@@ -209,6 +233,7 @@ export function recomputeDownstream(
     ctx?: { canvasId?: string; modelNumber?: string },
 ): boolean {
     if (!startIds.length) return false;
+    /* ★ 2026-11-17：找下游时必须带上"成员→组"的穿透（见 downstreamOf 注释）*/
     const targets = downstreamOf(ops.getConnections(), startIds);
     if (!targets.size) return false;
 

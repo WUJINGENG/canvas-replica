@@ -27,7 +27,7 @@
 import type { NodeModel } from "../nodes/nodeModel";
 import { visualHeightOf } from "../nodes/visualHeight";
 import { BUSINESS_ROLE_LABEL, type BusinessRole } from "./types";
-import { BUSINESS_FLOW, businessRoleOfType, nodeTypeOfRole } from "./businessFlow";
+import { businessRoleOfType } from "./businessFlow";
 
 /* ══════════ 组框几何（逐条对应标的 L41640-41663）══════════ */
 
@@ -50,6 +50,16 @@ export type GroupBounds = { x: number; y: number; w: number; h: number };
 /**
  * 组角色（同角色才有值；混合成员 / 含非业务节点 → null）。
  *
+ * ⚠ **这不是"组的业务角色"。** 组没有自己的业务角色 —— 用户 2026-11-17 口径：
+ *   「组不改变任何业务逻辑和流程，只是集中连线而已」。
+ *
+ *   本函数只回答一个**用于建组校验**的问题："这些成员是不是同一类卡"。
+ *   它**不参与**任何下游判定 / 连线契约 / 数据流 —— 那些一律靠**穿透**：
+ *   把组还原成成员，用成员自己的 nodeType 去问（见 businessFlow.allowedDownstreamOf）。
+ *
+ *   （历史上我在这里写过 groupDownstreamOf，给组算了一套"组的下游"，
+ *     与标的 `Group → [Sheet]` 那行硬编码同属一类错误 —— 已删除。）
+ *
  * ★ 现算不存字段（见文件头④）：成员进出组后角色自动跟着变，
  *   不会出现"组还标着核对表，里面已经混进轮廓"。
  */
@@ -65,17 +75,26 @@ export function groupRoleOf(children: readonly NodeModel[]): BusinessRole | null
 }
 
 /**
- * 组允许的下游节点类型（= 该角色节点的下游，直接查 BUSINESS_FLOW）。
+ * ★ 2026-11-17：**组对业务透明** —— 把节点穿透成"真正承载业务语义的那张卡"。
  *
- * 空数组 = 这个组连不出去（例如 BOM 是终点）；null = 组本身不合法（混角色等）。
- * 调用方必须区分这两者：前者要提示"这类卡没有下游"，后者要提示"组内成员不一致"。
+ * 用户口径：「该节点原来是什么样的打组后就是什么样，打组不改变任何业务逻辑和流程，
+ *            只是集中连线而已」。
+ *
+ * 所以业务判定（右键下游候选、连线契约、数据流）**一律不该看到"组"**，
+ * 而应看到组成员。本函数就是这件事的**唯一实现**：
+ *   · 单卡      → 返回它自己
+ *   · 组卡      → 返回其成员（可能多张，同一类）
+ *   · 空组      → 空数组（组里没东西 → 没有任何业务语义，菜单自然没有候选）
+ *
+ * 为什么返回数组而不是一个：组的"集中连线"替代表达的是**一批同类卡**，
+ *   下游判定要拿它们全部去问（虽然同角色强制后结论相同，但不能靠这个巧合）。
  */
-export function groupDownstreamOf(children: readonly NodeModel[]): readonly string[] | null {
-    const role = groupRoleOf(children);
-    if (!role) return null;
-    const type = nodeTypeOfRole(role);
-    if (!type) return null;
-    return BUSINESS_FLOW[type] ?? [];
+export function businessNodesOf<T extends { id: string; kind?: string; nodeType?: string; groupId?: string }>(
+    node: T,
+    all: readonly T[],
+): T[] {
+    if (node.kind !== "group") return [node];
+    return all.filter((n) => n.groupId === node.id && n.kind !== "group");
 }
 
 /**
@@ -723,16 +742,12 @@ export function evaluateGroupMembers(selected: readonly NodeModel[]): GroupCandi
         };
     }
 
-    const downstream = groupDownstreamOf(business);
-    if (!downstream || downstream.length === 0) {
-        return {
-            included: [],
-            excluded: business.map((n) => ({ node: n, reason: "mixed-role" as const })),
-            role: null,
-            ok: false,
-            message: `「${BUSINESS_ROLE_LABEL[role]}」没有可批量连接的下游，打组没有意义`,
-        };
-    }
-
+    /*
+     * ★ 2026-11-17 删除了一段错误判据：原来这里检查「这个角色有没有可批量连接的下游，
+     *   没有就拒绝建组」。那是把"组"当成了有业务用途的东西 —— 与用户口径相反：
+     *   「组不改变任何业务逻辑和流程，只是集中连线而已」。
+     *   组该不该存在，只取决于"这些成员是不是同类卡"，与它们有没有下游无关。
+     *   （BOM 是终点没有下游，但把两张 BOM 打组集中查看完全合理。）
+     */
     return { included: business, excluded, role, ok: true, message: "" };
 }
