@@ -1052,6 +1052,30 @@
        那是浅灰占位色，铺上去整张卡看着像个灰块（用户截图指出应保持白卡） */
     background: var(--canvas-empty-surface, var(--canvas-node-bg, #fff));
 }
+
+/*
+ * ★ 2026-11-17 选中蓝框（照标的 `.node.selected .image-node`）。
+ *
+ * 漏的原因：我们的选中蓝框只写了 3 条 —— kind-panel(.biz-panel)、
+ *   transform-card-body、kind-group(.group-node)；
+ *   而**产品主图/模板图片**走的是 asset-card 这一支，一条都没有，
+ *   于是用户点选这两张卡看不到任何边框（用户截图指出"其他卡片都有，这两个没有"）。
+ *
+ * 标的原文（rrBi3HVh.css）：
+ *   .node.selected .image-node {
+ *       border-color:#2698ff;
+ *       background:var(--canvas-empty-surface);
+ *       box-shadow:0 0 0 2px color-mix(in srgb,#2698ff 25%,transparent), var(--canvas-card-shadow)
+ *   }
+ *
+ * 颜色取同一个令牌 --review-selection（= #2698ff），与其它卡片完全一致，
+ * 不另写色值，避免将来改主题色时这一处漏改。
+ */
+.node.selected .asset-card-body[data-v-11564ed9] {
+    border: 1px solid var(--review-selection);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--review-selection) 25%, transparent),
+        var(--canvas-card-shadow);
+}
 .asset-card-image-wrap[data-v-11564ed9] {
     position: relative;
     width: 100%;

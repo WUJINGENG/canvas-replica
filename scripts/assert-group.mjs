@@ -890,5 +890,22 @@ console.log("\n── 二十九、命中判定完全照标的：拖出过程中�
     const rules = strip(readFileSync(join(ROOT, "src/app/editor/business/groupRules.ts"), "utf8"));
     eq("groupHitOf 不再排除卡片当前所在的组", /isAncestorGroupOf/.test(rules), false, "★标的 Cw(ye, we.id) 恒 false，不排除");
 }
+console.log("\n── 三十、选中蓝框覆盖所有卡种（含产品主图/模板图片）──");
+{
+    /*
+     * 用户截图指出：产品主图、模板图片被选中时没有蓝色边框，其它卡都有。
+     * 原因：选中蓝框只写了 3 条（kind-panel / transform-card-body / kind-group），
+     *   而产品主图与模板图片走 asset-card 这一支，一条都没有。
+     * 标的原文：`.node.selected .image-node { border-color:#2698ff; box-shadow:... }`
+     */
+    const css = readFileSync(join(ROOT, "src/styles/canvas-app.css"), "utf8");
+    eq("产品主图/模板图片有选中蓝框", /\.node\.selected \.asset-card-body\[data-v-11564ed9\] \{/.test(css), true, "★照标的 .node.selected .image-node");
+    eq("用同一令牌 --review-selection（不另写色值）", /\.node\.selected \.asset-card-body\[data-v-11564ed9\] \{[\s\S]{0,200}var\(--review-selection\)/.test(css), true, "改主题色时不会漏");
+    /* 四类主容器都要有 */
+    const kinds = ["biz-panel", "transform-card-body", "asset-card-body", "group-node"];
+    for (const k of kinds) {
+        eq(`选中蓝框覆盖 .${k}`, new RegExp(`\\.node[^{]*\\.selected[^{]*\\.${k}`).test(css), true, "");
+    }
+}
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);
