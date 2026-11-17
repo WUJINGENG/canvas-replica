@@ -162,57 +162,84 @@ function runTasks(ops: CanvasOps, canvasId: string, modelNumber: string | undefi
 
 
 /**
- * 从这些节点出发，沿连线收集**全部下游节点**（多级）。
+ * 从这些节点出发，收集**全部受影响的下游节点**（多级）。
  *
- * 用途：内容变化（用户改表）时只重算受影响的那一片，而不是整图全量。
- * 只看 `from → to` 方向；起点自身不算下游（它自己的内容就是用户刚改的）。
+ * ══════════ 用户口径（2026-11-17 定稿）══════════
+ *   「打组就相当于组连线，从组内出来就相当于断线，组删除相当于删除下游节点。」
  *
- * ★ 2026-11-17 **架构修正：起点必须先按“组折叠”上溯一层**。
+ * 这句话把组的图语义说得非常清楚 —— **`groupId` 就是一条连线**，只是没画出来：
  *
- * 用户报的现象：删掉组内一张卡片（或把卡移出组），**下游数据不变**。
- * 根因就在这个函数：它只在 `connections` 里找 `from → to`，
- * 而**组员卡身上没有那条线** —— 线在组卡上（"一条线代表整组"）。
- * 于是：
- *   成员卡改动 → changed=[成员卡] → 沿它的连线找下游 → **找不到（它没直连线）**
- *             → targets=∅ → 不重算 → 下游数据原封不动。
+ *   打组（成员 A 进组 G）   = 建立边  A ──→ G
+ *   出组（A 离开 G）        = 断开边  A ──→ G
+ *   删组（G 没了）          = 该边的终点消失 → G 下游的所有边全断
  *
- * 修法：把"起点"扩展成 `自身 ∪ 它所属的组`。
- *   · 成员卡改动 → 它的组也是起点 → 组线的下游被找到 → 下游重算 ✓
- *   · 成员卡被删 → 同上（调用方传入的是刚被删的 id，仍能查到它原来的 groupId 吗？
- *     查不到时由调用方补：见 EditorStage 删卡时把组 id 一并作为起点 —— 那里有删除前的快照）
- *   · 组卡自身改动 → 不变（它本来就有线）
+ * 于是图上本来就有**两种边**，本函数必须都认：
+ *   · 显式边：`connections`（用户画的线；组线 `组→下游` 也是其中一条）
+ *   · **隐式边：`node.groupId`（成员 → 组，由"打组"交互建立，不画线）**
  *
- * 这个方向与拖拽里的 `expandGroups`（组→成员，成员跟着动）正好相反：
- *   那边是"组动了谁跟着动"，这边是"谁改了会影响谁"，两者都必须穿透，否则语义断链。
+ * 为什么必须认隐式边（用真实调用验过，不是理论）：
+ *   组 G → sheet1 有一条线，成员 A 在组里（折叠后 A 自己没有线）。
+ *   A 的内容改了 → 只沿显式边找 → 结果**空集** → 下游不重算 → 数据停在旧值。
+ *   而 A 的数据确实会流到 sheet1（groupProducer 产出 A 的源）—— 两者矛盾。
+ *   根因就是这条隐式边没被承认。用户也明确说：「组内卡片的内容变化当然要传下去，
+ *   不传才违反数据传导逻辑」。
  *
- * @param groupIdOf 取某节点的所属组 id。**必须传**才能真正生效；
- *                  不传时保持旧行为（纯连线），仅为兼容尚未更新的调用方。
+ * 与"读取端穿透"的区别（两件事，不要混）：
+ *   · **读数据**：组由 `groupProducer` 正常产出，`collectInboundSources` 完全不知道有"组"
+ *   · **算影响范围**：本函数要承认 `groupId` 这条边，才知道"谁改了会影响谁"
+ *   本函数只做后者。
+ *
+ * @param groupIdOf 取某节点所属的组 id。
+ *                  ⚠ 不传 = 不认隐式边（退化成纯连线图），仅为兼容尚未更新的调用方；
+ *                  正式调用点必须传，否则"组内卡片改内容、下游不更新"会复现。
  */
 export function downstreamOf(
     connections: readonly ConnectionModel[],
     startIds: Iterable<string>,
+    groupIdOf?: (nodeId: string) => string | undefined,
 ): Set<string> {
-    const seeds = new Set(startIds);
-    const frontier = new Set(seeds);
-    const out = new Set<string>();
-    /* 防环：每轮只把"新发现"的节点加入前沿 */
-    let guard = 0;
-    while (frontier.size && guard < 64) {
-        guard += 1;
-        const next = new Set<string>();
-        for (const conn of connections) {
-            if (!frontier.has(conn.from)) continue;
-            if (out.has(conn.to)) continue;
-            out.add(conn.to);
-            next.add(conn.to);
+    /*
+     * 把两种边合成一张邻接表，再用同一套 BFS 走 ——
+     * 这样"影响范围"只有一个算法，不会出现"显式边走一套、隐式边另判一次"。
+     */
+    const adj = new Map<string, string[]>();
+    const link = (from: string, to: string) => {
+        if (!from || !to || from === to) return;
+        const list = adj.get(from);
+        if (list) list.push(to);
+        else adj.set(from, [to]);
+    };
+    for (const conn of connections) link(conn.from, conn.to);
+    if (groupIdOf) {
+        /* 隐式边：成员 → 组。注意方向与显式边一致（成员是上游，组是下游）。*/
+        for (const id of new Set(startIds)) {
+            const gid = groupIdOf(id);
+            if (gid) link(id, gid);
         }
-        frontier.clear();
-        for (const id of next) frontier.add(id);
+        /*
+         * 组线本身还有一层：从组卡出发的显式边已经由上面 link(conn.from, conn.to) 建好。
+         * 但**成员改动时要能走到组、再沿组线走到下游** —— 靠的就是上面这条隐式边 +
+         * 显式边 `组→下游` 连起来，不需要额外的特判。
+         */
     }
-    out.forEach((id) => {
-        /* 起点若同时是别人的下游，不该把自己算进来（用扩展后的 seeds，组 id 也算起点）*/
-        if (seeds.has(id)) out.delete(id);
-    });
+
+    const seeds = new Set(startIds);
+    const out = new Set<string>();
+    const queue = [...seeds];
+    const seen = new Set<string>(seeds);
+    let guard = 0;
+    while (queue.length && guard < 4096) {
+        guard += 1;
+        const cur = queue.shift() as string;
+        for (const next of adj.get(cur) ?? []) {
+            if (seen.has(next)) continue;
+            seen.add(next);
+            out.add(next);
+            queue.push(next);
+        }
+    }
+    /* 起点自身不算下游（它自己的内容就是用户刚改的）*/
+    for (const id of seeds) out.delete(id);
     return out;
 }
 
@@ -234,7 +261,9 @@ export function recomputeDownstream(
 ): boolean {
     if (!startIds.length) return false;
     /* ★ 2026-11-17：找下游时必须带上"成员→组"的穿透（见 downstreamOf 注释）*/
-    const targets = downstreamOf(ops.getConnections(), startIds);
+    /* ★ 承认 `groupId` 这条隐式边（成员→组）：成员改动要能算到组线的下游 */
+    const byId = new Map(ops.getNodes().map((n) => [n.id, n]));
+    const targets = downstreamOf(ops.getConnections(), startIds, (id) => byId.get(id)?.groupId);
     if (!targets.size) return false;
 
     let anyChange = false;

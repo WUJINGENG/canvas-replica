@@ -821,5 +821,47 @@ console.log("\n── 二十五、五个动作直接改连线（用户口径乙�
     eq("删组 → dropOnGroupDelete", /dropOnGroupDelete\(cur, gid\)/.test(doc), true, "");
     eq("restoreGroupLines 已删除", /restoreGroupLines/.test(stage), false, "");
 }
+console.log("\n── 二十六、groupId 是一条隐式连线（打组=连线/出组=断线/删组=删下游）──");
+{
+    const ENG = await bundle("src/app/editor/business/flow/engine.ts", join(HERE, "_gm26.mjs"));
+    /* 图：A、B 在组 G 里；G → sheet1 一条组线；X 无关 */
+    const conns = [{ id: "c1", from: "G", to: "sheet1", fromPort: "", toPort: "rows", kind: "ref" }];
+    const parent = { A: "G", B: "G" };
+    const gidOf = (id) => parent[id];
+
+    eq("★成员改内容 → 能算到组线的下游（下游会重算）", [...ENG.downstreamOf(conns, ["A"], gidOf)].sort(), ["G", "sheet1"], "打组=建立 A→G 这条边");
+    eq("不认隐式边时找不到（这就是原来的 bug）", [...ENG.downstreamOf(conns, ["A"])], [], "★复现你报的「组内卡片改了下面不变」");
+    eq("组自身改动 → 找到组线的下游", [...ENG.downstreamOf(conns, ["G"], gidOf)], ["sheet1"], "");
+    eq("组外节点改动 → 不牵连（不误伤）", [...ENG.downstreamOf(conns, ["X"], gidOf)], [], "");
+    eq("成员改动不会把自己算成下游", [...ENG.downstreamOf(conns, ["A"], gidOf)].includes("A"), false, "");
+
+    /* 出组 = 断线：parent 里去掉 A 后，A 的改动不再影响 sheet1 */
+    {
+        const afterLeave = { B: "G" };
+        eq("★出组=断线：A 的改动不再传到下游", [...ENG.downstreamOf(conns, ["A"], (id) => afterLeave[id])], [], "从组内出来就相当于断线");
+        eq("剩下的 B 仍能传到下游", [...ENG.downstreamOf(conns, ["B"], (id) => afterLeave[id])].sort(), ["G", "sheet1"], "");
+    }
+    /* 删组 = 删下游节点：组线没了，成员改动无处可去 */
+    {
+        const noLine = [];
+        eq("★删组=删下游：组线没了，成员改动不影响任何下游", [...ENG.downstreamOf(noLine, ["A"], gidOf)], ["G"], "只剩成员→组这条隐式边，组本身没下游");
+    }
+    /* 多级传递 */
+    {
+        const chain = [
+            { id: "c1", from: "G", to: "sheet1", fromPort: "", toPort: "rows", kind: "ref" },
+            { id: "c2", from: "sheet1", to: "nesting", fromPort: "rows", toPort: "rows", kind: "ref" },
+        ];
+        eq("多级：成员改动传到 sheet1 再传到 nesting", [...ENG.downstreamOf(chain, ["A"], gidOf)].sort(), ["G", "nesting", "sheet1"], "隐式边与显式边串成一条链");
+    }
+
+    /* 源码级：正式调用点必须传 groupIdOf */
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const eng = strip(readFileSync(join(ROOT, "src/app/editor/business/flow/engine.ts"), "utf8"));
+    const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+    eq("recomputeDownstream 传了 groupIdOf", /downstreamOf\(ops\.getConnections\(\), startIds, \(id\) => byId\.get\(id\)\?\.groupId\)/.test(eng), true, "");
+    eq("EditorStage 传了 groupIdOf", /downstreamOf\(ops\.getConnections\(\), startIds, \(id\) => nodeByIdSnap\.get\(id\)\?\.groupId\)/.test(stage), true, "");
+    eq("两种边合成一张邻接表（同一个 BFS）", /const adj = new Map<string, string\[\]>\(\);/.test(eng) && /for \(const conn of connections\) link\(conn\.from, conn\.to\);/.test(eng), true, "★不写两套遍历");
+}
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

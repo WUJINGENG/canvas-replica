@@ -1181,7 +1181,9 @@ export function EditorStage({
             };
             const startIds = changed.slice();
             /* 先算受影响的边（用于动效），再重算 —— 顺序无所谓，但只算一次 */
-            const targets = downstreamOf(ops.getConnections(), startIds);
+            /* ★ 同一条隐式边（成员→组）：组的成员改了，组线的下游也必须重算 */
+            const nodeByIdSnap = new Map(ops.getNodes().map((n) => [n.id, n]));
+            const targets = downstreamOf(ops.getConnections(), startIds, (id) => nodeByIdSnap.get(id)?.groupId);
             const involved = new Set<string>([...startIds, ...targets]);
             const edges = ops
                 .getConnections()
