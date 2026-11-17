@@ -617,5 +617,26 @@ console.log("\n── 二十一、P5 整理双语义（连通体扩展，照 Qh 
     eq("按钮 on 态看选中数", /selectionCount > 0 \? "on" : ""/.test(mini), true, "");
 }
 
+console.log("\n── 二十二、P6 删组卡 = 成员出组（不留孤儿）──");
+{
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const doc = strip(readFileSync(join(ROOT, "src/app/editor/state/useCanvasDoc.ts"), "utf8"));
+    const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+
+    eq("删除时清成员 groupId", /groupId: undefined, updatedAt: Date\.now\(\)/.test(doc), true, "★否则成员变成孤儿");
+    eq("规则只在数据层删除入口（removeCards）里", /const removeCards = \(ids: string\[\]\) => \{[\s\S]{0,2200}?doomedGroups/.test(doc), true, "调用方不重写删除语义");
+    eq("删卡与清 groupId 在同一次 updater（无瞬态）", /setNodes\(\(prev\) => \{[\s\S]{0,700}?const kept = prev\.filter[\s\S]{0,400}?return kept\.map/.test(doc), true, "★拆两次会出现「组没了、成员还挂着」那一帧");
+    eq("没有要清的时候直接返回（不多走一遍 map）", /if \(!doomedGroups\.size\) return kept;/.test(doc), true, "");
+    eq("EditorStage 删除只调 removeCards（不自己 setNodes）", /removeCards\(ids\)/.test(stage) && !/const doomedGroups[\s\S]{0,80}setNodes/.test(stage), true, "");
+
+    /*
+     * 登记：标的**没有**「删除分组给两个选项（移动内容/删除内容）」这个功能。
+     * 我原先把它写进方案，是凭 CSS 类名 `delete-group-options` 猜的 ——
+     * 读完 L49855-49895 发现那是**项目页分组（文件夹）**的删除，走 deleteProjectPage，
+     * 与画布上的分组卡（kind==="group"）无关。这条断言防止以后又照猜实现回来。
+     */
+    eq("不实现臆想出来的「移动内容/删除内容」弹窗", /移动内容|删除内容/.test(stage) || /delete-group-options/.test(readFileSync(join(ROOT, "src/app/editor/nodes/CardQuickMenu.tsx"), "utf8")), false, "标的画布分组只有解散(KA)，无删除选项");
+}
+
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

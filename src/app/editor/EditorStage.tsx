@@ -1013,12 +1013,26 @@ export function EditorStage({
      * 唯一入口：快捷菜单「删除」与键盘 Delete 都走这里，不再各写一份
      */
     const deleteCards = (ids: string[]) => {
+        /*
+         * ★ 2026-11-17（P6）：删掉分组卡时，成员必须出组（清 groupId）。
+         *
+         * 为什么必须有这一步：原来这里直接 removeCards，组成员还留着
+         *   `groupId` 指向一个**已被删除的组** → 孤儿。
+         *   后果：① 下次载入时 P3 的收纳会尝试往一个不存在的组里塞人；
+         *        ② 用户看到卡还在、但它已经不属于任何组，右键也没有"移出分组"可点。
+         *
+         * 标的没有独立的"删除分组"路径 —— 画布上的分组只有**解散**（`KA` L51420），
+         * 删组卡在语义上就等于解散：成员留下、组框消失。
+         * 所以这里不做"连成员一起删"，只清 groupId（与 setGroupMembers 同一口径）。
+         */
+        const idSet = new Set(ids);
         /* 边界 B2：被删的节点若正在排样，先把流停掉
            （不停的话：后端继续算满时长抢 CPU；前端回调还会往已删节点写状态）*/
         for (const id of ids) disposeNode(id);
-        removeCards(ids); // 数据层删除（useCanvasDoc）
+        /* 删除**只走数据层这一个入口**（useCanvasDoc.removeCards）——
+           成员出组的规则住在那里，调用方不重写（否则就成了第二份删除语义）。*/
+        removeCards(ids);
         // UI 收尾：如果删的正是"图片设置"展开的卡，面板一起关（源码 K9 里同类收尾）
-        const idSet = new Set(ids);
         setSettingsCardId((prev) => (prev && idSet.has(prev) ? null : prev));
     };
     /** 多选缩放起点快照 */

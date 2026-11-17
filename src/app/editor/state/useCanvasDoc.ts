@@ -70,7 +70,33 @@ export function useCanvasDoc(initial?: CanvasGraph | null): CanvasDocState {
     const removeCards = (ids: string[]) => {
         if (!ids.length) return;
         const idSet = new Set(ids);
-        setNodes((prev) => prev.filter((n) => !idSet.has(n.id)));
+        /*
+         * ★ 2026-11-17（P6）：删掉分组卡时，成员**出组**（清 groupId）。
+         *
+         * 为什么必须在这里做（而不是调用方）：
+         *   删除是数据层的事，只有一个入口就是本函数。若让调用方各自补一句
+         *   "顺便清 groupId"，键盘删除、右键删除、批量删除就会三份实现，
+         *   漏一处就留下**孤儿成员**（groupId 指向已删除的组）——
+         *   后果是下次载入时自动收纳会往一个不存在的组里塞人，用户也找不到"移出分组"。
+         *
+         * 语义依据：标的画布上的分组**没有独立删除路径**，只有解散（`KA` L51420）：
+         *   组框消失、成员留下。所以删组卡 = 解散，成员保留、只断开关联。
+         *   这与 EditorStage.ungroupSelection 的"展开连线"是两回事：
+         *   那个是用户主动解散（要把折叠线还原成 N 条），这里是卡被删（线本来就随卡删）。
+         *
+         * 与删卡**同一次 updater** 完成：拆成两次 setNodes 虽会按序应用，
+         *   但中间那一帧会出现"组没了、成员还挂着 groupId"的瞬态，订阅方读到就是脏数据。
+         */
+        setNodes((prev) => {
+            const doomedGroups = new Set(
+                prev.filter((n) => idSet.has(n.id) && n.kind === "group").map((n) => n.id),
+            );
+            const kept = prev.filter((n) => !idSet.has(n.id));
+            if (!doomedGroups.size) return kept;
+            return kept.map((n) =>
+                n.groupId && doomedGroups.has(n.groupId) ? { ...n, groupId: undefined, updatedAt: Date.now() } : n,
+            );
+        });
         setSelection((prev) => prev.filter((id) => !idSet.has(id)));
     };
 
