@@ -313,6 +313,110 @@ export function canDropIntoGroup(
     return null;
 }
 
+/* ══════════ 2026-11-17（S7）组卡顶部的「一键整理分组内容」══════════
+ *
+ * ★ 为什么必须单独一套算法，不能复用画布整理（用户实测指出、已核对原文）：
+ *   画布整理 Qh 的作用域是 `cards.filter(be => !be.groupId && …)`（L41608）——
+ *   **组内成员因为有 groupId 而被排除**，所以拿画布整理去整理组，等于整理不到东西。
+ *   标的给组卡单开了 `FA`（L50934-50969）：自适应**网格**排布，完全不看连线。
+ *   这正是用户说的"分组里面卡片不连续性"—— 组里几张核对表之间本来就没有连线。
+ */
+
+/** 网格间距（标的 `FA` L50958-50959 的 `Ne * 16`）*/
+export const GROUP_GRID_GAP = 16;
+
+/** 参与网格排布的一张成员卡（必须有 id 才能回报落位）*/
+export type GroupMemberRect = { id: string } & Rect;
+
+export type GroupGridResult = {
+    /** 每张成员的新位置（相对世界坐标）*/
+    positions: Array<{ id: string; x: number; y: number }>;
+    /** 整理后组框应有的尺寸（照标的 L50963-50964，不是包围盒推导）*/
+    bounds: { w: number; h: number };
+    columns: number;
+    rows: number;
+};
+
+/**
+ * 组内自适应网格（照标的 `FA` L50938-50964 逐行）。
+ *
+ * 步骤与标的完全一致：
+ *   ① 成员按 **(y, x)** 排序（L50938）—— 阅读顺序，不是 id 也不是插入序
+ *   ② 用现有分布算组框宽高比 `T`，钳到 [0.5, 3]（L50945-50949）
+ *      —— 为什么用"整理前的分布"定比例：组框现在是扁的就排成多列、是高的就排成多行，
+ *         尊重用户摆出来的形状，而不是强行排成正方阵。
+ *   ③ 列数 `E = clamp(round(sqrt(n·T)), 1, n)`（L50950），行数 `L = ceil(n/E)`（L50951）
+ *   ④ 每列宽 = 该列成员最大 w；每行高 = 该列成员最大 **视觉高度**（L50954-50957）
+ *      —— 用最大值而不是平均值：卡片大小不一时不能互相压叠
+ *   ⑤ 前缀和 + 16px 间距得到每列 x、每行 y（L50958-50959）
+ *   ⑥ 第 i 张放到 (组x + 18 + colX[i%E], 组y + 52 + 18 + rowY[floor(i/E)])（L50961）
+ *      —— `52` 是组头部高度，成员永远排在头部下方
+ *   ⑦ 组框尺寸按公式重算（L50963-50964），**不是**取成员包围盒
+ *
+ * 不实现的一条：标的 L50942 对 `imageEditorResultGroup === true` 的组走另一个函数 `Gg`。
+ * 我们的组不来自图片编辑结果，那条分支不适用（已登记在十问⑨）。
+ *
+ * @returns null = 组内没有成员（调用方提示「分组内没有需要整理的节点」，照 L50940）
+ */
+export function groupGridArrange(
+    group: { x: number; y: number },
+    members: readonly GroupMemberRect[],
+): GroupGridResult | null {
+    const n = members.length;
+    if (!n) return null;
+    /* ① 按 (y, x) 排序 —— 复制一份，不改调用方数组 */
+    const ordered = members.slice().sort((a, b) => a.y - b.y || a.x - b.x);
+
+    /* ② 现有分布的宽高比 */
+    const gLeft = Math.min(...ordered.map((c) => c.x));
+    const gTop = Math.min(...ordered.map((c) => c.y));
+    const gRight = Math.max(...ordered.map((c) => c.x + c.w));
+    const gBottom = Math.max(...ordered.map((c) => c.y + c.h));
+    const spanW = Math.max(1, gRight - gLeft);
+    const spanH = Math.max(1, gBottom - gTop);
+    const ratio = Math.max(0.5, Math.min(3, spanW / spanH));
+
+    /* ③ 列数 / 行数 */
+    const columns = Math.max(1, Math.min(n, Math.round(Math.sqrt(n * ratio))));
+    const rows = Math.ceil(n / columns);
+
+    /* ④ 每列最大宽、每行最大高（列按 i%columns 归，行按 slice 归 —— 与标的同）*/
+    const colW: number[] = [];
+    for (let j = 0; j < columns; j += 1) {
+        const inCol = ordered.filter((_c, i) => i % columns === j);
+        colW.push(inCol.length ? Math.max(...inCol.map((c) => c.w)) : 0);
+    }
+    const rowH: number[] = [];
+    for (let i = 0; i < rows; i += 1) {
+        const inRow = ordered.slice(i * columns, i * columns + columns);
+        rowH.push(inRow.length ? Math.max(...inRow.map((c) => c.h)) : 0);
+    }
+
+    /* ⑤ 前缀和 + 间距 */
+    const colX = colW.map((_w, j) => colW.slice(0, j).reduce((a, b) => a + b, 0) + j * GROUP_GRID_GAP);
+    const rowY = rowH.map((_h, i) => rowH.slice(0, i).reduce((a, b) => a + b, 0) + i * GROUP_GRID_GAP);
+
+    /* ⑥ 落位 */
+    const positions = ordered.map((c, i) => ({
+        id: c.id,
+        x: group.x + GROUP_PAD + colX[i % columns],
+        y: group.y + GROUP_HEAD + GROUP_PAD + rowY[Math.floor(i / columns)],
+    }));
+
+    /* ⑦ 组框尺寸（标的原式：36 = 18*2 左右留白，88 = 52 头部 + 18*2 上下留白）*/
+    const sumW = colW.reduce((a, b) => a + b, 0);
+    const sumH = rowH.reduce((a, b) => a + b, 0);
+    return {
+        positions,
+        bounds: {
+            w: Math.max(GROUP_MIN_W, GROUP_PAD * 2 + sumW + Math.max(0, columns - 1) * GROUP_GRID_GAP),
+            h: Math.max(GROUP_MIN_H, GROUP_HEAD + GROUP_PAD * 2 + sumH + Math.max(0, rows - 1) * GROUP_GRID_GAP),
+        },
+        columns,
+        rows,
+    };
+}
+
 /* ══════════ 建组校验（S4 用，这里先把规则定死）══════════ */
 
 export type GroupCandidate = {

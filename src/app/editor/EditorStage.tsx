@@ -1530,10 +1530,15 @@ export function EditorStage({
                 const u = updates.get(n.id);
                 return u ? { ...n, ...u, updatedAt: Date.now() } : n;
             });
-            /* ④ 重算被涉及的组框，并沿 groupId 递归到祖先（标的 Kg L51062-51072 带防环）*/
+            /* ④ 重算被涉及的组框，并沿 groupId 递归到祖先（标的 Kg L51062-51072 带防环）
+               ⚠ 必须**产生新对象**：标的 L41659 用 `Object.assign(be, ht)` 是因为它的数据是可变对象
+                 （Vue reactive 能感知属性赋值）；我们照抄那一句会**静默失效** ——
+                 map 里没变的元素还是 prev 的同一引用，React/NodeCard 判定"props 没变"就不重渲染，
+                 现象正是"卡片进组了、组框却不包围"（用户 2026-11-17 实测）。 */
             const byIdNext = new Map(next.map((n) => [n.id, n]));
             const queue = [...touchedGroups];
             const seen = new Set<string>();
+            const boundsPatch = new Map<string, Partial<NodeModel>>();
             while (queue.length) {
                 const gid = queue.shift() as string;
                 if (seen.has(gid)) continue;
@@ -1543,12 +1548,16 @@ export function EditorStage({
                 const kids = next.filter((c) => c.groupId === gid);
                 const b = groupBoundsOf(kids, visualH);
                 if (b && groupBoundsChanged({ x: g.x, y: g.y, w: g.w, h: g.h }, b)) {
-                    Object.assign(g, b, { updatedAt: Date.now() });
+                    boundsPatch.set(gid, { ...b, updatedAt: Date.now() });
                 }
                 /* 组卡自己也有父组 → 父组同样要跟着长大（嵌套将来的路，现在就走通）*/
                 if (g.groupId) queue.push(g.groupId);
             }
-            return next;
+            if (!boundsPatch.size) return next;
+            return next.map((n) => {
+                const p = boundsPatch.get(n.id);
+                return p ? { ...n, ...p } : n;
+            });
         });
         if (denied) setToast(denied);
         onSave();
