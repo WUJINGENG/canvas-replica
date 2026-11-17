@@ -10,7 +10,6 @@
  * 转接点重排等；我们模型暂无连线/生成任务，所以这里只做数据层部分，
  * 删除后的 UI 收尾（清图片设置面板）留在视图层的 `deleteCards` 包装里。
  */
-import { dropOnGroupDelete } from "../business/groupLinks";
 import { useState, type Dispatch, type SetStateAction } from "react";
 import type { NodeModel } from "../nodes/nodeModel";
 import { DEMO_NODES } from "../nodes/demoNodes";
@@ -107,15 +106,9 @@ export function useCanvasDoc(initial?: CanvasGraph | null): CanvasDocState {
          *   · 删组 = 这组不要了，线跟着走
          * 规则收在 business/groupLinks.dropOnGroupDelete（纯函数）。
          */
-        setConnections((prev) => {
-            let cur = prev;
-            for (const gid of idSet) {
-                /* 只有真的删的是组卡才清（删普通卡时它的线也要清）*/
-                const wasGroup = nodes.some((n) => n.id === gid && n.kind === "group");
-                cur = wasGroup ? dropOnGroupDelete(cur, gid) : cur.filter((c) => c.from !== gid && c.to !== gid);
-            }
-            return cur;
-        });
+                /* 组卡的线由通用删卡逻辑一并清掉（这里只清与该 id 相关的所有连线）*/
+        setConnections((prev) => prev.filter((c) => !idSet.has(c.from) && !idSet.has(c.to)));
+
         setSelection((prev) => prev.filter((id) => !idSet.has(id)));
     };
 

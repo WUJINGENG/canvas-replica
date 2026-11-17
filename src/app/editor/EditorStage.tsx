@@ -63,7 +63,7 @@ import { migrateAllBusiness } from "./business/migrate";
 import { businessOf, BUSINESS_ROLE_LABEL, type BusinessRole } from "./business/types";
 import { layoutModelOf } from "./business/flow/queries";
 import { pickLinkPorts } from "./business/connectionSnap";
-import { foldOnGroup, unfoldOnUngroup, absorbIntoGroup, splitOutOfGroup } from "./business/groupLinks";
+import { absorbMemberOutEdges } from "./business/groupLinks";
 import { evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf } from "./business/groupRules";
 import {
     DEFAULT_LAYOUT_PARAMS,
@@ -1460,7 +1460,8 @@ export function EditorStage({
          * 折叠规则收在 business/groupLinks.foldOnGroup（纯函数、可断言）：
          *   只有 ≥2 个成员连到同一下游时才折叠（1 条没必要绕一层）。
          */
-        setConnections((prev) => foldOnGroup(prev, [...childIds], group.id));
+        /* 唯一不变式：成员的出边迁到组上（组从此代表它们连下游）*/
+        setConnections((prev) => absorbMemberOutEdges(prev, [...childIds], group.id));
         setNodes((prev) => [...prev.map((n) => (childIds.has(n.id) ? { ...n, groupId: group.id, updatedAt: Date.now() } : n)), group]);
         setSelection([group.id]);
     };
@@ -1497,14 +1498,11 @@ export function EditorStage({
          * 展开就是把目标口原样复制给每个成员，与折叠时存下来的 toPort 一致，
          * 不会出现"折叠前 rows、展开后 table"那种不自洽（S3 踩过）。
          */
-        setConnections((prev) => {
-            let cur = prev;
-            for (const g of groups) {
-                const members = nodes.filter((n) => n.groupId === g.id && n.kind !== "group").map((n) => n.id);
-                cur = unfoldOnUngroup(cur, members, g.id);
-            }
-            return cur;
-        });
+        /*
+         * ★ 按定义：解散 = 删掉组卡。组卡的线由通用删卡逻辑一并清掉
+         *   （useCanvasDoc.removeCards 清掉与该卡相关的所有连线），这里不参与。
+         *   成员出组后就是"没有线的普通节点"，可以自己再拉线 —— 不需要补线。
+         */
         setNodes((prev) => prev.filter((n) => !ids.has(n.id)).map((n) => (n.groupId && ids.has(n.groupId) ? { ...n, groupId: undefined, updatedAt: Date.now() } : n)));
         setSelection(freed);
     };
@@ -1575,36 +1573,21 @@ export function EditorStage({
 
         if (!updates.size && !denied) return;
         /*
-         * ★ 2026-11-17（用户口径乙）：成员进/出组时，**连线数据当场改对**。
+         * ★ 按定义（组 = 中间节点，只是连线交互不同）：**只维护一条不变式** ——
+         *   「组内成员不允许有出边，组代表成员的输出」。
          *
-         *   · 进组 → 成员原有的出线并入组线（`absorbIntoGroup`）
-         *   · 出组 → 从组线里拆出来，给它补回自己的线（`splitOutOfGroup`）
+         *   · 进组 → 把它的出边迁到组上（absorbMemberOutEdges）
+         *   · 出组 → **什么都不做**。
+         *     成员的出边早在进组时就被收走了，它现在就是"没有线的普通节点"，
+         *     想连下游就自己再拉一条（普通节点也能拉线）—— 不需要我们补。
+         *     我原来在这里"给它补回自己的线"，那是把组当快捷方式的旧语义，已删。
          *
-         * 这样"下游数据跟着出现/消失"由**连线本身**决定，不需要任何读取端穿透：
-         *   下游每次重算都重新 collectInboundSources，
-         *   组线在 → 组 producer 按当前成员产出；成员不在组里 → 它自己那条线生效。
-         *
-         * 注意顺序：先把连线改好，再写节点（两者在同一次交互里完成，
-         *   引擎由 connections diff 驱动，会读到最后一致的快照）。
+         * 这样"下游数据跟着出现/消失"由连线本身决定，读取端不需要任何穿透。
          */
         const joining = [...updates.entries()].filter(([, u]) => u.groupId).map(([id, u]) => ({ id, gid: String(u.groupId) }));
-        const leaving = [...updates.entries()].filter(([, u]) => u.groupId === undefined).map(([id]) => id);
-        if (joining.length || leaving.length) {
+        if (joining.length) {
             setConnections((prev) => {
                 let cur = prev;
-                /* 出组：逐个拆（组里还剩谁要一起算，所以先算剩余成员）*/
-                for (const id of leaving) {
-                    const gid = nodes.find((n) => n.id === id)?.groupId;
-                    if (!gid) continue;
-                    const remaining = nodes
-                        .filter((n) => n.groupId === gid && n.id !== id && n.kind !== "group")
-                        .map((n) => n.id);
-                    cur = splitOutOfGroup(cur, id, gid, remaining);
-                }
-                /* 入组：把**刚进组的卡**的出线并进组线。
-                   ⚠ 只传新进组的 id —— 原本就在组里的成员根本没有自己的线
-                     （它们早被折叠掉了），把它们也算进来不会有额外效果，反而让
-                     调用方误以为"每张成员都还留着线"。 */
                 const byGroup = new Map<string, string[]>();
                 for (const { id, gid } of joining) {
                     const list = byGroup.get(gid) ?? [];
@@ -1612,7 +1595,7 @@ export function EditorStage({
                     byGroup.set(gid, list);
                 }
                 for (const [gid, ids] of byGroup) {
-                    cur = absorbIntoGroup(cur, ids, gid);
+                    cur = absorbMemberOutEdges(cur, ids, gid);
                 }
                 return cur;
             });

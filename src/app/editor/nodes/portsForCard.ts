@@ -203,18 +203,27 @@ export function portsForCard(node: any, helpers?: any) {
                 action: { type: "port", portId: x.id },
             });
         }
-        for (const x of outputsOf(node)) {
-            out.push({
-                key: `sdk-out:${x.id}`,
-                dir: "out",
-                cls: ["node-port", "port-out", "sdk-node-port"],
-                flags: { ready: !!x.ready },
-                // 同上：中心 + 偏移（不能裸当 top 用）\n                style: { top: `calc(var(--node-visual-h, 340px) / 2 + ${portOffset(node, x.id, "output", helpers.visualH ?? (() => node.h))}px)` },
-                data: { "data-card-id": node.id },
-                title: `输出 · ${x.title} (${x.type})`,
-                label: x.title,
-                action: { type: "output", portId: x.id },
-            });
+        /*
+         * ★ 2026-11-17：组内成员的**插件输出口**同样不渲染。
+         * 只改通用口（下面第 7 步）会漏掉这一支 —— 带 pluginDefinition 的业务卡
+         * 走的是这里，结果是"组内成员还能拖出线"，与"只有组一个输出口"矛盾。
+         * 一条语义（成员的输出归组）必须在**所有产出出口的地方**同时生效。
+         */
+        if (!node.groupId) {
+            for (const x of outputsOf(node)) {
+                out.push({
+                    key: `sdk-out:${x.id}`,
+                    dir: "out",
+                    cls: ["node-port", "port-out", "sdk-node-port"],
+                    flags: { ready: !!x.ready },
+                    // 同上：中心 + 偏移（不能裸当 top 用）
+                    style: { top: `calc(var(--node-visual-h, 340px) / 2 + ${portOffset(node, x.id, "output", helpers.visualH ?? (() => node.h))}px)` },
+                    data: { "data-card-id": node.id },
+                    title: `输出 · ${x.title} (${x.type})`,
+                    label: x.title,
+                    action: { type: "output", portId: x.id },
+                });
+            }
         }
     }
 
@@ -240,8 +249,24 @@ export function portsForCard(node: any, helpers?: any) {
         });
     }
 
-    // 7) 通用输出（源码条件：Lp && !To）
-    if (producesOutput(node) && !plugin) {
+    /*
+     * 7) 通用输出（源码条件：Lp && !To）
+     *
+     * ★ 2026-11-17（用户口径）：**组内成员不再输出** —— 它的输出由所属的组代表。
+     *
+     * 依据用户对组的定义：「组是业务节点的中间节点，把同节点汇集起来，然后集中与下游节点连线」。
+     * 既然"集中连线"，成员自己就不该再有出线口；否则用户从成员拉出来的线会变成
+     * 一条独立的成员线，与"一条线代表整组"直接矛盾（实测现象：先打组再连线时，
+     * 线全挂在成员身上，组形同虚设）。
+     *
+     * 这样只改**一处**，且不需要任何"穿透"：
+     *   · 连线入口（useConnectionDrag）完全不知道组 —— 它只会从组卡拉线
+     *   · 数据读取（groupProducer）也不需要穿透 —— 组正常产出成员数据
+     *   · 成员要连下游，通过"打组/拖入组 → 从组卡拉线"这一条交互路径完成
+     *
+     * 成员进组后出口消失，出组后出口回来 —— 与 `groupId` 的状态严格同步。
+     */
+    if (producesOutput(node) && !plugin && !node.groupId) {
         out.push({
             key: "generic-out",
             dir: "out",

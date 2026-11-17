@@ -390,11 +390,24 @@ export function useViewportInteraction(
                         }
                     };
                     expandGroups(idSet);
-                    // 源码 L64787：选中卡所属的分组也纳入移动集合（拖子卡带动整组）
-                    for (const id of [...idSet]) {
-                        const owner = all.find((x) => x.id === id)?.groupId;
-                        if (owner) idSet.add(owner);
-                    }
+                    /*
+                     * ★ 2026-11-17 **修正抄错的地方**（原来这里是：
+                     *   `// 源码 L64787：选中卡所属的分组也纳入移动集合（拖子卡带动整组）`
+                     *   for (const id of [...idSet]) { if (owner) idSet.add(owner); }
+                     *   把"选中卡所属的组"塞进了移动集合）
+                     *
+                     * 读标的原文才发现那是理解错了：
+                     *   标的 L64787-64795 算出的那个集合 `g`，唯一用途是 L64837
+                     *   `groupOutputs: ax(g)` —— **只是记录"这些组要同步下游数据"**，
+                     *   并不把组放进 `origin`（真正被移动的集合）。
+                     *   标的的 origin 只有两处来源：选中的卡（L64774）、
+                     *   以及"被选中的组"的成员（L64784 `RE`）。
+                     *
+                     * 后果（用户实测）：拖一张组内卡片时整组跟着动，
+                     *   于是卡片**永远出不了组框**、也**拖不进别的组框** ——
+                     *   相对位置不变，命中判定永远命中原来的组。
+                     *   而拖入/拖出正是用户要的核心交互。
+                     */
                     const moving = all.filter((c) => idSet.has(c.id));
                     const others = all.filter((c) => !idSet.has(c.id));
                     const threshold = Math.max(
