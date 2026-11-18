@@ -1069,5 +1069,42 @@ console.log("\n── 三十六、图标复用节点自带 + 分组判据照标�
     eq("★分组判据 = 有任意非组卡即可（照标的 a4）", /canGroup=\{canEdit && nodes\.some\(\(n\) => selection\.includes\(n\.id\) && n\.kind !== "group"\)\}/.test(stage), true, "L51419 原文：je.value && some(非组卡)");
     eq("旧的 >=2 张 + 同角色 判据已移除", /picked\.length >= 2 && evaluateGroupMembers/.test(stage), false, "★原来这条让很多节点都用不了分组");
 }
+console.log("\n── 三十七、组卡连下游能连上（原来只建卡不连线）──");
+{
+    const CS3 = await bundle("src/app/editor/business/connectionSnap.ts", join(HERE, "_gm37.mjs"));
+    const reviewIns = [{ id: "rows", type: "table" }];
+    const tplOuts = [{ id: "rows", type: "table" }];
+
+    /* 根因①：组类型没有业务角色 + 没有端口 → 挑不出端口对 → 不建线 */
+    eq("★组类型直接挑端口 = null（这就是不连线的根因）", CS3.pickLinkPorts("builtin.group", "infinite-canvas.review", [], reviewIns, {}), null, "role=null → allowed() 恒 false");
+    /* 修复：穿透成成员类型 + 成员端口 */
+    eq("★穿透成员后能挑出端口对", CS3.pickLinkPorts("infinite-canvas.template-image", "infinite-canvas.review", tplOuts, reviewIns, {}), { fromPort: "rows", toPort: "rows" }, "组=成员（业务NodesOf 同一条穿透）");
+
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+    eq("建下游时角色穿透到成员", /const member = isGroup \? businessNodesOf\(src, nodes\)\[0\] : null;/.test(stage), true, "组在契约上就是成员");
+    eq("组的输出端口清单取成员的", /isGroup \? \(memberDef\?\.outputs \?\? \[\]\) : \(srcDef\?\.outputs \?\? \[\]\)/.test(stage), true, "ports.ts 里组 outputs 是空");
+    eq("组出发的线 fromPort 用空串（对齐真实数据）", /fromPort: isGroup \? "" : chosen\.fromPort/.test(stage), true, "查过 costpro_v2 真实数据：fromPort 为空串");
+}
+console.log("\n── 三十八、新建下游卡必须写 role + 建完立刻重算 ──");
+{
+    const SRC4 = await bundle("src/app/editor/business/flow/source.ts", join(HERE, "_gm38a.mjs"));
+    const P4 = await bundle("src/app/editor/business/flow/producers.ts", join(HERE, "_gm38b.mjs"));
+    const mk = (id, role) => ({ id, nodeType: "infinite-canvas.template-image", kind: "image", x: 0, y: 0, w: 300, h: 400, groupId: "G",
+        params: { business: role ? { role, attachment: { path: "/u/" + id + ".png" }, rows: [["a", "b"]] } : { rows: [["a", "b"]] }, protocolParams: {} } });
+    const G = { id: "G", nodeType: "builtin.group", kind: "group", x: 0, y: 0, w: 500, h: 500, params: {} };
+    const R = { id: "R", nodeType: "infinite-canvas.review", kind: "review", x: 900, y: 0, w: 400, h: 300,
+        params: { business: { role: "review" }, protocolParams: { table: { columns: ["a", "b"], rows: [], rowCards: [] } } } };
+    const conns = [{ id: "c1", from: "G", to: "R", fromPort: "", toPort: "rows", kind: "ref" }];
+    const n = (role) => [mk("T1", role), G, R];
+    eq("★成员没 role → 下游收到 0 份（数据过不去的根因）", SRC4.collectInboundSources(n(undefined), conns, "R", P4.SOURCE_PRODUCERS).length, 0, "businessOf 把没 role 当非业务数据");
+    eq("★成员有 role → 下游收到 1 份", SRC4.collectInboundSources(n("template"), conns, "R", P4.SOURCE_PRODUCERS).length, 1, "");
+
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+    eq("新建下游卡时写入 business.role", /const role = businessRoleOfType\(type\);\s*const withRole = role \? withBusiness\(created, \{ role \}\) : created;/.test(stage), true, "★漏了这句 = 卡读不到");
+    eq("建完立刻按当前来源重算一次", /recomputeNode\(ops, placed\.id,/.test(stage), true, "recomputeDownstream 不重算起点自己");
+    eq("重算快照含刚建的卡和线", /const nextNodes = \[\.\.\.nodes, placed\];\s*const nextConns = \[\.\.\.connections, conn\];/.test(stage), true, "setState 异步，ref 里还没有");
+}
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

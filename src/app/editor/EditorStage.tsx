@@ -41,6 +41,7 @@ import { worldUiVars } from "./fixedUi";
 import { NodeCard } from "./nodes/NodeCard";
 import { SelectionMenu } from "./SelectionMenu";
 import { downstreamOptionsOf } from "./business/downstreamOptions";
+import { recomputeNode } from "./business/flow/engine";
 import { makeConnection } from "./business/relations";
 
 /**
@@ -1766,15 +1767,48 @@ export function EditorStage({
             closeMenu();
             return;
         }
-        const placed = src ? { ...created, x: src.x + src.w + 56, y: src.y + 120 } : created;
+        /*
+         * ★ 2026-11-18 修「线连上了但数据没过去」。
+         *
+         * 根因：建卡时**没有写入 `params.business.role`**。
+         *   `businessOf(node)` 把"没有 role"当成"不是业务数据"（有意的守卫），
+         *   → 新卡没有 role → 下游 deriver 读不到它 → 数据永远不过去。
+         *   放置通道那条路径（onPlacementClick L2183-2184）**建卡同批写 role**，
+         *   这里当时漏了。规则来源仍是 businessFlow 的映射表（不在这里判断类型）。
+         */
+        const role = businessRoleOfType(type);
+        const withRole = role ? withBusiness(created, { role }) : created;
+        const placed = src ? { ...withRole, x: src.x + src.w + 56, y: src.y + 120 } : withRole;
         let conn: ConnectionModel | null = null;
         if (src) {
+            /*
+             * ★ 2026-11-18 修「组卡连下游连不上」—— 根因两条，都不是"端口挑错了"：
+             *
+             * ① **组没有业务角色** → `pickLinkPorts` 第一句 `role = businessRoleOfType(upstreamType)`
+             *    拿到 null，`allowed()` 恒 false，所有端口对都不合法 → 返回 null → 不建线。
+             * ② **组没有自己的输出口**（`ports.ts:46` 写的是 `{ inputs: [], outputs: [] }`）
+             *    → 即使角色对，`upstreamOutputs` 是空数组，找端口那层循环根本跑不起来。
+             *
+             * 修法（都按"组=成员"的既有语义，不新增规则）：
+             *   · 角色/端口清单**穿透到成员**：用 `businessNodesOf`（与创建菜单、
+             *     groupProducer 同一条穿透），组在契约上就是"它的成员"。
+             *   · `fromPort` 用空串：组卡实际渲染的出口只有一个 `generic-out`，
+             *     而**真实画布数据里组出发的线 `fromPort` 就是 ""**
+             *     （查过 costpro_v2：`group→table fromPort="" toPort=""`），照现状对齐。
+             *     `from` 仍是组卡 id —— 线从组卡出发，这正是"组代表成员输出"。
+             *
+             * `toPort` 用挑出来的真实端口（如核对表的 `rows`），线才能挂到目标卡口上。
+             */
+            const isGroup = src.kind === "group";
+            const member = isGroup ? businessNodesOf(src, nodes)[0] : null;
+            const effType = String(member?.nodeType ?? src.nodeType ?? "");
             const srcDef = (src as { pluginDefinition?: { outputs?: { id: string; title?: string; type?: string }[] } | null }).pluginDefinition;
+            const memberDef = (member as { pluginDefinition?: { outputs?: { id: string; title?: string; type?: string }[] } | null } | null)?.pluginDefinition;
             const toDef = (placed as { pluginDefinition?: { inputs?: { id: string; title?: string; type?: string }[] } | null }).pluginDefinition;
             const chosen = pickLinkPorts(
-                String(src.nodeType ?? ""),
+                effType,
                 type,
-                srcDef?.outputs ?? [],
+                isGroup ? (memberDef?.outputs ?? []) : (srcDef?.outputs ?? []),
                 toDef?.inputs ?? [],
                 {},
             );
@@ -1782,13 +1816,35 @@ export function EditorStage({
                 conn = makeConnection({
                     from: src.id,
                     to: placed.id,
-                    fromPort: chosen.fromPort,
+                    fromPort: isGroup ? "" : chosen.fromPort,
                     toPort: chosen.toPort,
                 });
             }
         }
         setNodes((prev) => [...prev, placed]);
         if (conn) setConnections((prev) => [...prev, conn]);
+        /*
+         * ★ 2026-11-18 新卡要**立刻按当前来源算一次**（否则线有了、卡里是空的）。
+         *
+         * 为什么必须显式调：`recomputeDownstream` 把 seeds 排除在结果外，
+         *   靠 nodes 变化那条 effect 只会重算"新卡的下游"，**新卡自己不算**，
+         *   于是刚建的核对表停在初始状态（用户实测「线能连，数据没过去」）。
+         * `recomputeNode` 就是"按当前来源算一个节点"的既有入口（卡片上的
+         *   「重新提取」也走它），这里复用，不另写一遍 derive。
+         *
+         * 快照必须含**刚建的卡和刚建的线**：setState 是异步的，此刻 ref 里还没有它们。
+         */
+        if (conn) {
+            const nextNodes = [...nodes, placed];
+            const nextConns = [...connections, conn];
+            const ops: CanvasOps = {
+                getNodes: () => nextNodes,
+                getConnections: () => nextConns,
+                patchNodes: (fn) => setNodes((p) => fn(p)),
+                patchConnections: (fn) => setConnections((p) => fn(p)),
+            };
+            recomputeNode(ops, placed.id, { canvasId, ...(modelNumber ? { modelNumber } : {}) });
+        }
         setSelection([placed.id]);
         closeMenu();
         if (src) {
