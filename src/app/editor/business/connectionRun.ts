@@ -61,13 +61,6 @@ export function nodeHasProduced(node: NodeModel | undefined): boolean {
     return false;
 }
 
-/**
- * flow 线该不该画虚线（标的同一判据，**唯一实现**）。
- * @param nodesById 调用方建一次的索引，别每条线各 find 一次
- */
-export function flowLineShouldBeDashed(conn: ConnectionModel, nodesById: Map<string, NodeModel>): boolean {
-    return conn.kind === "flow" && !nodeHasProduced(nodesById.get(conn.to));
-}
 
 /**
  * 一次算出"所有正在跑的连线 id"（给连线层用）。

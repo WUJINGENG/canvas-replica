@@ -1106,5 +1106,30 @@ console.log("\n── 三十八、新建下游卡必须写 role + 建完立刻�
     eq("建完立刻按当前来源重算一次", /recomputeNode\(ops, placed\.id,/.test(stage), true, "recomputeDownstream 不重算起点自己");
     eq("重算快照含刚建的卡和线", /const nextNodes = \[\.\.\.nodes, placed\];\s*const nextConns = \[\.\.\.connections, conn\];/.test(stage), true, "setState 异步，ref 里还没有");
 }
+console.log("\n── 三十九、连线常态一律实线，虚线只表示数据流动 ──");
+{
+    /*
+     * 用户 2026-11-19 口径：
+     *   「只要有数据流向就应该是实线，然后虚线只是一种动效交互状态，
+     *     就是数据流动交互状态，我们节点属性与标的是不一样的」
+     *
+     * 原来有两处会产生"静态虚线"（与 kind==="flow" 绑定）：
+     *   ① useConnectionPainter 的 isDashed（真正生效的那处，画布绘制）
+     *   ② canvas-app.css 的 .conn.flow{stroke-dasharray:6 5}（SVG 已由 !important 隐藏，属死规则）
+     * 两处都删掉，只保留 running 的流动虚线。
+     */
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+    const painter = strip(readFileSync(join(ROOT, "src/app/editor/useConnectionPainter.ts"), "utf8"));
+    const css = readFileSync(join(ROOT, "src/styles/canvas-app.css"), "utf8");
+    const run = strip(readFileSync(join(ROOT, "src/app/editor/business/connectionRun.ts"), "utf8"));
+
+    eq("★绘制器里不再有按 kind 判虚线的函数", /isDashed/.test(painter), false, "原来 kind==='flow' && !已产出 → 虚线");
+    eq("★静态虚线路径已删（只烤实线一条 Path2D）", /buildPaths[\s\S]{0,600}return \{ solid \};/.test(painter), true, "减层，不是加条件绕过");
+    eq("绘制器里只剩 running 一处虚线", (painter.match(/setLineDash\(\[\d/g) || []).length, 1, "[8,7] 流动虚线");
+    eq("running 虚线保留逐帧推进（流动）", /ctx\.lineDashOffset = -\(nowMs \/ 21\.7 % 30\)/.test(painter), true, "这才是数据流动的表达");
+    eq("CSS 里 .conn.flow 不再声明虚线", /\.conn\.flow\[data-v-11564ed9\]\{stroke:color-mix\(in srgb,var\(--canvas-connection\) 88%,transparent\)\}/.test(css), true, "死规则也清掉");
+    eq("死函数 flowLineShouldBeDashed 已删", /flowLineShouldBeDashed/.test(run), false, "它没有任何调用点");
+    eq("running 判定不看 kind（按节点 run.status）", /connectionRunStateOf[\s\S]{0,300}isNodeRunning/.test(run) && !/connectionRunStateOf[\s\S]{0,400}kind === "flow"/.test(run), true, "与节点属性对齐");
+}
 console.log(`\n[分组规则层] 通过 ${pass} 条${fails.length ? `，❌ 失败 ${fails.length} 条` : "，全部通过 ✅"}`);
 if (fails.length) process.exit(1);

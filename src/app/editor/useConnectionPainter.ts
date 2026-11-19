@@ -69,19 +69,20 @@ function controlOf(ax: number, bx: number): number {
     return Math.max(40, Math.abs(bx - ax) / 2);
 }
 
-/**
- * 虚线判据（标的 `bg` L45641：`kind==='flow' && !generatedResult && !llmOutput`）。
+/*
+ * ★ 2026-11-19 用户口径（取代原来的"静态虚线"）：
+ *   「只要有数据流向就应该是实线，然后虚线只是一种动效交互状态，
+ *     就是数据流动交互状态，我们节点属性与标的是不一样的」
  *
- * ⚠ 上一版这里只判了 `kind === "flow"`，**漏掉后半句「已经产出过结果」** ——
- *   于是所有手动连的线永远是虚线，跑完也不会变实（用户 2026-11-12 指出的「完成后变实」）。
- *   「有没有产出」不在这个文件判：那是数据规则，owner 在 connectionRun.nodeHasProduced，
- *   这里只调用注入进来的探针；探针没给时退回旧行为（宁可虚也不误判成实）。
+ * 所以这里**不再有静态虚线**：
+ *   · `kind`（ref / flow）只是数据里的历史字段，**不参与视觉判断**；
+ *   · 常态一律实线；
+ *   · 唯一会画虚线的地方是下面的 running 层（节点 run.status 在跑 →
+ *     [8,7] 流动虚线 + 逐帧推进），那才是"数据正在流动"的表达。
+ *
+ * 原来这段是标的 `bg` L45641 的 `kind==='flow' && !generatedResult` 移植，
+ * 与我们的节点属性对不上，已整条删除（不是加条件绕过）。
  */
-function isDashed(conn: PaintConnection, produced?: ProducedProbe): boolean {
-    if (conn.kind !== "flow") return false;
-    if (!produced) return true;
-    return !produced(conn.to);
-}
 
 /** 标的 `B3` L35224：条件为真 → 1 */
 function dprOf(full: number, reduce: boolean): number {
@@ -155,7 +156,7 @@ export function useConnectionPainter(args: {
     /** 几何版本：每次重建快照 +1，让 Path2D 缓存失效（等价标的用 `ku.value` 引用做键）*/
     const geomVersionRef = useRef(0);
     /** 静态 Path2D 缓存（标的 `F8` 的 `D8`）*/
-    const pathCacheRef = useRef<{ key: string; solid: Path2D; dashed: Path2D } | null>(null);
+    const pathCacheRef = useRef<{ key: string; solid: Path2D } | null>(null);
     /** 拖动会话几何（标的 `wi` + `B5`）*/
     const transientCacheRef = useRef<{
         ids: ReadonlySet<string>;
@@ -203,16 +204,18 @@ export function useConnectionPainter(args: {
     };
 
     /** ── 把一组线烤成两条 Path2D（世界坐标；标的 `F8`/`B5` 的 static 部分）── */
-    const buildPaths = (lines: readonly LineGeom[]): { solid: Path2D; dashed: Path2D } => {
+    /**
+     * ── 把一组线烤成一条 Path2D（世界坐标；标的 `F8`/`B5` 的 static 部分）──
+     * 2026-11-19：只剩实线一条路径（静态虚线已按用户口径删除，见文件上方说明）。
+     */
+    const buildPaths = (lines: readonly LineGeom[]): { solid: Path2D } => {
         const solid = new Path2D();
-        const dashed = new Path2D();
         for (const g of lines) {
-            const target = isDashed(g.conn, live.current.producedOf) ? dashed : solid;
             const c = controlOf(g.startX, g.endX);
-            target.moveTo(g.startX, g.startY);
-            target.bezierCurveTo(g.startX + c, g.startY, g.endX - c, g.endY, g.endX, g.endY);
+            solid.moveTo(g.startX, g.startY);
+            solid.bezierCurveTo(g.startX + c, g.startY, g.endX - c, g.endY, g.endX, g.endY);
         }
-        return { solid, dashed };
+        return { solid };
     };
 
     /** 世界 → canvas CSS 像素（标的 `toLocal`：`x * s + vp.x + k`）*/
@@ -326,7 +329,7 @@ export function useConnectionPainter(args: {
                     if (!pathCacheRef.current || pathCacheRef.current.key !== cacheKey) {
                         pathCacheRef.current = { key: cacheKey, ...buildPaths(staticLines) };
                     }
-                    const { solid, dashed } = pathCacheRef.current;
+                    const { solid } = pathCacheRef.current;
                     /* 照标的 L45851-45866：变换里已含 scale，故 lineWidth = 1/scale 得 1 CSS px */
                     ctx.setTransform(bufScale, 0, 0, bufScale, 0, 0);
                     ctx.clearRect(0, 0, box.cssW, box.cssH);
@@ -338,8 +341,6 @@ export function useConnectionPainter(args: {
                     ctx.lineWidth = 1 / scale;
                     ctx.setLineDash([]);
                     ctx.stroke(solid);
-                    ctx.setLineDash([6 / scale, 5 / scale]);
-                    ctx.stroke(dashed);
                     ctx.restore();
                     baseSigRef.current = sig;
                 }
@@ -388,27 +389,20 @@ export function useConnectionPainter(args: {
                     ctx.strokeStyle = base;
                     ctx.globalAlpha = alpha;
                     ctx.lineWidth = 1 / scale;
-                    for (const dash of [false, true]) {
-                        let any = false;
-                        ctx.beginPath();
-                        for (const g of movingLines) {
-                            if (isDashed(g.conn, live.current.producedOf) !== dash) continue;
-                            const movesFrom = transient!.ids.has(g.conn.from);
-                            const movesTo = transient!.ids.has(g.conn.to);
-                            const sx = g.startX + (movesFrom ? transient!.dx : 0);
-                            const sy = g.startY + (movesFrom ? transient!.dy : 0);
-                            const ex = g.endX + (movesTo ? transient!.dx : 0);
-                            const ey = g.endY + (movesTo ? transient!.dy : 0);
-                            const c = controlOf(sx, ex);
-                            ctx.moveTo(sx, sy);
-                            ctx.bezierCurveTo(sx + c, sy, ex - c, ey, ex, ey);
-                            any = true;
-                        }
-                        if (any) {
-                            ctx.setLineDash(dash ? [6 / scale, 5 / scale] : []);
-                            ctx.stroke();
-                        }
+                    ctx.setLineDash([]);
+                    ctx.beginPath();
+                    for (const g of movingLines) {
+                        const movesFrom = transient!.ids.has(g.conn.from);
+                        const movesTo = transient!.ids.has(g.conn.to);
+                        const sx = g.startX + (movesFrom ? transient!.dx : 0);
+                        const sy = g.startY + (movesFrom ? transient!.dy : 0);
+                        const ex = g.endX + (movesTo ? transient!.dx : 0);
+                        const ey = g.endY + (movesTo ? transient!.dy : 0);
+                        const c = controlOf(sx, ex);
+                        ctx.moveTo(sx, sy);
+                        ctx.bezierCurveTo(sx + c, sy, ex - c, ey, ex, ey);
                     }
+                    ctx.stroke();
                     ctx.restore();
                 }
 
