@@ -103,6 +103,7 @@ import { STRATEGY_CYCLE, STRATEGY_LABEL } from "./organizeStrategies";
 import { Toast } from "./view/Toast";
 import { StageHint } from "./StageHint";
 import { loadSkills, useSkillCatalog } from "./skills/skillCatalogStore";
+import { resumeActiveRecognition } from "./business/resumeRecognition";
 import { runFlowEngine, recomputeAll, recomputeDownstream, downstreamOf } from "./business/flow";
 import { diffContent } from "./business/flow/canvasChange";
 import { imagesNeedingRecognition } from "./business/flow/queries";
@@ -459,6 +460,65 @@ export function EditorStage({
         };
         // 传 canvasId：重算时若产生"要提取几何"的生产请求，引擎要用它去跑
         recomputeAll(ops, { canvasId, ...(modelNumber ? { modelNumber } : {}) });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    /**
+     * ★ 2026-11-19 **刷新后接管正在跑的识别任务**（用户口径：刷新不该从头重跑）。
+     *
+     * 大白话：刷新后先问后端"我这个画布还有没有在做识别的任务"。
+     *   · 有 → 用**原来的任务号**接上进度，不新建任务、不重跑、不重复扣费；
+     *   · 没有 → 什么都不做（用户正常上传即可）；
+     *   · 有但已死（后端进程重启过）→ 明确提示，不假装在跑。
+     *
+     * 为什么放这里：与 flowBootRef 同一个时机（加载完成、nodes/connections 就位），
+     *   且只跑一次 —— 靠 EditorShell 的 key={canvasId} 重挂载保证。
+     *
+     * 依赖说明：nodes/connections 由 key 重挂载保证就位，故依赖数组留空。
+     */
+    const resumeBootRef = useRef(false);
+    useEffect(() => {
+        if (resumeBootRef.current) return;
+        resumeBootRef.current = true;
+        const ops: CanvasOps = {
+            getNodes: () => nodesLiveRef.current,
+            getConnections: () => connsLiveRef.current,
+            patchNodes: (fn) => setNodes((p) => fn(p)),
+            patchConnections: (fn) => setConnections((p) => fn(p)),
+        };
+        void resumeActiveRecognition({
+            canvasId,
+            nodes,
+            connections,
+            ops,
+            onNotice: (n) => setToast(n.message),
+            onProgress: (progress) =>
+                setRecognizeUi((prev) => {
+                    const next = { ...prev };
+                    for (const id of progress.imageNodeIds) {
+                        /* 已定局的不被批次进度覆盖（"已识别"不该被打回 x/y）*/
+                        const settled = prev[id]?.status === "done" || prev[id]?.status === "failed";
+                        if (settled && !progress.error) continue;
+                        next[id] = {
+                            status: progress.status,
+                            done: progress.done,
+                            total: progress.total,
+                            ...(progress.error ? { error: progress.error } : {}),
+                        };
+                    }
+                    return next;
+                }),
+            onImageResult: (imageNodeId, result) =>
+                setRecognizeUi((prev) => ({
+                    ...prev,
+                    [imageNodeId]: {
+                        status: result.ok ? "done" : "failed",
+                        done: 1,
+                        total: 1,
+                        ...(result.error ? { error: result.error } : {}),
+                    },
+                })),
+        });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -837,10 +897,18 @@ export function EditorStage({
                 ops,
                 canvasId,
                 ...(modelNumber ? { modelNumber } : {}),
+                /*
+                 * ★ 2026-11-19 修「每张图都显示 12/17」：progress 是**整批**数字，
+                 *   原来写给了批次里每一张，还**覆盖**了逐张已定的 done/failed，
+                 *   于是刚提取完的那张又被打回 x/y。
+                 * 现在：只更新还没定局的那几张；逐张状态由 onImageResult 写。
+                 */
                 onProgress: (progress) =>
                     setRecognizeUi((prev) => {
                         const next = { ...prev };
                         for (const id of progress.imageNodeIds) {
+                            const settled = prev[id]?.status === "done" || prev[id]?.status === "failed";
+                            if (settled && !progress.error) continue;
                             next[id] = {
                                 status: progress.status,
                                 done: progress.done,

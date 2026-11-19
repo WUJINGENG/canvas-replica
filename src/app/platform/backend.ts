@@ -255,6 +255,26 @@ export type RecognitionTask = {
     [k: string]: unknown;
 };
 
+/**
+ * ★ 2026-11-19 刷新接管用的轻量行（只读后端已有的 recognition_tasks）。
+ *   · id           —— 接上既有 SSE 用的同一个任务号（不新建任务、不重复扣模型调用）
+ *   · source_paths —— 映射键，与图片节点 params.business.attachment.path 是同一字符串
+ *   · server_age_ms—— 服务端算的"距今多少毫秒"，用于判断任务是否已死（免疫时区）
+ */
+export type ActiveRecognitionTask = {
+    id: string;
+    status: string;
+    done?: number;
+    total?: number;
+    failed?: number;
+    error?: string;
+    canvas_id?: string | null;
+    source_paths?: string[] | string | null;
+    created_at?: string;
+    updated_at?: string;
+    server_age_ms?: number;
+};
+
 export interface Backend {
     /** 项目列表（源码 projectPages，宿主注入 → 后端提供） */
     listProjects(): Promise<Project[]>;
@@ -388,6 +408,17 @@ export interface Backend {
     }): Promise<RecognitionTask>;
     /** 查识别任务（照抄源项目 getRecognitionTask） */
     getRecognitionTask(taskId: string): Promise<RecognitionTask>;
+    /**
+     * ★ 2026-11-19 边出边写：只取**已完成项的轻量条目**（不含 image）。
+     * 后端 ?partial=1；每张完成后端就 append 进 items，前端据此立刻写回节点。
+     */
+    getRecognitionTaskPartial(taskId: string): Promise<RecognitionTask>;
+    /**
+     * ★ 2026-11-19 刷新接管：列出本画布还在跑的识别任务。
+     * 后端 GET /ai/recognize/tasks?canvasId=&status=pending,running
+     * ⚠ 语义：**读已有真相**，不是前端自己记状态。
+     */
+    listActiveRecognitionTasks(opts: { canvasId: string; statuses?: string[] }): Promise<ActiveRecognitionTask[]>;
     /** 取消识别（照抄源项目 cancelRecognition） */
     cancelRecognition(taskId: string): Promise<void>;
     /**
@@ -841,6 +872,9 @@ export function createMockBackend(): Backend {
         cancelRecognitionItem: async () => {},
         startRecognition: async () => ({ id: `r-${Date.now()}`, status: "pending" }),
         getRecognitionTask: async (taskId) => ({ id: taskId, status: "done" }),
+        getRecognitionTaskPartial: async (taskId) => ({ id: taskId, status: "done", items: [] }),
+        /* 演示模式没有真任务：返回空 = 没有需要接管的东西（不是"接管失败"）*/
+        listActiveRecognitionTasks: async () => [],
         cancelRecognition: async () => {},
         listMaterials: async () => mockMaterials.slice(),
         createMaterial: async (rule) => {
@@ -1555,9 +1589,39 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
         },
 
         async getRecognitionTask(taskId: string) {
-            // 后端 routes/api.js L222：GET /ai/recognize/:taskId?full=1
+            // 后端 routes/api.js：GET /ai/recognize/:taskId?full=1
             const res = await requestBase<{ data?: RecognitionTask }>("/api", `/ai/recognize/${encodeURIComponent(taskId)}?full=1`);
             return res.data ?? { id: taskId, status: "unknown" };
+        },
+
+        /**
+         * ★ 2026-11-19 **边出边写**用的轻量查询（用户口径：每张完成就要看得见，不等到整批结束）。
+         *
+         * 后端：GET /ai/recognize/:taskId?partial=1
+         *   —— 后端每张图完成就把轻量条目 append 进 items（recognitionTaskController
+         *      的 appendPartialItem，只放 rawText/error/reasoning，**不放 image**，
+         *      避免一张几 MB 把数据库压垮 —— 那是踩过的坑）。
+         *
+         * 为什么必须用它：终态 SSE 才带完整 items，若只在终态写回，
+         *   跑到 16/17 时节点里**一条结果都没有** → 此时刷新，17 张全被判"需要识别"→ 从头重跑。
+         */
+        async getRecognitionTaskPartial(taskId: string) {
+            const res = await requestBase<{ data?: RecognitionTask }>(
+                "/api",
+                `/ai/recognize/${encodeURIComponent(taskId)}?partial=1`,
+            );
+            return res.data ?? { id: taskId, status: "unknown", items: [] };
+        },
+        /**
+         * ★ 2026-11-19 刷新接管：列出本画布还在跑的识别任务。
+         * 后端 GET /ai/recognize/tasks?canvasId=&status=pending,running
+         * 路由已注册在 /:taskId 之前，不会被当成 taskId 匹配。
+         */
+        async listActiveRecognitionTasks(opts) {
+            const status = (opts.statuses ?? ["pending", "running"]).join(",");
+            const qs = `?canvasId=${encodeURIComponent(opts.canvasId)}&status=${encodeURIComponent(status)}`;
+            const res = await requestBase<{ data?: ActiveRecognitionTask[] }>("/api", `/ai/recognize/tasks${qs}`);
+            return res.data ?? [];
         },
 
         async getAiConfig() {

@@ -221,12 +221,24 @@ export function ImageBizNode({ node }: NodeBodyProps) {
      */
     const recog = doc.recognizeState?.[node.id];
     const recognizing = recog?.status === "running" || recog?.status === "pending";
+    /*
+     * ★ 2026-11-19 角标要能回答「**这一张**成没成」（用户口径：只看 12/17 不知道谁好了）。
+     *
+     * 原来 `识别中 ${done}/${total}` 里的 done/total 是**整批**数字，每张卡都一样。
+     * 现在：
+     *   · 还在跑 → 「识别中（本批 x/y）」—— 明说是整批，避免误解成"这张占 x/y"；
+     *   · 已完成 → 「已识别」（这张自己的结果）；
+     *   · 失败   → 「识别失败」。
+     * 逐张状态由 onImageResult 写入（识别逐张回调），批次数字不再覆盖它。
+     */
     const statusText = uploading
         ? "上传中…"
         : reportBusy
           ? "报告解析中…"
         : recognizing
-          ? `识别中 ${recog?.done ?? 0}/${recog?.total ?? 0}`
+          ? recog?.total
+              ? `识别中（本批 ${recog.done ?? 0}/${recog.total}）`
+              : "识别中…"
           : recog?.status === "failed"
             ? "识别失败"
             : recog?.status === "done"

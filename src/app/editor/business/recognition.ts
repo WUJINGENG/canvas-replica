@@ -285,6 +285,46 @@ export function writeRecognitionRowsIntoImageNode(
  *
  * @returns 成功/失败张数与写入行数（给面板展示用）
  */
+/**
+ * ★ 2026-11-19 **边出边写**：把后端"已完成的轻量条目"立刻分发写回节点。
+ *
+ * 大白话：整批跑完才写回的话，跑到 16/17 时节点里一条结果都没有，
+ *   此时刷新 = 17 张全被判"需要识别" = 从第 1 张重跑（用户实测痛点）。
+ *   所以每完成一张就取一次、写一次。
+ *
+ * 复用而不是另写一套：
+ *   · 取数据 —— 后端既有 ?partial=1（每张完成 append 轻量条目，不含 image）
+ *   · 写回   —— dispatchRecognitionItems（唯一写回实现，覆盖写所以幂等）
+ * 所以这里只做"取 + 转交"，不含任何新的解析/写回逻辑。
+ */
+async function pullPartialResults(
+    taskId: string,
+    args: {
+        reviewByPath: Map<string, string>;
+        imageByPath: Map<string, string>;
+        ops: CanvasOps;
+        total: number;
+        onImageResult?: (imageNodeId: string, r: RecognitionImageResult) => void;
+    },
+): Promise<void> {
+    try {
+        const task = await getBackend().getRecognitionTaskPartial(taskId);
+        const items = Array.isArray(task.items) ? task.items : [];
+        if (!items.length) return;
+        dispatchRecognitionItems({
+            items,
+            taskId,
+            reviewByPath: args.reviewByPath,
+            imageByPath: args.imageByPath,
+            ops: args.ops,
+            total: args.total,
+            onImageResult: args.onImageResult,
+        });
+    } catch {
+        /* 拉取失败不影响主流程：终态还会再写一次；这里静默重试的代价比打断更大 */
+    }
+}
+
 export async function runBatchRecognition(args: {
     images: RecognitionImageInput[];
     ops: CanvasOps;
@@ -390,6 +430,13 @@ export async function runBatchRecognition(args: {
     const imageNodeIds = pairs.map((p) => p.imageNodeId);
     const settled = new Map<string, "ok" | "failed">();
     let rowTotal = 0;
+    /*
+     * 边出边写（2026-11-19）：
+     *   · handled      —— 已经拿到结果的图（边出边写与终态共用，避免重复上报）
+     *   · lastPartialDone —— 上次拉部分结果时的 done，只在"完成数变了"才拉，避免每个心跳都请求
+     */
+    const handled = new Set<string>();
+    let lastPartialDone = 0;
     const emit = (
         status: RecognitionProgress["status"],
         done: number,
@@ -411,6 +458,32 @@ export async function runBatchRecognition(args: {
                         event.failed,
                         event.error || undefined,
                     );
+                    /*
+                     * ★ 2026-11-19 **边出边写**（用户口径：跑到 16/17 刷新不该从第 1 张重跑）。
+                     *
+                     * 后端每完成一张就把轻量条目 append 进 items（?partial=1 可读）。
+                     * 这里趁进度变化去取一次，把**已经出结果的图立刻写回节点**。
+                     * 效果：跑到 16/17 时节点里已有 16 张的 rows →
+                     *   刷新后判据「没有 rows」对它们不成立 → 不会从头重跑。
+                     *
+                     * 为什么不会重复写：writeRecognitionRowsIntoImageNode 是**覆盖写**
+                     *   （withBusiness({rows})），同一张写两次结果相同。
+                     * 为什么用 done 做闸门：只在"完成数变了"时拉一次，避免每个心跳都请求。
+                     */
+                    if (event.done > lastPartialDone) {
+                        lastPartialDone = event.done;
+                        void pullPartialResults(taskId, {
+                            reviewByPath,
+                            imageByPath,
+                            ops,
+                            total: pairs.length,
+                            onImageResult: (imageNodeId, result) => {
+                                handled.add(imageNodeId);
+                                rowTotal += result.rows;
+                                onImageResult?.(imageNodeId, result);
+                            },
+                        });
+                    }
                     return;
                 }
                 if (event.type === "error") {
@@ -418,7 +491,7 @@ export async function runBatchRecognition(args: {
                     return;
                 }
                 /* 终态：把结果按项身份分发，写进各自图片节点的真身 */
-                const handled = new Set<string>();
+                /* 终态：把结果按项身份分发，写进各自图片节点的真身（handled 在上面已声明，与边出边写共用）*/
                 const res = dispatchRecognitionItems({
                     items: event.items,
                     taskId,
