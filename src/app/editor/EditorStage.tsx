@@ -1265,11 +1265,43 @@ export function EditorStage({
      * 谁持有这一行（图片 / 核对表 / 用料表）谁负责点亮 —— 不需要额外建立关系。
      */
     const [highlightedRid, setHighlightedRid] = useState<string | null>(null);
-    /** 点同一条 = 取消（再次点自己就灭）*/
-    const handleHighlightRid = useCallback((rid: string) => {
-        setHighlightedRid((prev) => (prev === rid ? null : rid));
-    }, []);
-
+    /**
+     * 点同一条 = 取消（再次点自己就灭）。
+     *
+     * ★ 2026-11-19 新增**自动把图片移到视野内**（用户口径：点了要能看到）。
+     *
+     * 为什么必须做：表格卡片和图片卡片常常不同屏，甚至相隔很远。
+     *   用户点一行 → 放大镜确实渲染在那个图片上，但图片在视口外 →
+     *   屏幕上什么都没发生，用户会以为"功能坏了"。
+     *
+     * 做法：找出**持有该 rid 的图片节点**，把它的中心移到舞台中心。
+     *   只用既有的 viewport 状态（x/y/scale），不引入任何新机制。
+     */
+    const handleHighlightRid = useCallback(
+        (rid: string) => {
+            setHighlightedRid((prev) => {
+                const next = prev === rid ? null : rid;
+                if (next) {
+                    /* 找到持有这条行的图片节点（读真身 business.rows）*/
+                    const holder = nodes.find((n) => {
+                        const rows = businessOf(n)?.rows;
+                        return Array.isArray(rows) && rows.some((r) => r.rid === rid);
+                    });
+                    if (holder && stageRef.current) {
+                        const rect = stageRef.current.getBoundingClientRect();
+                        const w = holder.w ?? 300;
+                        const h = visualHeightOf(holder, measured[holder.id] ?? null);
+                        /* 世界坐标中心 → 平移到舞台中心（与 screenToWorld 同一套公式的反向）*/
+                        const targetX = rect.width / 2 - (holder.x + w / 2) * viewport.scale;
+                        const targetY = rect.height / 2 - (holder.y + h / 2) * viewport.scale;
+                        setViewport((vp) => ({ ...vp, x: targetX, y: targetY }));
+                    }
+                }
+                return next;
+            });
+        },
+        [nodes, viewport.scale, measured, setViewport],
+    );
     /**
      * ══════════ 数据变更 → 定向传播（2026-11-11，见 docs/数据流-变更传播与动效.md）══════════
      *
@@ -2585,7 +2617,20 @@ export function EditorStage({
                     /* ★ 2026-11-17（S6-3）：拖动中有卡片压着这个组框 → 绿色高亮（标的 .drop-target）*/
                     dropTarget={dropTarget === n.id}
                                     onOpenCard={() => openCardByDoubleClick(n.id)}
-                                    onCardPointerDown={(e) => stagePointerDownRef.current?.(e.nativeEvent)}
+                                    onCardPointerDown={(e) => {
+                                        /*
+                                         * ★ 2026-11-19 卡片内可交互元素（玻璃文字框/放大镜的框）
+                                         *   必须能自己拖动，不能被卡片拖动抢走。
+                                         *
+                                         * 为什么 stopPropagation 不管用：这里是把原生事件**直接函数调用**
+                                         *   转发给画布的 onPointerDown，不经过 React 事件冒泡，
+                                         *   所以子元素 stopPropagation 完全挡不住。
+                                         * 做法：子元素标记 data-no-card-drag，这里显式放过。
+                                         */
+                                        const target = e.target as Element | null;
+                                        if (target?.closest?.("[data-no-card-drag]")) return;
+                                        stagePointerDownRef.current?.(e.nativeEvent);
+                                    }}
                                     onCardContextMenu={(e) => {
                                         // 源码 _T（L53249）：未选中则先选中该卡；关其它面板；
                                         // 源码 _T（L53249）：未选中则先选中该卡；关其它面板；

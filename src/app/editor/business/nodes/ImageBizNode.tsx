@@ -21,7 +21,7 @@
  *   而且从图片区拖不动卡片（标的这两样都是正常的）。
  * 【取图】走 attachmentPreviewUrl（带 Bearer 取字节），不能直连 /uploads（<img> 带不了 token）。
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
@@ -31,6 +31,8 @@ import { businessOf, withBusiness } from "../types";
 import { attachmentPreviewUrl, kindOfPicked, pickFiles, readImageMeta, REPORT_ACCEPT } from "../upload";
 import { getBackend } from "../../../platform/backend";
 import { isNodeBusy } from "../run";
+import { LensWindow } from "./LensWindow";
+import { DEFAULT_ZOOM, boxToRect, imageDisplayRect, lensSizeOf, rectToBox, stepZoom } from "./lensGeometry";
 
 /** 重新识别图标（循环箭头；与项目其它图标同源做法：字符串 SVG 内联） */
 const RETRY_ICON =
@@ -128,6 +130,166 @@ export function ImageBizNode({ node }: NodeBodyProps) {
         const hit = own.find((r) => r.rid === rid);
         return hit?.box ?? null;
     }, [doc, node]);
+
+    /*
+     * ══════════ 电商放大镜（2026-11-19，用户口径：完全对标淘宝）══════════
+     *
+     * 淘宝是**两个东西**：
+     *   ① 图片上一块细微玻璃框（选取器）—— 就是原来的高亮框，改成淘宝样式
+     *   ② 框旁边弹出一个放大窗（fixed，独立于卡片，不受 overflow 裁剪）
+     *
+     * 交互（用户定：方案甲）：
+     *   · 鼠标移到图片上 → 框跟随鼠标、放大窗出现（淘宝体验）
+     *   · 点表格行 → 框吸附到该行文字位置；鼠标一动就解锁回到跟随
+     *   · 拖动框 → 手动微调
+     *   · 滚轮 → 调放大倍数
+     *
+     * 为什么放大窗不能放进卡片：.asset-card-body 是 overflow:hidden，
+     *   窗口超出边界会被裁掉一半（实测过）。
+     */
+
+    /** 容器（图片显示区）尺寸 */
+    const wrapRef = useRef<HTMLSpanElement | null>(null);
+    const [wrapSize, setWrapSize] = useState({ w: 0, h: 0 });
+    useLayoutEffect(() => {
+        const el = wrapRef.current;
+        if (!el) return;
+        const update = () => setWrapSize({ w: el.clientWidth, h: el.clientHeight });
+        update();
+        if (typeof ResizeObserver === "undefined") return;
+        const ro = new ResizeObserver(update);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [src]);
+
+    /** 鼠标悬停位置（容器像素）；null = 没在图上 */
+    const [hoverAt, setHoverAt] = useState<{ x: number; y: number } | null>(null);
+    /** 拖动后的框（归一化）；null = 用 AI 的位置 */
+    const [draftBox, setDraftBox] = useState<[number, number, number, number] | null>(null);
+    /** 放大倍数 */
+    const [lensZoom, setLensZoom] = useState(DEFAULT_ZOOM);
+
+    /* 换行/换图 → 清掉临时状态（否则框停在上一次的拖动位置）*/
+    useEffect(() => {
+        setDraftBox(null);
+        setHoverAt(null);
+    }, [doc.highlightedRid, attachment?.path]);
+
+    /** 图片在容器里的实际显示区（补偿 object-fit:contain 的留白）*/
+    const displayRect = useMemo(
+        () =>
+            imageDisplayRect({
+                containerW: wrapSize.w,
+                containerH: wrapSize.h,
+                naturalW: attachment?.width || 0,
+                naturalH: attachment?.height || 0,
+            }),
+        [wrapSize.w, wrapSize.h, attachment?.width, attachment?.height],
+    );
+
+    /** 框边长：AI 给的框太大/太小时夹一下 */
+    const marqueeSize = useMemo(() => {
+        const base = highlightBox ? boxToRect(highlightBox, displayRect) : null;
+        return {
+            /* 用户口径：框"稍微大点"*/
+            w: Math.min(360, Math.max(80, base ? base.w * 1.35 : 130)),
+            h: Math.min(360, Math.max(60, base ? base.h * 1.35 : 100)),
+        };
+    }, [highlightBox, displayRect]);
+
+    /**
+     * 框在容器内的矩形。优先级：**悬停 > 拖过 > AI 位置**
+     *
+     * 悬停优先 = 淘宝体验；点行后鼠标未动时 hoverAt 为 null → 停在 AI 位置（吸附）。
+     */
+    const marqueeRect = useMemo(() => {
+        if (hoverAt && displayRect.w > 0) {
+            const { w, h } = marqueeSize;
+            const x = Math.min(Math.max(displayRect.x, hoverAt.x - w / 2), displayRect.x + displayRect.w - w);
+            const y = Math.min(Math.max(displayRect.y, hoverAt.y - h / 2), displayRect.y + displayRect.h - h);
+            return { x, y, w, h };
+        }
+        if (draftBox) return boxToRect(draftBox, displayRect);
+        if (highlightBox) return boxToRect(highlightBox, displayRect);
+        return { x: 0, y: 0, w: 0, h: 0 };
+    }, [hoverAt, draftBox, highlightBox, marqueeSize, displayRect]);
+
+    /** 框对应的归一化 box（放大窗取图用）*/
+    const activeBox = useMemo<[number, number, number, number] | null>(() => {
+        if (!(displayRect.w > 0 && displayRect.h > 0) || !(marqueeRect.w > 0)) return null;
+        return rectToBox(marqueeRect, displayRect);
+    }, [marqueeRect, displayRect]);
+
+    /** 放大窗位置（视口坐标，fixed）*/
+    const [winPos, setWinPos] = useState<{ x: number; y: number } | null>(null);
+    useLayoutEffect(() => {
+        const el = wrapRef.current;
+        if (!activeBox || !el || !(marqueeRect.w > 0)) {
+            setWinPos(null);
+            return;
+        }
+        const r = el.getBoundingClientRect();
+        const size = lensSizeOf(lensZoom);
+        /* 淘宝：窗在框右侧；右边放不下就翻到左侧 */
+        const rightX = r.left + marqueeRect.x + marqueeRect.w + 14;
+        const fits = rightX + size <= window.innerWidth - 8;
+        setWinPos({
+            x: fits ? rightX : Math.max(8, r.left + marqueeRect.x - size - 14),
+            y: Math.max(8, Math.min(window.innerHeight - size - 8, r.top + marqueeRect.y)),
+        });
+    }, [activeBox, marqueeRect, lensZoom]);
+
+    /** 拖动框（手动微调；拖动时停掉悬停跟随）*/
+    const marqueeDragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null);
+    const onMarqueeDown = useCallback(
+        (e: React.PointerEvent<HTMLDivElement>) => {
+            e.stopPropagation();
+            e.preventDefault();
+            (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+            marqueeDragRef.current = { sx: e.clientX, sy: e.clientY, ox: marqueeRect.x, oy: marqueeRect.y };
+            setHoverAt(null);
+        },
+        [marqueeRect.x, marqueeRect.y],
+    );
+    const onMarqueeMove = useCallback(
+        (e: React.PointerEvent<HTMLDivElement>) => {
+            const d = marqueeDragRef.current;
+            if (!d) return;
+            e.stopPropagation();
+            if (!(displayRect.w > 0 && displayRect.h > 0)) return;
+            /* 夹在图片显示区内（框拖不出图）*/
+            const nx = Math.min(
+                Math.max(displayRect.x, d.ox + (e.clientX - d.sx)),
+                displayRect.x + displayRect.w - marqueeRect.w,
+            );
+            const ny = Math.min(
+                Math.max(displayRect.y, d.oy + (e.clientY - d.sy)),
+                displayRect.y + displayRect.h - marqueeRect.h,
+            );
+            setDraftBox(rectToBox({ x: nx, y: ny, w: marqueeRect.w, h: marqueeRect.h }, displayRect));
+        },
+        [displayRect, marqueeRect.w, marqueeRect.h],
+    );
+    const onMarqueeUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+        marqueeDragRef.current = null;
+        try {
+            (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+        } catch {
+            /* 已释放 */
+        }
+    }, []);
+
+    /** 鼠标在图片上移动 → 框跟随 */
+    const onWrapMove = useCallback(
+        (e: React.PointerEvent<HTMLSpanElement>) => {
+            /* 诊断：确认事件真的进来了（临时，验证后删）*/
+            if (!(displayRect.w > 0)) return;
+            const r = e.currentTarget.getBoundingClientRect();
+            setHoverAt({ x: e.clientX - r.left, y: e.clientY - r.top });
+        },
+        [displayRect.w, displayRect.h],
+    );
+
 
     /** 上传图片/换图：走公共口（upload.ts）；成功后写回节点 */
     const uploadImage = async (file: File) => {
@@ -247,6 +409,7 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                 ? "就绪"
                 : "未上传";
 
+
     return (
         <>
             {/* 头部条：标的 asset-card-meta（图标 + 可改文件名 + 小字） */}
@@ -322,7 +485,13 @@ export function ImageBizNode({ node }: NodeBodyProps) {
             {/* 图片区：有图显示图（+ 高亮框），无图显示空态并可点击上传 */}
             <div className="asset-card-body" {...V}>
                 {src ? (
-                    <span className="asset-card-image-wrap" {...V}>
+                    <span
+                        className="asset-card-image-wrap"
+                        ref={wrapRef}
+                        onPointerMove={onWrapMove}
+                        onPointerLeave={() => setHoverAt(null)}
+                        {...V}
+                    >
                         <img src={src} alt={attachment?.fileName || node.title} {...V} />
                         {/* 更换图片：右上角标，hover 才显形（照项目 .thumb-x 一族的做法）*/}
                         <button
@@ -339,17 +508,45 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                             dangerouslySetInnerHTML={{ __html: UPLOAD_ICON }}
                             {...V}
                         />
-                        {highlightBox ? (
-                            <span
+                        {/* 淘宝式玻璃框：可拖、悬停跟随、滚轮调倍数 */}
+                        {marqueeRect.w > 0 ? (
+                            <div
                                 className="image-highlight-box"
+                                /* 告诉卡片：这块自己拖动，别抢（见 EditorStage onCardPointerDown）*/
+                                data-no-card-drag="1"
                                 style={{
-                                    left: `${highlightBox[0] * 100}%`,
-                                    top: `${highlightBox[1] * 100}%`,
-                                    width: `${Math.max(0, highlightBox[2] - highlightBox[0]) * 100}%`,
-                                    height: `${Math.max(0, highlightBox[3] - highlightBox[1]) * 100}%`,
+                                    left: marqueeRect.x,
+                                    top: marqueeRect.y,
+                                    width: marqueeRect.w,
+                                    height: marqueeRect.h,
+                                }}
+                                role="dialog"
+                                aria-label="文字取值框（可拖动对准）"
+                                onPointerDown={onMarqueeDown}
+                                onPointerMove={onMarqueeMove}
+                                onPointerUp={onMarqueeUp}
+                                onPointerCancel={onMarqueeUp}
+                                onWheel={(e) => {
+                                    e.stopPropagation();
+                                    setLensZoom((z) => stepZoom(z, e.deltaY));
                                 }}
                                 {...V}
-                            />
+                            >
+                                <button
+                                    type="button"
+                                    className="image-highlight-close"
+                                    aria-label="关闭放大"
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        setHoverAt(null);
+                                        setDraftBox(null);
+                                    }}
+                                    {...V}
+                                >
+                                    ×
+                                </button>
+                            </div>
                         ) : null}
                     </span>
                 ) : (
@@ -380,6 +577,24 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                     </button>
                 )}
             </div>
+            {/* 放大窗：挂在卡片 body 之外 + fixed（卡片 overflow:hidden 会裁掉它）*/}
+            {activeBox && winPos ? (
+                <LensWindow
+                    src={src}
+                    box={activeBox}
+                    naturalWidth={attachment?.width || 0}
+                    naturalHeight={attachment?.height || 0}
+                    size={lensSizeOf(lensZoom)}
+                    screenX={winPos.x}
+                    screenY={winPos.y}
+                    zoom={lensZoom}
+                    onClose={() => {
+                        setHoverAt(null);
+                        setDraftBox(null);
+                        doc.highlightRid?.(doc.highlightedRid ?? "");
+                    }}
+                />
+            ) : null}
             {notice ? (
                 <small className="asset-card-notice" {...V}>
                     {notice}

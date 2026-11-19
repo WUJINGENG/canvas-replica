@@ -1093,17 +1093,6 @@
 /* 空态：与标的空资产卡的提示同款（居中、次要色、虚线无边框） */
 
 /* 点行高亮框：描边 + 淡底（与用料表联动用） */
-/* 点行后在图片上亮出的文字框。
-   ★ 用项目真实令牌 --accent（此前写的是不存在的 --status-warn，等于死值橙色 #f5a623）；
-     与表格选中行 .review-row-selected 同色系，深浅主题自动跟随。 */
-.image-highlight-box[data-v-11564ed9] {
-    position: absolute;
-    border: 2px solid var(--accent);
-    border-radius: 2px;
-    background: color-mix(in srgb, var(--accent) 18%, transparent);
-    pointer-events: none;
-    box-sizing: border-box;
-}
 .asset-card-notice[data-v-11564ed9] {
     position: absolute;
     left: 6px;
@@ -3926,3 +3915,159 @@ button.bom-alert:disabled {
 /* 拖入时空态文案也变绿（标的同条）*/
 .node.kind-group.drop-target .group-node-empty[data-v-11564ed9] { color: #178653; opacity: 1 }
 .group-resize[data-v-11564ed9] { --resize-accent: #64748b }
+
+/* ══════════ 电商放大镜：玻璃框 + 放大窗（2026-11-19 对齐淘宝）══════════ */
+/*
+ * 玻璃态文字框：这是我们原有的高亮框**升级版**（不是新造的东西）。
+ * 与旧版差异：
+ *   · 旧版 pointer-events:none（纯指示）→ 现在可拖动（AI 圈的位置不一定准，用户要能对准）
+ *   · 加玻璃质感：半透明蓝 + 细白内边，像真的玻璃片盖在字上
+ */
+/*
+ * 淘宝式选取框（用户 2026-11-19：**不要蓝框了**，照淘宝）。
+ *
+ * 淘宝的样子：一圈很细的浅灰边 + 极淡的白玻璃底，几乎"看不见"，
+ * 目的是让人专注镜内放大的字，而不是被框吸引。
+ * 与旧版差异：旧版是蓝色 2px 边 + 蓝色半透明底（太抢眼）。
+ */
+/*
+ * 淘宝式取值框（用户 2026-11-19：**没有边框**，照淘宝）。
+ *
+ * 淘宝的选取框其实是**看不见的**——只有镜内放大是可见的。
+ * 所以这里：无边框、无底色、只保留一点极淡的高光让用户知道框在哪。
+ */
+.image-highlight-box[data-v-11564ed9] {
+    position: absolute;
+    z-index: 5;
+    box-sizing: border-box;
+    /* 无边框（用户明确要求）*/
+    border: 0;
+    /* 极淡白色玻璃：几乎看不见，但拖动时能感知 */
+    background: rgba(255, 255, 255, 0.1);
+    /* 拖动不触发浏览器手势 */
+    touch-action: none;
+    user-select: none;
+    cursor: crosshair;
+}
+/* 悬停时稍微显形一点，让用户知道可以拖 */
+.image-highlight-box[data-v-11564ed9]:hover {
+    background: rgba(255, 255, 255, 0.18);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5);
+}
+.image-highlight-box[data-v-11564ed9]:active {
+    cursor: grabbing;
+    background: rgba(255, 255, 255, 0.24);
+}
+/* 框右上角的关闭按钮（hover 才显形）*/
+.image-highlight-close[data-v-11564ed9] {
+    position: absolute;
+    right: -9px;
+    top: -9px;
+    width: 16px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.45);
+    color: #fff;
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 120ms;
+}
+.image-highlight-box[data-v-11564ed9]:hover .image-highlight-close[data-v-11564ed9] {
+    opacity: 1;
+}
+/*
+ * 框（marquee）：贴在图片上，半透明玻璃态矩形，可拖动去对准。
+ * 与旧的 .image-highlight-box 不同：它是**可交互**的（pointer-events 默认），
+ * 而且用户拖它就是在修正"AI 圈的位置不准"。
+ */
+.lens-marquee[data-v-11564ed9] {
+    position: absolute;
+    z-index: 5;
+    /* 玻璃态：半透明 + 细边框，能看见底下的字 */
+    border: 2px solid rgba(38, 152, 255, 0.9);
+    background: rgba(38, 152, 255, 0.12);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5);
+    border-radius: 2px;
+    cursor: move;
+    /* 拖动不触发浏览器手势 */
+    touch-action: none;
+    user-select: none;
+    box-sizing: border-box;
+}
+.lens-marquee[data-v-11564ed9]:active {
+    cursor: grabbing;
+}
+.lens-marquee-close[data-v-11564ed9] {
+    position: absolute;
+    right: -8px;
+    top: -8px;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+/*
+ * 放大窗（window）：fixed 挂在视口 —— **不能放卡片里**。
+ * 卡片 .asset-card-body 是 overflow:hidden，窗会被裁掉一半。
+ */
+.lens-window[data-v-11564ed9] {
+    position: fixed;
+    z-index: 60;
+    border-radius: 6px;
+    border: 2px solid var(--accent);
+    background: #fff;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+    overflow: hidden;
+    /* 窗自己不接收拖动（拖动在框上），只是显示 */
+    pointer-events: auto;
+}
+.lens-window-canvas[data-v-11564ed9] {
+    display: block;
+}
+.lens-window-hint[data-v-11564ed9] {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    color: #888;
+    background: rgba(255, 255, 255, 0.9);
+}
+.lens-window-zoom[data-v-11564ed9] {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 10px;
+    line-height: 1.5;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.5);
+    pointer-events: none;
+}
+.lens-window-close[data-v-11564ed9] {
+    position: absolute;
+    right: 4px;
+    top: 4px;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.5);
+    color: #fff;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+}
