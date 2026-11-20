@@ -190,5 +190,26 @@ const strip = (s: string) =>
     ok("G1 编辑框不用裸 autoFocus（会滚动画布）", !/^\s+autoFocus\s*$/m.test(table));
     ok("G2 编辑框用 preventScroll 聚焦", /focus\(\{ preventScroll: true \}\)/.test(table));
 }
+/* ══════ H 编辑态粘贴要交回浏览器（Excel 口径，用户 2026-11-20）══════ */
+{
+    const table = strip(read("src/app/editor/business/table/TableEditorCore.tsx"));
+    /*
+     * 用户原话：「双击单元格，然后想把复制内容替代单元格中其中一部分内容，无法实现，
+     *           和 EXCEL 表格功能不一样」
+     *
+     * 根因：paste 从编辑框 <input> 冒泡到表格容器，容器无条件 preventDefault()
+     *   掐掉了浏览器"插入到光标处"，转调 applyPastedText（按选区整格写入）。
+     * 代理框那边早有 `if (!ctx || ctx.editing ...) return;`，容器这里漏了 → 两条链路不一致。
+     */
+    const pasteBlock = table.slice(table.indexOf("onPaste={(event) => {"));
+    const pasteBody = pasteBlock.slice(0, 600);   // 取足够长的片段做判断
+    ok("H1 容器 onPaste 在编辑态放行给浏览器", /if \(editing\) return;/.test(pasteBody));
+    /* 放行判断必须在 preventDefault 之前，否则浏览器行为已被掐断 */
+    ok(
+        "H2 放行判断在 preventDefault 之前",
+        pasteBody.indexOf("if (editing) return;") < pasteBody.indexOf("event.preventDefault()"),
+    );
+    ok("H3 非编辑态仍走整格粘贴（原设计不丢）", /applyPastedText\(text\)/.test(pasteBody));
+}
 console.log(`[电商放大镜] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);
 if (fail) process.exit(1);

@@ -154,5 +154,16 @@ var strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "
   ok("G1 \u7F16\u8F91\u6846\u4E0D\u7528\u88F8 autoFocus\uFF08\u4F1A\u6EDA\u52A8\u753B\u5E03\uFF09", !/^\s+autoFocus\s*$/m.test(table));
   ok("G2 \u7F16\u8F91\u6846\u7528 preventScroll \u805A\u7126", /focus\(\{ preventScroll: true \}\)/.test(table));
 }
+{
+  const table = strip(read("src/app/editor/business/table/TableEditorCore.tsx"));
+  const pasteBlock = table.slice(table.indexOf("onPaste={(event) => {"));
+  const pasteBody = pasteBlock.slice(0, 600);
+  ok("H1 \u5BB9\u5668 onPaste \u5728\u7F16\u8F91\u6001\u653E\u884C\u7ED9\u6D4F\u89C8\u5668", /if \(editing\) return;/.test(pasteBody));
+  ok(
+    "H2 \u653E\u884C\u5224\u65AD\u5728 preventDefault \u4E4B\u524D",
+    pasteBody.indexOf("if (editing) return;") < pasteBody.indexOf("event.preventDefault()")
+  );
+  ok("H3 \u975E\u7F16\u8F91\u6001\u4ECD\u8D70\u6574\u683C\u7C98\u8D34\uFF08\u539F\u8BBE\u8BA1\u4E0D\u4E22\uFF09", /applyPastedText\(text\)/.test(pasteBody));
+}
 console.log(`[\u7535\u5546\u653E\u5927\u955C] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
 if (fail) process.exit(1);

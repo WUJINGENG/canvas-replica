@@ -1143,6 +1143,24 @@ export function TableEditorCore({
             }}
             onPaste={(event) => {
                 if (readOnly) return;
+                /*
+                 * ★ 2026-11-20 **编辑态交回浏览器原生处理**（Excel 口径，用户实测反馈）。
+                 *
+                 * 现象：双击进单元格编辑后，选中一段文字按 Ctrl+V，本来想"替换这几个字"，
+                 *   实际却把**整格**覆盖掉了 —— 和 Excel 不一样。
+                 *
+                 * 根因：paste 事件从编辑框 <input> 冒泡到这个容器，
+                 *   容器无条件 preventDefault() 掐掉了浏览器"插入到光标处"的行为，
+                 *   转而调 applyPastedText —— 那个函数是按**选区**批量写入的设计，
+                 *   天然只能整格覆盖，不可能做局部替换。
+                 *
+                 * 为什么加这一行就对了：代理框那边（L728-730）早就有同一个判断
+                 *   （"正在编辑某格时让浏览器原生处理"），只有这里漏了 ——
+                 *   两条粘贴链路行为不一致，补齐后与 Excel 一致：
+                 *     · 编辑态（光标在格内）→ 插入到光标处，可局部替换
+                 *     · 非编辑态（选中单元格）→ 整格/批量覆盖（保持原设计）
+                 */
+                if (editing) return;
                 const text = event.clipboardData?.getData("text/plain") ?? "";
                 if (!text) return;
                 event.preventDefault();

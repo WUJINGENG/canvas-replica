@@ -1522,7 +1522,21 @@ export function EditorStage({
         if (!card) return;
         if (card.kind === "table") {
             if (card.nodeType === "infinite-canvas.review") {
-                zoomToCard(cardId);
+                /*
+                 * ★ 2026-11-20 补上注释里承诺、但代码缺失的判断（用户实测：双击单元格画布跳动）。
+                 *
+                 * 上面注释写的是「还没放大到可编辑 → 聚焦放大；已可编辑 → 什么都不做」。
+                 * 但代码原本**无条件** zoomToCard，于是：能双击到单元格（说明已可编辑），
+                 * 画布仍被拉到 0.85 并居中 —— 跳动。
+                 *
+                 * 实测证据（浏览器探针捕捉）：双击时 world scale 从 0.46649 补间到 0.85，
+                 *   viewport-layer 同步从 translate(-2049,768) 变到 translate(-4262,1094)。
+                 *
+                 * 判定复用全局唯一判据 isEditable（editability.ts），不在此另写 0.72。
+                 */
+                if (!isEditable({ scale: viewport.scale, editingCardId: null, passive: true })) {
+                    zoomToCard(cardId);
+                }
                 return;
             }
             openTableFullscreen(cardId);
