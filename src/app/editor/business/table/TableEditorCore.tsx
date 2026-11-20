@@ -1247,7 +1247,15 @@ export function TableEditorCore({
                                         /**
                                          * 整行点击 → 上报"第几行"（表格据此高亮来源行 / 图片文字框）。
                                          * ★ 挂在 <tr> 上，点行内容也生效；行号格不再单独处理（否则一次点击触发两次，toggle 互抵）。
+                                         *
+                                         * ★ 2026-11-20 **双击不触发点行**（用户实测：双击单元格输入文字时画布跳动，影响核对）。
+                                         *
+                                         * 为什么：双击 = 两次 click 都会冒泡到 <tr>，
+                                         *   而单元格自己的 onDoubleClick 拦不住已经发生的 click。
+                                         * 用 event.detail 区分：detail===1 才是单击；>=2 表示双击序列。
+                                         * 这样"单击定位、双击编辑"两种意图不会互相干扰。
                                          */
+                                        if (event.detail > 1) return;
                                         onRowClick?.(rowIndex);
                                     }}
                                     onContextMenu={(event) => {

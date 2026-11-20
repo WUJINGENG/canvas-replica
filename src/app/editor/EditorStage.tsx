@@ -1277,31 +1277,22 @@ export function EditorStage({
      * 做法：找出**持有该 rid 的图片节点**，把它的中心移到舞台中心。
      *   只用既有的 viewport 状态（x/y/scale），不引入任何新机制。
      */
-    const handleHighlightRid = useCallback(
-        (rid: string) => {
-            setHighlightedRid((prev) => {
-                const next = prev === rid ? null : rid;
-                if (next) {
-                    /* 找到持有这条行的图片节点（读真身 business.rows）*/
-                    const holder = nodes.find((n) => {
-                        const rows = businessOf(n)?.rows;
-                        return Array.isArray(rows) && rows.some((r) => r.rid === rid);
-                    });
-                    if (holder && stageRef.current) {
-                        const rect = stageRef.current.getBoundingClientRect();
-                        const w = holder.w ?? 300;
-                        const h = visualHeightOf(holder, measured[holder.id] ?? null);
-                        /* 世界坐标中心 → 平移到舞台中心（与 screenToWorld 同一套公式的反向）*/
-                        const targetX = rect.width / 2 - (holder.x + w / 2) * viewport.scale;
-                        const targetY = rect.height / 2 - (holder.y + h / 2) * viewport.scale;
-                        setViewport((vp) => ({ ...vp, x: targetX, y: targetY }));
-                    }
-                }
-                return next;
-            });
-        },
-        [nodes, viewport.scale, measured, setViewport],
-    );
+    /**
+     * 点同一条 = 取消（再次点自己就灭）。
+     *
+     * ★ 2026-11-20 **去掉了自动平移画布**（用户实测反馈：点行/双击单元格会跳动，影响核对）。
+     *
+     * 之前这里会 setViewport 把图片卡移到舞台中心，本意是"点了要能看到放大镜"，
+     * 但实际后果是：**用户正在看表格核对，画布被移走** —— 解决 A 破坏了 B。
+     *
+     * 为什么可以安全去掉：
+     *   · 放大镜现在跟随**鼠标悬停**（用户已确认可用），不依赖画布位置；
+     *   · 点行只负责"高亮这条数据"，不动视角 —— 与 Figma/PS 的"单击只选中"一致。
+     * 需要看图片时，用户自己拖画布或用底部"适应画布"，都是主动操作。
+     */
+    const handleHighlightRid = useCallback((rid: string) => {
+        setHighlightedRid((prev) => (prev === rid ? null : rid));
+    }, []);
     /**
      * ══════════ 数据变更 → 定向传播（2026-11-11，见 docs/数据流-变更传播与动效.md）══════════
      *

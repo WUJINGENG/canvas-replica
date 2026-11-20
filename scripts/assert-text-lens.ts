@@ -153,5 +153,31 @@ const strip = (s: string) =>
     ok("E1 放大窗用 createPortal 挂到 body", /createPortal\(/.test(win) && /document\.body/.test(win));
     ok("E2 窗用 fixed 定位", /\.lens-window\[[\s\S]{0,120}position: fixed/.test(read("src/styles/canvas-app.css")));
 }
+/* ══════ F 核对交互：不得让画布跳动（用户 2026-11-20 实测反馈）══════ */
+{
+    const stage = strip(read("src/app/editor/EditorStage.tsx"));
+    const table = strip(read("src/app/editor/business/table/TableEditorCore.tsx"));
+
+    /*
+     * 用户原话：「首次点击行卡片会跳动到另外一个位置」「双击表格单元格进行输入文字，也会有跳动。
+     *           在核对修改表格过程中，跳动会影响核对准确性和核对效率」
+     *
+     * F1 点行不得平移画布。
+     *    曾经为了"点行后能看见放大镜"在 handleHighlightRid 里 setViewport，
+     *    结果用户正在看表格核对，画布被移走 —— 解决 A 破坏 B。
+     *    放大镜现在跟随鼠标悬停，本就不依赖画布位置。
+     */
+    const highlightFn = stage.slice(stage.indexOf("const handleHighlightRid"));
+    const highlightBody = highlightFn.slice(0, highlightFn.indexOf("}, [])") + 8);
+    ok("F1 点行不平移画布", !/setViewport/.test(highlightBody));
+    ok("F2 点行仍设置高亮（放大镜数据源不丢）", /setHighlightedRid/.test(highlightBody));
+
+    /*
+     * F3 双击不得触发点行。
+     *    双击 = 两次 click 都会冒泡到 <tr>；单元格自己的 onDoubleClick 拦不住已发生的 click。
+     *    用 event.detail 区分：===1 是单击，>=2 是双击序列。
+     */
+    ok("F3 双击不触发点行（detail 判断）", /event\.detail > 1\) return;/.test(table));
+}
 console.log(`[电商放大镜] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);
 if (fail) process.exit(1);

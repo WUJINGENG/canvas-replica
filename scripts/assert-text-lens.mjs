@@ -140,5 +140,14 @@ var strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "
   ok("E1 \u653E\u5927\u7A97\u7528 createPortal \u6302\u5230 body", /createPortal\(/.test(win) && /document\.body/.test(win));
   ok("E2 \u7A97\u7528 fixed \u5B9A\u4F4D", /\.lens-window\[[\s\S]{0,120}position: fixed/.test(read("src/styles/canvas-app.css")));
 }
+{
+  const stage = strip(read("src/app/editor/EditorStage.tsx"));
+  const table = strip(read("src/app/editor/business/table/TableEditorCore.tsx"));
+  const highlightFn = stage.slice(stage.indexOf("const handleHighlightRid"));
+  const highlightBody = highlightFn.slice(0, highlightFn.indexOf("}, [])") + 8);
+  ok("F1 \u70B9\u884C\u4E0D\u5E73\u79FB\u753B\u5E03", !/setViewport/.test(highlightBody));
+  ok("F2 \u70B9\u884C\u4ECD\u8BBE\u7F6E\u9AD8\u4EAE\uFF08\u653E\u5927\u955C\u6570\u636E\u6E90\u4E0D\u4E22\uFF09", /setHighlightedRid/.test(highlightBody));
+  ok("F3 \u53CC\u51FB\u4E0D\u89E6\u53D1\u70B9\u884C\uFF08detail \u5224\u65AD\uFF09", /event\.detail > 1\) return;/.test(table));
+}
 console.log(`[\u7535\u5546\u653E\u5927\u955C] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
 if (fail) process.exit(1);
