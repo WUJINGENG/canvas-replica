@@ -57,6 +57,19 @@ export const STRATEGY_LABEL: Record<OrganizeStrategy, string> = {
 /** 认不出类别的卡归到这一列，且永远排在最后（用户口径：不丢任何卡）*/
 const UNCATEGORIZED = "未分类";
 
+/**
+ * 按类别聚拢时的"空道"尺寸 = 一张核对表的默认尺寸。
+ *
+ * ★ 2026-11-20 用户口径：「每个类别排成一列，不同列类别中间隔一个核对表空间，
+ *   高度也要放下一个核对表」—— 目的是每张图右边正好摆得下它的核对表、
+ *   上下两张图之间也留得出核对表高度，列与列彻底分开（不再是挤在一起的网格）。
+ *
+ * owner 是 tableNodes.tsx 的核对表 defaultSize { width: 1000, height: 560 }
+ *   （recognition.ts 建核对表也用同一尺寸）。这里取同值，改那边须同步这边。
+ */
+const REVIEW_SLOT_W = 1000;
+const REVIEW_SLOT_H = 560;
+
 const DEFAULT_GAP_X = 120;
 const DEFAULT_GAP_Y = 80;
 
@@ -138,14 +151,15 @@ export function arrangeByStrategy(
         let x = minX;
         for (const cat of orderedCats) {
             const members = groups.get(cat) as ArrangeCard[];
-            /* 列内竖向：按原始 y 从上往下（同 y 再按 x、id 稳定）*/
+            /* 列内竖向：图与图之间空一张核对表的高（用户：高度也要放下一个核对表）*/
             const colW = Math.max(...members.map((c) => c.w));
             let yy = minY;
             for (const c of [...members].sort(byYOrder)) {
                 result.set(c.id, { x, y: yy });
-                yy += c.h + gapY;
+                yy += c.h + REVIEW_SLOT_H;
             }
-            x += colW + gapX;
+            /* 列与列之间：空一张核对表的宽（用户：不同列类别中间隔一个核对表空间）*/
+            x += colW + REVIEW_SLOT_W;
         }
         return result;
     }

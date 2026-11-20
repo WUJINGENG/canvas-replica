@@ -48,6 +48,8 @@ var STRATEGY_LABEL = {
   byCategory: "\u6309\u7C7B\u522B\u805A\u62E2"
 };
 var UNCATEGORIZED = "\u672A\u5206\u7C7B";
+var REVIEW_SLOT_W = 1e3;
+var REVIEW_SLOT_H = 560;
 var DEFAULT_GAP_X = 120;
 var DEFAULT_GAP_Y = 80;
 var byXOrder = (a, b) => a.x - b.x || a.y - b.y || a.id.localeCompare(b.id);
@@ -99,9 +101,9 @@ function arrangeByStrategy(cards, strategy, options = {}) {
       let yy = minY;
       for (const c of [...members].sort(byYOrder)) {
         result.set(c.id, { x, y: yy });
-        yy += c.h + gapY;
+        yy += c.h + REVIEW_SLOT_H;
       }
-      x += colW + gapX;
+      x += colW + REVIEW_SLOT_W;
     }
     return result;
   }
@@ -149,15 +151,17 @@ var read = (p) => readFileSync(p, "utf8");
   if (!r) process.exit(1);
   const g = (id) => r.get(id);
   ok("B1 \u6728\u65B9\u5217\u6700\u5DE6 x=0", g("C").x === 0, g("C"));
-  ok("B2 \u6D77\u7EF5\u5217 x=220\uFF08\u6728\u65B9\u5BBD100+gap120\uFF09", g("A").x === 220 && g("B").x === 220, { A: g("A"), B: g("B") });
-  ok("B3 \u771F\u76AE\u5217 x=440", g("D").x === 440, g("D"));
-  ok("B4 \u672A\u5206\u7C7B\u5217\u6700\u53F3 x=660\uFF08\u57AB\u5E95\uFF09", g("E").x === 660, g("E"));
+  ok("B2 \u6D77\u7EF5\u5217 x=1100\uFF08\u5217\u95F4\u7A7A\u4E00\u5F20\u6838\u5BF9\u8868\u5BBD1000\uFF09", g("A").x === 1100 && g("B").x === 1100, { A: g("A"), B: g("B") });
+  ok("B3 \u771F\u76AE\u5217 x=2200", g("D").x === 2200, g("D"));
+  ok("B4 \u672A\u5206\u7C7B\u5217\u6700\u53F3 x=3300\uFF08\u57AB\u5E95\uFF09", g("E").x === 3300, g("E"));
   ok("B5 \u6D77\u7EF5\u5217\u5185 A \u5728\u4E0A y=0", g("A").y === 0, g("A"));
-  ok("B6 \u6D77\u7EF5\u5217\u5185 B \u5728\u4E0B y=180\uFF08A\u9AD8100+gap80\uFF09", g("B").y === 180, g("B"));
+  ok("B6 \u6D77\u7EF5\u5217\u5185 B \u5728\u4E0B y=660\uFF08\u5217\u95F4\u7A7A\u4E00\u5F20\u6838\u5BF9\u8868\u9AD8560\uFF09", g("B").y === 660, g("B"));
   ok("B7 \u540C\u7C7B\u540C\u5217\uFF08A/B \u540C x\uFF09= \u805A\u62E2", g("A").x === g("B").x);
   ok("B8 \u4E94\u5F20\u5168\u6709\u5750\u6807\uFF08\u4E0D\u4E22\u4EFB\u4F55\u5361\uFF09", r.size === 5, r.size);
   const xs = [...r.values()].map((p) => p.x);
   ok("B9 \u672A\u5206\u7C7B\u662F\u6700\u53F3\u5217", g("E").x === Math.max(...xs), { max: Math.max(...xs), E: g("E").x });
+  ok("B10 \u5217\u95F4\u8DDD = \u56FE\u5BBD + 1000\uFF08\u6838\u5BF9\u8868\u5BBD\uFF09", g("A").x - g("C").x === 100 + 1e3, g("A").x - g("C").x);
+  ok("B11 \u5217\u5185\u95F4\u8DDD = \u56FE\u9AD8 + 560\uFF08\u6838\u5BF9\u8868\u9AD8\uFF09", g("B").y - g("A").y === 100 + 560, g("B").y - g("A").y);
 }
 {
   const one = arrangeByStrategy([{ id: "S", x: 10, y: 10, w: 50, h: 50, fileName: "\u6D77\u7EF5.png" }], "byCategory", {});
