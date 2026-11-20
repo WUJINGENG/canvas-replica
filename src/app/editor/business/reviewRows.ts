@@ -1,7 +1,7 @@
 // review-rows.ts —— 识别结果 → 核对表结构化行（唯一转换入口）
 //
 // 输入：后端识别任务 items[].rawText（模型输出的 JSON 文本）+ 任务 id
-// 输出：ReviewRow[]，每行 = { rid, c[12], box?, edited?, locked? }
+// 输出：ReviewRow[]，每行 = { rid, c[12], box?, edited? }
 //
 // 口径（全部来自原项目，已核实出处）：
 //   · 模型只识别 6 列（类别/名称/子部件/尺寸/数量/工艺），后 6 列由系统补 → 填空
@@ -33,8 +33,6 @@ export type ReviewRow = {
     box?: ReviewRowBox;
     /** 人工改过 */
     edited?: boolean;
-    /** 锁定（后续用料表用） */
-    locked?: boolean;
     /**
      * 来源指针（**只有用料表的行才有**）：指向"这行来自哪张核对表的哪一行"。
      * 作用：连体同步按它对齐（核对表改/删 → 用料表跟）；点行按它回溯高亮模板图；

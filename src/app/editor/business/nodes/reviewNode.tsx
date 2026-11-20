@@ -115,7 +115,7 @@ export function ReviewNode({ node }: NodeBodyProps) {
               两者同级，谁都不需要中间层 —— 多套一层只会让高度依赖外层撑开（曾因此卡片里看不到数据）。
             */}
             {editable ? (
-                // 编辑态：表格编辑内核（选区/粘贴/撤销/候选词/材料补全/锁定/右键菜单）
+                // 编辑态：表格编辑内核（选区/粘贴/撤销/候选词/材料补全/右键菜单）
                 <TableEditorCore
                 node={node}
                 variant="card"

@@ -28,7 +28,7 @@ const ENGINE_MIN_COLUMNS = 10;
  *   那是"少了一行但没有任何提示"的最难查的一类错。
  * · 值一律转成字符串：引擎用 parseFloat/safeString 读，字符串是它的原生口径
  *   （用料表本来就是文本表格，保持原样最不容易引入 0.1+0.2 这种浮点噪声）。
- * · **不筛选行**：锁定与否都送（用户 2026-11-10 口径），由引擎自己判哪些行算数。
+ * · **不筛选行**：全部送（用户 2026-11-10 口径），由引擎自己判哪些行算数。
  */
 export function table1Of(rows: readonly ReviewRow[]): string[][] {
     const width = REVIEW_HEADERS.length;

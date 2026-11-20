@@ -31,7 +31,7 @@ export type CanvasNodeMetadataDxf = {
     /** 解析口径版本（口径变了要 +1，便于判断结果差异来源） */
     parserVersion: string;
     /** 12 列行（与核对表同结构，rid 稳定） */
-    rows: Array<{ rid: string; c: string[]; box?: [number, number, number, number]; edited?: boolean; locked?: boolean }>;
+    rows: Array<{ rid: string; c: string[]; box?: [number, number, number, number]; edited?: boolean }>;
     /** 与 rows 一一对应的轮廓序号（重数据索引，不存几何） */
     partIds?: number[];
     /** 与 rows 一一对应的裁片稳定身份（几何身份：pieceId 或 pieceId#出现序号） */

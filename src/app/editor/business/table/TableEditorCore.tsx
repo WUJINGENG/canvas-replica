@@ -24,10 +24,9 @@
  *   L4 填充柄：选区右下角小方块，竖拖/横拖填充 —— 单格=复制；数值/日期=等差·逐日序列
  *   L5 撤销栈：表内 Ctrl+Z 撤销 / Ctrl+Y 重做（与画布全局撤销互不污染：
  *            容器带 data-canvas-shortcuts-ignore + Esc 两层拦截）
- *   L6 结构：右键菜单（复制行/插入行/标记锁定/删除行）/ 表头拖列宽（双击复位）/
+ *   L6 结构：右键菜单（复制行/插入行/删除行）/ 表头拖列宽（双击复位）/
  *            行号拖行高（双击复位）—— 写入走本项目现成 intent，不开第二通道
  *   L7 智能：候选词（全画布核对表学词频）/ 材料补全（改类别/名称按字典补，护手改列）
- *   L8 锁定：标记=锁定（禁编辑、成功色字）；填充/粘贴/删除遇到锁定行跳过
  *
  * 【画布特殊融合三条纪律】（都有实测依据）
  *   ① 手势归属：格子上的按下由让位表豁免舞台；卡片空白区放行 = 抓手拖卡；
@@ -52,7 +51,6 @@ import { businessOf, withBusiness } from "../types";
 import { ridOfUserRow, newUserRow } from "../../nodes/table/tableModel";
 import { tableRowSourceOf, type TableRowSource } from "./tableRowSource";
 import { resolveSelectionRect, type CellPosition, type SelectionRect } from "./selection-rect";
-import { VERIFIED_ROW_COLOR, isRowVerified, toggleRowsVerified } from "./verified-rows";
 import { candidatesFor, enterCompletes, type Vocab } from "./vocab";
 import { effectiveVocab, hydrateVocabEdits, loadCorpus, subscribeVocabEdits } from "./vocab-store";
 import { fillAfterCellEdit } from "./material-rules";
@@ -144,7 +142,6 @@ export function TableEditorCore({
     const rows = useMemo(() => rowSource.rowsOf(node), [rowSource, node]);
     const columns = rowSource.columns;
     const touchedColumns = businessOf(node)?.touchedColumns ?? {};
-    const verifiedRids = businessOf(node)?.verifiedRids ?? [];
 
     // ══════════ 写库：一切数据改动经这里（快照→落库，可撤可重做）══════════
     const commitRows = useCallback(
@@ -201,14 +198,6 @@ export function TableEditorCore({
         futureRef.current = stack.slice(0, -1);
         commitRows(stack[stack.length - 1]);
     }, [commitRows, rows]);
-
-    /** 业务状态行（touched/verified）写入：与行数据同表不同命名空间，单独走 withBusiness */
-    const patchBusiness = useCallback(
-        (patch: { touchedColumns?: Record<string, number[]>; verifiedRids?: string[] }) => {
-            doc.updateNode(node.id, (cur) => withBusiness(cur, { role: rowSource.role, ...patch }));
-        },
-        [doc, node.id],
-    );
 
     // ══════════ 选区：一个矩形模型统一所有选法（Excel 的选区就是矩形）══════════
     const [anchor, setAnchor] = useState<CellPosition | null>(null);
@@ -295,7 +284,6 @@ export function TableEditorCore({
             const fillCols = Math.max(selColsN, pasteCols);
             const nextRows = [...rows];
             const usedRids = new Set(nextRows.map((r) => r.rid));
-            /** 剪切重放：源区先按锁定行排除（锁定=不可编辑是铁律） */
             for (let rowOffset = 0; rowOffset < fillRows; rowOffset += 1) {
                 const targetIndex = selRect.r1 + rowOffset;
                 while (nextRows.length <= targetIndex) {
@@ -304,7 +292,6 @@ export function TableEditorCore({
                     nextRows.push({ rid, c: new Array<string>(columns.length).fill("") });
                 }
                 const target = nextRows[targetIndex];
-                if (isRowVerified(verifiedRids, target.rid)) continue; // 锁定行跳过
                 const c = [...target.c];
                 while (c.length < columns.length) c.push("");
                 const sourceRow = grid[rowOffset % pasteRows];
@@ -315,12 +302,12 @@ export function TableEditorCore({
                 }
                 nextRows[targetIndex] = { ...target, c, edited: true };
             }
-            /** 剪切模式：源矩形清空（跳过锁定行） */
+            /** 剪切模式：源矩形清空 */
             const mark = clipboardRef.current;
             if (mark?.mode === "cut") {
                 for (let r = mark.rect.r1; r <= mark.rect.r2; r += 1) {
                     const row = nextRows[r];
-                    if (!row || isRowVerified(verifiedRids, row.rid)) continue;
+                    if (!row) continue;
                     if (inRect(selRect, r, 0) && r >= selRect.r1 && r <= selRect.r2) continue; // 与目标重叠的行已被覆盖，不再清
                     const c = [...row.c];
                     for (let col = mark.rect.c1; col <= mark.rect.c2; col += 1) if (col < c.length) c[col] = "";
@@ -330,22 +317,21 @@ export function TableEditorCore({
             }
             commitWithHistory(nextRows);
         },
-        [columns.length, commitWithHistory, rows, selRect, verifiedRids],
+        [columns.length, commitWithHistory, rows, selRect],
     );
 
-    /** 清空选区内容（Delete —— 跳过锁定行） */
+    /** 清空选区内容（Delete） */
     const clearSelectionContent = useCallback(() => {
         if (!selRect) return;
         const nextRows = rows.map((row, rowIndex) => {
             if (rowIndex < selRect.r1 || rowIndex > selRect.r2) return row;
-            if (isRowVerified(verifiedRids, row.rid)) return row;
             const c = [...row.c];
             while (c.length < columns.length) c.push("");
             for (let col = selRect.c1; col <= selRect.c2; col += 1) c[col] = "";
             return { ...row, c };
         });
         commitWithHistory(nextRows);
-    }, [columns.length, commitWithHistory, rows, selRect, verifiedRids]);
+    }, [columns.length, commitWithHistory, rows, selRect]);
 
     // ══════════ 行多选（右键菜单的批量目标：行级语义与矩形并存不冲突）══════════
     const [selectedRows, setSelectedRows] = useState<Set<string>>(() => new Set());
@@ -471,12 +457,11 @@ export function TableEditorCore({
             if (readOnly) return;
             const row = rows[rowIndex];
             if (!row) return; // 末尾留白不是数据行
-            if (isRowVerified(verifiedRids, row.rid)) return; // 锁定行不许编辑
             /* 每次开始编辑都允许重新应用一次双击落点（否则第二次进编辑光标不会被设）*/
             caretAppliedRef.current = false;
             setEditing({ rid: row.rid, col: colIndex, value: initialValue, caret });
         },
-        [readOnly, rows, verifiedRids],
+        [readOnly, rows],
     );
 
     const focusTable = useCallback(() => {
@@ -519,7 +504,7 @@ export function TableEditorCore({
 
     /**
      * 键盘填充（Excel Ctrl+D 向下 / Ctrl+R 向右）：
-     * 选区内以**首行/首列为源**铺满其余（跳过锁定行）；单行/单列选区无对象 = 不响应。
+     * 选区内以**首行/首列为源**铺满其余；单行/单列选区无对象 = 不响应。
      */
     const fillSelectionByCopy = useCallback(
         (axis: "down" | "right") => {
@@ -531,7 +516,7 @@ export function TableEditorCore({
             let touched = false;
             for (let r = r1; r <= r2; r += 1) {
                 const row = nextRows[r];
-                if (!row || (axis === "down" && isRowVerified(verifiedRids, row.rid))) continue;
+                if (!row) continue;
                 for (let c = c1; c <= c2; c += 1) {
                     const src = axis === "down" ? nextRows[r1]?.c[c] : nextRows[r]?.c[c1];
                     if (src === undefined) continue;
@@ -542,7 +527,7 @@ export function TableEditorCore({
             }
             if (touched) commitWithHistory(nextRows);
         },
-        [commitWithHistory, rows, selRect, verifiedRids],
+        [commitWithHistory, rows, selRect],
     );
 
     // ══════════ 键盘唯一实现（表格容器与输入法代理共用）══════════
@@ -779,7 +764,7 @@ export function TableEditorCore({
         }
     });
 
-    // ══════════ 填充柄（L4）：选区右下角小方块；竖/横拖=复制或序列；锁定行跳过 ══════════
+    // ══════════ 填充柄（L4）：选区右下角小方块；竖/横拖=复制或序列 ══════════
     const [fill, setFill] = useState<FillState>(null);
     const fillRef = useRef<FillState>(null);
     fillRef.current = fill;
@@ -865,7 +850,6 @@ export function TableEditorCore({
                     nextRows.push({ rid, c: new Array<string>(columns.length).fill("") });
                 }
                 const row = nextRows[r];
-                if (isRowVerified(verifiedRids, row.rid)) continue; // 锁定行跳过（自定纪律）
                 const c = [...row.c];
                 while (c.length < columns.length) c.push("");
                 for (let col = c1; col <= c2; col += 1) {
@@ -878,7 +862,7 @@ export function TableEditorCore({
             commitWithHistory(nextRows);
             setRect(preview.r1, preview.c1, preview.r2, preview.c2);
         },
-        [columns.length, commitWithHistory, fillValueAt, rows, setRect, verifiedRids],
+        [columns.length, commitWithHistory, fillValueAt, rows, setRect],
     );
 
     /** 填充柄拖动：window 级 mousemove 命中格 → 更新预览（夹在表格网格内） */
@@ -1250,12 +1234,10 @@ export function TableEditorCore({
                         </tr>
                     ) : (
                         rows.map((row, rowIndex) => {
-                            const verified = isRowVerified(verifiedRids, row.rid);
                             return (
                                 <tr
                                     key={row.rid}
                                     data-rid={row.rid}
-                                    data-verified={verified ? "1" : undefined}
                                     className={selectedRows.has(row.rid) ? "review-row-selected" : ""}
                                     style={{ height: `${rowHOf(row.c, rowIndex)}px` }}
                                     onClick={(event) => {
@@ -1295,7 +1277,6 @@ export function TableEditorCore({
                                     <td
                                         className="review-row-head"
                                         data-row-head=""
-                                        style={verified ? { color: VERIFIED_ROW_COLOR } : undefined}
                                         onMouseDown={(event) => handleRowHeadDown(event, row.rid)}
                                         /**
                                          * 行号点击回调：用料表用它"回溯高亮模板图上的文字框"（用料对照复核）。
@@ -1367,7 +1348,6 @@ export function TableEditorCore({
                                                     isEditing ? "review-cell-editing" : "",
                                                     marked ? "review-cell-mark" : "",
                                                     fillPrev ? "review-cell-fill" : "",
-                                                    verified ? "review-cell-verified" : "",
                                                 ]
                                                     .filter(Boolean)
                                                     .join(" ")}
@@ -1631,18 +1611,6 @@ export function TableEditorCore({
                                   }}
                               >
                                   插入行{targetRowIds(rowMenu.rid).length > 1 ? ` ×${targetRowIds(rowMenu.rid).length}` : ""}
-                              </button>
-                              <div className="review-menu-sep" />
-                              <button
-                                  type="button"
-                                  role="menuitem"
-                                  className={isRowVerified(verifiedRids, rowMenu.rid) ? "on" : ""}
-                                  onClick={() => {
-                                      patchBusiness({ verifiedRids: toggleRowsVerified(verifiedRids, targetRowIds(rowMenu.rid)) });
-                                      setRowMenu(null);
-                                  }}
-                              >
-                                  {isRowVerified(verifiedRids, rowMenu.rid) ? "取消标记（解锁）" : "标记（锁定行）"}
                               </button>
                               <div className="review-menu-sep" />
                               <button

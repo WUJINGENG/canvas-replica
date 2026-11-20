@@ -485,21 +485,6 @@
 .review-table-editor .review-cell-anchor[data-v-11564ed9] {
     background: transparent;
 }
-/*
- * 锁定行（已核对）：成功色文字。
- * 2026-11-12 更正：这里的「已核对」概念与原来那个 #52992e **都不是标的的东西** ——
- * 我上一版注释写「源项目 VERIFIED_ROW_COLOR 同值语义」，那是**编造的出处**：
- * 标的里既没有这个常量名，也没有 #52992e 这个色（已全文检索确认）。
- * 现在改用项目既有的成功色令牌 var(--good)，深浅模式自动适配，
- * 并与下面 .review-row-menu button.danger 用 var(--danger) 成同一套语义色写法。
- */
-.review-table-editor .review-cell-verified[data-v-11564ed9] {
-    color: var(--good);
-}
-.review-table-editor tr[data-verified="1"] .review-row-head[data-v-11564ed9] {
-    color: var(--good);
-    font-weight: 650;
-}
 .review-table-editor .review-cell-value[data-v-11564ed9] {
     display: block;
     overflow: hidden;

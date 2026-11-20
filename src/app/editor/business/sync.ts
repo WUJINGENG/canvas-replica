@@ -232,7 +232,7 @@ export function syncWasteIntoReviews(
         let changed = false;
         /**
          * ★ 只改内容、**保留每行原有 rid**：补空余不是造新行，身份必须不变。
-         *   （这里若发新号，等于每补一次空余就把全表行身份换一遍 → 锁定标记/下游引用全断。
+ *   （这里若发新号，等于每补一次空余就把全表行身份换一遍 → 行身份/下游引用全断。
          *    卡片化之后这件事由结构保证：改的是 card.c，card.rid 原样带着走。）
          */
         const cards = cfg.rowCards.map((card, i) => {

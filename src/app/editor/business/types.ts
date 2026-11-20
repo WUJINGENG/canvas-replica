@@ -172,8 +172,6 @@ export type BusinessData = {
      * 业务命名空间口径放 business，源项目放 metadata）。
      */
     touchedColumns?: Record<string, number[]>;
-    /** 核对表：已标记（=锁定）的行 rid 列表（右键菜单「标记」写入；锁定行不可编辑） */
-    verifiedRids?: string[];
     /** 轮廓节点（自动提取）：来源/几何/参数/状态，见 BusinessContour */
     contour?: BusinessContour;
     /** 排版节点：参数/结果/手导容器（零件列表是派生的，不存） */

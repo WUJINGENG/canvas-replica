@@ -8,7 +8,7 @@
  *   · **用料表不识别**（没有运行态）：状态行显示「N 张核对表 · M 行」
  *
  * 与核对表共用同一个编辑内核（TableEditorCore）—— 只是数据源不同（sheetRowSource），
- * 所以选区/粘贴/撤销/填充/锁定/候选词/材料补全**手感天然一致**。
+ * 所以选区/粘贴/撤销/填充/候选词/材料补全**手感天然一致**。
  */
 import { useCallback, useEffect, useState } from "react";
 
@@ -140,7 +140,7 @@ export function SheetBizNode({ node }: NodeBodyProps) {
     }, [busy, canOperate, doc, node.id, rows]);
 
     /**
-     * 智能排序：只换顺序，不改内容（行身份仍是 rid，连体同步/锁定/回写都不受影响）。
+ * 智能排序：只换顺序，不改内容（行身份仍是 rid，连体同步/回写都不受影响）。
      * 类别→系统来自后端 category_systems（用户可维护），拉不到就按"查不到系统"处理（段 3 排最后）。
      */
     const onSort = useCallback(async () => {

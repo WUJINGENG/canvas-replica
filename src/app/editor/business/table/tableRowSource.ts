@@ -2,7 +2,7 @@
  * tableRowSource.ts —— 「表格卡的数据源」契约（内核与具体业务类型之间的唯一接缝）。
  *
  * 为什么需要它（2026-11-07 架构收口）：
- *   表格编辑内核有 1300+ 行（选区/粘贴/撤销/填充/锁定/候选词/材料补全），核对表与用料表**都要用**。
+ *   表格编辑内核有 1300+ 行（选区/粘贴/撤销/填充/候选词/材料补全），核对表与用料表**都要用**。
  *   如果内核直接写死"读 reviewRowsOf / 写 commitReviewRows / 角色 review / 候选词只学核对表"，
  *   用料表就只能复制一份内核 —— 那是最贵的重复（两份 1300 行，改一处漏一处）。
  *   所以：内核只认这个契约，具体类型各自实现一份。
@@ -29,7 +29,7 @@ export type TableRowSource = {
     /** 写行（唯一写入口，走各自的行存储） */
     commitRows: (node: NodeModel, rows: ReviewRow[]) => NodeModel;
 
-    /** 业务命名空间里的角色（写 touchedColumns / verifiedRids 时用） */
+    /** 业务命名空间里的角色（写 touchedColumns 时用） */
     role: BusinessRole;
 
     /**
