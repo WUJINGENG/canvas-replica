@@ -256,16 +256,27 @@ export function ImageBizNode({ node }: NodeBodyProps) {
 
     /**
      * 别的卡片在视口里的矩形 —— 自动避让用（不能压住核对表等）。
-     * 每次算窗位置时现取：卡片可拖动，缓存必然过期。
+     *
+     * ★ 2026-11-20 修正两处（第一版写错，整张卡当场渲染崩溃）：
+     *   ① 选择器属性名写错：卡片根元素用的是 **data-card-id**（NodeCard L237），
+     *      我写成了 data-node-id —— 那属性根本不存在，`querySelector` 遇到非法
+     *      选择器直接抛错 → 整张卡渲染失败（用户截图那个红框报错）。
+     *   ② 没做异常兜底：布局避让是**锦上添花**，它失败绝不能拖垮卡片渲染。
+     *      现在整体 try/catch：查不到/抛错就当"没有其他卡片"，退化成默认右侧。
      */
     const otherCards = useCallback((): { x: number; y: number; w: number; h: number }[] => {
         const out: { x: number; y: number; w: number; h: number }[] = [];
-        for (const n of doc.allNodes()) {
-            if (n.id === node.id) continue;
-            const el = document.querySelector("[data-node-id=" + "${n.id}" + "]") as HTMLElement | null;
-            if (!el) continue;
-            const r = el.getBoundingClientRect();
-            if (r.width > 0 && r.height > 0) out.push({ x: r.left, y: r.top, w: r.width, h: r.height });
+        try {
+            for (const n of doc.allNodes()) {
+                if (n.id === node.id) continue;
+                const el = document.querySelector(`[data-card-id="${n.id}"]`);
+                if (!(el instanceof HTMLElement)) continue;
+                const r = el.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0) out.push({ x: r.left, y: r.top, w: r.width, h: r.height });
+            }
+        } catch {
+            /* 布局查询失败 → 当作没有遮挡（宁可窗放默认位置，也不能让卡片崩）*/
+            return [];
         }
         return out;
     }, [doc, node.id]);
@@ -292,8 +303,13 @@ export function ImageBizNode({ node }: NodeBodyProps) {
             setWinPos(null);
             return;
         }
-        /* wrapRef 是图片显示区，取它**所属卡片**的位置（窗要贴着整张卡，不是贴着图片区）*/
-        const cardEl = el.closest(".node") as HTMLElement | null;
+        /*
+         * ★ 取**整张卡片**的位置（窗要贴着卡，不是贴着图片显示区）。
+         *   用 [data-card-id] 而不是 ".node"：卡片根元素的 class 由 node.classes 决定，
+         *   不是固定的 "node" —— 我第一版按 .node 找，根本找不到（会退化成图片区）。
+         *   data-card-id 是 NodeCard L237 写死的唯一标识，最可靠。
+         */
+        const cardEl = el.closest("[data-card-id]") as HTMLElement | null;
         const target = cardEl ?? el;
         const r = target.getBoundingClientRect();
         const size = lensSizeOf(lensZoom);
@@ -301,11 +317,23 @@ export function ImageBizNode({ node }: NodeBodyProps) {
         const viewportW = window.innerWidth;
         const viewportH = window.innerHeight;
 
-        /* ① 用户拖过 → 用记下的方位与偏移（同一次会话内所有图片共享）*/
-        const side = lensPref.side ?? pickLensSide({ card, size, others: otherCards(), viewportW, viewportH });
+        /* 默认方位；用户拖过就用记下的（同一次会话内所有图片共享）*/
+        let side = lensPref.side;
+        if (!side) {
+            /*
+             * 自动避让失败绝不能拖垮卡片渲染（布局避让是锦上添花）。
+             * 第一版这里抛错导致整张卡变成红色报错框（用户截图）——
+             * 现在兜底：查不到别的卡就用默认右侧。
+             */
+            try {
+                side = pickLensSide({ card, size, others: otherCards(), viewportW, viewportH });
+            } catch {
+                side = "right";
+            }
+        }
         const pos = lensPosAtSide({ card, size, side, offset: lensPref.offset, viewportW, viewportH });
         setWinPos(pos);
-    }, [activeBox, lensZoom, lensPref.side, lensPref.offset]);
+    }, [activeBox, lensZoom, lensPref.side, lensPref.offset, otherCards]);
 
     /** 拖动框（手动微调；拖动时停掉悬停跟随）*/
     const marqueeDragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null);
@@ -663,7 +691,8 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                          * 全画布共享同一份偏好 —— 用户拖一次，之后所有图片都按这个方位。
                          */
                         const el = wrapRef.current;
-                        const cardEl = el?.closest(".node") as HTMLElement | null;
+                        /* 同上面：用 [data-card-id]（.node 不是卡片根类，找不到）*/
+                        const cardEl = el?.closest("[data-card-id]") as HTMLElement | null;
                         const target = cardEl ?? el;
                         if (!target) return;
                         const r = target.getBoundingClientRect();

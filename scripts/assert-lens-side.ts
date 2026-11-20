@@ -139,7 +139,7 @@ const SIZE = 260;
 {
     const img = strip(read("src/app/editor/business/nodes/ImageBizNode.tsx"));
     ok("E1 窗位置计算不再用框的坐标（marqueeRect.x/y）", !/r\.left \+ marqueeRect\.x/.test(img));
-    ok("E2 用卡片矩形（closest .node）", /closest\("\.node"\)/.test(img));
+    ok("E2 用卡片矩形（closest [data-card-id]）", /closest\("\[data-card-id\]"\)/.test(img));
     ok("E3 用 pickLensSide 自动避让", /pickLensSide/.test(img));
     ok("E4 用 lensPosAtSide 按方位定位", /lensPosAtSide/.test(img));
     ok("E5 有 lensPref（方位偏好）", /const lensPref/.test(img));
@@ -150,6 +150,14 @@ const SIZE = 260;
     ok("E8 窗支持拖动（onMove）", /onMove\?:/.test(lens) && /onPointerDown/.test(lens));
     ok("E9 拖动有死区（防误拖）", /Math\.abs\(dx\) \+ Math\.abs\(dy\) < 3/.test(lens));
     ok("E10 点关闭按钮不会触发拖动", /closest\("button"\)/.test(lens));
+
+    /* ★ 2026-11-20 第一版在这里栽了两次，断言锁死（当时整张卡渲染崩溃）*/
+    ok("F1 ★用 data-card-id 找卡片（NodeCard L237 真实属性）", /data-card-id/.test(img), "写成 data-node-id = 属性不存在 → querySelector 抛错 → 整卡崩");
+    ok("F2 ★不用不存在的 data-node-id", !/data-node-id/.test(img));
+    ok("F3 ★不用 .node 类名（卡片根类由 node.classes 决定，不是固定 node）", !/closest\("\.node"\)/.test(img));
+    ok("F4 ★布局避让有异常兜底（失败不让卡片崩）", /catch \{[\s\S]{0,120}side = "right"/.test(img));
+    ok("F5 otherCards 内部有 try/catch 兜底", (() => { const m = img.match(/const otherCards = useCallback[\s\S]*?\}, \[doc, node\.id\]\);/); return !!m && /try \{/.test(m[0]) && /catch/.test(m[0]); })());
+    ok("F6 用 instanceof 判元素（不是直接当 HTMLElement 用）", /instanceof HTMLElement/.test(img));
 }
 
 console.log(`[放大窗方位] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);

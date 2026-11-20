@@ -126,7 +126,7 @@ var SIZE = 260;
 {
   const img = strip(read("src/app/editor/business/nodes/ImageBizNode.tsx"));
   ok("E1 \u7A97\u4F4D\u7F6E\u8BA1\u7B97\u4E0D\u518D\u7528\u6846\u7684\u5750\u6807\uFF08marqueeRect.x/y\uFF09", !/r\.left \+ marqueeRect\.x/.test(img));
-  ok("E2 \u7528\u5361\u7247\u77E9\u5F62\uFF08closest .node\uFF09", /closest\("\.node"\)/.test(img));
+  ok("E2 \u7528\u5361\u7247\u77E9\u5F62\uFF08closest [data-card-id]\uFF09", /closest\("\[data-card-id\]"\)/.test(img));
   ok("E3 \u7528 pickLensSide \u81EA\u52A8\u907F\u8BA9", /pickLensSide/.test(img));
   ok("E4 \u7528 lensPosAtSide \u6309\u65B9\u4F4D\u5B9A\u4F4D", /lensPosAtSide/.test(img));
   ok("E5 \u6709 lensPref\uFF08\u65B9\u4F4D\u504F\u597D\uFF09", /const lensPref/.test(img));
@@ -136,6 +136,15 @@ var SIZE = 260;
   ok("E8 \u7A97\u652F\u6301\u62D6\u52A8\uFF08onMove\uFF09", /onMove\?:/.test(lens) && /onPointerDown/.test(lens));
   ok("E9 \u62D6\u52A8\u6709\u6B7B\u533A\uFF08\u9632\u8BEF\u62D6\uFF09", /Math\.abs\(dx\) \+ Math\.abs\(dy\) < 3/.test(lens));
   ok("E10 \u70B9\u5173\u95ED\u6309\u94AE\u4E0D\u4F1A\u89E6\u53D1\u62D6\u52A8", /closest\("button"\)/.test(lens));
+  ok("F1 \u2605\u7528 data-card-id \u627E\u5361\u7247\uFF08NodeCard L237 \u771F\u5B9E\u5C5E\u6027\uFF09", /data-card-id/.test(img), "\u5199\u6210 data-node-id = \u5C5E\u6027\u4E0D\u5B58\u5728 \u2192 querySelector \u629B\u9519 \u2192 \u6574\u5361\u5D29");
+  ok("F2 \u2605\u4E0D\u7528\u4E0D\u5B58\u5728\u7684 data-node-id", !/data-node-id/.test(img));
+  ok("F3 \u2605\u4E0D\u7528 .node \u7C7B\u540D\uFF08\u5361\u7247\u6839\u7C7B\u7531 node.classes \u51B3\u5B9A\uFF0C\u4E0D\u662F\u56FA\u5B9A node\uFF09", !/closest\("\.node"\)/.test(img));
+  ok("F4 \u2605\u5E03\u5C40\u907F\u8BA9\u6709\u5F02\u5E38\u515C\u5E95\uFF08\u5931\u8D25\u4E0D\u8BA9\u5361\u7247\u5D29\uFF09", /catch \{[\s\S]{0,120}side = "right"/.test(img));
+  ok("F5 otherCards \u5185\u90E8\u6709 try/catch \u515C\u5E95", (() => {
+    const m = img.match(/const otherCards = useCallback[\s\S]*?\}, \[doc, node\.id\]\);/);
+    return !!m && /try \{/.test(m[0]) && /catch/.test(m[0]);
+  })());
+  ok("F6 \u7528 instanceof \u5224\u5143\u7D20\uFF08\u4E0D\u662F\u76F4\u63A5\u5F53 HTMLElement \u7528\uFF09", /instanceof HTMLElement/.test(img));
 }
 console.log(`[\u653E\u5927\u7A97\u65B9\u4F4D] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
 if (fail) process.exit(1);
