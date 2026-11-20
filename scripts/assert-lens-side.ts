@@ -160,5 +160,26 @@ const SIZE = 260;
     ok("F6 用 instanceof 判元素（不是直接当 HTMLElement 用）", /instanceof HTMLElement/.test(img));
 }
 
+/* ═══ G 点击钉住框（用户 2026-11-20：甲 + A + 换图不定住）═══ */
+{
+    const img = strip(read("src/app/editor/business/nodes/ImageBizNode.tsx"));
+
+    ok("G1 有 pinnedAt 状态（钉住位置）", /const \[pinnedAt, setPinnedAt\]/.test(img));
+    ok("G2 ★钉住是框的最高优先级（在 hoverAt 之前判）", (() => {
+        const m = img.match(/const marqueeRect = useMemo[\s\S]*?\}, \[[^\]]*\]\);/);
+        if (!m) return false;
+        const iPin = m[0].indexOf("pinnedAt &&");
+        const iHover = m[0].indexOf("hoverAt &&");
+        return iPin >= 0 && iHover > iPin;
+    })(), "钉住必须在悬停之前，否则鼠标一动就被覆盖");
+    ok("G3 ★钉住时不再写 hoverAt（甲：框完全不动）", /if \(pinnedAt\) return;/.test(img));
+    ok("G4 ★点击切换钉住/解除（A：再点一下）", /if \(pinnedAt\) \{[\s\S]{0,200}setPinnedAt\(null\)/.test(img));
+    ok("G5 解除时无缝跟上鼠标（用 lastHoverRef）", /lastHoverRef\.current/.test(img));
+    ok("G6 ★换图/换行清钉住（③：不要定住）", /setPinnedAt\(null\);\s*\n\s*lastHoverRef\.current = null;/.test(img));
+    ok("G7 点在框/按钮上不算点图片", /closest\("\.image-highlight-box, button"\)/.test(img));
+    ok("G8 ★图片区有 data-no-card-drag（否则 onClick 永远不触发）", /data-no-card-drag="1"[\s\S]{0,400}onClick=\{onWrapClick\}/.test(img));
+    ok("G9 钉住位置夹在图片显示区内（不会跑出图）", /clampCenter/.test(img));
+}
+
 console.log(`[放大窗方位] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);
 if (fail) process.exit(1);

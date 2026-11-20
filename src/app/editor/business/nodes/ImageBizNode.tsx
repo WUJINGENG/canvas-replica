@@ -184,6 +184,24 @@ export function ImageBizNode({ node }: NodeBodyProps) {
     const [hoverAt, setHoverAt] = useState<{ x: number; y: number } | null>(null);
     /** 拖动后的框（归一化）；null = 用 AI 的位置 */
     const [draftBox, setDraftBox] = useState<[number, number, number, number] | null>(null);
+    /**
+     * ★ 2026-11-20 框的**钉住位置**（用户口径：甲 + A + 换图不定住）
+     *
+     *   「用户通过鼠标移动模板图片上的透明矩形框调整定位的时候，
+     *     希望在定位好的地方点击后可以定住，然后用户可以移动放大窗」
+     *
+     * 语义（用户三选）：
+     *   甲  钉住后鼠标再动，框**完全不动**（要再点一下解除）
+     *   A   再点一下图片任意位置 → 解除，恢复跟随
+     *   ③   换图 / 换行不继承钉住状态（每次重新跟随）
+     *
+     * 为什么放在视图层、不进数据模型：
+     *   它只是"我这一眼要看哪儿"的临时状态，不是业务数据 ——
+     *   存进 business 会被撤销栈、复制画布、多人协作带去，语义就脏了。
+     */
+    const [pinnedAt, setPinnedAt] = useState<{ x: number; y: number } | null>(null);
+    /** 最后一次鼠标在图片上的位置（钉住时也记：解除时要无缝跟上）*/
+    const lastHoverRef = useRef<{ x: number; y: number } | null>(null);
     /** 放大倍数 */
     const [lensZoom, setLensZoom] = useState(DEFAULT_ZOOM);
 
@@ -191,6 +209,9 @@ export function ImageBizNode({ node }: NodeBodyProps) {
     useEffect(() => {
         setDraftBox(null);
         setHoverAt(null);
+        /* ★ 换图/换行不继承钉住（用户选③：不要定住）*/
+        setPinnedAt(null);
+        lastHoverRef.current = null;
     }, [doc.highlightedRid, attachment?.path]);
 
     /** 图片在容器里的实际显示区（补偿 object-fit:contain 的留白）*/
@@ -216,21 +237,35 @@ export function ImageBizNode({ node }: NodeBodyProps) {
     }, [highlightBox, displayRect]);
 
     /**
-     * 框在容器内的矩形。优先级：**悬停 > 拖过 > AI 位置**
+     * 框在容器内的矩形。优先级：**钉住 > 悬停 > 拖过 > AI 位置**
+     *
+     * ★ 2026-11-20 新增最高优先级「钉住」：
+     *   用户点一下图片 → 框定住（pinnedAt），鼠标再动也不变，
+     *   方便**一边把放大窗拖到顺手的位置、一边慢慢核对**（用户原话）。
+     *   再点一下 → 解除，恢复悬停跟随（用户选 A）。
      *
      * 悬停优先 = 淘宝体验；点行后鼠标未动时 hoverAt 为 null → 停在 AI 位置（吸附）。
      */
     const marqueeRect = useMemo(() => {
-        if (hoverAt && displayRect.w > 0) {
+        const clampCenter = (center: { x: number; y: number }) => {
             const { w, h } = marqueeSize;
-            const x = Math.min(Math.max(displayRect.x, hoverAt.x - w / 2), displayRect.x + displayRect.w - w);
-            const y = Math.min(Math.max(displayRect.y, hoverAt.y - h / 2), displayRect.y + displayRect.h - h);
-            return { x, y, w, h };
-        }
+            return {
+                x: Math.min(Math.max(displayRect.x, center.x - w / 2), Math.max(displayRect.x, displayRect.x + displayRect.w - w)),
+                y: Math.min(Math.max(displayRect.y, center.y - h / 2), Math.max(displayRect.y, displayRect.y + displayRect.h - h)),
+                w,
+                h,
+            };
+        };
+        /* ① 钉住：最高优先级，鼠标怎么动都不影响 */
+        if (pinnedAt && displayRect.w > 0) return clampCenter(pinnedAt);
+        /* ② 悬停跟随（淘宝体验）*/
+        if (hoverAt && displayRect.w > 0) return clampCenter(hoverAt);
+        /* ③ 拖过的框 */
         if (draftBox) return boxToRect(draftBox, displayRect);
+        /* ④ AI 给的位置 */
         if (highlightBox) return boxToRect(highlightBox, displayRect);
         return { x: 0, y: 0, w: 0, h: 0 };
-    }, [hoverAt, draftBox, highlightBox, marqueeSize, displayRect]);
+    }, [pinnedAt, hoverAt, draftBox, highlightBox, marqueeSize, displayRect]);
 
     /** 框对应的归一化 box（放大窗取图用）*/
     const activeBox = useMemo<[number, number, number, number] | null>(() => {
@@ -375,15 +410,55 @@ export function ImageBizNode({ node }: NodeBodyProps) {
         }
     }, []);
 
-    /** 鼠标在图片上移动 → 框跟随 */
+    /** 鼠标在图片上移动 → 框跟随（钉住时**不更新**，但记下位置备用）*/
     const onWrapMove = useCallback(
         (e: React.PointerEvent<HTMLSpanElement>) => {
-            /* 诊断：确认事件真的进来了（临时，验证后删）*/
             if (!(displayRect.w > 0)) return;
             const r = e.currentTarget.getBoundingClientRect();
-            setHoverAt({ x: e.clientX - r.left, y: e.clientY - r.top });
+            const at = { x: e.clientX - r.left, y: e.clientY - r.top };
+            /*
+             * ★ 钉住时**不写 hoverAt**（用户选甲：框完全不动）。
+             *   但仍要记住最新位置 —— 解除钉住时要立刻跟到鼠标当前处，
+             *   否则会「解除后框还停在上次位置、要动一下鼠标才跟上来」。
+             */
+            lastHoverRef.current = at;
+            if (pinnedAt) return;
+            setHoverAt(at);
         },
-        [displayRect.w, displayRect.h],
+        [displayRect.w, pinnedAt],
+    );
+
+    /**
+     * ★ 2026-11-20 点击图片 = 钉住 / 解除（用户选 甲 + A）
+     *
+     *   · 没钉住 → 钉在当前鼠标位置（没有 hoverAt 就用框当前中心）
+     *   · 已钉住 → 解除，恢复悬停跟随
+     *
+     * 为什么用 onClick 而不是 onPointerDown：
+     *   按下还可能是"拖卡"或"拖框"的起点，与点击语义冲突；
+     *   点击（按下+抬起、位移很小）才是用户的"我要定住这里"。
+     * 拖框上的按下已被 onMarqueeDown 拦下并 stopPropagation，不会走到这里。
+     */
+    const onWrapClick = useCallback(
+        (e: React.MouseEvent<HTMLSpanElement>) => {
+            /* 点在框/按钮/关闭键上 → 不是"点图片"，交给它们自己处理 */
+            if ((e.target as HTMLElement | null)?.closest(".image-highlight-box, button")) return;
+            if (!(displayRect.w > 0)) return;
+            if (pinnedAt) {
+                /* 解除：立刻接管鼠标当前位置，视觉上无缝 */
+                setPinnedAt(null);
+                setHoverAt(lastHoverRef.current);
+                return;
+            }
+            /* 钉住：优先用鼠标当前位置；没有（从没动过鼠标）就用框中心 */
+            const r = e.currentTarget.getBoundingClientRect();
+            const at = lastHoverRef.current ?? {
+                x: e.clientX - r.left,
+                y: e.clientY - r.top,
+            };
+            setPinnedAt(at);
+        },
+        [displayRect.w, pinnedAt],
     );
 
 
@@ -584,8 +659,23 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                     <span
                         className="asset-card-image-wrap"
                         ref={wrapRef}
+                        /**
+                         * ★ 2026-11-20 必须带 data-no-card-drag（否则 onClick 永远不触发）。
+                         *
+                         * 为什么：卡片的 onCardPointerDown 是把**原生事件直接函数调用**转发给画布的
+                         * （不经过 React 冒泡，子元素 stopPropagation 完全无效），
+                         * 而画布的拖卡分支会无条件 preventDefault ——
+                         * 浏览器收到 pointerdown 的 preventDefault 后**不再派发 click**。
+                         * 所以要让"点图片 = 钉住框"生效，必须在这里豁免拖卡
+                         * （EditorStage L2649 就是这么放过玻璃框的）。
+                         *
+                         * 副作用（可接受）：在图片区域按住拖动**不会拖走卡片** ——
+                         * 想拖卡请抓卡头/空白处，这与玻璃框的既有行为一致。
+                         */
+                        data-no-card-drag="1"
                         onPointerMove={onWrapMove}
                         onPointerLeave={() => setHoverAt(null)}
+                        onClick={onWrapClick}
                         {...V}
                     >
                         <img src={src} alt={attachment?.fileName || node.title} {...V} />

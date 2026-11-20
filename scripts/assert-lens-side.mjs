@@ -146,5 +146,23 @@ var SIZE = 260;
   })());
   ok("F6 \u7528 instanceof \u5224\u5143\u7D20\uFF08\u4E0D\u662F\u76F4\u63A5\u5F53 HTMLElement \u7528\uFF09", /instanceof HTMLElement/.test(img));
 }
+{
+  const img = strip(read("src/app/editor/business/nodes/ImageBizNode.tsx"));
+  ok("G1 \u6709 pinnedAt \u72B6\u6001\uFF08\u9489\u4F4F\u4F4D\u7F6E\uFF09", /const \[pinnedAt, setPinnedAt\]/.test(img));
+  ok("G2 \u2605\u9489\u4F4F\u662F\u6846\u7684\u6700\u9AD8\u4F18\u5148\u7EA7\uFF08\u5728 hoverAt \u4E4B\u524D\u5224\uFF09", (() => {
+    const m = img.match(/const marqueeRect = useMemo[\s\S]*?\}, \[[^\]]*\]\);/);
+    if (!m) return false;
+    const iPin = m[0].indexOf("pinnedAt &&");
+    const iHover = m[0].indexOf("hoverAt &&");
+    return iPin >= 0 && iHover > iPin;
+  })(), "\u9489\u4F4F\u5FC5\u987B\u5728\u60AC\u505C\u4E4B\u524D\uFF0C\u5426\u5219\u9F20\u6807\u4E00\u52A8\u5C31\u88AB\u8986\u76D6");
+  ok("G3 \u2605\u9489\u4F4F\u65F6\u4E0D\u518D\u5199 hoverAt\uFF08\u7532\uFF1A\u6846\u5B8C\u5168\u4E0D\u52A8\uFF09", /if \(pinnedAt\) return;/.test(img));
+  ok("G4 \u2605\u70B9\u51FB\u5207\u6362\u9489\u4F4F/\u89E3\u9664\uFF08A\uFF1A\u518D\u70B9\u4E00\u4E0B\uFF09", /if \(pinnedAt\) \{[\s\S]{0,200}setPinnedAt\(null\)/.test(img));
+  ok("G5 \u89E3\u9664\u65F6\u65E0\u7F1D\u8DDF\u4E0A\u9F20\u6807\uFF08\u7528 lastHoverRef\uFF09", /lastHoverRef\.current/.test(img));
+  ok("G6 \u2605\u6362\u56FE/\u6362\u884C\u6E05\u9489\u4F4F\uFF08\u2462\uFF1A\u4E0D\u8981\u5B9A\u4F4F\uFF09", /setPinnedAt\(null\);\s*\n\s*lastHoverRef\.current = null;/.test(img));
+  ok("G7 \u70B9\u5728\u6846/\u6309\u94AE\u4E0A\u4E0D\u7B97\u70B9\u56FE\u7247", /closest\("\.image-highlight-box, button"\)/.test(img));
+  ok("G8 \u2605\u56FE\u7247\u533A\u6709 data-no-card-drag\uFF08\u5426\u5219 onClick \u6C38\u8FDC\u4E0D\u89E6\u53D1\uFF09", /data-no-card-drag="1"[\s\S]{0,400}onClick=\{onWrapClick\}/.test(img));
+  ok("G9 \u9489\u4F4F\u4F4D\u7F6E\u5939\u5728\u56FE\u7247\u663E\u793A\u533A\u5185\uFF08\u4E0D\u4F1A\u8DD1\u51FA\u56FE\uFF09", /clampCenter/.test(img));
+}
 console.log(`[\u653E\u5927\u7A97\u65B9\u4F4D] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
 if (fail) process.exit(1);
