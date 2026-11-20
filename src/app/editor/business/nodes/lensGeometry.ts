@@ -113,3 +113,140 @@ export function stepZoom(current: number, deltaY: number): number {
     const next = current + (deltaY < 0 ? 0.5 : -0.5);
     return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(next * 2) / 2));
 }
+
+/* ══════════════════════════════════════════════════════════════════
+ * ★ 2026-11-20 放大窗的**方位记忆 + 自动避让**（用户定「按建议来」= 方案 A）
+ *
+ * 【为什么改】
+ *   原来窗的位置 = 「框的位置 + 14px」——框跟着鼠标跑，窗就满屏乱跑。
+ *   用户真实痛点：「放大弹窗位置不固定，核对时候挡住表格编辑」。
+ *   淘宝的窗其实是**固定占位**（图片右侧预留区），它旁边没有要紧内容；
+ *   我们的画布图片右边紧挨着核对表 → 照搬必然挡。
+ *
+ * 【方案 A：记住「方位」而不是坐标】
+ *   · 方位 = 相对**图片卡**的 right / left / top / bottom（4 选 1）
+ *   · 窗只看卡片位置，**不看框** → 框在图片内怎么动，窗都不动（位置固定）
+ *   · 用户拖动窗 → 记下最近的方位，全画布所有图片共享（拖一次永久生效）
+ *   · 首次自动避让：按 right → left → top → bottom 顺序挑第一个**不压别人**的
+ *
+ *   存方位而不是绝对坐标的好处：换图、缩放、滚动、平移都自动正确，
+ *   不会出现「拖好了换张图窗跑到视野外」。
+ * ══════════════════════════════════════════════════════════════════ */
+
+/** 放大窗方位（相对图片卡）*/
+export type LensSide = "right" | "left" | "top" | "bottom";
+
+/** 方位展示顺序：自动避让时按这个顺序试 */
+export const LENS_SIDE_ORDER: readonly LensSide[] = ["right", "left", "top", "bottom"];
+
+/** 窗与卡片之间的空隙 */
+const LENS_GAP = 14;
+
+/** 视口边缘留白 */
+const VIEWPORT_PAD = 8;
+
+export type RectLike = { x: number; y: number; w: number; h: number };
+
+/**
+ * 按方位算窗的视口坐标（左上角）。
+ *
+ * @param card   图片卡在**视口**里的矩形（getBoundingClientRect 结果）
+ * @param size   窗边长
+ * @param side   方位
+ * @param offset 沿主轴的微调量（用户拖动后记下的相对偏移；0 = 居中）
+ * @returns 视口坐标，已夹在屏幕内
+ */
+export function lensPosAtSide(args: {
+    card: RectLike;
+    size: number;
+    side: LensSide;
+    offset?: number;
+    viewportW: number;
+    viewportH: number;
+}): { x: number; y: number } {
+    const { card, size, side, viewportW, viewportH } = args;
+    const offset = Number.isFinite(args.offset) ? Number(args.offset) : 0;
+
+    /* 主轴（水平三选一 vs 垂直）*/
+    let x: number;
+    let y: number;
+    if (side === "right" || side === "left") {
+        x = side === "right" ? card.x + card.w + LENS_GAP : card.x - size - LENS_GAP;
+        /* 纵向：与卡片顶对齐 + 用户偏移 */
+        y = card.y + offset;
+    } else {
+        y = side === "bottom" ? card.y + card.h + LENS_GAP : card.y - size - LENS_GAP;
+        /* 横向：与卡片左对齐 + 用户偏移 */
+        x = card.x + offset;
+    }
+
+    /* 夹在视口内（窗不能跑到屏幕外）*/
+    return {
+        x: Math.max(VIEWPORT_PAD, Math.min(viewportW - size - VIEWPORT_PAD, x)),
+        y: Math.max(VIEWPORT_PAD, Math.min(viewportH - size - VIEWPORT_PAD, y)),
+    };
+}
+
+/** 两个矩形是否重叠（含少量容差：贴着不算压）*/
+function overlaps(a: RectLike, b: RectLike, pad = 0): boolean {
+    return (
+        a.x < b.x + b.w + pad &&
+        a.x + a.w > b.x - pad &&
+        a.y < b.y + b.h + pad &&
+        a.y + a.h > b.y - pad
+    );
+}
+
+/**
+ * 自动挑一个**不压住任何其他卡片**的方位。
+ *
+ * 用户口径的落地：「核对时不能挡住表格编辑」—— 所以避让的对象是
+ * **别的卡片**（尤其核对表），而不是"框"。
+ *
+ * @param others 其他卡片的视口矩形（调用方传入，本函数不认识节点类型 —— 保持纯函数）
+ * @returns 第一个不重叠的方位；全都重叠 → 返回 `right`（默认不折腾用户）
+ */
+export function pickLensSide(args: {
+    card: RectLike;
+    size: number;
+    others: readonly RectLike[];
+    viewportW: number;
+    viewportH: number;
+}): LensSide {
+    const { card, size, others, viewportW, viewportH } = args;
+    for (const side of LENS_SIDE_ORDER) {
+        const pos = lensPosAtSide({ card, size, side, viewportW, viewportH });
+        const box: RectLike = { x: pos.x, y: pos.y, w: size, h: size };
+        if (!others.some((o) => overlaps(box, o))) return side;
+    }
+    /* 四面都被挡（极 cramped 的布局）：用右侧，至少方向稳定可预期 */
+    return "right";
+}
+
+/**
+ * 拖动后的窗位置 → 最近的方位 + 偏移。
+ *
+ * 用户拖动窗后，我们**不存绝对坐标**，而是换算成「它靠近卡片的哪一边、
+ * 沿那边偏了多少」——这样换图/缩放/滚动都自动适配。
+ */
+export function sideFromDrag(args: {
+    card: RectLike;
+    pos: { x: number; y: number };
+    size: number;
+}): { side: LensSide; offset: number } {
+    const { card, pos, size } = args;
+    const cx = pos.x + size / 2;
+    const cy = pos.y + size / 2;
+    const cardCx = card.x + card.w / 2;
+    const cardCy = card.y + card.h / 2;
+    /* 与卡片中心的相对位置：水平差大 → 左右；垂直差大 → 上下 */
+    const dx = cx - cardCx;
+    const dy = cy - cardCy;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+        /* 横向方位：主轴是 y，偏移相对卡片顶 */
+        return { side: dx >= 0 ? "right" : "left", offset: Math.round(pos.y - card.y) };
+    }
+    /* 纵向方位：主轴是 x，偏移相对卡片左 */
+    return { side: dy >= 0 ? "bottom" : "top", offset: Math.round(pos.x - card.x) };
+}
+

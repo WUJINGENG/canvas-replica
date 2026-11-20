@@ -4021,8 +4021,14 @@ button.bom-alert:disabled {
     background: #fff;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
     overflow: hidden;
-    /* 窗自己不接收拖动（拖动在框上），只是显示 */
+    /* ★ 2026-11-20 窗可拖（用户要求）：整窗按下拖动，3px 死区内算点击 */
     pointer-events: auto;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+.lens-window[data-v-11564ed9]:active {
+    cursor: grabbing;
 }
 .lens-window-canvas[data-v-11564ed9] {
     display: block;

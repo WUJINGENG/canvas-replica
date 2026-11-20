@@ -32,7 +32,18 @@ import { attachmentPreviewUrl, kindOfPicked, pickFiles, readImageMeta, REPORT_AC
 import { getBackend } from "../../../platform/backend";
 import { isNodeBusy } from "../run";
 import { LensWindow } from "./LensWindow";
-import { DEFAULT_ZOOM, boxToRect, imageDisplayRect, lensSizeOf, rectToBox, stepZoom } from "./lensGeometry";
+import {
+    DEFAULT_ZOOM,
+    boxToRect,
+    imageDisplayRect,
+    lensPosAtSide,
+    lensSizeOf,
+    pickLensSide,
+    rectToBox,
+    sideFromDrag,
+    stepZoom,
+    type LensSide,
+} from "./lensGeometry";
 
 /** 重新识别图标（循环箭头；与项目其它图标同源做法：字符串 SVG 内联） */
 const RETRY_ICON =
@@ -229,22 +240,72 @@ export function ImageBizNode({ node }: NodeBodyProps) {
 
     /** 放大窗位置（视口坐标，fixed）*/
     const [winPos, setWinPos] = useState<{ x: number; y: number } | null>(null);
+
+    /**
+     * ★ 2026-11-20 放大窗的方位偏好（用户定方案 A：记方位不记坐标）。
+     * 存在本节点的 business 上：换图仍是同一套偏好，且随画布持久化。
+     * side=null 表示用户没拖过 → 走自动避让。
+     */
+    const lensPref = useMemo<{ side: LensSide | null; offset: number }>(() => {
+        const p = (businessOf(node) as { lensSide?: unknown; lensOffset?: unknown } | null) ?? null;
+        const s = String(p?.lensSide ?? "");
+        const side = s === "right" || s === "left" || s === "top" || s === "bottom" ? (s as LensSide) : null;
+        const off = Number(p?.lensOffset);
+        return { side, offset: Number.isFinite(off) ? off : 0 };
+    }, [node]);
+
+    /**
+     * 别的卡片在视口里的矩形 —— 自动避让用（不能压住核对表等）。
+     * 每次算窗位置时现取：卡片可拖动，缓存必然过期。
+     */
+    const otherCards = useCallback((): { x: number; y: number; w: number; h: number }[] => {
+        const out: { x: number; y: number; w: number; h: number }[] = [];
+        for (const n of doc.allNodes()) {
+            if (n.id === node.id) continue;
+            const el = document.querySelector("[data-node-id=" + "${n.id}" + "]") as HTMLElement | null;
+            if (!el) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width > 0 && r.height > 0) out.push({ x: r.left, y: r.top, w: r.width, h: r.height });
+        }
+        return out;
+    }, [doc, node.id]);
+
+    /**
+     * 放大窗位置（视口坐标，fixed）。
+     *
+     * ★ 2026-11-20 改为「锚定卡片 + 方位记忆 + 自动避让」（用户定方案 A）。
+     *
+     * 【为什么不再跟着框跑】
+     *   原来 = 框位置 + 14px。框跟着鼠标满图跑 → 窗满屏乱跑 →
+     *   用户实测「放大弹窗位置不固定，核对时候挡住表格编辑」。
+     *   淘宝的窗其实是固定占位（图片右侧预留区），它旁边没有要紧内容；
+     *   我们画布上图片右边紧挨核对表 → 照搬必然挡。
+     *
+     * 【现在】
+     *   · 只看**卡片**在视口的位置 + 记住的方位 → 框在图片内怎么动，窗都不动
+     *   · 首次自动避让：按 right→left→top→bottom 挑第一个不压别的卡的
+     *   · 用户拖动窗 → 换算出方位+偏移存起来（存方位不存坐标，换图/缩放不跑偏）
+     */
     useLayoutEffect(() => {
         const el = wrapRef.current;
-        if (!activeBox || !el || !(marqueeRect.w > 0)) {
+        if (!activeBox || !el) {
             setWinPos(null);
             return;
         }
-        const r = el.getBoundingClientRect();
+        /* wrapRef 是图片显示区，取它**所属卡片**的位置（窗要贴着整张卡，不是贴着图片区）*/
+        const cardEl = el.closest(".node") as HTMLElement | null;
+        const target = cardEl ?? el;
+        const r = target.getBoundingClientRect();
         const size = lensSizeOf(lensZoom);
-        /* 淘宝：窗在框右侧；右边放不下就翻到左侧 */
-        const rightX = r.left + marqueeRect.x + marqueeRect.w + 14;
-        const fits = rightX + size <= window.innerWidth - 8;
-        setWinPos({
-            x: fits ? rightX : Math.max(8, r.left + marqueeRect.x - size - 14),
-            y: Math.max(8, Math.min(window.innerHeight - size - 8, r.top + marqueeRect.y)),
-        });
-    }, [activeBox, marqueeRect, lensZoom]);
+        const card = { x: r.left, y: r.top, w: r.width, h: r.height };
+        const viewportW = window.innerWidth;
+        const viewportH = window.innerHeight;
+
+        /* ① 用户拖过 → 用记下的方位与偏移（同一次会话内所有图片共享）*/
+        const side = lensPref.side ?? pickLensSide({ card, size, others: otherCards(), viewportW, viewportH });
+        const pos = lensPosAtSide({ card, size, side, offset: lensPref.offset, viewportW, viewportH });
+        setWinPos(pos);
+    }, [activeBox, lensZoom, lensPref.side, lensPref.offset]);
 
     /** 拖动框（手动微调；拖动时停掉悬停跟随）*/
     const marqueeDragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null);
@@ -595,6 +656,27 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                     screenX={winPos.x}
                     screenY={winPos.y}
                     zoom={lensZoom}
+                    onMove={(pos) => {
+                        /**
+                         * 用户拖动窗 → 换算成「方位 + 偏移」存起来（存方位不存坐标：
+                         * 换图、缩放、滚动都自动适配，不会跑出视野）。
+                         * 全画布共享同一份偏好 —— 用户拖一次，之后所有图片都按这个方位。
+                         */
+                        const el = wrapRef.current;
+                        const cardEl = el?.closest(".node") as HTMLElement | null;
+                        const target = cardEl ?? el;
+                        if (!target) return;
+                        const r = target.getBoundingClientRect();
+                        const picked = sideFromDrag({
+                            card: { x: r.left, y: r.top, w: r.width, h: r.height },
+                            pos,
+                            size: lensSizeOf(lensZoom),
+                        });
+                        setWinPos(pos);
+                        doc.updateNode(node.id, (cur) =>
+                            withBusiness(cur, { lensSide: picked.side, lensOffset: picked.offset } as never),
+                        );
+                    }}
                     onClose={() => {
                         setHoverAt(null);
                         setDraftBox(null);

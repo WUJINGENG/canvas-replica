@@ -35,15 +35,64 @@ export type LensWindowProps = {
     screenY: number;
     /** 倍数（仅用于显示标注）*/
     zoom: number;
+    /**
+     * ★ 2026-11-20 拖动窗：拖完把**新的左上角视口坐标**回调出去。
+     *   调用方换算成「方位 + 偏移」持久化（存方位不存坐标，换图/缩放都不跑偏）。
+     *   没有这个回调 = 不可拖（只读场景）。
+     */
+    onMove?: (pos: { x: number; y: number }) => void;
     onClose: () => void;
 };
 
 export function LensWindow(props: LensWindowProps) {
-    const { src, box, naturalWidth, naturalHeight, size, screenX, screenY, zoom, onClose } = props;
+    const { src, box, naturalWidth, naturalHeight, size, screenX, screenY, zoom, onMove, onClose } = props;
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const imgRef = useRef<HTMLImageElement | null>(null);
     const [loaded, setLoaded] = useState(false);
     const [failed, setFailed] = useState(false);
+
+    /**
+     * ★ 2026-11-20 拖动窗（用户要求"用户可以拖动"）。
+     *
+     * 拖的是**整个窗**（窗上没有别的手柄，整个表面可拖会让"点内容"变成"拖走"，
+     * 所以只认窗的**左上角标签区**——但窗太小放不下标签，实际做法：
+     *   按下后移动超过 3px 才算拖动；没超过 = 点击（不影响关闭按钮）。
+     * 拖动中用本地 offset 即时跟手，松手才回调 onMove 落库（避免拖一次写几十次）。
+     */
+    const dragRef = useRef<{ sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
+    const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
+    const pos = dragPos ?? { x: screenX, y: screenY };
+
+    const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+        if (!onMove) return;
+        /* 关掉按钮上的拖动（点 × 应该是关闭，不是拖走）*/
+        if ((e.target as HTMLElement | null)?.closest("button")) return;
+        e.stopPropagation();
+        (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+        dragRef.current = { sx: e.clientX, sy: e.clientY, ox: pos.x, oy: pos.y, moved: false };
+    };
+    const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+        const d = dragRef.current;
+        if (!d) return;
+        e.stopPropagation();
+        const dx = e.clientX - d.sx;
+        const dy = e.clientY - d.sy;
+        if (!d.moved && Math.abs(dx) + Math.abs(dy) < 3) return; // 3px 死区：防误拖
+        d.moved = true;
+        setDragPos({ x: d.ox + dx, y: d.oy + dy });
+    };
+    const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+        const d = dragRef.current;
+        dragRef.current = null;
+        if (!d?.moved) {
+            setDragPos(null);
+            return;
+        }
+        e.stopPropagation();
+        const finalPos = dragPos ?? { x: d.ox + (e.clientX - d.sx), y: d.oy + (e.clientY - d.sy) };
+        setDragPos(null); // 交回上层算（上层会按方位重新定位）
+        onMove?.(finalPos);
+    };
 
     /* 加载原图（一次）*/
     useEffect(() => {
@@ -108,10 +157,16 @@ export function LensWindow(props: LensWindowProps) {
     return createPortal(
         <div
             className="lens-window"
-            style={{ left: screenX, top: screenY, width: size, height: size }}
+            style={{ left: pos.x, top: pos.y, width: size, height: size }}
             role="dialog"
             aria-label="文字放大窗"
-            onPointerDown={(e) => e.stopPropagation()}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={() => {
+                dragRef.current = null;
+                setDragPos(null);
+            }}
             {...V}
         >
             <canvas {...V} ref={canvasRef} className="lens-window-canvas" style={{ width: size, height: size }} />

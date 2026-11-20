@@ -1,0 +1,141 @@
+// scripts/assert-lens-side.ts
+import { readFileSync } from "node:fs";
+
+// src/app/editor/business/nodes/lensGeometry.ts
+var LENS_SIDE_ORDER = ["right", "left", "top", "bottom"];
+var LENS_GAP = 14;
+var VIEWPORT_PAD = 8;
+function lensPosAtSide(args) {
+  const { card, size, side, viewportW, viewportH } = args;
+  const offset = Number.isFinite(args.offset) ? Number(args.offset) : 0;
+  let x;
+  let y;
+  if (side === "right" || side === "left") {
+    x = side === "right" ? card.x + card.w + LENS_GAP : card.x - size - LENS_GAP;
+    y = card.y + offset;
+  } else {
+    y = side === "bottom" ? card.y + card.h + LENS_GAP : card.y - size - LENS_GAP;
+    x = card.x + offset;
+  }
+  return {
+    x: Math.max(VIEWPORT_PAD, Math.min(viewportW - size - VIEWPORT_PAD, x)),
+    y: Math.max(VIEWPORT_PAD, Math.min(viewportH - size - VIEWPORT_PAD, y))
+  };
+}
+function overlaps(a, b, pad = 0) {
+  return a.x < b.x + b.w + pad && a.x + a.w > b.x - pad && a.y < b.y + b.h + pad && a.y + a.h > b.y - pad;
+}
+function pickLensSide(args) {
+  const { card, size, others, viewportW, viewportH } = args;
+  for (const side of LENS_SIDE_ORDER) {
+    const pos = lensPosAtSide({ card, size, side, viewportW, viewportH });
+    const box = { x: pos.x, y: pos.y, w: size, h: size };
+    if (!others.some((o) => overlaps(box, o))) return side;
+  }
+  return "right";
+}
+function sideFromDrag(args) {
+  const { card, pos, size } = args;
+  const cx = pos.x + size / 2;
+  const cy = pos.y + size / 2;
+  const cardCx = card.x + card.w / 2;
+  const cardCy = card.y + card.h / 2;
+  const dx = cx - cardCx;
+  const dy = cy - cardCy;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return { side: dx >= 0 ? "right" : "left", offset: Math.round(pos.y - card.y) };
+  }
+  return { side: dy >= 0 ? "bottom" : "top", offset: Math.round(pos.x - card.x) };
+}
+
+// scripts/assert-lens-side.ts
+var pass = 0;
+var fail = 0;
+var ok = (n, c, extra) => {
+  if (c) pass += 1;
+  else {
+    fail += 1;
+    console.log(`  \u2717 ${n}${extra !== void 0 ? "  " + JSON.stringify(extra) : ""}`);
+  }
+};
+var read = (p) => readFileSync(p, "utf8");
+var strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+var VW = 1400;
+var VH = 900;
+var SIZE = 260;
+{
+  const card = { x: 400, y: 400, w: 340, h: 240 };
+  const right = lensPosAtSide({ card, size: SIZE, side: "right", viewportW: VW, viewportH: VH });
+  ok("A1 right\uFF1A\u5728\u5361\u7247\u53F3\u4FA7\uFF08+14 \u95F4\u9699\uFF09", right.x === 400 + 340 + 14, right);
+  const left = lensPosAtSide({ card, size: SIZE, side: "left", viewportW: VW, viewportH: VH });
+  ok("A2 left\uFF1A\u5728\u5361\u7247\u5DE6\u4FA7", left.x === 400 - SIZE - 14, left);
+  const top = lensPosAtSide({ card, size: SIZE, side: "top", viewportW: VW, viewportH: VH });
+  ok("A3 top\uFF1A\u5728\u5361\u7247\u4E0A\u65B9", top.y === 400 - SIZE - 14, top);
+  const bottom = lensPosAtSide({ card, size: SIZE, side: "bottom", viewportW: VW, viewportH: VH });
+  ok("A4 bottom\uFF1A\u5728\u5361\u7247\u4E0B\u65B9\uFF08\u672A\u89E6\u5E95\u65F6=\u5361\u5E95+14\uFF09", bottom.y === Math.min(400 + 240 + 14, VH - SIZE - 8), bottom);
+  const a = lensPosAtSide({ card, size: SIZE, side: "right", viewportW: VW, viewportH: VH });
+  const b = lensPosAtSide({ card, size: SIZE, side: "right", viewportW: VW, viewportH: VH });
+  ok("A5 \u2605\u540C\u5361\u7247\u540C\u65B9\u4F4D \u2192 \u4F4D\u7F6E\u6052\u5B9A\uFF08\u6846\u600E\u4E48\u52A8\u90FD\u4E0D\u5F71\u54CD\uFF09", a.x === b.x && a.y === b.y, { a, b });
+}
+{
+  const card = { x: 0, y: 0, w: 340, h: 240 };
+  const left = lensPosAtSide({ card, size: SIZE, side: "left", viewportW: VW, viewportH: VH });
+  ok("B1 \u8D34\u5DE6\u8FB9\u65F6 left \u65B9\u4F4D\u5939\u5230\u89C6\u53E3\u5185", left.x === 8, left);
+  const top = lensPosAtSide({ card, size: SIZE, side: "top", viewportW: VW, viewportH: VH });
+  ok("B2 \u8D34\u9876\u65F6 top \u65B9\u4F4D\u5939\u5230\u89C6\u53E3\u5185", top.y === 8, top);
+  const rightCard = { x: VW - 100, y: 100, w: 90, h: 100 };
+  const r = lensPosAtSide({ card: rightCard, size: SIZE, side: "right", viewportW: VW, viewportH: VH });
+  ok("B3 \u8D34\u53F3\u8FB9\u65F6\u5939\u5728\u5C4F\u5E55\u5185", r.x === VW - SIZE - 8, r);
+}
+{
+  const card = { x: 100, y: 100, w: 340, h: 240 };
+  const blocker = { x: 460, y: 80, w: 500, h: 600 };
+  const side = pickLensSide({ card, size: SIZE, others: [blocker], viewportW: VW, viewportH: VH });
+  ok("C1 \u2605\u53F3\u4FA7\u88AB\u6838\u5BF9\u8868\u6321\u4F4F \u2192 \u81EA\u52A8\u7FFB\u5230\u5DE6\u4FA7", side === "left", side);
+  const blockRight = { x: 460, y: 80, w: 500, h: 600 };
+  const blockLeft = { x: 0, y: 80, w: 90, h: 600 };
+  const side2 = pickLensSide({ card, size: SIZE, others: [blockRight, blockLeft], viewportW: VW, viewportH: VH });
+  ok("C2 \u5DE6\u53F3\u90FD\u88AB\u6321 \u2192 \u8BD5\u4E0A\u65B9", side2 === "top" || side2 === "bottom", side2);
+  const side3 = pickLensSide({ card, size: SIZE, others: [], viewportW: VW, viewportH: VH });
+  ok("C3 \u65E0\u963B\u6321 \u2192 \u9ED8\u8BA4\u53F3\u4FA7\uFF08\u6DD8\u5B9D\u540C\uFF09", side3 === "right", side3);
+  const all = [
+    { x: 460, y: 80, w: 500, h: 600 },
+    { x: 0, y: 80, w: 90, h: 600 },
+    { x: 100, y: 0, w: 340, h: 90 },
+    { x: 100, y: 350, w: 340, h: 500 }
+  ];
+  const side4 = pickLensSide({ card, size: SIZE, others: all, viewportW: VW, viewportH: VH });
+  ok("C4 \u56DB\u9762\u5168\u6321 \u2192 \u8FD4\u56DE\u786E\u5B9A\u65B9\u4F4D\uFF08\u53EF\u9884\u671F\uFF09", LENS_SIDE_ORDER.includes(side4), side4);
+}
+{
+  const card = { x: 100, y: 100, w: 340, h: 240 };
+  const r = sideFromDrag({ card, pos: { x: 500, y: 180 }, size: SIZE });
+  ok("D1 \u62D6\u5230\u53F3\u4FA7 \u2192 side=right", r.side === "right", r);
+  ok("D2 offset \u8BB0\u7684\u662F\u76F8\u5BF9\u5361\u7247\u9876\u7684\u504F\u79FB", r.offset === 80, r.offset);
+  const l2 = sideFromDrag({ card, pos: { x: -250, y: 150 }, size: SIZE });
+  ok("D3 \u62D6\u5230\u5DE6\u4FA7 \u2192 side=left", l2.side === "left", l2);
+  const b = sideFromDrag({ card, pos: { x: 150, y: 400 }, size: SIZE });
+  ok("D4 \u62D6\u5230\u4E0B\u65B9 \u2192 side=bottom", b.side === "bottom", b);
+  const t = sideFromDrag({ card, pos: { x: 150, y: -200 }, size: SIZE });
+  ok("D5 \u62D6\u5230\u4E0A\u65B9 \u2192 side=top", t.side === "top", t);
+  const pos0 = lensPosAtSide({ card, size: SIZE, side: "right", viewportW: VW, viewportH: VH });
+  const back = sideFromDrag({ card, pos: pos0, size: SIZE });
+  const pos1 = lensPosAtSide({ card, size: SIZE, side: back.side, offset: back.offset, viewportW: VW, viewportH: VH });
+  ok("D6 \u2605\u5F80\u8FD4\u4E00\u81F4\uFF08\u62D6\u5230\u7B97\u6CD5\u4F4D\u7F6E \u2192 \u518D\u7B97\u56DE\u6765\u4F4D\u7F6E\u4E0D\u53D8\uFF09", pos1.x === pos0.x && pos1.y === pos0.y, { pos0, pos1 });
+}
+{
+  const img = strip(read("src/app/editor/business/nodes/ImageBizNode.tsx"));
+  ok("E1 \u7A97\u4F4D\u7F6E\u8BA1\u7B97\u4E0D\u518D\u7528\u6846\u7684\u5750\u6807\uFF08marqueeRect.x/y\uFF09", !/r\.left \+ marqueeRect\.x/.test(img));
+  ok("E2 \u7528\u5361\u7247\u77E9\u5F62\uFF08closest .node\uFF09", /closest\("\.node"\)/.test(img));
+  ok("E3 \u7528 pickLensSide \u81EA\u52A8\u907F\u8BA9", /pickLensSide/.test(img));
+  ok("E4 \u7528 lensPosAtSide \u6309\u65B9\u4F4D\u5B9A\u4F4D", /lensPosAtSide/.test(img));
+  ok("E5 \u6709 lensPref\uFF08\u65B9\u4F4D\u504F\u597D\uFF09", /const lensPref/.test(img));
+  ok("E6 \u62D6\u52A8\u80FD\u843D\u5E93\uFF08updateNode \u5199 lensSide\uFF09", /lensSide/.test(img) && /lensOffset/.test(img));
+  ok("E7 \u4F9D\u8D56\u4E0D\u518D\u542B marqueeRect\uFF08\u6846\u52A8\u4E0D\u91CD\u7B97\uFF09", !/\}, \[activeBox, marqueeRect/.test(img));
+  const lens = strip(read("src/app/editor/business/nodes/LensWindow.tsx"));
+  ok("E8 \u7A97\u652F\u6301\u62D6\u52A8\uFF08onMove\uFF09", /onMove\?:/.test(lens) && /onPointerDown/.test(lens));
+  ok("E9 \u62D6\u52A8\u6709\u6B7B\u533A\uFF08\u9632\u8BEF\u62D6\uFF09", /Math\.abs\(dx\) \+ Math\.abs\(dy\) < 3/.test(lens));
+  ok("E10 \u70B9\u5173\u95ED\u6309\u94AE\u4E0D\u4F1A\u89E6\u53D1\u62D6\u52A8", /closest\("button"\)/.test(lens));
+}
+console.log(`[\u653E\u5927\u7A97\u65B9\u4F4D] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
+if (fail) process.exit(1);
