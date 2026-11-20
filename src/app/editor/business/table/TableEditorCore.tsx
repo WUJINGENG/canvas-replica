@@ -1380,18 +1380,34 @@ export function TableEditorCore({
                                             >
                                                 {isEditing ? (
                                                     <div className="review-edit-wrap" {...V}>
+                                                        {/*
+                                                          * ★ 2026-11-20 去掉裸 autoFocus（用户实测：双击单元格画布会跳动）。
+                                                          *
+                                                          * 为什么：autoFocus 由浏览器把聚焦元素滚进视口（scrollIntoView 语义），
+                                                          *   而表格在可缩放画布里，一滚就整块画布跳动 —— 核对时无法接受。
+                                                          * 做法：改为手动 focus({ preventScroll: true })，
+                                                          *   与本文件 L757/L776 的既有写法保持一致（项目已有这个防护惯例）。
+                                                          */}
                                                         <input
-                                                            autoFocus
                                                             ref={(el) => {
                                                                 editInputRef.current = el;
+                                                                if (!el) return;
+                                                                /* 聚焦但不滚动（只在这一元素首次拿到时做）*/
+                                                                if (!caretAppliedRef.current) {
+                                                                    try {
+                                                                        el.focus({ preventScroll: true });
+                                                                    } catch {
+                                                                        /* 忽略：某些浏览器对未挂载元素会抛 */
+                                                                    }
+                                                                }
                                                                 /**
                                                                  * 把双击落点（caret）真正应用到输入框。
-                                                                 * 不应用的话 autoFocus 后光标位置由浏览器决定（通常在末尾或全选），
+                                                                 * 不应用的话光标位置由浏览器决定（通常在末尾或全选），
                                                                  * 而候选词按"光标前的前缀"匹配 → 前缀会是整段原文 → 候选恒为空
                                                                  * （2026-11-13 排查到的一处确定缺陷）。
                                                                  * 只在**首次挂载**时设一次，避免每次渲染都重置用户光标。
                                                                  */
-                                                                if (el && typeof editing.caret === "number" && !caretAppliedRef.current) {
+                                                                if (typeof editing.caret === "number" && !caretAppliedRef.current) {
                                                                     caretAppliedRef.current = true;
                                                                     const at = Math.max(0, Math.min(editing.caret, el.value.length));
                                                                     try {

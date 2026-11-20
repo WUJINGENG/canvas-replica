@@ -149,5 +149,10 @@ var strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "
   ok("F2 \u70B9\u884C\u4ECD\u8BBE\u7F6E\u9AD8\u4EAE\uFF08\u653E\u5927\u955C\u6570\u636E\u6E90\u4E0D\u4E22\uFF09", /setHighlightedRid/.test(highlightBody));
   ok("F3 \u53CC\u51FB\u4E0D\u89E6\u53D1\u70B9\u884C\uFF08detail \u5224\u65AD\uFF09", /event\.detail > 1\) return;/.test(table));
 }
+{
+  const table = strip(read("src/app/editor/business/table/TableEditorCore.tsx"));
+  ok("G1 \u7F16\u8F91\u6846\u4E0D\u7528\u88F8 autoFocus\uFF08\u4F1A\u6EDA\u52A8\u753B\u5E03\uFF09", !/^\s+autoFocus\s*$/m.test(table));
+  ok("G2 \u7F16\u8F91\u6846\u7528 preventScroll \u805A\u7126", /focus\(\{ preventScroll: true \}\)/.test(table));
+}
 console.log(`[\u7535\u5546\u653E\u5927\u955C] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
 if (fail) process.exit(1);

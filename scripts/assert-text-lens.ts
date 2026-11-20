@@ -179,5 +179,16 @@ const strip = (s: string) =>
      */
     ok("F3 双击不触发点行（detail 判断）", /event\.detail > 1\) return;/.test(table));
 }
+/* ══════ G 编辑聚焦不得滚动画布（用户 2026-11-20：首次双击仍跳动）══════ */
+{
+    const table = strip(read("src/app/editor/business/table/TableEditorCore.tsx"));
+    /*
+     * autoFocus 由浏览器把聚焦元素滚进视口（scrollIntoView 语义）。
+     * 表格在可缩放画布里，一滚就整块画布跳动 —— 核对时无法接受。
+     * 项目既有写法统一用 focus({ preventScroll: true })（本文件多处已有）。
+     */
+    ok("G1 编辑框不用裸 autoFocus（会滚动画布）", !/^\s+autoFocus\s*$/m.test(table));
+    ok("G2 编辑框用 preventScroll 聚焦", /focus\(\{ preventScroll: true \}\)/.test(table));
+}
 console.log(`[电商放大镜] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);
 if (fail) process.exit(1);
