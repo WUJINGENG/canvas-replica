@@ -333,10 +333,21 @@ export function tableConfigOf(node: NodeModel): TableConfig {
                       rid: String((originRaw as { rid?: unknown }).rid ?? ""),
                   }
                 : undefined;
+        /*
+         * ★ 2026-11-20：`touched`（手改过的列）同样必须读出来保留。
+         *   本函数是**挑字段**写法（上面 src/box/origin 都栽过同一个坑），
+         *   新加的字段不在这里搬一次 → 读一次就丢 → 材料补全把手改列重新覆盖。
+         *   ⚠ 规则：**行上加字段，这里必须同步加**（顺序：rid → c → box → touched → src → origin）。
+         */
+        const touchedRaw = (card as { touched?: unknown }).touched;
+        const touched = Array.isArray(touchedRaw)
+            ? touchedRaw.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n >= 0)
+            : undefined;
         rowCards.push({
             rid,
             c: normalizeCells(Array.isArray(o.c) ? o.c : []),
             ...(box ? { box } : {}),
+            ...(touched && touched.length ? { touched } : {}),
             ...(src && src.nodeId && src.identity ? { src } : {}),
             ...(origin && origin.reviewNodeId && origin.rid ? { origin } : {}),
         });

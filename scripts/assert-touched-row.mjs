@@ -226,10 +226,13 @@ function tableConfigOf(node) {
       reviewNodeId: String(originRaw.reviewNodeId ?? ""),
       rid: String(originRaw.rid ?? "")
     } : void 0;
+    const touchedRaw = card.touched;
+    const touched = Array.isArray(touchedRaw) ? touchedRaw.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n >= 0) : void 0;
     rowCards.push({
       rid,
       c: normalizeCells(Array.isArray(o.c) ? o.c : []),
       ...box ? { box } : {},
+      ...touched && touched.length ? { touched } : {},
       ...src2 && src2.nodeId && src2.identity ? { src: src2 } : {},
       ...origin && origin.reviewNodeId && origin.rid ? { origin } : {}
     });
