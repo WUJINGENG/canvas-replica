@@ -33,7 +33,8 @@
     "check:bind": "node scripts/assert-bind.mjs",
     "check:group": "node scripts/assert-group.mjs",
     "check:lens": "esbuild scripts/assert-text-lens.ts --bundle --platform=node --format=esm --outfile=scripts/assert-text-lens.mjs --alias:@=./src && node scripts/assert-text-lens.mjs",
-    "check:gate": "esbuild scripts/assert-edit-gate.ts --bundle --platform=node --format=esm --outfile=scripts/assert-edit-gate.mjs --alias:@=./src && node scripts/assert-edit-gate.mjs"
+    "check:gate": "esbuild scripts/assert-edit-gate.ts --bundle --platform=node --format=esm --outfile=scripts/assert-edit-gate.mjs --alias:@=./src && node scripts/assert-edit-gate.mjs",
+    "check:organize": "esbuild scripts/assert-organize.ts --bundle --platform=node --format=esm --outfile=scripts/assert-organize.mjs --alias:@=./src && node scripts/assert-organize.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.3",

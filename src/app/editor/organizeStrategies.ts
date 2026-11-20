@@ -12,10 +12,14 @@
  *
  * 【默认值即行为保证】`directed` 不在这里实现，直接交回 `organizeCanvas` 的原算法，
  *   所以不加策略时表现与以前**完全一致**。
+ *
+ * 【依赖】只引 `name-category.detectFromFileName`（同为纯函数，类别 owner 在那边）——
+ *   本文件不重写类别规则，只消费。方向单向：策略层 → 类别层。
  */
+import { detectFromFileName } from "./business/dxf/name-category.js";
 
-/** 排布策略。`directed` = 标的原算法（按连线分层）；其余三种是补充的整齐排布 */
-export type OrganizeStrategy = "directed" | "horizontal" | "vertical" | "grid";
+/** 排布策略。`directed` = 标的原算法（按连线分层）；其余是补充的整齐排布 */
+export type OrganizeStrategy = "directed" | "horizontal" | "vertical" | "grid" | "byCategory";
 
 /** 策略参数（默认值全部取自源项目） */
 export type OrganizeOptions = {
@@ -27,14 +31,19 @@ export type OrganizeOptions = {
     gridColumns?: number;
 };
 
-/** 参与排布的卡（只需要几何） */
-export type ArrangeCard = { id: string; x: number; y: number; w: number; h: number };
+/**
+ * 参与排布的卡（只需要几何 + 文件名）。
+ * fileName 只给 `byCategory` 用（→ 类别）；其余策略不读它。
+ * 由 cardProjections.toOrganizeCard 从 params.business.attachment.fileName 搬运进来。
+ */
+export type ArrangeCard = { id: string; x: number; y: number; w: number; h: number; fileName?: string };
 
 /**
- * 点击循环顺序（UI 每点一次换一种，四种循环）。
+ * 点击循环顺序（UI 每点一次换一种）。
  * 顺序把标的原算法放第一位：第一次点 = 与以前完全一样，用户不用怕点坏。
+ * byCategory 放最后（新增，用户 2026-11-20：图片多时按材料类别竖向聚拢）。
  */
-export const STRATEGY_CYCLE: readonly OrganizeStrategy[] = ["directed", "horizontal", "vertical", "grid"];
+export const STRATEGY_CYCLE: readonly OrganizeStrategy[] = ["directed", "horizontal", "vertical", "grid", "byCategory"];
 
 /** 策略的中文名（按钮/提示用） */
 export const STRATEGY_LABEL: Record<OrganizeStrategy, string> = {
@@ -42,7 +51,11 @@ export const STRATEGY_LABEL: Record<OrganizeStrategy, string> = {
     horizontal: "水平一排",
     vertical: "纵向一列",
     grid: "网格排列",
+    byCategory: "按类别聚拢",
 };
+
+/** 认不出类别的卡归到这一列，且永远排在最后（用户口径：不丢任何卡）*/
+const UNCATEGORIZED = "未分类";
 
 const DEFAULT_GAP_X = 120;
 const DEFAULT_GAP_Y = 80;
@@ -94,6 +107,45 @@ export function arrangeByStrategy(
         for (const c of [...cards].sort(byYOrder)) {
             result.set(c.id, { x: minX, y });
             y += c.h + gapY;
+        }
+        return result;
+    }
+
+    /*
+     * ── 按类别聚拢（用户 2026-11-20：图片多就乱，按材料类别竖向成列归拢）──
+     *   · 每个类别 = 一**列**；列内按原始 y 从上往下排（竖向，用户明确要竖向）
+     *   · 列与列之间按该列第一张卡的**原始 x** 从左往右排 —— 保持用户原有的左右顺序，
+     *     不让整理把"本来在左边的类别"随机甩到右边
+     *   · 认不出类别的卡归「未分类」，且**永远排最后一列**（用户口径：不丢任何卡）
+     *   · 类别判断只用 name-category 的 detectFromFileName（唯一 owner），这里不重写规则
+     */
+    if (strategy === "byCategory") {
+        const groups = new Map<string, ArrangeCard[]>();
+        for (const c of cards) {
+            const cat = detectFromFileName(c.fileName ?? "").category || UNCATEGORIZED;
+            const bucket = groups.get(cat);
+            if (bucket) bucket.push(c);
+            else groups.set(cat, [c]);
+        }
+        /* 列顺序：未分类垫底；其余按"该列最小原始 x"从左往右 */
+        const orderedCats = [...groups.keys()].sort((a, b) => {
+            if (a === UNCATEGORIZED) return 1;
+            if (b === UNCATEGORIZED) return -1;
+            const ax = Math.min(...(groups.get(a) as ArrangeCard[]).map((c) => c.x));
+            const bx = Math.min(...(groups.get(b) as ArrangeCard[]).map((c) => c.x));
+            return ax - bx || a.localeCompare(b);
+        });
+        let x = minX;
+        for (const cat of orderedCats) {
+            const members = groups.get(cat) as ArrangeCard[];
+            /* 列内竖向：按原始 y 从上往下（同 y 再按 x、id 稳定）*/
+            const colW = Math.max(...members.map((c) => c.w));
+            let yy = minY;
+            for (const c of [...members].sort(byYOrder)) {
+                result.set(c.id, { x, y: yy });
+                yy += c.h + gapY;
+            }
+            x += colW + gapX;
         }
         return result;
     }

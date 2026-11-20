@@ -52,6 +52,12 @@ export function toGeoCard(node: NodeModel | undefined | null): GeoCard | null {
  *   （connections 不经过卡片投影 —— 它是文档级数据，调用点直接传 doc.connections。）
  */
 export function toOrganizeCard(node: NodeModel): OrganizeCard {
+    /*
+     * fileName 供 `byCategory` 策略推类别（列 = 材料类别）。
+     * 这里只做**搬运**（从 params.business.attachment.fileName 取出），
+     * 类别判断留给 organizeStrategies 调 detectFromFileName —— 投影不判断。
+     */
+    const biz = (node.params as { business?: { attachment?: { fileName?: string } } } | undefined)?.business;
     return {
         id: node.id,
         x: node.x,
@@ -61,6 +67,7 @@ export function toOrganizeCard(node: NodeModel): OrganizeCard {
         kind: node.kind,
         groupId: node.groupId ?? null,
         params: (node.params ?? {}) as { protocolParams?: Record<string, unknown> },
+        fileName: biz?.attachment?.fileName,
     };
 }
 

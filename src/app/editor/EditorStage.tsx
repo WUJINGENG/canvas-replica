@@ -275,9 +275,11 @@ export function EditorStage({
     /** 按 id 取当前坐标（拖卡基准用） */
     const positions = derivePositions(nodes);
     /**
-     * 一键整理的策略游标：**每点一次换一种**，四种循环
-     *   directed（标的原算法）→ horizontal → vertical → grid → 回到 directed
+     * 一键整理的策略游标：**每点一次换一种**，五种循环
+     *   directed（标的原算法）→ horizontal → vertical → grid → byCategory → 回到 directed
      * 放 ref 而不是 state：它只影响下一次点击，不需要触发重渲染。
+     * ★ 2026-11-20 加 byCategory（按类别聚拢）：图片多时按材料类别竖向归拢，用户点按钮切换。
+     *   按钮文案通用（"一键整理"），点到的模式由 toast 用 STRATEGY_LABEL 显示，不写死种类。
      */
     const organizeStrategyIdxRef = useRef(0);
     /** 拖卡起点快照（**多张卡**的起点表；源码 L64773-64786 origin 就是选中集合的起点表） */
@@ -1987,7 +1989,7 @@ export function EditorStage({
      */
     const runOrganize = (scopeIds?: string[]) => {
         const nodeById = new Map(nodes.map((n) => [n.id, n]));
-        /* 点一次换一种排布，四种循环；第一下仍是标的原算法（按连线分层）*/
+        /* 点一次换一种排布，五种循环；第一下仍是标的原算法（按连线分层）*/
         const strategy = STRATEGY_CYCLE[organizeStrategyIdxRef.current % STRATEGY_CYCLE.length];
         organizeStrategyIdxRef.current += 1;
         /*

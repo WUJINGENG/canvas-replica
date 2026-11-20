@@ -8,6 +8,8 @@ export type OrganizeCard = {
     kind?: string;
     groupId?: string | null;
     params?: { protocolParams?: Record<string, unknown> };
+    /** 文件名（仅 byCategory 策略据此推类别；由 toOrganizeCard 搬运）*/
+    fileName?: string;
 };
 export type OrganizeConnection = { from: string; to: string };
 export type OrganizeResult = {
@@ -16,8 +18,8 @@ export type OrganizeResult = {
     /** 位置更新（源码 Jh(be, x, y)） */
     updates?: Array<{ id: string; x: number; y: number }>;
 };
-/** 排布策略（directed = 标的原算法；其余三种为补充的整齐排布） */
-export type OrganizeStrategy = "directed" | "horizontal" | "vertical" | "grid";
+/** 排布策略（directed = 标的原算法；其余为补充的整齐排布） */
+export type OrganizeStrategy = "directed" | "horizontal" | "vertical" | "grid" | "byCategory";
 
 /** 策略参数（默认值取自源项目：横向 120 / 纵向 80 / 网格列数 ceil(√n)） */
 export type OrganizeOptions = {
