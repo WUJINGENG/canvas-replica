@@ -744,22 +744,30 @@
     transform: rotate(90deg);
 }
 /* ── Excel 件（2026-11-07 重构追加）── */
-/* 填充柄：选区右下角实心小方块（Excel 招牌件） */
-/* 填充柄：Excel 那个贴在外框右下角的小方块（白底蓝边、十字光标） */
-/* 填充柄（Excel 口径）：视觉 6px 实心方块、中心压选区角点；
-   外面再套 4px 透明命中圈（content-box 只画中心方块）—— 总命中 14px，
-   差几像素也按得中（旧版 6px 无容错 = 用户报"按不动/没生效"主因之一） */
+/*
+ * 填充柄（Excel 口径，2026-11-20 减重）：
+ *   · 视觉 7px 实心方块 + 1.5px 白描边（Excel 同款，白边让它在任何底色上都看得清）
+ *   · 中心压选区右下角（位置由 JS 的 offset 系算，这里只管形状）
+ *   · 命中区用 ::before 扩到 15px —— **不改视觉尺寸**，只扩热区（原来靠 padding+background-clip
+ *     撑命中圈，会让视觉中心和几何位置差 4px，看起来没压住角）
+ *   · 用户定乙：平时不显示，鼠标靠近选区右下角才出现（交互更轻）
+ */
 .review-fill-handle[data-v-11564ed9] {
     position: absolute;
-    width: 6px;
-    height: 6px;
-    padding: 4px;
-    box-sizing: content-box;
+    width: 7px;
+    height: 7px;
+    box-sizing: border-box;
     background: var(--review-selection);
-    background-clip: content-box;
-    border: 0;
+    border: 1.5px solid var(--solid);
+    border-radius: 1px;
     z-index: 6;
     cursor: crosshair;
+}
+/* 命中热区：以控件为中心扩到 15×15，鼠标差几像素也能按中（不影响视觉）*/
+.review-fill-handle[data-v-11564ed9]::before {
+    position: absolute;
+    content: "";
+    inset: -4px;
 }
 /* 拖动填充计数徽标（Excel 拖动时"填充 N 格"同款反馈） */
 .review-fill-badge {

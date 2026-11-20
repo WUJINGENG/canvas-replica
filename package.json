@@ -38,7 +38,8 @@
     "check:touched": "esbuild scripts/assert-touched-row.ts --bundle --platform=node --format=esm --outfile=scripts/assert-touched-row.mjs --alias:@=./src && node scripts/assert-touched-row.mjs",
     "check:copyrow": "esbuild scripts/assert-copy-row.ts --bundle --platform=node --format=esm --outfile=scripts/assert-copy-row.mjs --alias:@=./src && node scripts/assert-copy-row.mjs",
     "check:copyroot": "esbuild scripts/assert-copy-row-to-root.ts --bundle --platform=node --format=esm --outfile=scripts/assert-copy-row-to-root.mjs --alias:@=./src && node scripts/assert-copy-row-to-root.mjs",
-    "check:delrow": "esbuild scripts/assert-delete-row.ts --bundle --platform=node --format=esm --outfile=scripts/assert-delete-row.mjs --alias:@=./src && node scripts/assert-delete-row.mjs"
+    "check:delrow": "esbuild scripts/assert-delete-row.ts --bundle --platform=node --format=esm --outfile=scripts/assert-delete-row.mjs --alias:@=./src && node scripts/assert-delete-row.mjs",
+    "check:fillhandle": "esbuild scripts/assert-fill-handle.ts --bundle --platform=node --format=esm --outfile=scripts/assert-fill-handle.mjs --alias:@=./src && node scripts/assert-fill-handle.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.3",

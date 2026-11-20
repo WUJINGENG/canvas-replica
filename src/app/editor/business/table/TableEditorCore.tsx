@@ -204,8 +204,33 @@ export function TableEditorCore({
     const selectingRef = useRef(false);
     const downPosRef = useRef<{ x: number; y: number } | null>(null);
     const tableWrapRef = useRef<HTMLDivElement | null>(null);
+    /**
+     * ★ 2026-11-20：填充柄重算的两个触发器（原来完全没有 —— 漂移主因②）
+     *   · scrollTick：表格内部滚动 → 柄要跟着单元格走
+     *   · sizeTick  ：容器/窗口尺寸变化（拖列宽、拖行高、resize）→ 柄位置要重算
+     * 用递增数字而不是直接读 scrollTop：React 需要"值变了"才知道要重算。
+     */
+    const [scrollTick, setScrollTick] = useState(0);
+    const [sizeTick, setSizeTick] = useState(0);
+    /** 上一次算出的柄位置：该单元格滚出视口时沿用，避免柄闪没（漂移根因③）*/
+    const lastHandlePosRef = useRef<{ x: number; y: number } | null>(null);
+    /** 鼠标是否靠近选区右下角（用户定乙：悬停才显填充柄）*/
+    const [nearFillCorner, setNearFillCorner] = useState(false);
     /** 拖选松手 350ms 内不响应双击（防浏览器把拖选尾判成 dblclick —— 源项目实测坑，保留） */
     const suppressDblRef = useRef(0);
+
+    /**
+     * ★ 2026-11-20：容器尺寸变化（拖列宽/行高、窗口 resize、进全屏）→ 填充柄重算。
+     *   原来没有任何监听，尺寸一变柄就停在旧位置（漂移主因②）。
+     *   用 ResizeObserver 而不是 window.resize：拖列宽不会触发 window.resize。
+     */
+    useEffect(() => {
+        const wrap = tableWrapRef.current;
+        if (!wrap || typeof ResizeObserver === "undefined") return;
+        const ro = new ResizeObserver(() => setSizeTick((n) => n + 1));
+        ro.observe(wrap);
+        return () => ro.disconnect();
+    }, []);
 
     useEffect(() => {
         const stop = (event: MouseEvent) => {
@@ -1123,21 +1148,49 @@ export function TableEditorCore({
     const totalPx = ROW_HEAD_W + pxW.reduce((a, w) => a + w, 0) + ACTIONS_W;
     const pct = (w: number) => `${((w / totalPx) * 100).toFixed(4)}%`;
 
-    /** 填充柄屏幕位置：选区（含预览）右下角（相对容器偏移） */
+    /**
+     * 填充柄位置：选区（含预览）右下角。
+     *
+     * ★ 2026-11-20 修「位置漂移」的三个根因（用户实测）：
+     *   ① **坐标系混用**：原来 `cr.right - wr.left + scrollLeft` ——
+     *      `getBoundingClientRect()` 返回的是**已被画布 scale 缩放**的视口坐标，
+     *      而 `scrollLeft` 是**未缩放的原始像素**。两者相加，画布一缩放就偏。
+     *      改用 `offsetLeft/offsetTop + offsetWidth/offsetHeight`：
+     *      纯 layout 坐标，**不受 transform/scale/scroll 影响**（offsetParent = 表格容器）。
+     *   ② **依赖漏项**：原来只依赖 [fill, selRect, rows.length]，
+     *      滚动、拖列宽、窗口 resize 都不重算 → 柄停在旧位置。
+     *      现在把滚动量/容器尺寸也纳入依赖（下面 scrollTick / sizeTick）。
+     *   ③ **按坐标串查 DOM**：`querySelector(td[data-cell="r:c"])` 在该格被滚出视口时返回 null
+     *      → 柄消失。offset 系同样要先找到该 td，但找不到时**保留上一次位置**而不是消失。
+     *
+     * 单位：offset 系是 CSS 像素 = 柄的定位单位，**不需要任何换算**。
+     */
     const handlePos = useMemo(() => {
         const rect = fill?.preview ?? selRect;
         if (!rect || !rows.length) return null;
-        const cell = tableWrapRef.current?.querySelector(`td[data-cell="${rect.r2}:${rect.c2}"]`);
-        if (!cell || !tableWrapRef.current) return null;
-        const cr = cell.getBoundingClientRect();
-        const wr = tableWrapRef.current.getBoundingClientRect();
-        // 滚动偏移：cell 在滚动容器内，用 offsetLeft 系更稳 —— 这里直接用矩形差 + scrollLeft
-        // 柄盒 14px（视觉 6px 居中 + 透明命中圈 4px）：让**视觉方块中心**压在
-        // 选区外框角点（inset 2px → 角在 cr.right-2），盒左上 = 角 -2 + … = right-9
-        const x = cr.right - wr.left + tableWrapRef.current.scrollLeft - 9;
-        const y = cr.bottom - wr.top + tableWrapRef.current.scrollTop - 9;
-        return { x, y };
-    }, [fill, selRect, rows.length]);
+        const wrap = tableWrapRef.current;
+        if (!wrap) return null;
+        const cell = wrap.querySelector(`td[data-cell="${rect.r2}:${rect.c2}"]`) as HTMLElement | null;
+        if (!cell) return lastHandlePosRef.current; // 滚出视口：保持上一帧位置，不闪没
+        /*
+         * offset 系相对 offsetParent。td 的 offsetParent 是最近的定位祖先，
+         * 可能不是 wrap（table 有 position:relative 时是 table）。
+         * 用「cell 相对于 wrap」的累计偏移：offsetLeft 链一路加，直到 wrap。
+         */
+        let x = 0;
+        let y = 0;
+        let el: HTMLElement | null = cell;
+        while (el && el !== wrap) {
+            x += el.offsetLeft;
+            y += el.offsetTop;
+            el = el.offsetParent as HTMLElement | null;
+        }
+        /* 柄中心压在选区右下角；柄 7px，故减 3.5px（视觉贴角，不探出太多被裁）*/
+        const pos = { x: x + cell.offsetWidth - 3.5, y: y + cell.offsetHeight - 3.5 };
+        lastHandlePosRef.current = pos;
+        return pos;
+        /* scrollTick/sizeTick：滚动与容器尺寸变化时重算（原来漏了这两项 = 漂移主因）*/
+    }, [fill, selRect, rows.length, scrollTick, sizeTick]);
 
     /** 拖动中的填充计数徽标（Excel 的「填充 N 个单元格」反馈 —— 用户此前以为没生效就因缺它） */
     const fillBadgeText = useMemo(() => {
@@ -1177,6 +1230,26 @@ export function TableEditorCore({
             className={["table-node-grid", "scrollable", "review-table-editor", variant === "fullscreen" ? "review-table-fullscreen" : "", rootClassName ?? ""].filter(Boolean).join(" ")}
             tabIndex={0}
             data-canvas-shortcuts-ignore=""
+            /**
+             * ★ 2026-11-20：滚动 / 尺寸变化 → 让填充柄重算位置（原来没有任何监听 = 漂移主因②）。
+             *   只递增一个数字：handlePos 的依赖含它，值一变就重算（成本仅一次 useMemo）。
+             */
+            onScroll={() => setScrollTick((n) => n + 1)}
+            /**
+             * ★ 2026-11-20（用户定乙：悬停才显）：鼠标**靠近选区右下角**才显示填充柄，移开隐藏。
+             *   判定用屏幕距离（12px 容差），不做 DOM 测量 —— 避免又一次坐标系统混用。
+             */
+            onMouseMove={(event) => {
+                if (!selRect) return;
+                const wrap = tableWrapRef.current;
+                if (!wrap) return;
+                const rect = fill?.preview ?? selRect;
+                const cell = wrap.querySelector(`td[data-cell="${rect.r2}:${rect.c2}"]`) as HTMLElement | null;
+                if (!cell) return;
+                const cr = cell.getBoundingClientRect();
+                setNearFillCorner(Math.abs(event.clientX - cr.right) <= 12 && Math.abs(event.clientY - cr.bottom) <= 12);
+            }}
+            onMouseLeave={() => setNearFillCorner(false)}
             onKeyDown={(event) => {
                 if (handleTableKey(event)) {
                     event.preventDefault();
@@ -1600,7 +1673,7 @@ export function TableEditorCore({
             </table>
 
             {/* 填充柄：选区右下角小方块（Excel 招牌件） */}
-            {handlePos && !readOnly ? (
+            {(nearFillCorner || fill) && handlePos && !readOnly ? (
                 <div
                     className="review-fill-handle"
                     style={{ left: handlePos.x, top: handlePos.y }}
