@@ -20,7 +20,7 @@
  *   精确命中仍然赢 —— 用户明确对准某个口时不该被"智能"改掉。
  */
 import type { BusinessRole } from "./types";
-import { BUSINESS_ROLE_OF_TYPE, businessRoleOfType } from "./businessFlow";
+import { BUSINESS_ROLE_OF_TYPE, businessRoleOfType, GROUP_NODE_TYPE } from "./businessFlow";
 import { BUSINESS_NODE_SPECS } from "./nodes";
 import { portCompatibility } from "../portCompatibility";
 /** 数据形态的唯一真相定义（flow/source.ts:50）—— 这里只引用，不另列一份 */
@@ -106,6 +106,16 @@ export function pickLinkPorts(
     targetInputs: readonly { id: string; type?: string; multiple?: boolean }[],
     hint?: { fromPort?: string; toPort?: string },
 ): { fromPort: string; toPort: string } | null {
+    /*
+     * ★ 2026-11-20 兜底：如果上游类型还是组（`builtin.group`），这里直接返回 null，
+     *   而不是静默走完再报"没有合法端口"。
+     *
+     * 为什么要显式挡：组的类型必须由调用方先穿透（upstreamTypeOf）。
+     *   静默的后果是浏览器实测那样 —— 角色对、端口清单对，但类型是 group，
+     *   最终报一句"没有合法端口"，看不出真正原因。现在给出可定位的明确信号。
+     *   （正常情况下调用方已经穿透，走不到这里；这是最后一道防线。）
+     */
+    if (upstreamType === GROUP_NODE_TYPE) return null;
     const role = businessRoleOfType(upstreamType);
     const contract = contractOfType(targetType);
     const kinds = kindContracts();
@@ -213,4 +223,138 @@ export function roleOfType(nodeType: string): BusinessRole | null {
 /** 目标节点有没有声明过入口契约（= 值不值得做吸附）*/
 export function hasPortContract(nodeType: string): boolean {
     return contractOfType(nodeType).size > 0;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+ * ★ 2026-11-20 **端口清单的唯一解析入口**（组穿透在这里做，一处生效）
+ *
+ * ══════════ 问题（用户实测：核对表打组连不上轮廓）══════════
+ *   「组」是纯容器（用户口径：组不改变任何业务逻辑和流程，只是集中连线而已）。
+ *   所以任何业务问题都要**穿透到成员**去答 —— 这一点原先在四处各写一份：
+ *     ① roleOf（角色校验）      ✅ 有穿透
+ *     ② 右键「连接到」          ✅ 有穿透
+ *     ③ 数据流 producers        ✅ 有穿透
+ *     ④ 拖线挑端口              ❌ **没穿透** ← 用户报的就是这条
+ *   而 ④ 没穿透的直接原因是：组卡是内置类型，**没有 pluginDefinition**
+ *   → 调用方 `if (fromDef && toDef)` 判空直接跳过 → toPort 恒为空
+ *   → 轮廓卡收不到数据（线画得出来，但没挂到对的口上）。
+ *
+ * ══════════ 修法（删层，不是加层）══════════
+ *   把「节点 → 它作为上游的端口清单」收敛成**这一个函数**：
+ *     · 单卡 → 自己的 pluginDefinition.outputs / 注册表定义
+ *     · 组卡 → **穿透到成员**，按端口 id 去重后返回
+ *   三条路径（拖线 / 右键建下游 / 吸附）以后都调它，不再各自解释"组是什么"。
+ *   新增下游节点类型时，不用再为组单独想一遍。
+ *
+ * ══════════ 为什么必须按 id 去重 ══════════
+ *   三张核对表各有一份相同的 outputs（实测：`[{id:"rows"}]`）。
+ *   直接拼接会得到 3 个同 id 的 `rows` 口 → pickLinkPorts 里 `find` 命中第一个，
+ *   看似能用，但端口清单与 UI 画的**一个**组出口对不上，是隐患。
+ *   去重后：组永远只有成员类型的那一组口（1 个 rows），与"组代表成员输出"一致。
+ *
+ * ══════════ 稳定性（用户问「是否漂移」，这里给保证）══════════
+ *   · 成员角色唯一性由**建组/入组强制**保证（groupRules.evaluateGroupMembers
+ *     拒绝混角色、commitGroupMembership 的 canDropIntoGroup 拦入组）
+ *     → 组内成员类型必然一致 → 端口清单必然一致 → **不存在"多个答案"**
+ *   · 空组 → 空清单（无业务语义，连不出线，符合预期）
+ *   · 成员进出组 → 每次现算，不缓存 → 不会出现"组还指着旧成员"
+ * ══════════════════════════════════════════════════════════════════ */
+
+/**
+ * 解析「这个节点作为上游，业务上是什么类型」—— **唯一实现**（组穿透）。
+ *
+ * ══════════ 为什么必须有它（2026-11-20 实测定案）══════════
+ *   `pickLinkPorts` 内部第一句就是 `businessRoleOfType(upstreamType)`，
+ *   而组卡的 nodeType 是 **`"builtin.group"`** → 查表得 `null` → `allowed()` 恒 false
+ *   → 所有端口对都不合法 → 返回 null → 用户看到「没有合法端口」。
+ *
+ *   我第一版只把「端口清单」穿透了，**类型没穿透** —— 于是：
+ *     ✅ 角色校验 acceptsRole = true（那处用 roleOf 穿透了）
+ *     ✅ 上游端口清单 = [{id:"rows"}]（upstreamPortsOf 穿透了）
+ *     ❌ pickLinkPorts("builtin.group", ...) → null（类型没穿透）
+ *   浏览器实测日志就是这么暴露的：三样里两样对、一样错，照样连不上。
+ *
+ *   教训：**角色、类型、端口清单是同一件事（组=成员）的三个投影，
+ *   必须从同一个穿透入口出来**，否则漏一个就前功尽弃。
+ *
+ * @param node 上游节点（可以是组）
+ * @param all  画布全部节点（组需要它找成员）
+ * @returns 业务类型（组 → 第一个成员的 nodeType；单卡 → 自己）；解析不出返回空串
+ */
+export function upstreamTypeOf(
+    node: { id: string; kind?: string; nodeType?: string } | null | undefined,
+    all: readonly { id: string; groupId?: string; kind?: string; nodeType?: string }[] = [],
+): string {
+    if (!node) return "";
+    if (node.kind !== "group") return String(node.nodeType ?? "");
+    /* 组 → 成员类型。建组/入组强制同角色，所以取第一个成员就是全组的答案。*/
+    const member = all.find((n) => n.groupId === node.id && n.kind !== "group");
+    return String(member?.nodeType ?? "");
+}
+
+/** 端口清单里的一个端口（只取连线需要的字段） */
+export type UpstreamPort = { id: string; title?: string; type?: string; multiple?: boolean };
+
+/**
+ * 解析「这个节点作为上游，有哪些输出端口可用」—— **唯一实现**。
+ *
+ * @param node  上游节点（可以是组）
+ * @param all   画布全部节点（组要靠它找成员；不传则组按空处理）
+ * @returns 端口清单（组已穿透 + 按 id 去重）；无端口返回空数组
+ */
+export function upstreamPortsOf(
+    node: { id: string; kind?: string; nodeType?: string; pluginDefinition?: unknown } | null | undefined,
+    all: readonly { id: string; groupId?: string; kind?: string; pluginDefinition?: unknown; nodeType?: string }[] = [],
+): UpstreamPort[] {
+    if (!node) return [];
+
+    /* ① 组 → 穿透到成员（成员同角色，清单必然一致；仍按 id 去重防重复声明）*/
+    if (node.kind === "group") {
+        const members = all.filter((n) => n.groupId === node.id && n.kind !== "group");
+        const merged: UpstreamPort[] = [];
+        const seen = new Set<string>();
+        for (const m of members) {
+            for (const port of ownPortsOf(m)) {
+                if (seen.has(port.id)) continue;
+                seen.add(port.id);
+                merged.push(port);
+            }
+        }
+        return merged;
+    }
+
+    /* ② 单卡 → 自己的端口 */
+    return ownPortsOf(node);
+}
+
+/** 单个节点自己的输出端口（内部用；不对外，避免绕过组穿透）*/
+function ownPortsOf(node: { nodeType?: string; pluginDefinition?: unknown }): UpstreamPort[] {
+    /* 业务卡：端口声明在 pluginDefinition.outputs（注册表定义快照）*/
+    const def = node.pluginDefinition as { outputs?: UpstreamPort[] } | null | undefined;
+    if (def?.outputs) return def.outputs.map((o) => ({ ...o }));
+
+    /* 兜底：按 nodeType 从注册表定义取（组/内置类型走不到这里，但老数据可能没有快照）*/
+    const t = String(node.nodeType ?? "");
+    if (!t) return [];
+    const spec = BUSINESS_NODE_SPECS.find((s) => s.definition.type === t);
+    return (spec?.definition.outputs ?? []).map((o) => ({ ...o }));
+}
+
+/**
+ * 解析「这个节点作为下游，有哪些输入端口可用」—— 同样组穿透。
+ *
+ * 组按用户口径（甲）**没有输入口**：组是"把成员捆起来统一往外送"，
+ * 不是能进能出的容器。所以这里对组返回空 —— 这是**明确设计**，不是漏了。
+ */
+export function downstreamPortsOf(
+    node: { id: string; kind?: string; nodeType?: string; pluginDefinition?: unknown } | null | undefined,
+): UpstreamPort[] {
+    if (!node) return [];
+    if (node.kind === "group") return []; // 组无输入（用户口径甲）
+    const def = node.pluginDefinition as { inputs?: UpstreamPort[] } | null | undefined;
+    if (def?.inputs) return def.inputs.map((o) => ({ ...o }));
+    const t = String(node.nodeType ?? "");
+    if (!t) return [];
+    const spec = BUSINESS_NODE_SPECS.find((s) => s.definition.type === t);
+    return (spec?.definition.inputs ?? []).map((o) => ({ ...o }));
 }

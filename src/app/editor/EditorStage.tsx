@@ -66,7 +66,7 @@ import { reparseDxfNode } from "./business/dxf/reparse";
 import { migrateAllBusiness } from "./business/migrate";
 import { businessOf, BUSINESS_ROLE_LABEL, type BusinessRole } from "./business/types";
 import { layoutModelOf } from "./business/flow/queries";
-import { pickLinkPorts } from "./business/connectionSnap";
+import { pickLinkPorts, upstreamPortsOf, downstreamPortsOf } from "./business/connectionSnap";
 /* ★ 2026-11-20：business/groupLinks.ts（折叠成员出边）已整体删除 —— 容器语义下
  *   打组/入组/出组不碰连线，折叠函数失去存在意义（一对一连线被折叠会丢路由、串数据）。
  *   归属变化的传播走 flow/canvasChange.ts 的 diffGroupMembership（见下方传播 effect）。 */
@@ -1077,6 +1077,12 @@ export function EditorStage({
             const first = roles[0]!;
             return roles.every((r) => r === first) ? first : null;
         },
+        /**
+         * ★ 2026-11-20：给拖线层提供全部节点 —— 组卡要穿透成员取端口。
+         * 组卡没有自己的 pluginDefinition（内置类型），不穿透就挑不出端口，
+         * 用户实测「核对表打组无法实现组线连接轮廓卡片」就是这条没接上。
+         */
+        allNodes: () => nodes,
         onSelectCard: (cid) => setSelection([cid]),
         onSelectCardAtStart: (cid) => { if (!selection.includes(cid)) setSelection([cid]); },
         /**
@@ -1917,17 +1923,25 @@ export function EditorStage({
              *
              * `toPort` 用挑出来的真实端口（如核对表的 `rows`），线才能挂到目标卡口上。
              */
+            /**
+             * ★ 2026-11-20：端口清单改走**唯一入口**（与拖线同一份实现）。
+             *
+             * 原来这里自己算了一遍「组 → 成员 → effType → memberDef」，
+             * 而拖线那处没算 —— 同一件事两处各写一次，漏一处就是
+             * 「右键能连、拖线连不上」（用户实测的正是拖线这条路）。
+             * 现在两边都调 upstreamPortsOf / downstreamPortsOf：
+             *   · 组 → 穿透到成员端口（按 id 去重）
+             *   · 单卡 → 自己的端口
+             * 角色仍用 businessNodesOf 穿透（组=成员，语义不变）。
+             */
             const isGroup = src.kind === "group";
             const member = isGroup ? businessNodesOf(src, nodes)[0] : null;
             const effType = String(member?.nodeType ?? src.nodeType ?? "");
-            const srcDef = (src as { pluginDefinition?: { outputs?: { id: string; title?: string; type?: string }[] } | null }).pluginDefinition;
-            const memberDef = (member as { pluginDefinition?: { outputs?: { id: string; title?: string; type?: string }[] } | null } | null)?.pluginDefinition;
-            const toDef = (placed as { pluginDefinition?: { inputs?: { id: string; title?: string; type?: string }[] } | null }).pluginDefinition;
             const chosen = pickLinkPorts(
                 effType,
                 type,
-                isGroup ? (memberDef?.outputs ?? []) : (srcDef?.outputs ?? []),
-                toDef?.inputs ?? [],
+                upstreamPortsOf(src, nodes),
+                downstreamPortsOf(placed),
                 {},
             );
             if (chosen) {

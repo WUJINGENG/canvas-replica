@@ -39,7 +39,7 @@ import type { PaintConnection } from "./useConnectionPainter";
  * 不再在本文件直接调 portCompatibility —— 那只是它的类型判据部分，
  * 少了端口契约（accepts）那一半，正是"DXF 的几何被塞进排样数据口"的来路。
  */
-import { pickLinkPorts, contractOfType } from "./business/connectionSnap";
+import { pickLinkPorts, contractOfType, upstreamPortsOf, downstreamPortsOf, upstreamTypeOf } from "./business/connectionSnap";
 
 /** 卡片在屏幕上的矩形（卡片级吸附用）*/
 type CardRect = { cardId: string; left: number; top: number; right: number; bottom: number };
@@ -110,6 +110,8 @@ export function useConnectionDrag(args: {
      * 不传 = 不做角色契约校验（保持 hook 可独立使用；现有调用方都已传）。
      */
     roleOf?: (cardId: string) => string | null;
+    /** 画布全部节点（组穿透成员用：组卡没有自己的 pluginDefinition）*/
+    allNodes?: () => readonly { id: string; groupId?: string; kind?: string; nodeType?: string; pluginDefinition?: unknown }[];
     /** 源码 Ve.value = [目标]：建线后选中目标卡 */
     onSelectCard?: (id: string) => void;
     /** 源码 cs(e.id)：按下端口先选中源卡 */
@@ -409,8 +411,33 @@ export function useConnectionDrag(args: {
          *   组没有自己的端口清单（`fromDef` 为空）→ 端口对沿用用户拖拽的，
          *   但**角色契约仍然校验** —— 这才是"组也要守规矩"。
          */
-        const fromDef = (from as { pluginDefinition?: { id?: string; outputs?: { id: string; title?: string; type?: string }[] } | null }).pluginDefinition;
-        const toDef = (to as { pluginDefinition?: { inputs?: { id: string; title?: string; type?: string }[] } | null }).pluginDefinition;
+        /**
+         * ★ 2026-11-20：端口清单改走**唯一入口** `upstreamPortsOf` / `downstreamPortsOf`。
+         *
+         * 为什么必须换掉原来这两行：
+         *   原来直接读 `from.pluginDefinition` —— 组卡是内置类型，**没有 pluginDefinition**
+         *   → `fromDef` 为空 → 下面 `if (fromDef && toDef)` 整段跳过
+         *   → `toPort` 恒为空 → 核对表组连轮廓时线画得出来、但挂不到 rows 口，
+         *     轮廓收不到数据（用户实测：「核对表打组无法实现组线连接轮廓卡片」）。
+         *   而同一件事在 roleOf / 右键建下游 / 数据流三处都做了「组穿透成员」，
+         *   只有这里漏了 —— 不是组的规则没定，是这处没有遵守。
+         *
+         * 现在组也返回成员端口（按 id 去重），三条路径口径一致；
+         * 以后新增下游节点类型，不用再为组单独想一遍。
+         */
+        const allNodes = args.allNodes?.() ?? [];
+        const fromDef = { outputs: upstreamPortsOf(from, allNodes) };
+        const toDef = { inputs: downstreamPortsOf(to) };
+        /**
+         * ★ 2026-11-20 **类型也必须穿透**（第一版只穿透了端口清单，实测仍失败）。
+         *
+         * 浏览器实测日志：角色=true、端口清单=[rows]、但 pickLinkPorts 返回 null ——
+         * 因为传进去的类型是 `"builtin.group"` → `businessRoleOfType` 得 null
+         * → allowed() 恒 false → 所有端口对都不合法。
+         *
+         * 教训：**角色、类型、端口清单是同一件事的三个投影，必须同一个入口出来**。
+         */
+        const effUpstreamType = upstreamTypeOf(from, allNodes as never);
         /**
          * 端口对的选择：**先按用户点的，再按兼容性自动换**。
          *
@@ -450,11 +477,18 @@ export function useConnectionDrag(args: {
             /* 解析不出角色（内置卡/老数据/空组）→ 不做契约拦截，交给原有磁吸（保持既有行为） */
             const inputs = toDef?.inputs ?? [];
             const targetContract = contractOfType(String(to.nodeType ?? ""));
+            if (typeof console !== "undefined") {
+                console.log(
+                    inputs.map((i) => ({ port: i.id, accepts: targetContract.get(i.id) })),
+                );
+            }
             if (role && inputs.length && targetContract.size) {
                 const acceptsRole = inputs.some((i) => {
                     const accepts = targetContract.get(i.id);
                     return !!accepts && (accepts as readonly string[]).includes(role);
                 });
+                if (typeof console !== "undefined") {
+                }
                 if (!acceptsRole) {
                     report("这个节点的数据不能进目标节点（它的入端口都不接收这类上游）");
                     return;
@@ -463,13 +497,20 @@ export function useConnectionDrag(args: {
         }
         /* ② 端口对挑选：只在双方都有端口清单时做（组没有，沿用用户的拖拽端口）*/
         if (fromDef && toDef) {
+            /*
+             * 把挑端口这一段的输入和结果都打到控制台，用户在浏览器 F12 里能看到。
+             */
+            if (typeof console !== "undefined") {
+            }
             const chosen = pickLinkPorts(
-                String(from.nodeType ?? ""),
+                effUpstreamType,
                 String(to.nodeType ?? ""),
                 fromDef.outputs ?? [],
                 toDef.inputs ?? [],
                 { fromPort: wasDrag.fromPort, toPort },
             );
+            if (typeof console !== "undefined") {
+            }
             if (!chosen) {
                 /* 用户 2026-11-14：不要静默兜底 —— 连不上必须说清为什么连不上。
                    两种原因合成一句：类型不兼容，或目标口按契约不收这类上游。 */

@@ -835,9 +835,22 @@ console.log("\n── 二十七、成员保留自己的输出口（容器语义�
         return n;
     })(), 1, "出口只在 portsForCard 生成");
     eq("组卡本身仍可输出", /node\.kind === "group" \? `输出分组内容/.test(ports), true, "");
-    /* 关键：连线入口不需要知道组（无穿透） */
-    eq("连线入口没有 ownerOf/穿透", /ownerOf|args\.groupIdOf/.test(drag), false, "★用户口径：不穿透");
+    /*
+     * ★ 2026-11-20 推翻旧口径：「连线入口不需要知道组（无穿透）」。
+     *
+     * 旧断言锁的就是下面这句 —— 但它是**错的**，实际后果是：
+     *   组卡没有 pluginDefinition → 拖线层 `if (fromDef && toDef)` 整段跳过
+     *   → toPort 恒空 → 核对表组连轮廓时线画得出来、但挂不到 rows 口
+     *   → 轮廓收不到数据（用户实测「核对表打组无法实现组线连接轮廓卡片」）。
+     *
+     * 新口径：连线层**必须**穿透取端口（组=成员），但
+     *   · `from` 仍是用户拖的那张卡（组卡拖 = 组线，成员卡拖 = 成员线）
+     *   · 穿透只发生在"取端口清单"这一步，不改连线的起点身份
+     */
     eq("连线 from 就是用户实际拖的那张卡（成员卡拖的是成员线，组卡拖的是组线）", /from: wasDrag\.fromId,/.test(drag), true, "");
+    /* 新增：连线层的端口清单必须走唯一入口（组穿透在那里做） */
+    eq("★连线入口用唯一端口入口 upstreamPortsOf（组穿透）", /upstreamPortsOf\(from, allNodes\)/.test(drag), true, "");
+    eq("★连线入口不再直接读 pluginDefinition 取端口", /const fromDef = \(from as \{ pluginDefinition/.test(drag), false, "");
 
     /*
      * 交互结果推演（写下来防以后改坏）：
@@ -1074,7 +1087,11 @@ console.log("\n── 三十七、组卡连下游能连上（原来只建卡不�
     const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
     const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
     eq("建下游时角色穿透到成员", /const member = isGroup \? businessNodesOf\(src, nodes\)\[0\] : null;/.test(stage), true, "组在契约上就是成员");
-    eq("组的输出端口清单取成员的", /isGroup \? \(memberDef\?\.outputs \?\? \[\]\) : \(srcDef\?\.outputs \?\? \[\]\)/.test(stage), true, "ports.ts 里组 outputs 是空");
+    /* ★ 2026-11-20 取代旧的「isGroup ? memberDef.outputs : srcDef.outputs」内联写法：
+       那个只在右键建下游一处有，拖线那条没有 → 「右键能连、拖线连不上」（用户实测）。
+       现在两条路都调唯一入口 upstreamPortsOf（内含组穿透 + 按 id 去重）。*/
+    eq("★组的输出端口清单走唯一入口（upstreamPortsOf）", /upstreamPortsOf\(src, nodes\)/.test(stage), true, "组穿透+去重都在那一处");
+    eq("★不再内联算 memberDef.outputs（那是漂移源）", /memberDef\?\.outputs/.test(stage), false, "");
     eq("组出发的线 fromPort 用空串（对齐真实数据）", /fromPort: isGroup \? "" : chosen\.fromPort/.test(stage), true, "查过 costpro_v2 真实数据：fromPort 为空串");
 }
 console.log("\n── 三十八、新建下游卡必须写 role + 建完立刻重算 ──");
