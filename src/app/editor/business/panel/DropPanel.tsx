@@ -13,7 +13,7 @@
  *   放大键  —— `.np-expand`，同一颗按钮切换开/还原，title 随之变化
  *
  * 显隐：由 `active`（= 卡片被选中）决定，**没选中就完全不渲染**。
- *       ⚠ 不要改用编辑态判据（含 0.72 缩放门槛）→ 缩小画布面板会消失。
+ *       ⚠ 不要改用编辑态判据（含缩放门槛 EDITABLE_SCALE_THRESHOLD）→ 缩小画布面板会消失。
  */
 import type { ReactNode } from "react";
 import { useEffect, useRef } from "react";

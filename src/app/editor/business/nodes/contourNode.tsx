@@ -90,7 +90,8 @@ function bindText(contour: ContourData, rows: readonly unknown[]): { text: strin
 
 export function ContourNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
-    const editable = doc.editable(node.id);
+    /* ★ 2026-11-20 判据分工：轮廓卡的参数框/选择/提取生成全是操作 → 权限 canEdit，不看缩放。 */
+    const editable = doc.canEdit;
 
     const data = businessOf(node)?.contour;
     const frames = framesOf(data);

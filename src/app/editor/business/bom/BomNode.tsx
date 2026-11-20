@@ -66,7 +66,8 @@ const BOM_COL_WIDTHS = colPercents(BOM_HEADERS.map((h) => h.w));
 
 export function BomNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
-    const editable = doc.editable(node.id);
+    /* ★ 2026-11-20 判据分工：核算/方案切换是**操作** → 权限 canEdit，不看缩放。 */
+    const editable = doc.canEdit;
 
     const conns = useMemo(
         () =>
@@ -277,8 +278,12 @@ export function BomNode({ node }: NodeBodyProps) {
         doc.updateNode(node.id, (cur) => withBom(cur, { bom: { ...(businessOf(cur)?.bom ?? emptyBom(next)), scheme: next } }));
     };
 
+    /*
+     * ★ 2026-11-20：核算改看**权限**（不再看缩放）→ 文案同步，
+     *   原来写「放大到 72% 以上才能核算」会把用户引向错误的补救动作。
+     */
     const blockedReason = !editable
-        ? "画布缩放太小（或只读）—— 放大到 72% 以上才能核算，与其它业务卡同一门控"
+        ? "只读画布不能核算"
         : !rows.length
           ? "还没有上游数据 —— 连一张用料表（或变换表）到这里"
           : "";

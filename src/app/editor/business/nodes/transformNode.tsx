@@ -319,7 +319,7 @@ export function TransformNode({ node }: NodeBodyProps) {
                         node={node}
                         rows={upstream.map((r) => r.c)}
                         onAdd={addOp}
-                        editable={doc.editable(node.id)}
+                        editable={doc.canEdit}
                     />
                     {/*
                      * 上游建议（排版利用率）：只展示，点「采用」才生效（2026-11-12 定稿①）。
@@ -365,7 +365,7 @@ export function TransformNode({ node }: NodeBodyProps) {
                                             <button
                                                 type="button"
                                                 className="transform-btn"
-                                                disabled={!doc.editable(node.id) || adopted}
+                                                disabled={!doc.canEdit || adopted}
                                                 title={adopted ? "这条建议已经是操作了（在下方胶囊里撤销）" : "采用这条建议 = 加一条改利用率操作"}
                                                 onPointerDown={(e) => e.stopPropagation()}
                                                 onClick={() => addOp(op)}

@@ -295,7 +295,13 @@ console.log("\n── 十三、S4-c 分组改名（照标的 L68938-68951 四个
     eq("有「点击修改分组名称」提示（标的同名）", /title="点击修改分组名称"/.test(body), true, "");
     eq("pointerdown 阻止冒泡（否则改名会把整组拖走）", /onPointerDown=\{\(e\) => e\.stopPropagation\(\)\}/.test(body), true, "★标的 L68942 就是这个 stop");
     eq("只读时 onChange 也拦住（不只靠 readOnly 属性）", /if \(!editable\) return;/.test(body), true, "");
-    eq("editable 用 doc.editable（不自己判权限）", /doc\.editable\(node\.id\)/.test(body), true, "");
+    /*
+     * ★ 2026-11-20 判据分工定稿：改名是**操作**，不是格内编辑 → 用权限 doc.canEdit。
+     *   原来绑 doc.editable（含缩放门）会让"缩小画布后连组名都改不了"，
+     *   标的同类按钮（表格卡头部 L69888）用的就是权限 !je.value，不看缩放。
+     */
+    eq("判据用 doc.canEdit（操作类不看缩放）", /const editable = doc\.canEdit;/.test(body), true, "");
+    eq("★不再绑缩放门 doc.editable", /doc\.editable\(node\.id\)/.test(body), false, "缩放门只管表格格内编辑");
 }
 
 console.log("\n── 十四、S5 清理：按钮不能只有 UI 没有行为 ──");

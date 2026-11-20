@@ -56,7 +56,8 @@ import { parseDxfBytes, sha256OfBytes } from "../dxf/parse-dxf";
 
 export function LayoutNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
-    const editable = doc.editable(node.id);
+    /* ★ 2026-11-20 判据分工：排版卡的参数/开始排版全是操作 → 权限 canEdit，不看缩放。 */
+    const editable = doc.canEdit;
 
     /** BodyDoc 给的是精简连接 → 补成 ConnectionModel（缺端口填空串，不猜） */
     const conns = useMemo(
@@ -1257,7 +1258,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
               展开态才 portal 到 .stage。本项目等价实现见 DropPanel.tsx 顶部注释。
 
               ⚠ 显隐用"选中态"（active），不要用 editable：
-                editable 含 EDITABLE_SCALE_THRESHOLD = 0.72，缩小时面板会整块消失。
+                editable 含缩放门（EDITABLE_SCALE_THRESHOLD，现值 0.52），缩小时面板会整块消失。
+                ★ 2026-11-20 本卡的 editable 已改绑 doc.canEdit（操作类不看缩放），
+                  但这条纪律仍然成立：面板显隐看"选中态"，不看任何可写判据。
             */}
             {/* 画布面板：**二维和一维都有**（用户 2026-11-11：上设置区、下排版图）。
                 二维放 LayoutStage（排样图），一维放 Wood1DStage（切割图）—— 见 stageSlot */}

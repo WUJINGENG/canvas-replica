@@ -30,7 +30,15 @@ import { hasReviewColumns, seedReviewTable } from "../reviewTable";
 
 export function SheetBizNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
+    /*
+     * ★ 2026-11-20 判据分工（对齐标的三判据，用户实测"按钮要放大才能点"查出）：
+     *   · editable   = 缩放门（标的 x1）→ **只管表格格内编辑**（L196 的 table-passive
+     *                  与 L219 下方 TableEditorCore 的渲染分支——低缩放换静态预览）
+     *   · canOperate = 权限（标的 je）→ **导入 / 资产库导入 / 排序**这些操作按钮，
+     *                  不看缩放（标的表格卡头部按钮 L69888 用的就是 !je.value）
+     */
     const editable = doc.editable(node.id);
+    const canOperate = doc.canEdit;
     const rows = sheetRowSource.rowsOf(node);
     const cfg = tableConfigOf(node);
 
@@ -78,7 +86,7 @@ export function SheetBizNode({ node }: NodeBodyProps) {
      */
     const onImportFromLibrary = useCallback(
         async (key: string) => {
-            if (!editable || busy) return;
+            if (!canOperate || busy) return;
             const group = (gmGroups ?? []).find((g) => g.key === key);
             if (!group) return;
             setBusy("import");
@@ -101,7 +109,7 @@ export function SheetBizNode({ node }: NodeBodyProps) {
                 setBusy("");
             }
         },
-        [busy, doc, editable, gmGroups, node.id],
+        [busy, canOperate, doc, gmGroups, node.id],
     );
 
     /**
@@ -110,7 +118,7 @@ export function SheetBizNode({ node }: NodeBodyProps) {
      * 产出行无 origin → 不受连体同步影响、也不会被核对表覆盖。
      */
     const onImport = useCallback(async () => {
-        if (!editable || busy) return;
+        if (!canOperate || busy) return;
         const [file] = await pickFiles(".xlsx,.xls,.csv,.txt,.tsv");
         if (!file) return;
         setBusy("import");
@@ -129,14 +137,14 @@ export function SheetBizNode({ node }: NodeBodyProps) {
         } finally {
             setBusy("");
         }
-    }, [busy, doc, editable, node.id, rows]);
+    }, [busy, canOperate, doc, node.id, rows]);
 
     /**
      * 智能排序：只换顺序，不改内容（行身份仍是 rid，连体同步/锁定/回写都不受影响）。
      * 类别→系统来自后端 category_systems（用户可维护），拉不到就按"查不到系统"处理（段 3 排最后）。
      */
     const onSort = useCallback(async () => {
-        if (!editable || busy) return;
+        if (!canOperate || busy) return;
         setBusy("sort");
         setNotice("");
         try {
@@ -153,7 +161,7 @@ export function SheetBizNode({ node }: NodeBodyProps) {
         } finally {
             setBusy("");
         }
-    }, [busy, doc, editable, node.id]);
+    }, [busy, canOperate, doc, node.id]);
 
     /**
      * 回写（连体契约：改一起改）：用料表改完 → 把变了的格写回来源核对表。
@@ -203,7 +211,7 @@ export function SheetBizNode({ node }: NodeBodyProps) {
                     type="button"
                     className="sheet-action-btn"
                     title="导入表格（xlsx / csv / txt）：导入的行视为人工行，不跟随核对表同步"
-                    disabled={busy !== "" || !editable}
+                    disabled={busy !== "" || !canOperate}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                         e.stopPropagation();
@@ -216,7 +224,7 @@ export function SheetBizNode({ node }: NodeBodyProps) {
                 {/* 从资产库导入：一个下拉，选某个画布的通用物料 → 立刻按人工行导入。
                     与「导入」同语义（都走 importRows 的发号），只是数据来源不同。
                     增删改查不在这里 —— 那是资产库「通用物料」页签的事（用户 2026-11-13 口径）。 */}
-                {editable ? (
+                {canOperate ? (
                     <select
                         className="sheet-gm-select"
                         title="从资产库的通用物料导入（按画布名称分组，只含人工行）"
@@ -246,7 +254,7 @@ export function SheetBizNode({ node }: NodeBodyProps) {
                     type="button"
                     className="sheet-action-btn"
                     title="智能排序：按材料类别 / 子部件聚团 / 系统归属重排（只换顺序，不改内容）"
-                    disabled={busy !== "" || !editable || rows.length === 0}
+                    disabled={busy !== "" || !canOperate || rows.length === 0}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                         e.stopPropagation();

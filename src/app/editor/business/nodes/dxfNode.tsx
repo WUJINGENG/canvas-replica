@@ -45,7 +45,8 @@ const cm = (mm: number) => String(Math.round((mm / 10) * 10) / 10);
 
 export function DxfNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
-    const editable = doc.editable(node.id);
+    /* ★ 2026-11-20 判据分工：本卡全是操作（上传 DXF / 算空余）→ 用权限 canEdit，不看缩放。 */
+    const editable = doc.canEdit;
     const biz = businessOf(node);
     const attachment = biz?.attachment;
     const dxf = biz?.dxf;

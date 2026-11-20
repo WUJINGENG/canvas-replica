@@ -160,7 +160,7 @@ export function useWood1D(node: NodeModel, enabled: boolean): Wood1DState {
     /** 参数写回节点（唯一路径：withBusiness）*/
     const patchWood = useCallback(
         (p: { sets?: number; kerfMm?: number }) => {
-            if (!doc.editable(node.id)) return;
+            if (!doc.canEdit) return;
             doc.updateNode(node.id, (cur) => {
                 const layout = businessOf(cur)?.layout ?? {};
                 const now = woodParamsOf(cur);
@@ -183,7 +183,7 @@ export function useWood1D(node: NodeModel, enabled: boolean): Wood1DState {
     }, [planRows, hasWood, stored.kerfMm, stored.sets]);
 
     const smartSets = useCallback(() => {
-        if (!doc.editable(node.id) || !hasWood) return;
+        if (!doc.canEdit || !hasWood) return;
         /* 扫 1~50 套找拐点（源码 findFlattenSets）。只在点击时做。 */
         const flat = findFlattenSets(buildWoodGroups(planRows), stored.kerfMm);
         if (!flat) {
@@ -210,7 +210,7 @@ export function useWood1D(node: NodeModel, enabled: boolean): Wood1DState {
         scanning: false,
         notice,
         hasWood,
-        editable: doc.editable(node.id),
+        editable: doc.canEdit,
         /*
          * ★ 行级选择要用的数据（2026-11-15）。
          *   桶键在这里算好一并交出去 —— UI 不许自己再拼一次键（判据唯一 owner）。

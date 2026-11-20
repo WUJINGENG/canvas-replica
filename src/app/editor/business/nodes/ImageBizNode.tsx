@@ -57,7 +57,14 @@ const UPLOAD_ICON =
 
 export function ImageBizNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
-    const editable = doc.editable(node.id);
+    /*
+     * ★ 2026-11-20 判据分工（用户实测"按钮要放大才能点"查出）：
+     *   本卡没有"格内编辑"，下面全部是**操作**（改标题 / 识别 / 上传 / 换图）——
+     *   按标的结构走：按钮/操作用**权限**（doc.canEdit = 标的 je），不看缩放。
+     *   标的图片卡上传按钮（L70277）连 disabled 都没有。
+     *   缩放门（doc.editable）只留给表格格内编辑。
+     */
+    const editable = doc.canEdit;
     const biz = businessOf(node) as
         | { role?: string; attachment?: { path?: string; fileName?: string; mimeType?: string; width?: number; height?: number } }
         | undefined;

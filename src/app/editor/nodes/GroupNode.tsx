@@ -17,8 +17,8 @@ const GROUP_ICON = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 
 export function GroupNode({ node }: NodeBodyProps) {
     // 子卡数与内容摘要依赖文档（源码 L68958 `${count} 张 · ${ux(l)}`）
     const doc = useBodyDoc();
-    /** 只读画布不给改名（与卡片其它写入口同一判据，不自己判权限）*/
-    const editable = doc.editable(node.id);
+    /** 只读画布不给改名（★ 2026-11-20 判据分工：改名是**操作** → 权限 canEdit，不看缩放）*/
+    const editable = doc.canEdit;
     const children = doc.childrenOf(node.id);
     /**
      * ★ 2026-11-17：摘要改走规则层 groupSummaryOf。
