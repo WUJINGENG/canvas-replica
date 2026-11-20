@@ -98,13 +98,14 @@ export function useCanvasDoc(initial?: CanvasGraph | null): CanvasDocState {
             );
         });
         /*
-         * ★ 2026-11-17（用户口径乙）：**删组时它的连线一并清掉，不还原成 N 条**。
+         * ★ 2026-11-20（容器语义）：**删组 = 删这张卡，它的线跟着走**。
          *
          * 用户口径原话：「当组被删除或者组被取消后，连线自然消失，数据也自然消失」。
-         * 这与"解散"是两件事（解散见 EditorStage.ungroupSelection -- 那边会展开成 N 条）：
-         *   · 解散 = 我还要继续用这些卡，把折叠的线拆开
-         *   · 删组 = 这组不要了，线跟着走
-         * 规则收在 business/groupLinks.dropOnGroupDelete（纯函数）。
+         *   · 组线（组 → 下游）随组卡删除 → 下游按"断开连线数据消失"收敛
+         *   · 成员自己的线**不动**（打组时没折叠走，删组时也不该被牵连）——
+         *     成员只是出组，回到"普通节点"状态
+         * 旧注释提到的 business/groupLinks.dropOnGroupDelete 已随折叠机制一起删除，
+         *   这里就是通用删卡逻辑本身，没有第二套规则。
          */
                 /* 组卡的线由通用删卡逻辑一并清掉（这里只清与该 id 相关的所有连线）*/
         setConnections((prev) => prev.filter((c) => !idSet.has(c.from) && !idSet.has(c.to)));

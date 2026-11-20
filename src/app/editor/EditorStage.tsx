@@ -67,7 +67,9 @@ import { migrateAllBusiness } from "./business/migrate";
 import { businessOf, BUSINESS_ROLE_LABEL, type BusinessRole } from "./business/types";
 import { layoutModelOf } from "./business/flow/queries";
 import { pickLinkPorts } from "./business/connectionSnap";
-import { absorbMemberOutEdges } from "./business/groupLinks";
+/* ★ 2026-11-20：business/groupLinks.ts（折叠成员出边）已整体删除 —— 容器语义下
+ *   打组/入组/出组不碰连线，折叠函数失去存在意义（一对一连线被折叠会丢路由、串数据）。
+ *   归属变化的传播走 flow/canvasChange.ts 的 diffGroupMembership（见下方传播 effect）。 */
 import { evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf } from "./business/groupRules";
 import {
     DEFAULT_LAYOUT_PARAMS,
@@ -105,7 +107,7 @@ import { StageHint } from "./StageHint";
 import { loadSkills, useSkillCatalog } from "./skills/skillCatalogStore";
 import { resumeActiveRecognition } from "./business/resumeRecognition";
 import { runFlowEngine, recomputeAll, recomputeDownstream, downstreamOf } from "./business/flow";
-import { diffContent } from "./business/flow/canvasChange";
+import { diffContent, diffGroupMembership } from "./business/flow/canvasChange";
 import { imagesNeedingRecognition } from "./business/flow/queries";
 import { businessRoleOfType } from "./business/businessFlow";
 import { withBusiness } from "./business/types";
@@ -1304,6 +1306,14 @@ export function EditorStage({
      * 让用户看得见"数据在流动"（沿用项目既有的 flowing 视觉，不造新样式）。
      */
     const contentSigRef = useRef<Map<string, string>>(new Map());
+    /**
+     * 归属基线（id → groupId）。为什么单独一份：
+     *   入组/出组只改 groupId，**内容签名不变**（canvasChange.ts 的签名不含 groupId），
+     *   容器模型下连线也不变 → 两条既有触发通道都不会响。
+     *   而组线代表"当前全部成员"，成员集合变了下游必须重算（用户定稿：
+     *   「进去数据出现，出来数据消失」）。所以归属是第三条边，单独比对。
+     */
+    const groupSigRef = useRef<Map<string, string | undefined>>(new Map());
     const nodesLiveRef = useRef(nodes);
     const connsLiveRef = useRef(connections);
     useEffect(() => { nodesLiveRef.current = nodes; }, [nodes]);
@@ -1322,7 +1332,16 @@ export function EditorStage({
     useEffect(() => {
         const { changed, next, first } = diffContent(contentSigRef.current, nodes);
         contentSigRef.current = next;
-        if (first || !changed.length) return; // 首帧没有基线；没内容变化就什么都不做
+        /*
+         * ★ 2026-11-20：归属变化与内容变化**共用这一个传播入口**
+         *   （同一条"边变了→重算"的通道，不新建第二个 effect / owner）。
+         *   changedGroups 已含"成员被删时它的旧组"，所以这里不再单独补组 id
+         *   —— 补的就是 canvasChange.ts 顶部注释承诺、却一直没落实的那个洞。
+         */
+        const groupDiff = diffGroupMembership(groupSigRef.current, nodes);
+        groupSigRef.current = groupDiff.next;
+        const groupSeeds = first ? [] : groupDiff.changedGroups;
+        if (first || (!changed.length && !groupSeeds.length)) return; // 首帧没有基线；两者都没变就什么都不做
 
         if (propagateTimerRef.current) window.clearTimeout(propagateTimerRef.current);
         propagateTimerRef.current = window.setTimeout(() => {
@@ -1332,7 +1351,8 @@ export function EditorStage({
                 patchNodes: (fn) => setNodes((p) => fn(p)),
                 patchConnections: (fn) => setConnections((p) => fn(p)),
             };
-            const startIds = changed.slice();
+            /* 种子 = 内容变了的卡 + 成员集合变了的组（组本身作为产出者）*/
+            const startIds = [...new Set([...changed, ...groupSeeds])];
             /* 先算受影响的边（用于动效），再重算 —— 顺序无所谓，但只算一次 */
             /* ★ 同一条隐式边（成员→组）：组的成员改了，组线的下游也必须重算 */
             const nodeByIdSnap = new Map(ops.getNodes().map((n) => [n.id, n]));
@@ -1617,18 +1637,24 @@ export function EditorStage({
         };
         const childIds = new Set(picked.map((n) => n.id));
         /*
-         * ★ 2026-11-17（用户口径乙）：**建组就把成员到组外的 N 条线折叠成 1 条组线**。
+         * ★ 2026-11-20（用户定稿）：**打组不碰任何连线**。
          *
-         * 原来这里只设 groupId、连线一条不动 —— 于是画布上仍是 N 条成员线，
-         * 用户还得自己再画一条组线；而"组线代表整组"只能靠读取端穿透去圆，
-         * 导致同一张图两套可达性（删成员数据不变等一连串现象）。
+         * 语义原话：「打组，出组，入组，组内成员原有连线不动，一旦他们进去组内就属于组了，
+         *   组与其他节点的连线按逻辑就应该遵循我们数据流动与连线规则，
+         *   进去数据出现，出来数据消失，断开连线数据消失」
          *
-         * 现在：连线数据当场改对，之后所有图算法（找下游/判环/整理）都不必知道组。
-         * 折叠规则收在 business/groupLinks.foldOnGroup（纯函数、可断言）：
-         *   只有 ≥2 个成员连到同一下游时才折叠（1 条没必要绕一层）。
+         * 旧做法（absorbMemberOutEdges 折叠）为什么错：它把「图1→表1、图2→表2、图3→表3」
+         * 压成「组→表1、组→表2、组→表3」，而组线代表**全部成员** → 每张表都收到三张图，
+         * 数据全乱；且 fromPort 被清空、按目标去重，**路由信息丢失**。
+         * 一对一连线被强行折叠 = 动了原连线 = 动了数据（用户明确禁止）。
+         *
+         * 新模型：组 = **纯容器**。
+         *   · 成员原有连线原样保留（图1→表1 还是图1→表1）
+         *   · 想"整组喂一个下游"：用户手动从组卡拉一条组线（portsForCard 组卡输出口），
+         *     那条组线 = 当前全部成员（groupProducer），进组数据出现、出组数据消失
+         *   · "成员变化 → 组线下游重算"走传播层的归属边（见下方 diffContent 的 effect），
+         *     不靠动连线顺带触发
          */
-        /* 唯一不变式：成员的出边迁到组上（组从此代表它们连下游）*/
-        setConnections((prev) => absorbMemberOutEdges(prev, [...childIds], group.id));
         setNodes((prev) => [...prev.map((n) => (childIds.has(n.id) ? { ...n, groupId: group.id, updatedAt: Date.now() } : n)), group]);
         setSelection([group.id]);
     };
@@ -1658,17 +1684,16 @@ export function EditorStage({
         const freed = nodes.filter((n) => n.groupId && ids.has(n.groupId)).map((n) => n.id);
 
         /*
-         * ★ 2026-11-17（用户口径乙）：解散 = 组线展开成「每个成员 → 该下游」。
+         * ★ 2026-11-20（用户定稿）：**解散 = 删组卡 + 成员出组，连线一条都不动**。
          *
-         * 规则收在 business/groupLinks.unfoldOnUngroup（纯函数、可断言，与 foldOnGroup 互逆）。
-         * 这里不再自己算端口（原来走 pickLinkPorts + restoreGroupLines，还带 dropped 提示）——
-         * 展开就是把目标口原样复制给每个成员，与折叠时存下来的 toPort 一致，
-         * 不会出现"折叠前 rows、展开后 table"那种不自洽（S3 踩过）。
-         */
-        /*
-         * ★ 按定义：解散 = 删掉组卡。组卡的线由通用删卡逻辑一并清掉
-         *   （useCanvasDoc.removeCards 清掉与该卡相关的所有连线），这里不参与。
-         *   成员出组后就是"没有线的普通节点"，可以自己再拉线 —— 不需要补线。
+         * 语义：「组内成员原有连线不动」—— 成员本来就各自连着下游（打组时没被折叠走），
+         *   解散后那些线照旧有效，不需要"展开成 N 条"（那是旧折叠语义的逆操作，已随
+         *   business/groupLinks.ts 一起删除）。
+         *   若用户手动画过组线（组 → 下游），组卡被删 → 通用删卡逻辑清掉那条组线
+         *   → 下游按"断开连线数据消失"收敛（useCanvasDoc.removeCards）。
+         *
+         * 成员出组这件事本身会走传播层的归属边（diffGroupMembership），
+         *   所以组线消失后，成员自己的线仍会正常驱动下游重算。
          */
         setNodes((prev) => prev.filter((n) => !ids.has(n.id)).map((n) => (n.groupId && ids.has(n.groupId) ? { ...n, groupId: undefined, updatedAt: Date.now() } : n)));
         setSelection(freed);
@@ -1740,33 +1765,16 @@ export function EditorStage({
 
         if (!updates.size && !denied) return;
         /*
-         * ★ 按定义（组 = 中间节点，只是连线交互不同）：**只维护一条不变式** ——
-         *   「组内成员不允许有出边，组代表成员的输出」。
+         * ★ 2026-11-20（用户定稿）：**入组 / 出组都不碰任何连线**。
          *
-         *   · 进组 → 把它的出边迁到组上（absorbMemberOutEdges）
-         *   · 出组 → **什么都不做**。
-         *     成员的出边早在进组时就被收走了，它现在就是"没有线的普通节点"，
-         *     想连下游就自己再拉一条（普通节点也能拉线）—— 不需要我们补。
-         *     我原来在这里"给它补回自己的线"，那是把组当快捷方式的旧语义，已删。
+         * 语义：「组内成员原有连线不动…进去数据出现，出来数据消失」—— 组是纯容器。
+         *   成员进组后它连的下游线原样保留（图1→表1 还是图1→表1）；若存在组线
+         *   （组→轮廓），"成员集合变了 → 组线下游重算"由传播层的**归属边**触发
+         *   （见 diffContent 那个 effect 的 groupSeeds），不靠折叠/展开连线顺带做。
          *
-         * 这样"下游数据跟着出现/消失"由连线本身决定，读取端不需要任何穿透。
+         * 旧做法（进组 absorbMemberOutEdges 收走成员出边）为什么删：收走 = 动了原连线
+         *   = 动了数据路由；一对一连线被并成组线会让每张下游表收到全部成员 → 串数据。
          */
-        const joining = [...updates.entries()].filter(([, u]) => u.groupId).map(([id, u]) => ({ id, gid: String(u.groupId) }));
-        if (joining.length) {
-            setConnections((prev) => {
-                let cur = prev;
-                const byGroup = new Map<string, string[]>();
-                for (const { id, gid } of joining) {
-                    const list = byGroup.get(gid) ?? [];
-                    list.push(id);
-                    byGroup.set(gid, list);
-                }
-                for (const [gid, ids] of byGroup) {
-                    cur = absorbMemberOutEdges(cur, ids, gid);
-                }
-                return cur;
-            });
-        }
         setNodes((prev) => {
             const next = prev.map((n) => {
                 const u = updates.get(n.id);

@@ -109,3 +109,64 @@ export function diffContent(prev: ReadonlyMap<string, string>, nodes: readonly N
 
     return { changed, next, first };
 }
+
+/**
+ * ══════════ 归属变化（用户 2026-11-20 定稿的容器语义所需）══════════
+ *
+ * 语义：「组内成员原有连线不动…进去数据出现，出来数据消失」
+ *   组线（组 → 下游）代表的是**当前全部成员**（groupProducer 现场读成员集合）。
+ *   所以成员进组 / 出组 / 在组内被删，组线的下游都必须重算 —— 否则画面上
+ *   线还在、数据却停在成员变化之前。
+ *
+ * 为什么必须单独判定（而不是靠内容签名或连线 diff）：
+ *   · `contentSignatureOf` 不含 groupId —— 入组只改 groupId，内容签名不变；
+ *   · 容器模型下打组/入组/出组**不碰连线**，connections 数组也不变。
+ *   两条既有触发通道都不响 → 归属变化会静默丢失（这正是用户问的
+ *   「入组、出组，数据应该要变的」那个缺口）。
+ *
+ * 判据（一条不变式）：**groupId 这条隐式边变了**。
+ *   变了就把「旧组 + 新组」都作为重算种子 —— 与"连线是一条边"同一套语义，
+ *   不新增机制，只是把这条隐式边接进已有的传播通道。
+ */
+export type GroupMembershipDiff = {
+    /** 成员集合发生变化的组 id（旧组与新组都要；含成员被删的情况）*/
+    changedGroups: string[];
+    /** 本次归属表（下次比对用）*/
+    next: Map<string, string | undefined>;
+    /** 是否首次（首帧没有基线，不该触发传播）*/
+    first: boolean;
+};
+
+export function diffGroupMembership(
+    prev: ReadonlyMap<string, string | undefined>,
+    nodes: readonly NodeModel[],
+): GroupMembershipDiff {
+    const next = new Map<string, string | undefined>();
+    const changedGroups = new Set<string>();
+    const first = prev.size === 0;
+
+    for (const node of nodes) {
+        const now = node.groupId;
+        next.set(node.id, now);
+        if (first) continue;
+        const before = prev.get(node.id);
+        if (before === now) continue;
+        /* 出组（before 有值）与入组（now 有值）都要让对应组重算 */
+        if (before) changedGroups.add(before);
+        if (now) changedGroups.add(now);
+    }
+
+    /*
+     * 被删掉的成员：它已不在 nodes 里，上面的循环看不到它 ——
+     * 但它原来那个组的成员集合确实少了。这正是 canvasChange 顶部注释
+     * 承诺「由调用方补」却一直没补的那个洞（实测：删组内卡片，组线下游不重算）。
+     * 归属表里有旧组，就把它加进种子。
+     */
+    if (!first) {
+        for (const [id, gid] of prev) {
+            if (!next.has(id) && gid) changedGroups.add(gid);
+        }
+    }
+
+    return { changedGroups: [...changedGroups], next, first };
+}
