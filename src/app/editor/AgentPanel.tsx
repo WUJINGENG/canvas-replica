@@ -192,7 +192,13 @@ export function AgentPanel({ open, onClose, doc, canvasId, onReportCanvasUpdated
             // 类别：文件名推（7 类闭集），认不出传空 —— 后端据此决定注入哪一类的专属识别规则
 
             const pos = nextPosition();
+            /*
+             * ★ 2026-11-20 批量建卡必须带 title（用户实测：一次传多张，标题全是默认"模板图片"）。
+             *   口径与单张上传路径统一（ImageBizNode.uploadImage 的 title: file.name）；
+             *   不去扩展名（用户定）—— 保留 .png/.jpg 便于认出是哪张原图。
+             */
             const base = createCardOfRegisteredType(BUSINESS_NODE_TYPES.templateImage, pos.x, pos.y, {
+                title: a.file.name,
                 w: 340,
                 h: 240,
                 result: { kind: "image", url: a.url, w: meta.width, h: meta.height },
