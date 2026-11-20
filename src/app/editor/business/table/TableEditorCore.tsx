@@ -48,6 +48,7 @@ import { columnWidth, protocolParamsOf } from "../../nodes/table/tableModel";
 import { beginResizeDrag } from "../../interaction/tableResize";
 import type { ReviewRow } from "../reviewRows";
 import { ridOfUserRow, newUserRow } from "../../nodes/table/tableModel";
+import { businessOf, withBusiness } from "../types";
 import { tableRowSourceOf, type TableRowSource } from "./tableRowSource";
 import { resolveSelectionRect, type CellPosition, type SelectionRect } from "./selection-rect";
 import { candidatesFor, enterCompletes, type Vocab } from "./vocab";
@@ -1017,13 +1018,62 @@ export function TableEditorCore({
         },
         [commitWithHistory, rows],
     );
+    /**
+     * 删除行 → **同时从源头真身物理删除**（用户 2026-11-20 裁定：
+     *   「直接物理删除，因为那是不要的东西，没有必要留」）。
+     *
+     * 为什么删除要单独走一条路，而不是交给"提交时比对差异"：
+     *   business.rows 是被多张表共享的真身。若"本表没有的行"就被删，
+     *   兄弟表还在用的数据会被静默抹掉（实测：表A 只投影 2 行 → 表B 第 3 行消失）。
+     *   删除是**用户的显式动作**，所以在这里明确地做，不推断。
+     *
+     * 边界：
+     *   · 只删**用户点掉的那几行 rid**，不扩散、不猜
+     *   · 本表先删（commitWithHistory 进撤销栈，Ctrl+Z 可回退）
+     *   · 再同步删真身（同一批 rid）—— 否则重建时又会从真身长回来
+     *   · 重新识别是整体覆盖，与本路径无关
+     */
+    const deleteRows = useCallback(
+        (rids: readonly string[]) => {
+            const doomed = new Set(rids.map((r) => String(r ?? "")).filter(Boolean));
+            if (!doomed.size) return;
+            /* ① 本表删掉（走 commitWithHistory：进撤销栈 + 触发 onCommitRows）*/
+            commitWithHistory(rows.filter((row) => !doomed.has(row.rid)));
+
+            /*
+             * ② 真身同步删：只有**上游是图片/图纸节点**（非表格）时才有真身可删。
+             *    这里用 doc.allNodes() 现场取当前画布，不缓存（避免拿到旧快照）。
+             */
+            const roots = new Set<string>();
+            for (const row of rows) {
+                if (!doomed.has(row.rid)) continue;
+                const src = row.src;
+                if (!src?.nodeId || src.nodeId === node.id) continue;
+                roots.add(src.nodeId);
+            }
+            if (!roots.size || !doc.patchNodes) return;
+            doc.patchNodes((prev) =>
+                prev.map((n) => {
+                    if (!roots.has(n.id)) return n;
+                    /* 只对"非表格"节点动手（表格节点不是真身，它的行由它自己管）*/
+                    const biz = businessOf(n) as { rows?: { rid?: string }[] } | null;
+                    if (!Array.isArray(biz?.rows)) return n;
+                    const kept = biz!.rows!.filter((r) => !doomed.has(String(r?.rid ?? "")));
+                    if (kept.length === biz!.rows!.length) return n;
+                    return withBusiness(n, { rows: kept } as never);
+                }),
+            );
+        },
+        [commitWithHistory, doc, node.id, rows],
+    );
+
     const deleteRow = useCallback(
         (rowIndex: number) => {
             const target = rows[rowIndex];
             if (!target) return;
-            commitWithHistory(rows.filter((row) => row.rid !== target.rid));
+            deleteRows([target.rid]);
         },
-        [commitWithHistory, rows],
+        [deleteRows, rows],
     );
 
     // ══════════ 单元格统一外观（唯一出处；数据行/留白共用）══════════
@@ -1636,8 +1686,8 @@ export function TableEditorCore({
                                   role="menuitem"
                                   className="danger"
                                   onClick={() => {
-                                      const targets = new Set(targetRowIds(rowMenu.rid));
-                                      commitWithHistory(rows.filter((row) => !targets.has(row.rid)));
+                                      const targets = targetRowIds(rowMenu.rid);
+                                      deleteRows(targets);
                                       setSelectedRows(new Set());
                                       setRowMenu(null);
                                   }}

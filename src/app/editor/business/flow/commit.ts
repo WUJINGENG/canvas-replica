@@ -142,25 +142,20 @@ export function commitTableRows(
      * ②b ★ 2026-11-20：本表**新增的行**（复制行 / 插入行 / 粘贴行）要落到**源头图片**的真身里。
      *
      * 为什么必须做（用户实测：「核对表新增的复制行，重建后，消失了」）：
-     *   · 复制行的 rid 是新号（后端/前端发的唯一身份），但它**寄生在源行上** →
-     *     src 仍指向上游图片，isOwn 为假；
+     *   · 复制行的 rid 是新号（唯一身份），但它**寄生在源行上** → src 仍指向上游图片；
      *   · 而图片的 business.rows 里没有这个新 rid →
      *     derive 判「来源真不在」→ 投影消失 → 删掉。
      *   所以"复制行只存在表格卡上"是结构后果 —— 删卡重建就无处可寻。
      *
-     * 做法：取本表**源头的那个非表格节点**（图片/图纸 = 真身所在），
-     *   把本表里「图片还没有的 rid」按原顺序追加进它的 business.rows；
-     *   同时把「图片有、本表已删」的原有行从 business.rows 移除（用户口径：
-     *   「有些数据用不到的删除，这个删除也要写进图片真身」）。
-     *
-     * ⚠ 边界（用户明确）：
-     *   · 只处理**核对表**这一类表的源头同步；不改变既有单行写回（①②）的语义
-     *   · rid 一律原样保留，**绝不重发号**（它是后端发的唯一身份）
-     *   · 重新识别仍是整体替换（人工行不保留）—— 那是 recognition 那边的事，这里不动
+     * ⚠ 这里**只追加、只覆盖内容，绝不删除**（用户 2026-11-20 架构裁定）：
+     *   business.rows 是被多张表共享的**真身**。若让"某张表提交时本表没有的行"被删除，
+     *   就等于「下游用『我没显示它』推断『它不存在』」——
+     *   兄弟表还在用的数据会被静默删掉（实测：表A 只投影 2 行 → 表B 的第 3 行被删）。
+     *   所以删除是**独立的显式动作**（见 deleteRowsFromRoot），不在提交时推断。
      */
     const rootOwner = findRootOwnerNode(snapshot, nodeId);
     if (rootOwner) {
-        const nextRoot = syncRowsIntoRoot(rootOwner, rows);
+        const nextRoot = appendRowsIntoRoot(rootOwner, rows);
         if (nextRoot !== rootOwner) updates.set(rootOwner.id, nextRoot);
     }
 
@@ -189,53 +184,87 @@ function findRootOwnerNode(nodes: readonly NodeModel[], tableId: string): NodeMo
 }
 
 /**
- * 把「本表期望的行集合」同步进源头图片的 business.rows。
+ * 把「本表有、真身还没有的行」**追加**进源头图片的 business.rows。
  *
- * 两条动作（用户口径：「包括首次提取的图片数据，有些数据用不到的需要删除，
- * 这个删除也要写进图片真身」）：
- *   · 本表有、图片没有的 rid → **追加**（复制行/插入行/粘贴行）
- *   · 图片有、本表已删的 rid → **移除**（用户在表里删掉的识别行）
+ * 只做两件事：
+ *   · 真身已有该 rid → 用本表内容覆盖（你改过的值要落盘，rid 不变）
+ *   · 真身没有该 rid → 追加（复制行 / 插入行 / 粘贴补行）
  *
- * ⚠ rid 原样保留，绝不重发号；行内容以本表为准（表是用户看得见、改得到的界面）。
+ * ★ **绝不删除**：删除是用户的显式动作，走 deleteRowsFromRoot。
+ *   提交时按"本表没有"去删 = 用单表视图判断全局事实，会误删兄弟表的数据。
+ *
+ * ⚠ rid 原样保留，绝不重发号（后端发的唯一身份，不漂移）。
  */
-function syncRowsIntoRoot(root: NodeModel, rows: readonly ReviewRow[]): NodeModel {
+function appendRowsIntoRoot(root: NodeModel, rows: readonly ReviewRow[]): NodeModel {
     const biz = businessOf(root) as { rows?: { rid?: string; c?: string[]; box?: number[]; touched?: number[] }[] } | null;
     const current = Array.isArray(biz?.rows) ? biz!.rows! : [];
 
-    /* 本表这一批行（保留顺序），按 rid 索引 */
-    const wanted = rows.map((row) => ({
-        rid: String(row.rid ?? ""),
-        c: (row.c ?? []).map((x) => String(x ?? "")),
-        ...(row.box ? { box: row.box } : {}),
-        ...(row.touched && row.touched.length ? { touched: row.touched } : {}),
-    }));
-    const wantedRids = new Set(wanted.map((x) => x.rid).filter(Boolean));
+    const byRid = new Map<string, (typeof current)[number]>();
+    for (const row of rows) {
+        const rid = String(row.rid ?? "");
+        if (!rid) continue;
+        byRid.set(rid, {
+            rid,
+            c: (row.c ?? []).map((x) => String(x ?? "")),
+            ...(row.box ? { box: row.box } : {}),
+            ...(row.touched && row.touched.length ? { touched: row.touched } : {}),
+        });
+    }
 
-    /*
-     * 合并策略：以**图片现有行**为基础（保留它们的原顺序与未知字段），
-     *   ① 图片有、本表没有 → 删（用户删掉的行要落盘）
-     *   ② 图片有、本表也有   → 用本表的内容覆盖（用户改过的值）
-     *   ③ 本表有、图片没有   → 追加到末尾（复制行/插入行）
-     */
-    const byRid = new Map(wanted.map((x) => [x.rid, x]));
     const merged: typeof current = [];
+    const handled = new Set<string>();
     for (const row of current) {
         const rid = String(row?.rid ?? "");
         if (!rid) continue;
-        if (!wantedRids.has(rid)) continue; // ① 本表已删 → 从真身移除
-        const next = byRid.get(rid)!;
+        const next = byRid.get(rid);
+        if (!next) {
+            /* 真身有、本表没有 → **保留**（可能是兄弟表的数据，也可能本表只是没显示）*/
+            merged.push(row);
+            continue;
+        }
+        handled.add(rid);
         merged.push({ ...row, c: next.c, ...(next.box ? { box: next.box } : {}), ...(next.touched ? { touched: next.touched } : {}) });
-        byRid.delete(rid);
     }
-    /* ③ 本表有、图片还没有的 → 追加 */
-    for (const row of wanted) {
-        if (!row.rid || !byRid.has(row.rid)) continue;
+    /* 真身没有、本表有 → 追加（复制行/插入行）*/
+    for (const [rid, row] of byRid) {
+        if (handled.has(rid)) continue;
         merged.push(row);
     }
 
-    /* 无变化 → 返回原节点（避免无意义 setState / 自激）*/
     if (merged.length === current.length && merged.every((row, i) => JSON.stringify(row) === JSON.stringify(current[i]))) {
         return root;
     }
     return withBusiness(root, { rows: merged } as never);
+}
+
+/**
+ * ★ 2026-11-20 **删除行 → 从源头真身物理删除**（用户裁定：「直接物理删除，
+ *   因为那是不要的东西，没有必要留」）。
+ *
+ * 【为什么是独立函数，而不是塞进 commitTableRows】
+ *   删除是**用户的显式动作**（右键删行 / 选中批量删），不是"提交时算出来的差异"。
+ *   两者混在一起就会出现：表A 只显示 2 行、提交 → 推断"第 3 行被删了" → 误删兄弟表的数据。
+ *   分开之后语义干净：
+ *     · commitTableRows  = 保存内容（只增只改）
+ *     · deleteRowsFromRoot = 用户说这行不要了（真删）
+ *
+ * 【边界】
+ *   · 只删**指定 rid**，不猜、不扩散
+ *   · 兄弟表如果还显示这行，下次 derive 会因"来源不在"而消失 —— 这是**正确**的：
+ *     用户已经决定这份原始数据不要了，所有消费方都该跟着消失
+ *   · 重新识别仍是整体覆盖（人工行/复制行一起没了），与删除是两条独立路径
+ *
+ * @param rootNodeId 真身节点（图片/图纸）
+ * @param rids       要删除的行 id（后端/确定性发的唯一身份，原样匹配）
+ */
+export function deleteRowsFromRoot(rootNodeId: string, rids: readonly string[]): (node: NodeModel) => NodeModel {
+    const doomed = new Set(rids.map((r) => String(r ?? "")).filter(Boolean));
+    return (node: NodeModel): NodeModel => {
+        if (node.id !== rootNodeId || !doomed.size) return node;
+        const biz = businessOf(node) as { rows?: { rid?: string }[] } | null;
+        const current = Array.isArray(biz?.rows) ? biz!.rows! : [];
+        const kept = current.filter((row) => !doomed.has(String(row?.rid ?? "")));
+        if (kept.length === current.length) return node;
+        return withBusiness(node, { rows: kept } as never);
+    };
 }

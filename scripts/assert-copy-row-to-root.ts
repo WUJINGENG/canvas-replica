@@ -97,7 +97,7 @@ const cardsOf = (n: NodeModel): { rid: string; c: string[]; touched?: number[] }
     ok("A4 复制行的 touched 一并落盘", JSON.stringify((rootRowsOf(imgAfter).find((x) => x.rid === COPY_RID) as { touched?: number[] })?.touched) === JSON.stringify([1]));
 }
 
-/* ═══ B 删行也写进图片（用户明确要求）═══ */
+/* ═══ B 提交**不删**（2026-11-20 架构修正：删除是独立显式动作）═══ */
 {
     const R1 = "r0-pABCx0";
     const R2 = "r0-pABCx1";
@@ -105,15 +105,15 @@ const cardsOf = (n: NodeModel): { rid: string; c: string[]; touched?: number[] }
         { rid: R1, c: ["甲", ...E().slice(1)] },
         { rid: R2, c: ["乙", ...E().slice(1)] },
     ]);
-    /* 表里只剩 R1（用户删掉了 R2）*/
+    /* 表里只剩 R1（用户可能只是本表没显示 R2）*/
     const rev = reviewNode([
         { rid: R1, c: ["甲", ...E().slice(1)], src: { nodeId: IMG, rowId: R1, identity: `${IMG}|${R1}` } },
     ]);
 
     const after = commitTableRows([img, rev], RV, cardsOf(rev) as never, {});
     const rids = rootRowsOf(after.find((n) => n.id === IMG)!).map((x) => String(x.rid));
-    ok("B1 ★删掉的行从图片真身移除", !rids.includes(R2), rids);
-    ok("B2 保留的行还在", rids.includes(R1), rids);
+    ok("B1 ★提交不删：本表没显示的行仍留真身（防误删兄弟表数据）", rids.includes(R2), rids);
+    ok("B2 本表在的行当然也在", rids.includes(R1), rids);
 }
 
 /* ═══ C rid 身份绝不漂移 ═══ */
@@ -174,9 +174,9 @@ const cardsOf = (n: NodeModel): { rid: string; c: string[]; touched?: number[] }
 /* ═══ F 源码结构 ═══ */
 {
     const cm = read("src/app/editor/business/flow/commit.ts");
-    ok("F1 有源头同步入口", /findRootOwnerNode/.test(cm) && /syncRowsIntoRoot/.test(cm));
+    ok("F1 有源头同步入口（只追加）", /findRootOwnerNode/.test(cm) && /appendRowsIntoRoot/.test(cm));
     ok("F2 注释写明 rid 绝不重发号", /绝不重发号|绝不漂移/.test(cm));
-    ok("F3 注释写明删除也落盘", /删除也要写进图片真身|从真身移除/.test(cm));
+    ok("F3 删除是独立显式动作（不在提交里推断）", /export function deleteRowsFromRoot/.test(cm));
 }
 
 console.log(`[复制行写回真身] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);

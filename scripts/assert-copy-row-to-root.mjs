@@ -353,7 +353,7 @@ function commitTableRows(nodes, nodeId, rows, patch = {}) {
   }
   const rootOwner = findRootOwnerNode(snapshot, nodeId);
   if (rootOwner) {
-    const nextRoot = syncRowsIntoRoot(rootOwner, rows);
+    const nextRoot = appendRowsIntoRoot(rootOwner, rows);
     if (nextRoot !== rootOwner) updates.set(rootOwner.id, nextRoot);
   }
   return nodes.map((n) => updates.get(n.id) ?? n);
@@ -370,28 +370,35 @@ function findRootOwnerNode(nodes, tableId) {
   }
   return null;
 }
-function syncRowsIntoRoot(root, rows) {
+function appendRowsIntoRoot(root, rows) {
   const biz = businessOf(root);
   const current = Array.isArray(biz?.rows) ? biz.rows : [];
-  const wanted = rows.map((row) => ({
-    rid: String(row.rid ?? ""),
-    c: (row.c ?? []).map((x) => String(x ?? "")),
-    ...row.box ? { box: row.box } : {},
-    ...row.touched && row.touched.length ? { touched: row.touched } : {}
-  }));
-  const wantedRids = new Set(wanted.map((x) => x.rid).filter(Boolean));
-  const byRid = new Map(wanted.map((x) => [x.rid, x]));
+  const byRid = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    const rid = String(row.rid ?? "");
+    if (!rid) continue;
+    byRid.set(rid, {
+      rid,
+      c: (row.c ?? []).map((x) => String(x ?? "")),
+      ...row.box ? { box: row.box } : {},
+      ...row.touched && row.touched.length ? { touched: row.touched } : {}
+    });
+  }
   const merged = [];
+  const handled = /* @__PURE__ */ new Set();
   for (const row of current) {
     const rid = String(row?.rid ?? "");
     if (!rid) continue;
-    if (!wantedRids.has(rid)) continue;
     const next = byRid.get(rid);
+    if (!next) {
+      merged.push(row);
+      continue;
+    }
+    handled.add(rid);
     merged.push({ ...row, c: next.c, ...next.box ? { box: next.box } : {}, ...next.touched ? { touched: next.touched } : {} });
-    byRid.delete(rid);
   }
-  for (const row of wanted) {
-    if (!row.rid || !byRid.has(row.rid)) continue;
+  for (const [rid, row] of byRid) {
+    if (handled.has(rid)) continue;
     merged.push(row);
   }
   if (merged.length === current.length && merged.every((row, i) => JSON.stringify(row) === JSON.stringify(current[i]))) {
@@ -569,8 +576,8 @@ var cardsOf = (n) => n.params.protocolParams.table.rowCards ?? [];
   ]);
   const after = commitTableRows([img, rev], RV, cardsOf(rev), {});
   const rids = rootRowsOf(after.find((n) => n.id === IMG)).map((x) => String(x.rid));
-  ok("B1 \u2605\u5220\u6389\u7684\u884C\u4ECE\u56FE\u7247\u771F\u8EAB\u79FB\u9664", !rids.includes(R2), rids);
-  ok("B2 \u4FDD\u7559\u7684\u884C\u8FD8\u5728", rids.includes(R1), rids);
+  ok("B1 \u2605\u63D0\u4EA4\u4E0D\u5220\uFF1A\u672C\u8868\u6CA1\u663E\u793A\u7684\u884C\u4ECD\u7559\u771F\u8EAB\uFF08\u9632\u8BEF\u5220\u5144\u5F1F\u8868\u6570\u636E\uFF09", rids.includes(R2), rids);
+  ok("B2 \u672C\u8868\u5728\u7684\u884C\u5F53\u7136\u4E5F\u5728", rids.includes(R1), rids);
 }
 {
   const RID = "r0-pABCx0";
@@ -615,9 +622,9 @@ var cardsOf = (n) => n.params.protocolParams.table.rowCards ?? [];
 }
 {
   const cm = read("src/app/editor/business/flow/commit.ts");
-  ok("F1 \u6709\u6E90\u5934\u540C\u6B65\u5165\u53E3", /findRootOwnerNode/.test(cm) && /syncRowsIntoRoot/.test(cm));
+  ok("F1 \u6709\u6E90\u5934\u540C\u6B65\u5165\u53E3\uFF08\u53EA\u8FFD\u52A0\uFF09", /findRootOwnerNode/.test(cm) && /appendRowsIntoRoot/.test(cm));
   ok("F2 \u6CE8\u91CA\u5199\u660E rid \u7EDD\u4E0D\u91CD\u53D1\u53F7", /绝不重发号|绝不漂移/.test(cm));
-  ok("F3 \u6CE8\u91CA\u5199\u660E\u5220\u9664\u4E5F\u843D\u76D8", /删除也要写进图片真身|从真身移除/.test(cm));
+  ok("F3 \u5220\u9664\u662F\u72EC\u7ACB\u663E\u5F0F\u52A8\u4F5C\uFF08\u4E0D\u5728\u63D0\u4EA4\u91CC\u63A8\u65AD\uFF09", /export function deleteRowsFromRoot/.test(cm));
 }
 console.log(`[\u590D\u5236\u884C\u5199\u56DE\u771F\u8EAB] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
 if (fail) process.exit(1);
