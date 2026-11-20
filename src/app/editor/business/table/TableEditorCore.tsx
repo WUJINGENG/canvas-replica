@@ -47,7 +47,6 @@ import { useBodyDoc } from "../../nodes/BodyContext";
 import { columnWidth, protocolParamsOf } from "../../nodes/table/tableModel";
 import { beginResizeDrag } from "../../interaction/tableResize";
 import type { ReviewRow } from "../reviewRows";
-import { businessOf, withBusiness } from "../types";
 import { ridOfUserRow, newUserRow } from "../../nodes/table/tableModel";
 import { tableRowSourceOf, type TableRowSource } from "./tableRowSource";
 import { resolveSelectionRect, type CellPosition, type SelectionRect } from "./selection-rect";
@@ -141,7 +140,6 @@ export function TableEditorCore({
     /** 工作视图：带 rid 的行（读法由 rowSource 决定，内核不关心存在哪） */
     const rows = useMemo(() => rowSource.rowsOf(node), [rowSource, node]);
     const columns = rowSource.columns;
-    const touchedColumns = businessOf(node)?.touchedColumns ?? {};
 
     // ══════════ 写库：一切数据改动经这里（快照→落库，可撤可重做）══════════
     const commitRows = useCallback(
@@ -417,39 +415,41 @@ export function TableEditorCore({
         if (materialRulesSync() === null) void getMaterialRules();
     }, []);
 
-    /** 提交编辑（材料补全 + 手改列保护；行与手改记录一次写完 —— 防双 updater 互相覆盖） */
+    /**
+     * 提交编辑（材料补全 + 手改列保护）。
+     *
+     * ★ 2026-11-20：手改列标记**写在行上**（`row.touched`），不再写节点级
+     *   `business.touchedColumns`（按 rid 索引的旁路表 —— 删表重建/复制行换 rid
+     *   后会与行失联，导致手改被材料补全重新覆盖）。
+     *   写在行上后，提交走 commitTableRows 时整行浅拷贝会把它带到真身，天然不漂移。
+     */
     const commitCell = useCallback(
         (overrideValue?: string) => {
             if (!editing) return;
             const rules = materialRulesSync() ?? [];
-            const nextTouched: Record<string, number[]> = {};
             const typed = typeof overrideValue === "string" ? overrideValue : editing.value;
             const nextRows = rows.map((row) => {
                 if (row.rid !== editing.rid) return row;
                 const c = [...row.c];
                 while (c.length < columns.length) c.push("");
                 c[editing.col] = typed;
-                const touched = Array.from(new Set([...(touchedColumns[row.rid] ?? []), editing.col]));
-                nextTouched[row.rid] = touched;
-                return fillAfterCellEdit({ ...row, c }, editing.col, rules, touched) as ReviewRow;
+                /* 手改列 = 原有的 ∪ 这次改的（与行同住）*/
+                const touched = Array.from(new Set([...(row.touched ?? []), editing.col]));
+                return fillAfterCellEdit({ ...row, c, touched }, editing.col, rules, touched) as ReviewRow;
             });
             /** 编辑提交也进撤销栈（Excel：改一格撤得回一格 —— 与粘贴/填充同纪律） */
             historyRef.current = [...historyRef.current.slice(-49), rows];
             futureRef.current = [];
-            const nextPatch = { touchedColumns: { ...touchedColumns, ...nextTouched } };
             if (onCommitRows) {
                 // 上报（同 commitRows 的口径）：一次算出整张画布
-                onCommitRows(nextRows, nextPatch);
+                onCommitRows(nextRows);
             } else {
-                doc.updateNode(node.id, (cur) => {
-                    const withRows = rowSource.commitRows(cur, nextRows);
-                    return withBusiness(withRows, { role: rowSource.role, touchedColumns: nextPatch.touchedColumns });
-                });
+                doc.updateNode(node.id, (cur) => rowSource.commitRows(cur, nextRows));
             }
             onAfterCommit?.(rows, nextRows);
             setEditing(null);
         },
-        [columns.length, doc, editing, node.id, rows, touchedColumns, rowSource, onAfterCommit, onCommitRows],
+        [columns.length, doc, editing, node.id, rows, rowSource, onAfterCommit, onCommitRows],
     );
 
     const startEditAt = useCallback(
@@ -1585,7 +1585,13 @@ export function TableEditorCore({
                                           if (!targets.has(next[i].rid)) continue;
                                           const rid = ridOfUserRow(used);
                                           used.add(rid);
-                                          next.splice(i + 1, 0, { rid, c: [...next[i].c] });
+                                          /*
+                                           * ★ 2026-11-20 修正：这里原来只拿 `{ rid, c }` ——
+                                           *   与 duplicateRow 的口径冲突（那边注释明写"整条沿用源行的特征"）。
+                                           *   后果：右键复制出来的行丢了 box/src/edited → 点行不高亮原图文字框。
+                                           *   现在改成整条浅拷贝，两处口径一致（只换身份，其余全继承）。
+                                           */
+                                          next.splice(i + 1, 0, { ...next[i], rid, c: [...next[i].c] });
                                       }
                                       commitWithHistory(next);
                                       setRowMenu(null);

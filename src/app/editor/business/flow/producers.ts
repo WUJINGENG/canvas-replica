@@ -48,7 +48,10 @@ import { cachedDxfParts } from "../dxf/use-dxf-parts";
  */
 const imageProducer: SourceProducer = (node) => {
     const biz = businessOf(node) as
-        | { attachment?: { path?: string; mimeType?: string }; rows?: { rid?: string; c?: string[]; box?: number[] }[] }
+        | {
+              attachment?: { path?: string; mimeType?: string };
+              rows?: { rid?: string; c?: string[]; box?: number[]; touched?: number[] }[];
+          }
         | undefined;
     const out: FlowSource[] = [];
 
@@ -76,6 +79,8 @@ const imageProducer: SourceProducer = (node) => {
                 rid,
                 c: (row.c ?? []).map((x) => String(x ?? "")),
                 ...(Array.isArray(row.box) && row.box.length === 4 ? { box: row.box } : {}),
+                /* ★ 手改列标记随行流动（行的一部分）：丢了它，核对表重建后手改会被材料补全覆盖 */
+                ...(Array.isArray(row.touched) && row.touched.length ? { touched: row.touched } : {}),
             },
         });
     }

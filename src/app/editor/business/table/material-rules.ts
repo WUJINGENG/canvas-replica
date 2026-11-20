@@ -133,10 +133,10 @@ export function fillAfterCellEdit(
     row: ReviewRow,
     col: number,
     rules: readonly MaterialRule[],
-    touchedColumns: readonly number[] = [],
+    touched: readonly number[] = [],
 ): ReviewRow {
     if (col !== KEY_COLS.category && col !== KEY_COLS.name) return row;
     const rule = matchExact(String(row?.c?.[KEY_COLS.category] ?? ""), String(row?.c?.[KEY_COLS.name] ?? ""), rules);
     if (!rule) return row;
-    return fillRow(row, rule, { protectedCols: [...touchedColumns, col] });
+    return fillRow(row, rule, { protectedCols: [...touched, col] });
 }

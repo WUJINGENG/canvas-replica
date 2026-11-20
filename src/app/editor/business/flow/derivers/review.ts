@@ -61,7 +61,7 @@ function rowIdOfSrc(src: TableRowSrc, nodes: readonly NodeModel[]): string {
  *   以前投影时把它丢了 → 核对表行永远没有框 → 点了没反应（2026-11-09 修）。
  */
 type RowBox4 = [number, number, number, number];
-type RowSeed = { rid: string; c: string[]; fromNodeId: string; rowId: string; box?: RowBox4 };
+type RowSeed = { rid: string; c: string[]; fromNodeId: string; rowId: string; box?: RowBox4; touched?: number[] };
 
 function sameRows(a: readonly TableRowCard[], b: readonly TableRowCard[]): boolean {
     if (a.length !== b.length) return false;
@@ -87,7 +87,7 @@ const derive: Deriver = (node, sources, ctx) => {
     for (const source of sources) {
         if (source.sourceKind === "rows") {
             live.add(rowKeyOf(source.fromNodeId, source.identity));
-            const payload = source.payload as { rid?: string; c?: string[]; box?: number[] };
+            const payload = source.payload as { rid?: string; c?: string[]; box?: number[]; touched?: number[] };
             seeds.push({
                 rid: String(payload.rid ?? source.identity),
                 c: (payload.c ?? []).map((x) => String(x ?? "")),
@@ -95,6 +95,10 @@ const derive: Deriver = (node, sources, ctx) => {
                 rowId: String(payload.rid ?? source.identity),
                 ...(Array.isArray(payload.box) && payload.box.length === 4
                     ? { box: [payload.box[0], payload.box[1], payload.box[2], payload.box[3]] as RowBox4 }
+                    : {}),
+                /* ★ 手改列标记随行流动：丢了它，核对表重建后手改会被材料补全覆盖 */
+                ...(Array.isArray(payload.touched) && payload.touched.length
+                    ? { touched: payload.touched.map((n) => Number(n)).filter((n) => Number.isFinite(n)) }
                     : {}),
             });
         }
@@ -173,6 +177,8 @@ const derive: Deriver = (node, sources, ctx) => {
                 c: columns.map((_c, i) => String(seed.c[i] ?? "")),
                 src,
                 ...(seed.box ? { box: seed.box } : {}),
+                /* ★ 手改列标记来自真身（图片/图纸节点），新表第一次铺行时一并带到行上 */
+                ...(seed.touched && seed.touched.length ? { touched: seed.touched } : {}),
             });
         }
         usedRids.add(seed.rid);

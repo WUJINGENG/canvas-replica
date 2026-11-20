@@ -267,10 +267,13 @@ export function writeRecognitionRowsIntoImageNode(
     rows: readonly ReviewRow[],
     sync: { fromSha: string },
 ): NodeModel {
+    /*
+     * ★ 2026-11-20：整条拷贝（只深拷 c），不再挑字段 ——
+     *   `touched`（手改列）与 `box` 同属"行的一部分"，挑字段就会丢。
+     */
     const stored = rows.map((row) => ({
-        rid: row.rid,
+        ...row,
         c: row.c.map((x) => String(x ?? "")),
-        ...(row.box ? { box: row.box } : {}),
     }));
     return withBusiness(node, {
         // 真身：这张图的识别结果（一份，唯一）

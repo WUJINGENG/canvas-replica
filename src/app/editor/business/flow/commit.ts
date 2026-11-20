@@ -101,7 +101,7 @@ function withCellsInOwner(node: NodeModel, rowId: string, cells: readonly string
  * @param nodes   当前画布全部节点（只读，不修改）
  * @param nodeId  发起编辑的表格节点
  * @param rows    编辑后的整表行
- * @param patch   随行一起写的节点字段（例如 touchedColumns）
+ * @param patch   随行一起写的节点字段（例如业务角色）
  * @returns 新的 nodes 数组（未变化的节点原样返回，便于上层比较/跳过）
  */
 export function commitTableRows(

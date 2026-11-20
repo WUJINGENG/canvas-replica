@@ -27,7 +27,21 @@ import { businessRoleOfType } from "./businessFlow";
 import { groupReflowOnLoad } from "./groupRules";
 import { BUSINESS_NODE_TYPES } from "./plugin";
 import { frameIdOf } from "./contour/frames";
-import { LEGACY_BUSINESS_KEYS, assertNoLegacyBusinessKeys, type BusinessData } from "./types";
+import {
+    LEGACY_BUSINESS_KEYS,
+    assertNoLegacyBusinessKeys,
+    businessOf,
+    withBusiness,
+    type BusinessData,
+} from "./types";
+import { tableConfigOf } from "../nodes/table/tableModel";
+import { setRowCards } from "../nodes/table/tableOps";
+
+/**
+ * 老数据的 `touchedColumns`（已从 BusinessData 删除）。
+ * 迁移时用窄类型读它 —— 老画布上还存着，读不到就没人把手改标记搬到行上。
+ */
+type LegacyTouchedColumns = { touchedColumns?: Record<string, number[]> };
 
 export { LEGACY_BUSINESS_KEYS, assertNoLegacyBusinessKeys };
 
@@ -245,7 +259,88 @@ export function migrateAllBusiness(nodes: NodeModel[]): NodeModel[] | null {
         current = fourth;
         changed = true;
     }
+    /* ★ 2026-11-20 第五步：手改列标记从节点级旁路表下沉到行上 */
+    const fifth = migrateTouchedColumns(current);
+    if (fifth) {
+        current = fifth;
+        changed = true;
+    }
     return changed ? current : null;
+}
+
+/**
+ * ★ 2026-11-20：把老的节点级 `business.touchedColumns`（按 rid 索引的旁路表）
+ * 并入**行上**的 `touched` 字段。
+ *
+ * 【为什么必须迁移，不能只改新代码】
+ *   旁路表按 rid 索引，与行分居两处。删核对表重建、复制行换 rid、复制画布重映射 rid
+ *   之后，标记与行失联 → 材料补全把人工改过的列重新覆盖（用户实测："有的手改没被覆盖，
+ *   有的被覆盖了"）。下沉到行上后，所有搬运都是整行浅拷贝，标记自动跟随，不漂移。
+ *
+ * 【做法】
+ *   ① 先收集全画布 rid → 列下标（rid 是 uuid，全局唯一，不会串）
+ *   ② 应用到每个节点的行：核对表写 rowCards、图片/图纸写真身 business.rows
+ *   ③ 删掉旧字段
+ *
+ * @returns 有迁移返回新数组；没有老字段返回 null（调用方跳过 setState）
+ */
+export function migrateTouchedColumns(nodes: NodeModel[]): NodeModel[] | null {
+    const byRid = new Map<string, number[]>();
+    for (const node of nodes) {
+        const tc = (businessOf(node) as LegacyTouchedColumns | null)?.touchedColumns;
+        if (!tc) continue;
+        for (const [rid, cols] of Object.entries(tc)) {
+            const list = Array.isArray(cols) ? cols.map(Number).filter((n) => Number.isFinite(n)) : [];
+            if (rid && list.length) byRid.set(rid, list);
+        }
+    }
+    if (!byRid.size) return null;
+
+    let changed = false;
+    const next = nodes.map((node) => {
+        const biz = businessOf(node);
+        /* 只处理「还带着老旁路表」的节点；biz 为 null 时没有老字段可言 */
+        const legacyCols = (biz as LegacyTouchedColumns | null)?.touchedColumns;
+        if (!legacyCols) return node;
+        let out = node;
+
+        /* ① 表格节点：写到 rowCards 上 */
+        const cfg = tableConfigOf(node);
+        if (cfg.rowCards.length) {
+            let hit = false;
+            const cards = cfg.rowCards.map((card) => {
+                const t = byRid.get(card.rid);
+                if (!t) return card;
+                hit = true;
+                return { ...card, touched: t };
+            });
+            if (hit) out = setRowCards(out, cards);
+        }
+
+        /* ② 图片/图纸节点（真身）：写到 business.rows 上 */
+        const ownRows = biz?.rows;
+        if (Array.isArray(ownRows) && ownRows.length) {
+            let hit = false;
+            const rows = ownRows.map((row) => {
+                const t = byRid.get(String(row?.rid ?? ""));
+                if (!t) return row;
+                hit = true;
+                return { ...row, touched: t };
+            });
+            if (hit) out = withBusiness(out, { rows } as never);
+        }
+
+        /* ③ 删掉旧字段（数据已经搬到行上了） */
+        const rest = { ...(businessOf(out) ?? {}) } as Record<string, unknown>;
+        delete rest.touchedColumns;
+        out = {
+            ...out,
+            params: { ...((out.params ?? {}) as Record<string, unknown>), business: rest },
+        };
+        changed = true;
+        return out;
+    });
+    return changed ? next : null;
 }
 
 /**

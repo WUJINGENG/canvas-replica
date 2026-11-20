@@ -167,11 +167,15 @@ export type BusinessData = {
      */
     sync?: ReviewSync;
     /**
-     * 核对表：用户手改过的列（rid → 列下标）。
-     * 材料补全时保护这些列（源项目 touchedColumns 同语义；存储位置按我们的
-     * 业务命名空间口径放 business，源项目放 metadata）。
+     * ★ 2026-11-20 已删除 `touchedColumns?: Record<rid, number[]>`。
+     *
+     * 它原是「用户手改过哪些列」的节点级旁路表 —— 按 rid 索引，与行分居两处。
+     * 一旦「行还在、节点没了」（删核对表重建 / 复制行换 rid / 复制画布重映射 rid），
+     * 标记就与行失联 → 材料补全把人工改过的列重新覆盖（用户实测："有的手改没被覆盖，
+     * 有的被覆盖了"）。
+     * 现在该信息存在**行上**：`TableRowCard.touched` / `ReviewRow.touched`
+     * （与 box 同性质 —— 行的一部分，整行浅拷贝时自动跟随）。
      */
-    touchedColumns?: Record<string, number[]>;
     /** 轮廓节点（自动提取）：来源/几何/参数/状态，见 BusinessContour */
     contour?: BusinessContour;
     /** 排版节点：参数/结果/手导容器（零件列表是派生的，不存） */

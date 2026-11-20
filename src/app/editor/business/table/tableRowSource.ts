@@ -29,7 +29,7 @@ export type TableRowSource = {
     /** 写行（唯一写入口，走各自的行存储） */
     commitRows: (node: NodeModel, rows: ReviewRow[]) => NodeModel;
 
-    /** 业务命名空间里的角色（写 touchedColumns 时用） */
+    /** 业务命名空间里的角色（写业务字段时用） */
     role: BusinessRole;
 
     /**
