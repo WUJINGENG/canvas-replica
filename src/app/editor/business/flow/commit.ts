@@ -126,7 +126,7 @@ export function commitTableRows(
     const snapshot = nodes.map((n) => updates.get(n.id) ?? n);
     for (const row of rows) {
         const src = row.src;
-        if (!src) continue; // 没有来源（不应出现：新模型每行都有）→ 不猜
+        if (!src) continue; // 无 src 的行由 ②b 统一同步到源头（见下）
         if (src.nodeId === nodeId) continue; // 自有行 → 本节点已是真身
         const split = splitIdentity(src.identity);
         if (!split) continue;
@@ -138,6 +138,104 @@ export function commitTableRows(
         if (nextOwner !== ownerNode) updates.set(owner.nodeId, nextOwner);
     }
 
+    /*
+     * ②b ★ 2026-11-20：本表**新增的行**（复制行 / 插入行 / 粘贴行）要落到**源头图片**的真身里。
+     *
+     * 为什么必须做（用户实测：「核对表新增的复制行，重建后，消失了」）：
+     *   · 复制行的 rid 是新号（后端/前端发的唯一身份），但它**寄生在源行上** →
+     *     src 仍指向上游图片，isOwn 为假；
+     *   · 而图片的 business.rows 里没有这个新 rid →
+     *     derive 判「来源真不在」→ 投影消失 → 删掉。
+     *   所以"复制行只存在表格卡上"是结构后果 —— 删卡重建就无处可寻。
+     *
+     * 做法：取本表**源头的那个非表格节点**（图片/图纸 = 真身所在），
+     *   把本表里「图片还没有的 rid」按原顺序追加进它的 business.rows；
+     *   同时把「图片有、本表已删」的原有行从 business.rows 移除（用户口径：
+     *   「有些数据用不到的删除，这个删除也要写进图片真身」）。
+     *
+     * ⚠ 边界（用户明确）：
+     *   · 只处理**核对表**这一类表的源头同步；不改变既有单行写回（①②）的语义
+     *   · rid 一律原样保留，**绝不重发号**（它是后端发的唯一身份）
+     *   · 重新识别仍是整体替换（人工行不保留）—— 那是 recognition 那边的事，这里不动
+     */
+    const rootOwner = findRootOwnerNode(snapshot, nodeId);
+    if (rootOwner) {
+        const nextRoot = syncRowsIntoRoot(rootOwner, rows);
+        if (nextRoot !== rootOwner) updates.set(rootOwner.id, nextRoot);
+    }
+
     /* ③ 组装结果（保持原顺序，未变的节点原样返回）*/
     return nodes.map((n) => updates.get(n.id) ?? n);
+}
+
+/**
+ * 找到这张表**上游的那个真身节点**（图片/图纸 —— 系统里唯一"存原始数据"的地方）。
+ *
+ * 沿 src 链路向上，直到遇到"不是表格的节点"（rowSourceOfNode 为 null）——
+ * 那才是数据的家。找不到（表里没有任何带来源的行）→ 返回 null，不猜。
+ */
+function findRootOwnerNode(nodes: readonly NodeModel[], tableId: string): NodeModel | null {
+    const table = nodes.find((n) => n.id === tableId);
+    if (!table) return null;
+    const cards = tableConfigOf(table).rowCards;
+    for (const card of cards) {
+        if (!card.src?.nodeId) continue;
+        const owner = resolveTrueOwner(nodes, { nodeId: card.src.nodeId, rowId: card.src.rowId ?? card.rid });
+        const node = nodes.find((n) => n.id === owner.nodeId);
+        /* 真身 = 非表格节点（图片/图纸）。表格节点不是终点，继续找它上面的 */
+        if (node && !rowSourceOfNode(node)) return node;
+    }
+    return null;
+}
+
+/**
+ * 把「本表期望的行集合」同步进源头图片的 business.rows。
+ *
+ * 两条动作（用户口径：「包括首次提取的图片数据，有些数据用不到的需要删除，
+ * 这个删除也要写进图片真身」）：
+ *   · 本表有、图片没有的 rid → **追加**（复制行/插入行/粘贴行）
+ *   · 图片有、本表已删的 rid → **移除**（用户在表里删掉的识别行）
+ *
+ * ⚠ rid 原样保留，绝不重发号；行内容以本表为准（表是用户看得见、改得到的界面）。
+ */
+function syncRowsIntoRoot(root: NodeModel, rows: readonly ReviewRow[]): NodeModel {
+    const biz = businessOf(root) as { rows?: { rid?: string; c?: string[]; box?: number[]; touched?: number[] }[] } | null;
+    const current = Array.isArray(biz?.rows) ? biz!.rows! : [];
+
+    /* 本表这一批行（保留顺序），按 rid 索引 */
+    const wanted = rows.map((row) => ({
+        rid: String(row.rid ?? ""),
+        c: (row.c ?? []).map((x) => String(x ?? "")),
+        ...(row.box ? { box: row.box } : {}),
+        ...(row.touched && row.touched.length ? { touched: row.touched } : {}),
+    }));
+    const wantedRids = new Set(wanted.map((x) => x.rid).filter(Boolean));
+
+    /*
+     * 合并策略：以**图片现有行**为基础（保留它们的原顺序与未知字段），
+     *   ① 图片有、本表没有 → 删（用户删掉的行要落盘）
+     *   ② 图片有、本表也有   → 用本表的内容覆盖（用户改过的值）
+     *   ③ 本表有、图片没有   → 追加到末尾（复制行/插入行）
+     */
+    const byRid = new Map(wanted.map((x) => [x.rid, x]));
+    const merged: typeof current = [];
+    for (const row of current) {
+        const rid = String(row?.rid ?? "");
+        if (!rid) continue;
+        if (!wantedRids.has(rid)) continue; // ① 本表已删 → 从真身移除
+        const next = byRid.get(rid)!;
+        merged.push({ ...row, c: next.c, ...(next.box ? { box: next.box } : {}), ...(next.touched ? { touched: next.touched } : {}) });
+        byRid.delete(rid);
+    }
+    /* ③ 本表有、图片还没有的 → 追加 */
+    for (const row of wanted) {
+        if (!row.rid || !byRid.has(row.rid)) continue;
+        merged.push(row);
+    }
+
+    /* 无变化 → 返回原节点（避免无意义 setState / 自激）*/
+    if (merged.length === current.length && merged.every((row, i) => JSON.stringify(row) === JSON.stringify(current[i]))) {
+        return root;
+    }
+    return withBusiness(root, { rows: merged } as never);
 }
