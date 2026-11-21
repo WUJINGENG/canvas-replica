@@ -10,7 +10,8 @@
  */
 import type { NodeBodyProps } from "./bodyRegistry";
 import { useBodyDoc } from "./BodyContext";
-import { groupSummaryOf } from "../business/groupRules";
+import { groupBackgroundOf, groupDisplayOf, groupSummaryOf } from "../business/groupRules";
+import { STICKY_COLORS } from "./CardQuickMenu";
 
 const GROUP_ICON = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" fill=\"currentColor\"><path d=\"M80,48a8,8,0,0,1-8,8H40V72a8,8,0,0,1-16,0V56A16,16,0,0,1,40,40H72A8,8,0,0,1,80,48ZM32,152a8,8,0,0,0,8-8V112a8,8,0,0,0-16,0v32A8,8,0,0,0,32,152Zm40,48H40V184a8,8,0,0,0-16,0v16a16,16,0,0,0,16,16H72a8,8,0,0,0,0-16Zm72,0H112a8,8,0,0,0,0,16h32a8,8,0,0,0,0-16Zm80-24a8,8,0,0,0-8,8v16H184a8,8,0,0,0,0,16h32a16,16,0,0,0,16-16V184A8,8,0,0,0,224,176Zm0-72a8,8,0,0,0-8,8v32a8,8,0,0,0,16,0V112A8,8,0,0,0,224,104Zm-8-64H184a8,8,0,0,0,0,16h32V72a8,8,0,0,0,16,0V56A16,16,0,0,0,216,40Zm-72,0H112a8,8,0,0,0,0,16h32a8,8,0,0,0,0-16Z\"/></svg>";
 
@@ -29,8 +30,28 @@ export function GroupNode({ node }: NodeBodyProps) {
      *   口径与计数都在 groupRules.ts，卡片只消费，不自己拼。
      */
     const summary = groupSummaryOf(children);
+
+    /**
+     * ★ 2026-11-21 折叠 + 背景色（用户要求，等价移植小云雀）。
+     *
+     * 折叠态的三件事（都在渲染层完成，不改数据流）：
+     *   ① 只显示标题条，「把卡片拖到这里」的接收区**不渲染**（否则高度撑不住折叠尺寸）
+     *   ② 成员卡由**画布层**隐藏（见 EditorStage 的 collapsed 过滤）——
+     *      这里只管组卡自己的外观，不越权去藏别人的卡
+     *   ③ 组框尺寸已经在折叠动作里改好了（groupCollapseGeometry），渲染层不再碰几何
+     *
+     * 背景色：id 与便签共用 STICKY_COLORS，色值也从那张表取（唯一色板）。
+     */
+    const display = groupDisplayOf(node);
+    const collapsed = display.collapsed === true;
+    const bgColor = groupBackgroundOf(display, STICKY_COLORS);
     return (
-        <div className="group-node" data-v-11564ed9="">
+        <div
+            className={["group-node", collapsed ? "group-node-collapsed" : ""].filter(Boolean).join(" ")}
+            /* 背景色走 CSS 变量而不是直接 background：CSS 里还能给 hover/selected 叠色而不被内联样式压住 */
+            style={bgColor ? ({ "--group-bg": bgColor } as React.CSSProperties) : undefined}
+            data-v-11564ed9=""
+        >
             <div className="group-node-head" title="拖动分组" data-v-11564ed9="">
                 <span dangerouslySetInnerHTML={{ __html: GROUP_ICON }} data-v-11564ed9="" />
                 {/*
@@ -60,9 +81,12 @@ export function GroupNode({ node }: NodeBodyProps) {
                 <i className="group-head-drag-space" data-v-11564ed9="" />
                 <small data-v-11564ed9="">{children.length} 张 · {summary}</small>
             </div>
-            <div className="group-node-empty" title="拖动分组" data-v-11564ed9="">
-                把卡片拖到这里
-            </div>
+            {/* 折叠时不渲染接收区：折叠态只留标题条（尺寸已由 groupCollapseGeometry 定好）*/}
+            {collapsed ? null : (
+                <div className="group-node-empty" title="拖动分组" data-v-11564ed9="">
+                    把卡片拖到这里
+                </div>
+            )}
         </div>
     );
 }

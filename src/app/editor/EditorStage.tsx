@@ -70,7 +70,7 @@ import { pickLinkPorts, upstreamPortsOf, downstreamPortsOf } from "./business/co
 /* ★ 2026-11-20：business/groupLinks.ts（折叠成员出边）已整体删除 —— 容器语义下
  *   打组/入组/出组不碰连线，折叠函数失去存在意义（一对一连线被折叠会丢路由、串数据）。
  *   归属变化的传播走 flow/canvasChange.ts 的 diffGroupMembership（见下方传播 effect）。 */
-import { evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf } from "./business/groupRules";
+import { evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf, isGroupCollapsed, groupDisplayOf, groupCollapseGeometry } from "./business/groupRules";
 import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
@@ -1198,7 +1198,42 @@ export function EditorStage({
             return d;
         };
         const depth = new Map(nodes.map((n) => [n.id, depthOf(n)]));
-        return [...nodes].sort(
+        /*
+         * ★ 2026-11-21 **折叠的组 → 成员不渲染**（等价移植小云雀的折叠）。
+         *
+         * 为什么必须在这里过滤（而不是让每张卡自己判断要不要隐藏）：
+         *   `positionedNodes` 是"渲染哪些卡"的**唯一入口**。
+         *   如果改成在 NodeCard 里 return null，等于把同一条规则复制到每张卡，
+         *   而且组内成员的渲染/测量/事件处理仍会被创建一遍（浪费），
+         *   折叠的意义（省渲染、让组卡收成一条）就丢了一半。
+         *
+         * 为什么沿 groupId 往上走（而不是只看直接父级）：
+         *   组可以嵌套（`groupKeys` 里 group 自己也有 parentId）。
+         *   外层组折叠时，里层组的成员也必须一起不渲染。
+         *   写法与上面的 `depthOf` 一致（同一套上溯 + 防环），不引入第二种遍历风格。
+         *
+         * 注意：**组卡本身不隐藏**。折叠的是"组里的东西"，组卡要留着显示标题条。
+         */
+        const hiddenByCollapse = (n: NodeModel): boolean => {
+            let gid = n.groupId;
+            const seen = new Set<string>();
+            while (gid && !seen.has(gid)) {
+                seen.add(gid);
+                const owner = byId.get(gid);
+                if (!owner || owner.kind !== "group") return false;
+                if (isGroupCollapsed(owner)) return true;
+                gid = owner.groupId;
+            }
+            return false;
+        };
+        const visible = nodes.filter((n) => n.kind === "group" || !hiddenByCollapse(n));
+        if (visible.length === nodes.length) {
+            /* 没有折叠组 → 走原路径（保持引用不变，避免无谓重排）*/
+            return [...nodes].sort(
+                (a, b) => Number(a.kind !== "group") - Number(b.kind !== "group") || (depth.get(a.id) ?? 0) - (depth.get(b.id) ?? 0),
+            );
+        }
+        return [...visible].sort(
             (a, b) => Number(a.kind !== "group") - Number(b.kind !== "group") || (depth.get(a.id) ?? 0) - (depth.get(b.id) ?? 0),
         );
     }, [nodes]);
@@ -2145,6 +2180,83 @@ export function EditorStage({
         onSave();
     };
 
+    /**
+     * ★ 2026-11-21 **折叠 / 展开组**（等价移植小云雀 `setGroupCollapsed`，模块 405226）。
+     *
+     * ══════════ 小云雀的做法 ══════════
+     *   setGroupCollapsed(nodeId, collapsed) 走 transact：
+     *     ① 改组节点本身（$E）
+     *     ② data.collapsed 同步到资产
+     *     ③ **data.expandedSize 记住折叠前尺寸**（C7），展开时恢复
+     *
+     * ══════════ 我们的等价实现 ══════════
+     *   几何算法全在 groupRules.groupCollapseGeometry（纯函数，可断言）；
+     *   这里只做两件事：读当前状态、把结果写回节点。**不在这里算几何**。
+     *
+     * 为什么展开优先用 expandedSize 而不是"按成员重算"：
+     *   成员可能被移动过，重算会让组变大变小（用户会发现"展开后组尺寸变了"）。
+     *   小云雀专门存 expandedSize 就是为这个。照搬。
+     *
+     * 界面反馈：折叠后成员不渲染（见 positionedNodes 的 hiddenByCollapse），
+     *   展开后会看到成员回到原位 —— 因为它们从没被移动过，只是不渲染。
+     */
+    const toggleGroupCollapsed = (groupId: string) => {
+        if (!canEdit) return;
+        const group = nodes.find((n) => n.id === groupId && n.kind === "group");
+        if (!group) return;
+        const display = groupDisplayOf(group);
+        const nextCollapsed = !(display.collapsed === true);
+        const visualH = (n: NodeModel) => visualHeightOf(n, measured[n.id] ?? null);
+        /* 展开但没记 expandedSize 时的兜底：按成员重算（老数据/异常才走这里）*/
+        const kids = nodes.filter((n) => n.groupId === groupId);
+        const fallback = groupBoundsOf(kids, visualH) ?? undefined;
+        const next = groupCollapseGeometry({
+            current: { x: group.x, y: group.y, w: group.w, h: group.h },
+            display,
+            nextCollapsed,
+            fallbackExpanded: fallback,
+        });
+        setNodes((prev) =>
+            prev.map((n) => {
+                if (n.id !== groupId) return n;
+                const params = { ...(n.params ?? {}) } as Record<string, unknown>;
+                const business = { ...((params.business as Record<string, unknown>) ?? {}) };
+                business.group = next.display;
+                params.business = business;
+                return { ...n, ...next.bounds, params, updatedAt: Date.now() };
+            }),
+        );
+        setToast(nextCollapsed ? "已折叠分组" : "已展开分组");
+        onSave();
+    };
+
+    /**
+     * ★ 2026-11-21 **组背景色**（用户要求：与便签共用同一张色板）。
+     *
+     * 色板唯一来源 = CardQuickMenu.STICKY_COLORS（id + background + foreground）。
+     * 这里只写 `params.business.group.background = colorId`，
+     * 具体色值由渲染层用同一张表查（不在数据里存 RGB —— 存 id 才能跟随主题/色板更新）。
+     *
+     * 传空字符串 = 恢复默认（不设背景）。
+     */
+    const setGroupBackground = (groupId: string, colorId: string) => {
+        if (!canEdit) return;
+        setNodes((prev) =>
+            prev.map((n) => {
+                if (n.id !== groupId || n.kind !== "group") return n;
+                const params = { ...(n.params ?? {}) } as Record<string, unknown>;
+                const business = { ...((params.business as Record<string, unknown>) ?? {}) };
+                const display = { ...groupDisplayOf(n) };
+                if (colorId) display.background = colorId;
+                else delete display.background;
+                business.group = display;
+                params.business = business;
+                return { ...n, params, updatedAt: Date.now() };
+            }),
+        );
+        onSave();
+    };
+
     useViewportInteraction(stageRef, viewport, setViewport, tool, {
         // 吸附必须用**实时**节点坐标（原来用静态 DEMO_NODES，拖过之后吸附基准就错了）
         // 投影唯一实现见 cardProjections.toSnapCard
@@ -2703,6 +2815,10 @@ export function EditorStage({
                                      *   不需要在这里再写一套组内布局。
                                      */
                                     onArrange={n.kind === "group" ? () => arrangeGroupContents(n.id) : undefined}
+                                    /* ★ 2026-11-21 折叠/展开（小云雀 group-collapse/expand）*/
+                                    onToggleCollapse={n.kind === "group" ? () => toggleGroupCollapsed(n.id) : undefined}
+                                    /* ★ 2026-11-21 背景色：色板与便签共用 STICKY_COLORS，在面板里选 */
+                                    onPickGroupBackground={n.kind === "group" ? (colorId: string) => setGroupBackground(n.id, colorId) : undefined}
                                     /*
                                      * ★ 2026-11-17 便签换色（标的 `o9` L54211）。
                                      * 判据照标的：文档可写 + 是便签 + 颜色确实变了。

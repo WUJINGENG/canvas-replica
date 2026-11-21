@@ -28,6 +28,7 @@ import type { NodeModel } from "./nodeModel";
 import { QUICK_MENU_ICONS } from "./quickMenuIcons";
 import { ASSET_ICONS } from "../../gallery/assetIcons";
 import { businessOf } from "../business/types";
+import { isGroupCollapsed, groupDisplayOf } from "../business/groupRules";
 
 /** 这张卡有没有可复用的原文件（决定「重新解析」这类按钮出不出来） */
 function hasBusinessAttachment(node: NodeModel): boolean {
@@ -106,6 +107,26 @@ export const QUICK_MENU_RULES: {
     { id: "settings", label: "设置", title: "图片设置", icon: "SETTINGS", source: "L68277", when: (c) => c.mediaKind === "image" },
     { id: "panorama", label: "360° 全景", title: "360° 全景预览", icon: "PANORAMA", source: "L68323", when: (c) => c.mediaKind === "image" },
     { id: "arrange", label: "整理", title: "一键整理分组内容", icon: "ARRANGE", source: "L68460", when: (c) => c.node.kind === "group" },
+    /*
+     * ★ 2026-11-21 新增两项（用户要求，等价移植小云雀 selectionToolbar）：
+     *   · 折叠/展开 —— 小云雀 data-action="group-collapse" / "group-expand"（模块 739517）
+     *   · 背景色   —— 小云雀 data-action="group-background-color"，色板与便签共用
+     *
+     * label 为什么是函数：折叠/展开是**同一个按钮的两种状态**
+     *   （小云雀也是 `isCollapsed ? 展开 : 折叠`，见模块 739517 的 d() 函数），
+     *   写死成"折叠"会让已折叠的组显示"折叠"，用户点了以为是再折一次。
+     */
+    {
+        id: "collapse",
+        label: "折叠",
+        title: "折叠或展开分组",
+        icon: "EXPAND",
+        source: "小云雀 selectionToolbar group-collapse/expand",
+        when: (c) => c.node.kind === "group",
+        /* 动态文案走既有 labelOf 机制（与全屏按钮同一套），不改表结构 */
+        labelOf: (c) => (isGroupCollapsed(c.node) ? "展开" : "折叠"),
+    },
+    { id: "group-bg", label: "背景色", title: "分组背景色", icon: "SETTINGS", source: "小云雀 selectionToolbar group-background-color", when: (c) => c.node.kind === "group" },
     { id: "prompt-lib", label: "加入提示词库", title: "加入提示词库", icon: "PROMPT_LIB", source: "L68502", when: (c) => c.node.kind === "prompt" },
     // —— 以下为源码存在、我们能力未实现的行（谓词恒 false，保留在表中，不漏） ——
     { id: "export-director", label: "导出项目", title: "导出导演台项目", icon: "EXPAND", source: "L68213", unsupported: true, when: () => false },
@@ -156,6 +177,8 @@ export function CardQuickMenu({
     onExpand,
     onReParse,
     onArrange,
+    onToggleCollapse,
+    onPickGroupBackground,
     onPickStickyColor,
     canEdit = true,
 }: {
@@ -170,6 +193,10 @@ export function CardQuickMenu({
     onReParse?: () => void;
     /** ★ 2026-11-17（S5）：一键整理分组内容（标的 L68460）。之前这个按钮**没有 handler**，点了什么都不发生。 */
     onArrange?: () => void;
+    /** ★ 2026-11-21 折叠/展开分组（小云雀 group-collapse/expand）*/
+    onToggleCollapse?: () => void;
+    /** ★ 2026-11-21 打开分组背景色选择（小云雀 group-background-color）*/
+    onPickGroupBackground?: (colorId: string) => void;
     /** 选便签颜色（标的 o9 L54211）；走回调，与本组件其它动作同一模式 */
     onPickStickyColor?: (colorId: string) => void;
     /** 文档是否可写（标的 je.value）；只读时色块不响应 */
@@ -213,6 +240,9 @@ export function CardQuickMenu({
                     if (rule.id === "delete") onDelete?.();
                     if (rule.id === "reparse-dxf") onReParse?.();
                     if (rule.id === "arrange") onArrange?.();
+                    /* ★ 2026-11-21 新增：折叠/展开、背景色（等价移植小云雀 selectionToolbar）*/
+                    if (rule.id === "collapse") onToggleCollapse?.();
+                    /* 背景色不在这里触发：它在下方 groupColorRow 里直接内联选（与便签色板同一交互）*/
                 }}
                 data-v-11564ed9=""
             >
@@ -267,6 +297,64 @@ export function CardQuickMenu({
             </>
         ) : null;
 
+    /**
+     * ★ 2026-11-21 分组背景色色板（用户口径：「背景色用我们便签节点的颜色共用」）。
+     *
+     * 和便签色板**完全同一套 UI 与色板**（STICKY_COLORS），只是：
+     *   · 只对 kind==="group" 出现
+     *   · 值存在 params.business.group.background（便签存 params.stickyColor）
+     *   · 多一个「无」按钮 —— 组可以不设背景（便签必须有颜色，组不是）
+     *
+     * 为什么不用弹窗：便签就是内联一行色块，组照搬同一个交互，
+     *   用户不用学两种操作方式（也符合"跟随既有惯例"）。
+     */
+    const groupColorRow =
+        node.kind === "group" ? (
+            <>
+                <div className="sticky-color-options" aria-label="分组背景色" data-v-11564ed9="">
+                    {STICKY_COLORS.map((c) => {
+                        const current = groupDisplayOf(node).background ?? "";
+                        return (
+                            <button
+                                key={c.id}
+                                type="button"
+                                className={`sticky-color-option${current === c.id ? " active" : ""}`}
+                                title={c.label}
+                                aria-label={`${c.label}背景`}
+                                aria-pressed={current === c.id}
+                                onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    if (!canEdit) return;
+                                    if (current === c.id) return;
+                                    onPickGroupBackground?.(c.id);
+                                }}
+                                data-v-11564ed9=""
+                            >
+                                <span style={{ background: c.background }} data-v-11564ed9="" />
+                            </button>
+                        );
+                    })}
+                    {/* 「无」：清掉背景（组可以没有底色，便签不行，所以便签那边没有这个按钮）*/}
+                    <button
+                        type="button"
+                        className={`sticky-color-option${groupDisplayOf(node).background ? "" : " active"}`}
+                        title="无背景"
+                        aria-label="无背景"
+                        aria-pressed={!groupDisplayOf(node).background}
+                        onClick={(ev) => {
+                            ev.stopPropagation();
+                            if (!canEdit) return;
+                            onPickGroupBackground?.("");
+                        }}
+                        data-v-11564ed9=""
+                    >
+                        <span className="sticky-color-none" data-v-11564ed9="" />
+                    </button>
+                </div>
+                <i data-v-11564ed9="" />
+            </>
+        ) : null;
+
     return (
         <div className="card-quick-menu" style={style} onPointerDown={(e) => e.stopPropagation()} data-v-11564ed9="">
             {QUICK_MENU_RULES.filter((r) => !["arrange", "prompt-lib", "delete"].includes(r.id)).map(renderBtn)}
@@ -282,6 +370,7 @@ export function CardQuickMenu({
             ) : null}
             {renderBtn(QUICK_MENU_RULES.find((r) => r.id === "arrange")!)}
             {stickyRow}
+            {groupColorRow}
             {renderBtn(QUICK_MENU_RULES.find((r) => r.id === "prompt-lib")!)}
             {renderBtn(QUICK_MENU_RULES.find((r) => r.id === "delete")!)}
         </div>

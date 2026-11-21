@@ -29,3 +29,7 @@ _*.mjs
 /_xyq_p2/
 # 抓包/反编译产物（临时分析用，不入库）
 /_xiaoyunque/
+/_xyq_run/
+/_bg.cjs
+/_zoom.cjs
+/_*.cjs

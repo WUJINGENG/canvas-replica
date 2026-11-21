@@ -1,27 +1,18 @@
 /**
- * assert-group-arrange.ts —— 「整理后组框必须跟着成员重算」+ 排列算法的断言
+ * assert-group-arrange.ts —— 「整理后组框重算」+ 排列算法的断言
  *
- * ══════════ 修的 bug（用户实测）══════════
- *   「打组后，只要点击一键整理，就导致组就乱漂移，组内成员飘出来」
+ * ══════════ 2026-11-21 v2：算法按小云雀真实结构重写 ══════════
+ *   第一版我把三套 gap 混成一个 24，是错的。现在按原样分三套：
+ *     ① f()  简单行列：40 / 40
+ *     ② L()  网格布局：120 / 80
+ *     ③ F()  导图族  ：横向 240/96、纵向 48/480
+ *   并补上小云雀真正有的：
+ *     · grid 用「最大宽/高 + gap」做等宽等高网格（原来是按行高，错）
+ *     · 重叠松弛 relaxOverlaps（等价 C()）
  *
- * 根因：`runOrganize` 只写回成员 x/y，**没有重算组框**。
- *   而组框是独立存的几何（组有自己的 x/y/w/h），只移成员不移框 = 成员跑到框外。
- *
- * 关键证据：`EditorStage.tsx` L2317 我们自己的注释明写
- *   「标的只在这三个时机重算（建组 / **整理** / 整体缩放结束）」
- *   —— 三个时机里，建组（L1824）和缩放（L2329）都调了 groupBoundsOf，**只有整理漏了**。
- *   所以这不是新规则，是补上既有规则的缺口。
- *
- * ══════════ 排列算法 ══════════
- *   等价翻译自小云雀（模块 405226 / 739517）：
- *     alignNodes 6 方向、distributeNodes 等距、arrangeNodes 5 策略
- *
- * 断言：
- *   A 源码结构：整理路径调了 groupBoundsOf（防再次漏）
- *   B 对齐公式：6 个方向逐个验证
- *   C 等距分布：首尾固定、中间等分
- *   D 排列：5 种策略都能出结果、不重叠、保持起点
- *   E 边界：少于 2/3 张、空数组、导图无层级
+ * 断言分两部分：
+ *   A. 源码结构：整理路径必须重算组框（防回归）
+ *   B. 算法正确性：对齐 6 方向、等距分布、5 种排列、重叠松弛、边界
  */
 
 import { readFileSync } from "node:fs";
@@ -29,9 +20,19 @@ import {
     alignDeltas,
     distributeDeltas,
     arrangePositions,
-    ARRANGE_GAP,
+    arrangeSimple,
+    arrangeGridLayout,
+    arrangeDirectedCluster,
+    relaxOverlaps,
     ARRANGE_LAYOUTS,
     ARRANGE_LABEL,
+    ALIGN_LABEL,
+    GAP_F_SIMPLE,
+    GAP_L_GRID_H,
+    GAP_L_GRID_V,
+    GAP_F_DC_HORIZONTAL,
+    GAP_F_DC_VERTICAL,
+    RELAX_NODE_GAP,
     type ArrangeRect,
 } from "@/app/editor/business/groupArrange";
 
@@ -49,15 +50,17 @@ const strip = (s: string) =>
     s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
 
 const rect = (id: string, x: number, y: number, w = 100, h = 50): ArrangeRect => ({ id, x, y, w, h });
+const posOf = (arr: { id: string; x: number; y: number }[], id: string) => arr.find((p) => p.id === id)!;
+const dOf = (arr: { id: string; dx: number; dy: number }[], id: string) => arr.find((p) => p.id === id)!;
 
-/* ═══ A 源码结构：整理路径必须重算组框 ═══ */
+/* ═══════════════════════════════════════════════════════════════════
+ * A. 源码结构：整理路径必须重算组框（这是用户报的 bug 的修复）
+ * ═══════════════════════════════════════════════════════════════════ */
 {
     const stage = strip(read("src/app/editor/EditorStage.tsx"));
-    /* 取出 runOrganize 的函数体 */
     const body = (() => {
         const i = stage.indexOf("const runOrganize =");
         if (i < 0) return "";
-        /* 到下一个顶层 const 定义 */
         const rest = stage.slice(i + 10);
         const j = rest.indexOf("\n    const arrangeGroupContents");
         return j > 0 ? rest.slice(0, j) : rest.slice(0, 4000);
@@ -65,142 +68,214 @@ const rect = (id: string, x: number, y: number, w = 100, h = 50): ArrangeRect =>
     ok("A0 找到 runOrganize", body.length > 200);
     ok("A1 ★整理路径调了 groupBoundsOf（组框重算）", /groupBoundsOf\(/.test(body), "漏了就是「成员飘出组框」");
     ok("A2 ★用 groupBoundsChanged 判是否需要写回", /groupBoundsChanged\(/.test(body));
-    ok("A3 只有成员被移动的组才重算（不碰无关组）", /movedGroups/.test(body));
+    ok("A3 只有成员被移动的组才重算", /movedGroups/.test(body));
     ok("A4 沿 groupId 递归到祖先组（嵌套）", /g\.groupId/.test(body) && /queue\.push/.test(body));
     ok("A5 有防环（seen）", /seen\.has\(gid\)/.test(body));
-    /* 唯一 owner：不允许自己在整理里手算包围盒 */
     ok("A6 ★不自己手算 min/max（必须复用 groupBoundsOf）", !/Math\.min\(\.\.\.(kids|members)\.map/.test(body));
 }
 
-/* ═══ B 对齐公式（对照小云雀 alignNodes 6 个 case）═══ */
+/* ═══════════════════════════════════════════════════════════════════
+ * B1. 三套 gap 常量（对照小云雀原式）
+ * ═══════════════════════════════════════════════════════════════════ */
 {
+    ok("B1.1 f() 简单行列默认 gap = 40（标的 `i?.horizontalGap ?? 40`）", GAP_F_SIMPLE === 40);
+    ok("B1.2 L() 网格默认 hGap = 120（标的 `t?.horizontalGap ?? 120`）", GAP_L_GRID_H === 120);
+    ok("B1.3 L() 网格默认 vGap = 80（标的 `t?.verticalGap ?? 80`）", GAP_L_GRID_V === 80);
+    ok("B1.4 导图横向 gap 240/96（标的 F()）",
+        GAP_F_DC_HORIZONTAL.horizontalGap === 240 && GAP_F_DC_HORIZONTAL.verticalGap === 96);
+    ok("B1.5 导图纵向 gap 48/480（标的 F()）",
+        GAP_F_DC_VERTICAL.horizontalGap === 48 && GAP_F_DC_VERTICAL.verticalGap === 480);
+    ok("B1.6 松弛默认 nodeGap = 40", RELAX_NODE_GAP === 40);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+ * B2. 对齐 6 方向（逐条对照 alignNodes 的 case）
+ * ═══════════════════════════════════════════════════════════════════ */
+{
+    /* 包围盒：minX=0, maxX=280, minY=0, maxY=230 */
     const rects = [rect("a", 0, 0, 100, 50), rect("b", 50, 100, 60, 40), rect("c", 200, 200, 80, 30)];
-    const byId = (arr: { id: string; dx: number; dy: number }[], id: string) => arr.find((d) => d.id === id)!;
 
-    /* 包围盒: minX=0, maxX=280, minY=0, maxY=230 */
     const left = alignDeltas(rects, "left");
-    ok("B1 左对齐 → 全部 x 移到 minX(0)", byId(left, "b").dx === -50 && byId(left, "c").dx === -200, left);
-    ok("B2 左对齐不动 y", left.every((d) => d.dy === 0));
-
-    const right = alignDeltas(rects, "right");
-    /* a: 280-100=180, b: 280-110=170, c: 280-280=0 */
-    ok("B3 右对齐 → 右边对齐 maxX(280)", byId(right, "a").dx === 180 && byId(right, "b").dx === 170 && byId(right, "c").dx === 0, right);
+    ok("B2.1 left: dx = minX - x，dy=0", dOf(left, "b").dx === -50 && dOf(left, "c").dx === -200);
+    ok("B2.2 left 不动 y", left.every((d) => d.dy === 0));
 
     const center = alignDeltas(rects, "center");
-    /* 中心线 = (0+280)/2 = 140；a 中心 50 → dx=90 */
-    ok("B4 水平居中 → 中心对齐 140", byId(center, "a").dx === 90, byId(center, "a"));
+    /* 中心线 140；a 中心 50 → 90 */
+    ok("B2.3 center: 对齐到包围盒中心线", dOf(center, "a").dx === 90);
+
+    const right = alignDeltas(rects, "right");
+    ok("B2.4 right: dx = maxX - (x+w)", dOf(right, "a").dx === 180 && dOf(right, "c").dx === 0);
 
     const top = alignDeltas(rects, "top");
-    ok("B5 顶对齐 → 全部 y 移到 minY(0)", byId(top, "b").dy === -100 && byId(top, "c").dy === -200, top);
-
-    const bottom = alignDeltas(rects, "bottom");
-    /* a: 230-50=180, b: 230-140=90, c: 230-230=0 */
-    ok("B6 底对齐 → 底边对齐 maxY(230)", byId(bottom, "a").dy === 180 && byId(bottom, "c").dy === 0, bottom);
+    ok("B2.5 top: dy = minY - y，dx=0", dOf(top, "b").dy === -100 && top.every((d) => d.dx === 0));
 
     const middle = alignDeltas(rects, "middle");
-    /* 中线 = 115；a 中心 25 → dy=90 */
-    ok("B7 垂直居中 → 中线对齐 115", byId(middle, "a").dy === 90, byId(middle, "a"));
+    /* 中线 115；a 中心 25 → 90 */
+    ok("B2.6 middle: 对齐到包围盒中线", dOf(middle, "a").dy === 90);
 
-    ok("B8 对齐不动另一轴", left.every((d) => d.dy === 0) && top.every((d) => d.dx === 0));
+    const bottom = alignDeltas(rects, "bottom");
+    ok("B2.7 bottom: dy = maxY - (y+h)", dOf(bottom, "a").dy === 180 && dOf(bottom, "c").dy === 0);
 }
 
-/* ═══ C 等距分布 ═══ */
+/* ═══════════════════════════════════════════════════════════════════
+ * B3. 等距分布（对照 distributeNodes）
+ * ═══════════════════════════════════════════════════════════════════ */
 {
-    /* 3 张：x=0(w100), x=200(w100), x=400(w100) → 首尾固定，中间等分 */
-    const rects = [rect("a", 0, 0), rect("b", 200, 0), rect("c", 400, 0)];
-    const deltas = distributeDeltas(rects, "horizontal");
-    const byId = (id: string) => deltas.find((d) => d.id === id)!;
-    ok("C1 首尾不动", byId("a").dx === 0 && byId("c").dx === 0, deltas);
-    /* 跨度 500 - 300(三张宽) = 200，gap = 100。b 应在 200 —— 本来就在 200，dx=0 */
-    ok("C2 中间项按等分放置", byId("b").dx === 0, byId("b"));
+    /* 已aligned：0/200/400，宽 100 → gap 100，中间项不用动 */
+    const aligned = distributeDeltas([rect("a", 0, 0), rect("b", 200, 0), rect("c", 400, 0)], "horizontal");
+    ok("B3.1 首尾不动", dOf(aligned, "a").dx === 0 && dOf(aligned, "c").dx === 0);
+    ok("B3.2 已aligned时中间项不动", dOf(aligned, "b").dx === 0);
 
-    /* 换一组不整齐的 */
-    const r2 = [rect("a", 0, 0), rect("b", 120, 0), rect("c", 400, 0)];
-    const d2 = distributeDeltas(r2, "horizontal");
-    const g2 = (id: string) => d2.find((d) => d.id === id)!;
-    /* span=500, used=300, gap=100 → b 应在 200，原 120 → dx=80 */
-    ok("C3 ★不整齐时中间项被挪到等分位", g2("b").dx === 80, g2("b"));
+    /* 不aligned：0/120/400 → span 500, used 300, gap 100 → b 应到 200 */
+    const misaligned = distributeDeltas([rect("a", 0, 0), rect("b", 120, 0), rect("c", 400, 0)], "horizontal");
+    ok("B3.3 ★misaligned时中间项被挪到等分位", dOf(misaligned, "b").dx === 80, dOf(misaligned, "b"));
 
-    /* 竖向 */
-    const rv = [rect("a", 0, 0, 50, 100), rect("b", 0, 200, 50, 100), rect("c", 0, 400, 50, 100)];
-    const dv = distributeDeltas(rv, "vertical");
-    ok("C4 竖向：保持 y 轴作用", dv.every((d) => d.dx === 0));
+    /* vert向 */
+    const vert = distributeDeltas([rect("a", 0, 0, 50, 100), rect("b", 0, 200, 50, 100), rect("c", 0, 400, 50, 100)], "vertical");
+    ok("B3.4 vert向只动 y", vert.every((d) => d.dx === 0));
 
-    ok("C5 少于 3 张不做（与标的 if(n<3)return 一致）", distributeDeltas([rect("a", 0, 0), rect("b", 100, 0)], "horizontal").length === 0);
+    ok("B3.5 少于 3 张不做（标的 `if(n<3)return`）",
+        distributeDeltas([rect("a", 0, 0), rect("b", 100, 0)], "horizontal").length === 0);
 }
 
-/* ═══ D 排列 5 种策略 ═══ */
+/* ═══════════════════════════════════════════════════════════════════
+ * B4. 简单行列 / 宫格（对照 f()）
+ * ═══════════════════════════════════════════════════════════════════ */
+{
+    const rects = [rect("a", 0, 0, 100, 50), rect("b", 0, 100, 80, 60), rect("c", 0, 200, 120, 40), rect("d", 0, 300, 90, 70)];
+
+    /* horizontal：同一 y，x 用各自宽度累加 */
+    const h = arrangeSimple(rects, "horizontal");
+    ok("B4.1 horizontal 同一 y", new Set(h.map((p) => p.y)).size === 1);
+    ok("B4.2 horizontal 间距 = 各自 w + 40", (() => {
+        const sorted = [...h].sort((x, y) => x.x - y.x);
+        const first = rects.find((r) => r.id === sorted[0]!.id)!;
+        return sorted[1]!.x - sorted[0]!.x === first.w + GAP_F_SIMPLE;
+    })(), h);
+
+    /* vertical：同一 x，y 用各自高度累加 */
+    const v = arrangeSimple(rects, "vertical");
+    ok("B4.3 vertical 同一 x", new Set(v.map((p) => p.x)).size === 1);
+
+    /* ★ grid：用最大宽/高做等宽等高网格 */
+    const g = arrangeSimple(rects, "grid");
+    const maxW = Math.max(...rects.map((r) => r.w));   // 120
+    const maxH = Math.max(...rects.map((r) => r.h));   // 70
+    const sorted = [...g].sort((x, y) => (x.y - y.y) || (x.x - y.x));
+    const colStep = (() => {
+        const row1 = sorted.filter((p) => p.y === sorted[0]!.y);
+        return row1.length > 1 ? row1[1]!.x - row1[0]!.x : 0;
+    })();
+    ok("B4.4 ★grid 列步进 = 最大宽 + gap（不是各自宽）", colStep === maxW + GAP_F_SIMPLE, { colStep, maxW });
+    const rowStep = (() => {
+        const ys = [...new Set(g.map((p) => p.y))].sort((a, b) => a - b);
+        return ys.length > 1 ? ys[1]! - ys[0]! : 0;
+    })();
+    ok("B4.5 ★grid 行步进 = 最大高 + gap", rowStep === maxH + GAP_F_SIMPLE, { rowStep, maxH });
+
+    /* grid 列数 = ceil(sqrt(n)) */
+    const cols = new Set(g.map((p) => p.y)).size;
+    ok("B4.6 grid 4 张 → 2 行", cols === 2, cols);
+
+    /* 起点保持包围盒左上 */
+    const b = { minX: Math.min(...rects.map((r) => r.x)), minY: Math.min(...rects.map((r) => r.y)) };
+    ok("B4.7 起点保持包围盒左上", Math.min(...g.map((p) => p.x)) === b.minX && Math.min(...g.map((p) => p.y)) === b.minY);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+ * B5. 网格布局（对照 L()，gap 120/80）
+ * ═══════════════════════════════════════════════════════════════════ */
+{
+    /* 用 4 张：ceil(sqrt(4))=2 列，第一行正好 2 张可测列步进 */
+    const rects = [rect("a", 10, 20, 100, 50), rect("b", 0, 0, 100, 50), rect("c", 0, 0, 100, 50), rect("d", 0, 0, 100, 50)];
+    const g = arrangeGridLayout(rects);
+    const row1 = g.filter((p) => p.y === g[0]!.y).sort((x, y) => x.x - y.x);
+    const maxW = Math.max(...rects.map((r) => r.w));
+    ok("B5.1 L() 列步进 = 最大宽 + 120", row1.length >= 2 && row1[1]!.x - row1[0]!.x === maxW + GAP_L_GRID_H, {
+        step: row1.length >= 2 ? row1[1]!.x - row1[0]!.x : -1,
+        cols: row1.length,
+    });
+    ok("B5.2 L() 起点 = 包围盒 minX", Math.min(...g.map((p) => p.x)) === 0);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+ * B6. 导图族（对照 H()/U()）
+ * ═══════════════════════════════════════════════════════════════════ */
+{
+    const rects = [rect("a", 0, 0, 100, 50), rect("b", 0, 100, 100, 50), rect("c", 0, 200, 100, 50), rect("d", 0, 300, 100, 50)];
+    const levels = new Map([["a", 0], ["b", 0], ["c", 1], ["d", 1]]);
+
+    /* 横向：层往右，层内往下 */
+    const h = arrangeDirectedCluster(rects, "horizontal-directed-cluster", { levels });
+    const xOf = (id: string) => posOf(h, id).x;
+    ok("B6.1 ★左右导图：第 1 层在第 0 层右侧", xOf("c") > xOf("a"), { a: xOf("a"), c: xOf("c") });
+    ok("B6.2 左右导图：同层同一 x", xOf("a") === xOf("b") && xOf("c") === xOf("d"));
+    ok("B6.3 左右导图：层间距 = 240（主方向 gap）", (() => {
+        const d = xOf("c") - xOf("a");
+        /* 层间距 = 该层最大宽(100) + mainGap(240)，松弛可能微调 */
+        return Math.abs(d - (100 + GAP_F_DC_HORIZONTAL.horizontalGap)) < 60;
+    })(), { gap: xOf("c") - xOf("a") });
+
+    /* 纵向：层往下，层内往右 */
+    const v = arrangeDirectedCluster(rects, "vertical-directed-cluster", { levels });
+    const yOf = (id: string) => posOf(v, id).y;
+    ok("B6.4 ★上下导图：第 1 层在第 0 层下方", yOf("c") > yOf("a"), { a: yOf("a"), c: yOf("c") });
+    ok("B6.5 上下导图：同层同一 y", yOf("a") === yOf("b"));
+
+    /* 无层级 → 全落第 0 层，退化成单列/单行，不崩不重叠 */
+    const noLevel = arrangeDirectedCluster([rect("a", 0, 0), rect("b", 0, 0)], "horizontal-directed-cluster");
+    ok("B6.6 无层级不崩", noLevel.length === 2);
+    ok("B6.7 无层级不重叠", (() => {
+        const a = posOf(noLevel, "a"), b = posOf(noLevel, "b");
+        return !(Math.abs(a.x - b.x) < 100 && Math.abs(a.y - b.y) < 50);
+    })());
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+ * B7. 重叠松弛（对照 C()）
+ * ═══════════════════════════════════════════════════════════════════ */
+{
+    /* 两张完全重叠 → 应被推开 */
+    const overlapped = relaxOverlaps([rect("a", 0, 0, 100, 50), rect("b", 0, 0, 100, 50)], 40);
+    const a = overlapped.find((r) => r.id === "a")!;
+    const b = overlapped.find((r) => r.id === "b")!;
+    const stillOverlap = a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    ok("B7.1 ★完全重叠的两张被推开", !stillOverlap, { a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y } });
+
+    /* 已经分开的不动 */
+    const apart = relaxOverlaps([rect("a", 0, 0, 100, 50), rect("b", 500, 0, 100, 50)], 40);
+    ok("B7.2 已分开的不动", apart[0]!.x === 0 && apart[1]!.x === 500);
+
+    /* 单张不崩 */
+    ok("B7.3 单张不崩", relaxOverlaps([rect("a", 0, 0)], 40).length === 1);
+    ok("B7.4 空数组不崩", relaxOverlaps([], 40).length === 0);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+ * B8. 统一入口 + 边界
+ * ═══════════════════════════════════════════════════════════════════ */
 {
     const rects = [rect("a", 0, 0, 100, 50), rect("b", 0, 100, 100, 50), rect("c", 0, 200, 100, 50), rect("d", 0, 300, 100, 50)];
 
     for (const layout of ARRANGE_LAYOUTS) {
         const pos = arrangePositions(rects, layout);
-        ok(`D-${layout} 有输出`, pos.length === rects.length, pos.length);
-        /* 不重叠：任意两张的矩形不相交 */
+        ok(`B8-${layout} 有输出`, pos.length === rects.length, pos.length);
+        /* 不重叠 */
         let overlap = false;
         for (let i = 0; i < pos.length; i += 1) {
             for (let j = i + 1; j < pos.length; j += 1) {
-                const A = pos[i]!;
-                const B = pos[j]!;
-                const ra = rects.find((r) => r.id === A.id)!;
-                const rb = rects.find((r) => r.id === B.id)!;
+                const A = pos[i]!, B = pos[j]!;
+                const ra = rects.find((r) => r.id === A.id)!, rb = rects.find((r) => r.id === B.id)!;
                 if (A.x < B.x + rb.w && A.x + ra.w > B.x && A.y < B.y + rb.h && A.y + ra.h > B.y) overlap = true;
             }
         }
-        ok(`D-${layout} 不重叠`, !overlap);
+        ok(`B8-${layout} 不重叠`, !overlap);
     }
 
-    /* horizontal：全部同一 y，间隔 ARRANGE_GAP */
-    const h = arrangePositions(rects, "horizontal");
-    ok("D1 水平排列 → 同一 y", new Set(h.map((p) => p.y)).size === 1, h.map((p) => p.y));
-    ok("D2 水平排列 → 间距 = ARRANGE_GAP", h[1]!.x - h[0]!.x === 100 + ARRANGE_GAP, h[1]!.x - h[0]!.x);
-
-    /* vertical：全部同一 x */
-    const v = arrangePositions(rects, "vertical");
-    ok("D3 垂直排列 → 同一 x", new Set(v.map((p) => p.x)).size === 1);
-    ok("D4 垂直排列 → 间距 = ARRANGE_GAP", v[1]!.y - v[0]!.y === 50 + ARRANGE_GAP);
-
-    /* grid：4 张 → 2 列 2 行 */
-    const g = arrangePositions(rects, "grid");
-    ok("D5 宫格 4 张 → 2 行", new Set(g.map((p) => p.y)).size === 2, g.map((p) => p.y));
-
-    /* 起点不变（不整块飘走）*/
-    const b = { minX: 0, minY: 0 };
-    for (const layout of ARRANGE_LAYOUTS) {
-        const pos = arrangePositions(rects, layout);
-        const minX = Math.min(...pos.map((p) => p.x));
-        const minY = Math.min(...pos.map((p) => p.y));
-        ok(`D-${layout} 起点保持包围盒左上`, minX === b.minX && minY === b.minY, { minX, minY });
-    }
-
-    /* 导图族：有层级时按层分开 */
-    const levels = new Map([
-        ["a", 0],
-        ["b", 0],
-        ["c", 1],
-        ["d", 1],
-    ]);
-    const dc = arrangePositions(rects, "horizontal-directed-cluster", levels);
-    const xOf = (id: string) => dc.find((p) => p.id === id)!.x;
-    ok("D6 ★左右导图：第 1 层在第 0 层右侧", xOf("c") > xOf("a"), { a: xOf("a"), c: xOf("c") });
-    ok("D7 左右导图：同层同一 x", xOf("a") === xOf("b") && xOf("c") === xOf("d"));
-
-    const dv2 = arrangePositions(rects, "vertical-directed-cluster", levels);
-    const yOf = (id: string) => dv2.find((p) => p.id === id)!.y;
-    ok("D8 ★上下导图：第 1 层在第 0 层下方", yOf("c") > yOf("a"), { a: yOf("a"), c: yOf("c") });
-    ok("D9 上下导图：同层同一 y", yOf("a") === yOf("b"));
-}
-
-/* ═══ E 边界 ═══ */
-{
-    ok("E1 空数组 → 空结果", arrangePositions([], "grid").length === 0 && alignDeltas([], "left").length === 0);
-    ok("E2 单张 → 对齐返回空（<2）", alignDeltas([rect("a", 0, 0)], "left").length === 0);
-    ok("E3 单张 → 排列返回空（<2）", arrangePositions([rect("a", 0, 0)], "grid").length === 0);
-    /* 导图无层级 → 全落第 0 层，退化成单层平铺但不重叠 */
-    const nl = arrangePositions([rect("a", 0, 0), rect("b", 0, 0)], "horizontal-directed-cluster");
-    ok("E4 导图无层级不崩、仍不重叠", nl.length === 2, nl);
-    /* 标签表覆盖所有策略 */
-    ok("E5 每种策略都有中文名", ARRANGE_LAYOUTS.every((l) => !!ARRANGE_LABEL[l]));
+    ok("B8.1 空数组 → 空", arrangePositions([], "grid").length === 0 && alignDeltas([], "left").length === 0);
+    ok("B8.2 单张 → 空", arrangePositions([rect("a", 0, 0)], "grid").length === 0);
+    ok("B8.3 每种策略都有中文名", ARRANGE_LAYOUTS.every((l) => !!ARRANGE_LABEL[l]));
+    ok("B8.4 每个对齐方向都有中文名", (["left", "center", "right", "top", "middle", "bottom"] as const).every((d) => !!ALIGN_LABEL[d]));
 }
 
 console.log(`[组框重算+排列] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);

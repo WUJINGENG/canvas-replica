@@ -136,6 +136,122 @@ export function groupBoundsChanged(current: GroupBounds, next: GroupBounds, eps 
     );
 }
 
+/* ══════════════════════════════════════════════════════════════════
+ * ★ 2026-11-21 组的**折叠**与**背景色**（等价移植小云雀，用户要求）
+ *
+ * ══════════ 小云雀的做法（反编译取证：rspack 模块 405226）══════════
+ *   setGroupCollapsed: (nodeId, collapsed) => store.transact(e => {
+ *     const node = e.nodes[nodeId];
+ *     isGroup(node) && ($E(node, collapsed), syncToAsset(node, collapsed))
+ *   })
+ *
+ *   同步到资产时做两件事：
+ *     data.collapsed = collapsed.data.collapsed === true
+ *     const size = getGroupSize(collapsed);        // C7
+ *     if (size) data.expandedSize = {...size};     // ★ 记住展开尺寸
+ *     else delete data.expandedSize;
+ *
+ * ══════════ 我们的等价实现（差异点）══════════
+ *   · 它把状态放 `asset.content.data`；我们放 `node.params.business`（现有分组字段的唯一家）
+ *   · 它用 `transact` 事务；我们走调用方的 `patchNodes`（同一个原子入口）
+ *   · 它折叠后组框**自己缩**；我们同样要缩，但缩成多少由本文件的常量决定
+ *
+ * ══════════ 为什么必须记 expandedSize ══════════
+ *   折叠时组框被改小，展开时必须回到原尺寸。若不留旧值，
+ *   展开只能靠"重新按成员算" —— 而成员可能被移动过，尺寸就变了（用户会发现"展开后组变大了"）。
+ *   小云雀专门存 expandedSize 就是为这个。照搬。
+ * ══════════════════════════════════════════════════════════════════ */
+
+/** 折叠后组卡的高度（只剩标题栏；小云雀同类做法，值取标题+内边距）*/
+export const GROUP_COLLAPSED_H = 40;
+/** 折叠后组卡的最小宽度（至少能看见标题与图标）*/
+export const GROUP_COLLAPSED_MIN_W = 200;
+
+/** 组的展示状态（存在 node.params.business 上）*/
+export type GroupDisplay = {
+    /** 是否折叠。undefined/false = 展开 */
+    collapsed?: boolean;
+    /** 折叠前的尺寸，展开时恢复。只在折叠期间有意义 */
+    expandedSize?: GroupBounds;
+    /** 背景色 id（与便签共用 STICKY_COLORS 的 id 集合）*/
+    background?: string;
+};
+
+/** 读组的展示状态（唯一读入口；不猜默认值，缺省即 undefined）*/
+export function groupDisplayOf(node: { params?: unknown }): GroupDisplay {
+    const biz = (node.params as { business?: unknown } | undefined)?.business;
+    if (!biz || typeof biz !== "object") return {};
+    const g = (biz as { group?: unknown }).group;
+    if (!g || typeof g !== "object") return {};
+    const raw = g as Record<string, unknown>;
+    const out: GroupDisplay = {};
+    if (raw.collapsed === true) out.collapsed = true;
+    const es = raw.expandedSize;
+    if (es && typeof es === "object") {
+        const e = es as Record<string, unknown>;
+        const nums = [e.x, e.y, e.w, e.h].map((v) => Number(v));
+        if (nums.every((v) => Number.isFinite(v))) {
+            out.expandedSize = { x: nums[0]!, y: nums[1]!, w: nums[2]!, h: nums[3]! };
+        }
+    }
+    if (typeof raw.background === "string" && raw.background) out.background = raw.background;
+    return out;
+}
+
+/** 组是否折叠（渲染层最常用的一个判定，单独导出避免各处解构）*/
+export function isGroupCollapsed(node: { params?: unknown }): boolean {
+    return groupDisplayOf(node).collapsed === true;
+}
+
+/**
+ * 折叠/展开时，组框该变成什么样。
+ *
+ * @param current 组当前几何
+ * @param display 当前展示状态
+ * @param nextCollapsed 目标状态
+ * @returns 新的几何 + 新的展示状态（调用方一次性写回，避免中间态）
+ *
+ * ⚠ 展开时优先用 `expandedSize`（用户折叠前的真实尺寸）；
+ *   没有记录（老数据/异常）才退回"按成员重算" —— 由调用方传 fallback。
+ */
+export function groupCollapseGeometry(args: {
+    current: GroupBounds;
+    display: GroupDisplay;
+    nextCollapsed: boolean;
+    /** 展开但没记 expandedSize 时的兜底尺寸（通常是 groupBoundsOf 的结果）*/
+    fallbackExpanded?: GroupBounds;
+}): { bounds: GroupBounds; display: GroupDisplay } {
+    const { current, display, nextCollapsed, fallbackExpanded } = args;
+
+    if (nextCollapsed) {
+        /* 已经折叠 → 幂等返回 */
+        if (display.collapsed) return { bounds: current, display };
+        return {
+            bounds: {
+                x: current.x,
+                y: current.y,
+                w: Math.max(GROUP_COLLAPSED_MIN_W, current.w),
+                h: GROUP_COLLAPSED_H,
+            },
+            /* ★ 记住展开尺寸（小云雀 C7 的等价）*/
+            display: { ...display, collapsed: true, expandedSize: { ...current } },
+        };
+    }
+
+    /* 展开 */
+    const target = display.expandedSize ?? fallbackExpanded ?? current;
+    const nextDisplay: GroupDisplay = { ...display, collapsed: false };
+    /* 展开后 expandedSize 不再有意义 → 删掉，避免下次折叠时读到过期值 */
+    delete nextDisplay.expandedSize;
+    return { bounds: { ...target }, display: nextDisplay };
+}
+
+/** 背景色 id → 实际颜色（与便签共用同一张色板，见 nodes/CardQuickMenu.STICKY_COLORS）*/
+export function groupBackgroundOf(display: GroupDisplay, palette: readonly { id: string; background: string }[]): string | null {
+    if (!display.background) return null;
+    return palette.find((c) => c.id === display.background)?.background ?? null;
+}
+
 /** 一张卡的矩形（高度必须用视觉高度，标的 `rn(t)`；用 node.h 会算错折叠卡）*/
 export type Rect = { x: number; y: number; w: number; h: number };
 

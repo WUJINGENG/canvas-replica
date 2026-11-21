@@ -3905,6 +3905,42 @@ button.bom-alert:disabled {
     user-select: none;
 }
 .group-node-empty[data-v-11564ed9]:active { cursor: grabbing }
+/* ══════════ 分组：背景色 + 折叠态（2026-11-21，用户要求）══════════ */
+/*
+ * 背景色：由 GroupNode 通过 CSS 变量 --group-bg 注入（色值取自便签同一张色板）。
+ * 为什么走变量而不是直接写 background：
+ *   · 直接内联 background 会压住 :hover / 拖入高亮等状态色
+ *   · 变量只在设置时存在，没设就回落 --canvas-group-node-surface（原状）
+ */
+.group-node[data-v-11564ed9] {
+    background: var(--group-bg, var(--canvas-group-node-surface));
+}
+/* 设了背景色时，边框跟着染色 —— 否则浅色底配灰边会显脏 */
+.group-node[style*="--group-bg"][data-v-11564ed9] {
+    border-color: color-mix(in srgb, var(--group-bg) 55%, var(--ink-faint));
+}
+/* 折叠态：只剩标题条，圆角收小（接收区 JSX 已不渲染）*/
+.group-node-collapsed[data-v-11564ed9] {
+    border-radius: 12px;
+}
+.group-node-collapsed .group-node-head[data-v-11564ed9] {
+    border-bottom: 0;
+    border-radius: 10px;
+}
+/*
+ * 「无背景」按钮：斜线灰块。
+ * 便签色板没有"无色"概念（便签必须有颜色），这个样式只服务分组。
+ */
+.sticky-color-none[data-v-11564ed9] {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    background:
+        linear-gradient(135deg, transparent 45%, var(--ink-faint) 45%, var(--ink-faint) 55%, transparent 55%),
+        var(--canvas-param-fill, rgba(0, 0, 0, 0.06));
+}
+
 /* 拖入时空态文案也变绿（标的同条）*/
 .node.kind-group.drop-target .group-node-empty[data-v-11564ed9] { color: #178653; opacity: 1 }
 .group-resize[data-v-11564ed9] { --resize-accent: #64748b }

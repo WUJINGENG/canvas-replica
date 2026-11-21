@@ -48,6 +48,8 @@ export function NodeCard({
     onExpand,
     onReParse,
     onArrange,
+    onToggleCollapse,
+    onPickGroupBackground,
     onPickStickyColor,
     onOpenCard,
     onCardPointerDown,
@@ -83,6 +85,10 @@ export function NodeCard({
     onReParse?: () => void;
     /** 一键整理分组内容（转给 CardQuickMenu；实现只在 EditorStage.runOrganize 一处）*/
     onArrange?: () => void;
+    /** ★ 2026-11-21 折叠/展开分组 */
+    onToggleCollapse?: () => void;
+    /** ★ 2026-11-21 分组背景色（colorId）*/
+    onPickGroupBackground?: (colorId: string) => void;
     /** 选便签颜色（转发给 CardQuickMenu，走 EditorStage 的统一写入口） */
     onPickStickyColor?: (colorId: string) => void;
     /** 卡片双击（源码 yf(l)：表格→打开全屏；媒体→查看器） */
@@ -273,6 +279,8 @@ export function NodeCard({
                             onExpand={onExpand}
                             onReParse={onReParse}
                     onArrange={onArrange}
+                onToggleCollapse={onToggleCollapse}
+                onPickGroupBackground={onPickGroupBackground}
                             onPickStickyColor={onPickStickyColor}
                             {...V}
                         />
