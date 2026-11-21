@@ -2185,6 +2185,16 @@ export function EditorStage({
     const arrangeGroupContents = (groupId: string) => {
         const group = nodes.find((n) => n.id === groupId && n.kind === "group");
         if (!group) return;
+        /*
+         * ★ 2026-11-21 规则（不是 UI 补丁）：折叠态排列**在算法入口返回**。
+         *
+         * 小云雀其实照排不误 —— ip() 只查 children 数组、不看 collapsed，
+         *   它"看着没反应"是折叠卡 CSS 固定 320×180 把数据变化盖住了。
+         *   靠渲染巧合来"看不见"很脆：哪天折叠卡改成按内容自适应，尺寸就会突然跳。
+         * 用户口径「应该算法在这种情况下就是没有反应」
+         *   → 判据放这里，成为排列的**唯一前置条件**，UI 层不再各自加 disabled。
+         */
+        if (isGroupCollapsed(group)) return;
         const members = nodes.filter((n) => n.groupId === groupId && n.kind !== "group");
         if (!members.length) {
             setToast("分组内没有需要整理的节点"); // 标的 L50940
@@ -2197,15 +2207,30 @@ export function EditorStage({
         );
         if (!grid) return;
         const posById = new Map(grid.positions.map((p) => [p.id, p]));
-        setNodes((prev) =>
-            prev.map((n) => {
-                if (n.id === groupId) {
-                    return { ...n, w: grid.bounds.w, h: grid.bounds.h, updatedAt: Date.now() };
-                }
+
+        /*
+         * ★ 2026-11-21 修「一键整理后成员溢出组框」——**架构问题，不是数值问题**。
+         *
+         * 原来这里直接用 `grid.bounds`（groupGridArrange 自己算的组框），
+         *   而「排列」下拉用的是 `groupBoundsOf`（项目里组框的**唯一 owner**）。
+         *   两个 entry 各用一套 → 一旦某处口径漂了（比如 visualH 与数据 h 不等时），
+         *   就出现"成员按 A 算、组框按 B 算"的错位，表现就是溢出。
+         *
+         * 现在两个入口**收尾完全一致**：位置写完 → groupBoundsOf 重算 → 一次写回。
+         *   grid.bounds 不再被使用（保留在返回值里给断言用，不影响生产路径）。
+         */
+        setNodes((prev) => {
+            const moved = prev.map((n) => {
                 const p = posById.get(n.id);
                 return p ? { ...n, x: p.x, y: p.y, updatedAt: Date.now() } : n;
-            }),
-        );
+            });
+            const g = moved.find((n) => n.id === groupId);
+            if (!g) return moved;
+            const kids = moved.filter((n) => n.groupId === groupId);
+            const b = groupBoundsOf(kids, visualH);
+            if (!b) return moved;
+            return moved.map((n) => (n.id === groupId ? { ...n, ...b, updatedAt: Date.now() } : n));
+        });
         setToast(`已整理分组内 ${members.length} 个节点`); // 标的 L50968
         onSave();
     };
@@ -2248,6 +2273,16 @@ export function EditorStage({
         if (!canEdit) return;
         const group = nodes.find((n) => n.id === groupId && n.kind === "group");
         if (!group) return;                                  // 等价 `if (!scope) return`
+        /*
+         * ★ 2026-11-21 规则（不是 UI 补丁）：折叠态排列**在算法入口返回**。
+         *
+         * 小云雀其实照排不误 —— ip() 只查 children 数组、不看 collapsed，
+         *   它"看着没反应"是折叠卡 CSS 固定 320×180 把数据变化盖住了。
+         *   靠渲染巧合来"看不见"很脆：哪天折叠卡改成按内容自适应，尺寸就会突然跳。
+         * 用户口径「应该算法在这种情况下就是没有反应」
+         *   → 判据放这里，成为排列的**唯一前置条件**，UI 层不再各自加 disabled。
+         */
+        if (isGroupCollapsed(group)) return;
         const members = nodes.filter((n) => n.groupId === groupId && n.kind !== "group");
         /* 等价 h() 的 `return r.length >= 2 ? {...} : void 0`：不足 2 个静默返回 */
         if (members.length < 2) return;

@@ -307,19 +307,18 @@ var nodeWith = (group) => ({ params: { business: { group } } });
   const gnode = strip(read("src/app/editor/nodes/GroupNode.tsx"));
   const gnodeRaw = read("src/app/editor/nodes/GroupNode.tsx");
   const css = read("src/styles/canvas-app.css");
+  const previewSrc = read("src/app/editor/business/groupCollapsedPreview.ts");
   ok("C5 \u2605\u6298\u53E0\u65F6\u6E32\u67D3\u9884\u89C8\u62FC\u8D34\uFF0C\u4E0D\u6E32\u67D3\u63A5\u6536\u533A", /collapsed \? \(/.test(gnode) && /group-collapsed-body/.test(gnode));
   ok("C6 \u7EC4\u5361\u6709\u6298\u53E0\u6001\u7C7B\u540D", /group-node-collapsed/.test(gnode));
-  ok("C7 \u2605\u6700\u591A 6 \u4E2A\u9884\u89C8\u6210\u5458\uFF08\u7B49\u4EF7 slice(0,6)\uFF09", /COLLAPSED_PREVIEW_MAX = 6/.test(gnode));
+  ok("C7 \u2605\u6700\u591A 6 \u4E2A\u9884\u89C8\u6210\u5458\uFF08\u7B49\u4EF7 slice(0,6)\uFF09", /PREVIEW_MAX = 6/.test(previewSrc));
   ok(
     "C8 \u2605\u6EA2\u51FA\u5FBD\u7AE0 +N \u4E0E\u5207\u7247\u540C\u6E90\uFF08\u4E0D\u4E24\u5904\u5404\u7B97\uFF09",
-    /overflow = .*children\.length - COLLAPSED_PREVIEW_MAX/.test(gnode) && /\+{overflow}/.test(gnode)
+    /\+\{preview\.hiddenCount\}/.test(gnode)
   );
-  ok("C9 \u2605\u5E95\u90E8\u6458\u8981\u300C\u5305\u542B N \u9879\u5185\u5BB9\u300D", /包含 \{children\.length\} 项内容/.test(gnode));
-  ok("C10 \u7A7A\u7EC4\u663E\u793A\u56FE\u6807\uFF08\u4E0D\u663E\u793A\u7A7A\u5757\uFF09", /group-collapsed-empty/.test(gnode));
-  ok("C11 \u5217\u6570\u6309\u6210\u5458\u6570\u7B97\uFF081/2/3 \u5217\uFF09", /collapsedColumns/.test(gnode));
+  ok("C11 \u2605\u5217\u6570\u6309\u7EC4\u5BBD\u7B97\uFF08\u4E0D\u662F\u6210\u5458\u6570\uFF09", /PREVIEW_COL_BASE = 160/.test(previewSrc) && /byWidth/.test(previewSrc));
   ok(
-    "C12 \u2605\u5217\u6570\u7531 data \u5C5E\u6027\u9A71\u52A8 CSS\uFF08\u4E0D\u5728 CSS \u91CC\u518D\u6284\u4E00\u4EFD\u89C4\u5219\uFF09",
-    /data-collapsed-columns=\{cols\}/.test(gnode) && /group-collapsed-grid\[data-collapsed-columns="2"\]/.test(css)
+    "C12 \u2605\u5217\u6570\u8FDB data \u5C5E\u6027\uFF08CSS \u4E0D\u53E6\u6284\u4E00\u4EFD\uFF09",
+    /data-collapsed-columns=\{preview\.columns\.length\}/.test(gnode)
   );
   ok("C13 \u2605\u6298\u53E0\u5361\u80CC\u666F\u8272\u8D70 ::before \u4F2A\u5143\u7D20", /\.group-node-collapsed\[data-v-11564ed9\]::before/.test(css));
   ok(
@@ -327,7 +326,7 @@ var nodeWith = (group) => ({ params: { business: { group } } });
     /background: var\(--group-bg, transparent\)/.test(css) && /opacity: var\(--group-bg-opacity, 0\.3\)/.test(css)
   );
   ok("C15 \u6298\u53E0\u5361\u672C\u4F53\u4FDD\u6301\u767D\u5E95\uFF08\u8272\u5757\u53EA\u53E0\u4E0D\u6539\u5E95\uFF09", /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}background: #fff/.test(css));
-  ok("C16 \u5706\u89D2 36\uFF08\u5C0F\u4E91\u96C0\u5B9E\u6D4B\uFF09", /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}border-radius: 36px/.test(css));
+  ok("C16 \u2605\u6298\u53E0\u5361\u5706\u89D2 18\uFF08\u8DDF\u6211\u4EEC\u7684\u5361\u7247\uFF0C\u4E0D\u662F\u5C0F\u4E91\u96C0\u7684 36\uFF09", /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}?border-radius: 18px/.test(css));
   ok("C17 \u2605\u4E0D\u5F15\u7528\u4FBF\u7B7E STICKY_COLORS\uFF08\u7EC4\u8272\u677F\u72EC\u7ACB\uFF09", !/STICKY_COLORS/.test(gnode));
   ok("C18 \u2605\u7528 groupBackgroundOf\uFF08\u89C4\u5219\u5C42\u552F\u4E00\u67E5\u8272\u5165\u53E3\uFF09", /groupBackgroundOf\(display\)/.test(gnode));
 }

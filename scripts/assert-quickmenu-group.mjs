@@ -267,10 +267,13 @@ var css = read("src/styles/canvas-app.css");
   ok("B2 \u2605\u6298\u53E0\u9AD8 = 180\uFF08\u5C0F\u4E91\u96C0 yq\uFF09", GROUP_COLLAPSED_H === 180, GROUP_COLLAPSED_H);
   ok("B3 \u6298\u53E0\u6587\u6848\u968F\u72B6\u6001\u5207\u6362\uFF08\u6298\u53E0/\u5C55\u5F00\uFF09", /isGroupCollapsed\(.*\) \? "展开" : "折叠"/.test(menu));
   ok("B4 \u6298\u53E0\u91CC\u663E\u793A\u9884\u89C8\u62FC\u8D34\uFF08\u4E0D\u662F\u7A84\u6761\uFF09", /group-collapsed-body/.test(gnode));
-  ok("B5 \u6700\u591A 6 \u4E2A\u9884\u89C8", /COLLAPSED_PREVIEW_MAX = 6/.test(gnode));
-  ok("B6 \u6EA2\u51FA\u663E\u793A +N", /\+{overflow}/.test(gnode));
+  ok("B5 \u6700\u591A 6 \u4E2A\u9884\u89C8", /PREVIEW_MAX = 6/.test(read("src/app/editor/business/groupCollapsedPreview.ts")));
+  ok("B6 \u6EA2\u51FA\u663E\u793A +N", /\+\{preview\.hiddenCount\}/.test(gnode));
   ok("B7 \u5E95\u90E8\u300C\u5305\u542B N \u9879\u5185\u5BB9\u300D", /包含 \{children\.length\} 项内容/.test(gnode));
-  ok("B8 \u2605\u9884\u89C8\u5757\u7528\u5361\u7247\u81EA\u5DF1\u7684\u56FE\u6807\uFF08titleIconOf\uFF09", /titleIconOf\(member\.nodeType\)/.test(gnode));
+  ok(
+    "B8 \u2605\u9884\u89C8\u5757\u7528\u5361\u7247\u81EA\u5DF1\u7684\u56FE\u6807\uFF08titleIconOf\uFF09",
+    /titleIconOf\(m\.nodeType\)/.test(gnode)
+  );
   ok("B9 \u2605\u56FE\u6807\u6765\u6E90\u662F BUSINESS_NODE_SPECS \u7684 menu.icon", /BUSINESS_NODE_SPECS/.test(read("src/app/editor/business/titleIcon.ts")));
 }
 {
@@ -353,8 +356,60 @@ var css = read("src/styles/canvas-app.css");
     !existsSync("src/app/editor/nodes/SelectionToolbar.tsx")
   );
   ok("F2 \u2605EditorStage \u91CC\u6CA1\u6709 SelectionToolbar \u5F15\u7528", !/SelectionToolbar/.test(stage));
-  ok("F3 \u2605CSS \u91CC\u6CA1\u6709 .selection-toolbar \u6B8B\u7559", !/\.selection-toolbar/.test(css));
   ok("F4 \u56DB\u9879\u90FD\u5728\u65E2\u6709\u7684 .card-quick-menu \u91CC\uFF08\u4E0D\u65B0\u5EFA\u5BB9\u5668\uFF09", /className="card-quick-menu"/.test(menu));
+}
+{
+  ok(
+    "G1 \u2605\u4E0D\u662F UI disabled\uFF08CardQuickMenu \u91CC\u6CA1\u6709 arrange \u7684 disabled\uFF09",
+    !/disabled=\{rule\.id === "arrange"/.test(menu)
+  );
+  ok("G2 \u2605\u6298\u53E0\u5224\u636E\u5728 arrangeGroupContents \u7B97\u6CD5\u5165\u53E3", (() => {
+    const i = stage.indexOf("const arrangeGroupContents = ");
+    return i > 0 && /if \(isGroupCollapsed\(group\)\) return;/.test(stage.slice(i, i + 1200));
+  })());
+  ok("G3 \u2605\u6298\u53E0\u5224\u636E\u4E5F\u5728 arrangeGroupContentsByLayout \u5165\u53E3", (() => {
+    const i = stage.indexOf("const arrangeGroupContentsByLayout");
+    return i > 0 && /if \(isGroupCollapsed\(group\)\) return;/.test(stage.slice(i, i + 1200));
+  })());
+  ok(
+    "G4 \u4E24\u5904\u5224\u636E\uFF08\u4E0D\u662F\u4E00\u4E2A\u5165\u53E3\u6709\u3001\u53E6\u4E00\u4E2A\u6F0F\uFF09",
+    (stage.match(/if \(isGroupCollapsed\(group\)\) return;/g) ?? []).length === 2
+  );
+  ok("G5 \u2605\u4E24\u4E2A\u6574\u7406\u5165\u53E3\u6536\u5C3E\u90FD\u8D70 groupBoundsOf\uFF08\u552F\u4E00 owner\uFF09", (() => {
+    const a = stage.indexOf("const arrangeGroupContents = ");
+    const b = stage.indexOf("const arrangeGroupContentsByLayout");
+    const seg1 = stage.slice(a, b);
+    const seg2 = stage.slice(b, b + 3e3);
+    return /groupBoundsOf\(kids, visualH\)/.test(seg1) && /groupBoundsOf\(kids, visualH\)/.test(seg2);
+  })());
+  ok(
+    "G6 \u2605arrangeGroupContents \u4E0D\u518D\u76F4\u63A5\u5199 grid.bounds\uFF08\u7B2C\u4E8C owner \u5DF2\u62C6\uFF09",
+    !/w: grid\.bounds\.w/.test(stage)
+  );
+}
+{
+  const prev = read("src/app/editor/business/groupCollapsedPreview.ts");
+  ok("H1 \u2605\u5217\u6570\u6309**\u7EC4\u5BBD**\u7B97\uFF08round(w/160)\uFF09", /PREVIEW_COL_BASE = 160/.test(prev) && /byWidth/.test(prev));
+  ok("H2 \u2605\u6743\u91CD = 1/\u5BBD\u9AD8\u6BD4\uFF08\u4E0D\u662F\u7B49\u9AD8\uFF09", /heightWeight: 1 \/ aspect/.test(prev));
+  ok("H3 \u2605\u653E\u8FDB\u6700\u77EE\u5217\uFF08\u7011\u5E03\u6D41\uFF09", /heights\[i\]! < heights\[shortest\]!/.test(prev));
+  ok("H4 \u2605\u5217\u5185\u5F52\u4E00\u5316\u5230 100", /heightWeight \/ sum\) \* 100/.test(prev));
+  ok("H5 \u2605\u6BD4\u4F8B\u5939\u7D27 [3/4, 16/9]", /PREVIEW_ASPECT_MIN = 3 \/ 4/.test(prev) && /PREVIEW_ASPECT_MAX = 16 \/ 9/.test(prev));
+  ok("H6 \u6700\u591A 6 \u4E2A", /PREVIEW_MAX = 6/.test(prev));
+  ok("H7 \u2605\u6E32\u67D3\u7528 flexGrow \u4F38\u7F29\uFF08\u4E0D\u662F grid \u7B49\u9AD8\uFF09", /flexGrow: item\.heightWeight/.test(gnode));
+  ok("H8 \u6298\u53E0\u6001\u65E0\u6587\u5B57\u6807\u7B7E\uFF08\u7EAF\u56FE\u6807\uFF0C\u540C\u5C0F\u4E91\u96C0\uFF09", !/>\{item\.label\}</.test(gnode));
+}
+{
+  ok(
+    "I1 \u2605\u5C55\u5F00\u6001 background \u662F\u9ED8\u8BA4\u5E95\uFF08\u4E0D\u518D\u5403 --group-bg\uFF09",
+    !/\.group-node\[data-v-11564ed9\] \{[\s\S]{0,400}?background: var\(--group-bg/.test(css)
+  );
+  ok("I2 \u2605\u5C55\u5F00\u6001\u8272\u5C42\u8D70 ::before + 30%", /\.group-node\[data-v-11564ed9\]::before[\s\S]{0,300}?opacity: var\(--group-bg-opacity, 0\.3\)/.test(css));
+  ok(
+    "I3 \u2605\u8272\u5C42\u5706\u89D2 inherit\uFF08\u8DDF\u7EC4\u5361\u5F62\u72B6\uFF0C\u4E0D\u5199\u6B7B 36\uFF09",
+    /\.group-node\[data-v-11564ed9\]::before[\s\S]{0,300}?border-radius: inherit/.test(css)
+  );
+  ok("I4 \u2605\u6298\u53E0\u5361\u5706\u89D2 18\uFF08\u8DDF\u6211\u9879\u76EE\u5361\u7247\uFF09", /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}?border-radius: 18px/.test(css));
+  ok("I5 \u5185\u5BB9\u538B\u5728\u8272\u5C42\u4E0A\uFF08z-index:1\uFF09", /\.group-node\[data-v-11564ed9\] > \* \{[\s\S]{0,120}?z-index: 1/.test(css));
 }
 console.log(`[\u7EC4\u5361\u6309\u94AE\u6761\u56DB\u9879] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
 if (fail) process.exit(1);

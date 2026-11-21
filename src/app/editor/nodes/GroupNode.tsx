@@ -22,6 +22,9 @@
  *     · 数据仍从 doc.childrenOf 取，不新建数据源
  */
 
+import { visualHeightOf } from "./visualHeight";
+import { collapsedPreviewLayout } from "../business/groupCollapsedPreview";
+import { useMemo } from "react";
 import type { NodeBodyProps } from "./bodyRegistry";
 import { useBodyDoc } from "./BodyContext";
 import { groupBackgroundOf, groupDisplayOf, groupSummaryOf } from "../business/groupRules";
@@ -29,22 +32,6 @@ import { groupBackgroundOf, groupDisplayOf, groupSummaryOf } from "../business/g
 import { titleIconOf, titleLabelOf } from "../business/titleIcon";
 
 const GROUP_ICON = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" fill=\"currentColor\"><path d=\"M80,48a8,8,0,0,1-8,8H40V72a8,8,0,0,1-16,0V56A16,16,0,0,1,40,40H72A8,8,0,0,1,80,48ZM32,152a8,8,0,0,0,8-8V112a8,8,0,0,0-16,0v32A8,8,0,0,0,32,152Zm40,48H40V184a8,8,0,0,0-16,0v16a16,16,0,0,0,16,16H72a8,8,0,0,0,0-16Zm72,0H112a8,8,0,0,0,0,16h32a8,8,0,0,0,0-16Zm80-24a8,8,0,0,0-8,8v16H184a8,8,0,0,0,0,16h32a16,16,0,0,0,16-16V184A8,8,0,0,0,224,176Zm0-72a8,8,0,0,0-8,8v32a8,8,0,0,0,16,0V112A8,8,0,0,0,224,104Zm-8-64H184a8,8,0,0,0,0,16h32V72a8,8,0,0,0,16,0V56A16,16,0,0,0,216,40Zm-72,0H112a8,8,0,0,0,0,16h32a8,8,0,0,0,0-16Z\"/></svg>";
-
-/**
- * 折叠卡里显示的最大成员数（等价小云雀 `children.slice(0, 6)`）。
- * 超过的部分折成「+N」徽章 —— 数字必须与 badge 一致，所以提成常量。
- */
-const COLLAPSED_PREVIEW_MAX = 6;
-
-/**
- * 折叠卡瀑布流的最大列数（等价小云雀 `Math.min(3, items.length)`）。
- * 我们的卡片没有图片比例，按成员数均分：1~2 → 1 列，3~4 → 2 列，5+ → 3 列。
- */
-function collapsedColumns(count: number): number {
-    if (count <= 2) return 1;
-    if (count <= 4) return 2;
-    return 3;
-}
 
 
 
@@ -70,10 +57,35 @@ export function GroupNode({ node }: NodeBodyProps) {
     const collapsed = display.collapsed === true;
     const bgColor = groupBackgroundOf(display);
 
-    /* 折叠态的成员切片与溢出数（与徽章数字同源，避免两处各算一次）*/
-    const previewMembers = collapsed ? children.slice(0, COLLAPSED_PREVIEW_MAX) : [];
-    const overflow = collapsed ? Math.max(0, children.length - COLLAPSED_PREVIEW_MAX) : 0;
-    const cols = collapsed ? collapsedColumns(previewMembers.length) : 1;
+    /*
+     * 折叠态的瀑布流布局（等价小云雀 M()，模块 860319）。
+     *
+     * ★ 算法不在组件里 —— 全部在 business/groupCollapsedPreview.ts（纯函数 + 断言）。
+     *   组件只做两件事：把成员数据喂进去、把结果画出来。
+     *   iconOf 注入的原因：图标属于业务节点定义（titleIconOf），
+     *   布局算法不该反过来依赖它，所以做成回调。
+     */
+    const preview = useMemo(
+        () =>
+            collapsed
+                ? collapsedPreviewLayout(
+                      children.map((m) => ({
+                          id: m.id,
+                          w: m.w,
+                          h: visualHeightOf(m, null),
+                          label: titleLabelOf(m.nodeType) || m.title || "节点",
+                      })),
+                      node.w,
+                      children.length,
+                      /* iconOf：按成员 id 取它自己的卡片图标 */
+                      (id) => {
+                          const m = children.find((c) => c.id === id);
+                          return m ? titleIconOf(m.nodeType) : "";
+                      },
+                  )
+                : { columns: [], hiddenCount: 0 },
+        [collapsed, children, node.w],
+    );
 
     return (
         <div
@@ -114,59 +126,66 @@ export function GroupNode({ node }: NodeBodyProps) {
             </div>
 
             {collapsed ? (
-                /* ══════════ 折叠态：预览拼贴（等价小云雀 M()）══════════ */
+                /*
+                 * ══════════ 折叠态：瀑布流预览（等价小云雀 M()，模块 860319）══════════
+                 *
+                 * ★ 我上一版用「按成员数定列 + CSS grid 等高格子」，用户指出
+                 *   「图标实现逻辑肯定与你写的不一样」—— 对。小云雀是：
+                 *   ① 列数按**组宽**算（round(w/160)，夹 1~3）
+                 *   ② 每个块按**卡片宽高比**算权重（1/比例）
+                 *   ③ 逐个塞进**当前最矮**的列
+                 *   ④ 列内权重**归一化到 100**，渲染时当 flexGrow
+                 *   结果是**不等高瀑布流**，不是等高网格。
+                 *   算法在 business/groupCollapsedPreview.ts（纯函数 + 断言）。
+                 */
                 <div className="group-collapsed-body" data-v-11564ed9="">
                     <div
                         className="group-collapsed-grid"
-                        data-collapsed-columns={cols}
+                        data-collapsed-columns={preview.columns.length}
                         data-v-11564ed9=""
                     >
-                        {previewMembers.length ? (
-                            previewMembers.map((member) => {
-                                /*
-                                 * ★ 用户口径：「折叠里面图标用我们直接的，每个卡片标题都有一个图标」
-                                 *   icon 走 titleIconOf（= BUSINESS_NODE_SPECS 的 menu.icon，
-                                 *   与创建菜单/右键「连接 X」同一张，不另画一套）。
-                                 *   没有图标的类型（junction 等）→ 显示标题首字，不留空块。
-                                 */
-                                const icon = titleIconOf(member.nodeType);
-                                const label = titleLabelOf(member.nodeType) || member.title || "节点";
-                                return (
-                                    <div
-                                        key={member.id}
-                                        className="group-collapsed-tile"
-                                        data-has-icon={icon ? "true" : undefined}
-                                        title={member.title || label}
-                                        data-v-11564ed9=""
-                                    >
-                                        {icon ? (
-                                            <span
-                                                className="group-collapsed-tile-icon"
-                                                dangerouslySetInnerHTML={{ __html: icon }}
-                                                aria-hidden="true"
-                                                data-v-11564ed9=""
-                                            />
-                                        ) : (
-                                            <span data-v-11564ed9="">{label.slice(0, 1)}</span>
-                                        )}
-                                    </div>
-                                );
-                            })
+                        {preview.columns.length ? (
+                            preview.columns.map((col, ci) => (
+                                <div key={ci} className="group-collapsed-col" data-v-11564ed9="">
+                                    {col.map((item) => (
+                                        <div
+                                            key={item.id}
+                                            className="group-collapsed-tile"
+                                            data-has-icon={item.icon ? "true" : undefined}
+                                            title={item.label}
+                                            /* 高度按权重伸缩（小云雀同款 flexGrow 机制）*/
+                                            style={{ flexGrow: item.heightWeight }}
+                                            data-v-11564ed9=""
+                                        >
+                                            {item.icon ? (
+                                                <span
+                                                    className="group-collapsed-tile-icon"
+                                                    dangerouslySetInnerHTML={{ __html: item.icon }}
+                                                    aria-hidden="true"
+                                                    data-v-11564ed9=""
+                                                />
+                                            ) : (
+                                                <span data-v-11564ed9="">{item.label.slice(0, 1)}</span>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            ))
                         ) : (
-                            /* 空组：显示组图标（等价小云雀的 GroupItemsIcon size 40）*/
+                            /* 空组：显示组图标（等价小云雀 GroupItemsIcon）*/
                             <span
                                 className="group-collapsed-empty"
                                 dangerouslySetInnerHTML={{ __html: GROUP_ICON }}
                                 data-v-11564ed9=""
                             />
                         )}
-                        {overflow > 0 ? (
+                        {preview.hiddenCount > 0 ? (
                             <span className="group-collapsed-overflow" data-v-11564ed9="">
-                                +{overflow}
+                                +{preview.hiddenCount}
                             </span>
                         ) : null}
                     </div>
-                    {/* 底部摘要行（等价小云雀 summaryRow「包含 N 项内容」）*/}
+                    {/* 底部摘要行（等价小云雀 summaryRow）*/}
                     <div className="group-collapsed-summary" data-v-11564ed9="">
                         <span dangerouslySetInnerHTML={{ __html: GROUP_ICON }} data-v-11564ed9="" />
                         <span data-v-11564ed9="">包含 {children.length} 项内容</span>

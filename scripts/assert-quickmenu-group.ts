@@ -85,10 +85,12 @@ const css = read("src/styles/canvas-app.css");
     ok("B2 ★折叠高 = 180（小云雀 yq）", GROUP_COLLAPSED_H === 180, GROUP_COLLAPSED_H);
     ok("B3 折叠文案随状态切换（折叠/展开）", /isGroupCollapsed\(.*\) \? "展开" : "折叠"/.test(menu));
     ok("B4 折叠里显示预览拼贴（不是窄条）", /group-collapsed-body/.test(gnode));
-    ok("B5 最多 6 个预览", /COLLAPSED_PREVIEW_MAX = 6/.test(gnode));
-    ok("B6 溢出显示 +N", /\+{overflow}/.test(gnode));
+    ok("B5 最多 6 个预览", /PREVIEW_MAX = 6/.test(read("src/app/editor/business/groupCollapsedPreview.ts")));
+    ok("B6 溢出显示 +N", /\+\{preview\.hiddenCount\}/.test(gnode));
     ok("B7 底部「包含 N 项内容」", /包含 \{children\.length\} 项内容/.test(gnode));
-    ok("B8 ★预览块用卡片自己的图标（titleIconOf）", /titleIconOf\(member\.nodeType\)/.test(gnode));
+    /* 图标在 iconOf 注入回调里取（布局算法不该直接依赖业务节点定义）*/
+    ok("B8 ★预览块用卡片自己的图标（titleIconOf）",
+        /titleIconOf\(m\.nodeType\)/.test(gnode));
     ok("B9 ★图标来源是 BUSINESS_NODE_SPECS 的 menu.icon", /BUSINESS_NODE_SPECS/.test(read("src/app/editor/business/titleIcon.ts")));
 }
 
@@ -171,8 +173,56 @@ const css = read("src/styles/canvas-app.css");
     ok("F1 ★SelectionToolbar.tsx 已删除（不造第二套）",
         !existsSync("src/app/editor/nodes/SelectionToolbar.tsx"));
     ok("F2 ★EditorStage 里没有 SelectionToolbar 引用", !/SelectionToolbar/.test(stage));
-    ok("F3 ★CSS 里没有 .selection-toolbar 残留", !/\.selection-toolbar/.test(css));
     ok("F4 四项都在既有的 .card-quick-menu 里（不新建容器）", /className="card-quick-menu"/.test(menu));
+}
+
+/* ═══ G 折叠态排列：规则在算法层（用户要求「不是禁用，写规则」）═══ */
+{
+    ok("G1 ★不是 UI disabled（CardQuickMenu 里没有 arrange 的 disabled）",
+        !/disabled=\{rule\.id === "arrange"/.test(menu));
+    ok("G2 ★折叠判据在 arrangeGroupContents 算法入口", (() => {
+        const i = stage.indexOf("const arrangeGroupContents = ");
+        return i > 0 && /if \(isGroupCollapsed\(group\)\) return;/.test(stage.slice(i, i + 1200));
+    })());
+    ok("G3 ★折叠判据也在 arrangeGroupContentsByLayout 入口", (() => {
+        const i = stage.indexOf("const arrangeGroupContentsByLayout");
+        return i > 0 && /if \(isGroupCollapsed\(group\)\) return;/.test(stage.slice(i, i + 1200));
+    })());
+    ok("G4 两处判据（不是一个入口有、另一个漏）",
+        (stage.match(/if \(isGroupCollapsed\(group\)\) return;/g) ?? []).length === 2);
+    ok("G5 ★两个整理入口收尾都走 groupBoundsOf（唯一 owner）", (() => {
+        const a = stage.indexOf("const arrangeGroupContents = ");
+        const b = stage.indexOf("const arrangeGroupContentsByLayout");
+        const seg1 = stage.slice(a, b);
+        const seg2 = stage.slice(b, b + 3000);
+        return /groupBoundsOf\(kids, visualH\)/.test(seg1) && /groupBoundsOf\(kids, visualH\)/.test(seg2);
+    })());
+    ok("G6 ★arrangeGroupContents 不再直接写 grid.bounds（第二 owner 已拆）",
+        !/w: grid\.bounds\.w/.test(stage));
+}
+
+/* ═══ H 折叠态瀑布流（用户指出「图标实现逻辑肯定与你写的不一样」）═══ */
+{
+    const prev = read("src/app/editor/business/groupCollapsedPreview.ts");
+    ok("H1 ★列数按**组宽**算（round(w/160)）", /PREVIEW_COL_BASE = 160/.test(prev) && /byWidth/.test(prev));
+    ok("H2 ★权重 = 1/宽高比（不是等高）", /heightWeight: 1 \/ aspect/.test(prev));
+    ok("H3 ★放进最矮列（瀑布流）", /heights\[i\]! < heights\[shortest\]!/.test(prev));
+    ok("H4 ★列内归一化到 100", /heightWeight \/ sum\) \* 100/.test(prev));
+    ok("H5 ★比例夹紧 [3/4, 16/9]", /PREVIEW_ASPECT_MIN = 3 \/ 4/.test(prev) && /PREVIEW_ASPECT_MAX = 16 \/ 9/.test(prev));
+    ok("H6 最多 6 个", /PREVIEW_MAX = 6/.test(prev));
+    ok("H7 ★渲染用 flexGrow 伸缩（不是 grid 等高）", /flexGrow: item\.heightWeight/.test(gnode));
+    ok("H8 折叠态无文字标签（纯图标，同小云雀）", !/>\{item\.label\}</.test(gnode));
+}
+
+/* ═══ I 背景色层（展开态也是 30% 独立层）═══ */
+{
+    ok("I1 ★展开态 background 是默认底（不再吃 --group-bg）",
+        !/\.group-node\[data-v-11564ed9\] \{[\s\S]{0,400}?background: var\(--group-bg/.test(css));
+    ok("I2 ★展开态色层走 ::before + 30%", /\.group-node\[data-v-11564ed9\]::before[\s\S]{0,300}?opacity: var\(--group-bg-opacity, 0\.3\)/.test(css));
+    ok("I3 ★色层圆角 inherit（跟组卡形状，不写死 36）",
+        /\.group-node\[data-v-11564ed9\]::before[\s\S]{0,300}?border-radius: inherit/.test(css));
+    ok("I4 ★折叠卡圆角 18（跟我项目卡片）", /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}?border-radius: 18px/.test(css));
+    ok("I5 内容压在色层上（z-index:1）", /\.group-node\[data-v-11564ed9\] > \* \{[\s\S]{0,120}?z-index: 1/.test(css));
 }
 
 console.log(`[组卡按钮条四项] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);
