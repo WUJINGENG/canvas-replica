@@ -304,10 +304,92 @@ const card = (o: Partial<{ id: string; x: number; y: number; w: number; h: numbe
             !/import \{[^}]*GROUP_PAD_LIKE/.test(stage),
     );
     ok(
-        "G6 ★排列偏移用 GROUP_PAD / GROUP_HEAD + GROUP_PAD（与组框公式同口径）",
-        /x: group\.x \+ \(p\.x - minX\) \+ GROUP_PAD,/.test(stage) &&
-            /y: group\.y \+ \(p\.y - minY\) \+ GROUP_HEAD \+ GROUP_PAD,/.test(stage),
+        "G6 ★排列偏移 = base + (PAD, HEAD+PAD)（基准是成员框，口径与组框公式一致）",
+        /x: base\.x \+ \(p\.x - minX\) \+ GROUP_PAD,/.test(stage) &&
+            /y: base\.y \+ \(p\.y - minY\) \+ GROUP_HEAD \+ GROUP_PAD,/.test(stage),
     );
+}
+
+/* ══════════════ H 组内移动也必须重算组框（2026-11-22 真因）══════════════ */
+{
+    /*
+     * 用户实测：成员在组内被拖走 527px，组框留在原地（w/h 对、x 完全不动）。
+     *
+     * 根因：commitGroupMembership 里
+     *     if (before === hit.id) continue;              ← 归属没变就跳过
+     *     if (!updates.size && !denied) return;          ← 于是提前返回
+     *   → 组框一次都不重算。
+     *
+     * 标的松手时是**无条件**重算的（L65069-65081）：
+     *     if (y) o.add(y);  if (g.groupId) o.add(g.groupId);
+     *     for (const c of o) Kg(u, c);
+     */
+    const stage = read("src/app/editor/EditorStage.tsx");
+    const i = stage.indexOf("const commitGroupMembership");
+    const seg = stage.slice(i, i + 9000);
+
+    ok(
+        "H1 ★组内移动（归属没变）也把组加入待重算集合",
+        /if \(before === hit\.id\) \{[\s\S]{0,700}?touchedGroups\.add\(before\)/.test(seg),
+    );
+    ok(
+        "H2 ★提前返回的条件包含 touchedGroups（不能只看 updates）",
+        /if \(!updates\.size && !touchedGroups\.size && !denied\) return;/.test(seg),
+    );
+    ok(
+        "H3 ★整理收尾写完整框（x/y 也修，不只 w/h）",
+        (() => {
+            const a = stage.indexOf("const arrangeGroupContents = ");
+            const b = stage.indexOf("const arrangeGroupContentsByLayout");
+            const s2 = stage.slice(a, b);
+            return /groupBoundsOf\(kids, visualH\)/.test(s2) && /\.\.\.b, updatedAt/.test(s2);
+        })(),
+    );
+    ok(
+        "H4 ★整理排版基准 = 成员包围盒（不是组框旧值）",
+        (() => {
+            const a = stage.indexOf("const arrangeGroupContents = ");
+            const b = stage.indexOf("const arrangeGroupContentsByLayout");
+            const s2 = stage.slice(a, b);
+            return /const base = groupBoundsOf\(members, visualH\)/.test(s2) && /\{ x: base\.x, y: base\.y \}/.test(s2);
+        })(),
+    );
+    ok("H5 整理仍保留成功提示（标的 L50968 文案）", /已整理分组内 \$\{members\.length\} 个节点/.test(stage));
+}
+
+/* ══════════════ I 画布级一键整理后组框必须贴合（2026-11-22 真因）══════════════ */
+{
+    /*
+     * 用户实测：点「画布级一键整理（按连线分层）」后组框与成员错位，每点一次漂一次。
+     *
+     * 数据验证（真实画布）：
+     *   组卡在 updates 里 = true      成员被移动 = 0/4
+     *   组卡 (-7276) → (-6889)  移动 387px，成员一个没动
+     *
+     * 根因：organizeCanvas 的作用域是 `cards.filter(be => !be.groupId && ...)`
+     *   → 成员（有 groupId）不在作用域、不动；组卡（groupId 为 null）在作用域、被移走。
+     *   而 runOrganize 只收集「成员所属的组」（n.groupId），组卡自己 groupId 是 null 收不到
+     *   → movedGroups 为空 → 提前返回 → 组框一次都不重算。
+     */
+    const stage = read("src/app/editor/EditorStage.tsx");
+    const i = stage.indexOf("const runOrganize = ");
+    const seg = stage.slice(i, i + 9000); // runOrganize 含注释约 8KB
+
+    /*
+     * ★ 2026-11-22 换成小云雀算法后：不再「整理后重算组框」，
+     *   而是「组卡位移 → 成员同步平移」，相对关系不变 → 天然贴合、也天然幂等。
+     */
+    ok("I1 ★画布级整理调 canvasAutoLayout（小云雀算法）", /canvasAutoLayout\(/.test(seg));
+    ok("I2 ★组卡位移建成 groupDelta 表", /groupDelta\.set\(id, \{ dx: p\.x - n\.x, dy: p\.y - n\.y \}\)/.test(seg));
+    ok("I3 ★成员按所属组位移平移（组跟随成员、不分离）", /n\.x \+ dx/.test(seg) && /n\.y \+ dy/.test(seg));
+    ok("I4 ★沿 groupId 上溯（嵌套组也跟随）", /while \(gid && !seen\.has\(gid\)\)/.test(seg));
+    /* organize.js 的移植要点：先重算组框（标的 L41641），再整理（L41665）——顺序与标的一致 */
+    const org = read("src/app/editor/organize.js");
+    ok(
+        "I5 organize.js 组框重算在整理之前（对齐标的 L41641-41661）",
+        org.indexOf("Math.max(180, Tt - Bt + mt + He * 2)") < org.indexOf("const T = new Map(u.map"),
+    );
+    ok("I6 organize.js 有布局居中偏移（标的 se L41704）", /He\.cx - \(mt \+ Bt\) \/ 2/.test(org));
 }
 
 console.log(`\n[组的归属/组框/自愈] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);

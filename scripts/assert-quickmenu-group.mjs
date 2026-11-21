@@ -326,7 +326,7 @@ var css = read("src/styles/canvas-app.css");
     "E8 \u2605\u9000\u5316\u540E\u504F\u79FB = (PAD, HEAD+PAD)\uFF0C\u4E0E\u7EC4\u6846\u516C\u5F0F\u540C\u53E3\u5F84",
     /\+ GROUP_PAD,/.test(fn) && /\+ GROUP_HEAD \+ GROUP_PAD,/.test(fn)
   );
-  ok("E9 \u2605\u504F\u79FB\u662F\u76F8\u5BF9\u7EC4\u5DE6\u4E0A\uFF08\u7EDD\u5BF9\u5750\u6807 + group.x/y\uFF09", /group\.x \+ \(p\.x - minX\)/.test(fn));
+  ok("E9 \u2605\u504F\u79FB\u57FA\u51C6 = \u6210\u5458\u5305\u56F4\u76D2 base\uFF08\u4E0D\u662F\u7EC4\u6846\u65E7\u503C\uFF0C\u810F\u6846\u53EF\u81EA\u6108\uFF09", /base\.x \+ \(p\.x - minX\)/.test(fn) && /const base = groupBoundsOf\(members, visualH\)/.test(fn));
   ok("E10 \u2605\u6392\u5B8C\u91CD\u7B97\u7EC4\u6846\uFF08Q(nodes,parentId)\uFF09", /groupBoundsOf\(kids, visualH\)/.test(fn));
   ok("E11 \u5176\u4ED6\u4E09\u79CD\u8D70 arrangeSimple", /arrangeSimple\(rects, layout\)/.test(fn));
 }
@@ -378,10 +378,10 @@ var css = read("src/styles/canvas-app.css");
     "G4 \u4E24\u5904\u5224\u636E\uFF08\u4E0D\u662F\u4E00\u4E2A\u5165\u53E3\u6709\u3001\u53E6\u4E00\u4E2A\u6F0F\uFF09",
     (stage.match(/if \(isGroupCollapsed\(group\)\) return;/g) ?? []).length === 2
   );
-  ok("G5 \u2605\u6574\u7406\u8D70 FA \u7684\u516C\u5F0F\uFF08grid.bounds\uFF09\uFF0C\u4E0D\u662F\u5305\u56F4\u76D2", (() => {
+  ok("G5 \u2605\u6574\u7406\u6536\u5C3E\u7528 groupBoundsOf \u91CD\u7B97\u5B8C\u6574\u6846\uFF08x/y \u4E5F\u8981\u4FEE\uFF0C\u4E0D\u53EA w/h\uFF09", (() => {
     const a = stage.indexOf("const arrangeGroupContents = ");
     const b = stage.indexOf("const arrangeGroupContentsByLayout");
-    return /w: grid\.bounds\.w/.test(stage.slice(a, b));
+    return /groupBoundsOf\(kids, visualH\)/.test(stage.slice(a, b)) && /const base = groupBoundsOf\(members, visualH\)/.test(stage.slice(a, b));
   })());
   ok("G6 \u2605\u6392\u5217\u8D70 Q \u7684\u5305\u56F4\u76D2\uFF08groupBoundsOf\uFF09", (() => {
     const b = stage.indexOf("const arrangeGroupContentsByLayout");

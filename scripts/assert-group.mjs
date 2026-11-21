@@ -330,7 +330,7 @@ console.log("\n── 十四、S5 清理：按钮不能只有 UI 没有行为 �
         /onArrangeByLayout=\{onArrangeByLayout\}/.test(codeOnly(readFileSync(join(ROOT, "src/app/editor/nodes/NodeCard.tsx"), "utf8"))),
         /onArrangeByLayout=\{n\.kind === "group" \? \(layout\) => arrangeGroupContentsByLayout\(n\.id, layout\)/.test(stageBody),
     ], [true, true, true, true], "EditorStage → NodeCard → CardQuickMenu");
-    eq("整理逻辑只有一个实现（Minimap 不再内联一份）", (stageBody.match(/organizeCanvas\(/g) ?? []).length, 1, "★两处就是第二个 owner");
+    eq("画布级整理只有一个实现（canvasAutoLayout，不再有 organizeCanvas 5 连拍）", (stageBody.match(/canvasAutoLayout\(/g) ?? []).length, 1, "★2026-11-22 换成小云雀算法");
     /*
      * ★ 2026-11-17（P4）修正：S5 这里原本断言"分组整理复用 runOrganize"——**那条是错的**。
      *   画布整理 Qh 的作用域 `!be.groupId`（L41608）排除组成员，接过去等于点了没反应；

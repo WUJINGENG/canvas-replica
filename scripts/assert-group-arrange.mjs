@@ -268,12 +268,12 @@ var dOf = (arr, id) => arr.find((p) => p.id === id);
     return j > 0 ? rest.slice(0, j) : rest.slice(0, 4e3);
   })();
   ok("A0 \u627E\u5230 runOrganize", body.length > 200);
-  ok("A1 \u2605\u6574\u7406\u8DEF\u5F84\u8C03\u4E86 groupBoundsOf\uFF08\u7EC4\u6846\u91CD\u7B97\uFF09", /groupBoundsOf\(/.test(body), "\u6F0F\u4E86\u5C31\u662F\u300C\u6210\u5458\u98D8\u51FA\u7EC4\u6846\u300D");
-  ok("A2 \u2605\u7528 groupBoundsChanged \u5224\u662F\u5426\u9700\u8981\u5199\u56DE", /groupBoundsChanged\(/.test(body));
-  ok("A3 \u53EA\u6709\u6210\u5458\u88AB\u79FB\u52A8\u7684\u7EC4\u624D\u91CD\u7B97", /movedGroups/.test(body));
-  ok("A4 \u6CBF groupId \u9012\u5F52\u5230\u7956\u5148\u7EC4\uFF08\u5D4C\u5957\uFF09", /g\.groupId/.test(body) && /queue\.push/.test(body));
+  ok("A1 \u2605\u753B\u5E03\u7EA7\u6574\u7406\u8C03 canvasAutoLayout\uFF08\u5C0F\u4E91\u96C0\u7B97\u6CD5\uFF0C\u552F\u4E00\u6A21\u5F0F\uFF09", /canvasAutoLayout\(/.test(body));
+  ok("A2 \u2605\u7EC4\u5361\u4F4D\u79FB\u5EFA\u6210 groupDelta \u8868\uFF08\u5E03\u5C40\u7ED3\u679C vs \u5F53\u524D\u4F4D\u7F6E\uFF09", /groupDelta\.set\(id, \{ dx: p\.x - n\.x, dy: p\.y - n\.y \}\)/.test(body));
+  ok("A3 \u2605\u6210\u5458\u6309\u6240\u5C5E\u7EC4\u4F4D\u79FB\u5E73\u79FB\uFF08\u4E0D\u518D\u4F9D\u8D56\u7EC4\u6846\u91CD\u7B97\uFF09", /n\.x \+ dx/.test(body) && /n\.y \+ dy/.test(body));
+  ok("A4 \u2605\u6CBF groupId \u4E0A\u6EAF\u7D2F\u52A0\u4F4D\u79FB\uFF08\u652F\u6301\u5D4C\u5957\u7EC4\uFF09", /while \(gid && !seen\.has\(gid\)\)/.test(body));
   ok("A5 \u6709\u9632\u73AF\uFF08seen\uFF09", /seen\.has\(gid\)/.test(body));
-  ok("A6 \u2605\u4E0D\u81EA\u5DF1\u624B\u7B97 min/max\uFF08\u5FC5\u987B\u590D\u7528 groupBoundsOf\uFF09", !/Math\.min\(\.\.\.(kids|members)\.map/.test(body));
+  ok("A6 \u2605\u4E0D\u518D\u624B\u7B97\u7EC4\u6846 min/max\uFF08\u6210\u5458\u8DDF\u968F\u5373\u53EF\uFF0C\u65E0\u9700\u91CD\u7B97\uFF09", !/Math\.min\(\.\.\.(kids|members)\.map/.test(body));
 }
 {
   ok("B1.1 f() \u7B80\u5355\u884C\u5217\u9ED8\u8BA4 gap = 40\uFF08\u6807\u7684 `i?.horizontalGap ?? 40`\uFF09", GAP_F_SIMPLE === 40);

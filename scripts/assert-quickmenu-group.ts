@@ -150,7 +150,7 @@ const css = read("src/styles/canvas-app.css");
         "E8 ★退化后偏移 = (PAD, HEAD+PAD)，与组框公式同口径",
         /\+ GROUP_PAD,/.test(fn) && /\+ GROUP_HEAD \+ GROUP_PAD,/.test(fn),
     );
-    ok("E9 ★偏移是相对组左上（绝对坐标 + group.x/y）", /group\.x \+ \(p\.x - minX\)/.test(fn));
+    ok("E9 ★偏移基准 = 成员包围盒 base（不是组框旧值，脏框可自愈）", /base\.x \+ \(p\.x - minX\)/.test(fn) && /const base = groupBoundsOf\(members, visualH\)/.test(fn));
     ok("E10 ★排完重算组框（Q(nodes,parentId)）", /groupBoundsOf\(kids, visualH\)/.test(fn));
     ok("E11 其他三种走 arrangeSimple", /arrangeSimple\(rects, layout\)/.test(fn));
 }
@@ -208,10 +208,10 @@ const css = read("src/styles/canvas-app.css");
      *   · 排列 = 标的 arrangeNodes → Q() 精确**包围盒**（minX-qy / maxX+qy）
      * 我们对应：整理用 grid.bounds，排列用 groupBoundsOf —— 各自对齐各自源码。
      */
-    ok("G5 ★整理走 FA 的公式（grid.bounds），不是包围盒", (() => {
+    ok("G5 ★整理收尾用 groupBoundsOf 重算完整框（x/y 也要修，不只 w/h）", (() => {
         const a = stage.indexOf("const arrangeGroupContents = ");
         const b = stage.indexOf("const arrangeGroupContentsByLayout");
-        return /w: grid\.bounds\.w/.test(stage.slice(a, b));
+        return /groupBoundsOf\(kids, visualH\)/.test(stage.slice(a, b)) && /const base = groupBoundsOf\(members, visualH\)/.test(stage.slice(a, b));
     })());
     ok("G6 ★排列走 Q 的包围盒（groupBoundsOf）", (() => {
         const b = stage.indexOf("const arrangeGroupContentsByLayout");

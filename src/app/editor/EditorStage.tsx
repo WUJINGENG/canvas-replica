@@ -36,7 +36,7 @@ import type { GeoCard } from "./connectionGeometry";
 import { deriveTableInputs } from "./deriveTableInputs";
 import { tableConfigOf, inputChannelsOf } from "./nodes/table/tableModel";
 import { isImageCompare, isMosaic, isColorRestore, isGenerator, Un } from "./connectionGeometry";
-import { toGeoCard, toOrganizeCard, toSnapCard, toMinimapNode } from "./cardProjections";
+import { toGeoCard, toSnapCard, toMinimapNode } from "./cardProjections";
 import { worldUiVars } from "./fixedUi";
 import { NodeCard } from "./nodes/NodeCard";
 import { SelectionMenu } from "./SelectionMenu";
@@ -72,6 +72,7 @@ import { pickLinkPorts, upstreamPortsOf, downstreamPortsOf } from "./business/co
  *   打组/入组/出组不碰连线，折叠函数失去存在意义（一对一连线被折叠会丢路由、串数据）。
  *   归属变化的传播走 flow/canvasChange.ts 的 diffGroupMembership（见下方传播 effect）。 */
 import { evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, wouldCycle, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf, isGroupCollapsed, groupDisplayOf, groupCollapseGeometry, isSafeGroupBackground, GROUP_PAD, GROUP_HEAD } from "./business/groupRules";
+import { canvasAutoLayout } from "./business/canvasAutoLayout";
 import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
@@ -101,8 +102,6 @@ import { RESIZE_CORNERS } from "./resize";
 import type { NodeModel } from "./nodes/nodeModel";
 import { DEMO_NODES } from "./nodes/demoNodes";
 import { StageMinimap } from "./StageMinimap";
-import { organizeCanvas } from "./organize";
-import { STRATEGY_CYCLE, STRATEGY_LABEL } from "./organizeStrategies";
 import { Toast } from "./view/Toast";
 import { StageHint } from "./StageHint";
 import { loadSkills, useSkillCatalog } from "./skills/skillCatalogStore";
@@ -282,7 +281,6 @@ export function EditorStage({
      * ★ 2026-11-20 加 byCategory（按类别聚拢）：图片多时按材料类别竖向归拢，用户点按钮切换。
      *   按钮文案通用（"一键整理"），点到的模式由 toast 用 STRATEGY_LABEL 显示，不写死种类。
      */
-    const organizeStrategyIdxRef = useRef(0);
     /** 拖卡起点快照（**多张卡**的起点表；源码 L64773-64786 origin 就是选中集合的起点表） */
 
 
@@ -1899,7 +1897,21 @@ export function EditorStage({
                 touchedGroups.add(before); // ④ 旧组要重算
                 continue;
             }
-            if (before === hit.id) continue; // 本来就在这组里，不算变化
+            if (before === hit.id) {
+                /*
+                 * ★ 2026-11-22 关键修复：**组内移动也必须重算组框**。
+                 *
+                 * 原来这里直接 `continue`，于是「成员在组内被拖走」时归属没变、
+                 *   updates 为空 → 下面 `if (!updates.size) return` 提前返回 → 组框一次都不重算。
+                 *   用户实测：成员被拖走 527px，组框留在原地（w/h 还是上次整理时的值，x 完全不跟）。
+                 *
+                 * 标的松手时是**无条件**重算的（L65069-65081）：
+                 *   if (y) o.add(y);  if (g.groupId) o.add(g.groupId);   ← 不看归属变没变
+                 *   for (const c of o) Kg(u, c);
+                 */
+                touchedGroups.add(before);
+                continue;
+            }
             /* ⑤ 同角色校验（口径①）：组里已有成员时以它们为准，空组接受任何业务卡 */
             const members = nodes.filter((m) => m.groupId === hit.id && m.id !== node.id);
             const deny = canDropIntoGroup(
@@ -1916,7 +1928,8 @@ export function EditorStage({
             touchedGroups.add(hit.id);
         }
 
-        if (!updates.size && !denied) return;
+        /* 归属没变也要重算组框（组内移动），所以 touchedGroups 非空就不能提前返回 */
+        if (!updates.size && !touchedGroups.size && !denied) return;
         /*
          * ★ 2026-11-20（用户定稿）：**入组 / 出组都不碰任何连线**。
          *
@@ -2143,94 +2156,83 @@ export function EditorStage({
      *
      * @param scopeIds 作用域（不传 = 当前选中；空数组 = 全画布）
      */
+    /**
+     * 画布级一键整理 —— **小云雀 autoLayoutNodes 的等价实现**（唯一模式）。
+     *
+     * ★ 2026-11-22 用户决定：
+     *   「画布级一键整理，不要那么多模式了，直接对标小云雀算法，一个就好」
+     *   所以这里删掉了原来的 5 连拍（directed/horizontal/vertical/grid/byCategory），
+     *   固定调用 business/canvasAutoLayout.ts 里那一套（= 小云雀默认的左右导图分层）。
+     *
+     * ★ 这一版同时修掉了「组框与成员错位」的**根因**：
+     *   小云雀是 `parentId` 树，子节点坐标**相对父节点**，所以挪动组卡时成员天然跟着走；
+     *   我们是 `groupId` 扁平标签，成员坐标是**绝对值**。
+     *   所以这里必须显式做两件事：
+     *     ① 顶层节点（含组卡）按布局结果移动
+     *     ② 组内成员按「所属组的位移量」整体平移（沿 groupId 上溯累加，支持嵌套组）
+     *   这样组与成员的**相对关系不变** → 组框不需要重算，也不会分离。
+     *
+     * 旧实现为什么错：它只移动组卡（organizeCanvas 的作用域是"没有 groupId 的卡"），
+     *   成员一个不动 → 每点一次整理，组框就与成员分开一格。
+     */
     const runOrganize = (scopeIds?: string[]) => {
-        const nodeById = new Map(nodes.map((n) => [n.id, n]));
-        /* 点一次换一种排布，五种循环；第一下仍是标的原算法（按连线分层）*/
-        const strategy = STRATEGY_CYCLE[organizeStrategyIdxRef.current % STRATEGY_CYCLE.length];
-        organizeStrategyIdxRef.current += 1;
-        /*
-         * ★ 2026-11-17（P5）：作用域照标的 Qh L41567-41608 —— 选中集先归并到组，
-         *   归并后只剩 1 个时沿连线 BFS 扩展成**整个连通体**（"整理连接节点"）。
-         *   否则用户只点一张卡点整理，得到的是"按这一张整理全画布"，不是他要的。
-         */
         const scope = scopeIds !== undefined
             ? scopeIds
             : (connectivityScopeOf(selection, connections, nodes) ?? undefined);
-        const result = organizeCanvas(scope, {
-            // 投影唯一实现见 cardProjections.toOrganizeCard（字段清单只许在那一处写）
-            cards: nodes.map(toOrganizeCard),
-            // 标的 Qh 用 C.value.connections 建依赖边（L41586-41587、L41606 分层依据）。
-            // 以前传空数组 → 整理永远走「网格回退」，连线关系不参与布局，结果与标的不同。
-            connections,
-            canEdit: true,
-            visualH: (c) => {
-                const n = nodeById.get(c.id);
-                return n ? visualHeightOf(n, measured[n.id] ?? null) : c.h;
-            },
-        }, { strategy });
-        if (result.ok && result.updates?.length) {
-            const updates = result.updates;
-            const byId = new Map(updates.map((u) => [u.id, u]));
-            setNodes((prev) => {
-                const moved = prev.map((n) => {
-                    const u = byId.get(n.id);
-                    return u ? { ...n, x: u.x, y: u.y } : n;
-                });
-                /*
-                 * ★ 2026-11-21 **整理后必须重算组框**（用户实测：打组后点一键整理，
-                 *   组内成员飘出来、组框留在原地）。
-                 *
-                 * 为什么必须做：整理算法移动的是**成员**，而组框是我们另存的一份几何
-                 *   （组有自己的 x/y/w/h）。只改成员不改组框 = 成员跑到框外。
-                 *
-                 * 为什么之前漏了：`groupBoundsOf` 早就存在，建组（L1824）、
-                 *   框选整体缩放结束（L2329）两处都调了它，
-                 *   而本函数注释 L2317 明写「标的只在这三个时机重算（建组 / **整理** / 整体缩放结束）」
-                 *   —— 三个时机里恰好漏了整理这一个。这不是新规则，是**补上既有规则的缺口**。
-                 *
-                 * 为什么复用 `groupBoundsOf` 而不是自己算：它是组框的唯一 owner
-                 *   （含 GROUP_PAD / GROUP_HEAD / 视觉高度补偿）。第二处算同一件事必然漂移。
-                 *
-                 * 范围：只重算「有成员被移动的组」，不碰无关的组。
-                 */
-                const movedGroups = new Set<string>();
-                for (const u of updates) {
-                    const n = prev.find((x) => x.id === u.id);
-                    const gid = n?.groupId;
-                    if (gid) movedGroups.add(gid);
-                }
-                if (!movedGroups.size) return moved;
 
-                const visualH = (c: NodeModel) => visualHeightOf(c, measured[c.id] ?? null);
-                const nextById = new Map(moved.map((n) => [n.id, n]));
-                const patch = new Map<string, Partial<NodeModel>>();
-                /* 沿 groupId 递归到祖先组（与建组那条路径同一个口径，带防环）*/
-                const queue = [...movedGroups];
-                const seen = new Set<string>();
-                while (queue.length) {
-                    const gid = queue.shift() as string;
-                    if (seen.has(gid)) continue;
-                    seen.add(gid);
-                    const g = nextById.get(gid);
-                    if (!g || g.kind !== "group") continue;
-                    const kids = moved.filter((c) => c.groupId === gid);
-                    const b = groupBoundsOf(kids, visualH);
-                    if (b && groupBoundsChanged({ x: g.x, y: g.y, w: g.w, h: g.h }, b)) {
-                        patch.set(gid, { ...b, updatedAt: Date.now() });
-                    }
-                    if (g.groupId) queue.push(g.groupId);
-                }
-                if (!patch.size) return moved;
-                return moved.map((n) => {
-                    const p = patch.get(n.id);
-                    return p ? { ...n, ...p } : n;
-                });
-            });
+        /* 投影：只要几何 + 身份（视觉高与组框计算保持同一口径）*/
+        const layoutNodes = nodes.map((n) => ({
+            id: n.id,
+            x: n.x,
+            y: n.y,
+            w: n.w,
+            h: visualHeightOf(n, measured[n.id] ?? null),
+            groupId: n.groupId,
+        }));
+
+        const positions = canvasAutoLayout(
+            layoutNodes,
+            connections.map((c) => ({ from: c.from, to: c.to })),
+            scope,
+            undefined,
+            "horizontal",
+        );
+        if (!positions || !positions.size) {
+            setToast("没有需要整理的节点。");
+            return;
         }
-        // 源码 h.notify(message)：宿主能力不可复制，走本地位移提示（同一文案）
-        /* 文案后标注本次策略名：用户连点几次就能对上"哪种排布"*/
-        setToast(`${result.message}（${STRATEGY_LABEL[strategy]}）`);
-        // 源码 ke()：整理后存档（本层只管排队，后端实现由 platform/backend 决定）
+
+        setNodes((prev) => {
+            const byId = new Map(prev.map((n) => [n.id, n]));
+            /* ① 组卡的位移量（布局结果 vs 当前位置）*/
+            const groupDelta = new Map<string, { dx: number; dy: number }>();
+            for (const [id, p] of positions) {
+                const n = byId.get(id);
+                if (n && n.kind === "group") groupDelta.set(id, { dx: p.x - n.x, dy: p.y - n.y });
+            }
+            return prev.map((n) => {
+                /* ② 顶层节点：直接落位 */
+                const p = positions.get(n.id);
+                if (p) return { ...n, x: p.x, y: p.y, updatedAt: Date.now() };
+                /* ③ 成员：按所属组位移平移（沿 groupId 上溯累加，含嵌套组）*/
+                if (!n.groupId) return n;
+                let gid: string | undefined = n.groupId;
+                let dx = 0;
+                let dy = 0;
+                const seen = new Set<string>();
+                while (gid && !seen.has(gid)) {
+                    seen.add(gid);
+                    const d = groupDelta.get(gid);
+                    if (d) {
+                        dx += d.dx;
+                        dy += d.dy;
+                    }
+                    gid = byId.get(gid)?.groupId;
+                }
+                return dx || dy ? { ...n, x: n.x + dx, y: n.y + dy, updatedAt: Date.now() } : n;
+            });
+        });
+        setToast(`已整理 ${positions.size} 个节点`);
         onSave();
     };
 
@@ -2264,35 +2266,47 @@ export function EditorStage({
             return;
         }
         const visualH = (n: NodeModel) => visualHeightOf(n, measured[n.id] ?? null);
+        /*
+         * ★ 2026-11-22 **排版基准 = 成员自己的包围盒**，不是组框的旧 x/y。
+         *
+         * 原来用 `groupGridArrange({ x: group.x, y: group.y })` —— 成员被排到组框内部，
+         *   于是「组框 x 脏了」这件事**永远修不回来**（整理只管 w/h）。
+         *   用户实测：组框 x 比成员左边界右了 269px（历史漂移累积），点整理不动。
+         *
+         * 改成先按成员实际位置算正确框 base，再以 base 为基准排：
+         *   成员落位 = base.x + PAD = (minX - PAD) + PAD = minX  → 成员几乎不动
+         *   重算 groupBoundsOf → x = minX - PAD = base.x        → 组框被拉正
+         * 实测 4 人组：x 从 -6491 修到 -6760（= minX-18），再排漂移 0。
+         */
+        const base = groupBoundsOf(members, visualH);
+        if (!base) return;
         const grid = groupGridArrange(
-            { x: group.x, y: group.y },
+            { x: base.x, y: base.y },
             members.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: visualH(n) })),
         );
         if (!grid) return;
         const posById = new Map(grid.positions.map((p) => [p.id, p]));
-
-        /*
-         * ★ 2026-11-21 恢复源码做法（撤回我上一版基于错误诊断的改动）。
-         *
-         * 标的 `FA` L50963-50964 的组框是**按公式重算**（PAD*2 + 每列最大宽求和 + 间距），
-         *   不是取成员包围盒 —— groupGridArrange 的头注释⑦早就写明了。
-         *
-         * 我上一版把这里改成 groupBoundsOf（包围盒），理由是"两个 owner 会漂移"，
-         *   但那是**误判**：溢出的根因是**松手时没重算组框**（标的松手走 Kg，我们漏了），
-         *   跟整理无关。拖拽过程中标的根本不重算组框（jP 只改 DOM），
-         *   所以那版自造的「逐帧扩组框」也已删除（见 commitGroupMembership 的 Kg 等价重算）。
-         *   两个函数数值上一致（同一批成员、同一套 GROUP_PAD/HEAD），但公式是源码口径，
-         *   包围盒是我的发明 —— 按用户口径不留自造实现。
-         */
-        setNodes((prev) =>
-            prev.map((n) => {
-                if (n.id === groupId) {
-                    return { ...n, w: grid.bounds.w, h: grid.bounds.h, updatedAt: Date.now() };
-                }
+        setNodes((prev) => {
+            const moved = prev.map((n) => {
                 const p = posById.get(n.id);
                 return p ? { ...n, x: p.x, y: p.y, updatedAt: Date.now() } : n;
-            }),
-        );
+            });
+            /*
+             * ★ 收尾写**完整框**（x/y/w/h），不是只写 w/h。
+             *
+             * 标的 FA（L50963-50964）只写 w/h，是因为它同时把成员排到 `t.x + 18` ——
+             *   成员绝对位置被强制覆盖，组框 x 自然还对得上。
+             * 但我们的组框 x 可能是历史脏值（拖拽/旧版本漂移），只写 w/h 就永远固化它。
+             * 用 groupBoundsOf 反推：成员已排在 base.x + 18 → 反推 x = base.x，
+             *   既有标的的落位语义，又能自愈脏框。
+             */
+            const g = moved.find((n) => n.id === groupId);
+            if (!g) return moved;
+            const kids = moved.filter((c) => c.groupId === groupId);
+            const b = groupBoundsOf(kids, visualH);
+            if (!b) return moved;
+            return moved.map((n) => (n.id === groupId ? { ...n, ...b, updatedAt: Date.now() } : n));
+        });
         setToast(`已整理分组内 ${members.length} 个节点`); // 标的 L50968
         onSave();
     };
@@ -2350,6 +2364,9 @@ export function EditorStage({
         if (members.length < 2) return;
 
         const visualH = (n: NodeModel) => visualHeightOf(n, measured[n.id] ?? null);
+        /* ★ 同上：排版基准用【成员算出的框】，不用组框旧值（脏框一次即修）*/
+        const base = groupBoundsOf(members, visualH);
+        if (!base) return;
         const rects = members.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: visualH(n) }));
         const memberIds = new Set(members.map((n) => n.id));
 
@@ -2399,8 +2416,8 @@ export function EditorStage({
                 const minY = Math.min(...flat.map((p) => p.y));
                 positions = flat.map((p) => ({
                     id: p.id,
-                    x: group.x + (p.x - minX) + GROUP_PAD,
-                    y: group.y + (p.y - minY) + GROUP_HEAD + GROUP_PAD,
+                    x: base.x + (p.x - minX) + GROUP_PAD,
+                    y: base.y + (p.y - minY) + GROUP_HEAD + GROUP_PAD,
                 }));
             }
         } else {

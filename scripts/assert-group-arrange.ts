@@ -66,12 +66,19 @@ const dOf = (arr: { id: string; dx: number; dy: number }[], id: string) => arr.f
         return j > 0 ? rest.slice(0, j) : rest.slice(0, 4000);
     })();
     ok("A0 找到 runOrganize", body.length > 200);
-    ok("A1 ★整理路径调了 groupBoundsOf（组框重算）", /groupBoundsOf\(/.test(body), "漏了就是「成员飘出组框」");
-    ok("A2 ★用 groupBoundsChanged 判是否需要写回", /groupBoundsChanged\(/.test(body));
-    ok("A3 只有成员被移动的组才重算", /movedGroups/.test(body));
-    ok("A4 沿 groupId 递归到祖先组（嵌套）", /g\.groupId/.test(body) && /queue\.push/.test(body));
+    /*
+     * ★ 2026-11-22 实现换成小云雀算法后，这些断言跟着改：
+     *   旧实现「整理后重算组框」有个漏：只收集成员所属的组，组卡自己被移动时收不到
+     *   → 组框与成员分离（每点一次整理漂一次）。
+     *   新实现改成「组卡位移 → 成员按同一位移平移」，相对关系不变，
+     *   **不需要**再重算组框（少一次计算，也不会分离）。
+     */
+    ok("A1 ★画布级整理调 canvasAutoLayout（小云雀算法，唯一模式）", /canvasAutoLayout\(/.test(body));
+    ok("A2 ★组卡位移建成 groupDelta 表（布局结果 vs 当前位置）", /groupDelta\.set\(id, \{ dx: p\.x - n\.x, dy: p\.y - n\.y \}\)/.test(body));
+    ok("A3 ★成员按所属组位移平移（不再依赖组框重算）", /n\.x \+ dx/.test(body) && /n\.y \+ dy/.test(body));
+    ok("A4 ★沿 groupId 上溯累加位移（支持嵌套组）", /while \(gid && !seen\.has\(gid\)\)/.test(body));
     ok("A5 有防环（seen）", /seen\.has\(gid\)/.test(body));
-    ok("A6 ★不自己手算 min/max（必须复用 groupBoundsOf）", !/Math\.min\(\.\.\.(kids|members)\.map/.test(body));
+    ok("A6 ★不再手算组框 min/max（成员跟随即可，无需重算）", !/Math\.min\(\.\.\.(kids|members)\.map/.test(body));
 }
 
 /* ═══════════════════════════════════════════════════════════════════

@@ -570,9 +570,56 @@ var card = (o) => ({
     !/export const GROUP_PAD_LIKE/.test(read("src/app/editor/business/groupArrange.ts")) && !/[+\-]\s*GROUP_PAD_LIKE/.test(stage) && !/import \{[^}]*GROUP_PAD_LIKE/.test(stage)
   );
   ok(
-    "G6 \u2605\u6392\u5217\u504F\u79FB\u7528 GROUP_PAD / GROUP_HEAD + GROUP_PAD\uFF08\u4E0E\u7EC4\u6846\u516C\u5F0F\u540C\u53E3\u5F84\uFF09",
-    /x: group\.x \+ \(p\.x - minX\) \+ GROUP_PAD,/.test(stage) && /y: group\.y \+ \(p\.y - minY\) \+ GROUP_HEAD \+ GROUP_PAD,/.test(stage)
+    "G6 \u2605\u6392\u5217\u504F\u79FB = base + (PAD, HEAD+PAD)\uFF08\u57FA\u51C6\u662F\u6210\u5458\u6846\uFF0C\u53E3\u5F84\u4E0E\u7EC4\u6846\u516C\u5F0F\u4E00\u81F4\uFF09",
+    /x: base\.x \+ \(p\.x - minX\) \+ GROUP_PAD,/.test(stage) && /y: base\.y \+ \(p\.y - minY\) \+ GROUP_HEAD \+ GROUP_PAD,/.test(stage)
   );
+}
+{
+  const stage = read("src/app/editor/EditorStage.tsx");
+  const i = stage.indexOf("const commitGroupMembership");
+  const seg = stage.slice(i, i + 9e3);
+  ok(
+    "H1 \u2605\u7EC4\u5185\u79FB\u52A8\uFF08\u5F52\u5C5E\u6CA1\u53D8\uFF09\u4E5F\u628A\u7EC4\u52A0\u5165\u5F85\u91CD\u7B97\u96C6\u5408",
+    /if \(before === hit\.id\) \{[\s\S]{0,700}?touchedGroups\.add\(before\)/.test(seg)
+  );
+  ok(
+    "H2 \u2605\u63D0\u524D\u8FD4\u56DE\u7684\u6761\u4EF6\u5305\u542B touchedGroups\uFF08\u4E0D\u80FD\u53EA\u770B updates\uFF09",
+    /if \(!updates\.size && !touchedGroups\.size && !denied\) return;/.test(seg)
+  );
+  ok(
+    "H3 \u2605\u6574\u7406\u6536\u5C3E\u5199\u5B8C\u6574\u6846\uFF08x/y \u4E5F\u4FEE\uFF0C\u4E0D\u53EA w/h\uFF09",
+    (() => {
+      const a = stage.indexOf("const arrangeGroupContents = ");
+      const b = stage.indexOf("const arrangeGroupContentsByLayout");
+      const s2 = stage.slice(a, b);
+      return /groupBoundsOf\(kids, visualH\)/.test(s2) && /\.\.\.b, updatedAt/.test(s2);
+    })()
+  );
+  ok(
+    "H4 \u2605\u6574\u7406\u6392\u7248\u57FA\u51C6 = \u6210\u5458\u5305\u56F4\u76D2\uFF08\u4E0D\u662F\u7EC4\u6846\u65E7\u503C\uFF09",
+    (() => {
+      const a = stage.indexOf("const arrangeGroupContents = ");
+      const b = stage.indexOf("const arrangeGroupContentsByLayout");
+      const s2 = stage.slice(a, b);
+      return /const base = groupBoundsOf\(members, visualH\)/.test(s2) && /\{ x: base\.x, y: base\.y \}/.test(s2);
+    })()
+  );
+  ok("H5 \u6574\u7406\u4ECD\u4FDD\u7559\u6210\u529F\u63D0\u793A\uFF08\u6807\u7684 L50968 \u6587\u6848\uFF09", /已整理分组内 \$\{members\.length\} 个节点/.test(stage));
+}
+{
+  const stage = read("src/app/editor/EditorStage.tsx");
+  const i = stage.indexOf("const runOrganize = ");
+  const seg = stage.slice(i, i + 9e3);
+  ok("I1 \u2605\u753B\u5E03\u7EA7\u6574\u7406\u8C03 canvasAutoLayout\uFF08\u5C0F\u4E91\u96C0\u7B97\u6CD5\uFF09", /canvasAutoLayout\(/.test(seg));
+  ok("I2 \u2605\u7EC4\u5361\u4F4D\u79FB\u5EFA\u6210 groupDelta \u8868", /groupDelta\.set\(id, \{ dx: p\.x - n\.x, dy: p\.y - n\.y \}\)/.test(seg));
+  ok("I3 \u2605\u6210\u5458\u6309\u6240\u5C5E\u7EC4\u4F4D\u79FB\u5E73\u79FB\uFF08\u7EC4\u8DDF\u968F\u6210\u5458\u3001\u4E0D\u5206\u79BB\uFF09", /n\.x \+ dx/.test(seg) && /n\.y \+ dy/.test(seg));
+  ok("I4 \u2605\u6CBF groupId \u4E0A\u6EAF\uFF08\u5D4C\u5957\u7EC4\u4E5F\u8DDF\u968F\uFF09", /while \(gid && !seen\.has\(gid\)\)/.test(seg));
+  const org = read("src/app/editor/organize.js");
+  ok(
+    "I5 organize.js \u7EC4\u6846\u91CD\u7B97\u5728\u6574\u7406\u4E4B\u524D\uFF08\u5BF9\u9F50\u6807\u7684 L41641-41661\uFF09",
+    org.indexOf("Math.max(180, Tt - Bt + mt + He * 2)") < org.indexOf("const T = new Map(u.map")
+  );
+  ok("I6 organize.js \u6709\u5E03\u5C40\u5C45\u4E2D\u504F\u79FB\uFF08\u6807\u7684 se L41704\uFF09", /He\.cx - \(mt \+ Bt\) \/ 2/.test(org));
 }
 console.log(`
 [\u7EC4\u7684\u5F52\u5C5E/\u7EC4\u6846/\u81EA\u6108] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
