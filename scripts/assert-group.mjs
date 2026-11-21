@@ -352,7 +352,7 @@ console.log("\n── 十五、S6 命中判定（照标的 vC L64661-64664 矩�
     const noParent = () => undefined;
 
     eq("完全在组框内 → 命中", G.groupHitOf(mkCard("c1", 100, 100, 60, 60), groups, noParent)?.id, "gA", "");
-    eq("压到组框边也算（标的就是相交，不是中心点）", G.groupHitOf(mkCard("c2", 380, 100, 60, 60), groups, noParent)?.id, "gA", "★不要自作主张改成中心点判定");
+    eq("★只压到 gA 边缘 1px（中心已越过 gA）→ 不命中 gA，落进 gB", G.groupHitOf(mkCard("c2", 380, 100, 60, 60), groups, noParent)?.id, "gB", "2026-11-21 改：祖先 L15502 是【中心点】判定；中心 410 越过 gA 右界 400，但在 gB(300..700) 内");
     eq("两个组框都不挨着 → 不命中", G.groupHitOf(mkCard("c3", 2000, 100, 60, 60), groups, noParent), null, "");
     eq("刚好贴边不重叠 → 不命中（严格大于）", G.groupHitOf(mkCard("c4", -60, 100, 60, 60), groups, noParent), null, "right=0 不 > gA.x=0");
     eq("落在两框重叠带里 → 取候选数组第一个（照标的 HE 的 [0]）", G.groupHitOf(mkCard("c5", 320, 100, 20, 20), groups, noParent)?.id, "gA", "顺序依据标的未明，已登记");
@@ -885,24 +885,28 @@ console.log("\n── 二十八、渲染顺序：组卡在下、成员在上（�
     eq("层级沿 groupId 递归计数（标的 pg L43965）", /while \(gid && !seen\.has\(gid\)\)/.test(stage), true, "带防环");
     eq("没有组时跳过排序（不浪费）", /if \(!nodes\.some\(\(n\) => n\.kind === "group"\)\) return nodes;/.test(stage), true, "");
 }
-console.log("\n── 二十九、命中判定完全照标的：拖出过程中原组框也变绿 ──");
+console.log("\n── 二十九、命中判定：卡片【中心点】在组框内（祖先原始设计）──");
 {
     const G4 = await bundle("src/app/editor/business/groupRules.ts", join(HERE, "_gm29.mjs"));
     const groups = [{ id: "G", x: 100, y: 100, w: 400, h: 300 }];
     const byId = (id) => ({ A: { groupId: "G" } })[id];
     const hit = (x, w = 100) => G4.groupHitOf({ id: "A", x, y: 150, w, h: 80 }, groups, byId)?.id ?? null;
 
-    eq("卡片在组内 → 命中（绿色）", hit(150), "G", "");
-    eq("★卡片半出（部分相交）→ 仍命中（标的也变绿）", hit(420, 200), "G", "用户实测标的：拖出过程中组框底变绿");
-    eq("卡片完全拖出 → 不命中", hit(700, 200), null, "");
     /*
-     * 标的 Ai L64829 的 `!Cw(ye, we.id)` 实际不排除任何组：
-     * Cw 读的是"组自己的 groupId 祖先链"，而组祖先是组、不等于卡 id → 恒 false。
-     * 所以这里不该有"排除卡当前所在的组"的逻辑。
+     * ★ 2026-11-21 口径变更（用户批准）：AABB 相交 → **中心点**。
+     *
+     *   依据：标的的**开源祖先** Infinite-Canvas/static/js/canvas.js L15502-15505
+     *     return cr.cx >= gr.x && cr.cx <= gr.x + gr.w
+     *         && cr.cy >= gr.y && cr.cy <= gr.y + gr.h;
+     *   这是设计原意。DXOS 改成"矩形相交"（1px 即中），正是用户抱怨
+     *   「把其他成员一下子拖进去」的来源。
      */
-    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
-    const rules = strip(readFileSync(join(ROOT, "src/app/editor/business/groupRules.ts"), "utf8"));
-    eq("groupHitOf 不再排除卡片当前所在的组", /isAncestorGroupOf/.test(rules), false, "★标的 Cw(ye, we.id) 恒 false，不排除");
+    eq("卡片在组内 → 命中", hit(150), "G", "中心 200，在 100..500 内");
+    eq("★卡片左半出界但中心仍在组内 → 命中", hit(60, 200), "G", "中心 160，仍在 100..500 内");
+    eq("★卡片半出且中心在外面 → 不命中", hit(420, 200), null, "中心 520 > 组框右边界 500；旧口径会误判为命中");
+    eq("卡片完全拖出 → 不命中", hit(700, 200), null, "");
+    eq("★只擦到右边缘 1px（中心远在外）→ 不命中", hit(499, 100), null, "中心 549 > 500");
+    eq("★中心点正好在左边界 → 命中（>= 口径）", hit(50, 100), "G", "中心 100 = 组框左边");
 }
 console.log("\n── 三十、选中蓝框覆盖所有卡种（含产品主图/模板图片）──");
 {

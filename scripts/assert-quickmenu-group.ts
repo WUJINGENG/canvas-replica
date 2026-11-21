@@ -207,11 +207,17 @@ const css = read("src/styles/canvas-app.css");
         const b = stage.indexOf("const arrangeGroupContentsByLayout");
         return /groupBoundsOf\(kids, visualH\)/.test(stage.slice(b, b + 3000));
     })());
-    ok("G7 ★拖拽中用 groupBoundsGrowOf（只扩不缩，等价 G()）",
-        /groupBoundsGrowOf\(kids, cur, visualHFor\)/.test(stage));
-    ok("G8 ★拖拽走 onDragMove（不是只在拖拽结束重算）", (() => {
-        const i = stage.indexOf("onDragMove:");
-        return i > 0 && /groupBoundsGrowOf/.test(stage.slice(i, i + 2500));
+    /*
+     * ★ 2026-11-21 口径变更：标的拖拽中**完全不重算组框**（jP 只改 DOM transform），
+     *   组框是松手时 Kg 才贴合。原来这两条断言的是我照小云雀自造的 groupBoundsGrowOf，
+     *   该函数已删除（标的不存在）。
+     */
+    ok("G7 ★拖拽中不扩组框（groupBoundsGrowOf 已删）",
+        !stage.includes("groupBoundsGrowOf") && !read("src/app/editor/business/groupRules.ts").includes("groupBoundsGrowOf"));
+    ok("G8 ★onDragMove 只写位置，组框等松手再算", (() => {
+        const i2 = stage.indexOf("onDragMove:");
+        const seg = stage.slice(i2, i2 + 900);
+        return /commitGroupMembership\(items\)/.test(seg) && !/groupBoundsOf/.test(seg);
     })());
 }
 

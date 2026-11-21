@@ -411,6 +411,15 @@ export function useViewportInteraction(
                     };
                     expandGroups(idSet);
                     /*
+                     * ★ 2026-11-21 修一处「扩了却没用」的不一致：
+                     *   expandGroups(idSet) 把成员加进来了，但下面
+                     *   drag = { ids: effective } / onDragStart(effective) 用的都是**没扩的** effective。
+                     *   于是 idSet 只在 moving / transient 里生效，凡走 drag.ids 的路径（连线重绘、
+                     *   旧位移路径）都只认组 → 拖组时组内成员到组外的连线不跟随、
+                     *   万一 transient 没提交就只剩组动。
+                     *   统一成 [...idSet]，与标的 origin 集合口径一致。
+                     */
+                    /*
                      * ★ 2026-11-17 **修正抄错的地方**（原来这里是：
                      *   `// 源码 L64787：选中卡所属的分组也纳入移动集合（拖子卡带动整组）`
                      *   for (const id of [...idSet]) { if (owner) idSet.add(owner); }
@@ -435,7 +444,7 @@ export function useViewportInteraction(
                         7 * origin.pointerWorldScaleY,
                     );
                     const plan = moving.length ? buildSnapPlan(moving, others, threshold) : null;
-                    drag = { ids: effective, origin, plan, duplicateOnDrag: e.altKey, duplicated: false };
+                    drag = { ids: [...idSet], origin, plan, duplicateOnDrag: e.altKey, duplicated: false };
                     /*
                      * ★ transient 会话开始（照标的 Ai L64744 那一步：收 ig 元素表）
                      * 从这里到松手，卡片位置**只通过 DOM transform 表达**，数据不动。
@@ -444,7 +453,8 @@ export function useViewportInteraction(
                         moving.map((c) => ({ id: c.id, x: c.x, y: c.y })),
                         (id) => el.querySelector<HTMLElement>('.node[data-card-id="' + id + '"]'),
                     );
-                    optRef.current.onDragStart(effective);
+                    /* ★ 用扩过的集合（选中组 → 含全部成员），否则 dragBase 里只有组 */
+                    optRef.current.onDragStart([...idSet]);
                     return;
                 }
             }

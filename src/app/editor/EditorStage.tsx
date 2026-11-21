@@ -71,7 +71,7 @@ import { pickLinkPorts, upstreamPortsOf, downstreamPortsOf } from "./business/co
 /* ★ 2026-11-20：business/groupLinks.ts（折叠成员出边）已整体删除 —— 容器语义下
  *   打组/入组/出组不碰连线，折叠函数失去存在意义（一对一连线被折叠会丢路由、串数据）。
  *   归属变化的传播走 flow/canvasChange.ts 的 diffGroupMembership（见下方传播 effect）。 */
-import { evaluateGroupMembers, groupBoundsOf, groupBoundsGrowOf, groupBoundsChanged, groupHitOf, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf, isGroupCollapsed, groupDisplayOf, groupCollapseGeometry, isSafeGroupBackground } from "./business/groupRules";
+import { evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, wouldCycle, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf, isGroupCollapsed, groupDisplayOf, groupCollapseGeometry, isSafeGroupBackground } from "./business/groupRules";
 import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
@@ -1785,7 +1785,35 @@ export function EditorStage({
          * 成员出组这件事本身会走传播层的归属边（diffGroupMembership），
          *   所以组线消失后，成员自己的线仍会正常驱动下游重算。
          */
-        setNodes((prev) => prev.filter((n) => !ids.has(n.id)).map((n) => (n.groupId && ids.has(n.groupId) ? { ...n, groupId: undefined, updatedAt: Date.now() } : n)));
+        /*
+         * ★ 2026-11-21 成员归到【组的父组】，不是清空（标的 L43820 / 祖先同）。
+         *
+         * 标的 canvas_ungroup_nodes：
+         *   for (const fe of le) { fe.groupId = O.groupId; ... }   ← 归到 O 的父组
+         * 原来这里写 `groupId: undefined`，后果是：**嵌套组解散后层级直接丢失**
+         *   （子组成员全部掉到顶层，而不是升到父组）。
+         *
+         * 多选解散时父组可能也在被解散集合里 → 沿 groupId 一路上溯，
+         *   找到第一个**没被解散**的祖先（这才等价于标的逐个解散的最终结果）。
+         */
+        const parentOf = new Map(groups.map((g) => [g.id, g.groupId]));
+        const resolveSurvivingParent = (gid: string | undefined): string | undefined => {
+            let cur = gid;
+            const seen = new Set<string>();
+            while (cur && ids.has(cur) && !seen.has(cur)) {
+                seen.add(cur);
+                cur = parentOf.get(cur);
+            }
+            return cur;
+        };
+        setNodes((prev) =>
+            prev
+                .filter((n) => !ids.has(n.id))
+                .map((n) => {
+                    if (!n.groupId || !ids.has(n.groupId)) return n;
+                    return { ...n, groupId: resolveSurvivingParent(n.groupId), updatedAt: Date.now() };
+                }),
+        );
         setSelection(freed);
     };
 
@@ -1820,9 +1848,44 @@ export function EditorStage({
         const touchedGroups = new Set<string>();
         const updates = new Map<string, Partial<NodeModel>>();
 
+        /* 本次拖动集合里有哪些**组卡**（标的 `s = new Set(Ve.value.filter(kind === "group"))`）*/
+        const draggingGroupIds = new Set(
+            items
+                .map((it) => byId.get(it.id))
+                .filter((n): n is NodeModel => !!n && n.kind === "group")
+                .map((n) => n.id),
+        );
+
         for (const it of items) {
             const node = byId.get(it.id);
             if (!node || node.kind === "group") continue; // ③ 组卡自己：不动成员
+            /*
+             * ★ 2026-11-21 **标的的两道跳过**（app-deobfuscated.js L65058，逐条对应）：
+             *
+             *   标的原文：
+             *     if (!g
+             *         || (g.groupId && s.has(g.groupId))                          // ①
+             *         || (g.groupId && Ve.value.some(M => M !== g.id && Cw(g, M))) // ②
+             *     ) continue;
+             *
+             *  ① 它的**父组也在被拖集合里** → 跳过。
+             *     场景：拖整组时 members 也进了 items（expandGroups 展开），
+             *     若不跳过就会对每个成员重算归属 【这就是「把其他成员一下子拖进去」的根因之一】。
+             *     开源祖先 canvas.js L15314 有原话注释：
+             *       「拖动 group/promptGroup 自身时不重新评估（成员跟着一起走，包含关系不变）」
+             *
+             *  ② 会形成**循环嵌套** → 跳过（它任一祖先正在被拖）。
+             *     标的用 Cw(g, M) 判断，这里用等价纯函数 wouldCycle。
+             */
+            if (node.groupId && draggingGroupIds.has(node.groupId)) continue;
+            if (
+                node.groupId &&
+                items.some(
+                    (m) => m.id !== node.id && wouldCycle(node.groupId, m.id, (id) => byId.get(id)),
+                )
+            ) {
+                continue;
+            }
             const hit = groupHitOf(
                 { id: node.id, x: it.x, y: it.y, w: node.w, h: visualH(node) },
                 groupRects,
@@ -2215,8 +2278,9 @@ export function EditorStage({
          *   不是取成员包围盒 —— groupGridArrange 的头注释⑦早就写明了。
          *
          * 我上一版把这里改成 groupBoundsOf（包围盒），理由是"两个 owner 会漂移"，
-         *   但那是**误判**：真正的溢出根因是拖拽时组框不跟着扩（已在上面的
-         *   onDragMove 用 groupBoundsGrowOf 修掉），跟整理无关。
+         *   但那是**误判**：溢出的根因是**松手时没重算组框**（标的松手走 Kg，我们漏了），
+         *   跟整理无关。拖拽过程中标的根本不重算组框（jP 只改 DOM），
+         *   所以那版自造的「逐帧扩组框」也已删除（见 commitGroupMembership 的 Kg 等价重算）。
          *   两个函数数值上一致（同一批成员、同一套 GROUP_PAD/HEAD），但公式是源码口径，
          *   包围盒是我的发明 —— 按用户口径不留自造实现。
          */
@@ -2492,47 +2556,12 @@ export function EditorStage({
                 /* ★ 2026-11-17（S6-2）：同一批最终坐标先提交分组归属，再写位置 —— 见 commitGroupMembership */
                 commitGroupMembership(items);
                 const byId = new Map(items.map((it) => [it.id, it]));
-                /*
-                 * ★ 2026-11-21 拖拽中重算**祖先组框**（等价小云雀 G()，模块 405226）。
-                 *
-                 * 原来这里只写位置、不动组框 → 往右下拖几格成员就跑到组框外，
-                 *   这正是用户报的「组成员会与组溢出」（不是整理的问题）。
-                 *
-                 * 小云雀 moveNodes 在拖拽中每帧调 G(nodes, ids)：
-                 *   收集所有祖先组 → 每个用**并集**重算（只扩不缩）→ 成员反向平移。
-                 * 我们坐标是绝对的，所以：
-                 *   x  = min(当前x,  成员minX - PAD)
-                 *   右 = max(当前右, 成员maxX + PAD)      ← 这就是「只扩不缩」
-                 *
-                 * ⚠ 折叠组跳过：折叠尺寸固定 320x180，跟着扩会把折叠卡撑变形。
-                 */
-                const visualHFor = (n: NodeModel) => visualHeightOf(n, measured[n.id] ?? null);
-                setNodes((prev) => {
-                    const moved = prev.map((n) => {
+                setNodes((prev) =>
+                    prev.map((n) => {
                         const it = byId.get(n.id);
                         return it ? { ...n, x: it.x, y: it.y } : n;
-                    });
-                    /* 沿 groupId 向上收集所有祖先组（与源码 for(;t;) 同构）*/
-                    const movedById = new Map(moved.map((n) => [n.id, n]));
-                    const ancestorIds = new Set<string>();
-                    for (const it of items) {
-                        let g = movedById.get(it.id)?.groupId ?? null;
-                        while (g && !ancestorIds.has(g)) {
-                            ancestorIds.add(g);
-                            g = movedById.get(g)?.groupId ?? null;
-                        }
-                    }
-                    if (!ancestorIds.size) return moved;
-                    return moved.map((n) => {
-                        if (!ancestorIds.has(n.id) || n.kind !== "group") return n;
-                        if (isGroupCollapsed(n)) return n;
-                        const kids = moved.filter((c) => c.groupId === n.id && c.kind !== "group");
-                        const cur = { x: n.x, y: n.y, w: n.w, h: visualHFor(n) };
-                        const b = groupBoundsGrowOf(kids, cur, visualHFor);
-                        if (!groupBoundsChanged(cur, b)) return n;
-                        return { ...n, ...b, updatedAt: Date.now() };
-                    });
-                });
+                    }),
+                );
                 return;
             }
             const baseMap = dragBase.current;

@@ -385,12 +385,13 @@ var css = read("src/styles/canvas-app.css");
     return /groupBoundsOf\(kids, visualH\)/.test(stage.slice(b, b + 3e3));
   })());
   ok(
-    "G7 \u2605\u62D6\u62FD\u4E2D\u7528 groupBoundsGrowOf\uFF08\u53EA\u6269\u4E0D\u7F29\uFF0C\u7B49\u4EF7 G()\uFF09",
-    /groupBoundsGrowOf\(kids, cur, visualHFor\)/.test(stage)
+    "G7 \u2605\u62D6\u62FD\u4E2D\u4E0D\u6269\u7EC4\u6846\uFF08groupBoundsGrowOf \u5DF2\u5220\uFF09",
+    !stage.includes("groupBoundsGrowOf") && !read("src/app/editor/business/groupRules.ts").includes("groupBoundsGrowOf")
   );
-  ok("G8 \u2605\u62D6\u62FD\u8D70 onDragMove\uFF08\u4E0D\u662F\u53EA\u5728\u62D6\u62FD\u7ED3\u675F\u91CD\u7B97\uFF09", (() => {
-    const i = stage.indexOf("onDragMove:");
-    return i > 0 && /groupBoundsGrowOf/.test(stage.slice(i, i + 2500));
+  ok("G8 \u2605onDragMove \u53EA\u5199\u4F4D\u7F6E\uFF0C\u7EC4\u6846\u7B49\u677E\u624B\u518D\u7B97", (() => {
+    const i2 = stage.indexOf("onDragMove:");
+    const seg = stage.slice(i2, i2 + 900);
+    return /commitGroupMembership\(items\)/.test(seg) && !/groupBoundsOf/.test(seg);
   })());
 }
 {

@@ -126,50 +126,6 @@ export function groupBoundsOf<T extends { x: number; y: number; w: number }>(
     };
 }
 
-/**
- * 拖拽中的组框重算 —— **只扩不缩**（等价小云雀 `G()`，模块 405226）。
- *
- * ══════════ 为什么需要它（这是「成员溢出组框」的真正原因）══════════
- *   我们原来只在三个时机重算组框（建组 / 整理 / 整体缩放结束），
- *   拖单张成员卡时**完全不重算** → 往右下拖几格，成员就跑到组框外面了。
- *
- *   小云雀的 `moveNodes` 在**拖拽中**就调 `G(nodes, ids)`，逐帧重算。
- *
- * ══════════ 与 groupBoundsOf 的区别（不能合并）══════════
- *   groupBoundsOf  = 精确包围盒（可扩可缩）→ 用于「整理 / 排列 / 建组」这类**终态**操作
- *   groupBoundsGrowOf = 并集（只扩不缩）    → 用于**拖拽中**，避免来回抖动
- *
- *   源码证据：G() 用 `Math.min(0, ...)` / `Math.max(当前, ...)`，
- *   而 Q()（整理后重算）直接算精确包围盒，两者不是同一个函数。
- *
- * @param kids 组内成员（已被调用方筛好）
- * @param current 组**当前**的框（决定"不缩"的下界）
- * @param visualH 成员视觉高
- * @returns 扩后的框；没有成员 → 原样返回 current（不缩小）
- */
-export function groupBoundsGrowOf<T extends { x: number; y: number; w: number }>(
-    kids: readonly T[],
-    current: { x: number; y: number; w: number; h: number },
-    visualH: (node: T) => number = (n) => visualHeightOf(n as never, null),
-): { x: number; y: number; w: number; h: number } {
-    if (!kids.length) return { ...current };
-    const left = Math.min(...kids.map((c) => c.x));
-    const top = Math.min(...kids.map((c) => c.y));
-    const right = Math.max(...kids.map((c) => c.x + c.w));
-    const bottom = Math.max(...kids.map((c) => c.y + visualH(c)));
-
-    /* 并集：左/上取更小，右/下取更大 —— 语义就是"只扩不缩" */
-    const nx = Math.min(current.x, left - GROUP_PAD);
-    const ny = Math.min(current.y, top - GROUP_HEAD - GROUP_PAD);
-    const nRight = Math.max(current.x + current.w, right + GROUP_PAD);
-    const nBottom = Math.max(current.y + current.h, bottom + GROUP_PAD);
-    return {
-        x: nx,
-        y: ny,
-        w: Math.max(GROUP_MIN_W, nRight - nx),
-        h: Math.max(GROUP_MIN_H, nBottom - ny),
-    };
-}
 
 /** 是否需要把组框写回（标的 L41658 的 ±1px 判定，四个量都要比）*/
 export function groupBoundsChanged(current: GroupBounds, next: GroupBounds, eps = GROUP_EPS): boolean {
@@ -451,54 +407,68 @@ export function groupSummaryOf(children: readonly NodeModel[]): string {
 
 
 /**
- * 拖动中的卡片落在哪个组框里（命中判定唯一实现）。
+ * 拖动的卡片落在哪个组框里 —— **命中判定唯一实现**。
  *
- * 判据照标的 `vC` L64664：**矩形相交**（不是中心点、不是完全包含）：
- *   cardRight > groupLeft && cardLeft < groupRight && cardBottom > groupTop && cardTop < groupBottom
- * 所以卡片**只要压到组框边**就算进组 —— 这是标的行为，我不自作主张改成"中心点才入组"。
+ * ══════════ 判据：卡片【中心点】在组框内 ══════════
+ *   来源：标的的**开源祖先** `Infinite-Canvas/static/js/canvas.js` L15502-15505
+ *   （带中文注释的原始设计）：
+ *     return cr.cx >= gr.x && cr.cx <= gr.x + gr.w
+ *         && cr.cy >= gr.y && cr.cy <= gr.y + gr.h;
  *
- * 三个排除（逐条对应标的）：
- *   ① `s.id !== card.id` —— 组卡拖不进自己
- *   ③ 只认 `kind === "group"` 的候选
+ *   为什么不用标的现状（DXOS L64664 的 AABB 相交）：
+ *     DXOS 把这里改成"矩形相交"，1px 重叠就算入组 —— 用户实测抱怨
+ *     「把其他成员一下子拖进去」。祖先版才是设计原意，且恰好解决该问题。
+ *     这是**唯一**一处我们跟更早的原始设计、而不是跟 DXOS 现状。
  *
- * 命中多个组框时取**候选数组的第一个**（照标的 `HE` L64742 的 `[0]`）。
- * ⚠ 登记一个未定位：标的 `fv` 走空间网格索引，多个命中时的**顺序依据我没读出来**，
- *   所以重叠组框下选哪张可能与标的不一致。真出现重叠再定优先级（比如取面积小的）。
+ * ══════════ 防循环：候选组不能是被拖卡片的后代 ══════════
+ *   标的 `vC`（L64661）里有 `!Cw(s, t.id)`，`Cw`（L64666）沿 `group.groupId`
+ *   上溯，命中被拖卡片 id 就排除 —— 防止把父组拖进自己的子组。
  *
- * @param card   被拖动卡的当前矩形（含拖动位移，视觉高度）
- * @param groups 候选组卡（调用方负责只传 kind==="group" 的）
- * @param nodeById 按 id 取节点（上溯祖先用）
+ *   ⚠ 早前这里写了「Cw 恒为 false」并把它删掉，那是**误读**：
+ *     拖**普通卡**时确实恒 false（组的祖先链里只有组）；
+ *     但拖**组卡**时成立（组的祖先链可能就是那张被拖的组）。
+ *
+ * @param card      被拖动卡片的当前矩形（已含拖动位移，高度用视觉高）
+ * @param groups    候选组（调用方只传 kind === "group"）
+ * @param nodeById  按 id 取节点（上溯祖先用；不传则不做防循环检查）
  */
 export function groupHitOf(
     card: { id: string } & Rect,
     groups: readonly ({ id: string } & Rect)[],
     nodeById?: (id: string) => { groupId?: string } | undefined,
 ): { id: string } | null {
-    const right = card.x + card.w;
-    const bottom = card.y + card.h;
+    const cx = card.x + card.w / 2;
+    const cy = card.y + card.h / 2;
     for (const g of groups) {
         if (g.id === card.id) continue;
-        /*
-         * ★ 2026-11-17 **完全照标的**：这里**不排除"卡片当前所在的组"**。
-         *
-         * 原来这里有一行 `if (isAncestorGroupOf(g, card.id, nodeById)) continue;`，
-         * 本意是"D 已经在 G 里就别再高亮 G"，但标的实际不是这样。
-         *
-         * 标的 Ai L64829：
-         *   w8.value.filter(ye => ye.id !== we.id && !Cw(ye, we.id))
-         * 其中 Cw(t, e)（L64666）读的是 **t 自己的 groupId 祖先链**；
-         * 传进来的 t 是**组** ye，而 e 是**卡片 id** —— 组的祖先只能是组，
-         * 永远不会等于卡 id，所以 `Cw(ye, we.id)` **恒为 false**，这个条件不排除任何组。
-         *
-         * 后果（用户实测标的）：从组里把卡拖出来的过程中，原组框**照样会变绿**，
-         * 与拖进去完全一样。用户明确要求"完全按标的"。
-         *
-         * nodeById 参数保留但不再使用 —— 只为不再改动调用点签名。
-         */
-        void nodeById;
-        if (right > g.x && card.x < g.x + g.w && bottom > g.y && card.y < g.y + g.h) return g;
+        /* ★ 防循环（标的 Cw）：候选组是被拖卡片的后代 → 不能放 */
+        if (nodeById && wouldCycle(g.id, card.id, nodeById)) continue;
+        /* ★ 中心点判定（祖先 L15502） */
+        if (cx >= g.x && cx <= g.x + g.w && cy >= g.y && cy <= g.y + g.h) return g;
     }
     return null;
+}
+
+/**
+ * `groupId` 祖先链上是否出现 `targetId`（标的 `Cw` L64666 的等价实现）。
+ *
+ * 用途：判断「把 a 放进 b」会不会形成循环嵌套。
+ * 分支覆盖：自引用、多级祖先、链断裂（祖先 id 已不存在）、成环脏数据（用 Set 挡住）。
+ */
+export function wouldCycle(
+    groupId: string | undefined | null,
+    targetId: string,
+    nodeById: (id: string) => { groupId?: string } | undefined,
+): boolean {
+    if (!groupId) return false;
+    const seen = new Set<string>();
+    let cur: string | undefined | null = groupId;
+    while (cur && !seen.has(cur)) {
+        if (cur === targetId) return true;
+        seen.add(cur);
+        cur = nodeById(cur)?.groupId;
+    }
+    return false;
 }
 
 /**
@@ -942,4 +912,121 @@ export function evaluateGroupMembers(selected: readonly NodeModel[]): GroupCandi
      *   （BOM 是终点没有下游，但把两张 BOM 打组集中查看完全合理。）
      */
     return { included: business, excluded, role, ok: true, message: "" };
+}
+
+
+/**
+ * 载入自愈 —— 把「与组框完全不相交」的成员拉回组框（标的 `zA` L50997 的等价实现）。
+ *
+ * ══════════ 为什么需要它 ══════════
+ *   标的在拖拽中**不重算组框**（`jP` 只改 DOM），所以拖完松手前，成员可能短暂留在
+ *   组框外面；正常情况下松手时 `Kg` 会把组框贴合回来。
+ *
+ *   但历史数据 / 异常中断（关页面、断网、多端并发）会留下「组框在这儿、成员在那儿」
+ *   的脏状态。标的用 `zA` 在**载入时**一次性兜底修掉，我们也照做。
+ *
+ * ══════════ 判据：只有【完全不相交】才修 ══════════
+ *   标的原文（L51025）：
+ *     if (!(W <= M.x || E >= M.x + M.w || de <= M.y || L >= M.y + rn(M))) continue;
+ *   即：成员包围盒与组框【有重叠】时一律跳过。
+ *
+ *   为什么不修「部分重叠」：用户可能正在把一张卡拖出组（拖到一半、还没松手就刷新），
+ *   部分重叠是**合法中间态**；只有完全分离才确定是脏数据。
+ *
+ * ══════════ 处理顺序：嵌套深的先修 ══════════
+ *   标的按 `深度降序` 排序（L51015）。因为先修子组、再修父组，
+ *   父组算包围盒时才能用到子组成员**修正后**的位置。
+ *
+ * @param cards   全部卡片（不改原数组）
+ * @param visualH 视觉高（默认按 visualHeightOf，measured 为空）
+ * @returns 自愈后的新数组 + 是否改动过
+ */
+export function healGroupBoundsOf<
+    T extends { id: string; kind?: string; groupId?: string; x: number; y: number; w: number; h: number },
+>(
+    cards: readonly T[],
+    visualH: (n: T) => number = (n) => visualHeightOf(n as never, null),
+): { cards: T[]; changed: boolean } {
+    const groups = cards.filter((c) => c.kind === "group");
+    if (!groups.length) return { cards: cards.slice(), changed: false };
+
+    /* 工作副本：后面会就地改坐标，最后整体返回新数组 */
+    const work = cards.map((c) => ({ ...c }));
+    const byId = new Map(work.map((c) => [c.id, c] as const));
+
+    /** 嵌套深度（沿 groupId 上溯；Set 挡成环脏数据 —— 同标的 L51008） */
+    const depthOf = (c: T): number => {
+        let d = 0;
+        let gid = (c as { groupId?: string }).groupId;
+        const seen = new Set<string>();
+        while (gid && !seen.has(gid)) {
+            seen.add(gid);
+            d += 1;
+            gid = byId.get(gid)?.groupId;
+        }
+        return d;
+    };
+
+    /* ★ 深度降序：子组先于父组 */
+    const ordered = [...groups].sort((a, b) => depthOf(b) - depthOf(a));
+
+    let changed = false;
+    const parentIdsToRecompute = new Set<string>();
+
+    for (const g of ordered) {
+        const self = byId.get(g.id);
+        if (!self) continue;
+        const kids = work.filter((c) => c.groupId === g.id);
+        if (!kids.length) continue;
+
+        const left = Math.min(...kids.map((c) => c.x));
+        const top = Math.min(...kids.map((c) => c.y));
+        const right = Math.max(...kids.map((c) => c.x + c.w));
+        const bottom = Math.max(...kids.map((c) => c.y + visualH(c as unknown as never)));
+        const gh = visualH(self as unknown as never);
+
+        /* ★ 相交（含部分重叠）→ 跳过；只有【完全不相交】才修 */
+        const disjoint =
+            right <= self.x || left >= self.x + self.w || bottom <= self.y || top >= self.y + gh;
+        if (!disjoint) continue;
+
+        /* 把成员整体平移回组框内（组框左上 + PAD / HEAD+PAD） */
+        const dx = self.x + GROUP_PAD - left;
+        const dy = self.y + GROUP_HEAD + GROUP_PAD - top;
+        for (const c of kids) {
+            c.x += dx;
+            c.y += dy;
+        }
+        /* 组框按公式重算（与 zy 同口径） */
+        self.w = Math.max(GROUP_MIN_W, right - left + GROUP_PAD * 2);
+        self.h = Math.max(GROUP_MIN_H, bottom - top + GROUP_HEAD + GROUP_PAD * 2);
+
+        if (self.groupId) parentIdsToRecompute.add(self.groupId);
+        changed = true;
+    }
+
+    /* 受影响的父组：按精确包围盒重算（标的 zA 末尾的 `for (const M of o) Kg(t, M)`） */
+    if (changed && parentIdsToRecompute.size) {
+        const queue = [...parentIdsToRecompute];
+        const seen = new Set<string>();
+        while (queue.length) {
+            const gid = queue.shift() as string;
+            if (seen.has(gid)) continue;
+            seen.add(gid);
+            const g = byId.get(gid);
+            if (!g || g.kind !== "group") continue;
+            const kids = work.filter((c) => c.groupId === gid);
+            const b = groupBoundsOf(kids as never, (c) => visualH(c as unknown as never));
+            if (!b) continue;
+            if (groupBoundsChanged({ x: g.x, y: g.y, w: g.w, h: g.h }, b)) {
+                g.x = b.x;
+                g.y = b.y;
+                g.w = b.w;
+                g.h = b.h;
+            }
+            if (g.groupId) queue.push(g.groupId);
+        }
+    }
+
+    return { cards: work, changed };
 }

@@ -11,6 +11,7 @@
  * 删除后的 UI 收尾（清图片设置面板）留在视图层的 `deleteCards` 包装里。
  */
 import { useState, type Dispatch, type SetStateAction } from "react";
+import { healGroupBoundsOf } from "../business/groupRules";
 import type { NodeModel } from "../nodes/nodeModel";
 import { DEMO_NODES } from "../nodes/demoNodes";
 import { DEMO_CONNECTIONS, type ConnectionModel } from "../nodes/demoConnections";
@@ -55,7 +56,16 @@ export function useCanvasDoc(initial?: CanvasGraph | null): CanvasDocState {
      * `initial` 是空图（cards: []）= 真的新建画布 → 必须是空的（不能垫 DEMO）。
      */
     const [nodes, setNodes] = useState<NodeModel[]>(() =>
-        initial ? initial.cards.slice() : DEMO_NODES.slice(),
+        /*
+         * ★ 2026-11-21 载入自愈（标的 `zA` L50997 / 调用点 L48207）。
+         *
+         * 标的在拖拽过程中不重算组框，所以历史数据/异常中断会留下
+         * 「组框在这儿、成员在那儿」的脏状态；它在**载入时**兜底修一次。
+         * 判据只修【完全不相交】，部分重叠算合法中间态（详见 healGroupBoundsOf）。
+         *
+         * 放在 useState 初始化里：① 只跑一次（挂载时）② 不产生额外渲染帧。
+         */
+        healGroupBoundsOf(initial ? initial.cards : DEMO_NODES).cards,
     );
     const [connections, setConnections] = useState<ConnectionModel[]>(() =>
         initial ? initial.connections.slice() : DEMO_CONNECTIONS.slice(),
