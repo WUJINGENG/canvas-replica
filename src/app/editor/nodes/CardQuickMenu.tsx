@@ -28,7 +28,7 @@ import type { NodeModel } from "./nodeModel";
 import { QUICK_MENU_ICONS } from "./quickMenuIcons";
 import { ASSET_ICONS } from "../../gallery/assetIcons";
 import { businessOf } from "../business/types";
-import { isGroupCollapsed, groupDisplayOf } from "../business/groupRules";
+import { isGroupCollapsed, groupDisplayOf, GROUP_BACKGROUND_PALETTE } from "../business/groupRules";
 
 /** 这张卡有没有可复用的原文件（决定「重新解析」这类按钮出不出来） */
 function hasBusinessAttachment(node: NodeModel): boolean {
@@ -298,58 +298,53 @@ export function CardQuickMenu({
         ) : null;
 
     /**
-     * ★ 2026-11-21 分组背景色色板（用户口径：「背景色用我们便签节点的颜色共用」）。
+    /**
+     * ★ 2026-11-21 分组背景色色板（等价小云雀 selectionToolbarGroupBackgroundMenu）。
      *
-     * 和便签色板**完全同一套 UI 与色板**（STICKY_COLORS），只是：
-     *   · 只对 kind==="group" 出现
-     *   · 值存在 params.business.group.background（便签存 params.stickyColor）
-     *   · 多一个「无」按钮 —— 组可以不设背景（便签必须有颜色，组不是）
+     * 用户决策：「用小云雀的」+「背景色需要弹窗」。
+     *   · 8 项色板（GROUP_BACKGROUND_PALETTE），与便签的 6 个浅色纸色**不是一套**
+     *   · default 项没有 color → 传空字符串 = 清除
+     *   · 选中项显示对勾（与小云雀一致）
      *
-     * 为什么不用弹窗：便签就是内联一行色块，组照搬同一个交互，
-     *   用户不用学两种操作方式（也符合"跟随既有惯例"）。
+     * ⚠ 过渡实现：第 5 步会迁到浮出工具条的弹窗。现在先保证色板对、语义对、写入对。
      */
     const groupColorRow =
         node.kind === "group" ? (
             <>
-                <div className="sticky-color-options" aria-label="分组背景色" data-v-11564ed9="">
-                    {STICKY_COLORS.map((c) => {
-                        const current = groupDisplayOf(node).background ?? "";
+                <div className="group-bg-options" aria-label="分组背景色" data-v-11564ed9="">
+                    {GROUP_BACKGROUND_PALETTE.map((c) => {
+                        const current = groupDisplayOf(node).background ?? "default";
+                        const active = current === c.id;
                         return (
                             <button
                                 key={c.id}
                                 type="button"
-                                className={`sticky-color-option${current === c.id ? " active" : ""}`}
+                                className={`group-bg-option${active ? " active" : ""}`}
                                 title={c.label}
-                                aria-label={`${c.label}背景`}
-                                aria-pressed={current === c.id}
+                                aria-label={c.label}
+                                aria-pressed={active}
                                 onClick={(ev) => {
                                     ev.stopPropagation();
                                     if (!canEdit) return;
-                                    if (current === c.id) return;
-                                    onPickGroupBackground?.(c.id);
+                                    /*
+                                     * 写入的是**色值**（不是 id）：
+                                     * 渲染层要用 isSafeGroupBackground 校验过的 CSS 色值，
+                                     * 小云雀也是把 color 写进 style.background。
+                                     * default 没有 color → 空字符串 = 清除。
+                                     */
+                                    onPickGroupBackground?.("color" in c ? c.color : "");
                                 }}
                                 data-v-11564ed9=""
                             >
-                                <span style={{ background: c.background }} data-v-11564ed9="" />
+                                <span style={{ background: c.swatchColor }} data-v-11564ed9="" />
+                                {active ? (
+                                    <b className="group-bg-check" aria-hidden="true" data-v-11564ed9="">
+                                        ✓
+                                    </b>
+                                ) : null}
                             </button>
                         );
                     })}
-                    {/* 「无」：清掉背景（组可以没有底色，便签不行，所以便签那边没有这个按钮）*/}
-                    <button
-                        type="button"
-                        className={`sticky-color-option${groupDisplayOf(node).background ? "" : " active"}`}
-                        title="无背景"
-                        aria-label="无背景"
-                        aria-pressed={!groupDisplayOf(node).background}
-                        onClick={(ev) => {
-                            ev.stopPropagation();
-                            if (!canEdit) return;
-                            onPickGroupBackground?.("");
-                        }}
-                        data-v-11564ed9=""
-                    >
-                        <span className="sticky-color-none" data-v-11564ed9="" />
-                    </button>
                 </div>
                 <i data-v-11564ed9="" />
             </>

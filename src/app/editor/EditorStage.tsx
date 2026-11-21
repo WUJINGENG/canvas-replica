@@ -70,7 +70,7 @@ import { pickLinkPorts, upstreamPortsOf, downstreamPortsOf } from "./business/co
 /* ★ 2026-11-20：business/groupLinks.ts（折叠成员出边）已整体删除 —— 容器语义下
  *   打组/入组/出组不碰连线，折叠函数失去存在意义（一对一连线被折叠会丢路由、串数据）。
  *   归属变化的传播走 flow/canvasChange.ts 的 diffGroupMembership（见下方传播 effect）。 */
-import { evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf, isGroupCollapsed, groupDisplayOf, groupCollapseGeometry } from "./business/groupRules";
+import { evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf, isGroupCollapsed, groupDisplayOf, groupCollapseGeometry, isSafeGroupBackground } from "./business/groupRules";
 import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
@@ -2268,15 +2268,27 @@ export function EditorStage({
      *
      * 传空字符串 = 恢复默认（不设背景）。
      */
-    const setGroupBackground = (groupId: string, colorId: string) => {
+    const setGroupBackground = (groupId: string, color: string) => {
         if (!canEdit) return;
+        /*
+         * ★ 2026-11-21 语义修正：参数从「色板 id」改为「CSS 色值」。
+         *
+         * 为什么改：小云雀把色值直接写进 `node.style.background`（模块 509171 的 PN），
+         *   色板项没有 `color` 的 default 表示"清除"。照此对齐后，
+         *   数据里存的是**可直接渲染的色值**，渲染层不必再反查色板
+         *   （反查只用于弹窗高亮，见 groupBackgroundOptionOf）。
+         *
+         * 安全：走 isSafeGroupBackground 校验，拒绝 url()/var()/image-set() 注入
+         *   （等价小云雀 HB 的做法）。非法值视为"清除"，不写入。
+         */
+        const next = isSafeGroupBackground(color) ? color.trim() : "";
         setNodes((prev) =>
             prev.map((n) => {
                 if (n.id !== groupId || n.kind !== "group") return n;
                 const params = { ...(n.params ?? {}) } as Record<string, unknown>;
                 const business = { ...((params.business as Record<string, unknown>) ?? {}) };
                 const display = { ...groupDisplayOf(n) };
-                if (colorId) display.background = colorId;
+                if (next) display.background = next;
                 else delete display.background;
                 business.group = display;
                 params.business = business;

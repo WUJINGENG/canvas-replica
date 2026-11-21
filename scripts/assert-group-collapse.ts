@@ -127,8 +127,31 @@ const nodeWith = (group: unknown) => ({ params: { business: { group } } });
     ok("C4 没有折叠组时走原路径（不多做排序）", /visible\.length === nodes\.length/.test(stage));
 
     const gnode = strip(read("src/app/editor/nodes/GroupNode.tsx"));
-    ok("C5 ★折叠时不渲染接收区", /collapsed \? null :/.test(gnode));
+    const gnodeRaw = read("src/app/editor/nodes/GroupNode.tsx");
+    const css = read("src/styles/canvas-app.css");
+
+    /* ── 折叠态：预览拼贴（等价小云雀 M()）── */
+    ok("C5 ★折叠时渲染预览拼贴，不渲染接收区", /collapsed \? \(/.test(gnode) && /group-collapsed-body/.test(gnode));
     ok("C6 组卡有折叠态类名", /group-node-collapsed/.test(gnode));
+    ok("C7 ★最多 6 个预览成员（等价 slice(0,6)）", /COLLAPSED_PREVIEW_MAX = 6/.test(gnode));
+    ok("C8 ★溢出徽章 +N 与切片同源（不两处各算）",
+        /overflow = .*children\.length - COLLAPSED_PREVIEW_MAX/.test(gnode) && /\+{overflow}/.test(gnode));
+    ok("C9 ★底部摘要「包含 N 项内容」", /包含 \{children\.length\} 项内容/.test(gnode));
+    ok("C10 空组显示图标（不显示空块）", /group-collapsed-empty/.test(gnode));
+    ok("C11 列数按成员数算（1/2/3 列）", /collapsedColumns/.test(gnode));
+    ok("C12 ★列数由 data 属性驱动 CSS（不在 CSS 里再抄一份规则）",
+        /data-collapsed-columns=\{cols\}/.test(gnode) && /group-collapsed-grid\[data-collapsed-columns="2"\]/.test(css));
+
+    /* ── 背景色：::before 叠 30%（等价小云雀折叠态实测）── */
+    ok("C13 ★折叠卡背景色走 ::before 伪元素", /\.group-node-collapsed\[data-v-11564ed9\]::before/.test(css));
+    ok("C14 ★::before 用 --group-bg + 0.3 透明度",
+        /background: var\(--group-bg, transparent\)/.test(css) && /opacity: var\(--group-bg-opacity, 0\.3\)/.test(css));
+    ok("C15 折叠卡本体保持白底（色块只叠不改底）", /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}background: #fff/.test(css));
+    ok("C16 圆角 36（小云雀实测）", /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}border-radius: 36px/.test(css));
+
+    /* ── 渲染层不重复实现规则 ── */
+    ok("C17 ★不引用便签 STICKY_COLORS（组色板独立）", !/STICKY_COLORS/.test(gnode));
+    ok("C18 ★用 groupBackgroundOf（规则层唯一查色入口）", /groupBackgroundOf\(display\)/.test(gnode));
 }
 
 /* ═══ D 背景色（小云雀 8 色板，独立于便签）═══ */

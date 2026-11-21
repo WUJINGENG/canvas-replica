@@ -1,68 +1,111 @@
 /**
- * 分组正文 —— 源码 L68931-68962 逐项取证：
+ * 分组正文 —— 三态渲染（展开 / 折叠）
+ *
+ * ══════════ 展开态（原有，源码 L68931-68962）══════════
  *   div.group-node
- *     div.group-node-head[title="拖动分组", onPointerdown → Ai(_,l)]   ← 头部可拖动移动分组
- *         span(icon `Ic`) + input(值=l.title，改名) + i.group-head-drag-space
- *         small  →  `${子卡数} 张 · ${ux(l)}`
- *     div.group-node-empty → 文案「把卡片拖到这里」（拖动接收区，onPointerdown → Ai）
- * 依赖：子卡数需要文档层（cards 过滤 groupId===id）；正文当前拿不到文档 → 先留空，
- *       等"正文上下文"结构（把 doc 能力注入 bodies）做好再补，不糊假数字。
+ *     div.group-node-head[title="拖动分组"]      ← 可拖动 + 可改名
+ *         span(icon) + input(组名) + i.drag-space + small(摘要)
+ *     div.group-node-empty                       ← 「把卡片拖到这里」接收区
+ *
+ * ══════════ 折叠态（2026-11-21 新增，等价小云雀模块 860319 的 M()）══════════
+ *   小云雀折叠后**不是一条窄条**，而是一张「预览拼贴卡」：
+ *     · 最多 6 个成员缩略图，按瀑布流分 1~3 列
+ *     · 空成员显示 GroupItemsIcon
+ *     · 超过 6 个显示「+N」徽章
+ *     · 底部一行「包含 N 项内容」+ 图标
+ *     · 背景色用 `::before` 伪元素叠 30% 透明（不是直接改卡片底色）
+ *
+ *   我们的等价替换点：
+ *     · 小云雀按媒体类型取缩略图；我们按业务角色取**角色图标 + 标题**
+ *       （成员是核对表/用料表/轮廓…，没有可当缩略图的位图）
+ *     · 瀑布流的 aspectRatio 恒定（业务卡没有真实图片比例）→ 退化成等高网格
+ *     · 数据仍从 doc.childrenOf 取，不新建数据源
  */
+
 import type { NodeBodyProps } from "./bodyRegistry";
 import { useBodyDoc } from "./BodyContext";
 import { groupBackgroundOf, groupDisplayOf, groupSummaryOf } from "../business/groupRules";
-import { STICKY_COLORS } from "./CardQuickMenu";
+/* 业务角色判定与标签分别在自己的 owner 处（groupRules 不重复导出，避免第二份实现）*/
+import { businessRoleOfType } from "../business/businessFlow";
+import { BUSINESS_ROLE_LABEL } from "../business/types";
 
 const GROUP_ICON = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" fill=\"currentColor\"><path d=\"M80,48a8,8,0,0,1-8,8H40V72a8,8,0,0,1-16,0V56A16,16,0,0,1,40,40H72A8,8,0,0,1,80,48ZM32,152a8,8,0,0,0,8-8V112a8,8,0,0,0-16,0v32A8,8,0,0,0,32,152Zm40,48H40V184a8,8,0,0,0-16,0v16a16,16,0,0,0,16,16H72a8,8,0,0,0,0-16Zm72,0H112a8,8,0,0,0,0,16h32a8,8,0,0,0,0-16Zm80-24a8,8,0,0,0-8,8v16H184a8,8,0,0,0,0,16h32a16,16,0,0,0,16-16V184A8,8,0,0,0,224,176Zm0-72a8,8,0,0,0-8,8v32a8,8,0,0,0,16,0V112A8,8,0,0,0,224,104Zm-8-64H184a8,8,0,0,0,0,16h32V72a8,8,0,0,0,16,0V56A16,16,0,0,0,216,40Zm-72,0H112a8,8,0,0,0,0,16h32a8,8,0,0,0,0-16Z\"/></svg>";
 
+/**
+ * 折叠卡里显示的最大成员数（等价小云雀 `children.slice(0, 6)`）。
+ * 超过的部分折成「+N」徽章 —— 数字必须与 badge 一致，所以提成常量。
+ */
+const COLLAPSED_PREVIEW_MAX = 6;
+
+/**
+ * 折叠卡瀑布流的最大列数（等价小云雀 `Math.min(3, items.length)`）。
+ * 我们的卡片没有图片比例，按成员数均分：1~2 → 1 列，3~4 → 2 列，5+ → 3 列。
+ */
+function collapsedColumns(count: number): number {
+    if (count <= 2) return 1;
+    if (count <= 4) return 2;
+    return 3;
+}
+
+/** 业务角色的短标签（折叠卡预览块里用；过长会撑破格子）*/
+const ROLE_SHORT: Record<string, string> = {
+    product: "产品",
+    template: "模板",
+    dxf: "图纸",
+    review: "核对",
+    sheet: "用料",
+    contour: "轮廓",
+    nesting: "排版",
+    transform: "变换",
+    bom: "清单",
+};
+
 export function GroupNode({ node }: NodeBodyProps) {
-    // 子卡数与内容摘要依赖文档（源码 L68958 `${count} 张 · ${ux(l)}`）
     const doc = useBodyDoc();
-    /** 只读画布不给改名（★ 2026-11-20 判据分工：改名是**操作** → 权限 canEdit，不看缩放）*/
+    /** 只读画布不给改名（改名是**操作** → 权限 canEdit，不看缩放）*/
     const editable = doc.canEdit;
     const children = doc.childrenOf(node.id);
+
     /**
-     * ★ 2026-11-17：摘要改走规则层 groupSummaryOf。
-     *   原来这里写死字符串「暂无可输出内容」—— 于是界面会出现
-     *   「3 张 · 暂无可输出内容」这种自相矛盾的假数据。
-     *   标的 ux(l)（L60782-60795）按媒体类型计数；我们的组成员是业务卡，
-     *   所以按**业务角色**计数：「核对表 3 · 轮廓 2」。
-     *   口径与计数都在 groupRules.ts，卡片只消费，不自己拼。
+     * 摘要走规则层 groupSummaryOf（口径与计数都在 groupRules，卡片只消费）。
+     * 标的 ux(l) 按媒体类型计数；我们的组成员是业务卡，所以按**业务角色**计数。
      */
     const summary = groupSummaryOf(children);
 
     /**
-     * ★ 2026-11-21 折叠 + 背景色（用户要求，等价移植小云雀）。
+     * ★ 2026-11-21 折叠 + 背景色（用户要求，等价小云雀）。
      *
-     * 折叠态的三件事（都在渲染层完成，不改数据流）：
-     *   ① 只显示标题条，「把卡片拖到这里」的接收区**不渲染**（否则高度撑不住折叠尺寸）
-     *   ② 成员卡由**画布层**隐藏（见 EditorStage 的 collapsed 过滤）——
-     *      这里只管组卡自己的外观，不越权去藏别人的卡
-     *   ③ 组框尺寸已经在折叠动作里改好了（groupCollapseGeometry），渲染层不再碰几何
-     *
-     * 背景色：id 与便签共用 STICKY_COLORS，色值也从那张表取（唯一色板）。
+     * 关键：颜色从 GROUP_BACKGROUND_PALETTE 查（不是便签色板）。
+     *   上一版误用 STICKY_COLORS（6 个浅色纸色），已按用户第二次决策改正。
      */
     const display = groupDisplayOf(node);
     const collapsed = display.collapsed === true;
-    const bgColor = groupBackgroundOf(display, STICKY_COLORS);
+    const bgColor = groupBackgroundOf(display);
+
+    /* 折叠态的成员切片与溢出数（与徽章数字同源，避免两处各算一次）*/
+    const previewMembers = collapsed ? children.slice(0, COLLAPSED_PREVIEW_MAX) : [];
+    const overflow = collapsed ? Math.max(0, children.length - COLLAPSED_PREVIEW_MAX) : 0;
+    const cols = collapsed ? collapsedColumns(previewMembers.length) : 1;
+
     return (
         <div
             className={["group-node", collapsed ? "group-node-collapsed" : ""].filter(Boolean).join(" ")}
-            /* 背景色走 CSS 变量而不是直接 background：CSS 里还能给 hover/selected 叠色而不被内联样式压住 */
+            /*
+             * 背景色走 CSS 变量（不是内联 background）：
+             *   展开态由 .group-node 用它做底色；
+             *   折叠态由 .group-node-collapsed::before 用它 + 30% 透明度叠色
+             *   —— 这与小云雀两态的实现差异完全一致（实测：展开态在 surface 上，
+             *      折叠态在 ::before 上）。
+             */
             style={bgColor ? ({ "--group-bg": bgColor } as React.CSSProperties) : undefined}
             data-v-11564ed9=""
         >
             <div className="group-node-head" title="拖动分组" data-v-11564ed9="">
                 <span dangerouslySetInnerHTML={{ __html: GROUP_ICON }} data-v-11564ed9="" />
                 {/*
-                 * ★ 2026-11-17（S4-c）：去掉 readOnly —— 原来分组名**根本改不了**。
-                 *   照标的 L68938-68951 四个行为逐条对应：
-                 *     ① 受控值 = node.title（标的 v-model=l.title）
-                 *     ② 写入走 doc.updateNode（与 ImageBizNode.tsx:214 同一惯例，不自造入口）
-                 *     ③ title="点击修改分组名称"（标的同名提示）
-                 *     ④ onPointerDown stopPropagation —— 头部整条是"拖动分组"的把手，
-                 *        不挡住这里就会"想改名字却把组拖走了"（标的 L68942 就是这个 stop）
-                 *   只读判断用 doc.editable：只读画布上不给改（与卡片其它写入口一致）。
+                 * 分组改名：受控值 = node.title，写入走 doc.updateNode（与其它卡同一惯例）。
+                 * onPointerDown stopPropagation —— 头部整条是拖动把手，
+                 * 不挡住就会"想改名字却把组拖走了"。
                  */}
                 <input
                     className="group-title-input"
@@ -81,8 +124,52 @@ export function GroupNode({ node }: NodeBodyProps) {
                 <i className="group-head-drag-space" data-v-11564ed9="" />
                 <small data-v-11564ed9="">{children.length} 张 · {summary}</small>
             </div>
-            {/* 折叠时不渲染接收区：折叠态只留标题条（尺寸已由 groupCollapseGeometry 定好）*/}
-            {collapsed ? null : (
+
+            {collapsed ? (
+                /* ══════════ 折叠态：预览拼贴（等价小云雀 M()）══════════ */
+                <div className="group-collapsed-body" data-v-11564ed9="">
+                    <div
+                        className="group-collapsed-grid"
+                        data-collapsed-columns={cols}
+                        data-v-11564ed9=""
+                    >
+                        {previewMembers.length ? (
+                            previewMembers.map((member) => {
+                                const role = businessRoleOfType(member.nodeType);
+                                const short = role ? (ROLE_SHORT[role] ?? BUSINESS_ROLE_LABEL[role]) : "节点";
+                                return (
+                                    <div
+                                        key={member.id}
+                                        className="group-collapsed-tile"
+                                        data-role={role ?? "other"}
+                                        title={member.title || short}
+                                        data-v-11564ed9=""
+                                    >
+                                        <span data-v-11564ed9="">{short}</span>
+                                    </div>
+                                );
+                            })
+                        ) : (
+                            /* 空组：显示组图标（等价小云雀的 GroupItemsIcon size 40）*/
+                            <span
+                                className="group-collapsed-empty"
+                                dangerouslySetInnerHTML={{ __html: GROUP_ICON }}
+                                data-v-11564ed9=""
+                            />
+                        )}
+                        {overflow > 0 ? (
+                            <span className="group-collapsed-overflow" data-v-11564ed9="">
+                                +{overflow}
+                            </span>
+                        ) : null}
+                    </div>
+                    {/* 底部摘要行（等价小云雀 summaryRow「包含 N 项内容」）*/}
+                    <div className="group-collapsed-summary" data-v-11564ed9="">
+                        <span dangerouslySetInnerHTML={{ __html: GROUP_ICON }} data-v-11564ed9="" />
+                        <span data-v-11564ed9="">包含 {children.length} 项内容</span>
+                    </div>
+                </div>
+            ) : (
                 <div className="group-node-empty" title="拖动分组" data-v-11564ed9="">
                     把卡片拖到这里
                 </div>

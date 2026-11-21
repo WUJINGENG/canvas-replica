@@ -3905,6 +3905,194 @@ button.bom-alert:disabled {
     user-select: none;
 }
 .group-node-empty[data-v-11564ed9]:active { cursor: grabbing }
+
+/* ══════════ 分组背景色板（2026-11-21，等价小云雀 8 色）══════════
+ * 与便签色板的视觉差异：
+ *   · 便签是 6 个浅色纸色（.sticky-color-option）
+ *   · 组是 8 个深色，块更大、带选中对勾
+ * 两套不复用同一个类，避免以后改一处影响另一处。
+ */
+.group-bg-options[data-v-11564ed9] {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 4px;
+}
+.group-bg-option[data-v-11564ed9] {
+    position: relative;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 1px solid color-mix(in srgb, var(--ink-faint) 30%, transparent);
+    border-radius: 8px;
+    background: transparent;
+    cursor: pointer;
+    overflow: visible;
+}
+.group-bg-option > span[data-v-11564ed9] {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 7px;
+}
+.group-bg-option[data-v-11564ed9]:hover {
+    border-color: var(--ink-soft);
+}
+.group-bg-option.active[data-v-11564ed9] {
+    border-color: var(--ink);
+    box-shadow: 0 0 0 1px var(--ink);
+}
+/* 选中对勾：白描边保证在深色块上也看得见（等价小云雀 eW 的 stroke 2.4）*/
+.group-bg-check[data-v-11564ed9] {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    text-shadow: 0 0 2px rgba(0, 0, 0, 0.7);
+    pointer-events: none;
+}
+
+
+/* ══════════ 分组：折叠态预览拼贴（2026-11-21，等价小云雀 M()）══════════
+ *
+ * 小云雀折叠后是一张「预览拼贴卡」，不是窄条。实测尺寸：
+ *   卡片 圆角36 / padding 12 / gap 8 / 白底
+ *   预览区 圆角14 / bg rgba(72,72,73,0.04) / 瀑布流 gap 4
+ *   缩略图 圆角14
+ *   摘要行 gap 6 / 图标 18
+ *
+ * 我们的等价：
+ *   · 成员是业务卡，没有位图缩略图 → 用「角色短标签」当预览块
+ *   · 列数按成员数均分（没有图片比例可算瀑布流）
+ *   · 背景色走 ::before 叠 30% —— 与小云雀折叠态实测完全一致
+ */
+
+/* 折叠卡本体：白底 + 圆角 + 内边距（::before 叠色需要 relative + overflow clip）*/
+.group-node-collapsed[data-v-11564ed9] {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    overflow: clip;
+    border-radius: 36px;
+    background: #fff;
+    box-shadow:
+        0 8px 40px rgba(0, 0, 0, 0.08),
+        0 0 0 0.5px rgba(0, 0, 0, 0.04);
+}
+/*
+ * ★ 背景色叠加层（小云雀实测就是 ::before + 0.3 透明度）。
+ * 用 ::before 而不是直接改 background 的原因：
+ *   卡片要保留白色底，才能让缩略块/文字在上面保持对比度；
+ *   色块只是"罩"一层 30% 的氛围色，不是替换底色。
+ */
+.group-node-collapsed[data-v-11564ed9]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    border-radius: 36px;
+    background: var(--group-bg, transparent);
+    opacity: var(--group-bg-opacity, 0.3);
+    pointer-events: none;
+}
+/* 内容压在叠加层之上 */
+.group-node-collapsed > *[data-v-11564ed9] {
+    position: relative;
+    z-index: 1;
+}
+
+/* 折叠态标题栏：矮一点、无分隔线（小云雀折叠卡没有大标题栏）*/
+.group-node-collapsed .group-node-head[data-v-11564ed9] {
+    height: 40px;
+    padding: 0 8px 0 10px;
+    border-bottom: 0;
+    background: transparent;
+}
+.group-node-collapsed .group-node-head input[data-v-11564ed9] {
+    font-size: 12px;
+}
+
+/* 预览区：圆角 14 + 淡底，与摘要行留 8px */
+.group-collapsed-body[data-v-11564ed9] {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 12px 12px;
+}
+.group-collapsed-grid[data-v-11564ed9] {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 14px;
+    background: rgba(72, 72, 73, 0.04);
+    overflow: hidden;
+}
+/* 列数由 data-collapsed-columns 决定（JS 里按成员数算，避免 CSS 里再抄一份规则）*/
+.group-collapsed-grid[data-collapsed-columns="1"][data-v-11564ed9] { grid-template-columns: 1fr; }
+.group-collapsed-grid[data-collapsed-columns="2"][data-v-11564ed9] { grid-template-columns: 1fr 1fr; }
+.group-collapsed-grid[data-collapsed-columns="3"][data-v-11564ed9] { grid-template-columns: 1fr 1fr 1fr; }
+
+/* 单个预览块：圆角 14，浅色底，居中一行短标签 */
+.group-collapsed-tile[data-v-11564ed9] {
+    display: grid;
+    place-items: center;
+    min-height: 0;
+    padding: 2px 4px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.72);
+    color: var(--ink-soft);
+    font-size: 10px;
+    line-height: 1.2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 空组：显示组图标 */
+.group-collapsed-empty[data-v-11564ed9] {
+    grid-column: 1 / -1;
+    display: grid;
+    place-items: center;
+    color: var(--ink-faint);
+    opacity: 0.5;
+}
+.group-collapsed-empty svg { width: 32px; height: 32px; fill: currentColor }
+
+/* 溢出徽章：+N（右下角，等价小云雀 overflowBadge）*/
+.group-collapsed-overflow[data-v-11564ed9] {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    font-size: 9px;
+    line-height: 1.4;
+    pointer-events: none;
+}
+
+/* 摘要行：图标 + 「包含 N 项内容」*/
+.group-collapsed-summary[data-v-11564ed9] {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink-faint);
+    font-size: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+}
+.group-collapsed-summary svg { flex: 0 0 auto; width: 18px; height: 18px; fill: currentColor }
+
 /* ══════════ 分组：背景色 + 折叠态（2026-11-21，用户要求）══════════ */
 /*
  * 背景色：由 GroupNode 通过 CSS 变量 --group-bg 注入（色值取自便签同一张色板）。
