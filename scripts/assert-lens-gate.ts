@@ -1,0 +1,127 @@
+/**
+ * assert-lens-gate.ts —— 「核对模式门 + 窗开关 + 缩放可见」的断言（用户 2026-11-21）
+ *
+ * 用户三句话定义了整套架构：
+ *   ①「只有用户鼠标移动到图片上就跳出放大窗，太干扰视线」
+ *   ②「只有当用户选中行，说明他开始要核对数据，这个时候才触发弹出放大窗」
+ *   ③「只有用户没有选中行，说明不是核对状态，所以整套交互都不应该出现」
+ *   ④「选中行还有其他操作，比如删除行，新增行，复制行什么的」→ × 只关窗，不清选中
+ *   ⑤「定住的交互不能删除」→ 框跟随 / 钉住 / 拖框都是核对模式内的工具，保留
+ *
+ * 架构 = 两道层：
+ *   门（inReviewMode = 有选中行）：门外整套不出现
+ *   开关（lensOpen）：门内独立开合，× 只关它
+ *
+ * 本节断言（源码结构 + 纯函数）：
+ *   A 门：门外不画框、不弹窗、悬停不响应、点击不响应
+ *   B 开关：× 只关窗，**不清选中行**（用户定乙）
+ *   C 门内工具保留：跟随 / 钉住 / 拖框
+ *   D 生命周期：进入自动开窗、退出清空、关窗后点图重开
+ *   E 缩放：三个入口可见 + 倍数记住（走 platform/storage）
+ */
+
+import { readFileSync } from "node:fs";
+import { normalizeZoom, zoomToStore, stepZoom, MIN_ZOOM, MAX_ZOOM, DEFAULT_ZOOM } from "@/app/editor/business/nodes/lensGeometry";
+
+let pass = 0;
+let fail = 0;
+const ok = (n: string, c: boolean, extra?: unknown) => {
+    if (c) pass += 1;
+    else {
+        fail += 1;
+        console.log(`  ✗ ${n}${extra !== undefined ? "  " + JSON.stringify(extra) : ""}`);
+    }
+};
+const read = (p: string) => readFileSync(p, "utf8");
+const strip = (s: string) =>
+    s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
+
+const img = strip(read("src/app/editor/business/nodes/ImageBizNode.tsx"));
+const lens = strip(read("src/app/editor/business/nodes/LensWindow.tsx"));
+const css = read("src/styles/canvas-app.css");
+
+/* ═══ A 门：门外整套不出现 ═══ */
+{
+    ok("A1 ★门 = 有选中行（复用既有 highlightedRid，不新造状态）", /const inReviewMode = !!doc\.highlightedRid/.test(img));
+
+    /* 框：门外不画 */
+    ok("A2 ★门外不画框", /\{inReviewMode && marqueeRect\.w > 0 \?/.test(img), "用户①：不在核对就不该出现");
+
+    /* activeBox：门外返回 null（窗自然不出现）*/
+    ok("A3 ★门外 activeBox 为 null", (() => {
+        const m = img.match(/const activeBox = useMemo[\s\S]*?\}, \[[^\]]*\]\);/);
+        return !!m && /if \(!inReviewMode\) return null/.test(m[0]);
+    })());
+
+    /* 悬停：门外不响应 */
+    ok("A4 ★门外悬停不响应（不写 hoverAt）", /if \(!inReviewMode\) return; \/\/ 门外：毫无反应/.test(img));
+
+    /* 点击：门外不响应 */
+    ok("A5 ★门外点击不响应", (() => {
+        const m = img.match(/const onWrapClick = useCallback[\s\S]*?\n\s*\),/);
+        return !!m && m[0].length > 100 && /if \(!inReviewMode\) return;/.test(m[0]);
+    })());
+}
+
+/* ═══ B 开关：× 只关窗，不清选中（用户定乙）═══ */
+{
+    ok("B1 有 lensOpen 开关（门内的独立开合）", /const \[lensOpen, setLensOpen\] = useState/.test(img));
+    ok("B2 窗显示条件 = 门内 + 开关打开", /\{lensOpen && activeBox && winPos \?/.test(img));
+    ok("B3 有 closeLens（关窗的唯一入口）", /const closeLens = useCallback/.test(img));
+
+    /* ★ 核心：不能把高亮清掉 */
+    ok("B4 ★closeLens 不清选中行（用户定乙）", (() => {
+        const m = img.match(/const closeLens = useCallback\([\s\S]*?\}, \[\]\);/);
+        return !!m && !/highlightRid/.test(m[0]) && !/highlightedRid/.test(m[0]);
+    })(), "旧代码 toggle 会把选中行一起清掉 —— 用户明确否决");
+
+    ok("B5 onClose 绑的是 closeLens（不是内联的 highlightRid）", /onClose=\{closeLens\}/.test(img));
+    ok("B6 ★整个文件不再用 highlightRid 做关窗", !/doc\.highlightRid\?\.\(doc\.highlightedRid/.test(img));
+}
+
+/* ═══ C 门内工具保留（用户⑤：定住不能删）═══ */
+{
+    ok("C1 框跟随仍在（onWrapMove 写 hoverAt）", /setHoverAt\(at\)/.test(img));
+    ok("C2 ★钉住仍在（用户明确要求保留）", /const \[pinnedAt, setPinnedAt\]/.test(img));
+    ok("C3 拖框微调仍在", /const onMarqueeDown = useCallback/.test(img) && /setDraftBox\(/.test(img));
+    ok("C4 点击图片可钉住/解除", /if \(pinnedAt\) \{[\s\S]{0,140}setPinnedAt\(null\)/.test(img));
+}
+
+/* ═══ D 生命周期 ═══ */
+{
+    ok("D1 ★进入核对模式自动开窗", /if \(inReviewMode && !prevInReviewRef\.current\) \{[\s\S]{0,90}setLensOpen\(true\)/.test(img));
+    ok("D2 ★退出核对模式全部清空", /if \(!inReviewMode && prevInReviewRef\.current\) \{[\s\S]{0,300}setPinnedAt\(null\)/.test(img));
+    ok("D3 ★关窗后点图片能重开", /if \(!lensOpen\) \{[\s\S]{0,90}setLensOpen\(true\)/.test(img));
+    ok("D4 退出时清 lastHoverRef（不带到下次）", /lastHoverRef\.current = null;[\s\S]{0,40}prevInReviewRef\.current = inReviewMode/.test(img) || /prevInReviewRef[\s\S]{0,400}lastHoverRef\.current = null/.test(img));
+}
+
+/* ═══ E 缩放：三个入口 + 记住倍数 ═══ */
+{
+    /* 入口1：窗上滚轮 */
+    ok("E1 ★滚轮绑在窗上（原来绑在 130px 的框上，难瞄准）", /onWheel=\{[^}]*onZoomStep\?\.\(e\.deltaY\)/.test(lens));
+    ok("E2 滚轮有 stopPropagation（否则缩放整个画布）", /onWheel=\{\(e\) => \{\s*e\.stopPropagation\(\)/.test(lens));
+    /* 入口2：− / ＋ 按钮 */
+    ok("E3 ★有 − / ＋ 按钮（不用滚轮也能调）", /aria-label="缩小"/.test(lens) && /aria-label="放大"/.test(lens));
+    /* 入口3：文字提示 */
+    ok("E4 ★有「滚轮缩放」文字提示（解决'不知道怎么办'）", /滚轮缩放/.test(lens));
+    ok("E5 窗自己不知道 MIN/MAX（边界只在 lensGeometry 一处）", !/MIN_ZOOM|MAX_ZOOM/.test(lens));
+
+    /* 记住倍数 */
+    ok("E6 ★倍数读存储（全画布共用）", /normalizeZoom\(readStore\(LENS_ZOOM_KEY\)\)/.test(img));
+    ok("E7 ★倍数写存储（唯一写入口 setLensZoom）", /writeStore\(LENS_ZOOM_KEY, zoomToStore\(next\)\)/.test(img));
+    ok("E8 ★走 platform/storage（画布层不直接碰 localStorage）", /from "\.\.\/\.\.\/\.\.\/platform\/storage"/.test(img) && !/localStorage/.test(img));
+
+    /* 纯函数：校验范围与脏数据 */
+    ok("E9 normalizeZoom 脏数据回落默认", normalizeZoom("abc") === DEFAULT_ZOOM, normalizeZoom("abc"));
+    ok("E10 normalizeZoom 夹在范围内", normalizeZoom(99) === MAX_ZOOM && normalizeZoom(0) === MIN_ZOOM);
+    ok("E11 normalizeZoom 对齐 0.5 刻度", normalizeZoom(4.3) === 4.5, normalizeZoom(4.3));
+    ok("E12 zoomToStore 固定一位小数", zoomToStore(4) === "4.0", zoomToStore(4));
+    ok("E13 stepZoom 上限不溢出", stepZoom(MAX_ZOOM, -1) === MAX_ZOOM);
+    ok("E14 stepZoom 下限不溢出", stepZoom(MIN_ZOOM, 1) === MIN_ZOOM);
+
+    /* CSS：控制条样式存在 */
+    ok("E15 控制条有样式（.lens-window-zoombar）", /\.lens-window-zoombar\[data-v-11564ed9\]/.test(css));
+}
+
+console.log(`[核对模式门] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);
+if (fail) process.exit(1);

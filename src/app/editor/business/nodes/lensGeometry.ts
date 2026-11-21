@@ -114,6 +114,30 @@ export function stepZoom(current: number, deltaY: number): number {
     return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(next * 2) / 2));
 }
 
+/**
+ * 倍数归一（用户 2026-11-21：倍数要**记住**，下次还是他调的值）。
+ *
+ * 三个用途合并在这一个函数里，避免各处各写一遍 clamping：
+ *   · 从存储读出来的字符串 → 合法倍数（脏数据/旧值 → DEFAULT_ZOOM）
+ *   · 用户 +/− 按钮 → 合法倍数
+ *   · 渲染前兜底 → 合法倍数
+ *
+ * 为什么必须归一：`lensSizeOf` 只认 >= MIN_ZOOM，若存进来的是 "0" 或 "abc"，
+ * 窗会缩成最小或算出 NaN 宽高 —— 那是"存了脏数据导致窗变没"的典型事故。
+ */
+export function normalizeZoom(value: unknown): number {
+    const n = typeof value === "number" ? value : Number(value);
+    if (!Number.isFinite(n)) return DEFAULT_ZOOM;
+    /* 对齐到 0.5 的整数倍（与 stepZoom 同一个刻度，避免出现 4.3× 这种怪值）*/
+    const snapped = Math.round(n * 2) / 2;
+    return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, snapped));
+}
+
+/** 倍数 → 存储字符串（唯一格式：一位小数，便于人工排查）*/
+export function zoomToStore(zoom: number): string {
+    return normalizeZoom(zoom).toFixed(1);
+}
+
 /* ══════════════════════════════════════════════════════════════════
  * ★ 2026-11-20 放大窗的**方位记忆 + 自动避让**（用户定「按建议来」= 方案 A）
  *

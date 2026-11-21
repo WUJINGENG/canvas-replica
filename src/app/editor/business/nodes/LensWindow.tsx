@@ -41,11 +41,17 @@ export type LensWindowProps = {
      *   没有这个回调 = 不可拖（只读场景）。
      */
     onMove?: (pos: { x: number; y: number }) => void;
+    /**
+     * ★ 2026-11-21 缩放：滚轮与 − / ＋ 按钮**共用一个回调**。
+     *   参数沿用滚轮口径（deltaY）：正数=缩小、负数=放大。
+     *   这样窗自己不需要知道 MIN/MAX/步长 —— 边界只由 lensGeometry.stepZoom 一处定义。
+     */
+    onZoomStep?: (deltaY: number) => void;
     onClose: () => void;
 };
 
 export function LensWindow(props: LensWindowProps) {
-    const { src, box, naturalWidth, naturalHeight, size, screenX, screenY, zoom, onMove, onClose } = props;
+    const { src, box, naturalWidth, naturalHeight, size, screenX, screenY, zoom, onMove, onZoomStep, onClose } = props;
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const imgRef = useRef<HTMLImageElement | null>(null);
     const [loaded, setLoaded] = useState(false);
@@ -167,6 +173,21 @@ export function LensWindow(props: LensWindowProps) {
                 dragRef.current = null;
                 setDragPos(null);
             }}
+            /**
+             * ★ 2026-11-21 滚轮缩放在**窗上**（用户反馈「到现在都不知道怎么交互」）。
+             *
+             * 原来绑在「框」上：框只有约 130×100px，鼠标很难瞄进去，
+             * 而且界面上没有任何提示 —— 等于藏了一个功能。
+             * 窗有 260px+，好瞄准；配合下面的 − / + 按钮和文字提示，
+             * 三个入口都可见，用户不用猜。
+             *
+             * stopPropagation 必须有：画布滚轮 = 缩放画布，
+             * 不拦住会把整个画布缩掉（而不是放大窗里的文字）。
+             */
+            onWheel={(e) => {
+                e.stopPropagation();
+                onZoomStep?.(e.deltaY);
+            }}
             {...V}
         >
             <canvas {...V} ref={canvasRef} className="lens-window-canvas" style={{ width: size, height: size }} />
@@ -174,6 +195,32 @@ export function LensWindow(props: LensWindowProps) {
             {!loaded && !failed ? <span {...V} className="lens-window-hint">加载中…</span> : null}
             {failed ? <span {...V} className="lens-window-hint">图片加载失败</span> : null}
             <span {...V} className="lens-window-zoom">{zoom.toFixed(1)}×</span>
+            {/* ★ 缩放控制条：− / + 按钮 + 文字提示（滚轮之外的可见入口）*/}
+            <div {...V} className="lens-window-zoombar" title="滚轮缩放，或点 − / ＋">
+                <button
+                    type="button"
+                    className="lens-window-zoombtn"
+                    aria-label="缩小"
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        onZoomStep?.(1); // deltaY > 0 = 缩小（与滚轮同口径）
+                    }}
+                >
+                    −
+                </button>
+                <span {...V} className="lens-window-zoomtip">滚轮缩放</span>
+                <button
+                    type="button"
+                    className="lens-window-zoombtn"
+                    aria-label="放大"
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        onZoomStep?.(-1); // deltaY < 0 = 放大（与滚轮同口径）
+                    }}
+                >
+                    ＋
+                </button>
+            </div>
             <button
                 type="button"
                 className="lens-window-close"

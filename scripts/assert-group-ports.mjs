@@ -30208,6 +30208,21 @@ var TRANSFORM_BUSINESS_NODES = [
 // src/app/editor/business/nodes/ImageBizNode.tsx
 var import_react18 = __toESM(require_react(), 1);
 
+// src/app/platform/storage.ts
+function readStore(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function writeStore(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+  }
+}
+
 // src/app/editor/business/nodes/LensWindow.tsx
 var import_react17 = __toESM(require_react(), 1);
 var import_react_dom3 = __toESM(require_react_dom(), 1);
@@ -30268,6 +30283,15 @@ function stepZoom(current2, deltaY) {
   const next = current2 + (deltaY < 0 ? 0.5 : -0.5);
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(next * 2) / 2));
 }
+function normalizeZoom(value) {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return DEFAULT_ZOOM;
+  const snapped = Math.round(n * 2) / 2;
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, snapped));
+}
+function zoomToStore(zoom) {
+  return normalizeZoom(zoom).toFixed(1);
+}
 var LENS_SIDE_ORDER = ["right", "left", "top", "bottom"];
 var LENS_GAP = 14;
 var VIEWPORT_PAD = 8;
@@ -30322,7 +30346,7 @@ function lensPosFromOffset(args) {
 // src/app/editor/business/nodes/LensWindow.tsx
 var import_jsx_runtime17 = __toESM(require_jsx_runtime(), 1);
 function LensWindow(props) {
-  const { src, box, naturalWidth, naturalHeight, size, screenX, screenY, zoom, onMove, onClose } = props;
+  const { src, box, naturalWidth, naturalHeight, size, screenX, screenY, zoom, onMove, onZoomStep, onClose } = props;
   const canvasRef = (0, import_react17.useRef)(null);
   const imgRef = (0, import_react17.useRef)(null);
   const [loaded, setLoaded] = (0, import_react17.useState)(false);
@@ -30416,6 +30440,10 @@ function LensWindow(props) {
           dragRef.current = null;
           setDragPos(null);
         },
+        onWheel: (e) => {
+          e.stopPropagation();
+          onZoomStep?.(e.deltaY);
+        },
         ...V,
         children: [
           /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("canvas", { ...V, ref: canvasRef, className: "lens-window-canvas", style: { width: size, height: size } }),
@@ -30424,6 +30452,35 @@ function LensWindow(props) {
           /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { ...V, className: "lens-window-zoom", children: [
             zoom.toFixed(1),
             "\xD7"
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { ...V, className: "lens-window-zoombar", title: "\u6EDA\u8F6E\u7F29\u653E\uFF0C\u6216\u70B9 \u2212 / \uFF0B", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "lens-window-zoombtn",
+                "aria-label": "\u7F29\u5C0F",
+                onClick: (e) => {
+                  e.stopPropagation();
+                  onZoomStep?.(1);
+                },
+                children: "\u2212"
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { ...V, className: "lens-window-zoomtip", children: "\u6EDA\u8F6E\u7F29\u653E" }),
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "lens-window-zoombtn",
+                "aria-label": "\u653E\u5927",
+                onClick: (e) => {
+                  e.stopPropagation();
+                  onZoomStep?.(-1);
+                },
+                children: "\uFF0B"
+              }
+            )
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
             "button",
@@ -30448,6 +30505,7 @@ function LensWindow(props) {
 
 // src/app/editor/business/nodes/ImageBizNode.tsx
 var import_jsx_runtime18 = __toESM(require_jsx_runtime(), 1);
+var LENS_ZOOM_KEY = "canvas.lens.zoom";
 var RETRY_ICON = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,128a96,96,0,1,1-28.12-67.88V32a8,8,0,0,1,16,0v48a8,8,0,0,1-8,8H156a8,8,0,0,1,0-16h27.42A80,80,0,1,0,208,128a8,8,0,0,1,16,0Z"/></svg>';
 var ASSET_ICON = '<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H216V154.69l-41.37-41.38a16,16,0,0,0-22.63,0L92,173.37,68,149.37a16,16,0,0,0-22.63,0L40,154.69ZM40,200V175.31l16-16,35.31,35.32a8,8,0,0,0,11.32,0L164,133l52,52v15Z"/></svg>';
 var UPLOAD_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Zm-42.34-77.66a8,8,0,0,1-11.32,11.32L136,139.31V184a8,8,0,0,1-16,0V139.31l-10.34,10.35a8,8,0,0,1-11.32-11.32l24-24a8,8,0,0,1,11.32,0Z"/></svg>';
@@ -30515,8 +30573,16 @@ function ImageBizNode({ node }) {
   const [hoverAt, setHoverAt] = (0, import_react18.useState)(null);
   const [draftBox, setDraftBox] = (0, import_react18.useState)(null);
   const [pinnedAt, setPinnedAt] = (0, import_react18.useState)(null);
+  const [lensOpen, setLensOpen] = (0, import_react18.useState)(false);
   const lastHoverRef = (0, import_react18.useRef)(null);
-  const [lensZoom, setLensZoom] = (0, import_react18.useState)(DEFAULT_ZOOM);
+  const [lensZoom, setLensZoomState] = (0, import_react18.useState)(() => normalizeZoom(readStore(LENS_ZOOM_KEY)));
+  const setLensZoom = (0, import_react18.useCallback)((updater) => {
+    setLensZoomState((prev) => {
+      const next = normalizeZoom(updater(prev));
+      writeStore(LENS_ZOOM_KEY, zoomToStore(next));
+      return next;
+    });
+  }, []);
   (0, import_react18.useEffect)(() => {
     setDraftBox(null);
     setHoverAt(null);
@@ -30556,10 +30622,26 @@ function ImageBizNode({ node }) {
     if (highlightBox) return boxToRect(highlightBox, displayRect);
     return { x: 0, y: 0, w: 0, h: 0 };
   }, [pinnedAt, hoverAt, draftBox, highlightBox, marqueeSize, displayRect]);
+  const inReviewMode = !!doc.highlightedRid;
+  const prevInReviewRef = (0, import_react18.useRef)(false);
+  (0, import_react18.useEffect)(() => {
+    if (inReviewMode && !prevInReviewRef.current) {
+      setLensOpen(true);
+    }
+    if (!inReviewMode && prevInReviewRef.current) {
+      setLensOpen(false);
+      setPinnedAt(null);
+      setHoverAt(null);
+      setDraftBox(null);
+      lastHoverRef.current = null;
+    }
+    prevInReviewRef.current = inReviewMode;
+  }, [inReviewMode]);
   const activeBox = (0, import_react18.useMemo)(() => {
+    if (!inReviewMode) return null;
     if (!(displayRect.w > 0 && displayRect.h > 0) || !(marqueeRect.w > 0)) return null;
     return rectToBox(marqueeRect, displayRect);
-  }, [marqueeRect, displayRect]);
+  }, [inReviewMode, marqueeRect, displayRect]);
   const [winPos, setWinPos] = (0, import_react18.useState)(null);
   const lensPref = (0, import_react18.useMemo)(() => {
     const p = businessOf(node) ?? null;
@@ -30658,18 +30740,25 @@ function ImageBizNode({ node }) {
   const onWrapMove = (0, import_react18.useCallback)(
     (e) => {
       if (!(displayRect.w > 0)) return;
+      if (!inReviewMode) return;
       const r2 = e.currentTarget.getBoundingClientRect();
       const at = { x: e.clientX - r2.left, y: e.clientY - r2.top };
       lastHoverRef.current = at;
       if (pinnedAt) return;
       setHoverAt(at);
     },
-    [displayRect.w, pinnedAt]
+    [displayRect.w, pinnedAt, inReviewMode]
   );
   const onWrapClick = (0, import_react18.useCallback)(
     (e) => {
+      if (!inReviewMode) return;
       if (e.target?.closest(".image-highlight-box, button")) return;
       if (!(displayRect.w > 0)) return;
+      if (!lensOpen) {
+        setLensOpen(true);
+        setPinnedAt(lastHoverRef.current ?? null);
+        return;
+      }
       if (pinnedAt) {
         setPinnedAt(null);
         setHoverAt(lastHoverRef.current);
@@ -30682,8 +30771,15 @@ function ImageBizNode({ node }) {
       };
       setPinnedAt(at);
     },
-    [displayRect.w, pinnedAt]
+    [displayRect.w, pinnedAt, inReviewMode, lensOpen]
   );
+  const closeLens = (0, import_react18.useCallback)(() => {
+    setLensOpen(false);
+    setPinnedAt(null);
+    setHoverAt(null);
+    setDraftBox(null);
+    lastHoverRef.current = null;
+  }, []);
   const uploadImage = async (file) => {
     setUploading(true);
     setNotice("");
@@ -30834,7 +30930,7 @@ function ImageBizNode({ node }) {
               ...V
             }
           ),
-          marqueeRect.w > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+          inReviewMode && marqueeRect.w > 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
             "div",
             {
               className: "image-highlight-box",
@@ -30905,7 +31001,7 @@ function ImageBizNode({ node }) {
         }
       )
     ) }),
-    activeBox && winPos ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+    lensOpen && activeBox && winPos ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
       LensWindow,
       {
         src,
@@ -30916,6 +31012,7 @@ function ImageBizNode({ node }) {
         screenX: winPos.x,
         screenY: winPos.y,
         zoom: lensZoom,
+        onZoomStep: (deltaY) => setLensZoom((z) => stepZoom(z, deltaY)),
         onMove: (pos) => {
           const el = wrapRef.current;
           const cardEl = el?.closest("[data-card-id]");
@@ -30932,11 +31029,7 @@ function ImageBizNode({ node }) {
             (cur) => withBusiness(cur, { lensX: picked.offsetX, lensY: picked.offsetY })
           );
         },
-        onClose: () => {
-          setHoverAt(null);
-          setDraftBox(null);
-          doc.highlightRid?.(doc.highlightedRid ?? "");
-        }
+        onClose: closeLens
       }
     ) : null,
     notice ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("small", { className: "asset-card-notice", ...V, children: notice }) : null

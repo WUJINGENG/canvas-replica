@@ -42,7 +42,8 @@
     "check:fillhandle": "esbuild scripts/assert-fill-handle.ts --bundle --platform=node --format=esm --outfile=scripts/assert-fill-handle.mjs --alias:@=./src && node scripts/assert-fill-handle.mjs",
     "check:lensside": "esbuild scripts/assert-lens-side.ts --bundle --platform=node --format=esm --outfile=scripts/assert-lens-side.mjs --alias:@=./src && node scripts/assert-lens-side.mjs",
     "check:groupports": "esbuild scripts/assert-group-ports.ts --bundle --platform=node --format=esm --outfile=scripts/assert-group-ports.mjs --alias:@=./src && node scripts/assert-group-ports.mjs",
-    "check:rowclick": "esbuild scripts/assert-row-click.ts --bundle --platform=node --format=esm --outfile=scripts/assert-row-click.mjs --alias:@=./src && node scripts/assert-row-click.mjs"
+    "check:rowclick": "esbuild scripts/assert-row-click.ts --bundle --platform=node --format=esm --outfile=scripts/assert-row-click.mjs --alias:@=./src && node scripts/assert-row-click.mjs",
+    "check:lensgate": "esbuild scripts/assert-lens-gate.ts --bundle --platform=node --format=esm --outfile=scripts/assert-lens-gate.mjs --alias:@=./src && node scripts/assert-lens-gate.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.3",

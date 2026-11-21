@@ -27,22 +27,26 @@ import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { BUSINESS_NODE_TYPES } from "../plugin";
+/** 放大倍数的存储键（全画布共用一份；走 platform/storage，画布层不直接碰 localStorage）*/
+const LENS_ZOOM_KEY = "canvas.lens.zoom";
 import { businessOf, withBusiness } from "../types";
 import { attachmentPreviewUrl, kindOfPicked, pickFiles, readImageMeta, REPORT_ACCEPT } from "../upload";
 import { getBackend } from "../../../platform/backend";
+import { readStore, writeStore } from "../../../platform/storage";
 import { isNodeBusy } from "../run";
 import { LensWindow } from "./LensWindow";
 import {
-    DEFAULT_ZOOM,
     boxToRect,
     imageDisplayRect,
     lensPosAtSide,
     lensPosFromOffset,
     lensSizeOf,
+    normalizeZoom,
     offsetFromDrag,
     pickLensSide,
     rectToBox,
     stepZoom,
+    zoomToStore,
 } from "./lensGeometry";
 
 /** 重新识别图标（循环箭头；与项目其它图标同源做法：字符串 SVG 内联） */
@@ -200,10 +204,30 @@ export function ImageBizNode({ node }: NodeBodyProps) {
      *   存进 business 会被撤销栈、复制画布、多人协作带去，语义就脏了。
      */
     const [pinnedAt, setPinnedAt] = useState<{ x: number; y: number } | null>(null);
+    /**
+     * 门内的开关：放大窗当前是否打开。
+     * 与"选中行"分开（用户定乙）：点 × 只关窗，选中行保留 ——
+     * 因为选中行还要用来删除行/复制行/新增行，不能因为关窗就把选择清掉。
+     */
+    const [lensOpen, setLensOpen] = useState(false);
     /** 最后一次鼠标在图片上的位置（钉住时也记：解除时要无缝跟上）*/
     const lastHoverRef = useRef<{ x: number; y: number } | null>(null);
-    /** 放大倍数 */
-    const [lensZoom, setLensZoom] = useState(DEFAULT_ZOOM);
+    /**
+     * ★ 2026-11-21 放大倍数：**记住**（用户定甲）。
+     *
+     * 存在 platform/storage（画布/状态层不得直接调 localStorage —— 见 platform/storage.ts 头注释）。
+     * 全画布共用一份：调好一次，之后所有图片都用这个倍数。
+     * 初值读存储；脏数据由 normalizeZoom 归一（否则 "abc" 会让窗算出 NaN 宽高）。
+     */
+    const [lensZoom, setLensZoomState] = useState<number>(() => normalizeZoom(readStore(LENS_ZOOM_KEY)));
+    /** 改倍数 = 同时落存储（唯一写入口，避免两处各写一遍）*/
+    const setLensZoom = useCallback((updater: (z: number) => number) => {
+        setLensZoomState((prev) => {
+            const next = normalizeZoom(updater(prev));
+            writeStore(LENS_ZOOM_KEY, zoomToStore(next));
+            return next;
+        });
+    }, []);
 
     /* 换行/换图 → 清掉临时状态（否则框停在上一次的拖动位置）*/
     useEffect(() => {
@@ -267,11 +291,66 @@ export function ImageBizNode({ node }: NodeBodyProps) {
         return { x: 0, y: 0, w: 0, h: 0 };
     }, [pinnedAt, hoverAt, draftBox, highlightBox, marqueeSize, displayRect]);
 
-    /** 框对应的归一化 box（放大窗取图用）*/
+    /* ══════════════════════════════════════════════════════════════════
+     * ★ 2026-11-21 **核对模式的门**（用户定稿的核心架构）
+     *
+     * 用户原话：
+     *   「只有用户鼠标移动到图片上就跳出放大窗，这样太干扰视线」
+     *   「只有当用户选中行，说明他开始要核对数据，这个时候才触发弹出放大窗」
+     *   「只有用户没有选中行，说明不是核对状态，所以整套交互都不应该出现」
+     *
+     * 所以放大镜的**外层是"核对状态"，内层才是"窗开没开"**：
+     *
+     *   第一层 门 = 有选中行（doc.highlightedRid 有值）
+     *     门外：框不显示、窗不显示、鼠标划过图片毫无反应
+     *     门内：框出现（起始为该行的 box），放大窗自动弹出
+     *
+     *   第二层 开关 = lensOpen（门内的独立开合）
+     *     点 × → 只关窗（**不清选中行**），因为选中行还要用来删除/复制/新增行
+     *     关窗后再点图片 → 重新钉住 + 窗重开
+     *
+     * 为什么门用 doc.highlightedRid 而不是新造状态：
+     *   它本来就是"点行号 → 高亮该行来源"的既有信号（EditorStage handleHighlightRid，
+     *   再点同一行会 toggle 成 null）。复用它 = 不新增第二个 owner。
+     * ══════════════════════════════════════════════════════════════════ */
+
+    /** 门：有选中行 = 进入核对模式 */
+    const inReviewMode = !!doc.highlightedRid;
+
+    /**
+     * 门的生命周期：进入时**自动开窗**，退出时**全部清空**。
+     *
+     * 为什么进入要自动开：用户选中行就是要看那一行的文字，多一步点开是负担。
+     * 为什么退出要清状态：门外不该残留钉住/拖框/悬停 —— 否则下次进来框会停在上次的位置，
+     *   而那一行可能已经换了一行，看起来就是"框跳错地方"。
+     *
+     * 注意：只依赖 inReviewMode（布尔），**不依赖每一行的 rid** ——
+     *   在同一行的多选/切换下不重置，避免用户钉住后又白钉一次。
+     */
+    const prevInReviewRef = useRef(false);
+    useEffect(() => {
+        if (inReviewMode && !prevInReviewRef.current) {
+            /* 刚进入核对模式 → 自动开窗 */
+            setLensOpen(true);
+        }
+        if (!inReviewMode && prevInReviewRef.current) {
+            /* 退出核对模式 → 门内所有临时状态清空 */
+            setLensOpen(false);
+            setPinnedAt(null);
+            setHoverAt(null);
+            setDraftBox(null);
+            lastHoverRef.current = null;
+        }
+        prevInReviewRef.current = inReviewMode;
+    }, [inReviewMode]);
+
+    /** 框对应的归一化 box（放大窗取图用）——**必须在核对模式内**才有值 */
     const activeBox = useMemo<[number, number, number, number] | null>(() => {
+        /* 门外：没有框、没有窗（整套交互不出现）*/
+        if (!inReviewMode) return null;
         if (!(displayRect.w > 0 && displayRect.h > 0) || !(marqueeRect.w > 0)) return null;
         return rectToBox(marqueeRect, displayRect);
-    }, [marqueeRect, displayRect]);
+    }, [inReviewMode, marqueeRect, displayRect]);
 
     /** 放大窗位置（视口坐标，fixed）*/
     const [winPos, setWinPos] = useState<{ x: number; y: number } | null>(null);
@@ -436,10 +515,16 @@ export function ImageBizNode({ node }: NodeBodyProps) {
         }
     }, []);
 
-    /** 鼠标在图片上移动 → 框跟随（钉住时**不更新**，但记下位置备用）*/
+    /**
+     * 鼠标在图片上移动 → 框跟随（钉住时**不更新**，但记下位置备用）。
+     *
+     * ★ 2026-11-21 **门外完全不响应**（用户原话：不是核对状态，整套交互都不该出现）。
+     *   门外连 lastHoverRef 都不写 —— 免得下次进核对模式时用了很久以前的位置。
+     */
     const onWrapMove = useCallback(
         (e: React.PointerEvent<HTMLSpanElement>) => {
             if (!(displayRect.w > 0)) return;
+            if (!inReviewMode) return; // 门外：毫无反应
             const r = e.currentTarget.getBoundingClientRect();
             const at = { x: e.clientX - r.left, y: e.clientY - r.top };
             /*
@@ -451,14 +536,22 @@ export function ImageBizNode({ node }: NodeBodyProps) {
             if (pinnedAt) return;
             setHoverAt(at);
         },
-        [displayRect.w, pinnedAt],
+        [displayRect.w, pinnedAt, inReviewMode],
     );
 
     /**
-     * ★ 2026-11-20 点击图片 = 钉住 / 解除（用户选 甲 + A）
+     * 点击图片 = 钉住 / 解除钉住（用户 2026-11-20 定甲，2026-11-21 扩了"重新开窗"）。
      *
-     *   · 没钉住 → 钉在当前鼠标位置（没有 hoverAt 就用框当前中心）
-     *   · 已钉住 → 解除，恢复悬停跟随
+     * 用户原话：「自动定位放大窗位置不准，所以用户需要手动移动鼠标调准位置，
+     *            所以定住的交互不能删除」
+     *   → 框跟随鼠标 = **调准工具**；点一下 = **定住**。这两个都是核对模式内的工具，保留。
+     *
+     * 三个动作（都在门内）：
+     *   · 窗关着（点过 ×）→ **重新开窗 + 钉住**（关窗后想再看，最自然的入口就是点图）
+     *   · 已钉住 → 解除，恢复跟随
+     *   · 没钉住 → 钉在当前鼠标位置
+     *
+     * 门外（没有选中行）→ 完全不响应（用户原话：整套交互都不该出现）。
      *
      * 为什么用 onClick 而不是 onPointerDown：
      *   按下还可能是"拖卡"或"拖框"的起点，与点击语义冲突；
@@ -467,16 +560,25 @@ export function ImageBizNode({ node }: NodeBodyProps) {
      */
     const onWrapClick = useCallback(
         (e: React.MouseEvent<HTMLSpanElement>) => {
+            /* 门外：没有选中行 = 不在核对，点图片不做任何事 */
+            if (!inReviewMode) return;
             /* 点在框/按钮/关闭键上 → 不是"点图片"，交给它们自己处理 */
             if ((e.target as HTMLElement | null)?.closest(".image-highlight-box, button")) return;
             if (!(displayRect.w > 0)) return;
+
+            /* 窗被关掉过 → 点图片重新开窗（并顺手钉住，符合"我要看这块"的意图）*/
+            if (!lensOpen) {
+                setLensOpen(true);
+                setPinnedAt(lastHoverRef.current ?? null);
+                return;
+            }
             if (pinnedAt) {
                 /* 解除：立刻接管鼠标当前位置，视觉上无缝 */
                 setPinnedAt(null);
                 setHoverAt(lastHoverRef.current);
                 return;
             }
-            /* 钉住：优先用鼠标当前位置；没有（从没动过鼠标）就用框中心 */
+            /* 钉住：优先用鼠标当前位置；没有（从没动过鼠标）就用点击点 */
             const r = e.currentTarget.getBoundingClientRect();
             const at = lastHoverRef.current ?? {
                 x: e.clientX - r.left,
@@ -484,8 +586,24 @@ export function ImageBizNode({ node }: NodeBodyProps) {
             };
             setPinnedAt(at);
         },
-        [displayRect.w, pinnedAt],
+        [displayRect.w, pinnedAt, inReviewMode, lensOpen],
     );
+
+    /**
+     * ★ 2026-11-21 关窗（点 ×）= **只关窗，不动选中行**（用户定乙）。
+     *
+     * 为什么不清选中行：用户原话「选中行还有其他操作，比如删除行，新增行，复制行什么的」——
+     *   选中行是表格的操作单位，关掉放大窗不该把用户的选择也清掉。
+     * 所以这里只 setLensOpen(false) + 清门内临时状态，
+     * highlightedRid 由用户自己再点一次行号来取消（那是表格侧的事）。
+     */
+    const closeLens = useCallback(() => {
+        setLensOpen(false);
+        setPinnedAt(null);
+        setHoverAt(null);
+        setDraftBox(null);
+        lastHoverRef.current = null;
+    }, []);
 
 
     /** 上传图片/换图：走公共口（upload.ts）；成功后写回节点 */
@@ -721,7 +839,8 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                             {...V}
                         />
                         {/* 淘宝式玻璃框：可拖、悬停跟随、滚轮调倍数 */}
-                        {marqueeRect.w > 0 ? (
+                        {/* ★ 2026-11-21 门外不画框（用户：不是核对状态，整套交互都不该出现）*/}
+                        {inReviewMode && marqueeRect.w > 0 ? (
                             <div
                                 className="image-highlight-box"
                                 /* 告诉卡片：这块自己拖动，别抢（见 EditorStage onCardPointerDown）*/
@@ -789,8 +908,11 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                     </button>
                 )}
             </div>
-            {/* 放大窗：挂在卡片 body 之外 + fixed（卡片 overflow:hidden 会裁掉它）*/}
-            {activeBox && winPos ? (
+            {/* 放大窗：挂在卡片 body 之外 + fixed（卡片 overflow:hidden 会裁掉它）
+                ★ 2026-11-21 显示条件是「门内 + 开关打开」：
+                   · 门外（没选中行）→ activeBox 为 null，窗自然不出现
+                   · 门内但点过 ×（lensOpen=false）→ 也不出现，点图片可重开 */}
+            {lensOpen && activeBox && winPos ? (
                 <LensWindow
                     src={src}
                     box={activeBox}
@@ -800,6 +922,7 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                     screenX={winPos.x}
                     screenY={winPos.y}
                     zoom={lensZoom}
+                    onZoomStep={(deltaY) => setLensZoom((z) => stepZoom(z, deltaY))}
                     onMove={(pos) => {
                         /**
                          * ★ 2026-11-21 用户拖动窗 → 记**相对卡片的自由偏移**（lensX / lensY）。
@@ -826,11 +949,15 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                             withBusiness(cur, { lensX: picked.offsetX, lensY: picked.offsetY } as never),
                         );
                     }}
-                    onClose={() => {
-                        setHoverAt(null);
-                        setDraftBox(null);
-                        doc.highlightRid?.(doc.highlightedRid ?? "");
-                    }}
+                    /**
+                     * ★ 2026-11-21 点 × = **只关窗**（用户定乙）。
+                     *
+                     * 旧代码这里是 `doc.highlightRid?.(doc.highlightedRid ?? "")` ——
+                     * 那是"再点一次同一行"的 toggle，会把**选中行一起清掉**。
+                     * 用户明确否决：「选中行还有其他操作，比如删除行，新增行，复制行什么的」。
+                     * 所以现在只关窗 + 清门内临时状态，选中行留给用户自己点行号取消。
+                     */
+                    onClose={closeLens}
                 />
             ) : null}
             {notice ? (

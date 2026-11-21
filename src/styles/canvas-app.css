@@ -4070,3 +4070,41 @@ button.bom-alert:disabled {
     line-height: 1;
     cursor: pointer;
 }
+
+/* ══════════ 放大窗缩放控制条（2026-11-21）══════════
+   用户反馈「到现在都不知道怎么交互」——原来只在框上滚轮，框小且无提示。
+   现在 − / ＋ 按钮 + 「滚轮缩放」文字都可见，三个入口都好发现。 */
+.lens-window-zoombar[data-v-11564ed9] {
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 5px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.55);
+    /* 拖动窗是"按住窗拖动"，控制条上的按钮必须自己吃指针，不能触发拖动 */
+}
+.lens-window-zoomtip[data-v-11564ed9] {
+    color: rgba(255, 255, 255, 0.78);
+    font-size: 9px;
+    line-height: 1.4;
+    white-space: nowrap;
+    pointer-events: none;
+}
+.lens-window-zoombtn[data-v-11564ed9] {
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+}
+.lens-window-zoombtn[data-v-11564ed9]:hover {
+    background: rgba(255, 255, 255, 0.3);
+}
