@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 /**
  * 卡片快捷菜单 `.card-quick-menu` + 图片设置面板 `.card-quick-settings` —— 结构与条件照抄源码。
  *
@@ -29,6 +30,7 @@ import { QUICK_MENU_ICONS } from "./quickMenuIcons";
 import { ASSET_ICONS } from "../../gallery/assetIcons";
 import { businessOf } from "../business/types";
 import { isGroupCollapsed, groupDisplayOf, GROUP_BACKGROUND_PALETTE } from "../business/groupRules";
+import { ARRANGE_LAYOUTS, ARRANGE_LABEL, type ArrangeLayout } from "../business/groupArrange";
 
 /** 这张卡有没有可复用的原文件（决定「重新解析」这类按钮出不出来） */
 function hasBusinessAttachment(node: NodeModel): boolean {
@@ -141,6 +143,18 @@ export const QUICK_MENU_RULES: {
     //   标的有这条（L68430）是因为它的组成员是图片资产；我们的组只收业务节点
     //   （核对表/用料表/轮廓/排版…），没有"下载组内图片"这回事。留一个 unsupported 项 = 空头承诺。
     { id: "merge-grid", label: "合并宫格", title: "合并多宫格", icon: "GRID", source: "L68446", unsupported: true, when: () => false },
+    /*
+     * ★ 2026-11-21 新增：解组（小云雀 ungroup）。
+     *   与「删除」的区别：解组只拆容器、成员留在画布；删除会把组卡和成员一起清掉。
+     */
+    {
+        id: "ungroup",
+        label: "解组",
+        title: "解散分组（成员保留）",
+        source: "小云雀 selectionToolbar ungroup",
+        when: (c) => c.node.kind === "group",
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none"><path d="M1.667 0c.46 0 .833.373.833.833v.001H10V.833c0-.46.373-.833.833-.833h.834c.46 0 .833.373.833.833v.834a.834.834 0 0 1-.748.829l-.085.004V5h2.5c0-.46.373-.833.833-.833h.833c.46 0 .834.373.834.833v.833a.834.834 0 0 1-.748.829l-.086.005v7.5l.086.004c.42.043.748.397.748.829v.833a.834.834 0 0 1-.834.834H15a.834.834 0 0 1-.829-.748l-.004-.086h-7.5l-.005.086a.834.834 0 0 1-.829.748H5a.834.834 0 0 1-.833-.834V15c0-.432.328-.786.748-.829L5 14.167v-2.5H2.5l-.004.085a.834.834 0 0 1-.829.748H.833A.834.834 0 0 1 0 11.667v-.834C0 10.373.373 10 .833 10h.001V2.5H.833A.834.834 0 0 1 0 1.667V.833C0 .373.373 0 .833 0h.834Zm10 10 .085.004c.42.043.748.398.748.829v.834a.834.834 0 0 1-.833.833h-.834a.834.834 0 0 1-.829-.748L10 11.667H6.666v2.499h7.5v-7.5h-2.499V10ZM2.5 10H10V2.5H2.5V10Z" fill="currentColor"/></svg>',
+    },
     { id: "delete", label: "删除", title: "删除卡片", icon: "DELETE", cls: "danger", source: "L68517", when: () => true },
 ];
 
@@ -176,9 +190,10 @@ export function CardQuickMenu({
     onDelete,
     onExpand,
     onReParse,
-    onArrange,
     onToggleCollapse,
     onPickGroupBackground,
+    onArrangeByLayout,
+    onUngroup,
     onPickStickyColor,
     canEdit = true,
 }: {
@@ -196,7 +211,11 @@ export function CardQuickMenu({
     /** ★ 2026-11-21 折叠/展开分组（小云雀 group-collapse/expand）*/
     onToggleCollapse?: () => void;
     /** ★ 2026-11-21 打开分组背景色选择（小云雀 group-background-color）*/
-    onPickGroupBackground?: (colorId: string) => void;
+    onPickGroupBackground?: (color: string) => void;
+    /** ★ 2026-11-21 「整理」下拉：按选定布局排列（小云雀 arrangeNodes 的 5 种策略）*/
+    onArrangeByLayout?: (layout: ArrangeLayout) => void;
+    /** ★ 2026-11-21 解组（小云雀 ungroup）：散开容器、成员保留 */
+    onUngroup?: () => void;
     /** 选便签颜色（标的 o9 L54211）；走回调，与本组件其它动作同一模式 */
     onPickStickyColor?: (colorId: string) => void;
     /** 文档是否可写（标的 je.value）；只读时色块不响应 */
@@ -222,6 +241,23 @@ export function CardQuickMenu({
     const mediaKind = hasImageMedia && !isBusinessImage ? "image" : null;
     const ctx: MenuCtx = { node, mediaKind, settingsOpen };
 
+    /*
+     * ★ 2026-11-21 两个下拉/弹窗的状态（用户纠正：背景色要弹窗、整理要下拉）。
+     *
+     * 上一版背景色是**平铺**一排色块 —— 用户否掉：「做成小云雀一样交互弹窗，现状是平铺」。
+     * 上一版整理是直接执行 —— 用户否掉：「排列直接用现状整理按钮下拉不同模式」。
+     *
+     * 同一时间只开一个（等价小云雀 menu coordinator）。
+     */
+    const [openMenu, setOpenMenu] = useState<"arrange" | "background" | null>(null);
+    /* 组切换 / 折叠状态变化 → 关菜单（等价小云雀 useEffect(()=>close(),[key])）*/
+    const menuKey = `${node.id}:${groupDisplayOf(node).background ?? "default"}:${isGroupCollapsed(node) ? 1 : 0}`;
+    const lastKeyRef = useRef(menuKey);
+    if (lastKeyRef.current !== menuKey) {
+        lastKeyRef.current = menuKey;
+        if (openMenu) setOpenMenu(null);
+    }
+
     const renderBtn = (rule: (typeof QUICK_MENU_RULES)[number]) => {
         if (rule.unsupported) return null;
         if (!rule.when(ctx)) return null;
@@ -239,10 +275,12 @@ export function CardQuickMenu({
                     if (rule.id === "settings") onToggleSettings();
                     if (rule.id === "delete") onDelete?.();
                     if (rule.id === "reparse-dxf") onReParse?.();
-                    if (rule.id === "arrange") onArrange?.();
-                    /* ★ 2026-11-21 新增：折叠/展开、背景色（等价移植小云雀 selectionToolbar）*/
+                    /* ★ 2026-11-21 用户纠正：整理改成**下拉**（不是直接执行）*/
+                    if (rule.id === "arrange") setOpenMenu((cur) => (cur === "arrange" ? null : "arrange"));
                     if (rule.id === "collapse") onToggleCollapse?.();
-                    /* 背景色不在这里触发：它在下方 groupColorRow 里直接内联选（与便签色板同一交互）*/
+                    if (rule.id === "ungroup") onUngroup?.();
+                    /* ★ 2026-11-21 用户纠正：背景色改成**弹窗**（不是平铺色块）*/
+                    if (rule.id === "group-bg") setOpenMenu((cur) => (cur === "background" ? null : "background"));
                 }}
                 data-v-11564ed9=""
             >
@@ -308,51 +346,10 @@ export function CardQuickMenu({
      *
      * ⚠ 过渡实现：第 5 步会迁到浮出工具条的弹窗。现在先保证色板对、语义对、写入对。
      */
-    const groupColorRow =
-        node.kind === "group" ? (
-            <>
-                <div className="group-bg-options" aria-label="分组背景色" data-v-11564ed9="">
-                    {GROUP_BACKGROUND_PALETTE.map((c) => {
-                        const current = groupDisplayOf(node).background ?? "default";
-                        const active = current === c.id;
-                        return (
-                            <button
-                                key={c.id}
-                                type="button"
-                                className={`group-bg-option${active ? " active" : ""}`}
-                                title={c.label}
-                                aria-label={c.label}
-                                aria-pressed={active}
-                                onClick={(ev) => {
-                                    ev.stopPropagation();
-                                    if (!canEdit) return;
-                                    /*
-                                     * 写入的是**色值**（不是 id）：
-                                     * 渲染层要用 isSafeGroupBackground 校验过的 CSS 色值，
-                                     * 小云雀也是把 color 写进 style.background。
-                                     * default 没有 color → 空字符串 = 清除。
-                                     */
-                                    onPickGroupBackground?.("color" in c ? c.color : "");
-                                }}
-                                data-v-11564ed9=""
-                            >
-                                <span style={{ background: c.swatchColor }} data-v-11564ed9="" />
-                                {active ? (
-                                    <b className="group-bg-check" aria-hidden="true" data-v-11564ed9="">
-                                        ✓
-                                    </b>
-                                ) : null}
-                            </button>
-                        );
-                    })}
-                </div>
-                <i data-v-11564ed9="" />
-            </>
-        ) : null;
 
     return (
         <div className="card-quick-menu" style={style} onPointerDown={(e) => e.stopPropagation()} data-v-11564ed9="">
-            {QUICK_MENU_RULES.filter((r) => !["arrange", "prompt-lib", "delete"].includes(r.id)).map(renderBtn)}
+            {QUICK_MENU_RULES.filter((r) => !["arrange", "ungroup", "prompt-lib", "delete"].includes(r.id)).map(renderBtn)}
             {settingsOpen ? (
                 <div className="card-quick-settings" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()} data-v-11564ed9="">
                     {IMAGE_OPS.filter((op) => !["layer-split", "brush", "crop"].includes(op.id)).map((op) => (
@@ -365,7 +362,73 @@ export function CardQuickMenu({
             ) : null}
             {renderBtn(QUICK_MENU_RULES.find((r) => r.id === "arrange")!)}
             {stickyRow}
-            {groupColorRow}
+            {/* ★ 2026-11-21 解组：排在「整理」之后（与用户给的按钮顺序一致）*/}
+            {renderBtn(QUICK_MENU_RULES.find((r) => r.id === "ungroup")!)}
+
+            {/* ══════════ 整理下拉（5 种布局，等价小云雀 layout-menu）══════════ */}
+            {openMenu === "arrange" ? (
+                <div className="card-quick-submenu" role="menu" aria-label="整理方式" data-v-11564ed9="">
+                    {ARRANGE_LAYOUTS.map((layout) => (
+                        <button
+                            key={layout}
+                            type="button"
+                            role="menuitem"
+                            data-arrange-action={layout}
+                            onClick={() => {
+                                if (!canEdit) return;
+                                onArrangeByLayout?.(layout);
+                                setOpenMenu(null);
+                            }}
+                            data-v-11564ed9=""
+                        >
+                            <b data-v-11564ed9="">{ARRANGE_LABEL[layout]}</b>
+                        </button>
+                    ))}
+                </div>
+            ) : null}
+
+            {/* ══════════ 背景色弹窗（8 色 + 打勾，等价小云雀 eF/e$）══════════ */}
+            {openMenu === "background" ? (
+                <div
+                    className="card-quick-submenu card-quick-submenu-row"
+                    role="menu"
+                    aria-label="背景色"
+                    data-v-11564ed9=""
+                >
+                    {GROUP_BACKGROUND_PALETTE.map((c) => {
+                        const opt = groupDisplayOf(node).background;
+                        /* 存的是色值 → 按色值比对；default 没有 color → 无背景时选中 */
+                        const active = "color" in c ? opt === c.color : !opt;
+                        return (
+                            <button
+                                key={c.id}
+                                type="button"
+                                role="menuitem"
+                                className="group-bg-option"
+                                data-option-id={c.id}
+                                data-selected={active ? "true" : undefined}
+                                title={c.label}
+                                aria-label={c.label}
+                                aria-pressed={active}
+                                onClick={() => {
+                                    if (!canEdit) return;
+                                    /* 写色值；default 无 color → 空串 = 清除 */
+                                    onPickGroupBackground?.("color" in c ? c.color : "");
+                                    setOpenMenu(null);
+                                }}
+                                data-v-11564ed9=""
+                            >
+                                <span style={{ background: c.swatchColor }} data-v-11564ed9="" />
+                                {active ? (
+                                    <i className="group-bg-check" aria-hidden="true" data-v-11564ed9="">
+                                        ✓
+                                    </i>
+                                ) : null}
+                            </button>
+                        );
+                    })}
+                </div>
+            ) : null}
             {renderBtn(QUICK_MENU_RULES.find((r) => r.id === "prompt-lib")!)}
             {renderBtn(QUICK_MENU_RULES.find((r) => r.id === "delete")!)}
         </div>

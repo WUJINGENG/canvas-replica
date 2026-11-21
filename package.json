@@ -8,7 +8,6 @@
     "check:pen": "node scripts/assert-pen.mjs --layer=all && node scripts/assert-pen-geometry.mjs && node scripts/assert-pen-transform.mjs && node scripts/assert-pen-land.mjs && node scripts/assert-pen-shapes.mjs && node scripts/assert-pen-corners.mjs && node scripts/assert-pen-compat.mjs && node scripts/assert-pen-draft.mjs && node scripts/assert-pen-commit.mjs && node scripts/assert-pen-cursor.mjs && node scripts/assert-pen-arrows.mjs && node scripts/assert-pen-shapeanchors.mjs && node scripts/assert-synth-contours.mjs",
     "check:layout": "node scripts/assert-layout-buckets.mjs",
     "check:vocab": "node scripts/assert-vocab.mjs",
-    "check:baseimage": "node scripts/assert-base-image-path.mjs",
     "check:contract": "node scripts/assert-port-contract.mjs",
     "check:hooks": "node scripts/assert-hooks-order.mjs --soft",
     "check:portsel": "node scripts/assert-port-selection.mjs",
@@ -48,7 +47,7 @@
     "check:grouparrange": "esbuild scripts/assert-group-arrange.ts --bundle --platform=node --format=esm --outfile=scripts/assert-group-arrange.mjs --alias:@=./src && node scripts/assert-group-arrange.mjs",
     "check:groupcollapse": "esbuild scripts/assert-group-collapse.ts --bundle --platform=node --format=esm --outfile=scripts/assert-group-collapse.mjs --alias:@=./src && node scripts/assert-group-collapse.mjs",
     "check:cablecollapse": "esbuild scripts/assert-connection-collapse.ts --bundle --platform=node --format=esm --outfile=scripts/assert-connection-collapse.mjs --alias:@=./src && node scripts/assert-connection-collapse.mjs",
-    "check:seltoolbar": "esbuild scripts/assert-selection-toolbar.ts --bundle --platform=node --format=esm --outfile=scripts/assert-selection-toolbar.mjs --alias:@=./src && node scripts/assert-selection-toolbar.mjs"
+    "check:quickmenu": "esbuild scripts/assert-quickmenu-group.ts --bundle --platform=node --format=esm --outfile=scripts/assert-quickmenu-group.mjs --alias:@=./src && node scripts/assert-quickmenu-group.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.3",

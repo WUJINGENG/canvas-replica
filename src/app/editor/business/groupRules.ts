@@ -163,20 +163,22 @@ export function groupBoundsChanged(current: GroupBounds, next: GroupBounds, eps 
  * ══════════════════════════════════════════════════════════════════ */
 
 /**
- * 折叠后组卡的高度。
+ * 折叠后组卡的**宽度**与**高度** —— 对齐小云雀（用户 2026-11-21 定）。
  *
- * ★ 2026-11-21 用户决策：「折叠尺寸按我们卡片设计」（不硬套小云雀的 320×180）
- *   我们的组标题栏是 52px（`.group-node-head`），预览区留 120px → 172。
- *   高度必须**写在这里**，因为 groupCollapseGeometry 要拿它算组框；
- *   渲染层（GroupNode / CSS）只能消费，不能再定义一份。
+ * ★ 三次变更记录：
+ *   ① 最初写 40（照抄错了，小云雀是 180）
+ *   ② 后来按"我们的卡片"改成「宽度不变 + 高 172」—— 用户否掉
+ *   ③ 本版：**回到小云雀原值 320 × 180**（用户明确「折叠尺寸要对齐小云雀，不要用我们项目的」）
+ *
+ * 依据：小云雀模块 12249 的两个常量 x2=320（宽）、yq=180（高），
+ *   折叠函数 `$E` 里无条件 `e.w=320; e.h=180`，与组原尺寸无关。
+ *   实测也一致（CDP 读到 style.width=320px / style.height=180px）。
  */
-export const GROUP_COLLAPSED_H = 172;
+export const GROUP_COLLAPSED_W = 320;
+export const GROUP_COLLAPSED_H = 180;
 /**
- * 折叠后组卡的最小宽度。
- *
- * ★ 用户决策：「宽度不变」——
- *   折叠只压高度，宽度沿用组当前 w。这个常量只在**极端情况**兜底
- *   （组宽被压到小于标题所需时），不参与正常路径。
+ * 折叠后的最小宽度 —— 保留但**不参与正常路径**。
+ * 折叠已经是固定 320，这个常量只在销毁/异常数据时兜底用（保持导出兼容）。
  */
 export const GROUP_COLLAPSED_MIN_W = 200;
 
@@ -285,11 +287,11 @@ export function groupCollapseGeometry(args: {
                 x: current.x,
                 y: current.y,
                 /*
-                 * ★ 用户决策「宽度不变」：折叠只压高度，宽度沿用当前 w。
-                 *   （小云雀是固定 320，我们的卡片宽度差异大，硬套会让窄组变宽、宽组变窄）
-                 *   MIN_W 只在极端兜底：组被压得比标题还窄时撑一下。
+                 * ★ 小云雀原值：折叠后固定 320×180（模块 12249 的 x2/yq），
+                 *   与组原尺寸无关（$E 里是无条件赋值）。
+                 *   用户 2026-11-21：「折叠尺寸要对齐小云雀，不要用我们项目的」。
                  */
-                w: Math.max(GROUP_COLLAPSED_MIN_W, current.w),
+                w: GROUP_COLLAPSED_W,
                 h: GROUP_COLLAPSED_H,
             },
             /* ★ 记住展开尺寸（小云雀 C7 的等价）*/
@@ -306,21 +308,31 @@ export function groupCollapseGeometry(args: {
 }
 
 /**
- * 背景色 id → 实际色值（等价小云雀的 kV/BK 查找）。
+ * 背景色 id/色值 → 实际可渲染的 CSS 色值。
  *
- * @param display 组展示状态
- * @param palette 色板；默认用 GROUP_BACKGROUND_PALETTE
- * @returns 色值字符串；未设色或 id 不认识 → null（渲染层走默认底色）
+ * ★ 2026-11-21 修了一个真实 bug（用户报「背景色没有生效」）：
+ *   原实现只按 **id** 查（`palette.find(c => c.id === display.background)`），
+ *   但 `setGroupBackground` 写入的是**色值**（`"#964243"` 而不是 `"red"`），
+ *   于是永远查不到 → 返回 null → 渲染层拿不到色 → 不生效。
  *
- * ⚠ 与上一版的差异：色板字段名从 `background` 改为 `color`（对齐小云雀 h7 的字段名），
- *   且 default 项没有 `color`，所以查不到 → null → 走 GROUP_SURFACE_DEFAULT_BG。
+ *   对齐小云雀（模块 509171）：它把色值直接写进 `node.style.background`，
+ *   读的时候先 `HB` 校验（isSafeGroupBackground）再直接用。
+ *   所以这里：
+ *     ① 先当**色值**校验 → 合法就直接返回（正常路径）
+ *     ② 不是合法色值 → 再当 **id** 反查（兼容早期按 id 存的数据）
+ *
+ * @returns CSS 色值；未设色 / 两种格式都不认 → null（渲染层走默认底色）
  */
 export function groupBackgroundOf(
     display: GroupDisplay,
     palette: readonly { id: string; color?: string }[] = GROUP_BACKGROUND_PALETTE,
 ): string | null {
-    if (!display.background) return null;
-    const hit = palette.find((c) => c.id === display.background);
+    const v = display.background;
+    if (!v) return null;
+    /* ① 存的是色值（对齐小云雀，正常路径）*/
+    if (isSafeGroupBackground(v)) return v.trim();
+    /* ② 兼容旧数据：存的是色板 id */
+    const hit = palette.find((c) => c.id === v);
     return hit?.color ?? null;
 }
 

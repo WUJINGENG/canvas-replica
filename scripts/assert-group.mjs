@@ -312,13 +312,23 @@ console.log("\n── 十四、S5 清理：按钮不能只有 UI 没有行为 �
     const codeOnly = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
     const menuBody = codeOnly(menu);
     const stageBody = codeOnly(stage);
-    eq("arrange 按钮有 handler 了", /rule\.id === "arrange"\) onArrange\?\.\(\)/.test(menuBody), true, "★之前有 UI 无行为，点了什么都不发生");
-    eq("onArrange 三层都接通（声明/解构/传递/调用）", [
-        /onArrange\?: \(\) => void;/.test(menuBody),
-        /onArrange,/.test(menuBody),
-        /onArrange=\{onArrange\}/.test(codeOnly(readFileSync(join(ROOT, "src/app/editor/nodes/NodeCard.tsx"), "utf8"))),
-        /* ★ P4 起落点改成 arrangeGroupContents（组内网格），不再是 runOrganize */
-        /onArrange=\{n\.kind === "group" \? \(\) => arrangeGroupContents\(n\.id\)/.test(stageBody),
+    /*
+     * ★ 2026-11-21 变更：整理按钮从「直接执行」改成「打开下拉」（用户口径
+     *   「排列直接用现状整理按钮下拉不同模式」）。
+     *   所以判据从「调 onArrange()」变成「打开 arrange 下拉」。
+     */
+    eq("arrange 按钮有 handler（打开下拉）", /rule\.id === "arrange"\) setOpenMenu/.test(menuBody), true, "★之前有 UI 无行为，点了什么都不发生");
+    /*
+     * ★ 2026-11-21 变更：用户要求「整理下拉不同模式」→ 回调从 onArrange（无参）
+     *   改成 onArrangeByLayout(layout)（带布局参数）。四层链路查新的名字，
+     *   落点从 arrangeGroupContents（网格树形）改成
+     *   arrangeGroupContentsByLayout（5 种策略）—— 那是小云雀 arrangeNodes 的等价。
+     */
+    eq("onArrangeByLayout 四层都接通（声明/解构/传递/调用）", [
+        /onArrangeByLayout\?: \(layout: ArrangeLayout\) => void;/.test(menuBody),
+        /onArrangeByLayout,/.test(menuBody),
+        /onArrangeByLayout=\{onArrangeByLayout\}/.test(codeOnly(readFileSync(join(ROOT, "src/app/editor/nodes/NodeCard.tsx"), "utf8"))),
+        /onArrangeByLayout=\{n\.kind === "group" \? \(layout\) => arrangeGroupContentsByLayout\(n\.id, layout\)/.test(stageBody),
     ], [true, true, true, true], "EditorStage → NodeCard → CardQuickMenu");
     eq("整理逻辑只有一个实现（Minimap 不再内联一份）", (stageBody.match(/organizeCanvas\(/g) ?? []).length, 1, "★两处就是第二个 owner");
     /*

@@ -23,6 +23,7 @@
 import { useRef, type CSSProperties, type ReactNode } from "react";
 import { V } from "@/shared/scopes";
 import type { NodeModel } from "./nodeModel";
+import type { ArrangeLayout } from "../business/groupArrange";
 import { getNodeBody, bodyHandlesPorts } from "./bodyRegistry";
 import { ErrorBoundary } from "../view/ErrorBoundary";
 import { RESIZE_CORNERS, resizeHandleClass } from "../resize";
@@ -50,6 +51,8 @@ export function NodeCard({
     onArrange,
     onToggleCollapse,
     onPickGroupBackground,
+    onArrangeByLayout,
+    onUngroup,
     onPickStickyColor,
     onOpenCard,
     onCardPointerDown,
@@ -88,7 +91,11 @@ export function NodeCard({
     /** ★ 2026-11-21 折叠/展开分组 */
     onToggleCollapse?: () => void;
     /** ★ 2026-11-21 分组背景色（colorId）*/
-    onPickGroupBackground?: (colorId: string) => void;
+    onPickGroupBackground?: (color: string) => void;
+    /** ★ 2026-11-21 「整理」下拉：按选定布局排列（转发给 CardQuickMenu）*/
+    onArrangeByLayout?: (layout: ArrangeLayout) => void;
+    /** ★ 2026-11-21 解组 */
+    onUngroup?: () => void;
     /** 选便签颜色（转发给 CardQuickMenu，走 EditorStage 的统一写入口） */
     onPickStickyColor?: (colorId: string) => void;
     /** 卡片双击（源码 yf(l)：表格→打开全屏；媒体→查看器） */
@@ -281,6 +288,8 @@ export function NodeCard({
                     onArrange={onArrange}
                 onToggleCollapse={onToggleCollapse}
                 onPickGroupBackground={onPickGroupBackground}
+                onArrangeByLayout={onArrangeByLayout}
+                onUngroup={onUngroup}
                             onPickStickyColor={onPickStickyColor}
                             {...V}
                         />

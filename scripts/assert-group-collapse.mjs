@@ -143,7 +143,8 @@ var BUSINESS_FLOW = {
 };
 
 // src/app/editor/business/groupRules.ts
-var GROUP_COLLAPSED_H = 172;
+var GROUP_COLLAPSED_W = 320;
+var GROUP_COLLAPSED_H = 180;
 var GROUP_COLLAPSED_MIN_W = 200;
 var GROUP_BACKGROUND_PALETTE = [
   { id: "default", label: "\u9ED8\u8BA4\u80CC\u666F\u8272", swatchColor: "#E8E8E8" },
@@ -187,11 +188,11 @@ function groupCollapseGeometry(args) {
         x: current.x,
         y: current.y,
         /*
-         * ★ 用户决策「宽度不变」：折叠只压高度，宽度沿用当前 w。
-         *   （小云雀是固定 320，我们的卡片宽度差异大，硬套会让窄组变宽、宽组变窄）
-         *   MIN_W 只在极端兜底：组被压得比标题还窄时撑一下。
+         * ★ 小云雀原值：折叠后固定 320×180（模块 12249 的 x2/yq），
+         *   与组原尺寸无关（$E 里是无条件赋值）。
+         *   用户 2026-11-21：「折叠尺寸要对齐小云雀，不要用我们项目的」。
          */
-        w: Math.max(GROUP_COLLAPSED_MIN_W, current.w),
+        w: GROUP_COLLAPSED_W,
         h: GROUP_COLLAPSED_H
       },
       /* ★ 记住展开尺寸（小云雀 C7 的等价）*/
@@ -204,8 +205,10 @@ function groupCollapseGeometry(args) {
   return { bounds: { ...target }, display: nextDisplay };
 }
 function groupBackgroundOf(display, palette = GROUP_BACKGROUND_PALETTE) {
-  if (!display.background) return null;
-  const hit = palette.find((c) => c.id === display.background);
+  const v = display.background;
+  if (!v) return null;
+  if (isSafeGroupBackground(v)) return v.trim();
+  const hit = palette.find((c) => c.id === v);
   return hit?.color ?? null;
 }
 function groupBackgroundOptionOf(color, palette = GROUP_BACKGROUND_PALETTE) {

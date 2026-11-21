@@ -26,8 +26,7 @@ import type { NodeBodyProps } from "./bodyRegistry";
 import { useBodyDoc } from "./BodyContext";
 import { groupBackgroundOf, groupDisplayOf, groupSummaryOf } from "../business/groupRules";
 /* 业务角色判定与标签分别在自己的 owner 处（groupRules 不重复导出，避免第二份实现）*/
-import { businessRoleOfType } from "../business/businessFlow";
-import { BUSINESS_ROLE_LABEL } from "../business/types";
+import { titleIconOf, titleLabelOf } from "../business/titleIcon";
 
 const GROUP_ICON = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" fill=\"currentColor\"><path d=\"M80,48a8,8,0,0,1-8,8H40V72a8,8,0,0,1-16,0V56A16,16,0,0,1,40,40H72A8,8,0,0,1,80,48ZM32,152a8,8,0,0,0,8-8V112a8,8,0,0,0-16,0v32A8,8,0,0,0,32,152Zm40,48H40V184a8,8,0,0,0-16,0v16a16,16,0,0,0,16,16H72a8,8,0,0,0,0-16Zm72,0H112a8,8,0,0,0,0,16h32a8,8,0,0,0,0-16Zm80-24a8,8,0,0,0-8,8v16H184a8,8,0,0,0,0,16h32a16,16,0,0,0,16-16V184A8,8,0,0,0,224,176Zm0-72a8,8,0,0,0-8,8v32a8,8,0,0,0,16,0V112A8,8,0,0,0,224,104Zm-8-64H184a8,8,0,0,0,0,16h32V72a8,8,0,0,0,16,0V56A16,16,0,0,0,216,40Zm-72,0H112a8,8,0,0,0,0,16h32a8,8,0,0,0,0-16Z\"/></svg>";
 
@@ -47,18 +46,7 @@ function collapsedColumns(count: number): number {
     return 3;
 }
 
-/** 业务角色的短标签（折叠卡预览块里用；过长会撑破格子）*/
-const ROLE_SHORT: Record<string, string> = {
-    product: "产品",
-    template: "模板",
-    dxf: "图纸",
-    review: "核对",
-    sheet: "用料",
-    contour: "轮廓",
-    nesting: "排版",
-    transform: "变换",
-    bom: "清单",
-};
+
 
 export function GroupNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
@@ -135,17 +123,32 @@ export function GroupNode({ node }: NodeBodyProps) {
                     >
                         {previewMembers.length ? (
                             previewMembers.map((member) => {
-                                const role = businessRoleOfType(member.nodeType);
-                                const short = role ? (ROLE_SHORT[role] ?? BUSINESS_ROLE_LABEL[role]) : "节点";
+                                /*
+                                 * ★ 用户口径：「折叠里面图标用我们直接的，每个卡片标题都有一个图标」
+                                 *   icon 走 titleIconOf（= BUSINESS_NODE_SPECS 的 menu.icon，
+                                 *   与创建菜单/右键「连接 X」同一张，不另画一套）。
+                                 *   没有图标的类型（junction 等）→ 显示标题首字，不留空块。
+                                 */
+                                const icon = titleIconOf(member.nodeType);
+                                const label = titleLabelOf(member.nodeType) || member.title || "节点";
                                 return (
                                     <div
                                         key={member.id}
                                         className="group-collapsed-tile"
-                                        data-role={role ?? "other"}
-                                        title={member.title || short}
+                                        data-has-icon={icon ? "true" : undefined}
+                                        title={member.title || label}
                                         data-v-11564ed9=""
                                     >
-                                        <span data-v-11564ed9="">{short}</span>
+                                        {icon ? (
+                                            <span
+                                                className="group-collapsed-tile-icon"
+                                                dangerouslySetInnerHTML={{ __html: icon }}
+                                                aria-hidden="true"
+                                                data-v-11564ed9=""
+                                            />
+                                        ) : (
+                                            <span data-v-11564ed9="">{label.slice(0, 1)}</span>
+                                        )}
                                     </div>
                                 );
                             })

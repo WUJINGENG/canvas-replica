@@ -462,3 +462,69 @@ export function distributeDeltas(rects: readonly ArrangeRect[], axis: Distribute
     out.push({ id: last.id, dx: 0, dy: 0 });
     return out;
 }
+
+/* ══════════════════════════════════════════════════════════════════
+ * ⑧ 拓扑分层（等价小云雀 H() 的 dag-layered 分支）
+ *
+ * 来源：模块 405226 里 U() 的分层实现（逐行对照）：
+ *   let a=new Map; for(let t of e) a.set(t,0);              // layer 初始 0
+ *   let n=e.filter(e=>(i.get(e)??0)===0).sort(...);         // 入度为 0 的入队
+ *   for(;s<n.length;){
+ *     let e=n[s]; s+=1;
+ *     for(let r of (t.out.get(e)??[])){
+ *       a.set(r, Math.max(a.get(r)??0, (a.get(e)??0)+1));   // ★ 最长路径
+ *       let t=(i.get(r)??0)-1; i.set(r,t), 0===t&&n.push(r);// 入度减到 0 才入队
+ *     }
+ *   }
+ *   return a;                                                // id → layer
+ *
+ * 用途：导图族（左右/上下导图）需要「谁是第几层」才能摆。
+ *   ⚠ 必须用**真实连线**算，不能用坐标猜 —— 用 y 聚类是我上一版编的。
+ *
+ * 边界：
+ *   · 自环 / 重复边 → 忽略
+ *   · 端点不在 ids 里的边 → 忽略（只算组内关系）
+ *   · 有环的分量 → 环上节点拿不到入度 0，layer 保持 0（不会崩，只是同层）
+ * ══════════════════════════════════════════════════════════════════ */
+export function layeringOf(
+    ids: readonly string[],
+    edges: readonly { from: string; to: string }[],
+): Map<string, number> {
+    const layer = new Map<string, number>();
+    if (!ids.length) return layer;
+    const idSet = new Set(ids);
+    for (const id of ids) layer.set(id, 0);
+
+    /* 去重 / 去自环 / 只留两端都在 ids 内的边；同时算入度 */
+    const outgoing = new Map<string, string[]>();
+    const indegree = new Map<string, number>();
+    for (const id of ids) {
+        outgoing.set(id, []);
+        indegree.set(id, 0);
+    }
+    const seen = new Set<string>();
+    for (const e of edges) {
+        if (!idSet.has(e.from) || !idSet.has(e.to) || e.from === e.to) continue;
+        const key = `${e.from}->${e.to}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        outgoing.get(e.from)!.push(e.to);
+        indegree.set(e.to, (indegree.get(e.to) ?? 0) + 1);
+    }
+
+    /* Kahn 拓扑 + 最长路径分层 */
+    const queue = ids.filter((id) => (indegree.get(id) ?? 0) === 0);
+    let head = 0;
+    while (head < queue.length) {
+        const cur = queue[head]!;
+        head += 1;
+        const curLayer = layer.get(cur) ?? 0;
+        for (const next of outgoing.get(cur) ?? []) {
+            layer.set(next, Math.max(layer.get(next) ?? 0, curLayer + 1));
+            const d = (indegree.get(next) ?? 0) - 1;
+            indegree.set(next, d);
+            if (d === 0) queue.push(next);
+        }
+    }
+    return layer;
+}

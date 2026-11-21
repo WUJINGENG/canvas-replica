@@ -40,8 +40,7 @@ import { toGeoCard, toOrganizeCard, toSnapCard, toMinimapNode } from "./cardProj
 import { worldUiVars } from "./fixedUi";
 import { NodeCard } from "./nodes/NodeCard";
 import { SelectionMenu } from "./SelectionMenu";
-import { SelectionToolbar } from "./nodes/SelectionToolbar";
-import { arrangePositions, alignDeltas, type ArrangeLayout, type AlignDirection } from "./business/groupArrange";
+import { arrangePositions, arrangeSimple, layeringOf, GROUP_PAD_LIKE, GAP_F_DC_HORIZONTAL, GAP_F_DC_VERTICAL, type ArrangeLayout } from "./business/groupArrange";
 import { downstreamOptionsOf } from "./business/downstreamOptions";
 import { recomputeNode } from "./business/flow/engine";
 import { makeConnection } from "./business/relations";
@@ -2221,30 +2220,87 @@ export function EditorStage({
      *
      * ⚠ 排完必须重算组框（groupBoundsOf），否则就是「成员动了组框不动」那个 bug 的翻版。
      */
+    /**
+     * ★ 2026-11-21 **整理下拉：按选定布局排列组内成员**
+     *
+     * ══════════ 逐条对齐小云雀 arrangeNodes（模块 405226）══════════
+     * 源码结构：
+     *   arrangeNodes(ids, layout, options) {
+     *     const scope = h(nodes, ids);          // 解析作用域
+     *     if (!scope) return;                    // ★ 静默返回，不提示
+     *     if (导图族) {
+     *       const hasInnerEdge = 成员之间有连线?
+     *       positions = hasInnerEdge
+     *         ? H(nodes, edges, ids, {strategy})  // ★ 真图分层
+     *         : f(nodes, ids, 轴相反, F()的gap)   // ★ 轴相反 + qy 偏移
+     *     } else {
+     *       f(nodes, ids, layout, options);       // 简单行列/宫格
+     *     }
+     *     Q(nodes, scope.parentId);               // 重算组框
+     *   }
+     *
+     * ══════════ 我上一版的三处不对齐（已修）══════════
+     *   ① 加了「至少两个节点」toast —— 源码静默 return，不提示
+     *   ② 导图分层用 y 坐标聚类 —— 源码用**真实连线**做拓扑分层
+     *   ③ 组内无连线时没走「轴相反 + qy(40) 偏移」这条退化路径
+     */
     const arrangeGroupContentsByLayout = (groupId: string, layout: ArrangeLayout) => {
         if (!canEdit) return;
         const group = nodes.find((n) => n.id === groupId && n.kind === "group");
-        if (!group) return;
+        if (!group) return;                                  // 等价 `if (!scope) return`
         const members = nodes.filter((n) => n.groupId === groupId && n.kind !== "group");
-        if (members.length < 2) {
-            setToast("至少需要两个节点才能排列");
-            return;
-        }
+        /* 等价 h() 的 `return r.length >= 2 ? {...} : void 0`：不足 2 个静默返回 */
+        if (members.length < 2) return;
+
         const visualH = (n: NodeModel) => visualHeightOf(n, measured[n.id] ?? null);
         const rects = members.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: visualH(n) }));
-        /* 导图族需要层级：组内没有连线信息，按 y 聚类粗略分层 */
-        const levels = new Map<string, number>();
-        if (layout.includes("directed-cluster")) {
-            const sorted = [...rects].sort((a, b) => a.y - b.y || a.x - b.x);
-            let lv = 0;
-            let prevY: number | null = null;
-            for (const r of sorted) {
-                if (prevY !== null && Math.abs(r.y - prevY) > 40) lv += 1;
-                levels.set(r.id, lv);
-                prevY = r.y;
+        const memberIds = new Set(members.map((n) => n.id));
+
+        /* ★ 组内成员之间的连线（等价源码的 `Object.values(edges).some(...)` 判定）*/
+        const innerEdges = connections.filter(
+            (c) => memberIds.has(c.from) && memberIds.has(c.to) && c.from !== c.to,
+        );
+
+        let positions: { id: string; x: number; y: number }[];
+        if (layout === "horizontal-directed-cluster" || layout === "vertical-directed-cluster") {
+            const horizontal = layout === "horizontal-directed-cluster";
+            if (innerEdges.length > 0) {
+                /* ① 有连线 → 真图分层（拓扑 + 最长路径），等价 H() */
+                positions = arrangePositions(rects, layout, { levels: layeringOf(members.map((m) => m.id), innerEdges) });
+            } else {
+                /*
+                 * ② 无连线 → 源码退化到 f()，但**轴相反**：
+                 *     horizontal-directed-cluster → f(..., "vertical")
+                 *     vertical-directed-cluster   → f(..., "horizontal")
+                 *   然后用 F() 的 gap，最后各 + qy(40) 偏移。
+                 */
+                const opposite = horizontal ? "vertical" : "horizontal";
+                const dcGap = horizontal ? GAP_F_DC_HORIZONTAL : GAP_F_DC_VERTICAL;
+                const flat = arrangeSimple(rects, opposite, {
+                    horizontalGap: dcGap.horizontalGap,
+                    verticalGap: dcGap.verticalGap,
+                });
+                /*
+                 * 平移到「组左上角 + qy(40)」。
+                 *
+                 * ⚠ 坐标体系差异：源码里组内子节点是**相对组的坐标**，
+                 *   所以 `r.x - d.minX + Z.qy` 直接就是「离组左上角 40px」。
+                 *   我们是**绝对坐标**，必须再加 group.x / group.y，
+                 *   否则整组内容会被拉到画布原点附近。
+                 */
+                const minX = Math.min(...flat.map((p) => p.x));
+                const minY = Math.min(...flat.map((p) => p.y));
+                positions = flat.map((p) => ({
+                    id: p.id,
+                    x: group.x + (p.x - minX) + GROUP_PAD_LIKE,
+                    y: group.y + (p.y - minY) + GROUP_PAD_LIKE,
+                }));
             }
+        } else {
+            /* ③ 水平/垂直/宫格 → 直接 f()，等价源码 `f(s, o.ids, r, i)` */
+            positions = arrangeSimple(rects, layout);
         }
-        const positions = arrangePositions(rects, layout, { levels });
+
         if (!positions.length) return;
         const posById = new Map(positions.map((p) => [p.id, p]));
 
@@ -2253,38 +2309,7 @@ export function EditorStage({
                 const p = posById.get(n.id);
                 return p ? { ...n, x: p.x, y: p.y, updatedAt: Date.now() } : n;
             });
-            const g = moved.find((n) => n.id === groupId);
-            if (!g) return moved;
-            const kids = moved.filter((n) => n.groupId === groupId);
-            const b = groupBoundsOf(kids, visualH);
-            if (!b || !groupBoundsChanged({ x: g.x, y: g.y, w: g.w, h: g.h }, b)) return moved;
-            return moved.map((n) => (n.id === groupId ? { ...n, ...b, updatedAt: Date.now() } : n));
-        });
-        onSave();
-    };
-
-    /**
-     * ★ 2026-11-21 **组内成员对齐**（等价小云雀 alignNodes 的 6 方向）。
-     *   算位移 → 写回 → 重算组框。
-     */
-    const alignGroupContents = (groupId: string, direction: AlignDirection) => {
-        if (!canEdit) return;
-        const members = nodes.filter((n) => n.groupId === groupId && n.kind !== "group");
-        if (members.length < 2) {
-            setToast("至少需要两个节点才能对齐");
-            return;
-        }
-        const visualH = (n: NodeModel) => visualHeightOf(n, measured[n.id] ?? null);
-        const rects = members.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: visualH(n) }));
-        const deltas = alignDeltas(rects, direction);
-        if (!deltas.length) return;
-        const dById = new Map(deltas.map((d) => [d.id, d]));
-
-        setNodes((prev) => {
-            const moved = prev.map((n) => {
-                const d = dById.get(n.id);
-                return d ? { ...n, x: n.x + d.dx, y: n.y + d.dy, updatedAt: Date.now() } : n;
-            });
+            /* ★ 等价 Q(nodes, parentId)：排完必须重算组框 */
             const g = moved.find((n) => n.id === groupId);
             if (!g) return moved;
             const kids = moved.filter((n) => n.groupId === groupId);
@@ -2946,6 +2971,10 @@ export function EditorStage({
                                     onToggleCollapse={n.kind === "group" ? () => toggleGroupCollapsed(n.id) : undefined}
                                     /* ★ 2026-11-21 背景色：色板与便签共用 STICKY_COLORS，在面板里选 */
                                     onPickGroupBackground={n.kind === "group" ? (colorId: string) => setGroupBackground(n.id, colorId) : undefined}
+                /* ★ 2026-11-21 整理下拉：按选定布局排列（不等价于右键「整理」的网格树形）*/
+                onArrangeByLayout={n.kind === "group" ? (layout) => arrangeGroupContentsByLayout(n.id, layout) : undefined}
+                /* ★ 2026-11-21 解组：散开容器、成员保留 */
+                onUngroup={n.kind === "group" ? () => { setSelection([n.id]); ungroupSelection(); } : undefined}
                                     /*
                                      * ★ 2026-11-17 便签换色（标的 `o9` L54211）。
                                      * 判据照标的：文档可写 + 是便签 + 颜色确实变了。
@@ -3103,43 +3132,7 @@ export function EditorStage({
              * 菜单内容随选中节点变化：下游项由 downstreamOptionsOf 按该节点的
              * 下游规则派生（规则只在 businessFlow.allowedDownstreamOf 一处）。
              */}
-            {/*
-              * ★ 2026-11-21 选中组的浮出工具条（等价小云雀 selectionToolbar，样式对齐项目）。
-              *
-              * 显示条件（三个都要满足）：
-              *   ① 恰好选中 1 张卡
-              *   ② 这张卡是组
-              *   ③ 不是右键菜单态（右键菜单已有自己的入口，两者不重叠）
-              *
-              * 位置：组框中心 → 屏幕坐标，工具条自己往上偏 12px 居中。
-              *   换算用与画布同一套公式（视口 scale + 偏移 + 边距），
-              *   不在这里新造一套坐标变换。
-              */}
-            {(() => {
-                if (selection.length !== 1) return null;
-                const g = nodes.find((n) => n.id === selection[0] && n.kind === "group");
-                if (!g) return null;
-                /* 组框中心（世界坐标）→ 屏幕坐标（与 useConnectionPainter 的 toLocal 同式）*/
-                const cx = (g.x + g.w / 2) * viewport.scale + viewport.x + canvasMargin(size.w, size.h);
-                const cy = g.y * viewport.scale + viewport.y + canvasMargin(size.w, size.h);
-                return (
-                    <SelectionToolbar
-                        group={g}
-                        screenX={cx}
-                        screenY={cy}
-                        canEdit={canEdit}
-                        onToggleCollapse={() => toggleGroupCollapsed(g.id)}
-                        onSetBackground={(color) => setGroupBackground(g.id, color)}
-                        onArrange={(layout) => arrangeGroupContentsByLayout(g.id, layout)}
-                        onAlign={(dir) => alignGroupContents(g.id, dir)}
-                        onUngroup={() => {
-                            /* ungroupSelection 直接读当前 selection */
-                            setSelection([g.id]);
-                            ungroupSelection();
-                        }}
-                    />
-                );
-            })()}
+            
             {menuArrange && menuPos ? (
                 <SelectionMenu
                     count={selection.length}
