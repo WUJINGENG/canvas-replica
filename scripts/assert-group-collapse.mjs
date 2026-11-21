@@ -143,8 +143,19 @@ var BUSINESS_FLOW = {
 };
 
 // src/app/editor/business/groupRules.ts
-var GROUP_COLLAPSED_H = 40;
+var GROUP_COLLAPSED_H = 172;
 var GROUP_COLLAPSED_MIN_W = 200;
+var GROUP_BACKGROUND_PALETTE = [
+  { id: "default", label: "\u9ED8\u8BA4\u80CC\u666F\u8272", swatchColor: "#E8E8E8" },
+  { id: "red", label: "\u7EA2\u8272", color: "#964243", swatchColor: "#964243" },
+  { id: "brown", label: "\u68D5\u8272", color: "#834915", swatchColor: "#834915" },
+  { id: "olive", label: "\u6A44\u6984", color: "#8F8030", swatchColor: "#8F8030" },
+  { id: "green", label: "\u7EFF\u8272", color: "#3D7344", swatchColor: "#3D7344" },
+  { id: "teal", label: "\u9752\u8272", color: "#337282", swatchColor: "#337282" },
+  { id: "blue", label: "\u84DD\u8272", color: "#2B5284", swatchColor: "#2B5284" },
+  { id: "purple", label: "\u7D2B\u8272", color: "#763886", swatchColor: "#763886" }
+];
+var GROUP_BACKGROUND_OPACITY = 0.3;
 function groupDisplayOf(node) {
   const biz = node.params?.business;
   if (!biz || typeof biz !== "object") return {};
@@ -175,6 +186,11 @@ function groupCollapseGeometry(args) {
       bounds: {
         x: current.x,
         y: current.y,
+        /*
+         * ★ 用户决策「宽度不变」：折叠只压高度，宽度沿用当前 w。
+         *   （小云雀是固定 320，我们的卡片宽度差异大，硬套会让窄组变宽、宽组变窄）
+         *   MIN_W 只在极端兜底：组被压得比标题还窄时撑一下。
+         */
         w: Math.max(GROUP_COLLAPSED_MIN_W, current.w),
         h: GROUP_COLLAPSED_H
       },
@@ -187,9 +203,25 @@ function groupCollapseGeometry(args) {
   delete nextDisplay.expandedSize;
   return { bounds: { ...target }, display: nextDisplay };
 }
-function groupBackgroundOf(display, palette) {
+function groupBackgroundOf(display, palette = GROUP_BACKGROUND_PALETTE) {
   if (!display.background) return null;
-  return palette.find((c) => c.id === display.background)?.background ?? null;
+  const hit = palette.find((c) => c.id === display.background);
+  return hit?.color ?? null;
+}
+function groupBackgroundOptionOf(color, palette = GROUP_BACKGROUND_PALETTE) {
+  const fallback = palette[0];
+  if (!color) return fallback;
+  const norm = color.trim().toLowerCase();
+  return palette.find((c) => c.color && c.color.toLowerCase() === norm) ?? fallback;
+}
+function isSafeGroupBackground(value) {
+  if (typeof value !== "string") return false;
+  const t = value.trim();
+  if (!t || t.length > 128) return false;
+  if (/(?:url|var|image-set)\s*\(/i.test(t)) return false;
+  return /^(#[0-9a-f]{3,8}|rgba?\([^)]*\)|hsla?\([^)]*\)|hwb\([^)]*\)|lab\([^)]*\)|lch\([^)]*\)|oklab\([^)]*\)|oklch\([^)]*\)|color\([^)]*\)|transparent|currentcolor)$/i.test(
+    t
+  );
 }
 
 // scripts/assert-group-collapse.ts
@@ -275,20 +307,38 @@ var nodeWith = (group) => ({ params: { business: { group } } });
 }
 {
   const legend = [
-    { id: "yellow", background: "#fff1a8" },
-    { id: "blue", background: "#cde7ff" }
+    { id: "default", swatchColor: "#E8E8E8" },
+    { id: "blue", color: "#2B5284", swatchColor: "#2B5284" }
   ];
-  ok("D1 \u2605\u6309 id \u67E5\u51FA\u989C\u8272\uFF08\u5B58 id \u4E0D\u5B58 RGB\uFF09", groupBackgroundOf({ background: "blue" }, legend) === "#cde7ff");
-  ok("D2 \u672A\u8BBE\u8272 \u2192 null\uFF08\u8D70\u539F\u5E95\u8272\uFF09", groupBackgroundOf({}, legend) === null);
+  ok("D1 \u2605\u6309 id \u67E5\u51FA\u8272\u503C\uFF08\u5B58 id \u4E0D\u5B58 RGB\uFF09", groupBackgroundOf({ background: "blue" }, legend) === "#2B5284");
+  ok("D2 \u672A\u8BBE\u8272 \u2192 null\uFF08\u8D70\u9ED8\u8BA4\u5E95\u8272\uFF09", groupBackgroundOf({}, legend) === null);
   ok("D3 \u672A\u77E5 id \u2192 null\uFF08\u4E0D\u5D29\uFF09", groupBackgroundOf({ background: "nope" }, legend) === null);
-  const menu = strip(read("src/app/editor/nodes/CardQuickMenu.tsx"));
-  ok("D4 \u2605\u7EC4\u4E0E\u4FBF\u7B7E\u5171\u7528 STICKY_COLORS", /STICKY_COLORS\.map/.test(menu) && /groupColorRow/.test(menu));
-  ok("D5 \u7EC4\u8272\u677F\u591A\u4E00\u4E2A\u300C\u65E0\u300D\u6309\u94AE\uFF08\u7EC4\u53EF\u4EE5\u6CA1\u5E95\u8272\uFF09", /sticky-color-none/.test(menu));
-  ok("D6 \u4FBF\u7B7E\u8272\u677F\u6CA1\u6709\u300C\u65E0\u300D\u6309\u94AE\uFF08\u4FBF\u7B7E\u5FC5\u987B\u6709\u989C\u8272\uFF09", (() => {
-    const sticky = menu.slice(menu.indexOf("const stickyRow"), menu.indexOf("const groupColorRow"));
-    return sticky.length > 0 && !/sticky-color-none/.test(sticky);
-  })());
-  ok("D7 \u7A7A\u5B57\u7B26\u4E32 = \u6E05\u9664\u80CC\u666F", /onPickGroupBackground\?\.\(""\)/.test(menu));
+  ok("D3.1 default \u9879\u65E0 color \u2192 null\uFF08= \u6E05\u9664\uFF09", groupBackgroundOf({ background: "default" }, legend) === null);
+  ok("D3.2 \u2605\u8272\u677F 8 \u9879\uFF08\u7B49\u4EF7\u5C0F\u4E91\u96C0 h7\uFF09", GROUP_BACKGROUND_PALETTE.length === 8, GROUP_BACKGROUND_PALETTE.length);
+  ok("D3.3 default \u65E0 color\uFF08= \u6E05\u9664\uFF09", GROUP_BACKGROUND_PALETTE[0].color === void 0);
+  ok("D3.4 \u5176\u4F59 7 \u9879\u90FD\u6709 color", GROUP_BACKGROUND_PALETTE.slice(1).every((c) => !!c.color));
+  ok(
+    "D3.5 \u2605\u8272\u503C\u4E0E\u6E90\u7801\u9010\u5B57\u4E00\u81F4\uFF08olive #8F8030\uFF09",
+    GROUP_BACKGROUND_PALETTE.find((c) => c.id === "olive")?.color === "#8F8030"
+  );
+  ok(
+    "D3.6 \u2605\u8272\u503C\u4E0E\u6E90\u7801\u9010\u5B57\u4E00\u81F4\uFF08blue #2B5284\uFF09",
+    GROUP_BACKGROUND_PALETTE.find((c) => c.id === "blue")?.color === "#2B5284"
+  );
+  ok("D3.7 \u80CC\u666F\u900F\u660E\u5EA6 = 0.3\uFF08\u5C0F\u4E91\u96C0\u5B9E\u6D4B\uFF09", GROUP_BACKGROUND_OPACITY === 0.3);
+  ok("D3.8 \u53CD\u67E5\uFF1A\u8272\u503C\u5339\u914D\u5230\u5BF9\u5E94\u9879", groupBackgroundOptionOf("#2B5284", legend).id === "blue");
+  ok("D3.9 \u53CD\u67E5\uFF1A\u672A\u8BBE\u8272 \u2192 default", groupBackgroundOptionOf(null, legend).id === "default");
+  ok("D3.10 \u53CD\u67E5\uFF1A\u672A\u77E5\u8272 \u2192 default", groupBackgroundOptionOf("#123456", legend).id === "default");
+  ok("D3.11 \u2605\u62D2\u7EDD url() \u6CE8\u5165", !isSafeGroupBackground("url(javascript:alert(1))"));
+  ok("D3.12 \u2605\u62D2\u7EDD var() \u6CE8\u5165", !isSafeGroupBackground("var(--x)"));
+  ok("D3.13 \u62D2\u7EDD\u8D85\u957F", !isSafeGroupBackground("#" + "a".repeat(200)));
+  ok("D3.14 \u63A5\u53D7\u5408\u6CD5 hex", isSafeGroupBackground("#964243"));
+  ok("D3.15 \u63A5\u53D7 rgba", isSafeGroupBackground("rgba(0,0,0,0.3)"));
+  ok("D3.16 \u63A5\u53D7 transparent", isSafeGroupBackground("transparent"));
+  const rules = strip(read("src/app/editor/business/groupRules.ts"));
+  ok("D4 \u2605\u7EC4\u8272\u677F\u72EC\u7ACB\uFF0C\u4E0D\u5F15\u7528 STICKY_COLORS", !/STICKY_COLORS/.test(rules));
+  ok("D5 \u2605\u8272\u677F\u5B9A\u4E49\u5728\u89C4\u5219\u5C42\uFF08\u552F\u4E00 owner\uFF09", /GROUP_BACKGROUND_PALETTE/.test(rules));
+  ok("D6 \u80CC\u666F\u900F\u660E\u5EA6\u63D0\u6210\u5E38\u91CF", /GROUP_BACKGROUND_OPACITY/.test(rules));
 }
 {
   const stage = strip(read("src/app/editor/EditorStage.tsx"));

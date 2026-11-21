@@ -29,6 +29,10 @@ import {
     groupBackgroundOf,
     GROUP_COLLAPSED_H,
     GROUP_COLLAPSED_MIN_W,
+    GROUP_BACKGROUND_PALETTE,
+    GROUP_BACKGROUND_OPACITY,
+    groupBackgroundOptionOf,
+    isSafeGroupBackground,
     type GroupBounds,
 } from "@/app/editor/business/groupRules";
 
@@ -127,25 +131,50 @@ const nodeWith = (group: unknown) => ({ params: { business: { group } } });
     ok("C6 组卡有折叠态类名", /group-node-collapsed/.test(gnode));
 }
 
-/* ═══ D 背景色（与便签共用色板）═══ */
+/* ═══ D 背景色（小云雀 8 色板，独立于便签）═══ */
 {
+    /*
+     * ★ 2026-11-21 用户第二次决策：「背景色用小云雀的」。
+     *   上一版我按「与便签共用」实现（6 个浅色 #fff1a8…），是错的。
+     *   小云雀是 8 个深色（#964243…），为 30% 透明叠加设计，与便签纸色语义不同。
+     */
     const legend = [
-        { id: "yellow", background: "#fff1a8" },
-        { id: "blue", background: "#cde7ff" },
+        { id: "default", swatchColor: "#E8E8E8" },
+        { id: "blue", color: "#2B5284", swatchColor: "#2B5284" },
     ];
-    ok("D1 ★按 id 查出颜色（存 id 不存 RGB）", groupBackgroundOf({ background: "blue" }, legend) === "#cde7ff");
-    ok("D2 未设色 → null（走原底色）", groupBackgroundOf({}, legend) === null);
+    ok("D1 ★按 id 查出色值（存 id 不存 RGB）", groupBackgroundOf({ background: "blue" }, legend) === "#2B5284");
+    ok("D2 未设色 → null（走默认底色）", groupBackgroundOf({}, legend) === null);
     ok("D3 未知 id → null（不崩）", groupBackgroundOf({ background: "nope" }, legend) === null);
+    ok("D3.1 default 项无 color → null（= 清除）", groupBackgroundOf({ background: "default" }, legend) === null);
 
-    /* 关键：色板必须与便签同一张（用户口径「用便签节点的颜色共用」）*/
-    const menu = strip(read("src/app/editor/nodes/CardQuickMenu.tsx"));
-    ok("D4 ★组与便签共用 STICKY_COLORS", /STICKY_COLORS\.map/.test(menu) && /groupColorRow/.test(menu));
-    ok("D5 组色板多一个「无」按钮（组可以没底色）", /sticky-color-none/.test(menu));
-    ok("D6 便签色板没有「无」按钮（便签必须有颜色）", (() => {
-        const sticky = menu.slice(menu.indexOf("const stickyRow"), menu.indexOf("const groupColorRow"));
-        return sticky.length > 0 && !/sticky-color-none/.test(sticky);
-    })());
-    ok("D7 空字符串 = 清除背景", /onPickGroupBackground\?\.\(""\)/.test(menu));
+    /* 色板完整性：8 项、default 无 color、其余 7 个有 color */
+    ok("D3.2 ★色板 8 项（等价小云雀 h7）", GROUP_BACKGROUND_PALETTE.length === 8, GROUP_BACKGROUND_PALETTE.length);
+    ok("D3.3 default 无 color（= 清除）", (GROUP_BACKGROUND_PALETTE[0] as { color?: string }).color === undefined);
+    ok("D3.4 其余 7 项都有 color", GROUP_BACKGROUND_PALETTE.slice(1).every((c) => !!c.color));
+    ok("D3.5 ★色值与源码逐字一致（olive #8F8030）",
+        GROUP_BACKGROUND_PALETTE.find((c) => c.id === "olive")?.color === "#8F8030");
+    ok("D3.6 ★色值与源码逐字一致（blue #2B5284）",
+        GROUP_BACKGROUND_PALETTE.find((c) => c.id === "blue")?.color === "#2B5284");
+    ok("D3.7 背景透明度 = 0.3（小云雀实测）", GROUP_BACKGROUND_OPACITY === 0.3);
+
+    /* 反查：色值 → 色板项（弹窗高亮用）*/
+    ok("D3.8 反查：色值匹配到对应项", groupBackgroundOptionOf("#2B5284", legend).id === "blue");
+    ok("D3.9 反查：未设色 → default", groupBackgroundOptionOf(null, legend).id === "default");
+    ok("D3.10 反查：未知色 → default", groupBackgroundOptionOf("#123456", legend).id === "default");
+
+    /* 安全校验（等价小云雀 HB，防 CSS 注入）*/
+    ok("D3.11 ★拒绝 url() 注入", !isSafeGroupBackground("url(javascript:alert(1))"));
+    ok("D3.12 ★拒绝 var() 注入", !isSafeGroupBackground("var(--x)"));
+    ok("D3.13 拒绝超长", !isSafeGroupBackground("#" + "a".repeat(200)));
+    ok("D3.14 接受合法 hex", isSafeGroupBackground("#964243"));
+    ok("D3.15 接受 rgba", isSafeGroupBackground("rgba(0,0,0,0.3)"));
+    ok("D3.16 接受 transparent", isSafeGroupBackground("transparent"));
+
+    /* 色板不再引用便签 STICKY_COLORS */
+    const rules = strip(read("src/app/editor/business/groupRules.ts"));
+    ok("D4 ★组色板独立，不引用 STICKY_COLORS", !/STICKY_COLORS/.test(rules));
+    ok("D5 ★色板定义在规则层（唯一 owner）", /GROUP_BACKGROUND_PALETTE/.test(rules));
+    ok("D6 背景透明度提成常量", /GROUP_BACKGROUND_OPACITY/.test(rules));
 }
 
 /* ═══ E 动作接线 ═══ */

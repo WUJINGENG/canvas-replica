@@ -162,18 +162,72 @@ export function groupBoundsChanged(current: GroupBounds, next: GroupBounds, eps 
  *   小云雀专门存 expandedSize 就是为这个。照搬。
  * ══════════════════════════════════════════════════════════════════ */
 
-/** 折叠后组卡的高度（只剩标题栏；小云雀同类做法，值取标题+内边距）*/
-export const GROUP_COLLAPSED_H = 40;
-/** 折叠后组卡的最小宽度（至少能看见标题与图标）*/
+/**
+ * 折叠后组卡的高度。
+ *
+ * ★ 2026-11-21 用户决策：「折叠尺寸按我们卡片设计」（不硬套小云雀的 320×180）
+ *   我们的组标题栏是 52px（`.group-node-head`），预览区留 120px → 172。
+ *   高度必须**写在这里**，因为 groupCollapseGeometry 要拿它算组框；
+ *   渲染层（GroupNode / CSS）只能消费，不能再定义一份。
+ */
+export const GROUP_COLLAPSED_H = 172;
+/**
+ * 折叠后组卡的最小宽度。
+ *
+ * ★ 用户决策：「宽度不变」——
+ *   折叠只压高度，宽度沿用组当前 w。这个常量只在**极端情况**兜底
+ *   （组宽被压到小于标题所需时），不参与正常路径。
+ */
 export const GROUP_COLLAPSED_MIN_W = 200;
 
-/** 组的展示状态（存在 node.params.business 上）*/
+/**
+ * ★ 2026-11-21 组背景色板（等价小云雀模块 509171 的 h7 数组）。
+ *
+ * 用户决策：「用小云雀的」。
+ * 8 个色 + default（无 color 字段 = 清除），色值与源码逐字一致：
+ *   default/red/brown/olive/green/teal/blue/purple
+ *
+ * ⚠ 为什么不与便签共用 STICKY_COLORS：
+ *   便签是 6 个浅色（#fff1a8 等，为可读文本设计的纸色），
+ *   组背景是 8 个深色（#964243 等，为 30% 透明叠加设计的底色）。
+ *   两套色板语义不同，混用会让组背景看起来像"贴了张便签"。
+ *   上一版我按"共用"实现是错的，已按用户第二次决策改为独立色板。
+ *
+ * `swatchColor` 是色块展示色；`color` 是实际写入值（default 没有 color = 清除）。
+ */
+export const GROUP_BACKGROUND_PALETTE = [
+    { id: "default", label: "默认背景色", swatchColor: "#E8E8E8" },
+    { id: "red", label: "红色", color: "#964243", swatchColor: "#964243" },
+    { id: "brown", label: "棕色", color: "#834915", swatchColor: "#834915" },
+    { id: "olive", label: "橄榄", color: "#8F8030", swatchColor: "#8F8030" },
+    { id: "green", label: "绿色", color: "#3D7344", swatchColor: "#3D7344" },
+    { id: "teal", label: "青色", color: "#337282", swatchColor: "#337282" },
+    { id: "blue", label: "蓝色", color: "#2B5284", swatchColor: "#2B5284" },
+    { id: "purple", label: "紫色", color: "#763886", swatchColor: "#763886" },
+] as const;
+
+/**
+ * 组背景色的不透明度。
+ *
+ * ★ 小云雀实测：展开态 surface 的 `opacity: 0.3`；
+ *   折叠态走 `::before` 伪元素 + `--xyq-collapsed-group-background-opacity: 0.3`。
+ *   两态同一个值，所以提成常量，避免渲染层写两次。
+ */
+export const GROUP_BACKGROUND_OPACITY = 0.3;
+
+/**
+ * 组背景色默认底色（小云雀 `--xyq-group-node-surface-bg: #4848490a`）。
+ * 没设颜色时用这个 —— 比全透明多一点层次，让组框在浅色画布上仍可辨识。
+ */
+export const GROUP_SURFACE_DEFAULT_BG = "rgba(72, 72, 73, 0.04)";
+
+/** 组的展示状态（存在 node.params.business.group 上）*/
 export type GroupDisplay = {
     /** 是否折叠。undefined/false = 展开 */
     collapsed?: boolean;
     /** 折叠前的尺寸，展开时恢复。只在折叠期间有意义 */
     expandedSize?: GroupBounds;
-    /** 背景色 id（与便签共用 STICKY_COLORS 的 id 集合）*/
+    /** 背景色 id（GROUP_BACKGROUND_PALETTE 的 id）*/
     background?: string;
 };
 
@@ -230,6 +284,11 @@ export function groupCollapseGeometry(args: {
             bounds: {
                 x: current.x,
                 y: current.y,
+                /*
+                 * ★ 用户决策「宽度不变」：折叠只压高度，宽度沿用当前 w。
+                 *   （小云雀是固定 320，我们的卡片宽度差异大，硬套会让窄组变宽、宽组变窄）
+                 *   MIN_W 只在极端兜底：组被压得比标题还窄时撑一下。
+                 */
                 w: Math.max(GROUP_COLLAPSED_MIN_W, current.w),
                 h: GROUP_COLLAPSED_H,
             },
@@ -246,10 +305,58 @@ export function groupCollapseGeometry(args: {
     return { bounds: { ...target }, display: nextDisplay };
 }
 
-/** 背景色 id → 实际颜色（与便签共用同一张色板，见 nodes/CardQuickMenu.STICKY_COLORS）*/
-export function groupBackgroundOf(display: GroupDisplay, palette: readonly { id: string; background: string }[]): string | null {
+/**
+ * 背景色 id → 实际色值（等价小云雀的 kV/BK 查找）。
+ *
+ * @param display 组展示状态
+ * @param palette 色板；默认用 GROUP_BACKGROUND_PALETTE
+ * @returns 色值字符串；未设色或 id 不认识 → null（渲染层走默认底色）
+ *
+ * ⚠ 与上一版的差异：色板字段名从 `background` 改为 `color`（对齐小云雀 h7 的字段名），
+ *   且 default 项没有 `color`，所以查不到 → null → 走 GROUP_SURFACE_DEFAULT_BG。
+ */
+export function groupBackgroundOf(
+    display: GroupDisplay,
+    palette: readonly { id: string; color?: string }[] = GROUP_BACKGROUND_PALETTE,
+): string | null {
     if (!display.background) return null;
-    return palette.find((c) => c.id === display.background)?.background ?? null;
+    const hit = palette.find((c) => c.id === display.background);
+    return hit?.color ?? null;
+}
+
+/**
+ * 色值 → 色板项（等价小云雀的 kV：反查当前色属于哪个预设）。
+ * 用于弹窗里高亮"当前选中项"。
+ *
+ * @returns 匹配项；色值非法或不匹配任何预设 → default 项
+ */
+export function groupBackgroundOptionOf(
+    color: string | null | undefined,
+    palette: readonly { id: string; color?: string }[] = GROUP_BACKGROUND_PALETTE,
+): { id: string; color?: string } {
+    const fallback = palette[0] as { id: string; color?: string };
+    if (!color) return fallback;
+    const norm = color.trim().toLowerCase();
+    return (palette.find((c) => c.color && c.color.toLowerCase() === norm) ?? fallback) as {
+        id: string;
+        color?: string;
+    };
+}
+
+/**
+ * 校验颜色值是否可安全写入（等价小云雀的 HB）。
+ *
+ * 拒绝 `url(` / `var(` / `image-set(` —— 这三个能把 CSS 注入进 style，
+ * 小云雀原式就是这么防的（见模块 509171 的正则）。
+ */
+export function isSafeGroupBackground(value: unknown): value is string {
+    if (typeof value !== "string") return false;
+    const t = value.trim();
+    if (!t || t.length > 128) return false;
+    if (/(?:url|var|image-set)\s*\(/i.test(t)) return false;
+    return /^(#[0-9a-f]{3,8}|rgba?\([^)]*\)|hsla?\([^)]*\)|hwb\([^)]*\)|lab\([^)]*\)|lch\([^)]*\)|oklab\([^)]*\)|oklch\([^)]*\)|color\([^)]*\)|transparent|currentcolor)$/i.test(
+        t,
+    );
 }
 
 /** 一张卡的矩形（高度必须用视觉高度，标的 `rn(t)`；用 node.h 会算错折叠卡）*/
