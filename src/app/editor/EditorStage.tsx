@@ -73,6 +73,7 @@ import { pickLinkPorts, upstreamPortsOf, downstreamPortsOf } from "./business/co
  *   归属变化的传播走 flow/canvasChange.ts 的 diffGroupMembership（见下方传播 effect）。 */
 import { evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, wouldCycle, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf, isGroupCollapsed, groupDisplayOf, groupCollapseGeometry, isSafeGroupBackground, GROUP_PAD, GROUP_HEAD } from "./business/groupRules";
 import { canvasAutoLayout } from "./business/canvasAutoLayout";
+import { fitViewportOf } from "./business/viewportFit";
 import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
@@ -2157,6 +2158,41 @@ export function EditorStage({
      * @param scopeIds 作用域（不传 = 当前选中；空数组 = 全画布）
      */
     /**
+     * 把视口适配到一批卡片（小云雀 `eH` / `camera.fitView` 的等价实现）。
+     *
+     * 源码依据（`_xiaoyunque/all/302758.a7a34d6c3d.js` @11359363，整理入口）：
+     *   r.commands.autoLayoutNodes({ strategy: t }).status !== "aborted"
+     *     && (t === "directed-cluster" || t === "horizontal-directed-cluster" || t === "vertical-directed-cluster")
+     *     && e.camera?.fitView({ nodeIds: 所有顶层节点, padding: 0.18, duration: 220, maxZoom: a.k9 })
+     *
+     * 常量（模块 732795）：k9 = i(1) = 1.4，而 `l(e) = round(e / 1.4 * 100)+"%"` → 1.4 是 UI 的 100%。
+     * 我们 scale 1 = 100%，所以 maxZoom 1.4 → **maxScale 1.0**（单位换算，见 viewportFit 头注释）。
+     *
+     * ⚠ 关于 `duration: 220`：我们的视口是 `useState<Viewport>`，没有过渡层；
+     *   硬做 rAF 插值会和用户拖拽/缩放抢同一个 state（动画把用户的输入覆盖回去）。
+     *   所以这里**跳变**（duration 视为 0），效果是"一次性拉正"而不是平滑推进。
+     *   放大本身仍然发生 —— 它来自 scale 从当前值变成"内容刚好占 73.5%"那个值。
+     */
+    const fitViewToCards = (ids: readonly string[], opts?: { padding?: number; maxScale?: number }) => {
+        const el = stageRef.current;
+        if (!el || !ids.length) return;
+        const byId = new Map(nodes.map((n) => [n.id, n]));
+        const rects = ids
+            .map((id) => byId.get(id))
+            .filter((n): n is NodeModel => !!n)
+            .map((n) => ({ x: n.x, y: n.y, w: n.w, h: visualHeightOf(n, measured[n.id] ?? null) }));
+        const target = fitViewportOf({
+            width: el.clientWidth,
+            height: el.clientHeight,
+            rects,
+            padding: opts?.padding ?? 0.18,
+            maxScale: opts?.maxScale ?? 1.0,
+        });
+        if (!target) return;
+        setViewport(target);
+    };
+
+    /**
      * 画布级一键整理 —— **小云雀 autoLayoutNodes 的等价实现**（唯一模式）。
      *
      * ★ 2026-11-22 用户决定：
@@ -2233,6 +2269,11 @@ export function EditorStage({
             });
         });
         setToast(`已整理 ${positions.size} 个节点`);
+        /*
+         * ★ 整理后视口适配（小云雀紧接着 fitView）。目标 = 所有**顶层**节点，
+         *   不是本次整理的作用域 —— 源码里就是 `filter(parentId === null)` 全集。
+         */
+        fitViewToCards(nodes.filter((n) => !n.groupId).map((n) => n.id));
         onSave();
     };
 

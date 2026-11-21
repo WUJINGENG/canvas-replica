@@ -751,8 +751,26 @@ export function canvasAutoLayout(
     options?: AutoLayoutOptions,
     axis: AutoLayoutAxis = "horizontal",
 ): AutoLayoutPositions | undefined {
-    /* 作用域：没传 → 顶层（无 groupId）；传了 → 去掉「祖先也在集合里」的（照抄 cc） */
+    /*
     const nodeById = new Map(nodes.map((n) => [n.id, n] as const));
+
+     * 作用域 —— 照抄小云雀 `autoLayoutNodes` 的 c 计算：
+     *
+     *   c = (r = d.nodes, n = t?.ids,
+     *        s = n?.length ? cc(r, n) : Object.values(r).filter(e => null === e.parentId).map(e => e.id),
+     *        l = new Set,
+     *        s.filter(e => { const t = r[e];
+     *            return !(!t || null !== t.parentId || l.has(e)) && (l.add(e), !0) })
+     *         .sort((e, t) => o(r[e], r[t])))
+     *
+     * 三个要点（我第一版漏了前两个）：
+     *   ① 无论有没有传 ids，**最终都只保留顶层**（`null !== t.parentId` 就丢掉）
+     *      —— 传进来的 ids 若含组内成员，它们不该直接参与顶层布局（成员是跟着组走的）
+     *   ② 去重（`l.add(e)`）
+     *   ③ 按 `o` 排序（order → y → x → id）；我们没有 order 字段，退化为 y/x/id
+     */
+    const nodeById = new Map(nodes.map((n) => [n.id, n] as const));
+
     let scope: string[];
     if (scopeIds && scopeIds.length) {
         const wanted = new Set(scopeIds);
@@ -767,7 +785,20 @@ export function canvasAutoLayout(
             return true;
         });
     } else {
-        scope = nodes.filter((n) => !n.groupId).map((n) => n.id);
+        scope = nodes.map((n) => n.id);
+    }
+    /* ① 只保留顶层 + ② 去重 + ③ 按 o 排序（照抄上面那段） */
+    {
+        const seenScope = new Set<string>();
+        scope = scope
+            .filter((id) => {
+                const n = nodeById.get(id);
+                if (!n || n.groupId) return false;
+                if (seenScope.has(id)) return false;
+                seenScope.add(id);
+                return true;
+            })
+            .sort((a, b) => compareNode(nodeById.get(a)!, nodeById.get(b)!));
     }
     if (scope.length < 2) return undefined;
 
