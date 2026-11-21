@@ -127,10 +127,26 @@ export function ReviewNode({ node }: NodeBodyProps) {
                     doc.patchNodes?.((prev) => commitTableRows(prev, node.id, rows, patch))
                 }
                 /**
-                 * 点行 → 让画布高亮"这行的来源"（图片卡据此在图上亮出文字框）。
-                 * 用料表早就有这条链路，核对表以前没接 → 点行看不出任何反应。
+                 * 行选中变化 → 让画布高亮"这行的来源"（图片卡据此在图上亮出文字框）。
+                 *
+                 * ★ 2026-11-21 语义扩成"选中变化"（用户定甲：highlightedRid 为唯一真相）：
+                 *   · rowIndex = 数字 → 选中了这一行（进入核对模式）
+                 *   · rowIndex = null → 选中被清空/多选（**退出核对模式**）
+                 *
+                 * 为什么 null 也要处理：表格里取消选中（Esc / 点别处 / 删行后清空）时，
+                 *   若不上报 null，画布会一直挂着高亮 + 放大窗 —— 表格里早就没选中了。
+                 *   这就是用户问的「选中行取消后，是不是也就退出核对模式」的正解。
+                 *
+                 * ⚠ 用 highlightRid 的"设值"语义，不要用 toggle：
+                 *   highlightRid 内部是 `prev === rid ? null : rid`（画布侧 toggle），
+                 *   这里传 null 表示清空，与"再点同一行"是两条不同路径，不会互相抵消。
                  */
                 onRowClick={(rowIndex) => {
+                    /* null = 退出核对（清空画布高亮）*/
+                    if (rowIndex === null) {
+                        doc.highlightRid?.("");
+                        return;
+                    }
                     const card = tableConfigOf(node).rowCards[rowIndex];
                     if (!card) return;
                     /* 溯源到真身（可能上面还有别的表）：真身行 id 就是高亮身份 */

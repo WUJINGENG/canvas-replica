@@ -1300,8 +1300,22 @@ export function EditorStage({
      *   · 点行只负责"高亮这条数据"，不动视角 —— 与 Figma/PS 的"单击只选中"一致。
      * 需要看图片时，用户自己拖画布或用底部"适应画布"，都是主动操作。
      */
+    /**
+     * ★ 2026-11-21 高亮身份（= 核对模式的唯一真相，用户定甲）。
+     *
+     * 三种调用意图，必须分清（原来只有 toggle 一种，导致"关窗连带清选中"等错乱）：
+     *   · 传具体 rid  → **设值**（进入/切换核对行）。与当前相同则保持，不 toggle。
+     *   · 传 "" / null → **清空**（退出核对模式）。
+     *   · 传相同 rid 且不是来自"用户再点同一行"时不要翻转。
+     *
+     * 为什么把 toggle 从函数里拿掉：
+     *   原来 `prev === rid ? null : rid` —— 任何"重复上报同一行"都会变成清空：
+     *     表格 effect 上报一次 + 行号 click 再报一次 = 开了又关（实测现象是"闪一下就没了"）。
+     *   而"用户再点同一行要取消"这个意图，本来就发生在**表格侧**（点行号 toggle 选中），
+     *   表格清空后通过 effect 上报 null 即可。画布侧只需"设值/清空"两件事。
+     */
     const handleHighlightRid = useCallback((rid: string) => {
-        setHighlightedRid((prev) => (prev === rid ? null : rid));
+        setHighlightedRid(rid ? rid : null);
     }, []);
     /**
      * ══════════ 数据变更 → 定向传播（2026-11-11，见 docs/数据流-变更传播与动效.md）══════════
@@ -2087,7 +2101,19 @@ export function EditorStage({
         cards: () => nodes.map(toSnapCard),
         selection: () => selection,
         onMarquee: setMarquee,
-        onSelection: setSelection,
+        /**
+         * ★ 2026-11-21 点画布空白 = 退出核对模式（用户定：取消路径 C）。
+         *
+         * 为什么挂在这里：`onSelection` 是画布"空白单击清选中"的**唯一入口**
+         *   （useViewportInteraction 的抓手态单击、以及拖框空白处都会走到它）。
+         * 在这里顺带清高亮身份，用户"点空白 → 放大窗消失/框消失"符合直觉；
+         * 不这么做就会留下"卡片没选中了、但放大窗还挂着"的错位状态。
+         */
+        onSelection: (ids) => {
+            setSelection(ids);
+            /* 选中被清空 → 同时退出核对模式（清高亮 = 门关闭）*/
+            if (ids.length === 0) setHighlightedRid(null);
+        },
         onSelect: setSelection,
         onDragStart: (ids) => {
             dragBase.current = Object.fromEntries(

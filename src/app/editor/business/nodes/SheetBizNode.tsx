@@ -189,7 +189,16 @@ export function SheetBizNode({ node }: NodeBodyProps) {
      * 实现交给画布层（它才持有全部节点与高亮状态），正文只上报"哪张表哪一行"。
      */
     const onRowClick = useCallback(
-        (rowIndex: number) => {
+        (rowIndex: number | null) => {
+            /*
+             * ★ 2026-11-21 语义扩成"选中变化"（与核对表一致，用户定甲）。
+             *   rowIndex = null → 选中被清空（Esc / 点空白 / 删行后）→ 退出高亮。
+             *   不上报 null 的话，用料表清掉选中后画布仍挂着模板图上的文字框。
+             */
+            if (rowIndex === null) {
+                doc.highlightRid?.("");
+                return;
+            }
             const row = rows[rowIndex];
             // 来源只从 sheetSourceOf 解（唯一实现）；人工行/格式不对 → 不高亮（不猜）
             if (!row) return;

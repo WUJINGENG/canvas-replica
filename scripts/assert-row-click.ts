@@ -63,9 +63,15 @@ const headBlock = (() => {
 
 /* ═══ B 行号格上报 ═══ */
 {
+    /*
+     * ★ 2026-11-21 架构再进一层：上报点从「行号格 click」收敛到
+     *   「selectedRows 变化的 effect」——因为行选中有 6 个写入口
+     *   （行号点选/Ctrl/Shift/右键/删行清空/关菜单清空），
+     *   逐处补必漏；effect 观察状态则一处不漏。
+     */
     ok("B0 找到行号格块", headBlock.length > 0);
-    ok("B1 ★行号格调 onRowClick（选中整行才弹）", /onRowClick\?\.\(rowIndex\)/.test(headBlock), "行号格 = 选中整行的唯一入口");
-    ok("B2 ★行号格点击不冒泡到 tr（stopPropagation）", /event\.stopPropagation\(\)/.test(headBlock), "否则 tr 的锚点逻辑也会跑");
+    ok("B1 ★行号格不再直接上报（避免与 effect 重复上报）", !/onRowClick\?\.\(rowIndex\)/.test(headBlock), "行号 click + effect 都报 = toggle 两次 = 开了又关");
+    ok("B2 ★上报收敛到 selectedRows 的 effect", /useEffect\(\(\) => \{[\s\S]{0,400}onRowClickRef\.current\?\.\(/.test(tsx), "6 个写入口一处不漏");
 }
 
 /* ═══ C 边界 ═══ */
@@ -92,9 +98,11 @@ const headBlock = (() => {
     ok("D1 核对表仍传 onRowClick", /onRowClick=\{/.test(review));
     ok("D2 核对表点行 → 高亮溯源到真身", /resolveTrueOwner/.test(review) && /highlightRid/.test(review));
 
-    /* 表内核只有**一处**上报点行（唯一 owner）*/
-    const hits = (tsx.match(/onRowClick\?\.\(/g) ?? []).length;
-    ok("D3 ★内核里只有一处上报点行（唯一 owner）", hits === 1, `实际 ${hits} 处`);
+    /* 表内核只有**一处**上报（effect 里的 onRowClickRef）*/
+    const hits = (tsx.match(/onRowClickRef\.current\?\.\(/g) ?? []).length;
+    ok("D3 ★内核里只有一处上报（effect，唯一 owner）", hits === 1, `实际 ${hits} 处`);
+    /* null 语义必须存在：清空选中要能退出核对模式 */
+    ok("D4 ★上报 null 表示退出核对（清空选中）", /onRowClickRef\.current\?\.\(idx >= 0 \? idx : null\)/.test(tsx));
 }
 
 console.log(`[点行出放大窗] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);

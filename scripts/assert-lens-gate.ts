@@ -120,7 +120,10 @@ const css = read("src/styles/canvas-app.css");
     ok("E14 stepZoom 下限不溢出", stepZoom(MIN_ZOOM, 1) === MIN_ZOOM);
 
     /* CSS：控制条样式存在 */
-    ok("E15 控制条有样式（.lens-window-zoombar）", /\.lens-window-zoombar\[data-v-11564ed9\]/.test(css));
+    /* ★ 2026-11-21 用户指出"造轮子"：两个控件合成一个胶囊，且不再有我造的白底方块按钮*/
+    ok("E15 单一胶囊（.lens-window-zoom 承载 − 4.0× ＋）", /\.lens-window-zoom\[data-v-11564ed9\]/.test(css));
+    ok("E16 ★删掉了自造的 zoom 工具条样式", !/\.lens-window-zoombar/.test(css) && !/\.lens-window-zoombtn/.test(css));
+    ok("E17 ★按钮无白底方块（沿用既有浮层语言）", /\.lens-zoom-btn\[data-v-11564ed9\] \{[\s\S]{0,200}background: transparent/.test(css));
 }
 
 console.log(`[核对模式门] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);

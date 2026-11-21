@@ -85,7 +85,9 @@ var css = read("src/styles/canvas-app.css");
   ok("E12 zoomToStore \u56FA\u5B9A\u4E00\u4F4D\u5C0F\u6570", zoomToStore(4) === "4.0", zoomToStore(4));
   ok("E13 stepZoom \u4E0A\u9650\u4E0D\u6EA2\u51FA", stepZoom(MAX_ZOOM, -1) === MAX_ZOOM);
   ok("E14 stepZoom \u4E0B\u9650\u4E0D\u6EA2\u51FA", stepZoom(MIN_ZOOM, 1) === MIN_ZOOM);
-  ok("E15 \u63A7\u5236\u6761\u6709\u6837\u5F0F\uFF08.lens-window-zoombar\uFF09", /\.lens-window-zoombar\[data-v-11564ed9\]/.test(css));
+  ok("E15 \u5355\u4E00\u80F6\u56CA\uFF08.lens-window-zoom \u627F\u8F7D \u2212 4.0\xD7 \uFF0B\uFF09", /\.lens-window-zoom\[data-v-11564ed9\]/.test(css));
+  ok("E16 \u2605\u5220\u6389\u4E86\u81EA\u9020\u7684 zoom \u5DE5\u5177\u6761\u6837\u5F0F", !/\.lens-window-zoombar/.test(css) && !/\.lens-window-zoombtn/.test(css));
+  ok("E17 \u2605\u6309\u94AE\u65E0\u767D\u5E95\u65B9\u5757\uFF08\u6CBF\u7528\u65E2\u6709\u6D6E\u5C42\u8BED\u8A00\uFF09", /\.lens-zoom-btn\[data-v-11564ed9\] \{[\s\S]{0,200}background: transparent/.test(css));
 }
 console.log(`[\u6838\u5BF9\u6A21\u5F0F\u95E8] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
 if (fail) process.exit(1);

@@ -30449,16 +30449,12 @@ function LensWindow(props) {
           /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("canvas", { ...V, ref: canvasRef, className: "lens-window-canvas", style: { width: size, height: size } }),
           !loaded && !failed ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { ...V, className: "lens-window-hint", children: "\u52A0\u8F7D\u4E2D\u2026" }) : null,
           failed ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { ...V, className: "lens-window-hint", children: "\u56FE\u7247\u52A0\u8F7D\u5931\u8D25" }) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { ...V, className: "lens-window-zoom", children: [
-            zoom.toFixed(1),
-            "\xD7"
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { ...V, className: "lens-window-zoombar", title: "\u6EDA\u8F6E\u7F29\u653E\uFF0C\u6216\u70B9 \u2212 / \uFF0B", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { ...V, className: "lens-window-zoom", title: "\u6EDA\u8F6E\u7F29\u653E\uFF0C\u6216\u70B9 \u2212 / \uFF0B", children: [
             /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
               "button",
               {
                 type: "button",
-                className: "lens-window-zoombtn",
+                className: "lens-zoom-btn",
                 "aria-label": "\u7F29\u5C0F",
                 onClick: (e) => {
                   e.stopPropagation();
@@ -30467,12 +30463,15 @@ function LensWindow(props) {
                 children: "\u2212"
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { ...V, className: "lens-window-zoomtip", children: "\u6EDA\u8F6E\u7F29\u653E" }),
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { ...V, className: "lens-zoom-value", children: [
+              zoom.toFixed(1),
+              "\xD7"
+            ] }),
             /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
               "button",
               {
                 type: "button",
-                className: "lens-window-zoombtn",
+                className: "lens-zoom-btn",
                 "aria-label": "\u653E\u5927",
                 onClick: (e) => {
                   e.stopPropagation();
@@ -32447,6 +32446,13 @@ function TableEditorCore({
   }, [columns.length, commitWithHistory, rows, selRect]);
   const [selectedRows, setSelectedRows] = (0, import_react21.useState)(() => /* @__PURE__ */ new Set());
   const rowShiftRef = (0, import_react21.useRef)(null);
+  const onRowClickRef = (0, import_react21.useRef)(onRowClick);
+  onRowClickRef.current = onRowClick;
+  (0, import_react21.useEffect)(() => {
+    const only = selectedRows.size === 1 ? [...selectedRows][0] : null;
+    const idx = only ? rows.findIndex((r2) => r2.rid === only) : -1;
+    onRowClickRef.current?.(idx >= 0 ? idx : null);
+  }, [selectedRows, rows]);
   const [editing, setEditing] = (0, import_react21.useState)(null);
   const editInputRef = (0, import_react21.useRef)(null);
   const caretAppliedRef = (0, import_react21.useRef)(false);
@@ -32640,6 +32646,11 @@ function TableEditorCore({
         }
         if (anchor) {
           clearSelection();
+          if (selectedRows.size) setSelectedRows(/* @__PURE__ */ new Set());
+          return true;
+        }
+        if (selectedRows.size) {
+          setSelectedRows(/* @__PURE__ */ new Set());
           return true;
         }
         return false;
@@ -32942,11 +32953,17 @@ function TableEditorCore({
         });
         return;
       }
+      if (selectedRows.size === 1 && selectedRows.has(rid)) {
+        setSelectedRows(/* @__PURE__ */ new Set());
+        rowShiftRef.current = null;
+        setRect(clickedIndex, 0, clickedIndex, columns.length - 1);
+        return;
+      }
       setSelectedRows(/* @__PURE__ */ new Set([rid]));
       rowShiftRef.current = rid;
       setRect(clickedIndex, 0, clickedIndex, columns.length - 1);
     },
-    [columns.length, rows, setRect]
+    [columns.length, rows, setRect, selectedRows]
   );
   const handleColHeadClick = (0, import_react21.useCallback)(
     (event, colIndex) => {
@@ -33212,10 +33229,6 @@ function TableEditorCore({
                         className: "review-row-head",
                         "data-row-head": "",
                         onMouseDown: (event) => handleRowHeadDown(event, row.rid),
-                        onClick: (event) => {
-                          event.stopPropagation();
-                          onRowClick?.(rowIndex);
-                        },
                         ...V,
                         children: [
                           rowIndex + 1,
@@ -33869,6 +33882,10 @@ function ReviewNode({ node }) {
           variant: "card",
           onCommitRows: (rows, patch) => doc.patchNodes?.((prev) => commitTableRows(prev, node.id, rows, patch)),
           onRowClick: (rowIndex) => {
+            if (rowIndex === null) {
+              doc.highlightRid?.("");
+              return;
+            }
             const card = tableConfigOf(node).rowCards[rowIndex];
             if (!card) return;
             const owner = resolveTrueOwner(doc.allNodes(), { nodeId: node.id, rowId: card.rid });
@@ -34129,6 +34146,10 @@ function SheetBizNode({ node }) {
   );
   const onRowClick = (0, import_react24.useCallback)(
     (rowIndex) => {
+      if (rowIndex === null) {
+        doc.highlightRid?.("");
+        return;
+      }
       const row = rows[rowIndex];
       if (!row) return;
       const owner = resolveTrueOwner(doc.allNodes(), { nodeId: node.id, rowId: row.rid });

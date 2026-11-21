@@ -4071,40 +4071,46 @@ button.bom-alert:disabled {
     cursor: pointer;
 }
 
-/* ══════════ 放大窗缩放控制条（2026-11-21）══════════
-   用户反馈「到现在都不知道怎么交互」——原来只在框上滚轮，框小且无提示。
-   现在 − / ＋ 按钮 + 「滚轮缩放」文字都可见，三个入口都好发现。 */
-.lens-window-zoombar[data-v-11564ed9] {
+/* ══════════ 放大窗缩放胶囊（2026-11-21 合并）══════════
+   用户：「这个 UI 设计是你自己造的轮子吧，很不协调」。
+   原来有两个东西并存：右下角 4.0× 胶囊 + 左下角我另造的深色工具条（圆角/底色/按钮都不同语言）。
+   现在只留一个胶囊，完全沿用本文件既有的浮层语言：
+   底色 rgba(0,0,0,.5) / 圆角 4 / 字 10px（与 .lens-window-close 完全一致）。
+   按钮不带白底方块 —— 那是我上次自己发明的样式。 */
+.lens-window-zoom[data-v-11564ed9] {
     position: absolute;
-    left: 6px;
+    right: 6px;
     bottom: 6px;
     display: flex;
     align-items: center;
-    gap: 3px;
-    padding: 2px 5px;
-    border-radius: 6px;
-    background: rgba(0, 0, 0, 0.55);
-    /* 拖动窗是"按住窗拖动"，控制条上的按钮必须自己吃指针，不能触发拖动 */
+    gap: 2px;
+    padding: 1px 3px;
+    border-radius: 4px;
+    font-size: 10px;
+    line-height: 1.5;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.5);
+    /* 窗本身是拖动手柄，胶囊里的按钮要自己吃指针，否则点按钮会拖窗 */
 }
-.lens-window-zoomtip[data-v-11564ed9] {
-    color: rgba(255, 255, 255, 0.78);
-    font-size: 9px;
-    line-height: 1.4;
-    white-space: nowrap;
-    pointer-events: none;
-}
-.lens-window-zoombtn[data-v-11564ed9] {
-    width: 18px;
-    height: 18px;
+/* 按钮：纯文字，无底色方块（与胶囊同语言；hover 只提亮，不换形状）*/
+.lens-zoom-btn[data-v-11564ed9] {
+    width: 14px;
+    height: 14px;
     padding: 0;
     border: 0;
-    border-radius: 4px;
-    background: rgba(255, 255, 255, 0.16);
-    color: #fff;
-    font-size: 12px;
+    border-radius: 3px;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.85);
+    font-size: 11px;
     line-height: 1;
     cursor: pointer;
 }
-.lens-window-zoombtn[data-v-11564ed9]:hover {
-    background: rgba(255, 255, 255, 0.3);
+.lens-zoom-btn[data-v-11564ed9]:hover {
+    background: rgba(255, 255, 255, 0.18);
+    color: #fff;
+}
+/* 倍数数字：定宽避免 4.0× / 10.0× 跳动时胶囊宽度抖动 */
+.lens-zoom-value[data-v-11564ed9] {
+    min-width: 26px;
+    text-align: center;
 }

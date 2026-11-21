@@ -113,8 +113,8 @@ export function TableEditorCore({
     source?: TableRowSource;
     variant?: "card" | "fullscreen";
     rootClassName?: string;
-    /** 点行回调（行号列点击）：用料表用它回溯高亮模板图；核对表不传 */
-    onRowClick?: (rowIndex: number) => void;
+    /** 点行回调（行号列点击）：`null` = 选中被清空（退出核对模式）*/
+    onRowClick?: (rowIndex: number | null) => void;
     /**
      * 提交后回调（拿到"改之前"和"改之后"的行）。
      * 用料表用它把改动回写来源核对表；核对表不传。
@@ -360,6 +360,40 @@ export function TableEditorCore({
     // ══════════ 行多选（右键菜单的批量目标：行级语义与矩形并存不冲突）══════════
     const [selectedRows, setSelectedRows] = useState<Set<string>>(() => new Set());
     const rowShiftRef = useRef<string | null>(null);
+    /**
+     * onRowClick 放进 ref：effect 里只用它、不把它当依赖 ——
+     * 否则父组件每次渲染换个新函数，effect 就重跑、重复上报。
+     */
+    const onRowClickRef = useRef(onRowClick);
+    onRowClickRef.current = onRowClick;
+
+    /**
+     * ★ 2026-11-21 **行选中 → 上报画布**（用户定甲：highlightedRid 为唯一真相）。
+     *
+     * ══════════ 为什么用 effect 而不是在 setSelectedRows 里顺手上报 ══════════
+     *   `setSelectedRows` 有 **6 处**调用（行号点选 / Ctrl 多选 / Shift 扩选 /
+     *   右键选行 / 删行后清空 / 关菜单清空）。若逐处补上报，必然漏一处 ——
+     *   漏掉的那条路就是「表格里没选中了、画布还以为在核对」。
+     *
+     *   但也不能在 setState 的 updater 里调 onRowClick：
+     *   React 的 updater 必须是纯函数，开发模式下会**调用两次**，
+     *   副作用会重复执行（上报两次 / StrictMode 下行为不可预期）。
+     *
+     *   所以正确做法是：**状态收敛到一处，副作用用 effect 观察它**。
+     *   这样 6 个写入口一个都不用改，且上报只发生在状态真的变化之后。
+     *
+     * ══════════ 上报规则 ══════════
+     *   · 恰好选中 1 行 → 上报该行（进入/保持核对模式）
+     *   · 选中 0 行     → 上报 null（**退出核对模式**）
+     *   · 选中多行      → 上报 null（多选是为了批量删除/复制，看哪一行没有唯一答案；
+     *                     硬挑一行会误导 —— 用户此前抱怨过放大窗位置不准就误导）
+     */
+    useEffect(() => {
+        const only = selectedRows.size === 1 ? [...selectedRows][0] : null;
+        const idx = only ? rows.findIndex((r) => r.rid === only) : -1;
+        onRowClickRef.current?.(idx >= 0 ? idx : null);
+        /* rows 变化不算"选中变化"换人：用 rid 判定更稳，避免每次行内容提交都重报 */
+    }, [selectedRows, rows]);
 
     // ══════════ 编辑态 ══════════
     const [editing, setEditing] = useState<EditState>(null);
@@ -624,16 +658,32 @@ export function TableEditorCore({
                 return true;
             }
             if (input.key === "Escape") {
-                // Esc 两层：编辑中→退本格编辑；有选区→清选区；都拦（全屏关闭让位）
+                // Esc 三层：编辑中→退本格编辑；有选区→清选区；有选中行→清选中行（退出核对）
                 if (editingRef.current) {
                     setEditing(null);
                     return true;
                 }
                 if (anchor) {
                     clearSelection();
+                    /*
+                     * ★ 2026-11-21 清选区**连带清行选中**（用户定：取消路径 B）。
+                     *
+                     * 为什么两个一起清：矩形选区与行选中是同一件事的两级粒度
+                     *   （表格注释："行级语义与矩形并存"）。Esc 的语义是"退出当前选择状态"，
+                     *   只清矩形、留着行选中 = 画布仍以为在核对（放大窗还挂着）——
+                     *   那正是用户问的"取消选中后是不是就退出核对模式"要修的错位。
+                     *
+                     * 清空后 selectedRows 的 effect 会观察到 0 行 → 上报 null → 退出核对模式。
+                     */
+                    if (selectedRows.size) setSelectedRows(new Set());
                     return true;
                 }
-                return false; // 两层都空 → 放行（全屏可关）
+                /* 没有矩形但仍有行选中（右键选行过）→ 也要能 Esc 退出 */
+                if (selectedRows.size) {
+                    setSelectedRows(new Set());
+                    return true;
+                }
+                return false; // 三层都空 → 放行（全屏可关）
             }
             if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(input.key)) {
                 moveSelection(input.key === "ArrowUp" ? -1 : input.key === "ArrowDown" ? 1 : 0, input.key === "ArrowLeft" ? -1 : input.key === "ArrowRight" ? 1 : 0);
@@ -994,11 +1044,26 @@ export function TableEditorCore({
                 });
                 return;
             }
+            /*
+             * ★ 2026-11-21 「再点同一行 = 取消选中」在这里实现（用户定：取消路径 A）。
+             *
+             * 为什么必须放在这里而不是画布侧的 highlightRid：
+             *   画布侧已改成"设值/清空"（不再 toggle）—— 因为表格 effect 会上报，
+             *   若画布也 toggle，同一行被上报两次就变成"开了又关"。
+             *   所以"再点一次取消"这个**用户意图**必须在表格侧表达：
+             *   同一行再点 → 选中清空 → effect 观察到 0 行 → 上报 null → 退出核对模式。
+             */
+            if (selectedRows.size === 1 && selectedRows.has(rid)) {
+                setSelectedRows(new Set());
+                rowShiftRef.current = null;
+                setRect(clickedIndex, 0, clickedIndex, columns.length - 1);
+                return;
+            }
             setSelectedRows(new Set([rid]));
             rowShiftRef.current = rid;
             setRect(clickedIndex, 0, clickedIndex, columns.length - 1);
         },
-        [columns.length, rows, setRect],
+        [columns.length, rows, setRect, selectedRows],
     );
 
     const handleColHeadClick = useCallback(
@@ -1409,26 +1474,20 @@ export function TableEditorCore({
                                     <td
                                         className="review-row-head"
                                         data-row-head=""
-                                        onMouseDown={(event) => handleRowHeadDown(event, row.rid)}
                                         /**
-                                         * ★ 2026-11-21 上报"点行"**只在这里**（行号格 = 选中整行）。
+                                         * ★ 2026-11-21 这里**不再直接**上报点行。
                                          *
-                                         * 用户口径：「改成只有选中整行才出现放大窗，点击其他单元格不弹出」。
-                                         * 原来这行在 <tr> 上 → 点任何单元格都触发 → 放大窗乱弹且位置不准，
-                                         * 干扰用户输入。现在挂在行号格：
-                                         *   · 点单元格 / 双击编辑 → 完全不触发（不打扰输入）
-                                         *   · 点行号（选中整行）→ 上报，画布高亮 + 放大窗
-                                         *   · Ctrl/Shift 多选行 → 上报**当次点的这一行**（用户定：弹最后点的那行）
+                                         * 上报已收敛到 `selectedRows` 的 effect（见文件上方）：
+                                         *   行选中的 6 个写入口（行号点选/Ctrl/Shift/右键/删行清空/关菜单清空）
+                                         *   都会经过那一个 effect，一处不漏。
                                          *
-                                         * 为什么用 click 而不是 mousedown：mousedown 已被"选行"占用
-                                         * （handleRowHeadDown），两者职责不同、互不冲突。
-                                         * 为什么 stopPropagation：<tr> 的 click 是"换行不换列"的锚点逻辑，
-                                         * 点行号已经由 handleRowHeadDown 整行选中，不该再改锚点。
+                                         * 若这里再报一次，会出现"同一行报两次"：
+                                         *   第一次是 click，第二次是 effect 观察到 selectedRows 变化 ——
+                                         *   而画布的 highlightRid 是 toggle 语义，报两次 = 开了又关。
+                                         * 所以行号格的 click 只负责"选整行"（由 handleRowHeadDown 做），
+                                         * 不再自己上报。
                                          */
-                                        onClick={(event) => {
-                                            event.stopPropagation();
-                                            onRowClick?.(rowIndex);
-                                        }}
+                                        onMouseDown={(event) => handleRowHeadDown(event, row.rid)}
                                         {...V}
                                     >
                                         {rowIndex + 1}

@@ -194,12 +194,22 @@ export function LensWindow(props: LensWindowProps) {
             {/* 状态必须可见：不能又变成"静默空白" */}
             {!loaded && !failed ? <span {...V} className="lens-window-hint">加载中…</span> : null}
             {failed ? <span {...V} className="lens-window-hint">图片加载失败</span> : null}
-            <span {...V} className="lens-window-zoom">{zoom.toFixed(1)}×</span>
-            {/* ★ 缩放控制条：− / + 按钮 + 文字提示（滚轮之外的可见入口）*/}
-            <div {...V} className="lens-window-zoombar" title="滚轮缩放，或点 − / ＋">
+            {/*
+              * ★ 2026-11-21 缩放控件**合成一个胶囊**（用户：「这个 UI 设计是你自己造的轮子吧，很不协调」）。
+              *
+              * 之前这里有两个东西各说各话：
+              *   · 右下角一个 `4.0×` 胶囊（rgba(0,0,0,.5) / 圆角 4 / 字 10px）
+              *   · 左下角我又造了一根带白底按钮的深色工具条（.55 / 圆角 6 / 白 16% 方块）
+              * 两套语言并存 → 视觉散、像外挂件。
+              *
+              * 现在只留**一个**胶囊，完全沿用本项目既有的浮层语言
+              * （与 .lens-window-close / 原 .lens-window-zoom 同一套：深色 50%、圆角 4、字 10px）。
+              * 「滚轮缩放」从可见文字降级成 title —— 提示还在，但不占视觉。
+              */}
+            <div {...V} className="lens-window-zoom" title="滚轮缩放，或点 − / ＋">
                 <button
                     type="button"
-                    className="lens-window-zoombtn"
+                    className="lens-zoom-btn"
                     aria-label="缩小"
                     onClick={(e) => {
                         e.stopPropagation();
@@ -208,10 +218,10 @@ export function LensWindow(props: LensWindowProps) {
                 >
                     −
                 </button>
-                <span {...V} className="lens-window-zoomtip">滚轮缩放</span>
+                <span {...V} className="lens-zoom-value">{zoom.toFixed(1)}×</span>
                 <button
                     type="button"
-                    className="lens-window-zoombtn"
+                    className="lens-zoom-btn"
                     aria-label="放大"
                     onClick={(e) => {
                         e.stopPropagation();
