@@ -1376,18 +1376,19 @@ export function TableEditorCore({
                                         if (event.shiftKey || event.ctrlKey || event.metaKey) return;
                                         if (anchor && !selectedRows.has(row.rid)) setAnchor({ row: rowIndex, col: anchor.col });
                                         /**
-                                         * 整行点击 → 上报"第几行"（表格据此高亮来源行 / 图片文字框）。
-                                         * ★ 挂在 <tr> 上，点行内容也生效；行号格不再单独处理（否则一次点击触发两次，toggle 互抵）。
+                                         * ★ 2026-11-21 这里**不再**上报"点行"（用户实测反馈）。
                                          *
-                                         * ★ 2026-11-20 **双击不触发点行**（用户实测：双击单元格输入文字时画布跳动，影响核对）。
+                                         * 原来 `onRowClick` 挂在本 <tr> 上 → 点**任何单元格**都会冒泡上来
+                                         * → 画布高亮 + 放大窗弹出，而那个窗的位置又不够准，
+                                         * 于是「会误导用户，而且点击每个单元格都跳出来会影响用户输入操作」。
                                          *
-                                         * 为什么：双击 = 两次 click 都会冒泡到 <tr>，
-                                         *   而单元格自己的 onDoubleClick 拦不住已经发生的 click。
-                                         * 用 event.detail 区分：detail===1 才是单击；>=2 表示双击序列。
-                                         * 这样"单击定位、双击编辑"两种意图不会互相干扰。
+                                         * 现在只保留本行自己的职责（换行不换列），
+                                         * "上报点行"移到**行号格**（见下面 <td className="review-row-head">）：
+                                         * 只有**选中整行**才出放大窗，点单元格完全不打扰输入。
+                                         *
+                                         * 双层击保护（detail>1）仍保留：双击进入编辑时不该动锚点。
                                          */
                                         if (event.detail > 1) return;
-                                        onRowClick?.(rowIndex);
                                     }}
                                     onContextMenu={(event) => {
                                         if (readOnly) return;
@@ -1410,10 +1411,24 @@ export function TableEditorCore({
                                         data-row-head=""
                                         onMouseDown={(event) => handleRowHeadDown(event, row.rid)}
                                         /**
-                                         * 行号点击回调：用料表用它"回溯高亮模板图上的文字框"（用料对照复核）。
-                                         * 核对表不传这个回调，行为完全不变。
-                                         * 用 click 而不是 mousedown：mousedown 已被"选行"占用，两者不冲突。
+                                         * ★ 2026-11-21 上报"点行"**只在这里**（行号格 = 选中整行）。
+                                         *
+                                         * 用户口径：「改成只有选中整行才出现放大窗，点击其他单元格不弹出」。
+                                         * 原来这行在 <tr> 上 → 点任何单元格都触发 → 放大窗乱弹且位置不准，
+                                         * 干扰用户输入。现在挂在行号格：
+                                         *   · 点单元格 / 双击编辑 → 完全不触发（不打扰输入）
+                                         *   · 点行号（选中整行）→ 上报，画布高亮 + 放大窗
+                                         *   · Ctrl/Shift 多选行 → 上报**当次点的这一行**（用户定：弹最后点的那行）
+                                         *
+                                         * 为什么用 click 而不是 mousedown：mousedown 已被"选行"占用
+                                         * （handleRowHeadDown），两者职责不同、互不冲突。
+                                         * 为什么 stopPropagation：<tr> 的 click 是"换行不换列"的锚点逻辑，
+                                         * 点行号已经由 handleRowHeadDown 整行选中，不该再改锚点。
                                          */
+                                        onClick={(event) => {
+                                            event.stopPropagation();
+                                            onRowClick?.(rowIndex);
+                                        }}
                                         {...V}
                                     >
                                         {rowIndex + 1}

@@ -17,7 +17,8 @@ import {
     LENS_SIDE_ORDER,
     lensPosAtSide,
     pickLensSide,
-    sideFromDrag,
+    lensPosFromOffset,
+    offsetFromDrag,
     type RectLike,
 } from "@/app/editor/business/nodes/lensGeometry";
 
@@ -107,32 +108,46 @@ const SIZE = 260;
     ok("C4 四面全挡 → 返回确定方位（可预期）", LENS_SIDE_ORDER.includes(side4), side4);
 }
 
-/* ═══ D 拖动 → 方位换算（存方位不存坐标）═══ */
+/* ═══ D ★自由拖动：记相对卡片的偏移，不吸附四边（用户 2026-11-21 定稿）═══ */
 {
     const card: RectLike = { x: 100, y: 100, w: 340, h: 240 };
 
-    /* 拖到卡片右边偏下 → side=right，offset 记 y 偏差 */
-    const r = sideFromDrag({ card, pos: { x: 500, y: 180 }, size: SIZE });
-    ok("D1 拖到右侧 → side=right", r.side === "right", r);
-    ok("D2 offset 记的是相对卡片顶的偏移", r.offset === 80, r.offset);
+    /* 拖到卡片右边偏下 → 偏移就是"落点 - 卡片左上角"，不做任何吸附 */
+    const r = offsetFromDrag({ card, pos: { x: 500, y: 180 } });
+    ok("D1 拖到右侧 → 偏移 = 落点-卡片左上", r.offsetX === 400 && r.offsetY === 80, r);
 
-    /* 拖到卡片左边 → side=left */
-    const l2 = sideFromDrag({ card, pos: { x: -250, y: 150 }, size: SIZE });
-    ok("D3 拖到左侧 → side=left", l2.side === "left", l2);
+    /* 拖到卡片左边（负数偏移）→ 必须保留负数，不能被夹成 0 */
+    const l2 = offsetFromDrag({ card, pos: { x: -250, y: 150 } });
+    ok("D2 ★左侧（负偏移）如实保留", l2.offsetX === -350 && l2.offsetY === 50, l2);
 
-    /* 拖到卡片下方 → side=bottom */
-    const b = sideFromDrag({ card, pos: { x: 150, y: 400 }, size: SIZE });
-    ok("D4 拖到下方 → side=bottom", b.side === "bottom", b);
+    /* 拖到卡片上方（负偏移）*/
+    const t = offsetFromDrag({ card, pos: { x: 150, y: -200 } });
+    ok("D3 ★上方（负偏移）如实保留", t.offsetY === -300, t);
 
-    /* 拖到卡片上方 → side=top */
-    const t = sideFromDrag({ card, pos: { x: 150, y: -200 }, size: SIZE });
-    ok("D5 拖到上方 → side=top", t.side === "top", t);
+    /* ★ 核心：任意位置都能放（不吸附到四边）—— 这是用户抱怨"范围太小"的正解 */
+    /* 用视口内的"远处"：离卡片很远，但不是屏幕外（屏幕外由 D7 专测夹取）*/
+    const far = offsetFromDrag({ card, pos: { x: 1000, y: 600 } });
+    const farPos = lensPosFromOffset({ card, size: SIZE, offsetX: far.offsetX, offsetY: far.offsetY, viewportW: VW, viewportH: VH });
+    ok("D4 ★远处位置也如实落（自由拖动，不受四边限制）", farPos.x === 1000 && farPos.y === 600, farPos);
 
-    /* ★ 拖回原位 → 与按方位算出的位置一致（幂等：不会越拖越偏）*/
-    const pos0 = lensPosAtSide({ card, size: SIZE, side: "right", viewportW: VW, viewportH: VH });
-    const back = sideFromDrag({ card, pos: pos0, size: SIZE });
-    const pos1 = lensPosAtSide({ card, size: SIZE, side: back.side, offset: back.offset, viewportW: VW, viewportH: VH });
-    ok("D6 ★往返一致（拖到算法位置 → 再算回来位置不变）", pos1.x === pos0.x && pos1.y === pos0.y, { pos0, pos1 });
+    /* ★ 往返幂等：拖到某处 → 记偏移 → 再算回来，位置不变（不会越拖越偏）*/
+    const target = { x: 620, y: 460 };
+    const saved = offsetFromDrag({ card, pos: target });
+    const back = lensPosFromOffset({ card, size: SIZE, offsetX: saved.offsetX, offsetY: saved.offsetY, viewportW: VW, viewportH: VH });
+    ok("D5 ★往返一致（拖到哪就是哪，不漂移）", back.x === target.x && back.y === target.y, { target, back });
+
+    /* ★ 跟随卡片：卡片移动 → 同样的偏移 → 窗跟着走（用户口径「默认位置可以跟随卡片」）*/
+    const card2: RectLike = { x: 300, y: 250, w: 340, h: 240 };
+    const follow = lensPosFromOffset({ card: card2, size: SIZE, offsetX: saved.offsetX, offsetY: saved.offsetY, viewportW: VW, viewportH: VH });
+    ok(
+        "D6 ★卡片移动时窗按同样偏移跟随",
+        follow.x === card2.x + saved.offsetX && follow.y === card2.y + saved.offsetY,
+        { card2, follow },
+    );
+
+    /* 视口夹取：拖出屏幕外要收回来（否则用户把窗拖丢就再也点不到）*/
+    const outside = lensPosFromOffset({ card, size: SIZE, offsetX: 99999, offsetY: 99999, viewportW: VW, viewportH: VH });
+    ok("D7 拖出视口 → 夹回可见范围", outside.x === VW - SIZE - 8 && outside.y === VH - SIZE - 8, outside);
 }
 
 /* ═══ E 源码结构：不再跟框跑 ═══ */
@@ -142,8 +157,9 @@ const SIZE = 260;
     ok("E2 用卡片矩形（closest [data-card-id]）", /closest\("\[data-card-id\]"\)/.test(img));
     ok("E3 用 pickLensSide 自动避让", /pickLensSide/.test(img));
     ok("E4 用 lensPosAtSide 按方位定位", /lensPosAtSide/.test(img));
-    ok("E5 有 lensPref（方位偏好）", /const lensPref/.test(img));
-    ok("E6 拖动能落库（updateNode 写 lensSide）", /lensSide/.test(img) && /lensOffset/.test(img));
+    ok("E5 有 lensPref（位置偏好）", /const lensPref/.test(img));
+    /* ★ 2026-11-21 落库字段从 lensSide/lensOffset（方位）换成 lensX/lensY（自由偏移）*/
+    ok("E6 拖动能落库（updateNode 写 lensX / lensY）", /lensX/.test(img) && /lensY/.test(img));
     ok("E7 依赖不再含 marqueeRect（框动不重算）", !/\}, \[activeBox, marqueeRect/.test(img));
 
     const lens = strip(read("src/app/editor/business/nodes/LensWindow.tsx"));

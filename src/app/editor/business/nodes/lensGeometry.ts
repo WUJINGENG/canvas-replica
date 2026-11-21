@@ -229,6 +229,65 @@ export function pickLensSide(args: {
  * 用户拖动窗后，我们**不存绝对坐标**，而是换算成「它靠近卡片的哪一边、
  * 沿那边偏了多少」——这样换图/缩放/滚动都自动适配。
  */
+/**
+ * 拖动后的窗位置 → **相对卡片的自由偏移**（用户 2026-11-21 定稿）。
+ *
+ * ══════════ 为什么不是"最近的方位"（推翻 2026-11-20 的 sideFromDrag）══════════
+ *   用户实测：「范围有点太小，要考虑到用户可以随便把窗口拖动到核对表的四周」。
+ *   旧做法把拖动结果**吸附回卡片四边**（`dx>=0 ? "right" : "left"`），
+ *   于是"拖到哪儿" ≠ "显示在哪儿" —— 想放到核对表旁边根本放不过去。
+ *   现在改为记**偏移量**：窗落在哪就是哪，不再吸附、不再受四边限制。
+ *
+ * ══════════ 为什么仍记"相对卡片"而不是"屏幕绝对坐标"══════════
+ *   用户要求「默认位置可以跟随卡片」—— 相对偏移能让卡片移动时窗一起走；
+ *   绝对坐标会让卡片走了、窗留在原地（跑出视野就找不回来）。
+ *
+ * @returns 相对卡片左上角的偏移（正数 = 卡片右下方向）
+ */
+export function offsetFromDrag(args: {
+    card: RectLike;
+    pos: { x: number; y: number };
+}): { offsetX: number; offsetY: number } {
+    const { card, pos } = args;
+    return {
+        offsetX: Math.round(pos.x - card.x),
+        offsetY: Math.round(pos.y - card.y),
+    };
+}
+
+/**
+ * 按**自由偏移**算窗的视口坐标（用户拖过之后走这条）。
+ *
+ * 与 `lensPosAtSide` 的区别：那个是"贴着卡片四边"（自动避让用），
+ * 这个是"用户放在哪就是哪"——**只做视口夹取**，保证窗不跑到屏幕外，
+ * 否则用户拖出去后就再也点不到了（等于把窗弄丢）。
+ */
+export function lensPosFromOffset(args: {
+    card: RectLike;
+    size: number;
+    offsetX: number;
+    offsetY: number;
+    viewportW: number;
+    viewportH: number;
+}): { x: number; y: number } {
+    const { card, size, viewportW, viewportH } = args;
+    const offsetX = Number.isFinite(args.offsetX) ? args.offsetX : 0;
+    const offsetY = Number.isFinite(args.offsetY) ? args.offsetY : 0;
+    const x = card.x + offsetX;
+    const y = card.y + offsetY;
+    return {
+        x: Math.max(VIEWPORT_PAD, Math.min(viewportW - size - VIEWPORT_PAD, x)),
+        y: Math.max(VIEWPORT_PAD, Math.min(viewportH - size - VIEWPORT_PAD, y)),
+    };
+}
+
+/**
+ * 拖动后的窗位置 → 最近的方位 + 偏移。
+ *
+ * ⚠ 2026-11-21 **已废弃**（用户要求自由拖动，不再吸附四边）。
+ *   保留函数体只为兼容旧调用点存在过的历史，新代码一律用 `offsetFromDrag`。
+ *   ⚠ 不要再新增调用点 —— 它会把用户拖的位置拉回卡片边上，正是用户抱怨的现象。
+ */
 export function sideFromDrag(args: {
     card: RectLike;
     pos: { x: number; y: number };
@@ -237,16 +296,11 @@ export function sideFromDrag(args: {
     const { card, pos, size } = args;
     const cx = pos.x + size / 2;
     const cy = pos.y + size / 2;
-    const cardCx = card.x + card.w / 2;
-    const cardCy = card.y + card.h / 2;
-    /* 与卡片中心的相对位置：水平差大 → 左右；垂直差大 → 上下 */
-    const dx = cx - cardCx;
-    const dy = cy - cardCy;
+    const dx = cx - (card.x + card.w / 2);
+    const dy = cy - (card.y + card.h / 2);
     if (Math.abs(dx) >= Math.abs(dy)) {
-        /* 横向方位：主轴是 y，偏移相对卡片顶 */
         return { side: dx >= 0 ? "right" : "left", offset: Math.round(pos.y - card.y) };
     }
-    /* 纵向方位：主轴是 x，偏移相对卡片左 */
     return { side: dy >= 0 ? "bottom" : "top", offset: Math.round(pos.x - card.x) };
 }
 

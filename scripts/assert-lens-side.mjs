@@ -34,18 +34,23 @@ function pickLensSide(args) {
   }
   return "right";
 }
-function sideFromDrag(args) {
-  const { card, pos, size } = args;
-  const cx = pos.x + size / 2;
-  const cy = pos.y + size / 2;
-  const cardCx = card.x + card.w / 2;
-  const cardCy = card.y + card.h / 2;
-  const dx = cx - cardCx;
-  const dy = cy - cardCy;
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    return { side: dx >= 0 ? "right" : "left", offset: Math.round(pos.y - card.y) };
-  }
-  return { side: dy >= 0 ? "bottom" : "top", offset: Math.round(pos.x - card.x) };
+function offsetFromDrag(args) {
+  const { card, pos } = args;
+  return {
+    offsetX: Math.round(pos.x - card.x),
+    offsetY: Math.round(pos.y - card.y)
+  };
+}
+function lensPosFromOffset(args) {
+  const { card, size, viewportW, viewportH } = args;
+  const offsetX = Number.isFinite(args.offsetX) ? args.offsetX : 0;
+  const offsetY = Number.isFinite(args.offsetY) ? args.offsetY : 0;
+  const x = card.x + offsetX;
+  const y = card.y + offsetY;
+  return {
+    x: Math.max(VIEWPORT_PAD, Math.min(viewportW - size - VIEWPORT_PAD, x)),
+    y: Math.max(VIEWPORT_PAD, Math.min(viewportH - size - VIEWPORT_PAD, y))
+  };
 }
 
 // scripts/assert-lens-side.ts
@@ -109,19 +114,28 @@ var SIZE = 260;
 }
 {
   const card = { x: 100, y: 100, w: 340, h: 240 };
-  const r = sideFromDrag({ card, pos: { x: 500, y: 180 }, size: SIZE });
-  ok("D1 \u62D6\u5230\u53F3\u4FA7 \u2192 side=right", r.side === "right", r);
-  ok("D2 offset \u8BB0\u7684\u662F\u76F8\u5BF9\u5361\u7247\u9876\u7684\u504F\u79FB", r.offset === 80, r.offset);
-  const l2 = sideFromDrag({ card, pos: { x: -250, y: 150 }, size: SIZE });
-  ok("D3 \u62D6\u5230\u5DE6\u4FA7 \u2192 side=left", l2.side === "left", l2);
-  const b = sideFromDrag({ card, pos: { x: 150, y: 400 }, size: SIZE });
-  ok("D4 \u62D6\u5230\u4E0B\u65B9 \u2192 side=bottom", b.side === "bottom", b);
-  const t = sideFromDrag({ card, pos: { x: 150, y: -200 }, size: SIZE });
-  ok("D5 \u62D6\u5230\u4E0A\u65B9 \u2192 side=top", t.side === "top", t);
-  const pos0 = lensPosAtSide({ card, size: SIZE, side: "right", viewportW: VW, viewportH: VH });
-  const back = sideFromDrag({ card, pos: pos0, size: SIZE });
-  const pos1 = lensPosAtSide({ card, size: SIZE, side: back.side, offset: back.offset, viewportW: VW, viewportH: VH });
-  ok("D6 \u2605\u5F80\u8FD4\u4E00\u81F4\uFF08\u62D6\u5230\u7B97\u6CD5\u4F4D\u7F6E \u2192 \u518D\u7B97\u56DE\u6765\u4F4D\u7F6E\u4E0D\u53D8\uFF09", pos1.x === pos0.x && pos1.y === pos0.y, { pos0, pos1 });
+  const r = offsetFromDrag({ card, pos: { x: 500, y: 180 } });
+  ok("D1 \u62D6\u5230\u53F3\u4FA7 \u2192 \u504F\u79FB = \u843D\u70B9-\u5361\u7247\u5DE6\u4E0A", r.offsetX === 400 && r.offsetY === 80, r);
+  const l2 = offsetFromDrag({ card, pos: { x: -250, y: 150 } });
+  ok("D2 \u2605\u5DE6\u4FA7\uFF08\u8D1F\u504F\u79FB\uFF09\u5982\u5B9E\u4FDD\u7559", l2.offsetX === -350 && l2.offsetY === 50, l2);
+  const t = offsetFromDrag({ card, pos: { x: 150, y: -200 } });
+  ok("D3 \u2605\u4E0A\u65B9\uFF08\u8D1F\u504F\u79FB\uFF09\u5982\u5B9E\u4FDD\u7559", t.offsetY === -300, t);
+  const far = offsetFromDrag({ card, pos: { x: 1e3, y: 600 } });
+  const farPos = lensPosFromOffset({ card, size: SIZE, offsetX: far.offsetX, offsetY: far.offsetY, viewportW: VW, viewportH: VH });
+  ok("D4 \u2605\u8FDC\u5904\u4F4D\u7F6E\u4E5F\u5982\u5B9E\u843D\uFF08\u81EA\u7531\u62D6\u52A8\uFF0C\u4E0D\u53D7\u56DB\u8FB9\u9650\u5236\uFF09", farPos.x === 1e3 && farPos.y === 600, farPos);
+  const target = { x: 620, y: 460 };
+  const saved = offsetFromDrag({ card, pos: target });
+  const back = lensPosFromOffset({ card, size: SIZE, offsetX: saved.offsetX, offsetY: saved.offsetY, viewportW: VW, viewportH: VH });
+  ok("D5 \u2605\u5F80\u8FD4\u4E00\u81F4\uFF08\u62D6\u5230\u54EA\u5C31\u662F\u54EA\uFF0C\u4E0D\u6F02\u79FB\uFF09", back.x === target.x && back.y === target.y, { target, back });
+  const card2 = { x: 300, y: 250, w: 340, h: 240 };
+  const follow = lensPosFromOffset({ card: card2, size: SIZE, offsetX: saved.offsetX, offsetY: saved.offsetY, viewportW: VW, viewportH: VH });
+  ok(
+    "D6 \u2605\u5361\u7247\u79FB\u52A8\u65F6\u7A97\u6309\u540C\u6837\u504F\u79FB\u8DDF\u968F",
+    follow.x === card2.x + saved.offsetX && follow.y === card2.y + saved.offsetY,
+    { card2, follow }
+  );
+  const outside = lensPosFromOffset({ card, size: SIZE, offsetX: 99999, offsetY: 99999, viewportW: VW, viewportH: VH });
+  ok("D7 \u62D6\u51FA\u89C6\u53E3 \u2192 \u5939\u56DE\u53EF\u89C1\u8303\u56F4", outside.x === VW - SIZE - 8 && outside.y === VH - SIZE - 8, outside);
 }
 {
   const img = strip(read("src/app/editor/business/nodes/ImageBizNode.tsx"));
@@ -129,8 +143,8 @@ var SIZE = 260;
   ok("E2 \u7528\u5361\u7247\u77E9\u5F62\uFF08closest [data-card-id]\uFF09", /closest\("\[data-card-id\]"\)/.test(img));
   ok("E3 \u7528 pickLensSide \u81EA\u52A8\u907F\u8BA9", /pickLensSide/.test(img));
   ok("E4 \u7528 lensPosAtSide \u6309\u65B9\u4F4D\u5B9A\u4F4D", /lensPosAtSide/.test(img));
-  ok("E5 \u6709 lensPref\uFF08\u65B9\u4F4D\u504F\u597D\uFF09", /const lensPref/.test(img));
-  ok("E6 \u62D6\u52A8\u80FD\u843D\u5E93\uFF08updateNode \u5199 lensSide\uFF09", /lensSide/.test(img) && /lensOffset/.test(img));
+  ok("E5 \u6709 lensPref\uFF08\u4F4D\u7F6E\u504F\u597D\uFF09", /const lensPref/.test(img));
+  ok("E6 \u62D6\u52A8\u80FD\u843D\u5E93\uFF08updateNode \u5199 lensX / lensY\uFF09", /lensX/.test(img) && /lensY/.test(img));
   ok("E7 \u4F9D\u8D56\u4E0D\u518D\u542B marqueeRect\uFF08\u6846\u52A8\u4E0D\u91CD\u7B97\uFF09", !/\}, \[activeBox, marqueeRect/.test(img));
   const lens = strip(read("src/app/editor/business/nodes/LensWindow.tsx"));
   ok("E8 \u7A97\u652F\u6301\u62D6\u52A8\uFF08onMove\uFF09", /onMove\?:/.test(lens) && /onPointerDown/.test(lens));

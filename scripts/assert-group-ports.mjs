@@ -30300,18 +30300,23 @@ function pickLensSide(args) {
   }
   return "right";
 }
-function sideFromDrag(args) {
-  const { card, pos, size } = args;
-  const cx = pos.x + size / 2;
-  const cy = pos.y + size / 2;
-  const cardCx = card.x + card.w / 2;
-  const cardCy = card.y + card.h / 2;
-  const dx = cx - cardCx;
-  const dy = cy - cardCy;
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    return { side: dx >= 0 ? "right" : "left", offset: Math.round(pos.y - card.y) };
-  }
-  return { side: dy >= 0 ? "bottom" : "top", offset: Math.round(pos.x - card.x) };
+function offsetFromDrag(args) {
+  const { card, pos } = args;
+  return {
+    offsetX: Math.round(pos.x - card.x),
+    offsetY: Math.round(pos.y - card.y)
+  };
+}
+function lensPosFromOffset(args) {
+  const { card, size, viewportW, viewportH } = args;
+  const offsetX = Number.isFinite(args.offsetX) ? args.offsetX : 0;
+  const offsetY = Number.isFinite(args.offsetY) ? args.offsetY : 0;
+  const x2 = card.x + offsetX;
+  const y = card.y + offsetY;
+  return {
+    x: Math.max(VIEWPORT_PAD, Math.min(viewportW - size - VIEWPORT_PAD, x2)),
+    y: Math.max(VIEWPORT_PAD, Math.min(viewportH - size - VIEWPORT_PAD, y))
+  };
 }
 
 // src/app/editor/business/nodes/LensWindow.tsx
@@ -30558,10 +30563,12 @@ function ImageBizNode({ node }) {
   const [winPos, setWinPos] = (0, import_react18.useState)(null);
   const lensPref = (0, import_react18.useMemo)(() => {
     const p = businessOf(node) ?? null;
-    const s = String(p?.lensSide ?? "");
-    const side = s === "right" || s === "left" || s === "top" || s === "bottom" ? s : null;
-    const off = Number(p?.lensOffset);
-    return { side, offset: Number.isFinite(off) ? off : 0 };
+    const x2 = Number(p?.lensX);
+    const y = Number(p?.lensY);
+    return {
+      offsetX: Number.isFinite(x2) ? x2 : null,
+      offsetY: Number.isFinite(y) ? y : null
+    };
   }, [node]);
   const otherCards = (0, import_react18.useCallback)(() => {
     const out = [];
@@ -30591,17 +30598,27 @@ function ImageBizNode({ node }) {
     const card = { x: r2.left, y: r2.top, w: r2.width, h: r2.height };
     const viewportW = window.innerWidth;
     const viewportH = window.innerHeight;
-    let side = lensPref.side;
-    if (!side) {
+    let pos;
+    if (lensPref.offsetX !== null && lensPref.offsetY !== null) {
+      pos = lensPosFromOffset({
+        card,
+        size,
+        offsetX: lensPref.offsetX,
+        offsetY: lensPref.offsetY,
+        viewportW,
+        viewportH
+      });
+    } else {
+      let side = "right";
       try {
         side = pickLensSide({ card, size, others: otherCards(), viewportW, viewportH });
       } catch {
         side = "right";
       }
+      pos = lensPosAtSide({ card, size, side, offset: 0, viewportW, viewportH });
     }
-    const pos = lensPosAtSide({ card, size, side, offset: lensPref.offset, viewportW, viewportH });
     setWinPos(pos);
-  }, [activeBox, lensZoom, lensPref.side, lensPref.offset, otherCards]);
+  }, [activeBox, lensZoom, lensPref.offsetX, lensPref.offsetY, otherCards]);
   const marqueeDragRef = (0, import_react18.useRef)(null);
   const onMarqueeDown = (0, import_react18.useCallback)(
     (e) => {
@@ -30905,15 +30922,14 @@ function ImageBizNode({ node }) {
           const target = cardEl ?? el;
           if (!target) return;
           const r2 = target.getBoundingClientRect();
-          const picked = sideFromDrag({
+          const picked = offsetFromDrag({
             card: { x: r2.left, y: r2.top, w: r2.width, h: r2.height },
-            pos,
-            size: lensSizeOf(lensZoom)
+            pos
           });
           setWinPos(pos);
           doc.updateNode(
             node.id,
-            (cur) => withBusiness(cur, { lensSide: picked.side, lensOffset: picked.offset })
+            (cur) => withBusiness(cur, { lensX: picked.offsetX, lensY: picked.offsetY })
           );
         },
         onClose: () => {
@@ -33080,7 +33096,6 @@ function TableEditorCore({
                     if (event.shiftKey || event.ctrlKey || event.metaKey) return;
                     if (anchor && !selectedRows.has(row.rid)) setAnchor({ row: rowIndex, col: anchor.col });
                     if (event.detail > 1) return;
-                    onRowClick?.(rowIndex);
                   },
                   onContextMenu: (event) => {
                     if (readOnly) return;
@@ -33104,6 +33119,10 @@ function TableEditorCore({
                         className: "review-row-head",
                         "data-row-head": "",
                         onMouseDown: (event) => handleRowHeadDown(event, row.rid),
+                        onClick: (event) => {
+                          event.stopPropagation();
+                          onRowClick?.(rowIndex);
+                        },
                         ...V,
                         children: [
                           rowIndex + 1,

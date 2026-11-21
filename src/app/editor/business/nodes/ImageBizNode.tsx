@@ -37,12 +37,12 @@ import {
     boxToRect,
     imageDisplayRect,
     lensPosAtSide,
+    lensPosFromOffset,
     lensSizeOf,
+    offsetFromDrag,
     pickLensSide,
     rectToBox,
-    sideFromDrag,
     stepZoom,
-    type LensSide,
 } from "./lensGeometry";
 
 /** 重新识别图标（循环箭头；与项目其它图标同源做法：字符串 SVG 内联） */
@@ -277,16 +277,27 @@ export function ImageBizNode({ node }: NodeBodyProps) {
     const [winPos, setWinPos] = useState<{ x: number; y: number } | null>(null);
 
     /**
-     * ★ 2026-11-20 放大窗的方位偏好（用户定方案 A：记方位不记坐标）。
-     * 存在本节点的 business 上：换图仍是同一套偏好，且随画布持久化。
-     * side=null 表示用户没拖过 → 走自动避让。
+     * ★ 2026-11-21 放大窗的**自由位置偏好**（用户定稿：拖到哪儿就在哪儿，不限制）。
+     *
+     * 替代 2026-11-20 的「方位记忆」—— 那时把拖动结果**吸附回卡片四边**，
+     * 用户实测「范围有点太小，想拖到核对表四周放不过去」。
+     *
+     * 现在记的是**相对卡片左上角的偏移**（lensX / lensY）：
+     *   · 拖过 → 窗就停在那个偏移处，任意位置，不吸附、不受四边限制
+     *   · 仍相对卡片 → 卡片移动时窗跟着走（用户口径「默认位置可以跟随卡片」）
+     *   · 没拖过（旧数据 / 首次）→ offset 为 null，走自动避让
+     *
+     * 兼容：老数据里的 lensSide / lensOffset 不再读取 —— 直接回归自动避让，
+     * 不迁移、不猜（那两个字段表达的是"四边"，与现在的自由位置不是同一件事）。
      */
-    const lensPref = useMemo<{ side: LensSide | null; offset: number }>(() => {
-        const p = (businessOf(node) as { lensSide?: unknown; lensOffset?: unknown } | null) ?? null;
-        const s = String(p?.lensSide ?? "");
-        const side = s === "right" || s === "left" || s === "top" || s === "bottom" ? (s as LensSide) : null;
-        const off = Number(p?.lensOffset);
-        return { side, offset: Number.isFinite(off) ? off : 0 };
+    const lensPref = useMemo<{ offsetX: number | null; offsetY: number | null }>(() => {
+        const p = (businessOf(node) as { lensX?: unknown; lensY?: unknown } | null) ?? null;
+        const x = Number(p?.lensX);
+        const y = Number(p?.lensY);
+        return {
+            offsetX: Number.isFinite(x) ? x : null,
+            offsetY: Number.isFinite(y) ? y : null,
+        };
     }, [node]);
 
     /**
@@ -352,23 +363,38 @@ export function ImageBizNode({ node }: NodeBodyProps) {
         const viewportW = window.innerWidth;
         const viewportH = window.innerHeight;
 
-        /* 默认方位；用户拖过就用记下的（同一次会话内所有图片共享）*/
-        let side = lensPref.side;
-        if (!side) {
+        /*
+         * 位置分两条路（用户 2026-11-21 定稿）：
+         *   ① 用户拖过（lensX/lensY 有值）→ **自由位置**，任意处、不吸附、不受四边限制
+         *   ② 没拖过 → 自动避让（默认贴着卡片，且不压别的卡）
+         */
+        let pos: { x: number; y: number };
+        if (lensPref.offsetX !== null && lensPref.offsetY !== null) {
+            pos = lensPosFromOffset({
+                card,
+                size,
+                offsetX: lensPref.offsetX,
+                offsetY: lensPref.offsetY,
+                viewportW,
+                viewportH,
+            });
+        } else {
             /*
              * 自动避让失败绝不能拖垮卡片渲染（布局避让是锦上添花）。
              * 第一版这里抛错导致整张卡变成红色报错框（用户截图）——
              * 现在兜底：查不到别的卡就用默认右侧。
              */
+            /* 用 ReturnType 推导方位类型 —— 不必再单独 import LensSide（少一处重复声明）*/
+            let side: ReturnType<typeof pickLensSide> = "right";
             try {
                 side = pickLensSide({ card, size, others: otherCards(), viewportW, viewportH });
             } catch {
                 side = "right";
             }
+            pos = lensPosAtSide({ card, size, side, offset: 0, viewportW, viewportH });
         }
-        const pos = lensPosAtSide({ card, size, side, offset: lensPref.offset, viewportW, viewportH });
         setWinPos(pos);
-    }, [activeBox, lensZoom, lensPref.side, lensPref.offset, otherCards]);
+    }, [activeBox, lensZoom, lensPref.offsetX, lensPref.offsetY, otherCards]);
 
     /** 拖动框（手动微调；拖动时停掉悬停跟随）*/
     const marqueeDragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null);
@@ -776,24 +802,28 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                     zoom={lensZoom}
                     onMove={(pos) => {
                         /**
-                         * 用户拖动窗 → 换算成「方位 + 偏移」存起来（存方位不存坐标：
-                         * 换图、缩放、滚动都自动适配，不会跑出视野）。
-                         * 全画布共享同一份偏好 —— 用户拖一次，之后所有图片都按这个方位。
+                         * ★ 2026-11-21 用户拖动窗 → 记**相对卡片的自由偏移**（lensX / lensY）。
+                         *
+                         * 为什么不再吸附四边：用户实测「范围有点太小，想拖到核对表四周放不过去」。
+                         *   旧做法把落点换算成"最近的方位"（right/left/top/bottom），
+                         *   于是拖到哪儿都被拉回卡片边上 —— 这正是被抱怨的现象。
+                         * 现在：落在哪就是哪，不再吸附、不再受四边限制。
+                         * 仍记"相对卡片"而不是屏幕绝对坐标 —— 卡片移动时窗要跟着走
+                         * （用户口径「默认位置可以跟随卡片」）。
                          */
                         const el = wrapRef.current;
-                        /* 同上面：用 [data-card-id]（.node 不是卡片根类，找不到）*/
+                        /* 用 [data-card-id]（.node 不是卡片根类，找不到）*/
                         const cardEl = el?.closest("[data-card-id]") as HTMLElement | null;
                         const target = cardEl ?? el;
                         if (!target) return;
                         const r = target.getBoundingClientRect();
-                        const picked = sideFromDrag({
+                        const picked = offsetFromDrag({
                             card: { x: r.left, y: r.top, w: r.width, h: r.height },
                             pos,
-                            size: lensSizeOf(lensZoom),
                         });
                         setWinPos(pos);
                         doc.updateNode(node.id, (cur) =>
-                            withBusiness(cur, { lensSide: picked.side, lensOffset: picked.offset } as never),
+                            withBusiness(cur, { lensX: picked.offsetX, lensY: picked.offsetY } as never),
                         );
                     }}
                     onClose={() => {
