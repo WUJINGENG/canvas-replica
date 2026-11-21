@@ -71,7 +71,7 @@ import { pickLinkPorts, upstreamPortsOf, downstreamPortsOf } from "./business/co
 /* ★ 2026-11-20：business/groupLinks.ts（折叠成员出边）已整体删除 —— 容器语义下
  *   打组/入组/出组不碰连线，折叠函数失去存在意义（一对一连线被折叠会丢路由、串数据）。
  *   归属变化的传播走 flow/canvasChange.ts 的 diffGroupMembership（见下方传播 effect）。 */
-import { evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf, isGroupCollapsed, groupDisplayOf, groupCollapseGeometry, isSafeGroupBackground } from "./business/groupRules";
+import { evaluateGroupMembers, groupBoundsOf, groupBoundsGrowOf, groupBoundsChanged, groupHitOf, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf, isGroupCollapsed, groupDisplayOf, groupCollapseGeometry, isSafeGroupBackground } from "./business/groupRules";
 import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
@@ -2209,28 +2209,26 @@ export function EditorStage({
         const posById = new Map(grid.positions.map((p) => [p.id, p]));
 
         /*
-         * ★ 2026-11-21 修「一键整理后成员溢出组框」——**架构问题，不是数值问题**。
+         * ★ 2026-11-21 恢复源码做法（撤回我上一版基于错误诊断的改动）。
          *
-         * 原来这里直接用 `grid.bounds`（groupGridArrange 自己算的组框），
-         *   而「排列」下拉用的是 `groupBoundsOf`（项目里组框的**唯一 owner**）。
-         *   两个 entry 各用一套 → 一旦某处口径漂了（比如 visualH 与数据 h 不等时），
-         *   就出现"成员按 A 算、组框按 B 算"的错位，表现就是溢出。
+         * 标的 `FA` L50963-50964 的组框是**按公式重算**（PAD*2 + 每列最大宽求和 + 间距），
+         *   不是取成员包围盒 —— groupGridArrange 的头注释⑦早就写明了。
          *
-         * 现在两个入口**收尾完全一致**：位置写完 → groupBoundsOf 重算 → 一次写回。
-         *   grid.bounds 不再被使用（保留在返回值里给断言用，不影响生产路径）。
+         * 我上一版把这里改成 groupBoundsOf（包围盒），理由是"两个 owner 会漂移"，
+         *   但那是**误判**：真正的溢出根因是拖拽时组框不跟着扩（已在上面的
+         *   onDragMove 用 groupBoundsGrowOf 修掉），跟整理无关。
+         *   两个函数数值上一致（同一批成员、同一套 GROUP_PAD/HEAD），但公式是源码口径，
+         *   包围盒是我的发明 —— 按用户口径不留自造实现。
          */
-        setNodes((prev) => {
-            const moved = prev.map((n) => {
+        setNodes((prev) =>
+            prev.map((n) => {
+                if (n.id === groupId) {
+                    return { ...n, w: grid.bounds.w, h: grid.bounds.h, updatedAt: Date.now() };
+                }
                 const p = posById.get(n.id);
                 return p ? { ...n, x: p.x, y: p.y, updatedAt: Date.now() } : n;
-            });
-            const g = moved.find((n) => n.id === groupId);
-            if (!g) return moved;
-            const kids = moved.filter((n) => n.groupId === groupId);
-            const b = groupBoundsOf(kids, visualH);
-            if (!b) return moved;
-            return moved.map((n) => (n.id === groupId ? { ...n, ...b, updatedAt: Date.now() } : n));
-        });
+            }),
+        );
         setToast(`已整理分组内 ${members.length} 个节点`); // 标的 L50968
         onSave();
     };
@@ -2494,12 +2492,47 @@ export function EditorStage({
                 /* ★ 2026-11-17（S6-2）：同一批最终坐标先提交分组归属，再写位置 —— 见 commitGroupMembership */
                 commitGroupMembership(items);
                 const byId = new Map(items.map((it) => [it.id, it]));
-                setNodes((prev) =>
-                    prev.map((n) => {
+                /*
+                 * ★ 2026-11-21 拖拽中重算**祖先组框**（等价小云雀 G()，模块 405226）。
+                 *
+                 * 原来这里只写位置、不动组框 → 往右下拖几格成员就跑到组框外，
+                 *   这正是用户报的「组成员会与组溢出」（不是整理的问题）。
+                 *
+                 * 小云雀 moveNodes 在拖拽中每帧调 G(nodes, ids)：
+                 *   收集所有祖先组 → 每个用**并集**重算（只扩不缩）→ 成员反向平移。
+                 * 我们坐标是绝对的，所以：
+                 *   x  = min(当前x,  成员minX - PAD)
+                 *   右 = max(当前右, 成员maxX + PAD)      ← 这就是「只扩不缩」
+                 *
+                 * ⚠ 折叠组跳过：折叠尺寸固定 320x180，跟着扩会把折叠卡撑变形。
+                 */
+                const visualHFor = (n: NodeModel) => visualHeightOf(n, measured[n.id] ?? null);
+                setNodes((prev) => {
+                    const moved = prev.map((n) => {
                         const it = byId.get(n.id);
                         return it ? { ...n, x: it.x, y: it.y } : n;
-                    }),
-                );
+                    });
+                    /* 沿 groupId 向上收集所有祖先组（与源码 for(;t;) 同构）*/
+                    const movedById = new Map(moved.map((n) => [n.id, n]));
+                    const ancestorIds = new Set<string>();
+                    for (const it of items) {
+                        let g = movedById.get(it.id)?.groupId ?? null;
+                        while (g && !ancestorIds.has(g)) {
+                            ancestorIds.add(g);
+                            g = movedById.get(g)?.groupId ?? null;
+                        }
+                    }
+                    if (!ancestorIds.size) return moved;
+                    return moved.map((n) => {
+                        if (!ancestorIds.has(n.id) || n.kind !== "group") return n;
+                        if (isGroupCollapsed(n)) return n;
+                        const kids = moved.filter((c) => c.groupId === n.id && c.kind !== "group");
+                        const cur = { x: n.x, y: n.y, w: n.w, h: visualHFor(n) };
+                        const b = groupBoundsGrowOf(kids, cur, visualHFor);
+                        if (!groupBoundsChanged(cur, b)) return n;
+                        return { ...n, ...b, updatedAt: Date.now() };
+                    });
+                });
                 return;
             }
             const baseMap = dragBase.current;

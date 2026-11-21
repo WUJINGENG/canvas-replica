@@ -375,17 +375,23 @@ var css = read("src/styles/canvas-app.css");
     "G4 \u4E24\u5904\u5224\u636E\uFF08\u4E0D\u662F\u4E00\u4E2A\u5165\u53E3\u6709\u3001\u53E6\u4E00\u4E2A\u6F0F\uFF09",
     (stage.match(/if \(isGroupCollapsed\(group\)\) return;/g) ?? []).length === 2
   );
-  ok("G5 \u2605\u4E24\u4E2A\u6574\u7406\u5165\u53E3\u6536\u5C3E\u90FD\u8D70 groupBoundsOf\uFF08\u552F\u4E00 owner\uFF09", (() => {
+  ok("G5 \u2605\u6574\u7406\u8D70 FA \u7684\u516C\u5F0F\uFF08grid.bounds\uFF09\uFF0C\u4E0D\u662F\u5305\u56F4\u76D2", (() => {
     const a = stage.indexOf("const arrangeGroupContents = ");
     const b = stage.indexOf("const arrangeGroupContentsByLayout");
-    const seg1 = stage.slice(a, b);
-    const seg2 = stage.slice(b, b + 3e3);
-    return /groupBoundsOf\(kids, visualH\)/.test(seg1) && /groupBoundsOf\(kids, visualH\)/.test(seg2);
+    return /w: grid\.bounds\.w/.test(stage.slice(a, b));
+  })());
+  ok("G6 \u2605\u6392\u5217\u8D70 Q \u7684\u5305\u56F4\u76D2\uFF08groupBoundsOf\uFF09", (() => {
+    const b = stage.indexOf("const arrangeGroupContentsByLayout");
+    return /groupBoundsOf\(kids, visualH\)/.test(stage.slice(b, b + 3e3));
   })());
   ok(
-    "G6 \u2605arrangeGroupContents \u4E0D\u518D\u76F4\u63A5\u5199 grid.bounds\uFF08\u7B2C\u4E8C owner \u5DF2\u62C6\uFF09",
-    !/w: grid\.bounds\.w/.test(stage)
+    "G7 \u2605\u62D6\u62FD\u4E2D\u7528 groupBoundsGrowOf\uFF08\u53EA\u6269\u4E0D\u7F29\uFF0C\u7B49\u4EF7 G()\uFF09",
+    /groupBoundsGrowOf\(kids, cur, visualHFor\)/.test(stage)
   );
+  ok("G8 \u2605\u62D6\u62FD\u8D70 onDragMove\uFF08\u4E0D\u662F\u53EA\u5728\u62D6\u62FD\u7ED3\u675F\u91CD\u7B97\uFF09", (() => {
+    const i = stage.indexOf("onDragMove:");
+    return i > 0 && /groupBoundsGrowOf/.test(stage.slice(i, i + 2500));
+  })());
 }
 {
   const prev = read("src/app/editor/business/groupCollapsedPreview.ts");

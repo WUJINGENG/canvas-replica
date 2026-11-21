@@ -190,15 +190,29 @@ const css = read("src/styles/canvas-app.css");
     })());
     ok("G4 两处判据（不是一个入口有、另一个漏）",
         (stage.match(/if \(isGroupCollapsed\(group\)\) return;/g) ?? []).length === 2);
-    ok("G5 ★两个整理入口收尾都走 groupBoundsOf（唯一 owner）", (() => {
+    /*
+     * ★ 2026-11-21 撤回「统一组框算法」——那是基于错误诊断的改动。
+     *
+     * 源码里两个功能本来就是**两套**组框口径，不能统一：
+     *   · 整理 = 标的 FA L50963-50964 → 按**公式**重算（PAD*2 + 每列最大宽 + 间距）
+     *   · 排列 = 标的 arrangeNodes → Q() 精确**包围盒**（minX-qy / maxX+qy）
+     * 我们对应：整理用 grid.bounds，排列用 groupBoundsOf —— 各自对齐各自源码。
+     */
+    ok("G5 ★整理走 FA 的公式（grid.bounds），不是包围盒", (() => {
         const a = stage.indexOf("const arrangeGroupContents = ");
         const b = stage.indexOf("const arrangeGroupContentsByLayout");
-        const seg1 = stage.slice(a, b);
-        const seg2 = stage.slice(b, b + 3000);
-        return /groupBoundsOf\(kids, visualH\)/.test(seg1) && /groupBoundsOf\(kids, visualH\)/.test(seg2);
+        return /w: grid\.bounds\.w/.test(stage.slice(a, b));
     })());
-    ok("G6 ★arrangeGroupContents 不再直接写 grid.bounds（第二 owner 已拆）",
-        !/w: grid\.bounds\.w/.test(stage));
+    ok("G6 ★排列走 Q 的包围盒（groupBoundsOf）", (() => {
+        const b = stage.indexOf("const arrangeGroupContentsByLayout");
+        return /groupBoundsOf\(kids, visualH\)/.test(stage.slice(b, b + 3000));
+    })());
+    ok("G7 ★拖拽中用 groupBoundsGrowOf（只扩不缩，等价 G()）",
+        /groupBoundsGrowOf\(kids, cur, visualHFor\)/.test(stage));
+    ok("G8 ★拖拽走 onDragMove（不是只在拖拽结束重算）", (() => {
+        const i = stage.indexOf("onDragMove:");
+        return i > 0 && /groupBoundsGrowOf/.test(stage.slice(i, i + 2500));
+    })());
 }
 
 /* ═══ H 折叠态瀑布流（用户指出「图标实现逻辑肯定与你写的不一样」）═══ */

@@ -126,6 +126,51 @@ export function groupBoundsOf<T extends { x: number; y: number; w: number }>(
     };
 }
 
+/**
+ * 拖拽中的组框重算 —— **只扩不缩**（等价小云雀 `G()`，模块 405226）。
+ *
+ * ══════════ 为什么需要它（这是「成员溢出组框」的真正原因）══════════
+ *   我们原来只在三个时机重算组框（建组 / 整理 / 整体缩放结束），
+ *   拖单张成员卡时**完全不重算** → 往右下拖几格，成员就跑到组框外面了。
+ *
+ *   小云雀的 `moveNodes` 在**拖拽中**就调 `G(nodes, ids)`，逐帧重算。
+ *
+ * ══════════ 与 groupBoundsOf 的区别（不能合并）══════════
+ *   groupBoundsOf  = 精确包围盒（可扩可缩）→ 用于「整理 / 排列 / 建组」这类**终态**操作
+ *   groupBoundsGrowOf = 并集（只扩不缩）    → 用于**拖拽中**，避免来回抖动
+ *
+ *   源码证据：G() 用 `Math.min(0, ...)` / `Math.max(当前, ...)`，
+ *   而 Q()（整理后重算）直接算精确包围盒，两者不是同一个函数。
+ *
+ * @param kids 组内成员（已被调用方筛好）
+ * @param current 组**当前**的框（决定"不缩"的下界）
+ * @param visualH 成员视觉高
+ * @returns 扩后的框；没有成员 → 原样返回 current（不缩小）
+ */
+export function groupBoundsGrowOf<T extends { x: number; y: number; w: number }>(
+    kids: readonly T[],
+    current: { x: number; y: number; w: number; h: number },
+    visualH: (node: T) => number = (n) => visualHeightOf(n as never, null),
+): { x: number; y: number; w: number; h: number } {
+    if (!kids.length) return { ...current };
+    const left = Math.min(...kids.map((c) => c.x));
+    const top = Math.min(...kids.map((c) => c.y));
+    const right = Math.max(...kids.map((c) => c.x + c.w));
+    const bottom = Math.max(...kids.map((c) => c.y + visualH(c)));
+
+    /* 并集：左/上取更小，右/下取更大 —— 语义就是"只扩不缩" */
+    const nx = Math.min(current.x, left - GROUP_PAD);
+    const ny = Math.min(current.y, top - GROUP_HEAD - GROUP_PAD);
+    const nRight = Math.max(current.x + current.w, right + GROUP_PAD);
+    const nBottom = Math.max(current.y + current.h, bottom + GROUP_PAD);
+    return {
+        x: nx,
+        y: ny,
+        w: Math.max(GROUP_MIN_W, nRight - nx),
+        h: Math.max(GROUP_MIN_H, nBottom - ny),
+    };
+}
+
 /** 是否需要把组框写回（标的 L41658 的 ±1px 判定，四个量都要比）*/
 export function groupBoundsChanged(current: GroupBounds, next: GroupBounds, eps = GROUP_EPS): boolean {
     return (
