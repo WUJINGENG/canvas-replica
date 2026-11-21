@@ -110,6 +110,25 @@ export function useConnectionPainter(args: {
     viewport: Viewport;
     connections: PaintConnection[];
     cardById: (id: string) => GeoCard | null;
+    /**
+     * ★ 2026-11-21 卡所属的**已折叠组** id（没有则 null）。
+     *
+     * 用途：折叠后组内成员不渲染，连线不能指向"看不见的卡"。
+     *   等价小云雀模块 373320 的 `nearestGroup` + 端口重定向：
+     *     · 一条线的两端属于同一个折叠组 → **整条不画**（组内连线）
+     *     · 起点属于折叠组 A → 起点改成 A 的右边缘中点（代理端口）
+     *     · 终点属于折叠组 B → 终点改成 B 的左边缘中点
+     *
+     * ⚠ **只影响绘制坐标，不改 connections 数据**。
+     *   `conn.from` / `conn.to` / `fromPort` / `toPort` 一个字段都不动 ——
+     *   数据流、派生、溯源、业务判定全部继续看到"真实连的是哪两张卡"。
+     *   这正是「连线只改变位置，业务逻辑不变」的落点。
+     *
+     * 为什么用取值函数而不是传组结构：
+     *   painter 的职责是"把线画在哪"，不应该知道组怎么存、成员怎么找。
+     *   组关系由 EditorStage（既有的文档层）提供，painter 只查不用懂。
+     */
+    collapsedGroupOf?: (cardId: string) => string | null;
     geoCtx: GeoCtx;
     dark: boolean;
     /** 选中的那一条连线（画强调色） */
@@ -186,7 +205,7 @@ export function useConnectionPainter(args: {
 
     /** ── 几何快照：只在连线/节点变化时重算（标的 `ku` L45438）── */
     const buildGeometry = (): LineGeom[] => {
-        const { connections, cardById, nodesKey } = live.current;
+        const { connections, cardById, nodesKey, collapsedGroupOf } = live.current;
         const c = geomRef.current;
         if (c.conns === connections && c.nodesKey === nodesKey) return c.lines;
         const lines: LineGeom[] = [];
@@ -194,8 +213,48 @@ export function useConnectionPainter(args: {
             const from = cardById(conn.from);
             const to = cardById(conn.to);
             if (!from || !to) continue;
-            const a = outputAnchor(from, conn.fromPort, live.current.geoCtx.visualH);
-            const b = inputAnchor(to, conn.toPort, live.current.geoCtx);
+
+            /*
+             * ★ 2026-11-21 折叠组的连线重定向（等价小云雀模块 373320）。
+             *
+             * 三种情况（与源码逐一对应）：
+             *   ① 两端同属一个折叠组 → 跳过不画
+             *      源码：`if (srcGroup === dstGroup && ...) continue`
+             *      （组内成员被折叠隐藏，它们之间的线没有意义）
+             *   ② 起点在折叠组 A 内 → 起点挪到 A 的右边缘中点
+             *      源码：`sourceHandle: srcInGroup ? proxyHandleId("right", 0) : ...`
+             *   ③ 终点在折叠组 B 内 → 终点挪到 B 的左边缘中点
+             *
+             * ⚠ 只改这里算出来的 startX/startY/endX/endY（**绘制坐标**），
+             *   `conn` 对象原样保留在 LineGeom 里 —— 点击命中、选中高亮、
+             *   running 判定、produced 判定全部继续用真实 conn。
+             */
+            const fromGroup = collapsedGroupOf?.(conn.from) ?? null;
+            const toGroup = collapsedGroupOf?.(conn.to) ?? null;
+            if (fromGroup && fromGroup === toGroup) continue; // ① 组内连线不画
+
+            /* 起点：被折叠则用组的右边缘 */
+            const a = (() => {
+                if (!fromGroup) return outputAnchor(from, conn.fromPort, live.current.geoCtx.visualH);
+                const g = cardById(fromGroup);
+                if (!g) return outputAnchor(from, conn.fromPort, live.current.geoCtx.visualH);
+                /* 组的右边缘中点（右边缘 x + 高度一半，与小云雀代理端口一致）*/
+                return {
+                    x: g.x + g.w,
+                    y: g.y + live.current.geoCtx.visualH(g) / 2,
+                };
+            })();
+            /* 终点：被折叠则用组的左边缘 */
+            const b = (() => {
+                if (!toGroup) return inputAnchor(to, conn.toPort, live.current.geoCtx);
+                const g = cardById(toGroup);
+                if (!g) return inputAnchor(to, conn.toPort, live.current.geoCtx);
+                return {
+                    x: g.x,
+                    y: g.y + live.current.geoCtx.visualH(g) / 2,
+                };
+            })();
+
             lines.push({ conn, startX: a.x, startY: a.y, endX: b.x, endY: b.y });
         }
         geomRef.current = { conns: connections, nodesKey, lines };

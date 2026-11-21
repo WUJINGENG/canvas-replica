@@ -340,6 +340,35 @@ export function EditorStage({
         viewport,
         connections,
         cardById: (cid) => toGeoCard(nodes.find((x) => x.id === cid)),
+        /**
+         * ★ 2026-11-21 折叠组的连线重定向（等价小云雀模块 373320）。
+         *
+         * 对每张卡回答：「你所在的、且已折叠的最近组是哪个？」
+         *   · 不在组里           → null
+         *   · 组存在但没折叠     → null（正常连到卡）
+         *   · 组折叠了           → 组 id（painter 会把端点挪到组框边缘）
+         *
+         * ⚠ 沿 groupId 逐级上溯（组可以嵌套）：外层组折叠时，里层成员也一起算进去。
+         *   写法与 positionedNodes 里的 hiddenByCollapse 一致（同一套上溯 + 防环）。
+         *
+         * ⚠ **纯只读查询**：不修改 nodes、不修改 connections。
+         *   业务逻辑（数据流、派生、溯源、组角色）完全感知不到这里的存在。
+         */
+        collapsedGroupOf: (cid: string): string | null => {
+            const byId = new Map(nodes.map((n) => [n.id, n]));
+            let cur = byId.get(cid);
+            if (!cur) return null;
+            let gid = cur.groupId;
+            const seen = new Set<string>();
+            while (gid && !seen.has(gid)) {
+                seen.add(gid);
+                const owner = byId.get(gid);
+                if (!owner || owner.kind !== "group") return null;
+                if (isGroupCollapsed(owner)) return owner.id;
+                gid = owner.groupId;
+            }
+            return null;
+        },
         geoCtx: {
             visualH: (gc) => {
                 const n = nodes.find((x) => x.id === gc.id);
