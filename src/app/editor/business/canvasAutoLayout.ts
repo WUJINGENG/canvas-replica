@@ -127,6 +127,14 @@ function mergeBounds(rects: readonly Rect[]): Rect | undefined {
 const mean = (nums: readonly number[]): number =>
     nums.length === 0 ? 0 : nums.reduce((a, b) => a + b, 0) / nums.length;
 
+/** 中位数（小云雀 z）—— **重心排序必须用它**，不是均值 */
+function median(nums: readonly number[]): number {
+    if (!nums.length) return -1;
+    const s = [...nums].sort((a, b) => a - b);
+    const mid = Math.floor(s.length / 2);
+    return s.length % 2 === 1 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
 
 /* ══════════════════════════════════════════════════════════════════
  * 二、排序（照抄 o / l / d / B）
@@ -305,30 +313,75 @@ function layoutComponent(
         return out;
     }
 
-    /* ② 建图：规范化边（去自环、去重）+ 出边/入边表 */
+    /*
+     * ② 建图 —— **照抄小云雀的 DFS 建法**（这一段我第一版写错了）：
+     *
+     *   源码（U 的 resolveComponentPositions 里 `u = function(e,t,r){...}(s, e.edges, n)`）：
+     *     · 先按出边建邻接表 i（去自环、去重），并对每个邻接表 sort(l)
+     *     · 再从 `[...ids].sort(l)` 的第一个开始做**迭代 DFS**（显式栈 + index 游标）
+     *     · 推进时如果目标在栈上（状态 1，回边）**直接跳过**；
+     *       否则把这条边记进 out/inn，目标未访问（状态 0）才入栈
+     *   ⇒ 所以 out/inn 只含**DFS 树边 + 指向已完成节点的边**，不含回边。
+     *
+     * 我第一版把"所有去重后的边"都塞进 out/inn，于是有环的分量层数会被回边抬高，
+     *   层内顺序也会被多余的边带偏 —— 这是真实差异，不是等价。
+     */
+    const adj = new Map<string, string[]>();
+    for (const id of ids) adj.set(id, []);
+    {
+        const seen = new Set<string>();
+        for (const e of edges) {
+            if (e.from === e.to) continue;
+            if (!adj.has(e.from) || !adj.has(e.to)) continue;
+            const key = `${e.from}->${e.to}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            adj.get(e.from)!.push(e.to);
+        }
+        /* 每个邻接表按 l 排序（照抄 `for (let e of i.values()) e.sort(l)`）*/
+        for (const list of adj.values()) {
+            list.sort((a, b) => {
+                const ia = byId.get(a);
+                const ib = byId.get(b);
+                return ia && ib ? compareItem(ia, ib) : a.localeCompare(b);
+            });
+        }
+    }
+
+    /* 迭代 DFS：只保留树边（含指向已完成节点的边），跳过回边 */
     const outEdges = new Map<string, string[]>();
     const inEdges = new Map<string, string[]>();
     for (const id of ids) {
         outEdges.set(id, []);
         inEdges.set(id, []);
     }
-    const seenEdge = new Set<string>();
-    for (const e of edges) {
-        if (e.from === e.to) continue;
-        if (!outEdges.has(e.from) || !inEdges.has(e.to)) continue;
-        const key = `${e.from}->${e.to}`;
-        if (seenEdge.has(key)) continue;
-        seenEdge.add(key);
-        outEdges.get(e.from)!.push(e.to);
-        inEdges.get(e.to)!.push(e.from);
-    }
-    /* 端点按节点排序规则排好（照抄源码 sort） */
-    for (const list of outEdges.values()) {
-        list.sort((a, b) => {
-            const ia = byId.get(a);
-            const ib = byId.get(b);
-            return ia && ib ? compareItem(ia, ib) : a.localeCompare(b);
-        });
+    {
+        const color = new Map<string, 0 | 1 | 2>(ids.map((id) => [id, 0] as const));
+        const roots = [...ids].sort((a, b) => compareItem(byId.get(a)!, byId.get(b)!));
+        for (const root of roots) {
+            if ((color.get(root) ?? 0) !== 0) continue;
+            color.set(root, 1);
+            const stack: { id: string; index: number }[] = [{ id: root, index: 0 }];
+            while (stack.length) {
+                const top = stack[stack.length - 1];
+                const nexts = adj.get(top.id) ?? [];
+                if (top.index < nexts.length) {
+                    const target = nexts[top.index];
+                    top.index += 1;
+                    const st = color.get(target) ?? 0;
+                    if (st === 1) continue; /* 栈上 = 回边，跳过 */
+                    outEdges.get(top.id)!.push(target);
+                    inEdges.get(target)!.push(top.id);
+                    if (st === 0) {
+                        color.set(target, 1);
+                        stack.push({ id: target, index: 0 });
+                    }
+                } else {
+                    color.set(top.id, 2);
+                    stack.pop();
+                }
+            }
+        }
     }
 
     /* ③ 分层：拓扑 + 最长路径（layer[v] = max(layer[pred]) + 1） */
@@ -355,7 +408,8 @@ function layoutComponent(
     const maxLayer = Math.max(0, ...ids.map((id) => layer.get(id) ?? 0));
     const layers: string[][] = Array.from({ length: maxLayer + 1 }, () => []);
     for (const id of ids) layers[layer.get(id) ?? 0].push(id);
-    for (const lv of layers) lv.sort((a, b) => compareNode(byId.get(a)!.node, byId.get(b)!.node));
+    /* 层内排序用 l（compareItem，含 rect）—— 照抄 `for (let e of i) e.sort((e,t) => l(r.get(e), r.get(t)))` */
+    for (const lv of layers) lv.sort((a, b) => compareItem(byId.get(a)!, byId.get(b)!));
 
     /* ④ 层内排序：4 轮重心交替扫描（下→上 / 上→下）
      *
@@ -378,7 +432,7 @@ function layoutComponent(
                         const preds = (inEdges.get(id) ?? [])
                             .map((p) => chainIndex.get(p))
                             .filter((n): n is number => n !== undefined);
-                        return preds.length ? mean(preds) : -1;
+                        return preds.length ? median(preds) : -1;
                     },
                     byId,
                 );
@@ -393,7 +447,7 @@ function layoutComponent(
                         const succs = (outEdges.get(id) ?? [])
                             .map((p) => chainIndex.get(p))
                             .filter((n): n is number => n !== undefined);
-                        return succs.length ? mean(succs) : -1;
+                        return succs.length ? median(succs) : -1;
                     },
                     byId,
                 );
@@ -461,22 +515,25 @@ function placeLayers(
                     .filter((v): v is number => v !== undefined);
                 target.set(id, vals.length > 0 ? mean(vals) : (crossCenter.get(id) ?? 0));
             }
-            /* 按目标中心排序后重新堆叠，并整体居中到目标均值 */
-            const sorted = [...lv].sort((a, b) => (target.get(a) ?? 0) - (target.get(b) ?? 0) || compareItem(byId.get(a)!, byId.get(b)!));
-            const start = sorted.map((id) => (target.get(id) ?? 0) - crossSize(id) / 2);
+            /*
+             * 照抄源码：**不重排**。只用层内当前顺序，按"目标中心 - 自身尺寸/2"算起点，
+             *   然后从左到右推挤保证不重叠，最后整体偏移到目标均值。
+             *
+             * 我第一版多了一步"按 target 排序"，源码没有 —— 那一步会改变层内视觉顺序，
+             *   属于自作主张。
+             */
+            const start = lv.map((id) => (target.get(id) ?? crossCenter.get(id) ?? 0) - crossSize(id) / 2);
             for (let i = 1; i < start.length; i += 1) {
-                const min = start[i - 1] + crossSize(sorted[i - 1]) + crossGap;
+                const min = start[i - 1] + crossSize(lv[i - 1]) + crossGap;
                 if (start[i] < min) start[i] = min;
             }
-            const centers = start.map((s, i) => s + crossSize(sorted[i]) / 2);
-            const bias = mean(sorted.map((id) => target.get(id) ?? 0)) - mean(centers);
-            sorted.forEach((id, i) => {
+            const centers = start.map((v, i) => v + crossSize(lv[i]) / 2);
+            const bias = mean(lv.map((id) => target.get(id) ?? crossCenter.get(id) ?? 0)) - mean(centers);
+            lv.forEach((id, i) => {
                 const v = start[i] + bias;
                 crossStart.set(id, v);
                 crossCenter.set(id, v + crossSize(id) / 2);
             });
-            /* 回写层顺序，保持后续轮次用最新顺序 */
-            (layers as string[][])[li] = sorted;
         }
     }
 
@@ -502,6 +559,34 @@ function placeLayers(
  * 六、顶层入口（照抄 E：拆分量 → 各分量布局 → 打包 → 孤立节点）
  * ══════════════════════════════════════════════════════════════════ */
 
+/**
+ * 把边的端点抬到**作用域内的祖先**（小云雀 `R` L 里的 `function R(e,t,r)`）：
+ *
+ *   function R(e, t, r) {          // e=nodes, t=id, r=作用域 Set
+ *       let i = t;
+ *       while (i) { if (r.has(i)) return i; i = e[i]?.parentId ?? null; }
+ *   }
+ *
+ * 它的存在理由：小云雀布局作用域是「顶层节点」，而一条边的端点可能是个**子节点**。
+ * 那时要沿 `parentId` 上溯到它所属的组，用组 id 参与布局。
+ *
+ * 我们的等价物：沿 `groupId` 上溯（我们有扁平标签，没有 parentId）。
+ */
+function resolveScopeEndpoint(
+    id: string,
+    scopeSet: ReadonlySet<string>,
+    nodeById: ReadonlyMap<string, AutoLayoutNode>,
+): string | undefined {
+    let cur: string | undefined = id;
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur)) {
+        if (scopeSet.has(cur)) return cur;
+        seen.add(cur);
+        cur = nodeById.get(cur)?.groupId ?? undefined;
+    }
+    return undefined;
+}
+
 interface ClientComponent {
     ids: string[];
     items: Sortable[];
@@ -512,7 +597,13 @@ interface ClientComponent {
 }
 
 /** 把点集按连通分量切开（无向 DFS）——照抄 E 的第一段 */
-function splitComponents(items: readonly Sortable[], edges: readonly AutoLayoutEdge[]): ClientComponent[] {
+function splitComponents(itemsIn: readonly Sortable[], edgesIn: readonly AutoLayoutEdge[]): ClientComponent[] {
+    /*
+     * 先按 `l`（compareItem）排序 —— 照抄小云雀 `c(e,t).sort((e,t) => l(e,t))`。
+     * 顺序会一路影响：连通分量遍历顺序 → 孤立节点分组顺序 → 最终落位。
+     */
+    const items = [...itemsIn].sort(compareItem);
+    const edges = edgesIn;
     const byId = new Map(items.map((it) => [it.node.id, it] as const));
     const ids = items.map((it) => it.node.id);
     const idSet = new Set(ids);
@@ -700,8 +791,28 @@ export function canvasAutoLayout(
         isolatedPlacement: options?.isolatedPlacement ?? "left",
     };
 
+    /*
+     * ⓪ 边的端点先抬到「作用域内的祖先」（小云雀 `R`，见上面 resolveScopeEndpoint 的注释）。
+     *   场景：一条边连到某个**组成员**，而布局作用域是顶层 —— 这时应该用「它所属的组」参与布局。
+     *   不抬升的话，这条边会被当成"两端都不在作用域"直接丢掉，连通性判断就错了。
+     */
+    const scopeSet = new Set(scope);
+    const liftedEdges: AutoLayoutEdge[] = [];
+    {
+        const seenLifted = new Set<string>();
+        for (const e of edges) {
+            const from = resolveScopeEndpoint(e.from, scopeSet, nodeById);
+            const to = resolveScopeEndpoint(e.to, scopeSet, nodeById);
+            if (!from || !to || from === to) continue;
+            const key = `${from}->${to}`;
+            if (seenLifted.has(key)) continue;
+            seenLifted.add(key);
+            liftedEdges.push({ from, to });
+        }
+    }
+
     /* ① 拆分量 */
-    const comps = splitComponents(items, edges);
+    const comps = splitComponents(items, liftedEdges);
     if (!comps.length) return undefined;
 
     const allBounds = mergeBounds(comps.map((c) => c.bounds));
@@ -787,11 +898,18 @@ export function canvasAutoLayout(
                 top += h + nodeGap;
             }
         } else {
-            /* 备选：螺旋搜索空位（照抄小云雀；默认不启用，isolatedPlacement 默认 "left"） */
+            /*
+             * 备选：螺旋搜索空位（照抄小云雀；默认不启用，isolatedPlacement 默认 "left"）。
+             *
+             * 参数对应（源码 `function(e,t,r,i,a)` 由 `(_(id, bounds), A, h, y, E)` 调用）：
+             *   gap   = h = componentGap   ← 我第一版误写成 nodeGap
+             *   limit = y = isolatedNodeMoveLimit（默认 360）
+             *   step  = E = Math.max(40, nodeGap + 20)
+             */
             const step = Math.max(40, nodeGap + 20);
             const limit = 360;
             for (const x of isolated) {
-                const target = spiralPlace(x.bounds, placedBounds, nodeGap, step, limit);
+                const target = spiralPlace(x.bounds, placedBounds, componentGap, step, limit);
                 const dx = target.minX - x.bounds.minX;
                 const dy = target.minY - x.bounds.minY;
                 for (const [id, p] of x.positions) out.set(id, { x: p.x + dx, y: p.y + dy });
