@@ -47,7 +47,8 @@
     "check:reviewexit": "esbuild scripts/assert-review-exit.ts --bundle --platform=node --format=esm --outfile=scripts/assert-review-exit.mjs --alias:@=./src && node scripts/assert-review-exit.mjs",
     "check:grouparrange": "esbuild scripts/assert-group-arrange.ts --bundle --platform=node --format=esm --outfile=scripts/assert-group-arrange.mjs --alias:@=./src && node scripts/assert-group-arrange.mjs",
     "check:groupcollapse": "esbuild scripts/assert-group-collapse.ts --bundle --platform=node --format=esm --outfile=scripts/assert-group-collapse.mjs --alias:@=./src && node scripts/assert-group-collapse.mjs",
-    "check:cablecollapse": "esbuild scripts/assert-connection-collapse.ts --bundle --platform=node --format=esm --outfile=scripts/assert-connection-collapse.mjs --alias:@=./src && node scripts/assert-connection-collapse.mjs"
+    "check:cablecollapse": "esbuild scripts/assert-connection-collapse.ts --bundle --platform=node --format=esm --outfile=scripts/assert-connection-collapse.mjs --alias:@=./src && node scripts/assert-connection-collapse.mjs",
+    "check:seltoolbar": "esbuild scripts/assert-selection-toolbar.ts --bundle --platform=node --format=esm --outfile=scripts/assert-selection-toolbar.mjs --alias:@=./src && node scripts/assert-selection-toolbar.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.3",

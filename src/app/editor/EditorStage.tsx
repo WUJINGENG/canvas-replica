@@ -40,6 +40,8 @@ import { toGeoCard, toOrganizeCard, toSnapCard, toMinimapNode } from "./cardProj
 import { worldUiVars } from "./fixedUi";
 import { NodeCard } from "./nodes/NodeCard";
 import { SelectionMenu } from "./SelectionMenu";
+import { SelectionToolbar } from "./nodes/SelectionToolbar";
+import { arrangePositions, alignDeltas, type ArrangeLayout, type AlignDirection } from "./business/groupArrange";
 import { downstreamOptionsOf } from "./business/downstreamOptions";
 import { recomputeNode } from "./business/flow/engine";
 import { makeConnection } from "./business/relations";
@@ -2210,6 +2212,90 @@ export function EditorStage({
     };
 
     /**
+     * ★ 2026-11-21 **按指定布局排列组内成员**（等价小云雀 arrangeNodes 的 5 种策略）。
+     *
+     * 与 arrangeGroupContents 的区别：
+     *   · arrangeGroupContents = 右键「整理」（标的 FA 的网格树形排布）
+     *   · 本函数 = 工具条「排列」下拉里选的具体布局（标的 arrangeNodes）
+     *   小云雀也是两条路径，不能合并。
+     *
+     * ⚠ 排完必须重算组框（groupBoundsOf），否则就是「成员动了组框不动」那个 bug 的翻版。
+     */
+    const arrangeGroupContentsByLayout = (groupId: string, layout: ArrangeLayout) => {
+        if (!canEdit) return;
+        const group = nodes.find((n) => n.id === groupId && n.kind === "group");
+        if (!group) return;
+        const members = nodes.filter((n) => n.groupId === groupId && n.kind !== "group");
+        if (members.length < 2) {
+            setToast("至少需要两个节点才能排列");
+            return;
+        }
+        const visualH = (n: NodeModel) => visualHeightOf(n, measured[n.id] ?? null);
+        const rects = members.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: visualH(n) }));
+        /* 导图族需要层级：组内没有连线信息，按 y 聚类粗略分层 */
+        const levels = new Map<string, number>();
+        if (layout.includes("directed-cluster")) {
+            const sorted = [...rects].sort((a, b) => a.y - b.y || a.x - b.x);
+            let lv = 0;
+            let prevY: number | null = null;
+            for (const r of sorted) {
+                if (prevY !== null && Math.abs(r.y - prevY) > 40) lv += 1;
+                levels.set(r.id, lv);
+                prevY = r.y;
+            }
+        }
+        const positions = arrangePositions(rects, layout, { levels });
+        if (!positions.length) return;
+        const posById = new Map(positions.map((p) => [p.id, p]));
+
+        setNodes((prev) => {
+            const moved = prev.map((n) => {
+                const p = posById.get(n.id);
+                return p ? { ...n, x: p.x, y: p.y, updatedAt: Date.now() } : n;
+            });
+            const g = moved.find((n) => n.id === groupId);
+            if (!g) return moved;
+            const kids = moved.filter((n) => n.groupId === groupId);
+            const b = groupBoundsOf(kids, visualH);
+            if (!b || !groupBoundsChanged({ x: g.x, y: g.y, w: g.w, h: g.h }, b)) return moved;
+            return moved.map((n) => (n.id === groupId ? { ...n, ...b, updatedAt: Date.now() } : n));
+        });
+        onSave();
+    };
+
+    /**
+     * ★ 2026-11-21 **组内成员对齐**（等价小云雀 alignNodes 的 6 方向）。
+     *   算位移 → 写回 → 重算组框。
+     */
+    const alignGroupContents = (groupId: string, direction: AlignDirection) => {
+        if (!canEdit) return;
+        const members = nodes.filter((n) => n.groupId === groupId && n.kind !== "group");
+        if (members.length < 2) {
+            setToast("至少需要两个节点才能对齐");
+            return;
+        }
+        const visualH = (n: NodeModel) => visualHeightOf(n, measured[n.id] ?? null);
+        const rects = members.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: visualH(n) }));
+        const deltas = alignDeltas(rects, direction);
+        if (!deltas.length) return;
+        const dById = new Map(deltas.map((d) => [d.id, d]));
+
+        setNodes((prev) => {
+            const moved = prev.map((n) => {
+                const d = dById.get(n.id);
+                return d ? { ...n, x: n.x + d.dx, y: n.y + d.dy, updatedAt: Date.now() } : n;
+            });
+            const g = moved.find((n) => n.id === groupId);
+            if (!g) return moved;
+            const kids = moved.filter((n) => n.groupId === groupId);
+            const b = groupBoundsOf(kids, visualH);
+            if (!b || !groupBoundsChanged({ x: g.x, y: g.y, w: g.w, h: g.h }, b)) return moved;
+            return moved.map((n) => (n.id === groupId ? { ...n, ...b, updatedAt: Date.now() } : n));
+        });
+        onSave();
+    };
+
+    /**
      * ★ 2026-11-21 **折叠 / 展开组**（等价移植小云雀 `setGroupCollapsed`，模块 405226）。
      *
      * ══════════ 小云雀的做法 ══════════
@@ -3017,6 +3103,43 @@ export function EditorStage({
              * 菜单内容随选中节点变化：下游项由 downstreamOptionsOf 按该节点的
              * 下游规则派生（规则只在 businessFlow.allowedDownstreamOf 一处）。
              */}
+            {/*
+              * ★ 2026-11-21 选中组的浮出工具条（等价小云雀 selectionToolbar，样式对齐项目）。
+              *
+              * 显示条件（三个都要满足）：
+              *   ① 恰好选中 1 张卡
+              *   ② 这张卡是组
+              *   ③ 不是右键菜单态（右键菜单已有自己的入口，两者不重叠）
+              *
+              * 位置：组框中心 → 屏幕坐标，工具条自己往上偏 12px 居中。
+              *   换算用与画布同一套公式（视口 scale + 偏移 + 边距），
+              *   不在这里新造一套坐标变换。
+              */}
+            {(() => {
+                if (selection.length !== 1) return null;
+                const g = nodes.find((n) => n.id === selection[0] && n.kind === "group");
+                if (!g) return null;
+                /* 组框中心（世界坐标）→ 屏幕坐标（与 useConnectionPainter 的 toLocal 同式）*/
+                const cx = (g.x + g.w / 2) * viewport.scale + viewport.x + canvasMargin(size.w, size.h);
+                const cy = g.y * viewport.scale + viewport.y + canvasMargin(size.w, size.h);
+                return (
+                    <SelectionToolbar
+                        group={g}
+                        screenX={cx}
+                        screenY={cy}
+                        canEdit={canEdit}
+                        onToggleCollapse={() => toggleGroupCollapsed(g.id)}
+                        onSetBackground={(color) => setGroupBackground(g.id, color)}
+                        onArrange={(layout) => arrangeGroupContentsByLayout(g.id, layout)}
+                        onAlign={(dir) => alignGroupContents(g.id, dir)}
+                        onUngroup={() => {
+                            /* ungroupSelection 直接读当前 selection */
+                            setSelection([g.id]);
+                            ungroupSelection();
+                        }}
+                    />
+                );
+            })()}
             {menuArrange && menuPos ? (
                 <SelectionMenu
                     count={selection.length}

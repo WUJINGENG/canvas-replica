@@ -326,21 +326,18 @@ export function groupBackgroundOf(
 
 /**
  * 色值 → 色板项（等价小云雀的 kV：反查当前色属于哪个预设）。
- * 用于弹窗里高亮"当前选中项"。
+ * 用于弹窗里高亮"当前选中项"、以及按钮上的色块显示。
  *
- * @returns 匹配项；色值非法或不匹配任何预设 → default 项
+ * @returns 匹配项（含 swatchColor 供 UI 用）；色值非法或不匹配任何预设 → default 项
  */
 export function groupBackgroundOptionOf(
     color: string | null | undefined,
-    palette: readonly { id: string; color?: string }[] = GROUP_BACKGROUND_PALETTE,
-): { id: string; color?: string } {
-    const fallback = palette[0] as { id: string; color?: string };
+    palette: readonly { id: string; color?: string; swatchColor: string }[] = GROUP_BACKGROUND_PALETTE,
+): { id: string; color?: string; swatchColor: string } {
+    const fallback = palette[0]!;
     if (!color) return fallback;
     const norm = color.trim().toLowerCase();
-    return (palette.find((c) => c.color && c.color.toLowerCase() === norm) ?? fallback) as {
-        id: string;
-        color?: string;
-    };
+    return palette.find((c) => c.color && c.color.toLowerCase() === norm) ?? fallback;
 }
 
 /**

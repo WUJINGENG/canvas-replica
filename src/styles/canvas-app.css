@@ -3906,6 +3906,150 @@ button.bom-alert:disabled {
 }
 .group-node-empty[data-v-11564ed9]:active { cursor: grabbing }
 
+/* ══════════ 选中组的浮出工具条（2026-11-21，第5步）══════════
+ *
+ * ★ 用户决策：「工具条样式对齐我们项目，图标可以用小云雀」
+ *   所以容器用项目令牌（与 .node-params 参数弹窗同一套语言）：
+ *     --canvas-card-face / --line / --r-lg / --canvas-card-shadow
+ *   **不照搬**小云雀的 rgba(15,23,42,.18) 阴影和 18/22px 圆角 —— 那是它的设计语言。
+ */
+.selection-toolbar[data-v-11564ed9] {
+    position: absolute;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    transform: translateX(-50%);
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    background: var(--canvas-card-face);
+    box-shadow: var(--canvas-card-shadow);
+    white-space: nowrap;
+}
+
+/* 单个按钮：与项目里的小工具按钮同一尺寸语言（28 高）*/
+.selection-toolbar-btn[data-v-11564ed9] {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: calc(var(--r-lg) - 4px);
+    background: transparent;
+    color: var(--ink-soft);
+    font: inherit;
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+}
+.selection-toolbar-btn[data-v-11564ed9]:hover:not(:disabled) {
+    background: var(--canvas-param-fill);
+    color: var(--ink);
+}
+.selection-toolbar-btn[data-v-11564ed9][aria-expanded="true"] {
+    background: var(--canvas-param-fill);
+    color: var(--ink);
+}
+.selection-toolbar-btn[data-v-11564ed9]:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+/* 背景色按钮上的色块 */
+.selection-toolbar-swatch[data-v-11564ed9] {
+    width: 12px;
+    height: 12px;
+    border: 1px solid color-mix(in srgb, var(--ink-faint) 35%, transparent);
+    border-radius: 4px;
+}
+
+/* 下拉/弹窗容器：与 .node-params 同族（面 + 描边 + 阴影）*/
+.selection-toolbar-menu[data-v-11564ed9] {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 31;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 108px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    background: var(--canvas-card-face);
+    box-shadow: var(--canvas-card-shadow);
+}
+/* 背景色弹窗：横排一行（等价小云雀 8 个色块横排）*/
+.selection-toolbar-menu-row[data-v-11564ed9] {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    padding: 6px;
+}
+
+.selection-toolbar-menu-item[data-v-11564ed9] {
+    display: flex;
+    align-items: center;
+    height: 26px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: calc(var(--r-lg) - 5px);
+    background: transparent;
+    color: var(--ink-soft);
+    font: inherit;
+    font-size: 11px;
+    line-height: 1;
+    text-align: left;
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+}
+.selection-toolbar-menu-item[data-v-11564ed9]:hover {
+    background: var(--canvas-param-fill);
+    color: var(--ink);
+}
+
+/* 色块按钮（弹窗里）*/
+.selection-toolbar-swatch-btn[data-v-11564ed9] {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 1px solid color-mix(in srgb, var(--ink-faint) 30%, transparent);
+    border-radius: 8px;
+    background: transparent;
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+}
+.selection-toolbar-swatch-btn > span[data-v-11564ed9] {
+    position: absolute;
+    inset: 1px;
+    border-radius: 6px;
+}
+.selection-toolbar-swatch-btn[data-v-11564ed9]:hover {
+    border-color: var(--ink-soft);
+}
+.selection-toolbar-swatch-btn[data-selected="true"][data-v-11564ed9] {
+    border-color: var(--ink);
+    box-shadow: 0 0 0 1px var(--ink);
+}
+/* 打勾图标压在色块上（白描边保证深色块也可见）*/
+.selection-toolbar-swatch-btn svg[data-v-11564ed9] {
+    position: relative;
+    z-index: 1;
+    color: #fff;
+    filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.75));
+}
+
+
 /* ══════════ 分组背景色板（2026-11-21，等价小云雀 8 色）══════════
  * 与便签色板的视觉差异：
  *   · 便签是 6 个浅色纸色（.sticky-color-option）
