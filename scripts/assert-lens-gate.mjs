@@ -88,6 +88,50 @@ var css = read("src/styles/canvas-app.css");
   ok("E15 \u5355\u4E00\u80F6\u56CA\uFF08.lens-window-zoom \u627F\u8F7D \u2212 4.0\xD7 \uFF0B\uFF09", /\.lens-window-zoom\[data-v-11564ed9\]/.test(css));
   ok("E16 \u2605\u5220\u6389\u4E86\u81EA\u9020\u7684 zoom \u5DE5\u5177\u6761\u6837\u5F0F", !/\.lens-window-zoombar/.test(css) && !/\.lens-window-zoombtn/.test(css));
   ok("E17 \u2605\u6309\u94AE\u65E0\u767D\u5E95\u65B9\u5757\uFF08\u6CBF\u7528\u65E2\u6709\u6D6E\u5C42\u8BED\u8A00\uFF09", /\.lens-zoom-btn\[data-v-11564ed9\] \{[\s\S]{0,200}background: transparent/.test(css));
+  ok("E18 \u2605\u6309\u94AE\u663E\u5F0F\u6E05\u6389\u6D4F\u89C8\u5668\u9ED8\u8BA4\u5916\u89C2\uFF08\u5426\u5219\u767D\u5E95\u65B9\u5757\uFF09", /\.lens-zoom-btn\[data-v-11564ed9\] \{[\s\S]{0,400}appearance: none/.test(css));
+  ok("E19 \u2605\u4E0E\u5173\u95ED\u952E\u540C\u4E00\u5957\u5E95\u8272\uFF08\u56FE\u7247\u6D6E\u5C42\u60EF\u4F8B\uFF09", /\.lens-window-zoom\[data-v-11564ed9\] \{[\s\S]{0,400}background: rgba\(0, 0, 0, 0\.5\)/.test(css) && /\.lens-window-close\[data-v-11564ed9\] \{[\s\S]{0,300}background: rgba\(0, 0, 0, 0\.5\)/.test(css));
+  ok("E20 \u2605\u80F6\u56CA\u53EA\u6709\u4E00\u5904\u5B9A\u4E49\uFF08\u9632\u91CD\u590D\u8986\u76D6\uFF09", (css.match(/\.lens-window-zoom\[data-v-11564ed9\] \{/g) ?? []).length === 1);
+  const lensSrc = read("src/app/editor/business/nodes/LensWindow.tsx");
+  const scopeMissing = [];
+  {
+    const lines = lensSrc.split("\n");
+    let inTag = false;
+    let name = "";
+    let start = 0;
+    let hasV = false;
+    let cls = "";
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (!inTag) {
+        const m = line.match(/<(button|span|div|canvas)\b/);
+        if (m) {
+          inTag = true;
+          name = m[1];
+          start = i + 1;
+          hasV = false;
+          cls = "";
+        }
+      }
+      if (!inTag) continue;
+      if (/\.\.\.V/.test(line)) hasV = true;
+      if (!cls) {
+        const c = line.match(/className=\{[^}]*"([^"]+)"/) ?? line.match(/className="([^"]+)"/);
+        if (c) cls = c[1];
+      }
+      if (/(^|[^-=])>(?!>)/.test(line)) {
+        if (!hasV) scopeMissing.push("L" + start + " <" + name + " class=" + cls + ">");
+        inTag = false;
+      }
+    }
+  }
+  ok("E21 \u2605\u2605\u6BCF\u4E2A\u5E26\u7C7B\u540D\u7684\u5143\u7D20\u90FD\u6709 {...V}\uFF08\u6F0F\u4E86 = scoped CSS \u9759\u9ED8\u5931\u6548\uFF09", scopeMissing.length === 0, scopeMissing);
+  ok("E22 \u2605\u7F29\u653E\u6309\u94AE\u6709 {...V}\uFF08DOM \u5B9E\u6D4B\u8FC7\u7684\u90A3\u4E24\u4E2A\uFF09", /className="lens-zoom-btn"/.test(lensSrc) && /\.\.\.V/.test(lensSrc));
+  ok("E23 \u2605\u6309\u94AE\u7528 SVG \u56FE\u6807\uFF08\u4E0D\u662F\u6587\u5B57\u5B57\u7B26\uFF09", /viewBox="0 0 16 16"/.test(lensSrc));
+  ok("E24 \u2605\u6309\u94AE JSX \u91CC\u4E0D\u518D\u6709 \u2212/\uFF0B \u5B57\u7B26\uFF08\u53EA\u5728\u6CE8\u91CA/title \u91CC\uFF09", !/>\s*[−＋]\s*</.test(lensSrc));
+  ok("E25 \u2605\u6309\u94AE grid \u5C45\u4E2D\uFF08\u9879\u76EE\u65E2\u6709\u56FE\u6807\u6309\u94AE\u505A\u6CD5\uFF09", /\.lens-zoom-btn\[data-v-11564ed9\] \{[\s\S]{0,400}place-items: center/.test(css), "\u6284 .contour-icon-btn\uFF1A\u4E0D\u9760 baseline");
+  ok("E26 \u2605SVG \u6709\u56FA\u5B9A\u5C3A\u5BF8\uFF0816\xD716\uFF0C\u540C .contour-icon-btn svg\uFF09", /\.lens-zoom-btn\[data-v-11564ed9\] svg \{[\s\S]{0,120}width: 16px/.test(css));
+  ok("E27 \u2605\u51CF\u53F7\u6A2A\u7EBF\u51E0\u4F55\u5C45\u4E2D\uFF087.25 + 1.5/2 = 8\uFF09", /y="7\.25" width="10" height="1\.5"/.test(lensSrc));
+  ok("E28 \u2605\u52A0\u53F7\u7AD6\u7EBF\u51E0\u4F55\u5C45\u4E2D\uFF08x=7.25 w=1.5 \u2192 \u4E2D\u5FC3 8\uFF09", /x="7\.25" y="3" width="1\.5" height="10"/.test(lensSrc));
 }
 console.log(`[\u6838\u5BF9\u6A21\u5F0F\u95E8] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
 if (fail) process.exit(1);

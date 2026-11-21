@@ -124,6 +124,83 @@ const css = read("src/styles/canvas-app.css");
     ok("E15 单一胶囊（.lens-window-zoom 承载 − 4.0× ＋）", /\.lens-window-zoom\[data-v-11564ed9\]/.test(css));
     ok("E16 ★删掉了自造的 zoom 工具条样式", !/\.lens-window-zoombar/.test(css) && !/\.lens-window-zoombtn/.test(css));
     ok("E17 ★按钮无白底方块（沿用既有浮层语言）", /\.lens-zoom-btn\[data-v-11564ed9\] \{[\s\S]{0,200}background: transparent/.test(css));
+    /*
+     * ★ 2026-11-21 用户第二次指出「还是很丑，没对齐令牌」——根因是浏览器默认按钮外观：
+     *   button 没清 appearance 时会自己画出白底 + 灰边 + 内阴影，
+     *   于是我写的 background: transparent 被"看起来"覆盖掉了（截图里那个白方块）。
+     *   必须显式 appearance: none 才能得到纯文字按钮。
+     */
+    ok("E18 ★按钮显式清掉浏览器默认外观（否则白底方块）", /\.lens-zoom-btn\[data-v-11564ed9\] \{[\s\S]{0,400}appearance: none/.test(css));
+    ok("E19 ★与关闭键同一套底色（图片浮层惯例）", /\.lens-window-zoom\[data-v-11564ed9\] \{[\s\S]{0,400}background: rgba\(0, 0, 0, 0\.5\)/.test(css) && /\.lens-window-close\[data-v-11564ed9\] \{[\s\S]{0,300}background: rgba\(0, 0, 0, 0\.5\)/.test(css));
+    ok("E20 ★胶囊只有一处定义（防重复覆盖）", (css.match(/\.lens-window-zoom\[data-v-11564ed9\] \{/g) ?? []).length === 1);
+
+    /*
+     * ★★ 2026-11-21 真实事故（浏览器 computed style 抓到，不是猜的）：
+     *   按钮渲染成白底 + 2px outset，实测
+     *     appearance: 'auto'  /  background: 'rgb(240,240,240)'  /  data-v: []
+     *   根因**不是样式写错**，而是元素上没有 {...V}
+     *   → `.lens-zoom-btn[data-v-11564ed9]` 整条规则不命中 →
+     *   浏览器画出默认按钮外观。
+     *
+     * 本项目所有 scoped CSS 都靠这个属性，漏 {...V} = 样式静默失效。
+     * 我前两轮一直在改颜色/圆角，方向全错 —— 这条断言逐个元素核，防止再漏。
+     */
+    const lensSrc = read("src/app/editor/business/nodes/LensWindow.tsx");
+    const scopeMissing: string[] = [];
+    {
+        const lines = lensSrc.split("\n");
+        let inTag = false;
+        let name = "";
+        let start = 0;
+        let hasV = false;
+        let cls = "";
+        for (let i = 0; i < lines.length; i += 1) {
+            const line = lines[i];
+            if (!inTag) {
+                const m = line.match(/<(button|span|div|canvas)\b/);
+                if (m) {
+                    inTag = true;
+                    name = m[1];
+                    start = i + 1;
+                    hasV = false;
+                    cls = "";
+                }
+            }
+            if (!inTag) continue;
+            if (/\.\.\.V/.test(line)) hasV = true;
+            if (!cls) {
+                const c = line.match(/className=\{[^}]*"([^"]+)"/) ?? line.match(/className="([^"]+)"/);
+                if (c) cls = c[1];
+            }
+            /*
+             * 判断"标签结束"必须排除箭头函数里的 `=>`（否则 style={{...}} / onX={() => …}
+             * 会被误判成标签收尾，把有 {...V} 的元素误报成缺失）。
+             */
+            if (/(^|[^-=])>(?!>)/.test(line)) {
+                if (!hasV) scopeMissing.push("L" + start + " <" + name + " class=" + cls + ">");
+                inTag = false;
+            }
+        }
+    }
+    ok("E21 ★★每个带类名的元素都有 {...V}（漏了 = scoped CSS 静默失效）", scopeMissing.length === 0, scopeMissing);
+    ok("E22 ★缩放按钮有 {...V}（DOM 实测过的那两个）", /className="lens-zoom-btn"/.test(lensSrc) && /\.\.\.V/.test(lensSrc));
+
+    /*
+     * ★ 2026-11-21 用户：「连基本图标与图标居中对齐都没有」
+     *
+     * 原来按钮里放的是**文字字符** −（U+2212 数学减号）/ ＋（U+FF0B 全角加号）：
+     *   · 全角加号宽度 ≠ 半角减号 → 两个按钮字形一大一小
+     *   · 文字按 baseline 排，18px 方框里必然偏上/偏下
+     * 项目既有惯例（.contour-icon-btn）是：grid + place-items:center + 16px SVG。
+     * 这里锁住三件事：① 用 SVG 不是字符 ② 按钮 grid 居中 ③ svg 有固定尺寸。
+     */
+    ok("E23 ★按钮用 SVG 图标（不是文字字符）", /viewBox="0 0 16 16"/.test(lensSrc));
+    ok("E24 ★按钮 JSX 里不再有 −/＋ 字符（只在注释/title 里）", !/>\s*[−＋]\s*</.test(lensSrc));
+    ok("E25 ★按钮 grid 居中（项目既有图标按钮做法）", /\.lens-zoom-btn\[data-v-11564ed9\] \{[\s\S]{0,400}place-items: center/.test(css), "抄 .contour-icon-btn：不靠 baseline");
+    ok("E26 ★SVG 有固定尺寸（16×16，同 .contour-icon-btn svg）", /\.lens-zoom-btn\[data-v-11564ed9\] svg \{[\s\S]{0,120}width: 16px/.test(css));
+    /* 几何居中验证：横线 y=7.25 h=1.5 → 中心 8 = viewBox 16 的正中 */
+    ok("E27 ★减号横线几何居中（7.25 + 1.5/2 = 8）", /y="7\.25" width="10" height="1\.5"/.test(lensSrc));
+    ok("E28 ★加号竖线几何居中（x=7.25 w=1.5 → 中心 8）", /x="7\.25" y="3" width="1\.5" height="10"/.test(lensSrc));
 }
 
 console.log(`[核对模式门] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);

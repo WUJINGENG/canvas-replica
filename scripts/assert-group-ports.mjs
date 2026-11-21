@@ -30455,12 +30455,15 @@ function LensWindow(props) {
               {
                 type: "button",
                 className: "lens-zoom-btn",
+                ...V,
                 "aria-label": "\u7F29\u5C0F",
                 onClick: (e) => {
                   e.stopPropagation();
                   onZoomStep?.(1);
                 },
-                children: "\u2212"
+                dangerouslySetInnerHTML: {
+                  __html: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7.25" width="10" height="1.5" rx="0.75" fill="currentColor"/></svg>'
+                }
               }
             ),
             /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { ...V, className: "lens-zoom-value", children: [
@@ -30472,12 +30475,15 @@ function LensWindow(props) {
               {
                 type: "button",
                 className: "lens-zoom-btn",
+                ...V,
                 "aria-label": "\u653E\u5927",
                 onClick: (e) => {
                   e.stopPropagation();
                   onZoomStep?.(-1);
                 },
-                children: "\uFF0B"
+                dangerouslySetInnerHTML: {
+                  __html: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7.25" width="10" height="1.5" rx="0.75" fill="currentColor"/><rect x="7.25" y="3" width="1.5" height="10" rx="0.75" fill="currentColor"/></svg>'
+                }
               }
             )
           ] }),

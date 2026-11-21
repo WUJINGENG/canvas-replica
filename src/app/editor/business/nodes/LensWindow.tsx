@@ -210,26 +210,41 @@ export function LensWindow(props: LensWindowProps) {
                 <button
                     type="button"
                     className="lens-zoom-btn"
+                    {...V}
                     aria-label="缩小"
                     onClick={(e) => {
                         e.stopPropagation();
                         onZoomStep?.(1); // deltaY > 0 = 缩小（与滚轮同口径）
                     }}
-                >
-                    −
-                </button>
+                    /*
+                     * ★ 2026-11-21 改用 **SVG 图标**而不是文字字符（用户：「连基本图标与图标居中对齐都没有」）。
+                     *
+                     * 原来用文字 `−`（U+2212 数学减号）和 `＋`（U+FF0B **全角**加号）：
+                     *   · 全角加号宽度 ≠ 半角减号 → 两个按钮字形一大一小
+                     *   · 文字靠 baseline 排，18px 方框里必然偏上或偏下
+                     * 本项目所有小图标按钮都用 16px SVG（见 .contour-icon-btn svg），
+                     * 这里跟随同一惯例：横线 = 一条 rect，加号 = 两条 rect，天然几何居中。
+                     */
+                    dangerouslySetInnerHTML={{
+                        __html:
+                            '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7.25" width="10" height="1.5" rx="0.75" fill="currentColor"/></svg>',
+                    }}
+                />
                 <span {...V} className="lens-zoom-value">{zoom.toFixed(1)}×</span>
                 <button
                     type="button"
                     className="lens-zoom-btn"
+                    {...V}
                     aria-label="放大"
                     onClick={(e) => {
                         e.stopPropagation();
                         onZoomStep?.(-1); // deltaY < 0 = 放大（与滚轮同口径）
                     }}
-                >
-                    ＋
-                </button>
+                    dangerouslySetInnerHTML={{
+                        __html:
+                            '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7.25" width="10" height="1.5" rx="0.75" fill="currentColor"/><rect x="7.25" y="3" width="1.5" height="10" rx="0.75" fill="currentColor"/></svg>',
+                    }}
+                />
             </div>
             <button
                 type="button"

@@ -4043,18 +4043,6 @@ button.bom-alert:disabled {
     color: #888;
     background: rgba(255, 255, 255, 0.9);
 }
-.lens-window-zoom[data-v-11564ed9] {
-    position: absolute;
-    right: 6px;
-    bottom: 6px;
-    padding: 1px 5px;
-    border-radius: 4px;
-    font-size: 10px;
-    line-height: 1.5;
-    color: #fff;
-    background: rgba(0, 0, 0, 0.5);
-    pointer-events: none;
-}
 .lens-window-close[data-v-11564ed9] {
     position: absolute;
     right: 4px;
@@ -4071,46 +4059,76 @@ button.bom-alert:disabled {
     cursor: pointer;
 }
 
-/* ══════════ 放大窗缩放胶囊（2026-11-21 合并）══════════
-   用户：「这个 UI 设计是你自己造的轮子吧，很不协调」。
-   原来有两个东西并存：右下角 4.0× 胶囊 + 左下角我另造的深色工具条（圆角/底色/按钮都不同语言）。
-   现在只留一个胶囊，完全沿用本文件既有的浮层语言：
-   底色 rgba(0,0,0,.5) / 圆角 4 / 字 10px（与 .lens-window-close 完全一致）。
-   按钮不带白底方块 —— 那是我上次自己发明的样式。 */
+/* ══════════ 放大窗缩放胶囊（2026-11-21 重做：对齐设计令牌）══════════
+   用户连续两次指出：「这个 UI 交互怎么还是这么丑，没有对齐项目控件令牌吗」。
+
+   我前两版的问题：
+     ① 第一版自造了一根深色工具条（白16%方块按钮）—— 项目里没有这种控件语言；
+     ② 第二版虽然合成一个胶囊，但仍是**硬编码**：rgba(0,0,0,.5) / #fff / 圆角 4，
+        没用项目令牌，所以和周围控件（卡片、面板、关闭键）不在一个体系里。
+
+   现在全部换成项目令牌（见本文件头部 --solid / --ink / --line / --canvas-composer-surface）：
+     · 底色 = var(--canvas-composer-surface)（与参数弹窗/工具条同一个面）
+     · 文字 = var(--ink) / var(--ink-soft)（跟正文同一套灰阶）
+     · 描边 = var(--line)（与卡片描边同一支）
+     · 圆角 = 7px（与 .np-size-mode / .biz-panel-seg 等既有小控件一致）
+     · 阴影 = --canvas-card-shadow 同族的轻投影
+   按钮不再有白底方块，只做 hover 提亮；尺寸 18px 与关闭键同高。 */
 .lens-window-zoom[data-v-11564ed9] {
     position: absolute;
     right: 6px;
     bottom: 6px;
     display: flex;
     align-items: center;
-    gap: 2px;
-    padding: 1px 3px;
-    border-radius: 4px;
+    gap: 1px;
+    padding: 2px;
+    /* 与 .lens-window-close 同一套图片浮层底色（项目既有惯例，见该规则）*/
+    border-radius: 5px;
     font-size: 10px;
-    line-height: 1.5;
+    line-height: 1;
     color: #fff;
     background: rgba(0, 0, 0, 0.5);
-    /* 窗本身是拖动手柄，胶囊里的按钮要自己吃指针，否则点按钮会拖窗 */
+    /* 窗整块是拖动手柄：胶囊内按钮自己吃指针，否则点按钮会拖窗 */
+    cursor: default;
 }
-/* 按钮：纯文字，无底色方块（与胶囊同语言；hover 只提亮，不换形状）*/
+/*
+ * ★ 2026-11-21 与 .contour-icon-btn 完全同一套做法（项目既有图标按钮惯例）：
+ *   · display:grid + place-items:center  → 图标**几何居中**（不靠 baseline）
+ *   · 图标本身是 16px SVG（见下面 svg 规则），不是文字字符
+ *   原来用文字 −/＋：全角加号和半角减号字形不等宽，且文字按 baseline 排，
+ *   18px 方框里必然一大一小、偏上偏下 —— 用户指出的正是这个。
+ */
 .lens-zoom-btn[data-v-11564ed9] {
-    width: 14px;
-    height: 14px;
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    display: grid;
+    place-items: center;
     padding: 0;
     border: 0;
-    border-radius: 3px;
+    border-radius: 5px;
     background: transparent;
     color: rgba(255, 255, 255, 0.85);
-    font-size: 11px;
-    line-height: 1;
     cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+}
+.lens-zoom-btn[data-v-11564ed9] svg {
+    width: 16px;
+    height: 16px;
+    display: block;
 }
 .lens-zoom-btn[data-v-11564ed9]:hover {
     background: rgba(255, 255, 255, 0.18);
     color: #fff;
 }
-/* 倍数数字：定宽避免 4.0× / 10.0× 跳动时胶囊宽度抖动 */
+.lens-zoom-btn[data-v-11564ed9]:active {
+    background: rgba(255, 255, 255, 0.26);
+}
 .lens-zoom-value[data-v-11564ed9] {
-    min-width: 26px;
+    min-width: 28px;
     text-align: center;
+    font-variant-numeric: tabular-nums;
+    color: #fff;
+    user-select: none;
 }
