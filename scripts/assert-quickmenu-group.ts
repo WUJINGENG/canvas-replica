@@ -139,7 +139,17 @@ const css = read("src/styles/canvas-app.css");
     ok("E5 ★有连线 → 拓扑分层（layeringOf）", /layeringOf\(members\.map/.test(fn));
     ok("E6 ★无连线 → 退化 f() 且轴相反", /const opposite = horizontal \? "vertical" : "horizontal"/.test(fn));
     ok("E7 ★退化用 F() 的 gap", /GAP_F_DC_HORIZONTAL|GAP_F_DC_VERTICAL/.test(fn));
-    ok("E8 ★退化后 +qy(40) 偏移", /GROUP_PAD_LIKE/.test(fn));
+    /*
+     * ★ 2026-11-22 口径修正：原来断言「退化后 +qy(40) 偏移」，
+     *   但那与组框公式（groupBoundsOf：PAD 18 / HEAD 52）不一致 →
+     *   每排一次组框右移 22px、上移 30px（用户截图：按连线分层后组框与成员错位）。
+     *   现在偏移统一成 (GROUP_PAD, GROUP_HEAD + GROUP_PAD) = (18, 70)，
+     *   与「一键整理」的落位 `t.y + 52 + 18` 一致，反复点不漂移。
+     */
+    ok(
+        "E8 ★退化后偏移 = (PAD, HEAD+PAD)，与组框公式同口径",
+        /\+ GROUP_PAD,/.test(fn) && /\+ GROUP_HEAD \+ GROUP_PAD,/.test(fn),
+    );
     ok("E9 ★偏移是相对组左上（绝对坐标 + group.x/y）", /group\.x \+ \(p\.x - minX\)/.test(fn));
     ok("E10 ★排完重算组框（Q(nodes,parentId)）", /groupBoundsOf\(kids, visualH\)/.test(fn));
     ok("E11 其他三种走 arrangeSimple", /arrangeSimple\(rects, layout\)/.test(fn));

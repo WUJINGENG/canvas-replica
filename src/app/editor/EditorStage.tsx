@@ -40,7 +40,7 @@ import { toGeoCard, toOrganizeCard, toSnapCard, toMinimapNode } from "./cardProj
 import { worldUiVars } from "./fixedUi";
 import { NodeCard } from "./nodes/NodeCard";
 import { SelectionMenu } from "./SelectionMenu";
-import { arrangePositions, arrangeSimple, layeringOf, GROUP_PAD_LIKE, GAP_F_DC_HORIZONTAL, GAP_F_DC_VERTICAL, type ArrangeLayout } from "./business/groupArrange";
+import { arrangePositions, arrangeSimple, layeringOf, GAP_F_DC_HORIZONTAL, GAP_F_DC_VERTICAL, type ArrangeLayout } from "./business/groupArrange";
 import { downstreamOptionsOf } from "./business/downstreamOptions";
 import { recomputeNode } from "./business/flow/engine";
 import { makeConnection } from "./business/relations";
@@ -71,7 +71,7 @@ import { pickLinkPorts, upstreamPortsOf, downstreamPortsOf } from "./business/co
 /* ★ 2026-11-20：business/groupLinks.ts（折叠成员出边）已整体删除 —— 容器语义下
  *   打组/入组/出组不碰连线，折叠函数失去存在意义（一对一连线被折叠会丢路由、串数据）。
  *   归属变化的传播走 flow/canvasChange.ts 的 diffGroupMembership（见下方传播 effect）。 */
-import { evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, wouldCycle, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf, isGroupCollapsed, groupDisplayOf, groupCollapseGeometry, isSafeGroupBackground } from "./business/groupRules";
+import { evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, wouldCycle, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf, isGroupCollapsed, groupDisplayOf, groupCollapseGeometry, isSafeGroupBackground, GROUP_PAD, GROUP_HEAD } from "./business/groupRules";
 import {
     DEFAULT_LAYOUT_PARAMS,
     buildNestingRequest,
@@ -2378,19 +2378,29 @@ export function EditorStage({
                     verticalGap: dcGap.verticalGap,
                 });
                 /*
-                 * 平移到「组左上角 + qy(40)」。
+                 * ★ 2026-11-22 修「按连线分层排列后组框与成员错位」。
                  *
-                 * ⚠ 坐标体系差异：源码里组内子节点是**相对组的坐标**，
-                 *   所以 `r.x - d.minX + Z.qy` 直接就是「离组左上角 40px」。
-                 *   我们是**绝对坐标**，必须再加 group.x / group.y，
-                 *   否则整组内容会被拉到画布原点附近。
+                 * 原来这里用 GROUP_PAD_LIKE（= 40，照标的 `Z.qy`）当偏移量。
+                 *   但组框重算走 `groupBoundsOf`，口径是 **PAD=18 / HEAD=52**。
+                 *   两者不匹配 → 每排一次，成员相对组框的左上留白就从 (18,70) 变成 (40,40)，
+                 *   于是组框**右移 22px、上移 30px**，反复点一直漂（用户截图即此现象）。
+                 *
+                 * 为什么用 (18, 70) 而不是标的的 40：
+                 *   标的自己也不一致 —— `FA`（一键整理）落位是 `t.y + 52 + 18` = **70**，
+                 *   而 `arrangeNodes` 无连线分支用 **40**。
+                 *   用户实测「整理不错位、排列错位」，正是这个不一致。
+                 *   更关键：我们组卡有 52px 标题栏，成员从 40 起会**压住标题栏**。
+                 *   所以统一到 (PAD, HEAD+PAD) = (18, 70)：与整理一致、与组框公式自洽、不压标题栏。
+                 *
+                 * 坐标系差异仍然保留说明：源码子节点是相对坐标，直接加 qy 即可；
+                 *   我们是绝对坐标，必须再加 group.x / group.y，否则整组被拉到原点附近。
                  */
                 const minX = Math.min(...flat.map((p) => p.x));
                 const minY = Math.min(...flat.map((p) => p.y));
                 positions = flat.map((p) => ({
                     id: p.id,
-                    x: group.x + (p.x - minX) + GROUP_PAD_LIKE,
-                    y: group.y + (p.y - minY) + GROUP_PAD_LIKE,
+                    x: group.x + (p.x - minX) + GROUP_PAD,
+                    y: group.y + (p.y - minY) + GROUP_HEAD + GROUP_PAD,
                 }));
             }
         } else {

@@ -15,6 +15,7 @@
  *   F 松手提交补齐标的的两道跳过（L65058）
  */
 import { readFileSync } from "node:fs";
+import { arrangeSimple } from "@/app/editor/business/groupArrange";
 import {
     groupHitOf,
     wouldCycle,
@@ -235,6 +236,78 @@ const card = (o: Partial<{ id: string; x: number; y: number; w: number; h: numbe
     ok("F7 ★载入自愈已接入", /healGroupBoundsOf\(initial \? initial\.cards/.test(doc));
 
     ok("F8 ★取消分组归到父组（不是清空）", /resolveSurvivingParent\(n\.groupId\)/.test(stage));
+}
+
+/* ══════════════ G 排列后组框稳定（修「按连线分层」错位）══════════════ */
+{
+    /*
+     * 用户 2026-11-22 截图：点「一键整理」的排列（按连线分层）后，组框整体偏右、
+     *   成员跑到组框外。根因是**偏移口径与组框公式不一致**：
+     *     偏移用 GROUP_PAD_LIKE(40)，组框用 groupBoundsOf(PAD 18 / HEAD 52)
+     *   → 每排一次，成员相对组框的左上留白从 (18,70) 变 (40,40)，
+     *     组框右移 22px、上移 30px，反复点一直漂。
+     *
+     * 这里用同一套算法跑**两轮**，第二轮必须与第一轮完全一致。
+     */
+    const group = { id: "G", kind: "group", x: 0, y: 0, w: 400, h: 400 };
+    let members = [
+        { id: "a", kind: "table", x: 50, y: 100, w: 200, h: 120, groupId: "G" },
+        { id: "b", kind: "table", x: 50, y: 260, w: 200, h: 120, groupId: "G" },
+    ];
+    const visualH = (n: { h: number }) => n.h;
+
+    const oneRound = () => {
+        const rects = members.map((m) => ({ id: m.id, x: m.x, y: m.y, w: m.w, h: visualH(m) }));
+        const flat = arrangeSimple(rects, "vertical");
+        const minX = Math.min(...flat.map((p) => p.x));
+        const minY = Math.min(...flat.map((p) => p.y));
+        const positions = flat.map((p) => ({
+            id: p.id,
+            /* ★ 与 EditorStage 里完全相同的两行（口径必须和 groupBoundsOf 一致）*/
+            x: group.x + (p.x - minX) + GROUP_PAD,
+            y: group.y + (p.y - minY) + GROUP_HEAD + GROUP_PAD,
+        }));
+        members = members.map((m) => {
+            const p = positions.find((x) => x.id === m.id);
+            return p ? { ...m, x: p.x, y: p.y } : m;
+        });
+        const b = groupBoundsOf(members as never, visualH as never);
+        if (b) Object.assign(group, b);
+    };
+
+    oneRound();
+    const pos1 = members.map((m) => `${m.x},${m.y}`).join("|");
+    const box1 = `${group.x},${group.y},${group.w},${group.h}`;
+    /* 第一轮后：成员左上 = 组框 + (18, 70) */
+    ok(
+        "G1 排列后成员相对组框的左上留白 = (18, 70)",
+        members[0].x === group.x + GROUP_PAD && members[0].y === group.y + GROUP_HEAD + GROUP_PAD,
+        `成员(${members[0].x},${members[0].y}) 组框(${group.x},${group.y})`,
+    );
+
+    oneRound();
+    const pos2 = members.map((m) => `${m.x},${m.y}`).join("|");
+    const box2 = `${group.x},${group.y},${group.w},${group.h}`;
+    ok("G2 ★第二轮成员位置完全不变（不漂移）", pos1 === pos2, `${pos1} → ${pos2}`);
+    ok("G3 ★第二轮组框完全不变（不漂移）", box1 === box2, `${box1} → ${box2}`);
+
+    /* 第三轮也稳定 */
+    oneRound();
+    ok("G4 第三轮仍稳定", `${group.x},${group.y},${group.w},${group.h}` === box2);
+
+    /* 源码断言：死常量已删、偏移口径正确 */
+    const stage = read("src/app/editor/EditorStage.tsx");
+    ok(
+        "G5 ★GROUP_PAD_LIKE（40）已无定义、无使用（注释里提到历史不算）",
+        !/export const GROUP_PAD_LIKE/.test(read("src/app/editor/business/groupArrange.ts")) &&
+            !/[+\-]\s*GROUP_PAD_LIKE/.test(stage) &&
+            !/import \{[^}]*GROUP_PAD_LIKE/.test(stage),
+    );
+    ok(
+        "G6 ★排列偏移用 GROUP_PAD / GROUP_HEAD + GROUP_PAD（与组框公式同口径）",
+        /x: group\.x \+ \(p\.x - minX\) \+ GROUP_PAD,/.test(stage) &&
+            /y: group\.y \+ \(p\.y - minY\) \+ GROUP_HEAD \+ GROUP_PAD,/.test(stage),
+    );
 }
 
 console.log(`\n[组的归属/组框/自愈] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);

@@ -322,7 +322,10 @@ var css = read("src/styles/canvas-app.css");
   ok("E5 \u2605\u6709\u8FDE\u7EBF \u2192 \u62D3\u6251\u5206\u5C42\uFF08layeringOf\uFF09", /layeringOf\(members\.map/.test(fn));
   ok("E6 \u2605\u65E0\u8FDE\u7EBF \u2192 \u9000\u5316 f() \u4E14\u8F74\u76F8\u53CD", /const opposite = horizontal \? "vertical" : "horizontal"/.test(fn));
   ok("E7 \u2605\u9000\u5316\u7528 F() \u7684 gap", /GAP_F_DC_HORIZONTAL|GAP_F_DC_VERTICAL/.test(fn));
-  ok("E8 \u2605\u9000\u5316\u540E +qy(40) \u504F\u79FB", /GROUP_PAD_LIKE/.test(fn));
+  ok(
+    "E8 \u2605\u9000\u5316\u540E\u504F\u79FB = (PAD, HEAD+PAD)\uFF0C\u4E0E\u7EC4\u6846\u516C\u5F0F\u540C\u53E3\u5F84",
+    /\+ GROUP_PAD,/.test(fn) && /\+ GROUP_HEAD \+ GROUP_PAD,/.test(fn)
+  );
   ok("E9 \u2605\u504F\u79FB\u662F\u76F8\u5BF9\u7EC4\u5DE6\u4E0A\uFF08\u7EDD\u5BF9\u5750\u6807 + group.x/y\uFF09", /group\.x \+ \(p\.x - minX\)/.test(fn));
   ok("E10 \u2605\u6392\u5B8C\u91CD\u7B97\u7EC4\u6846\uFF08Q(nodes,parentId)\uFF09", /groupBoundsOf\(kids, visualH\)/.test(fn));
   ok("E11 \u5176\u4ED6\u4E09\u79CD\u8D70 arrangeSimple", /arrangeSimple\(rects, layout\)/.test(fn));

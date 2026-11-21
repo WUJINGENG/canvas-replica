@@ -78,8 +78,6 @@ export const GAP_F_DC_HORIZONTAL = { horizontalGap: 240, verticalGap: 96 } as co
 export const GAP_F_DC_VERTICAL = { horizontalGap: 48, verticalGap: 480 } as const;
 /** 重叠松弛的默认 nodeGap（component-packing / U 都用 40~80）*/
 export const RELAX_NODE_GAP = 40;
-/** 组内边距（模块 12249 的 qy）*/
-export const GROUP_PAD_LIKE = 40;
 
 /** 策略的可选清单（顺序与标的 ih 一致）*/
 export const ARRANGE_LAYOUTS: readonly ArrangeLayout[] = [

@@ -1,6 +1,52 @@
 // scripts/assert-group-membership.ts
 import { readFileSync } from "node:fs";
 
+// src/app/editor/business/groupArrange.ts
+var GAP_F_SIMPLE = 40;
+function byX(a, b) {
+  return a.x - b.x || a.y - b.y || a.id.localeCompare(b.id);
+}
+function byY(a, b) {
+  return a.y - b.y || a.x - b.x || a.id.localeCompare(b.id);
+}
+function arrangeSimple(rects, layout, options) {
+  const a = [...rects];
+  if (a.length < 2) return [];
+  const startX = Math.min(...a.map((e) => e.x));
+  const startY = Math.min(...a.map((e) => e.y));
+  const hGap = options?.horizontalGap ?? GAP_F_SIMPLE;
+  const vGap = options?.verticalGap ?? GAP_F_SIMPLE;
+  if (layout === "horizontal") {
+    const sorted2 = a.sort(byX);
+    let x = startX;
+    return sorted2.map((e) => {
+      const pos = { id: e.id, x, y: startY };
+      x += e.w + hGap;
+      return pos;
+    });
+  }
+  if (layout === "vertical") {
+    const sorted2 = a.sort(byY);
+    let y = startY;
+    return sorted2.map((e) => {
+      const pos = { id: e.id, x: startX, y };
+      y += e.h + vGap;
+      return pos;
+    });
+  }
+  const maxW = Math.max(...a.map((e) => e.w));
+  const maxH = Math.max(...a.map((e) => e.h));
+  const cols = Math.max(1, options?.gridColumns ?? Math.ceil(Math.sqrt(a.length)));
+  const stepX = maxW + hGap;
+  const stepY = maxH + vGap;
+  const sorted = a.sort(byX);
+  return sorted.map((e, i) => ({
+    id: e.id,
+    x: startX + i % cols * stepX,
+    y: startY + Math.floor(i / cols) * stepY
+  }));
+}
+
 // src/app/editor/resize.ts
 function Pl(w, srcW, srcH) {
   if (!srcW || !srcH) return 340;
@@ -477,6 +523,56 @@ var card = (o) => ({
   const doc = read("src/app/editor/state/useCanvasDoc.ts");
   ok("F7 \u2605\u8F7D\u5165\u81EA\u6108\u5DF2\u63A5\u5165", /healGroupBoundsOf\(initial \? initial\.cards/.test(doc));
   ok("F8 \u2605\u53D6\u6D88\u5206\u7EC4\u5F52\u5230\u7236\u7EC4\uFF08\u4E0D\u662F\u6E05\u7A7A\uFF09", /resolveSurvivingParent\(n\.groupId\)/.test(stage));
+}
+{
+  const group = { id: "G", kind: "group", x: 0, y: 0, w: 400, h: 400 };
+  let members = [
+    { id: "a", kind: "table", x: 50, y: 100, w: 200, h: 120, groupId: "G" },
+    { id: "b", kind: "table", x: 50, y: 260, w: 200, h: 120, groupId: "G" }
+  ];
+  const visualH = (n) => n.h;
+  const oneRound = () => {
+    const rects = members.map((m) => ({ id: m.id, x: m.x, y: m.y, w: m.w, h: visualH(m) }));
+    const flat = arrangeSimple(rects, "vertical");
+    const minX = Math.min(...flat.map((p) => p.x));
+    const minY = Math.min(...flat.map((p) => p.y));
+    const positions = flat.map((p) => ({
+      id: p.id,
+      /* ★ 与 EditorStage 里完全相同的两行（口径必须和 groupBoundsOf 一致）*/
+      x: group.x + (p.x - minX) + GROUP_PAD,
+      y: group.y + (p.y - minY) + GROUP_HEAD + GROUP_PAD
+    }));
+    members = members.map((m) => {
+      const p = positions.find((x) => x.id === m.id);
+      return p ? { ...m, x: p.x, y: p.y } : m;
+    });
+    const b = groupBoundsOf(members, visualH);
+    if (b) Object.assign(group, b);
+  };
+  oneRound();
+  const pos1 = members.map((m) => `${m.x},${m.y}`).join("|");
+  const box1 = `${group.x},${group.y},${group.w},${group.h}`;
+  ok(
+    "G1 \u6392\u5217\u540E\u6210\u5458\u76F8\u5BF9\u7EC4\u6846\u7684\u5DE6\u4E0A\u7559\u767D = (18, 70)",
+    members[0].x === group.x + GROUP_PAD && members[0].y === group.y + GROUP_HEAD + GROUP_PAD,
+    `\u6210\u5458(${members[0].x},${members[0].y}) \u7EC4\u6846(${group.x},${group.y})`
+  );
+  oneRound();
+  const pos2 = members.map((m) => `${m.x},${m.y}`).join("|");
+  const box2 = `${group.x},${group.y},${group.w},${group.h}`;
+  ok("G2 \u2605\u7B2C\u4E8C\u8F6E\u6210\u5458\u4F4D\u7F6E\u5B8C\u5168\u4E0D\u53D8\uFF08\u4E0D\u6F02\u79FB\uFF09", pos1 === pos2, `${pos1} \u2192 ${pos2}`);
+  ok("G3 \u2605\u7B2C\u4E8C\u8F6E\u7EC4\u6846\u5B8C\u5168\u4E0D\u53D8\uFF08\u4E0D\u6F02\u79FB\uFF09", box1 === box2, `${box1} \u2192 ${box2}`);
+  oneRound();
+  ok("G4 \u7B2C\u4E09\u8F6E\u4ECD\u7A33\u5B9A", `${group.x},${group.y},${group.w},${group.h}` === box2);
+  const stage = read("src/app/editor/EditorStage.tsx");
+  ok(
+    "G5 \u2605GROUP_PAD_LIKE\uFF0840\uFF09\u5DF2\u65E0\u5B9A\u4E49\u3001\u65E0\u4F7F\u7528\uFF08\u6CE8\u91CA\u91CC\u63D0\u5230\u5386\u53F2\u4E0D\u7B97\uFF09",
+    !/export const GROUP_PAD_LIKE/.test(read("src/app/editor/business/groupArrange.ts")) && !/[+\-]\s*GROUP_PAD_LIKE/.test(stage) && !/import \{[^}]*GROUP_PAD_LIKE/.test(stage)
+  );
+  ok(
+    "G6 \u2605\u6392\u5217\u504F\u79FB\u7528 GROUP_PAD / GROUP_HEAD + GROUP_PAD\uFF08\u4E0E\u7EC4\u6846\u516C\u5F0F\u540C\u53E3\u5F84\uFF09",
+    /x: group\.x \+ \(p\.x - minX\) \+ GROUP_PAD,/.test(stage) && /y: group\.y \+ \(p\.y - minY\) \+ GROUP_HEAD \+ GROUP_PAD,/.test(stage)
+  );
 }
 console.log(`
 [\u7EC4\u7684\u5F52\u5C5E/\u7EC4\u6846/\u81EA\u6108] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
