@@ -1,0 +1,14 @@
+{
+   "eager_hotkey_describe": {
+      "message": "开启或关闭 Eager 模式"
+   },
+   "show_result_hotkey_describe": {
+      "message": "划词后按键呼出翻译"
+   },
+   "text_input_hotkey_describe": {
+      "message": "呼出自定义输入框"
+   },
+   "web_trans_hotkey_describe": {
+      "message": "网页全文翻译"
+   }
+}

@@ -1,0 +1,67 @@
+{
+   "action": {
+      "default_icon": "assets/logo.icon-only.png",
+      "default_popup": "popup/popup.html",
+      "default_title": "火山翻译 - 划词和网页翻译"
+   },
+   "author": "火山翻译 \u003Cvolctrans@bytedance.com>",
+   "background": {
+      "service_worker": "background/background.js"
+   },
+   "commands": {
+      "use_show_result": {
+         "description": "__MSG_show_result_hotkey_describe__",
+         "suggested_key": {
+            "default": "Alt+Shift+Z"
+         }
+      },
+      "use_text_input_box": {
+         "description": "__MSG_text_input_hotkey_describe__",
+         "suggested_key": {
+            "default": "Alt+Shift+D"
+         }
+      },
+      "use_web_trans": {
+         "description": "__MSG_web_trans_hotkey_describe__",
+         "suggested_key": {
+            "default": "Alt+Shift+W",
+            "mac": "Alt+Shift+T"
+         }
+      },
+      "z_use_eager": {
+         "description": "__MSG_eager_hotkey_describe__",
+         "suggested_key": {
+            "default": "Alt+Shift+E"
+         }
+      }
+   },
+   "content_scripts": [ {
+      "all_frames": true,
+      "js": [ "content/content.js" ],
+      "matches": [ "\u003Call_urls>" ],
+      "run_at": "document_idle"
+   } ],
+   "default_locale": "zh_CN",
+   "description": "字节跳动出品，开箱即用免配置，完全免费无广告",
+   "homepage_url": "https://translate.volcengine.com/translate",
+   "host_permissions": [ "\u003Call_urls>" ],
+   "icons": {
+      "128": "assets/logo.icon-only.png",
+      "16": "assets/logo.icon-only.png",
+      "48": "assets/logo.icon-only.png"
+   },
+   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA+xOUbB9PQmj5H4ZVaIjGrIc1VYnYMEui1BPFKlBBiEfh29CevX5V5K1jhCpG8svmvHrGoIPGGr3Qt0/uFOais6EKHVQBFTTllkxoAW1R9AV5vJn4pNorajf5eL3L9SNxcrmHbyw5GtGqDZ67hWWEjFMawi5GX6SmbFPBRSpH9Pw9z/Wtq6OMd4LIg9PwJUVsOw/qB/ye6ePp3gWGnM89kNqZRVUajUBaxDLxjDupKmfuIbGid+L7qpsMg+yxCjoOrDt75ciF1xsm3cLcRh56Uja7B5orEsF7elFlrUTpRW7h5BY1OCE7Rvl0fyacySnd/+8Bz4x4JBwI2oydGLC9HwIDAQAB",
+   "manifest_version": 3,
+   "name": "火山翻译 - 划词和网页翻译",
+   "options_ui": {
+      "open_in_tab": true,
+      "page": "options/options.html"
+   },
+   "permissions": [ "storage", "tabs", "notifications", "alarms", "contextMenus" ],
+   "update_url": "https://edge.microsoft.com/extensionwebstorebase/v1/crx",
+   "version": "2.7.2",
+   "web_accessible_resources": [ {
+      "matches": [ "\u003Call_urls>" ],
+      "resources": [ "styles/*", "fonts/*", "assets/*" ]
+   } ]
+}

@@ -1,0 +1,539 @@
+{
+  "buttons": {
+    "count": 94,
+    "items": [
+      {
+        "t": "",
+        "title": "",
+        "aria": "回到主页"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "资产"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "资产管理"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "打开角色库"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "生成历史"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "Agent 设置"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "帮助中心"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "打开个人导航"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "最近更新"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "打开消息中心"
+      },
+      {
+        "t": "新项目",
+        "title": "",
+        "aria": ""
+      },
+      {
+        "t": "画布",
+        "title": "",
+        "aria": "画布"
+      },
+      {
+        "t": "列表",
+        "title": "",
+        "aria": "列表"
+      },
+      {
+        "t": "风格库",
+        "title": "风格库",
+        "aria": "风格库"
+      },
+      {
+        "t": "默认比例",
+        "title": "",
+        "aria": "全局比例 默认比例"
+      },
+      {
+        "t": "积分超市",
+        "title": "",
+        "aria": ""
+      },
+      {
+        "t": "60",
+        "title": "",
+        "aria": "积分余额 60"
+      },
+      {
+        "t": "优惠开会员低至4.5折",
+        "title": "",
+        "aria": ""
+      },
+      {
+        "t": "分享",
+        "title": "分享",
+        "aria": "分享"
+      },
+      {
+        "t": "画布",
+        "title": "显示模式",
+        "aria": "显示模式：画布"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "标签"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "标签"
+      },
+      {
+        "t": "上传",
+        "title": "",
+        "aria": ""
+      },
+      {
+        "t": "资源库",
+        "title": "",
+        "aria": "从小云雀资源库选择"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "标签"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "标签"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "调整时间线宽度"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "分割片段"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "删除片段"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "撤销"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "重做"
+      },
+      {
+        "t": "智能识别字幕",
+        "title": "",
+        "aria": "智能识别字幕"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "播放"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "静音"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "导出"
+      },
+      {
+        "t": "全屏编辑",
+        "title": "",
+        "aria": "全屏编辑"
+      },
+      {
+        "t": "添加素材",
+        "title": "",
+        "aria": "添加素材"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "标签"
+      },
+      {
+        "t": "上传",
+        "title": "",
+        "aria": ""
+      },
+      {
+        "t": "资源库",
+        "title": "",
+        "aria": "从小云雀资源库选择"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "标签"
+      },
+      {
+        "t": "上传",
+        "title": "",
+        "aria": ""
+      },
+      {
+        "t": "资源库",
+        "title": "",
+        "aria": "从小云雀资源库选择"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "标签"
+      },
+      {
+        "t": "上传",
+        "title": "",
+        "aria": ""
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "标签"
+      },
+      {
+        "t": "上传",
+        "title": "",
+        "aria": ""
+      },
+      {
+        "t": "资源库",
+        "title": "",
+        "aria": "从小云雀资源库选择"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "标签"
+      },
+      {
+        "t": "上传",
+        "title": "",
+        "aria": ""
+      },
+      {
+        "t": "资源库",
+        "title": "",
+        "aria": "从小云雀资源库选择"
+      },
+      {
+        "t": "",
+        "title": "打开形象音色",
+        "aria": "打开形象音色"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "查看全部角色素材"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "打开角色描述信息"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "标签"
+      },
+      {
+        "t": "打开导演台",
+        "title": "",
+        "aria": "打开 3D 导演台"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "标签"
+      },
+      {
+        "t": "上传",
+        "title": "",
+        "aria": ""
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "标签"
+      },
+      {
+        "t": "New",
+        "title": "",
+        "aria": "添加节点"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "工具箱"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "打开使用教程"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "打开快捷键说明"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "指针工具"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "重置"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "隐藏边"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "整理画布"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "展示角色和场景"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "画布小地图"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "网格吸附"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "触摸板模式"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "鼠标模式"
+      },
+      {
+        "t": "16%",
+        "title": "",
+        "aria": "缩放选项"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "Resize nw"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "Resize n"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "Resize ne"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "Resize w"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "Resize e"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "Resize sw"
+      },
+      {
+        "t": "",
+        "title": "",
+        "aria": "Resize s"
+      }
+    ]
+  },
+  "group": {
+    "groupKeys": [
+      "id",
+      "type",
+      "position",
+      "width",
+      "height",
+      "parentId",
+      "extent",
+      "draggable",
+      "className",
+      "style",
+      "selectable",
+      "connectable",
+      "data"
+    ],
+    "groupData": {
+      "nodeId": "group$mwq7cta2",
+      "presentationWidth": 1280,
+      "presentationHeight": 1906
+    },
+    "groupStyle": {
+      "pointerEvents": "all",
+      "contain": "layout style",
+      "width": 1280,
+      "height": 1906,
+      "padding": 0,
+      "border": "none",
+      "borderRadius": 0,
+      "background": "transparent",
+      "backgroundColor": "transparent",
+      "boxShadow": "none"
+    },
+    "childCount": 6,
+    "childTypeSet": [
+      "biz/timeline-composition",
+      "biz/image",
+      "biz/role",
+      "biz/scene3d-director",
+      "biz/audio"
+    ],
+    "childKeysSample": [
+      "id",
+      "type",
+      "position",
+      "width",
+      "height",
+      "parentId",
+      "extent",
+      "draggable",
+      "className",
+      "style",
+      "selectable",
+      "connectable",
+      "data"
+    ],
+    "childDataSample": {
+      "nodeId": "13436534792716",
+      "presentationWidth": 1200,
+      "presentationHeight": 232
+    },
+    "nodeCount": 12,
+    "edgeCount": 5,
+    "propKeys": [
+      "nodes",
+      "edges",
+      "nodeTypes",
+      "edgeTypes",
+      "onConnect",
+      "onReconnect",
+      "onContextMenu",
+      "onMoveStart",
+      "onMove",
+      "onMoveEnd",
+      "onNodesChange",
+      "onEdgesChange",
+      "nodesDraggable",
+      "nodesConnectable",
+      "nodesFocusable",
+      "edgesReconnectable",
+      "edgesFocusable",
+      "elementsSelectable",
+      "selectNodesOnDrag",
+      "deleteKeyCode",
+      "connectOnClick",
+      "connectionDragThreshold",
+      "panOnDrag",
+      "panOnScroll",
+      "panOnScrollSpeed",
+      "panActivationKeyCode",
+      "noPanClassName",
+      "zoomOnScroll",
+      "onlyRenderVisibleElements",
+      "defaultViewport",
+      "minZoom",
+      "maxZoom",
+      "proOptions",
+      "children"
+    ]
+  },
+  "dom": {
+    "attrs": {
+      "class": "react-flow__node react-flow__node-group nopan parent",
+      "data-id": "group$mwq7cta2",
+      "data-testid": "rf__node-group$mwq7cta2",
+      "tabindex": "0",
+      "role": "group",
+      "aria-roledescription": "node",
+      "aria-describedby": "react-flow__node-desc-1",
+      "style": "z-index: 10; transform: translate(-40px, -40px); pointer-events: all; visibility: visible; contain: layout style; width: 1280px; height: 1906px; padding: 0px; border-width: medium; border-style: none; border-color: currentcolor; border-image: none; border-radius: 0px; background: transparent; box-shadow: none;"
+    },
+    "inner": [
+      {
+        "d": 0,
+        "tag": "DIV",
+        "cls": "",
+        "txt": "分组"
+      },
+      {
+        "d": 1,
+        "tag": "DIV",
+        "cls": "",
+        "txt": "分组"
+      },
+      {
+        "d": 2,
+        "tag": "DIV",
+        "cls": "frameRoot-NbQdcY",
+        "txt": "分组"
+      }
+    ]
+  }
+}

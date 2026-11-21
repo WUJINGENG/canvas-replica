@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunkkwebpdf=self.webpackChunkkwebpdf||[]).push([[417],{417:function(e,n,t){t.d(n,{getCurrentTab:function(){return c}});var u=t(691);t(112);const r=new u.U,c=()=>new Promise((e=>{r.queryTabs({active:!0,currentWindow:!0},(n=>{n.length>0?e(n[0]):e(null)}))}))}}]);

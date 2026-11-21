@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+    <title>iLink免费线路提示</title>
+
+    <!-- Bootstrap core CSS -->
+    <link rel="stylesheet" href="../css/ilink_tpl.css">
+    <link rel="stylesheet" href="../css/newCss.css">
+    <link rel="stylesheet" href="../libs/bootstrap/bootstrap.min.css">
+    <link rel="stylesheet" href="../libs/jquery-confirm/css/jquery-confirm.css">
+    <link rel="stylesheet" href="../libs/fontawesome/css/all.min.css">
+    <style>
+        /* 弹窗样式 */
+        .modal {
+            display: none; /* 初始状态隐藏 */
+            position: fixed;
+            z-index: 1000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.5); /* 半透明黑色蒙层 */
+            overflow: auto;
+        }
+
+        .modal-content {
+            background-color: #fefefe;
+            margin: 10% auto;
+            padding: 20px;
+            border: 1px solid #888;
+            width: 400px;
+            box-shadow: 0 4px 8px 0 rgba(0, 0, 0, 0.2), 0 6px 20px 0 rgba(0, 0, 0, 0.19);
+        }
+
+        .close {
+            color: #aaa;
+            position: absolute;
+            top: 5px;
+            right: 10px;
+            font-size: 28px;
+            font-weight: bold;
+        }
+
+        .close:hover,
+        .close:focus {
+            color: black;
+            text-decoration: none;
+            cursor: pointer;
+        }
+
+        .sign-title {
+            color: #2A8ABE;
+            text-align: center;
+        }
+        .sign-code {
+            margin: 10px auto;
+        }
+    </style>
+</head>
+<body style="min-height:500px">
+
+<main role="main" class="container">
+    <div class="jumbotron f-payment" style="padding: 15px;">
+        <form>
+            <div class="f-head">
+                <div class="f-info">
+                    <img src="../image/vip2.png" alt="">
+                    <div class="f-text">
+                        <div class="f-name" id="mzk_user_username"></div>
+                        <div id="signTitle" class="f-lv" style="font-size: 16px">您当前正在使用iLink免费线路，如需无限速通道建议开通VIP!</div>
+                    </div>
+                </div>
+            </div>
+            <div class="form-group row"></div>
+        </form>
+        <div class="f-tis" style="background-color: white;font-size: 15px;height: 180px">
+            <div class="f-tis-title">VIP权益：</div>
+            <ul class="list-unstyled" style="padding-left: 10px">
+                <li><i class="far fa-check-circle"></i> 自动加速 Github、国外论文文献、科研站点等 让你专注于思考，而不是等待。</li>
+                <li><i class="far fa-check-circle"></i> 能自动加速和解锁 Youtube/Netflix/BBC/Prime Video 等视频网站。</li>
+                <li><i class="far fa-check-circle"></i> 国内外IP 智能判断，自动加速国外IP。</li>
+                <li><i class="far fa-check-circle"></i> 包含日韩美俄等多达 20 余个国家或者地区高速服务器自由选择。</li>
+                <li><i class="far fa-check-circle"></i> 包含手机端加速权益，<a href="https://m.kuajieo.com/">点我使用手机版</a>。</li>
+                <li><i class="far fa-check-circle"></i> 不限流量 浏览器插件版本不限流量，放心观看各类视频。</li>
+            </ul>
+        </div>
+
+        <div class="form-group clearfix" style="clear: both;padding-top: 20px;margin-bottom: 0">
+            <a href="/helper/payment.html?pid=1" class="btn btn-success"
+               style="width: 120px;background-color: #28a745;line-height:32px">立即开通VIP <i
+                    class="fas fa-arrow-right"></i></a>
+            <a href="#" id="goPage" class="btn btn-success"
+               style="width: 180px;background-color: #45a1dc;line-height:32px;border: 1px solid #45a1dc">暂不开通，继续访问</a>
+            <a href="#" id="signPage" class="btn btn-success"
+               style="width: 200px;background-color: #45a1dc;line-height:32px;border: 1px solid #45a1dc;display: none">请点我签到后继续使用</a>
+        </div>
+        <span id="signTips"
+              style="font-size: 13px;color:#E8544F;margin-left: 5px;display: inline-block">*免费线路提示每日显示一次*</span><br/>
+        <span style="font-size: 13px;color:#E8544F;margin-left: 5px;display: inline-block">*如果VIP已开通仍然出现当前提示，请点击右上角ilink图标退出后重新登陆再试*</span>
+    </div>
+
+    <!-- 弹窗内容 -->
+    <div id="myModal" class="modal">
+        <!-- 弹窗内容框 -->
+        <div class="modal-content">
+            <span class="close">&times;</span>
+            <span id="signQrTitle" class="sign-title">
+                请使用手机扫描下方二维码后签到
+            </span>
+            <div class="sign-code" id="signQrcode">
+            </div>
+        </div>
+    </div>
+</main>
+
+<script src="../js/jquery-3.4.1.min.js"></script>
+<script src="../js/jquery.loading.min.js"></script>
+<script src="../libs/jquery-confirm/js/jquery-confirm.js"></script>
+<script src="../js/iggservice.js"></script>
+<script src="../js/main.js"></script>
+<script src="js/free_user.js"></script>
+<script src="js/qrcode.min.js"></script>
+</body>
+</html>

@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunkchatgot_client_deepsider=self.webpackChunkchatgot_client_deepsider||[]).push([[191],{66171:function(d,n,e){e.r(n),e.d(n,{default:function(){return u}});var t=e(37829);function r(l,a){const s=(0,t.g2)("router-view");return(0,t.uX)(),(0,t.Wv)(s)}var c=e(14639);const o={};var u=(0,c.A)(o,[["render",r]])}}]);

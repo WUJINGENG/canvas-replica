@@ -1,0 +1,97 @@
+{
+   "activeSessions": {
+      "message": "活躍會話"
+   },
+   "appName": {
+      "description": "顯示在擴充功能名稱、popup 標頭與受控分頁群組的產品名，定製版建置會按租戶改寫。",
+      "message": "WorkBuddy"
+   },
+   "emptyConnecting": {
+      "message": "正在建立連線"
+   },
+   "emptyConnectingDetail": {
+      "message": "連線成功後將自動顯示會話與受控 Tab。"
+   },
+   "emptyDisconnected": {
+      "message": "WorkBuddy 未連線"
+   },
+   "emptyDisconnectedDetail": {
+      "message": "連線成功後，會話與受控 Tab 會顯示在這裡。"
+   },
+   "emptyNoSessions": {
+      "message": "暫無活躍會話"
+   },
+   "emptyNoSessionsDetail": {
+      "message": "在 WorkBuddy 中使用 Browser 工具後，會話與受控 Tab 會顯示在這裡。"
+   },
+   "extensionDescription": {
+      "message": "僅控制由本機 WorkBuddy 或 CodeBuddy 會話明確開啟或共享的分頁。"
+   },
+   "focusTab": {
+      "description": "$1 is the tab title or URL",
+      "message": "切換到 $1"
+   },
+   "loadingSessions": {
+      "message": "正在載入"
+   },
+   "loadingSessionsDetail": {
+      "message": "讀取會話與受控 Tab…"
+   },
+   "nativeHostDisconnected": {
+      "message": "WorkBuddy Native Host 已中斷"
+   },
+   "providerDomestic": {
+      "description": "$1 is the configured product name",
+      "message": "$1（國內版）"
+   },
+   "providerInternational": {
+      "description": "$1 is the configured product name",
+      "message": "$1（國際版）"
+   },
+   "refreshStatus": {
+      "message": "重新整理狀態"
+   },
+   "sessionLabel": {
+      "message": "會話"
+   },
+   "sessionNoTabs": {
+      "message": "此會話暫未控制任何 Tab"
+   },
+   "sessionTabCountOne": {
+      "message": "1 個 Tab"
+   },
+   "sessionTabCountOther": {
+      "description": "$1 is the number of tabs controlled by the session",
+      "message": "$1 個 Tab"
+   },
+   "statusChecking": {
+      "message": "正在檢查連線"
+   },
+   "statusConnected": {
+      "message": "已連線"
+   },
+   "statusConnecting": {
+      "message": "正在連線"
+   },
+   "statusConnectingDetail": {
+      "message": "正在連線 WorkBuddy…"
+   },
+   "statusDisconnected": {
+      "message": "未連線"
+   },
+   "statusDisconnectedDetail": {
+      "message": "請檢查 WorkBuddy 是否已正確安裝並正在執行。"
+   },
+   "tabKindClaimed": {
+      "message": "接管"
+   },
+   "tabKindOpened": {
+      "message": "新建"
+   },
+   "tabStateCurrent": {
+      "message": "目前"
+   },
+   "untitledTab": {
+      "message": "未命名 Tab"
+   }
+}

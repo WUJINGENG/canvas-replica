@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+    <title>工单记录</title>
+
+    <!-- Bootstrap core CSS -->
+    <link rel="stylesheet" href="../libs/bootstrap/bootstrap.min.css">
+    <link rel="stylesheet" href="../css/ilink_tpl.css">
+    <link rel="stylesheet" href="../libs/jquery-confirm/css/jquery-confirm.css">
+    <style>
+        .f-open .f-head-tis {
+            width: 100%;
+            padding: 10px 10px;
+            height: auto;
+            margin-bottom: 20px;
+            background: #d1ecf1;
+            border-radius: 4px 4px 4px 4px;
+            opacity: 1;
+            border: 1px solid #E2F3D9;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .f-open .f-head-tis .f-text {
+            color: #212529;
+            padding-left: 15px;
+        }
+    </style>
+</head>
+<body>
+
+<main role="main" class="container">
+
+    <nav class="navbar" style="background-color: #e3f2fd;">
+        <div class="container-fluid">
+            <span class="navbar-brand mb-0 h1"> iLink Helper</span>
+            <span class="navbar-text">
+            工单列表 & <a href="open_tracket.html">提交工单</a>
+          </span>
+        </div>
+    </nav>
+    <div class="jumbotron f-open" style="padding: 15px;">
+        <div id="notes"></div>
+    </div>
+
+</main>
+
+<script src="../js/jquery-3.4.1.min.js"></script>
+<script src="../js/jquery.loading.min.js"></script>
+<script src="../libs/jquery-confirm/js/jquery-confirm.js"></script>
+<script src="/libs/crypto-js/crypto-js.js"></script>
+<script src="/js/iggservice.js"></script>
+<script src="../js/main.js"></script>
+<script src="js/tracket_list.js"></script>
+</body>
+</html>

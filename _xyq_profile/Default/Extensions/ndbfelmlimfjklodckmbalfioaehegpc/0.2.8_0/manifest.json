@@ -1,0 +1,32 @@
+{
+   "action": {
+      "default_icon": {
+         "128": "icons/icon-128.png",
+         "16": "icons/icon-16.png",
+         "32": "icons/icon-32.png",
+         "48": "icons/icon-48.png"
+      },
+      "default_popup": "popup.html",
+      "default_title": "__MSG_appName__"
+   },
+   "background": {
+      "service_worker": "background.js",
+      "type": "module"
+   },
+   "default_locale": "en",
+   "description": "__MSG_extensionDescription__",
+   "host_permissions": [ "http://*/*", "https://*/*" ],
+   "icons": {
+      "128": "icons/icon-128.png",
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png"
+   },
+   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwFgCZp3beiatdRc36a5vkn3kHdyejwuUYxYll49UkGuOpI6nGwPq0trH+ewHTY1XO4sBdtxPmUyAtXTaiNr6JWKGIMgfP1zyeXa/zLPvfSc3DJYcEDTkHnJhGW38zVdA/qhe7NSvWMgpOV/cttbEHtl/3XNaHmykAPtXgrXIydvUrkQNoro8+d0e6R3T44bXzA0g8QIrVVEFuU7IuGnz4bXSbGgI1pt7Wv7LPXVtE2jMqTcxmY8qNlAnoic790O2kFeUdDsOUZgicFYxHpbL5GXGI8eyoLXVHJHE1Kol1WJiI7leCNy2PgviOdxiDunK1snioifS7IHBotCyJMQHjQIDAQAB",
+   "manifest_version": 3,
+   "minimum_chrome_version": "116",
+   "name": "__MSG_appName__",
+   "permissions": [ "tabs", "tabGroups", "scripting", "webNavigation", "debugger", "nativeMessaging", "alarms", "storage" ],
+   "update_url": "https://edge.microsoft.com/extensionwebstorebase/v1/crx",
+   "version": "0.2.8"
+}

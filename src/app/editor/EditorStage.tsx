@@ -2041,13 +2041,63 @@ export function EditorStage({
             },
         }, { strategy });
         if (result.ok && result.updates?.length) {
-            const byId = new Map(result.updates.map((u) => [u.id, u]));
-            setNodes((prev) =>
-                prev.map((n) => {
+            const updates = result.updates;
+            const byId = new Map(updates.map((u) => [u.id, u]));
+            setNodes((prev) => {
+                const moved = prev.map((n) => {
                     const u = byId.get(n.id);
                     return u ? { ...n, x: u.x, y: u.y } : n;
-                }),
-            );
+                });
+                /*
+                 * ★ 2026-11-21 **整理后必须重算组框**（用户实测：打组后点一键整理，
+                 *   组内成员飘出来、组框留在原地）。
+                 *
+                 * 为什么必须做：整理算法移动的是**成员**，而组框是我们另存的一份几何
+                 *   （组有自己的 x/y/w/h）。只改成员不改组框 = 成员跑到框外。
+                 *
+                 * 为什么之前漏了：`groupBoundsOf` 早就存在，建组（L1824）、
+                 *   框选整体缩放结束（L2329）两处都调了它，
+                 *   而本函数注释 L2317 明写「标的只在这三个时机重算（建组 / **整理** / 整体缩放结束）」
+                 *   —— 三个时机里恰好漏了整理这一个。这不是新规则，是**补上既有规则的缺口**。
+                 *
+                 * 为什么复用 `groupBoundsOf` 而不是自己算：它是组框的唯一 owner
+                 *   （含 GROUP_PAD / GROUP_HEAD / 视觉高度补偿）。第二处算同一件事必然漂移。
+                 *
+                 * 范围：只重算「有成员被移动的组」，不碰无关的组。
+                 */
+                const movedGroups = new Set<string>();
+                for (const u of updates) {
+                    const n = prev.find((x) => x.id === u.id);
+                    const gid = n?.groupId;
+                    if (gid) movedGroups.add(gid);
+                }
+                if (!movedGroups.size) return moved;
+
+                const visualH = (c: NodeModel) => visualHeightOf(c, measured[c.id] ?? null);
+                const nextById = new Map(moved.map((n) => [n.id, n]));
+                const patch = new Map<string, Partial<NodeModel>>();
+                /* 沿 groupId 递归到祖先组（与建组那条路径同一个口径，带防环）*/
+                const queue = [...movedGroups];
+                const seen = new Set<string>();
+                while (queue.length) {
+                    const gid = queue.shift() as string;
+                    if (seen.has(gid)) continue;
+                    seen.add(gid);
+                    const g = nextById.get(gid);
+                    if (!g || g.kind !== "group") continue;
+                    const kids = moved.filter((c) => c.groupId === gid);
+                    const b = groupBoundsOf(kids, visualH);
+                    if (b && groupBoundsChanged({ x: g.x, y: g.y, w: g.w, h: g.h }, b)) {
+                        patch.set(gid, { ...b, updatedAt: Date.now() });
+                    }
+                    if (g.groupId) queue.push(g.groupId);
+                }
+                if (!patch.size) return moved;
+                return moved.map((n) => {
+                    const p = patch.get(n.id);
+                    return p ? { ...n, ...p } : n;
+                });
+            });
         }
         // 源码 h.notify(message)：宿主能力不可复制，走本地位移提示（同一文案）
         /* 文案后标注本次策略名：用户连点几次就能对上"哪种排布"*/

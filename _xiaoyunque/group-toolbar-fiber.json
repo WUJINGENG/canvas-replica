@@ -1,0 +1,275 @@
+{
+  "hits": [
+    {
+      "match": "整组执行",
+      "tag": "DIV",
+      "cls": "",
+      "text": "背景色排列整组执行解组折叠添加到工具箱",
+      "aria": "",
+      "title": "",
+      "visible": true,
+      "rect": {
+        "x": 56,
+        "y": 0,
+        "w": 1216,
+        "h": 668
+      },
+      "childCount": 2
+    },
+    {
+      "match": "整组执行",
+      "tag": "DIV",
+      "cls": "",
+      "text": "背景色排列整组执行解组折叠添加到工具箱",
+      "aria": "",
+      "title": "",
+      "visible": true,
+      "rect": {
+        "x": 527,
+        "y": 270,
+        "w": 1216,
+        "h": 668
+      },
+      "childCount": 2
+    },
+    {
+      "match": "整组执行",
+      "tag": "DIV",
+      "cls": "selectionToolbar-KvY7I4",
+      "text": "背景色排列整组执行解组折叠添加到工具箱",
+      "aria": "",
+      "title": "",
+      "visible": true,
+      "rect": {
+        "x": 447,
+        "y": 193,
+        "w": 434,
+        "h": 40
+      },
+      "childCount": 1
+    },
+    {
+      "match": "整组执行",
+      "tag": "DIV",
+      "cls": "selectionToolbarSurface-qyEu9n",
+      "text": "背景色排列整组执行解组折叠添加到工具箱",
+      "aria": "",
+      "title": "",
+      "visible": true,
+      "rect": {
+        "x": 447,
+        "y": 193,
+        "w": 434,
+        "h": 40
+      },
+      "childCount": 6
+    },
+    {
+      "match": "整组执行",
+      "tag": "BUTTON",
+      "cls": "selectionToolbarButton-b1DLX3",
+      "text": "整组执行",
+      "aria": "整组执行",
+      "title": "整组执行",
+      "visible": true,
+      "rect": {
+        "x": 553,
+        "y": 197,
+        "w": 92,
+        "h": 32
+      },
+      "childCount": 2
+    },
+    {
+      "match": "解组",
+      "tag": "BUTTON",
+      "cls": "selectionToolbarButton-b1DLX3",
+      "text": "解组",
+      "aria": "解组",
+      "title": "",
+      "visible": true,
+      "rect": {
+        "x": 653,
+        "y": 197,
+        "w": 64,
+        "h": 32
+      },
+      "childCount": 2
+    },
+    {
+      "match": "折叠",
+      "tag": "BUTTON",
+      "cls": "selectionToolbarButton-b1DLX3",
+      "text": "折叠",
+      "aria": "折叠",
+      "title": "",
+      "visible": true,
+      "rect": {
+        "x": 717,
+        "y": 197,
+        "w": 64,
+        "h": 32
+      },
+      "childCount": 2
+    },
+    {
+      "match": "添加到工具箱",
+      "tag": "BUTTON",
+      "cls": "selectionToolbarButton-b1DLX3",
+      "text": "添加到工具箱",
+      "aria": "添加到工具箱",
+      "title": "",
+      "visible": true,
+      "rect": {
+        "x": 781,
+        "y": 197,
+        "w": 92,
+        "h": 32
+      },
+      "childCount": 1
+    }
+  ],
+  "chain": [
+    {
+      "d": 0,
+      "type": "button",
+      "handlers": {
+        "onClick": "()=>{d||a.onClick(r,a)}"
+      },
+      "textProp": "整组执行"
+    },
+    {
+      "d": 1,
+      "type": "span",
+      "handlers": {},
+      "textProp": null
+    },
+    {
+      "d": 2,
+      "type": "ez",
+      "handlers": {},
+      "textProp": null
+    },
+    {
+      "d": 3,
+      "type": "div",
+      "handlers": {},
+      "textProp": null
+    },
+    {
+      "d": 4,
+      "type": "eE",
+      "handlers": {},
+      "textProp": null
+    },
+    {
+      "d": 5,
+      "type": "[object Object]",
+      "handlers": {},
+      "textProp": null
+    },
+    {
+      "d": 6,
+      "type": "s",
+      "handlers": {},
+      "textProp": null
+    },
+    {
+      "d": 7,
+      "type": "div",
+      "handlers": {
+        "onPointerDownCapture": "function iy(e){let{target:t}=e;!(t instanceof Node)||(e.currentTarget.contains(t)?e.stopPropagation():t instanceof Element&&!t.closest('[data-selection-toolbar-customization=\"true\"], [data-toolbar-customization-pointer-overlay=\"true\"]')&&t.closest('[data-selection-toolbar-floating-menu=\"true\"], [data-selection-toolbar-menu-owner]')&&e.stopPropagation())}"
+      },
+      "textProp": null
+    },
+    {
+      "d": 8,
+      "type": "null",
+      "handlers": {},
+      "textProp": null
+    },
+    {
+      "d": 9,
+      "type": "r$",
+      "handlers": {},
+      "textProp": null
+    },
+    {
+      "d": 10,
+      "type": "iw",
+      "handlers": {},
+      "textProp": null
+    },
+    {
+      "d": 11,
+      "type": "null",
+      "handlers": {},
+      "textProp": null
+    },
+    {
+      "d": 12,
+      "type": "K",
+      "handlers": {
+        "renderConnectionMenu": "d=>(0,i.jsx)(N,{context:d,allowedEdgeTargets:e,creatableNodeKinds:t,defaultVideoRatio:r,idPoolManager:a,enableRoleReferenceSelection:n,renderMenu:s,resolveConnectionHandles:o,scene3DDirectorDraftSaveV2:l})"
+      },
+      "textProp": null
+    },
+    {
+      "d": 13,
+      "type": "null",
+      "handlers": {},
+      "textProp": null
+    },
+    {
+      "d": 14,
+      "type": "null",
+      "handlers": {},
+      "textProp": null
+    },
+    {
+      "d": 15,
+      "type": "tE",
+      "handlers": {},
+      "textProp": null
+    },
+    {
+      "d": 16,
+      "type": "div",
+      "handlers": {
+        "onContextMenu": "e=>{!tC(e.target,!!(a||t),m.current)||(e.preventDefault(),e.stopPropagation(),i.consumePointerContextMenu?.()||h({clientX:e.clientX,clientY:e.clientY,target:e.target}))}",
+        "onScroll": "e=>{e.currentTarget.scrollTo({top:0,left:0,behavior:\"instant\"}),tv?.(e)}"
+      },
+      "textProp": null
+    },
+    {
+      "d": 17,
+      "type": "[object Object]",
+      "handlers": {
+        "onConnect": "onConnect(i){let a=r(i);if(!a)return void e.onConnectionRejected?.(i,\"policy\");if(ei(e.store,a))return void e.onConnectionRejected?.(i,\"cycle\");let n={id:t(),...a};e.createEdge?e.createEdge(n):e.store.commands.createEdge(n)}",
+        "onReconnect": "onReconnect(t,i){if(!i.source||!i.target)return;let a=r(i);a?ei(e.store,a,t.id)?e.onConnectionRejected?.(i,\"cycle\"):e.store.commands.reconnectEdge(t.id,{source:a.source,target:a.target,sourceHandle:a.sourceHandle??i.sourceHandle??\"right\",targetHandle:a.targetHandle??i.targetHandle??\"left\"}):e.onConnectionRejected?.(i,\"policy\")}",
+        "onContextMenu": "e=>{!tC(e.target,!!(a||t),m.current)||(e.preventDefault(),e.stopPropagation(),i.consumePointerContextMenu?.()||h({clientX:e.clientX,clientY:e.clientY,target:e.target}))}",
+        "onMoveStart": "(e,t)=>A(!0,t,null!==e)",
+        "onMove": "(e,t)=>{f.notifyViewportPanMoved(),C(t)}",
+        "onMoveEnd": "(e,t)=>A(!1,t)",
+        "onNodesChange": "()=>void 0",
+        "onEdgesChange": "()=>void 0"
+      },
+      "textProp": null
+    },
+    {
+      "d": 18,
+      "type": "div",
+      "handlers": {
+        "onContextMenuCapture": "e=>{!tC(e.target,!!(a||t),m.current)||(e.preventDefault(),e.stopPropagation(),i.consumePointerContextMenu?.()||h({clientX:e.clientX,clientY:e.clientY,target:e.target}))}",
+        "onDoubleClickCapture": "e=>{let i=u.current;if(!r||!t||!i||$(e.target))return;let s={x:e.clientX,y:e.clientY},o=i.getBoundingClientRect(),l=a.getViewport();\"background\"===n.hitPoint({screen:s,container:o,viewport:l,store:c}).kind&&(e.preventDefault(),e.stopPropagation(),p({screenPosition:s,worldPosition:eg({clientX:s.x,clientY:s.y,viewport:l,wrapperBounds:o})},\"double-click\"))}"
+      },
+      "textProp": null
+    },
+    {
+      "d": 19,
+      "type": "[object Object]",
+      "handlers": {},
+      "textProp": null
+    }
+  ]
+}
