@@ -21890,6 +21890,37 @@ function contoursToParts(list) {
 }
 
 // src/app/editor/business/groupRules.ts
+function groupRoleOf(children) {
+  let role = null;
+  for (const child of children) {
+    const r2 = businessRoleOfType(child.nodeType);
+    if (!r2) return null;
+    if (role && role !== r2) return null;
+    role = r2;
+  }
+  return role;
+}
+function leafBusinessNodesOf(node, all) {
+  if (node.kind !== "group") return [node];
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const walk = (groupId) => {
+    if (seen.has(groupId)) return;
+    seen.add(groupId);
+    for (const n of all) {
+      if (n.groupId !== groupId) continue;
+      if (n.kind === "group") walk(n.id);
+      else out.push(n);
+    }
+  };
+  walk(node.id);
+  return out;
+}
+function businessRoleOfNode(node, all) {
+  if (!node) return null;
+  if (node.kind !== "group") return businessRoleOfType(String(node.nodeType ?? ""));
+  return groupRoleOf(leafBusinessNodesOf(node, all));
+}
 var GROUP_ROW_TOLERANCE = 24;
 function groupOrderOf(members) {
   const rest = [...members].sort((a, b) => a.y - b.y || a.x - b.x || a.id.localeCompare(b.id));
@@ -34430,16 +34461,12 @@ function pickLinkPorts(upstreamType, targetType, upstreamOutputs, targetInputs, 
   return null;
 }
 function groupRoleOfMembersOf(groupId, all) {
-  const members = all.filter((n) => n.groupId === groupId && n.kind !== "group");
-  if (!members.length) return null;
-  let role = null;
-  for (const m of members) {
-    const r2 = businessRoleOfType(m.nodeType);
-    if (!r2) return null;
-    if (role && role !== r2) return null;
-    role = r2;
-  }
-  return role ? members[0] : null;
+  const group = all.find((n) => n.id === groupId);
+  if (!group) return null;
+  const role = businessRoleOfNode(group, all);
+  if (!role) return null;
+  const leaves = leafBusinessNodesOf(group, all);
+  return leaves[0] ?? null;
 }
 function upstreamTypeOf(node, all = []) {
   if (!node) return "";
@@ -34452,7 +34479,7 @@ function upstreamPortsOf(node, all = []) {
   if (!node) return [];
   if (node.kind === "group") {
     if (!groupRoleOfMembersOf(node.id, all)) return [];
-    const members = all.filter((n) => n.groupId === node.id && n.kind !== "group");
+    const members = leafBusinessNodesOf(node, all);
     const merged = [];
     const seen = /* @__PURE__ */ new Set();
     for (const m of members) {
@@ -34713,6 +34740,78 @@ function groupNode(id, memberIds) {
   ok(
     "I5 \u2605\u9762\u677F\u652F\u6301 upstreamIsMixedGroup\uFF08\u4E1A\u52A1\u8282\u70B9\u4E00\u4E2A\u4E0D\u5217\uFF09",
     /upstreamIsMixedGroup/.test(strip(read("src/app/editor/QuickCreatePanel.tsx")))
+  );
+}
+{
+  const inner = groupNode("inner", []);
+  const outer = groupNode("outer", []);
+  const innerUnderOuter = { ...inner, groupId: "outer" };
+  const r1 = bizNode("r1", t.review);
+  const r2 = bizNode("r2", t.review);
+  const r3 = bizNode("r3", t.review);
+  const sameNest = [outer, innerUnderOuter, { ...r1, groupId: "inner" }, { ...r2, groupId: "inner" }, { ...r3, groupId: "outer" }];
+  ok(
+    "J1 \u2605\u5D4C\u5957\uFF1A\u53F6\u5B50\u7A7F\u900F\u5230\u5E95\uFF08\u7EC4\u2192\u5B50\u7EC4\u2192\u4E1A\u52A1\u5361\uFF09",
+    leafBusinessNodesOf(outer, sameNest).length === 3,
+    leafBusinessNodesOf(outer, sameNest).length
+  );
+  ok(
+    "J2 \u2605\u8FB9\u754C2\uFF1A[\u5B50\u7EC4(\u6838\u5BF9\u8868)+\u6838\u5BF9\u8868] \u5224\u4E3A\u540C\u89D2\u8272 review\uFF0C\u4E0D\u662F\u6DF7\u89D2\u8272",
+    businessRoleOfNode(outer, sameNest) === "review",
+    businessRoleOfNode(outer, sameNest)
+  );
+  ok(
+    "J3 \u2605\u8FB9\u754C1\uFF1A\u5D4C\u5957\u540C\u89D2\u8272 \u2192 \u7EC4\u7EBF\u7C7B\u578B\u53EF\u89E3\u6790\uFF08\u4E0D\u505C\u5728\u5B50\u7EC4\u5361\uFF09",
+    upstreamTypeOf(outer, sameNest) === t.review,
+    upstreamTypeOf(outer, sameNest)
+  );
+  ok(
+    "J4 \u2605\u8FB9\u754C1\uFF1A\u5D4C\u5957\u540C\u89D2\u8272 \u2192 \u7AEF\u53E3\u6E05\u5355\u975E\u7A7A\uFF08\u7EC4\u7EBF\u80FD\u7528\uFF09",
+    upstreamPortsOf(outer, sameNest).length > 0,
+    upstreamPortsOf(outer, sameNest)
+  );
+  const cNest = bizNode("cn", t.contour);
+  const mixedNest = [outer, innerUnderOuter, { ...r1, groupId: "inner" }, { ...r2, groupId: "inner" }, { ...cNest, groupId: "outer" }];
+  ok(
+    "J5 \u2605\u5D4C\u5957\u6DF7\u89D2\u8272 \u2192 \u89D2\u8272 null\uFF08\u7EC4\u7EBF\u88AB\u7981\uFF09",
+    businessRoleOfNode(outer, mixedNest) === null,
+    businessRoleOfNode(outer, mixedNest)
+  );
+  ok("J6 \u2605\u5D4C\u5957\u6DF7\u89D2\u8272 \u2192 \u7C7B\u578B\u4E3A\u7A7A\u3001\u7AEF\u53E3\u4E3A\u7A7A", upstreamTypeOf(outer, mixedNest) === "" && upstreamPortsOf(outer, mixedNest).length === 0);
+  const onlyInner = [outer, innerUnderOuter, { ...r1, groupId: "inner" }, { ...r2, groupId: "inner" }];
+  ok(
+    "J7 \u2605\u53EA\u6709\u5B50\u7EC4\u7684\u7EC4 \u2192 \u4ECD\u80FD\u6380\u5230\u53F6\u5B50\uFF08\u4E0D\u88AB\u770B\u4E0D\u5230\u76F4\u63A5\u4E1A\u52A1\u5361\u5361\u4F4F\uFF09",
+    businessRoleOfNode(outer, onlyInner) === "review",
+    businessRoleOfNode(outer, onlyInner)
+  );
+  const gA = groupNode("gA", []);
+  const gB = groupNode("gB", []);
+  const cyclic = [{ ...gA, groupId: "gB" }, { ...gB, groupId: "gA" }];
+  ok(
+    "J8 \u2605\u6210\u73AF\u810F\u6570\u636E\u4E0D\u6B7B\u5FAA\u73AF\uFF08Set \u6321\u4F4F\uFF09",
+    (() => {
+      const t0 = Date.now();
+      leafBusinessNodesOf(gA, cyclic);
+      return Date.now() - t0 < 50;
+    })()
+  );
+  const stage = strip(read("src/app/editor/EditorStage.tsx"));
+  ok(
+    "J9 \u2605\u5EFA\u7EC4\u65F6\u7EC4\u5361\u4E0D\u518D\u88AB\u5254\u9664\uFF08\u53BB\u6389 kind !== group\uFF09",
+    /const selected = rawSelected\.filter\(\(n\) => !hasSelectedAncestor\(n\)\)/.test(stage),
+    !/selection\.includes\(n\.id\) && n\.kind !== "group"/.test(stage)
+  );
+  ok(
+    "J10 \u2605\u5EFA\u7EC4\u52A0\u4E86\u540C\u5C42\u7EA7\u6821\u9A8C\uFF08\u7167\u6807\u7684 L43776\uFF09",
+    /只能把同一层级的卡片放进新组/.test(stage)
+  );
+  ok(
+    "J11 \u2605\u65B0\u7EC4\u6302\u5230\u6210\u5458\u7684\u5171\u540C\u7236\u7EC4\uFF08\u7167\u6807\u7684 L43791\uFF09",
+    /groupId: parentGroupId/.test(stage)
+  );
+  ok(
+    "J12 \u2605\u7EC4\u5361\u53C2\u4E0E\u6253\u7EC4\u7684\u5224\u636E\u662F\u6380\u5230\u5E95\uFF08\u4E0D\u662F nodeType\uFF09",
+    /n\.kind === "group" \? !!businessRoleOfNode\(n, all as never\)/.test(strip(read("src/app/editor/business/groupRules.ts")))
   );
 }
 console.log(`[\u7EC4\u7AEF\u53E3\u7A7F\u900F] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : "\uFF0C\u5168\u90E8\u901A\u8FC7 \u2705"}`);

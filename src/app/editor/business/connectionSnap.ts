@@ -22,6 +22,7 @@
 import type { BusinessRole } from "./types";
 import { BUSINESS_ROLE_OF_TYPE, businessRoleOfType, GROUP_NODE_TYPE } from "./businessFlow";
 import { BUSINESS_NODE_SPECS } from "./nodes";
+import { businessRoleOfNode, leafBusinessNodesOf } from "./groupRules";
 import { portCompatibility } from "../portCompatibility";
 /** 数据形态的唯一真相定义（flow/source.ts:50）—— 这里只引用，不另列一份 */
 import type { SourceKind } from "./flow/source";
@@ -276,16 +277,24 @@ function groupRoleOfMembersOf(
     groupId: string,
     all: readonly { id: string; groupId?: string; kind?: string; nodeType?: string }[],
 ): { nodeType?: string } | null {
-    const members = all.filter((n) => n.groupId === groupId && n.kind !== "group");
-    if (!members.length) return null;
-    let role: ReturnType<typeof businessRoleOfType> | null = null;
-    for (const m of members) {
-        const r = businessRoleOfType(m.nodeType);
-        if (!r) return null; /* 含非业务卡 → 不算单角色 */
-        if (role && role !== r) return null; /* 混角色 */
-        role = r;
-    }
-    return role ? members[0] : null;
+    /*
+     * ★ 2026-11-23 **掀到底**判角色（嵌套组专用）。
+     *
+     * 原来直接遍历「直接子卡」取角色 —— 嵌套后子卡可能是**组卡**，
+     *   它的 nodeType 是 builtin.group（不是业务类型），于是：
+     *     情况 A：[子组(2张核对表), 1张核对表] → 实际全是核对表，却有组线被禁 ✗
+     *     情况 B：[子组(2张核对表), 1张轮廓] → 实际混了，判断恰好正确 ✅
+     *   A 是误判。正确做法是掀到底、只看叶子业务卡。
+     *
+     * 复用 `businessRoleOfNode`（groupRules 里的唯一实现），不在这里再写一遍递归。
+     */
+    const group = all.find((n) => n.id === groupId);
+    if (!group) return null;
+    const role = businessRoleOfNode(group, all);
+    if (!role) return null;
+    /* 返回代表节点（叶子第一张），供 upstreamTypeOf 取 nodeType */
+    const leaves = leafBusinessNodesOf(group, all);
+    return leaves[0] ?? null;
 }
 
 /**
@@ -350,7 +359,17 @@ export function upstreamPortsOf(
     /* ★ 2026-11-23 组 → 先判"是不是单角色"，不是就一律无端口（组线不可用）*/
     if (node.kind === "group") {
         if (!groupRoleOfMembersOf(node.id, all)) return [];
-        const members = all.filter((n) => n.groupId === node.id && n.kind !== "group");
+        /*
+         * ★ 2026-11-23 **掀到底**取端口（嵌套组）。
+         *
+         * 原来只看直接子卡：嵌套后子卡是组卡，`ownPortsOf(组卡)` 拿不到端口
+         *   （组卡没有 pluginDefinition）→ 端口清单为空 → 组线连不上。
+         * 掀到底后，无论嵌套几层，拿到的都是叶子业务卡的端口。
+         *
+         * 去重仍按 port.id：三张核对表各有一份相同的 outputs（实测 [{id:"rows"}]），
+         *   不去重会得到 3 个同 id 的 rows 口，与 UI 画的**一个**组出口对不上。
+         */
+        const members = leafBusinessNodesOf(node, all);
         const merged: UpstreamPort[] = [];
         const seen = new Set<string>();
         for (const m of members) {

@@ -24,6 +24,7 @@ import { readFileSync } from "node:fs";
 import { upstreamPortsOf, downstreamPortsOf, pickLinkPorts, upstreamTypeOf } from "@/app/editor/business/connectionSnap";
 import { BUSINESS_NODE_SPECS } from "@/app/editor/business/nodes";
 import { BUSINESS_NODE_TYPES } from "@/app/editor/business/plugin";
+import { businessRoleOfNode, leafBusinessNodesOf } from "@/app/editor/business/groupRules";
 import type { NodeModel } from "@/app/editor/nodes/nodeModel";
 
 let pass = 0;
@@ -319,6 +320,95 @@ function groupNode(id: string, memberIds: string[]): NodeModel {
     ok(
         "I5 ★面板支持 upstreamIsMixedGroup（业务节点一个不列）",
         /upstreamIsMixedGroup/.test(strip(read("src/app/editor/QuickCreatePanel.tsx"))),
+    );
+}
+
+/* ══════════════════════════════════════════════════════════════════
+ * J. ★ 2026-11-23 **嵌套组**（组卡可以再打一层）
+ *
+ *   用户要的：原组成员、组线、成员线全部不受影响；整条数据流照常。
+ *   我们只改一个字段 —— 组卡的 groupId 指向新组，它就变成子组。
+ *
+ *   由此产生两个必须同时解决的边界（同一件事的两面：都要"掀到底"）：
+ *     边界1 组线要能找到真正的业务类型（不能停在子组卡这一层）
+ *     边界2 混角色判定不能把"子组卡"当成一种类型去和别人比
+ * ══════════════════════════════════════════════════════════════════ */
+{
+    /* 造一个两层结构：outer > [inner(2张核对表), 1张核对表]  —— 实际全是核对表 */
+    const inner = groupNode("inner", []);
+    const outer = groupNode("outer", []);
+    const innerUnderOuter = { ...inner, groupId: "outer" } as never;
+    const r1 = bizNode("r1", t.review as string);
+    const r2 = bizNode("r2", t.review as string);
+    const r3 = bizNode("r3", t.review as string);
+    const sameNest = [outer, innerUnderOuter, { ...r1, groupId: "inner" }, { ...r2, groupId: "inner" }, { ...r3, groupId: "outer" }] as never;
+
+    ok(
+        "J1 ★嵌套：叶子穿透到底（组→子组→业务卡）",
+        leafBusinessNodesOf(outer, sameNest).length === 3,
+        leafBusinessNodesOf(outer, sameNest).length,
+    );
+    ok(
+        "J2 ★边界2：[子组(核对表)+核对表] 判为同角色 review，不是混角色",
+        businessRoleOfNode(outer, sameNest) === "review",
+        businessRoleOfNode(outer, sameNest),
+    );
+    ok(
+        "J3 ★边界1：嵌套同角色 → 组线类型可解析（不停在子组卡）",
+        upstreamTypeOf(outer, sameNest) === (t.review as string),
+        upstreamTypeOf(outer, sameNest),
+    );
+    ok(
+        "J4 ★边界1：嵌套同角色 → 端口清单非空（组线能用）",
+        upstreamPortsOf(outer, sameNest).length > 0,
+        upstreamPortsOf(outer, sameNest),
+    );
+
+    /* 混了的情况：outer > [inner(2张核对表), 1张轮廓] */
+    const cNest = bizNode("cn", t.contour as string);
+    const mixedNest = [outer, innerUnderOuter, { ...r1, groupId: "inner" }, { ...r2, groupId: "inner" }, { ...cNest, groupId: "outer" }] as never;
+    ok(
+        "J5 ★嵌套混角色 → 角色 null（组线被禁）",
+        businessRoleOfNode(outer, mixedNest) === null,
+        businessRoleOfNode(outer, mixedNest),
+    );
+    ok("J6 ★嵌套混角色 → 类型为空、端口为空", upstreamTypeOf(outer, mixedNest) === "" && upstreamPortsOf(outer, mixedNest).length === 0);
+
+    /* 只有子组、没有直接业务卡 */
+    const onlyInner = [outer, innerUnderOuter, { ...r1, groupId: "inner" }, { ...r2, groupId: "inner" }] as never;
+    ok(
+        "J7 ★只有子组的组 → 仍能掀到叶子（不被看不到直接业务卡卡住）",
+        businessRoleOfNode(outer, onlyInner) === "review",
+        businessRoleOfNode(outer, onlyInner),
+    );
+
+    /* 防环：脏数据 A 的父是 B、B 的父是 A */
+    const gA = groupNode("gA", []);
+    const gB = groupNode("gB", []);
+    const cyclic = [{ ...gA, groupId: "gB" }, { ...gB, groupId: "gA" }] as never;
+    ok(
+        "J8 ★成环脏数据不死循环（Set 挡住）",
+        (() => { const t0 = Date.now(); leafBusinessNodesOf(gA as never, cyclic); return Date.now() - t0 < 50; })(),
+    );
+
+    /* 建组允许组卡 */
+    const stage = strip(read("src/app/editor/EditorStage.tsx"));
+    ok(
+        "J9 ★建组时组卡不再被剔除（去掉 kind !== group）",
+        /const selected = rawSelected\.filter\(\(n\) => !hasSelectedAncestor\(n\)\)/.test(stage),
+        !/selection\.includes\(n\.id\) && n\.kind !== "group"/.test(stage),
+    );
+    ok(
+        "J10 ★建组加了同层级校验（照标的 L43776）",
+        /只能把同一层级的卡片放进新组/.test(stage),
+    );
+    ok(
+        "J11 ★新组挂到成员的共同父组（照标的 L43791）",
+        /groupId: parentGroupId/.test(stage),
+    );
+    ok(
+        "J12 ★组卡参与打组的判据是掀到底（不是 nodeType）",
+        /n\.kind === "group" \? !!businessRoleOfNode\(n, all as never\)/.test(strip(read("src/app/editor/business/groupRules.ts"))),
     );
 }
 

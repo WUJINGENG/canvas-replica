@@ -255,7 +255,7 @@ console.log("\n── 十一、S4-a 建组校验确实消费了规则层（源�
     const codeOnly = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
     const body = codeOnly(stage);
     const seg = body.slice(body.indexOf("const groupSelection"), body.indexOf("const ungroupSelection"));
-    eq("groupSelection 确实调了 evaluateGroupMembers", /evaluateGroupMembers\(selected\)/.test(seg), true, "★规则不许在组件里重写一遍");
+    eq("groupSelection 确实调了 evaluateGroupMembers（并传全量 nodes）", /evaluateGroupMembers\(selected, nodes\)/.test(seg), true, "★规则不许在组件里重写一遍；全量 nodes 供组卡掀到底");
     eq("被拒时把原因 toast 出来（不静默返回）", /if \(!verdict\.ok\) \{\s*setToast\(verdict\.message\)/.test(seg), true, "");
     eq("排除非业务卡时报出数量", /verdict\.excluded\.length/.test(seg), true, "");
     eq("入组的只有 verdict.included（不是原始 selected）", /const picked = verdict\.included;/.test(seg), true, "★用 selected 就等于绕过校验");

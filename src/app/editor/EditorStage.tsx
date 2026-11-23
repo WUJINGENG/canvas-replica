@@ -1712,9 +1712,68 @@ export function EditorStage({
      *   统一走 groupBoundsOf 属于 S4-b（组框自适应），不在本步范围。
      */
     const groupSelection = () => {
-        const selected = nodes.filter((n) => selection.includes(n.id) && n.kind !== "group");
+        /*
+         * ★ 2026-11-23 **组卡也能被打进新组**（嵌套，用户定稿）。
+         *
+         * 原来这行是 `&& n.kind !== "group"` —— 组卡被静默剔除，用户选了组却进不去。
+         * 现在照标的 `canvas_group_nodes`（L43768-43800）的做法：
+         *   组卡和业务卡一样参与打组，只是它的 groupId 指向新组 → 变成子组。
+         *   **组成员、组线、成员线全部原封不动** —— 我们不动 connections 一个字。
+         *
+         * 便签/图片仍被 evaluateGroupMembers 排除（用户选的 A 方案：只有业务卡）。
+         */
+        const rawSelected = nodes.filter((n) => selection.includes(n.id));
+        if (!rawSelected.length) return;
+        /*
+         * ★ 2026-11-23 **选中归一**（不是校验）。
+         *
+         * 为什么必须有这一步（用户实测「提示只能把同层级卡片放入新组」）：
+         *   框选是**纯几何求交**（marquee.intersectCards，不认识"组"），
+         *   所以框住一个组时，**组卡和组内成员必然一起被选中** —— 这是必然，不是用户犯错。
+         *   直接拿这个未归一的选中集去建组，就会遇到"组卡在顶层、成员在组里"两个层级。
+         *
+         * 归一口径（与拖拽 expandGroups 同源思路、与标的 canvas_group_nodes 的意图一致）：
+         *   **选中集里只要出现了某个组卡，就把它在该集合里的所有后代删掉** ——
+         *   只保留最外层。因为"把组和它的成员一起放进新组"没有意义：
+         *   成员本来就在组里，跟着组走就够了。
+         *
+         * 举例：框选 {核对表组, 组内核对表A, 组内核对表B, 顶层轮廓}
+         *   → 归一后 {核对表组, 顶层轮廓}  ← 这才是用户想表达的
+         *
+         * 保留同层级校验作为**最后一道防线**（归一后仍有多个层级 = 真脏数据，
+         *   比如同一张卡被两个组引用），那时的提示才是准确的。
+         */
+        const selectedSet = new Set(rawSelected.map((n) => n.id));
+        const byIdAll = new Map(nodes.map((n) => [n.id, n] as const));
+        /** 某节点的任意祖先是否也在选中集里（是 → 它不是最外层，应被删掉）*/
+        const hasSelectedAncestor = (n: NodeModel): boolean => {
+            let cur = n.groupId;
+            const seen = new Set<string>();
+            while (cur && !seen.has(cur)) {
+                if (selectedSet.has(cur)) return true;
+                seen.add(cur);
+                cur = byIdAll.get(cur)?.groupId;
+            }
+            return false;
+        };
+        const selected = rawSelected.filter((n) => !hasSelectedAncestor(n));
         if (!selected.length) return;
-        const verdict = evaluateGroupMembers(selected);
+
+        /*
+         * 归一后仍跨层级 = 真异常（脏数据 / 一卡多组），这时拒绝是正确的。
+         * 提示保留，但文案要说清是"数据异常"而不是"你选错了"。
+         */
+        const levels = new Set(selected.map((n) => n.groupId || ""));
+        if (levels.size > 1) {
+            setToast("选中的卡片不在同一层（可能数据异常）；请分开打组");
+            return;
+        }
+        if (levels.size > 1) {
+            setToast("只能把同一层级的卡片放进新组（不能把组里的卡和外面的卡混着选）");
+            return;
+        }
+        /* ★ 必须传全量 nodes：组卡"掀到底"要靠它找组内成员（成员不在选中集里）*/
+        const verdict = evaluateGroupMembers(selected, nodes);
         if (!verdict.ok) {
             setToast(verdict.message);
             return;
@@ -1723,6 +1782,8 @@ export function EditorStage({
         if (verdict.excluded.length) {
             setToast(`已排除 ${verdict.excluded.length} 张非业务卡（分组只收业务节点：核对表/用料表/轮廓/排版…）`);
         }
+        /* 新组的父组 = 成员的共同父组（标的 `if (ct) xt.groupId = ct`，L43791-43794）*/
+        const parentGroupId = picked[0]?.groupId || undefined;
         /*
          * ★ 2026-11-17：组框尺寸改走 groupBoundsOf（标的 zy L50980-50996 的公式）。
          *   原来这里用 `n.h` 算底边，而标的用视觉高度 `rn(M)` ——
@@ -1739,6 +1800,8 @@ export function EditorStage({
         const group: NodeModel = {
             ...created,
             title: `${BUSINESS_ROLE_LABEL[verdict.role as BusinessRole] ?? "分组"}`,
+            /* ★ 2026-11-23 嵌套：新组挂到成员的共同父组下（空则顶层）*/
+            groupId: parentGroupId,
             w,
             h,
             x,

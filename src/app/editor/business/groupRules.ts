@@ -109,6 +109,67 @@ export function businessNodesOf<T extends { id: string; kind?: string; nodeType?
     if (node.kind !== "group") return [node];
     return all.filter((n) => n.groupId === node.id && n.kind !== "group");
 }
+/**
+ * ★ 2026-11-23 **掀到底**版穿透（嵌套组专用）。
+ *
+ * 与 `businessNodesOf` 的区别，一句话：
+ *   `businessNodesOf`  只掀一层（组 → 直接子卡）；
+ *   `leafBusinessNodesOf` 一直掀到**叶子**（组 → 子组 → 子组的子组 → … → 真正的业务卡）。
+ *
+ * ══════════ 为什么必须有两个版本，不能只留递归的 ══════════
+ *   只掀一层是**拖拽/命中判定**需要的：把卡拖进"外层大组"时，要判断它落在哪一层，
+ *   用递归会把层级抹平。
+ *   而"这个组真是什么业务类型"必须掀到底：嵌套后只看一层，看到的是"子组卡"，
+ *   它的类型是 builtin.group（不是业务类型）→ 所有投影都会误判。
+ *
+ * ══════════ 防环 ══════════
+ *   脏数据可能让 groupId 成环（A 的父是 B，B 的父是 A）。用 Set 挡住，
+ *   与 `wouldCycle` / `healGroupBoundsOf` 同一防护口径。
+ *
+ * @returns 叶子业务卡（顺序稳定：深度优先、按 all 的原顺序）；空组 → 空数组
+ */
+export function leafBusinessNodesOf<T extends { id: string; kind?: string; nodeType?: string; groupId?: string }>(
+    node: T,
+    all: readonly T[],
+): T[] {
+    if (node.kind !== "group") return [node];
+    const out: T[] = [];
+    const seen = new Set<string>();
+    const walk = (groupId: string): void => {
+        if (seen.has(groupId)) return;
+        seen.add(groupId);
+        for (const n of all) {
+            if (n.groupId !== groupId) continue;
+            if (n.kind === "group") walk(n.id);
+            else out.push(n);
+        }
+    };
+    walk(node.id);
+    return out;
+}
+
+/**
+ * 节点在**业务意义上**是什么角色（组 → 掀到底后的叶子共同角色）。
+ *
+ * ★ 2026-11-23 新增，专治嵌套组的两个误判：
+ *   ① 「组里混没混类型」判错 —— 原来把一个"纯核对表的子组"看成"组卡 vs 核对表" ⇒ 误判为混；
+ *   ② 「组线该用哪一类的端口」拿不到 —— 看到的是 builtin.group，不是业务类型。
+ *
+ *   · 单卡          → 它自己的角色
+ *   · 组（掀到底）  → 叶子角色；叶子为空 → null；叶子混角色 → null；含非业务卡 → null
+ *
+ * null 的含义 = **这个节点没有可用的业务语义**（空组 / 混角色 / 叶子全是便签）。
+ * 调用方据此决定"能不能当上游连线"，不要自己再判一遍。
+ */
+export function businessRoleOfNode(
+    node: { id: string; kind?: string; nodeType?: string; groupId?: string } | null | undefined,
+    all: readonly { id: string; kind?: string; nodeType?: string; groupId?: string }[],
+): BusinessRole | null {
+    if (!node) return null;
+    if (node.kind !== "group") return businessRoleOfType(String(node.nodeType ?? ""));
+    return groupRoleOf(leafBusinessNodesOf(node, all) as never);
+}
+
 
 /**
  * 组框的应有几何（标的 L41646-41657 原式）。
@@ -890,12 +951,45 @@ export type GroupCandidate = {
  *   ② 有非业务节点 → **排除它们**，其余同角色就照常建组（提示"已排除 N 张"）
  *   ③ 剩下的混了不同角色 → 拒绝（口径②），并列出混了哪几类
  */
-export function evaluateGroupMembers(selected: readonly NodeModel[]): GroupCandidate {
-    const business = selected.filter((n) => businessRoleOfType(n.nodeType));
+export function evaluateGroupMembers(
+    selected: readonly NodeModel[],
+    /**
+     * ★ 2026-11-23 **必须传全量节点**（默认退回 selected，仅为不破坏旧调用）。
+     *
+     * 为什么不能只用 selected：
+     *   组卡要"掀到底"才知道它里面装的是什么业务卡，而**组内成员不在选中集里**。
+     *   拿 selected 当 all 去查组成员 → 永远查到 0 张 → 角色 null
+     *   → 组卡被判成"非业务卡" → 用户选「组 + 单卡」打组时组被排除掉。
+     *   （实测：同一张组卡，all=全量 时角色 review ✅；all=selected 时 null ❌）
+     */
+    all: readonly NodeModel[] = selected,
+): GroupCandidate {
+    /*
+     * ★ 2026-11-23 **组卡也能参与打组**（嵌套，用户定稿）。
+     *
+     * 「只有业务卡才能成组」的口径不变 —— 组卡之所以算，是因为它**里面装的就是业务卡**：
+     *   用 `businessRoleOfNode`（掀到底）判：组有单一业务角色 → 它等价于那种业务卡。
+     *   便签 / 图片 / 空组 / 混角色的组 → 判不出角色 → 照样排除。
+     *
+     * 这样「拿一个核对表组 + 一张核对表再打一层」成立，
+     * 而「拿一个组 + 一张便签」不成立 —— 符合用户选的 A 方案。
+     */
+    const isBusinessLike = (n: NodeModel): boolean =>
+        n.kind === "group" ? !!businessRoleOfNode(n, all as never) : !!businessRoleOfType(n.nodeType);
+    const business = selected.filter(isBusinessLike);
     const excluded: GroupCandidate["excluded"] = [];
 
     for (const n of selected) {
-        if (!businessRoleOfType(n.nodeType)) excluded.push({ node: n, reason: "not-business" });
+        /*
+         * ★ 2026-11-23 这里必须用 `isBusinessLike`（与上面同一个判据），
+         *   不能用 `businessRoleOfType(n.nodeType)` ——
+         *   组的 nodeType 是 builtin.group，那个函数对它返回 null，
+         *   于是**组卡会被误报成"非业务卡已排除"**（用户实测：选组+单卡打组，
+         *   组被排除掉、只把单卡建成了新组）。
+         *
+         * 同一件事只能有一个判据：`isBusinessLike`。
+         */
+        if (!isBusinessLike(n)) excluded.push({ node: n, reason: "not-business" });
     }
 
     if (business.length < 2) {
@@ -918,7 +1012,13 @@ export function evaluateGroupMembers(selected: readonly NodeModel[]): GroupCandi
      *   （upstreamTypeOf / upstreamPortsOf 遇到非单角色组 → 返回空），
      *   所以"建得出组、连不出线"是**结构上成立**的，不靠 UI 拦截。
      */
-    const role = groupRoleOf(business);
+    /*
+     * 角色统一由 `businessRoleOfNode`（掀到底）给出：
+     *   单卡 → 自己；组卡 → 叶子共同角色。这样 [子组(核对表), 核对表] 判为 review 而不是混角色。
+     */
+    const roles = business.map((n) => businessRoleOfNode(n, all as never));
+    const firstRole = roles[0] ?? null;
+    const role = firstRole && roles.every((r) => r === firstRole) ? firstRole : null;
 
     /* 组内混了不同类型 → 组没有组线语义（role = null），但组照常存在 */
     /*
