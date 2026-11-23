@@ -318,15 +318,21 @@ var nodeWith = (group) => ({ params: { business: { group } } });
   ok("C11 \u2605\u5217\u6570\u6309\u7EC4\u5BBD\u7B97\uFF08\u4E0D\u662F\u6210\u5458\u6570\uFF09", /PREVIEW_COL_BASE = 160/.test(previewSrc) && /byWidth/.test(previewSrc));
   ok(
     "C12 \u2605\u5217\u6570\u8FDB data \u5C5E\u6027\uFF08CSS \u4E0D\u53E6\u6284\u4E00\u4EFD\uFF09",
-    /data-collapsed-columns=\{preview\.columns\.length\}/.test(gnode)
+    /data-collapsed-columns=\{preview\.colCount\}/.test(gnode)
   );
   ok("C13 \u2605\u6298\u53E0\u5361\u80CC\u666F\u8272\u8D70 ::before \u4F2A\u5143\u7D20", /\.group-node-collapsed\[data-v-11564ed9\]::before/.test(css));
   ok(
     "C14 \u2605::before \u7528 --group-bg + 0.3 \u900F\u660E\u5EA6",
     /background: var\(--group-bg, transparent\)/.test(css) && /opacity: var\(--group-bg-opacity, 0\.3\)/.test(css)
   );
-  ok("C15 \u6298\u53E0\u5361\u672C\u4F53\u4FDD\u6301\u767D\u5E95\uFF08\u8272\u5757\u53EA\u53E0\u4E0D\u6539\u5E95\uFF09", /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}background: #fff/.test(css));
-  ok("C16 \u2605\u6298\u53E0\u5361\u5706\u89D2 18\uFF08\u8DDF\u6211\u4EEC\u7684\u5361\u7247\uFF0C\u4E0D\u662F\u5C0F\u4E91\u96C0\u7684 36\uFF09", /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}?border-radius: 18px/.test(css));
+  ok(
+    "C15 \u2605\u6298\u53E0\u5361\u672C\u4F53\u7528\u5361\u9762\u4EE4\u724C\uFF08\u6DF1\u8272\u6A21\u5F0F\u81EA\u52A8\u8DDF\u968F\uFF0C\u4E0D\u518D\u786C\u7F16\u7801\u767D\u5E95\uFF09",
+    /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}background: var\(--canvas-card-face\)/.test(css)
+  );
+  ok(
+    "C16 \u2605\u6298\u53E0\u5361\u5706\u89D2 12\uFF08\u8DDF\u6211\u4EEC\u7684\u5361\u7247\uFF0C\u4E0D\u662F\u5C0F\u4E91\u96C0\u7684 36\uFF09",
+    /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}?border-radius: 12px/.test(css)
+  );
   ok("C17 \u2605\u4E0D\u5F15\u7528\u4FBF\u7B7E STICKY_COLORS\uFF08\u7EC4\u8272\u677F\u72EC\u7ACB\uFF09", !/STICKY_COLORS/.test(gnode));
   ok("C18 \u2605\u7528 groupBackgroundOf\uFF08\u89C4\u5219\u5C42\u552F\u4E00\u67E5\u8272\u5165\u53E3\uFF09", /groupBackgroundOf\(display\)/.test(gnode));
 }

@@ -1,45 +1,47 @@
 /**
- * groupCollapsedPreview.ts —— 折叠态预览卡的**瀑布流布局**（纯函数，零 React）
+ * groupCollapsedPreview.ts —— 折叠态预览的**图标网格布局**（纯函数，零 React）
  *
- * ══════════ 逐行对齐小云雀（模块 860319 的 M()）══════════
- *   const i = previews.slice(0, 6).map(e => {
- *     const t = clamp(e.w > 0 && e.h > 0 ? e.w / e.h : 1, 3/4, 16/9);   // ① 比例夹紧
- *     return { aspectRatio: t, heightWeight: 1 / t, node: e };           // ② 权重 = 1/比例
- *   });
- *   const a = clamp(Math.round(w / (320/2)), 1, Math.min(3, i.length));  // ③ 列数
- *   const s = Array.from({length: a}, () => []);
- *   const o = Array.from({length: a}, () => 0);
- *   i.forEach(e => {
- *     const t = o.reduce((m, h, idx) => h < o[m] ? idx : m, 0);          // ④ 放进最矮列
- *     s[t].push(e);
- *     o[t] += e.heightWeight;
- *   });
- *   for (const e of s) {                                                  // ⑤ 列内归一化
- *     const t = e.reduce((sum, x) => sum + x.heightWeight, 0);
- *     if (!(t <= 0)) for (const r of e) r.heightWeight = r.heightWeight / t * 100;
- *   }
- *   return { columns: s, hiddenCount: Math.max(0, count - i.length) };    // ⑥ 溢出数
+ * ══════════ 2026-11-23 用户定稿：只放图标，不做瀑布流 ══════════
  *
- * ══════════ 我上一版错在哪（用户指出「图标实现逻辑肯定与你写的不一样」）══════════
- *   我按「成员数」定列数（1~2→1列, 3~4→2列, 5+→3列），并且用 CSS grid 等高格子。
- *   小云雀是**按组宽算列数**、**按卡片宽高比分配高度**、**列内按权重伸缩**。
- *   两者的视觉结果完全不同：等高格子 vs 瀑布流。
+ * 用户原话：
+ *   「直接放图标，然后考虑深色模式下是否对齐我们令牌，现在应该都是硬编码」
  *
- * ══════════ 我们的等价替换点 ══════════
- *   小云雀的卡片有真实宽高（图/视频），所以宽高比有意义。
- *   我们的业务卡也有 w/h（表格卡更高、图片卡更宽），所以这套算法**可以照搬**，
- *   不需要退化 —— 唯一替换的是「块里显示什么」：它显示缩略图，我们显示卡片图标。
+ * ══════════ 为什么删掉瀑布流（上一版的实现）══════════
+ *   上一版逐行抄了小云雀的瀑布流（M()，模块 860319）：
+ *     列数 = round(组宽/160) 夹 1~3、块高权重 = 1/clamp(w/h, 3/4, 16/9)、
+ *     塞最矮列、列内权重归一化。
+ *
+ *   但**前提不成立**：
+ *     小云雀的块是**图片缩略图**（`<img src={preview.urls}>`），
+ *     图片能按 objectFit 填满格子，宽高比有意义 → 瀑布流 = 真实比例的拼贴。
+ *     我们的成员是业务卡（核对表/用料表/轮廓/排版），**没有缩略图**，只有图标。
+ *     拿图标的格子去套"图片的比例"，结果是：格子大小不一，里面却只装一个同样尺寸的图标
+ *     → 大片空白，视觉上像"卡片被压扁了"（用户实测反馈）。
+ *
+ *   所以：**有图才谈比例，没图就该等分。** 本文件按"只放图标"重写为等分网格。
+ *
+ * ══════════ 保留的与小云雀一致的部分 ══════════
+ *   · 最多展示 6 个（`slice(0, 6)`，PREVIEW_MAX）
+ *   · 超出显示「+N」徽章（`Math.max(0, count - shown)`）
+ *   · 空组显示组图标
+ *   · 列数按**组卡宽度**算（不是按成员数）—— 宽组多列、窄组单列，
+ *     这一点小云雀是对的，等分网格同样适用。
+ *
+ * ══════════ 布局规则（本文件是新 owner）══════════
+ *   列数 colCount = clamp(round(组宽 / COL_BASE), 1, min(3, 实际块数))
+ *   行数 rowCount = ceil(实际块数 / colCount)
+ *   → 渲染层用 CSS grid（grid-template-columns: repeat(colCount, 1fr)）等分，
+ *     块之间 gap 固定，所以**每个块尺寸完全一致**，图标居中。
  */
 
 /** 折叠态最多预览几个成员（小云雀 `slice(0, 6)`）*/
 export const PREVIEW_MAX = 6;
 
-/** 列数公式里的基准宽度：小云雀用 `320/2 = 160`（折叠卡宽的一半）*/
+/** 列数公式的基准宽度：320/2 = 160（小云雀 `n.x2 / 2`，n.x2 = 折叠卡宽 320）*/
 export const PREVIEW_COL_BASE = 160;
 
-/** 宽高比的夹紧区间（小云雀 `clamp(ratio, 3/4, 16/9)`）*/
-export const PREVIEW_ASPECT_MIN = 3 / 4;
-export const PREVIEW_ASPECT_MAX = 16 / 9;
+/** 列数上限（小云雀同样夹 3）*/
+export const PREVIEW_COL_MAX = 3;
 
 /** 一个预览块 */
 export type PreviewItem = {
@@ -48,14 +50,14 @@ export type PreviewItem = {
     icon: string;
     /** title 提示用 */
     label: string;
-    /** 列内伸缩权重（0~100，同一列加起来 = 100）*/
-    heightWeight: number;
 };
 
 /** 布局结果 */
 export type PreviewLayout = {
-    /** 列 → 该列的块（顺序 = 垂直从上到下）*/
-    columns: PreviewItem[][];
+    /** 列数（1~3），渲染层直接用作 grid-template-columns 的重复次数 */
+    colCount: number;
+    /** 参与展示的块（顺序 = 成员顺序，最多 PREVIEW_MAX 个）*/
+    items: PreviewItem[];
     /** 超出 6 个的部分（渲染成「+N」徽章；0 = 不显示）*/
     hiddenCount: number;
 };
@@ -65,57 +67,34 @@ function clamp(v: number, lo: number, hi: number): number {
 }
 
 /**
- * 算折叠态预览的瀑布流布局。
+ * 算折叠态预览的图标网格。
  *
- * @param members 组内成员（顺序 = children 顺序，前 6 个参与）
+ * @param members    组内成员（顺序 = children 顺序，前 6 个参与）
  * @param groupWidth 组卡宽度（折叠时是 320）
- * @param count 成员总数（用于算 hiddenCount；不传则用 members.length）
- * @param iconOf 取某个成员的图标（注入，避免本层依赖业务节点定义）
+ * @param count      成员总数（用于算 hiddenCount；不传则用 members.length）
+ * @param iconOf     取某个成员的图标（注入，避免本层依赖业务节点定义）
  */
 export function collapsedPreviewLayout(
-    members: readonly { id: string; w: number; h: number; label: string }[],
+    members: readonly { id: string; label: string }[],
     groupWidth: number,
     count: number,
     iconOf: (id: string) => string,
 ): PreviewLayout {
-    const total = Math.max(0, count);
-    /* ① 只取前 6 个，算比例与权重 */
-    const items = members.slice(0, PREVIEW_MAX).map((m) => {
-        const ratio = m.w > 0 && m.h > 0 ? m.w / m.h : 1;
-        const aspect = clamp(ratio, PREVIEW_ASPECT_MIN, PREVIEW_ASPECT_MAX);
-        return {
-            id: m.id,
-            icon: iconOf(m.id),
-            label: m.label,
-            heightWeight: 1 / aspect,
-        };
-    });
-    if (!items.length) return { columns: [], hiddenCount: total };
+    const total = Math.max(0, Number.isFinite(count) ? count : members.length);
 
-    /* ③ 列数：按**组宽**算（不是按成员数），再被「实际块数」和 3 夹紧 */
-    const byWidth = Math.round((Number.isFinite(groupWidth) && groupWidth > 0 ? groupWidth : 320) / PREVIEW_COL_BASE);
-    const colCount = clamp(byWidth, 1, Math.min(3, items.length));
+    /* ① 只取前 6 个（小云雀 slice(0, 6)）*/
+    const items: PreviewItem[] = members.slice(0, PREVIEW_MAX).map((m) => ({
+        id: m.id,
+        icon: iconOf(m.id),
+        label: m.label,
+    }));
+    if (!items.length) return { colCount: 0, items: [], hiddenCount: total };
 
-    /* ④ 逐个放进「当前最矮」的列 */
-    const columns: PreviewItem[][] = Array.from({ length: colCount }, () => []);
-    const heights = Array.from({ length: colCount }, () => 0);
-    for (const it of items) {
-        let shortest = 0;
-        for (let i = 1; i < heights.length; i += 1) {
-            if (heights[i]! < heights[shortest]!) shortest = i;
-        }
-        columns[shortest]!.push(it);
-        heights[shortest]! += it.heightWeight;
-    }
+    /* ② 列数：按**组宽**算（小云雀同款），再被「实际块数」和上限 3 夹紧 */
+    const width = Number.isFinite(groupWidth) && groupWidth > 0 ? groupWidth : 320;
+    const byWidth = Math.round(width / PREVIEW_COL_BASE);
+    const colCount = clamp(byWidth, 1, Math.min(PREVIEW_COL_MAX, items.length));
 
-    /* ⑤ 列内归一化到 100（渲染层直接当 flexGrow 用）*/
-    for (const col of columns) {
-        const sum = col.reduce((s, it) => s + it.heightWeight, 0);
-        if (sum > 0) {
-            for (const it of col) it.heightWeight = (it.heightWeight / sum) * 100;
-        }
-    }
-
-    /* ⑥ 溢出数：总数 - 已展示（小云雀 `Math.max(0, count - i.length)`）*/
-    return { columns, hiddenCount: Math.max(0, total - items.length) };
+    /* ③ 溢出数（小云雀 `Math.max(0, count - i.length)`）*/
+    return { colCount, items, hiddenCount: Math.max(0, total - items.length) };
 }

@@ -400,12 +400,12 @@ var css = read("src/styles/canvas-app.css");
 {
   const prev = read("src/app/editor/business/groupCollapsedPreview.ts");
   ok("H1 \u2605\u5217\u6570\u6309**\u7EC4\u5BBD**\u7B97\uFF08round(w/160)\uFF09", /PREVIEW_COL_BASE = 160/.test(prev) && /byWidth/.test(prev));
-  ok("H2 \u2605\u6743\u91CD = 1/\u5BBD\u9AD8\u6BD4\uFF08\u4E0D\u662F\u7B49\u9AD8\uFF09", /heightWeight: 1 \/ aspect/.test(prev));
-  ok("H3 \u2605\u653E\u8FDB\u6700\u77EE\u5217\uFF08\u7011\u5E03\u6D41\uFF09", /heights\[i\]! < heights\[shortest\]!/.test(prev));
-  ok("H4 \u2605\u5217\u5185\u5F52\u4E00\u5316\u5230 100", /heightWeight \/ sum\) \* 100/.test(prev));
-  ok("H5 \u2605\u6BD4\u4F8B\u5939\u7D27 [3/4, 16/9]", /PREVIEW_ASPECT_MIN = 3 \/ 4/.test(prev) && /PREVIEW_ASPECT_MAX = 16 \/ 9/.test(prev));
+  ok("H2 \u2605\u4E0D\u518D\u6309\u5BBD\u9AD8\u6BD4\u7B97\u6743\u91CD\uFF08\u65E0\u7F29\u7565\u56FE\u65F6\u6BD4\u4F8B\u65E0\u610F\u4E49\uFF09", !/heightWeight: 1 \/ aspect/.test(prev));
+  ok("H3 \u2605\u4E0D\u518D\u6709\u7011\u5E03\u6D41\u300C\u585E\u6700\u77EE\u5217\u300D", !/heights\[i\]! < heights\[shortest\]!/.test(prev));
+  ok("H4 \u2605\u4E0D\u518D\u6709\u5217\u5185\u6743\u91CD\u5F52\u4E00\u5316", !/heightWeight \/ sum\) \* 100/.test(prev));
+  ok("H5 \u2605\u4E0D\u518D\u6709\u6BD4\u4F8B\u5939\u7D27\u5E38\u91CF\uFF083/4 ~ 16/9 \u5DF2\u5220\uFF09", !/PREVIEW_ASPECT_MIN/.test(prev) && !/PREVIEW_ASPECT_MAX/.test(prev));
   ok("H6 \u6700\u591A 6 \u4E2A", /PREVIEW_MAX = 6/.test(prev));
-  ok("H7 \u2605\u6E32\u67D3\u7528 flexGrow \u4F38\u7F29\uFF08\u4E0D\u662F grid \u7B49\u9AD8\uFF09", /flexGrow: item\.heightWeight/.test(gnode));
+  ok("H7 \u2605\u6E32\u67D3\u7528 CSS grid \u7B49\u5206\uFF08\u6BCF\u5757\u5C3A\u5BF8\u4E00\u81F4\uFF09", /group-collapsed-grid/.test(gnode) && /data-collapsed-columns=\{preview\.colCount\}/.test(gnode));
   ok("H8 \u6298\u53E0\u6001\u65E0\u6587\u5B57\u6807\u7B7E\uFF08\u7EAF\u56FE\u6807\uFF0C\u540C\u5C0F\u4E91\u96C0\uFF09", !/>\{item\.label\}</.test(gnode));
 }
 {
@@ -418,7 +418,7 @@ var css = read("src/styles/canvas-app.css");
     "I3 \u2605\u8272\u5C42\u5706\u89D2 inherit\uFF08\u8DDF\u7EC4\u5361\u5F62\u72B6\uFF0C\u4E0D\u5199\u6B7B 36\uFF09",
     /\.group-node\[data-v-11564ed9\]::before[\s\S]{0,300}?border-radius: inherit/.test(css)
   );
-  ok("I4 \u2605\u6298\u53E0\u5361\u5706\u89D2 18\uFF08\u8DDF\u6211\u9879\u76EE\u5361\u7247\uFF09", /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}?border-radius: 18px/.test(css));
+  ok("I4 \u2605\u6298\u53E0\u5361\u5706\u89D2 12\uFF08\u8DDF\u6211\u9879\u76EE\u5361\u7247\uFF0C\u4E0D\u662F\u5C0F\u4E91\u96C0\u7684 36\uFF09", /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}?border-radius: 12px/.test(css));
   ok("I5 \u5185\u5BB9\u538B\u5728\u8272\u5C42\u4E0A\uFF08z-index:1\uFF09", /\.group-node\[data-v-11564ed9\] > \* \{[\s\S]{0,120}?z-index: 1/.test(css));
 }
 console.log(`[\u7EC4\u5361\u6309\u94AE\u6761\u56DB\u9879] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);

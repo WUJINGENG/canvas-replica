@@ -22,7 +22,6 @@
  *     · 数据仍从 doc.childrenOf 取，不新建数据源
  */
 
-import { visualHeightOf } from "./visualHeight";
 import { collapsedPreviewLayout } from "../business/groupCollapsedPreview";
 import { useMemo } from "react";
 import type { NodeBodyProps } from "./bodyRegistry";
@@ -71,8 +70,6 @@ export function GroupNode({ node }: NodeBodyProps) {
                 ? collapsedPreviewLayout(
                       children.map((m) => ({
                           id: m.id,
-                          w: m.w,
-                          h: visualHeightOf(m, null),
                           label: titleLabelOf(m.nodeType) || m.title || "节点",
                       })),
                       node.w,
@@ -83,7 +80,7 @@ export function GroupNode({ node }: NodeBodyProps) {
                           return m ? titleIconOf(m.nodeType) : "";
                       },
                   )
-                : { columns: [], hiddenCount: 0 },
+                : { colCount: 0, items: [], hiddenCount: 0 },
         [collapsed, children, node.w],
     );
 
@@ -141,38 +138,31 @@ export function GroupNode({ node }: NodeBodyProps) {
                 <div className="group-collapsed-body" data-v-11564ed9="">
                     <div
                         className="group-collapsed-grid"
-                        data-collapsed-columns={preview.columns.length}
+                        data-collapsed-columns={preview.colCount}
                         data-v-11564ed9=""
                     >
-                        {preview.columns.length ? (
-                            preview.columns.map((col, ci) => (
-                                <div key={ci} className="group-collapsed-col" data-v-11564ed9="">
-                                    {col.map((item) => (
-                                        <div
-                                            key={item.id}
-                                            className="group-collapsed-tile"
-                                            data-has-icon={item.icon ? "true" : undefined}
-                                            title={item.label}
-                                            /* 高度按权重伸缩（小云雀同款 flexGrow 机制）*/
-                                            style={{ flexGrow: item.heightWeight }}
+                        {preview.items.length ? (
+                            preview.items.map((item) => (
+                                <div
+                                    key={item.id}
+                                    className="group-collapsed-tile"
+                                    title={item.label}
+                                    data-v-11564ed9=""
+                                >
+                                    {item.icon ? (
+                                        <span
+                                            className="group-collapsed-tile-icon"
+                                            dangerouslySetInnerHTML={{ __html: item.icon }}
+                                            aria-hidden="true"
                                             data-v-11564ed9=""
-                                        >
-                                            {item.icon ? (
-                                                <span
-                                                    className="group-collapsed-tile-icon"
-                                                    dangerouslySetInnerHTML={{ __html: item.icon }}
-                                                    aria-hidden="true"
-                                                    data-v-11564ed9=""
-                                                />
-                                            ) : (
-                                                <span data-v-11564ed9="">{item.label.slice(0, 1)}</span>
-                                            )}
-                                        </div>
-                                    ))}
+                                        />
+                                    ) : (
+                                        <span data-v-11564ed9="">{item.label.slice(0, 1)}</span>
+                                    )}
                                 </div>
                             ))
                         ) : (
-                            /* 空组：显示组图标（等价小云雀 GroupItemsIcon）*/
+                            /* 空组：显示组图标（等价小云雀 GroupItemsIcon 40px）*/
                             <span
                                 className="group-collapsed-empty"
                                 dangerouslySetInnerHTML={{ __html: GROUP_ICON }}

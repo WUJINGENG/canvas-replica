@@ -235,12 +235,22 @@ const css = read("src/styles/canvas-app.css");
 {
     const prev = read("src/app/editor/business/groupCollapsedPreview.ts");
     ok("H1 ★列数按**组宽**算（round(w/160)）", /PREVIEW_COL_BASE = 160/.test(prev) && /byWidth/.test(prev));
-    ok("H2 ★权重 = 1/宽高比（不是等高）", /heightWeight: 1 \/ aspect/.test(prev));
-    ok("H3 ★放进最矮列（瀑布流）", /heights\[i\]! < heights\[shortest\]!/.test(prev));
-    ok("H4 ★列内归一化到 100", /heightWeight \/ sum\) \* 100/.test(prev));
-    ok("H5 ★比例夹紧 [3/4, 16/9]", /PREVIEW_ASPECT_MIN = 3 \/ 4/.test(prev) && /PREVIEW_ASPECT_MAX = 16 \/ 9/.test(prev));
+    /*
+     * ★ 2026-11-23 用户定稿：**删掉瀑布流，改等分图标网格**。
+     *
+     * 为什么删：小云雀的块是**图片缩略图**（能按 objectFit 填满格子，比例有意义）；
+     *   我们的成员是业务卡，**没有缩略图**，只有图标。
+     *   用图标的格子去套图片比例 = 格子大小不一却装同样大小的图标 = 大片空白，
+     *   用户实测反馈「表格长和宽被压缩的痕迹」。
+     *
+     * 保留的（小云雀这几点是对的）：最多 6 个、+N 徽章、列数按组宽算。
+     */
+    ok("H2 ★不再按宽高比算权重（无缩略图时比例无意义）", !/heightWeight: 1 \/ aspect/.test(prev));
+    ok("H3 ★不再有瀑布流「塞最矮列」", !/heights\[i\]! < heights\[shortest\]!/.test(prev));
+    ok("H4 ★不再有列内权重归一化", !/heightWeight \/ sum\) \* 100/.test(prev));
+    ok("H5 ★不再有比例夹紧常量（3/4 ~ 16/9 已删）", !/PREVIEW_ASPECT_MIN/.test(prev) && !/PREVIEW_ASPECT_MAX/.test(prev));
     ok("H6 最多 6 个", /PREVIEW_MAX = 6/.test(prev));
-    ok("H7 ★渲染用 flexGrow 伸缩（不是 grid 等高）", /flexGrow: item\.heightWeight/.test(gnode));
+    ok("H7 ★渲染用 CSS grid 等分（每块尺寸一致）", /group-collapsed-grid/.test(gnode) && /data-collapsed-columns=\{preview\.colCount\}/.test(gnode));
     ok("H8 折叠态无文字标签（纯图标，同小云雀）", !/>\{item\.label\}</.test(gnode));
 }
 
@@ -251,7 +261,7 @@ const css = read("src/styles/canvas-app.css");
     ok("I2 ★展开态色层走 ::before + 30%", /\.group-node\[data-v-11564ed9\]::before[\s\S]{0,300}?opacity: var\(--group-bg-opacity, 0\.3\)/.test(css));
     ok("I3 ★色层圆角 inherit（跟组卡形状，不写死 36）",
         /\.group-node\[data-v-11564ed9\]::before[\s\S]{0,300}?border-radius: inherit/.test(css));
-    ok("I4 ★折叠卡圆角 18（跟我项目卡片）", /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}?border-radius: 18px/.test(css));
+    ok("I4 ★折叠卡圆角 12（跟我项目卡片，不是小云雀的 36）", /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}?border-radius: 12px/.test(css));
     ok("I5 内容压在色层上（z-index:1）", /\.group-node\[data-v-11564ed9\] > \* \{[\s\S]{0,120}?z-index: 1/.test(css));
 }
 

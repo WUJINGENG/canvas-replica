@@ -144,17 +144,28 @@ const previewSrc = read("src/app/editor/business/groupCollapsedPreview.ts");
     ok("C11 ★列数按组宽算（不是成员数）", /PREVIEW_COL_BASE = 160/.test(previewSrc) && /byWidth/.test(previewSrc));
     ok(
         "C12 ★列数进 data 属性（CSS 不另抄一份）",
-        /data-collapsed-columns=\{preview\.columns\.length\}/.test(gnode),
+        /data-collapsed-columns=\{preview\.colCount\}/.test(gnode),
     );
     ok("C13 ★折叠卡背景色走 ::before 伪元素", /\.group-node-collapsed\[data-v-11564ed9\]::before/.test(css));
     ok("C14 ★::before 用 --group-bg + 0.3 透明度",
         /background: var\(--group-bg, transparent\)/.test(css) && /opacity: var\(--group-bg-opacity, 0\.3\)/.test(css));
-    ok("C15 折叠卡本体保持白底（色块只叠不改底）", /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}background: #fff/.test(css));
     /*
-     * ★ 2026-11-21 用户口径：「折叠态背景色块形状和大小没有根据我们卡片形状调整」。
-     *   小云雀用 36 是因为它的卡片就是 36；我们的组卡是 18 → 必须跟我们的。
+     * ★ 2026-11-23 用户定稿：颜色全部走令牌（深色模式下必须自动跟随）。
+     *   原来断言字面量 `background: #fff` —— 那条断言**固化了硬编码**，
+     *   深色模式下列卡永远是白的。现在断言"用卡面令牌"。
      */
-    ok("C16 ★折叠卡圆角 18（跟我们的卡片，不是小云雀的 36）", /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}?border-radius: 18px/.test(css));
+    ok(
+        "C15 ★折叠卡本体用卡面令牌（深色模式自动跟随，不再硬编码白底）",
+        /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}background: var\(--canvas-card-face\)/.test(css),
+    );
+    /*
+     * 圆角：跟我们的卡片体系（不是小云雀的 36）。
+     *   2026-11-23 折叠卡改图标网格后圆角取 12（块是 8，层次更清楚）。
+     */
+    ok(
+        "C16 ★折叠卡圆角 12（跟我们的卡片，不是小云雀的 36）",
+        /\.group-node-collapsed\[data-v-11564ed9\] \{[\s\S]{0,400}?border-radius: 12px/.test(css),
+    );
 
     /* ── 渲染层不重复实现规则 ── */
     ok("C17 ★不引用便签 STICKY_COLORS（组色板独立）", !/STICKY_COLORS/.test(gnode));

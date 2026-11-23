@@ -4028,6 +4028,166 @@ button.bom-alert:disabled {
     -webkit-user-select: none;
     user-select: none;
 }
+/*
+ * ══════════ 折叠卡（2026-11-23 用户定稿：只放图标，等分网格）══════════
+ *
+ * 与上一版的区别（删掉瀑布流）：
+ *   上一版逐行抄小云雀瀑布流 —— 列数按组宽、块高按 w/h 比例、塞最矮列。
+ *   但小云雀的块是**图片缩略图**，图片能填满格子，比例有意义；
+ *   我们的成员是业务卡，**没有缩略图**，只有图标 ——
+ *   用图标的格子去套图片比例 = 格子大小不一却装同样大小的图标 = 大片空白
+ *   （用户实测反馈「表格长和宽被压缩的痕迹」）。
+ *
+ * 现在：等分网格，每块尺寸完全一致，图标居中。
+ * 列数仍按组宽算（小云雀这一点是对的：宽组多列、窄组单列）。
+ *
+ * ⚠ 颜色全部走令牌（用户 2026-11-23 指出「现在应该都是硬编码」）——
+ *   深色模式靠 .theme-dark 覆盖令牌，本区块代码里不再出现任何颜色字面量。
+ */
+.group-node-collapsed[data-v-11564ed9] {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    overflow: clip;
+    border-radius: 12px;
+    background: var(--canvas-card-face);
+    box-shadow: var(--canvas-card-shadow), 0 0 0 0.5px var(--line);
+}
+/*
+ * 背景色叠加层（小云雀实测就是 ::before + 0.3 透明度）。
+ * 用 ::before 而不是直接改 background 的原因：
+ *   卡片要保留卡面底色，才能让图标/文字在上面保持对比度；
+ *   色块只是"罩"一层 30% 的氛围色，不是替换底色。
+ */
+.group-node-collapsed[data-v-11564ed9]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    border-radius: inherit;
+    background: var(--group-bg, transparent);
+    opacity: var(--group-bg-opacity, 0.3);
+    pointer-events: none;
+}
+/* 内容压在叠加层之上 */
+.group-node-collapsed > *[data-v-11564ed9] {
+    position: relative;
+    z-index: 1;
+}
+
+/* 折叠态标题栏：矮一点、无分隔线（小云雀折叠卡没有大标题栏）*/
+.group-node-collapsed .group-node-head[data-v-11564ed9] {
+    height: 40px;
+    padding: 0 8px 0 10px;
+    border-bottom: 0;
+    border-radius: 10px;
+    background: transparent;
+}
+.group-node-collapsed .group-node-head input[data-v-11564ed9] {
+    font-size: 12px;
+}
+
+/* 预览区：与摘要行留 8px */
+.group-collapsed-body[data-v-11564ed9] {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 12px 12px;
+}
+
+/*
+ * 图标网格 —— **等分**（不是瀑布流）。
+ * 列数由 data-collapsed-columns 决定（JS 按组宽算，CSS 不再抄一份规则）。
+ * 用 repeat() 而不是手写 1fr 1fr 1fr：列数变化不用改 CSS。
+ */
+.group-collapsed-grid[data-v-11564ed9] {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    grid-auto-rows: 1fr;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 10px;
+    background: var(--surface-subtle);
+    overflow: hidden;
+}
+.group-collapsed-grid[data-collapsed-columns="1"][data-v-11564ed9] { grid-template-columns: 1fr; }
+.group-collapsed-grid[data-collapsed-columns="2"][data-v-11564ed9] { grid-template-columns: repeat(2, 1fr); }
+.group-collapsed-grid[data-collapsed-columns="3"][data-v-11564ed9] { grid-template-columns: repeat(3, 1fr); }
+
+/* 单个块：等分格子里居中放一个图标 */
+.group-collapsed-tile[data-v-11564ed9] {
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    min-height: 0;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--canvas-card-face) 72%, transparent);
+    color: var(--ink-soft);
+    overflow: hidden;
+}
+
+/*
+ * 块里的**卡片自己的图标**（用户口径：折叠里用每个卡片标题那个图标）。
+ * 图标来源 = BUSINESS_NODE_SPECS 的 menu.icon（与创建菜单同源），
+ *   所以只描 currentColor，跟随主题（深色下自动变浅）。
+ *
+ * 尺寸：小云雀的图标位是 28px，但它的格子是按图片比例撑开的；
+ *   我们格子是等分的（320 宽 3 列 ≈ 90px），28px 在 90px 格里偏大，
+ *   取 22px —— 既能看清形状，又不像"占满整格"。
+ */
+.group-collapsed-tile-icon[data-v-11564ed9] {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    color: var(--ink-soft);
+}
+.group-collapsed-tile-icon svg[data-v-11564ed9] {
+    width: 100%;
+    height: 100%;
+    fill: currentColor;
+}
+
+/* 空组：显示组图标（小云雀 40px，我们取 32px —— 折叠卡整体更小）*/
+.group-collapsed-empty[data-v-11564ed9] {
+    grid-column: 1 / -1;
+    grid-row: 1 / -1;
+    display: grid;
+    place-items: center;
+    color: var(--ink-faint);
+}
+.group-collapsed-empty svg[data-v-11564ed9] { width: 32px; height: 32px; fill: currentColor }
+
+/* 溢出徽章：+N（右下角，等价小云雀 overflowBadge）*/
+.group-collapsed-overflow[data-v-11564ed9] {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: var(--ink);
+    color: var(--canvas-card-face);
+    font-size: 9px;
+    line-height: 1.4;
+    pointer-events: none;
+}
+
+/* 摘要行：图标 + 「包含 N 项内容」*/
+.group-collapsed-summary[data-v-11564ed9] {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink-faint);
+    font-size: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+}
+.group-collapsed-summary svg[data-v-11564ed9] { flex: 0 0 auto; width: 18px; height: 18px; fill: currentColor }
+
 .group-node-empty[data-v-11564ed9]:active { cursor: grabbing }
 
 /* ══════════ 分组背景色板（2026-11-21，等价小云雀 8 色）══════════
@@ -4072,11 +4232,16 @@ button.bom-alert:disabled {
     inset: 0;
     display: grid;
     place-items: center;
-    color: #fff;
+    /* ★ 2026-11-23 令牌化：原来是硬编码 #fff。
+       色块是彩色（8 色调色板），对勾必须始终可见 ——
+       用 --canvas-card-face 在浅色模式下是白、深色模式下是深卡面，
+       配合下面 text-shadow 描边，两种模式都能看清。 */
+    color: var(--canvas-card-face);
     font-size: 11px;
     font-weight: 700;
     line-height: 1;
-    text-shadow: 0 0 2px rgba(0, 0, 0, 0.7);
+    /* 描边用 --ink（浅色深灰 / 深色浅灰）—— 在 8 色背景块上都能勾出轮廓 */
+        text-shadow: 0 0 2px var(--ink);
     pointer-events: none;
 }
 
@@ -4094,181 +4259,6 @@ button.bom-alert:disabled {
  *   · 列数按成员数均分（没有图片比例可算瀑布流）
  *   · 背景色走 ::before 叠 30% —— 与小云雀折叠态实测完全一致
  */
-
-/* 折叠卡本体：白底 + 圆角 + 内边距（::before 叠色需要 relative + overflow clip）*/
-.group-node-collapsed[data-v-11564ed9] {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    overflow: clip;
-    border-radius: 18px;
-    background: #fff;
-    box-shadow:
-        0 8px 40px rgba(0, 0, 0, 0.08),
-        0 0 0 0.5px rgba(0, 0, 0, 0.04);
-}
-/*
- * ★ 背景色叠加层（小云雀实测就是 ::before + 0.3 透明度）。
- * 用 ::before 而不是直接改 background 的原因：
- *   卡片要保留白色底，才能让缩略块/文字在上面保持对比度；
- *   色块只是"罩"一层 30% 的氛围色，不是替换底色。
- */
-.group-node-collapsed[data-v-11564ed9]::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    border-radius: inherit;
-    background: var(--group-bg, transparent);
-    opacity: var(--group-bg-opacity, 0.3);
-    pointer-events: none;
-}
-/* 内容压在叠加层之上 */
-.group-node-collapsed > *[data-v-11564ed9] {
-    position: relative;
-    z-index: 1;
-}
-
-/* 折叠态标题栏：矮一点、无分隔线（小云雀折叠卡没有大标题栏）*/
-.group-node-collapsed .group-node-head[data-v-11564ed9] {
-    height: 40px;
-    padding: 0 8px 0 10px;
-    border-bottom: 0;
-    background: transparent;
-}
-.group-node-collapsed .group-node-head input[data-v-11564ed9] {
-    font-size: 12px;
-}
-
-/* 预览区：圆角 14 + 淡底，与摘要行留 8px */
-.group-collapsed-body[data-v-11564ed9] {
-    flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 0 12px 12px;
-}
-.group-collapsed-grid[data-v-11564ed9] {
-    position: relative;
-    flex: 1 1 auto;
-    min-height: 0;
-    display: grid;
-    gap: 4px;
-    padding: 4px;
-    border-radius: 10px;
-    background: rgba(72, 72, 73, 0.04);
-    overflow: hidden;
-}
-
-/* ══════════ 折叠态瀑布流（对齐小云雀 previewMasonry / previewColumn / previewTile）══════════
- *
- * 小云雀实测：
- *   .previewMasonry { display:flex; gap:4px }                ← 横向排"列"
- *   .previewColumn  { display:flex; flex-direction:column; gap:4px; flex:1 }
- *   .previewTile    { flex-grow:<heightWeight>; border-radius:14px }
- * 高度由 flexGrow 决定 → 不等高瀑布流。
- *   我上一版是 CSS grid 等高格子（按成员数定列），视觉完全不同。
- */
-.group-collapsed-grid[data-v-11564ed9] {
-    display: flex;
-    flex-direction: row;
-    gap: 4px;
-    min-height: 0;
-}
-.group-collapsed-col[data-v-11564ed9] {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    flex: 1 1 0;
-    min-width: 0;
-    min-height: 0;
-}
-/* 块：高度由内联 flexGrow 决定，且要能压缩（flex-shrink:1）*/
-.group-collapsed-tile[data-v-11564ed9] {
-    flex: 1 1 0;
-    min-height: 0;
-    overflow: hidden;
-}
-
-/* 列数由 data-collapsed-columns 决定（JS 里按成员数算，避免 CSS 里再抄一份规则）*/
-.group-collapsed-grid[data-collapsed-columns="1"][data-v-11564ed9] { grid-template-columns: 1fr; }
-.group-collapsed-grid[data-collapsed-columns="2"][data-v-11564ed9] { grid-template-columns: 1fr 1fr; }
-.group-collapsed-grid[data-collapsed-columns="3"][data-v-11564ed9] { grid-template-columns: 1fr 1fr 1fr; }
-
-/* 单个预览块：圆角 14，浅色底，居中一行短标签 */
-.group-collapsed-tile[data-v-11564ed9] {
-    display: grid;
-    place-items: center;
-    min-height: 0;
-    padding: 2px 4px;
-    border-radius: 8px;
-    background: rgba(255, 255, 255, 0.72);
-    color: var(--ink-soft);
-    font-size: 10px;
-    line-height: 1.2;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-/* 预览块里的**卡片自己的图标**（2026-11-21 用户口径：
- *   「折叠里面图标用我们直接的，每个卡片标题都有一个图标」）
- * 图标来源 = BUSINESS_NODE_SPECS 的 menu.icon（与创建菜单同源），
- *   不是另画的图形 —— 所以只用 currentColor 上色，跟随卡片主题色。 */
-.group-collapsed-tile-icon[data-v-11564ed9] {
-    display: grid;
-    place-items: center;
-    width: 16px;
-    height: 16px;
-    color: var(--ink-soft);
-}
-.group-collapsed-tile-icon svg[data-v-11564ed9] {
-    width: 100%;
-    height: 100%;
-    fill: currentColor;
-}
-/* 有图标时文字位让给图标，格子居中 */
-.group-collapsed-tile[data-has-icon="true"][data-v-11564ed9] {
-    padding: 0;
-}
-
-
-/* 空组：显示组图标 */
-.group-collapsed-empty[data-v-11564ed9] {
-    grid-column: 1 / -1;
-    display: grid;
-    place-items: center;
-    color: var(--ink-faint);
-    opacity: 0.5;
-}
-.group-collapsed-empty svg { width: 32px; height: 32px; fill: currentColor }
-
-/* 溢出徽章：+N（右下角，等价小云雀 overflowBadge）*/
-.group-collapsed-overflow[data-v-11564ed9] {
-    position: absolute;
-    right: 4px;
-    bottom: 4px;
-    padding: 1px 5px;
-    border-radius: 999px;
-    background: rgba(0, 0, 0, 0.55);
-    color: #fff;
-    font-size: 9px;
-    line-height: 1.4;
-    pointer-events: none;
-}
-
-/* 摘要行：图标 + 「包含 N 项内容」*/
-.group-collapsed-summary[data-v-11564ed9] {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--ink-faint);
-    font-size: 10px;
-    white-space: nowrap;
-    overflow: hidden;
-}
-.group-collapsed-summary svg { flex: 0 0 auto; width: 18px; height: 18px; fill: currentColor }
 
 /* 设了背景色时，边框跟着染色 —— 否则浅色底配灰边会显脏 */
 .group-node[style*="--group-bg"][data-v-11564ed9] {
