@@ -1064,7 +1064,7 @@ console.log("\n── 三十五、选中卡右键 = 选中节点菜单（不是�
     eq("分组项（canGroup 时）", /canGroup \? \(/.test(menu), true, "L74372");
     eq("整理项文案随选中数变化", /count === 1 \? "整理连接节点" : "一键整理"/.test(menu), true, "L74423 原文");
     eq("下游项按定义动态生成", /downstream\.map\(\(opt\)/.test(menu), true, "L74433/74442/74451");
-    eq("组在菜单里穿透成成员类型", /const biz = businessNodesOf\(sel, nodes\);\s*return downstreamOptionsOf\(biz\[0\]\?\.nodeType\)/.test(stage), true, "与创建面板同一条穿透");
+    eq("★组在菜单里穿透成成员类型（改走 upstreamTypeOf，混角色则空）", /const upType = upstreamTypeOf\(sel, nodes\);/.test(stage) && /return upType \? downstreamOptionsOf\(upType\) : \[\]/.test(stage), true, "2026-11-23：混角色组不再猜第一个成员");
 }
 console.log("\n── 三十六、图标复用节点自带 + 分组判据照标的 a4 ──");
 {

@@ -34692,6 +34692,29 @@ function groupNode(id, memberIds) {
     !/pickLinkPorts\(\s*String\(srcNode\?\.nodeType/.test(stage)
   );
 }
+{
+  const stage = strip(read("src/app/editor/EditorStage.tsx"));
+  ok(
+    "I1 \u2605\u53F3\u952E\u83DC\u5355\u5019\u9009\u8D70 upstreamTypeOf\uFF08\u4E0D\u518D businessNodesOf[0]\uFF09",
+    /const upType = upstreamTypeOf\(sel, nodes\);\s*\n\s*return upType \? downstreamOptionsOf\(upType\) : \[\]/.test(stage)
+  );
+  ok(
+    "I2 \u2605\u83DC\u5355\u91CC\u4E0D\u518D\u7528 biz[0] \u731C\u89D2\u8272",
+    !/downstreamOptionsOf\(biz\[0\]\?\.nodeType\)/.test(stage)
+  );
+  ok(
+    "I3 \u2605\u62D6\u7EBF\u5230\u7A7A\u767D\uFF1A\u6DF7\u89D2\u8272\u7EC4\u4E0D\u5F39\u521B\u5EFA\u9762\u677F\uFF08onEmptyDrop \u76F4\u63A5\u8FD4\u56DE\uFF09",
+    /onEmptyDrop:[\s\S]{0,900}srcIsMixedGroup[\s\S]{0,200}return;/.test(stage)
+  );
+  ok(
+    "I4 \u2605\u521B\u5EFA\u9762\u677F\u4E0A\u6E38\u7C7B\u578B\u4E5F\u8D70\u6295\u5F71\uFF08\u4E0D\u518D businessNodesOf[0]\uFF09",
+    /return upstreamTypeOf\(src, nodes\) \|\| null;/.test(stage)
+  );
+  ok(
+    "I5 \u2605\u9762\u677F\u652F\u6301 upstreamIsMixedGroup\uFF08\u4E1A\u52A1\u8282\u70B9\u4E00\u4E2A\u4E0D\u5217\uFF09",
+    /upstreamIsMixedGroup/.test(strip(read("src/app/editor/QuickCreatePanel.tsx")))
+  );
+}
 console.log(`[\u7EC4\u7AEF\u53E3\u7A7F\u900F] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : "\uFF0C\u5168\u90E8\u901A\u8FC7 \u2705"}`);
 if (fail) process.exit(1);
 /*!

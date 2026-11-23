@@ -1121,6 +1121,26 @@ export function EditorStage({
         onEmptyDrop: ({ dir, cardId, portId, clientX, clientY }) => {
             const rect = stageRef.current?.getBoundingClientRect();
             if (!rect) return;
+            /*
+             * ★ 2026-11-23 **混角色组拖线到空白 → 不弹创建面板**（用户实测反馈）。
+             *
+             * 用户原话：「不管连线和右键，都不应该误导用户，不应该出现下游节点，
+             *   现在是有下游节点，可以正常新建，但是会提示不能连线」。
+             *
+             * 所以拦在**最上游**：组线本来就不成立，就不该让用户看到"可以新建下游"的面板。
+             * 判据与连线/右键菜单同源（`upstreamTypeOf` 对混角色组返回 ""）。
+             * 注意：只有存在成员时才提示；空组不算混角色。
+             */
+            const src = nodes.find((n) => n.id === cardId);
+            const srcIsMixedGroup =
+                !!src &&
+                src.kind === "group" &&
+                upstreamTypeOf(src, nodes) === "" &&
+                nodes.some((n) => n.groupId === src.id && n.kind !== "group");
+            if (srcIsMixedGroup) {
+                setToast("这个组里混了不同类型，组线用不了；请拆组，或直接用组内单张卡连");
+                return;
+            }
             setPendingLink({ dir, cardId, portId });
             setMenuPos({ x: clientX - rect.left + 8, y: clientY - rect.top + 8 });
             setMenuArrange(false);
@@ -3377,8 +3397,20 @@ export function EditorStage({
                             ? (() => {
                                   const sel = nodes.find((n) => n.id === selection[0]);
                                   if (!sel) return [];
-                                  const biz = businessNodesOf(sel, nodes);
-                                  return downstreamOptionsOf(biz[0]?.nodeType);
+                                  /*
+                                   * ★ 2026-11-23 **混角色组不给任何下游候选**（用户实测反馈）。
+                                   *
+                                   * 原来这里是 `businessNodesOf(sel, nodes)[0]?.nodeType` ——
+                                   * 混角色时等于**随机挑第一张成员卡**，于是菜单照常列出下游，
+                                   * 用户点进去新建了节点，才被告知"不能连线" = 误导。
+                                   *
+                                   * 现在与连线判据同源：组是否有单一角色，只看投影层
+                                   * `upstreamTypeOf`（它已经对混角色返回 ""）。
+                                   *   → 混角色组：菜单里一个下游项都没有（用户看不到可点的东西）
+                                   *   → 单角色组 / 单卡：照旧
+                                   */
+                                  const upType = upstreamTypeOf(sel, nodes);
+                                  return upType ? downstreamOptionsOf(upType) : [];
                               })()
                             : []
                     }
@@ -3393,9 +3425,10 @@ export function EditorStage({
                     }}
                     onConnectDownstream={(type) => {
                         const sel = nodes.find((n) => n.id === selection[0]);
-                        const biz = sel ? businessNodesOf(sel, nodes) : [];
+                        /* 与菜单候选同源：混角色组 upType 为空 → 标签兜底（其实菜单里不会有可点的项）*/
+                        const upType = sel ? upstreamTypeOf(sel, nodes) : "";
                         const label =
-                            downstreamOptionsOf(biz[0]?.nodeType).find((o) => o.type === type)?.label ?? "下游节点";
+                            downstreamOptionsOf(upType).find((o) => o.type === type)?.label ?? "下游节点";
                         createAndConnectDownstream(type, label);
                     }}
                 />
@@ -3427,8 +3460,27 @@ export function EditorStage({
                     upstreamType={(() => {
                         const src = nodes.find((n) => n.id === pendingLink?.cardId);
                         if (!src) return null;
-                        const biz = businessNodesOf(src, nodes);
-                        return biz[0]?.nodeType ?? null;
+                        /*
+                         * ★ 2026-11-23 **混角色组不给上游类型**（用户实测：仍能新建下游、才提示不能连）。
+                         *
+                         * 原来用 `businessNodesOf(src, nodes)[0]?.nodeType` —— 混角色时随机挑一张，
+                         * 于是创建面板照常列出下游类型，用户建完才被告知连不上 = 误导。
+                         *
+                         * 现在与其它三处同一判据：`upstreamTypeOf`（混角色 → ""）。
+                         * 返回 null = 面板不过滤（列出全部卡片类型）—— 但混角色组的情况
+                         * 不该走"不过滤"，它会让人以为可以连。所以这里返回一个**哨兵值**：
+                         * 见下面 upstreamIsMixedGroup。
+                         */
+                        return upstreamTypeOf(src, nodes) || null;
+                    })()}
+                    /*
+                     * ★ 混角色组：整个创建面板的"连接下游"语境都不成立 → 直接不给出下游候选。
+                     *   由 pendingLink 的上游是不是混角色组决定（与菜单/拖线/建下游同源）。
+                     */
+                    upstreamIsMixedGroup={(() => {
+                        const src = nodes.find((n) => n.id === pendingLink?.cardId);
+                        return !!src && src.kind === "group" && upstreamTypeOf(src, nodes) === "" &&
+                            nodes.some((n) => n.groupId === src.id && n.kind !== "group");
                     })()}
                     panelRef={(el) => {
                         // 源码 _T 里的 Qt 回调：把面板夹进舞台，保留 10px 边距

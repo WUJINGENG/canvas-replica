@@ -288,5 +288,39 @@ function groupNode(id: string, memberIds: string[]): NodeModel {
     );
 }
 
+/* ══════════════════════════════════════════════════════════════════
+ * I. ★ 2026-11-23 混角色组不得出现下游入口（用户实测：仍能新建才提示不能连 = 误导）
+ *
+ *   三个"给用户看下游"的入口都必须对混角色组返回空：
+ *     ① 右键菜单     downstreamOptionsOf(upstreamTypeOf(sel))
+ *     ② 拖线到空白   创建面板上游类型（onEmptyDrop 直接不弹面板）
+ *     ③ 拖线到已有卡 pickLinkPorts（已在 H 段覆盖）
+ *
+ *   共同判据只有一处：upstreamTypeOf（混角色 → ""）。
+ * ══════════════════════════════════════════════════════════════════ */
+{
+    const stage = strip(read("src/app/editor/EditorStage.tsx"));
+    ok(
+        "I1 ★右键菜单候选走 upstreamTypeOf（不再 businessNodesOf[0]）",
+        /const upType = upstreamTypeOf\(sel, nodes\);\s*\n\s*return upType \? downstreamOptionsOf\(upType\) : \[\]/.test(stage),
+    );
+    ok(
+        "I2 ★菜单里不再用 biz\[0\] 猜角色",
+        !/downstreamOptionsOf\(biz\[0\]\?\.nodeType\)/.test(stage),
+    );
+    ok(
+        "I3 ★拖线到空白：混角色组不弹创建面板（onEmptyDrop 直接返回）",
+        /onEmptyDrop:[\s\S]{0,900}srcIsMixedGroup[\s\S]{0,200}return;/.test(stage),
+    );
+    ok(
+        "I4 ★创建面板上游类型也走投影（不再 businessNodesOf[0]）",
+        /return upstreamTypeOf\(src, nodes\) \|\| null;/.test(stage),
+    );
+    ok(
+        "I5 ★面板支持 upstreamIsMixedGroup（业务节点一个不列）",
+        /upstreamIsMixedGroup/.test(strip(read("src/app/editor/QuickCreatePanel.tsx"))),
+    );
+}
+
 console.log(`[组端口穿透] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : "，全部通过 ✅"}`);
 if (fail) process.exit(1);

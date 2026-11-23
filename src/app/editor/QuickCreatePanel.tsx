@@ -126,6 +126,7 @@ export function QuickCreatePanel({
     maxHeight,
     panelRef,
     upstreamType = null,
+    upstreamIsMixedGroup = false,
 }: {
     onPick?: (pick: QuickPick) => void;
     contextual?: boolean;
@@ -142,15 +143,27 @@ export function QuickCreatePanel({
      * 用户口径 2026-11-08：拉线到空白处弹菜单时不能把所有节点都摆出来。
      */
     upstreamType?: string | null;
+    /**
+     * ★ 2026-11-23：上游是**混角色组** —— 组线不可用，所以**一个下游都不给**。
+     *
+     * 为什么不用 upstreamType="" 表达禁止：`allowedDownstreamOf("")` 返回 null = 不过滤
+     *   （那是"从空白处新建"的语义），语义相反。用一个独立布尔最不容易误读。
+     *
+     * 也不再走"先让用户建、建完再提示不能连"——那是误导（用户 2026-11-23 实测反馈）。
+     */
+    upstreamIsMixedGroup?: boolean;
 }) {
     /**
      * 按上游过滤：null = 从空白处新建（不过滤）；给了上游 → 只列规则允许的下游。
      * 规则唯一实现在 business/businessFlow.ts（BUSINESS_FLOW 表），菜单不自己判断。
      */
     const allowed = allowedDownstreamOf(upstreamType);
-    const visibleBusinessItems = allowed
-        ? BUSINESS_ITEMS.filter((spec) => allowed.has(spec.definition.type))
-        : BUSINESS_ITEMS;
+    /* 混角色组：业务节点一个都不列（组线不可用，给了就是误导）*/
+    const visibleBusinessItems = upstreamIsMixedGroup
+        ? []
+        : allowed
+          ? BUSINESS_ITEMS.filter((spec) => allowed.has(spec.definition.type))
+          : BUSINESS_ITEMS;
 
     const style = pos
         ? { left: `${pos.x}px`, top: `${pos.y}px`, bottom: "auto" as const, maxHeight: maxHeight ? `${maxHeight}px` : undefined }
