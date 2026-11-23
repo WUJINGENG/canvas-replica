@@ -67,7 +67,7 @@ import { reparseDxfNode } from "./business/dxf/reparse";
 import { migrateAllBusiness } from "./business/migrate";
 import { businessOf, BUSINESS_ROLE_LABEL, type BusinessRole } from "./business/types";
 import { layoutModelOf } from "./business/flow/queries";
-import { pickLinkPorts, upstreamPortsOf, downstreamPortsOf } from "./business/connectionSnap";
+import { pickLinkPorts, upstreamTypeOf, upstreamPortsOf, downstreamPortsOf } from "./business/connectionSnap";
 /* ★ 2026-11-20：business/groupLinks.ts（折叠成员出边）已整体删除 —— 容器语义下
  *   打组/入组/出组不碰连线，折叠函数失去存在意义（一对一连线被折叠会丢路由、串数据）。
  *   归属变化的传播走 flow/canvasChange.ts 的 diffGroupMembership（见下方传播 effect）。 */
@@ -2891,29 +2891,61 @@ export function EditorStage({
                      */
                     const def = canvasNodeRegistry.get(pending.type);
                     const srcNode = nodes.find((n) => n.id === link.cardId);
-                    const srcDef = srcNode ? canvasNodeRegistry.get(String(srcNode.nodeType)) : undefined;
+                    /*
+                     * ★ 2026-11-23 **混角色组不能建组线**（用户实测漏网：异类组仍能连下游、无报错）。
+                     *
+                     * 这块代码原来有两处没走投影入口：
+                     *   ① `String(srcNode?.nodeType ?? "")` 直读原始类型 —— 组卡是 "builtin.group"，
+                     *      不是成员类型；
+                     *   ② `srcDef = registry.get("builtin.group")` → undefined → outputs 为空。
+                     *   于是 `picked` 为 null，但**下面照样构造了 conn**（端口填空串），
+                     *   结果就是"线连上了、没报错、组线其实没意义"。
+                     *
+                     * 现在与拖线路径（useConnectionDrag）同口径：只用三个投影入口，
+                     * 混角色组一律不建线，并明确告知原因。
+                     * **卡片照建** —— 用户点的是"新建下游"，不该连卡都不给建。
+                     */
+                    const srcUpType = upstreamTypeOf(srcNode, nodes);
+                    const srcPorts = upstreamPortsOf(srcNode, nodes);
+                    const srcIsMixedGroup =
+                        srcNode?.kind === "group" &&
+                        srcUpType === "" &&
+                        nodes.some((n) => n.groupId === srcNode.id && n.kind !== "group");
+                    if (srcIsMixedGroup) {
+                        setToast("这个组里混了不同类型，组线用不了；请拆组，或直接用组内单张卡连");
+                        setSelection([created.id]);
+                        return;
+                    }
                     const picked =
                         link.dir === "output"
                             ? pickLinkPorts(
-                                  String(srcNode?.nodeType ?? ""),
+                                  srcUpType,
                                   pending.type,
-                                  srcDef?.outputs ?? [],
+                                  srcPorts,
                                   def?.inputs ?? [],
                                   { fromPort: link.portId },
                               )
                             : pickLinkPorts(
                                   pending.type,
-                                  String(srcNode?.nodeType ?? ""),
+                                  srcUpType,
                                   def?.outputs ?? [],
-                                  srcDef?.inputs ?? [],
+                                  srcPorts,
                                   { toPort: link.portId },
                               );
-                    const inPort = picked?.toPort ?? "";
-                    const outPort = picked?.fromPort ?? "";
+                    /*
+                     * ★ `picked === null` 就**不建线**（含"组线"这种挑不出端口的场景）。
+                     *   原来无条件构造 conn 是"静默降级"：端口填空串，线画得出来但数据不流。
+                     *   这正是用户报的"能连、无报错"。
+                     */
+                    if (!picked) {
+                        setToast(`已添加「${pending.type}」，但没有合法端口，未自动连线`);
+                        setSelection([created.id]);
+                        return;
+                    }
                     const conn: ConnectionModel =
                         link.dir === "output"
-                            ? { id: crypto.randomUUID?.() || `conn_${Date.now()}`, from: link.cardId, fromPort: link.portId ?? "", to: created.id, toPort: inPort, kind: "flow" }
-                            : { id: crypto.randomUUID?.() || `conn_${Date.now()}`, from: created.id, fromPort: outPort, to: link.cardId, toPort: link.portId ?? "", kind: "flow" };
+                            ? { id: crypto.randomUUID?.() || `conn_${Date.now()}`, from: link.cardId, fromPort: link.portId ?? "", to: created.id, toPort: picked.toPort, kind: "flow" }
+                            : { id: crypto.randomUUID?.() || `conn_${Date.now()}`, from: created.id, fromPort: picked.fromPort, to: link.cardId, toPort: link.portId ?? "", kind: "flow" };
                     setConnections((cur) => (cur.some((c) => c.from === conn.from && c.to === conn.to) ? cur : [...cur, conn]));
                 }
                 setSelection([created.id]);

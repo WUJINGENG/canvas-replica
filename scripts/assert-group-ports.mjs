@@ -34667,6 +34667,31 @@ function groupNode(id, memberIds) {
     upstreamTypeOf({ ...rv1, groupId: "gm" }, mixAll) === t.review
   );
 }
+{
+  const stage = strip(read("src/app/editor/EditorStage.tsx"));
+  ok(
+    "H1 \u2605\u5EFA\u4E0B\u6E38\u8DEF\u5F84\u8D70 upstreamTypeOf\uFF08\u4E0D\u518D\u76F4\u8BFB nodeType\uFF09",
+    /const srcUpType = upstreamTypeOf\(srcNode, nodes\)/.test(stage),
+    "\u76F4\u8BFB srcNode.nodeType \u5BF9\u7EC4\u5361\u5F97\u5230 builtin.group"
+  );
+  ok(
+    "H2 \u2605\u5EFA\u4E0B\u6E38\u8DEF\u5F84\u8D70 upstreamPortsOf\uFF08\u4E0D\u518D registry.get(nodeType)\uFF09",
+    /const srcPorts = upstreamPortsOf\(srcNode, nodes\)/.test(stage)
+  );
+  ok(
+    "H3 \u2605\u6DF7\u89D2\u8272\u7EC4\uFF1A\u4E0D\u5EFA\u7EBF\u5E76\u63D0\u793A",
+    /const srcIsMixedGroup =/.test(stage) && /if \(srcIsMixedGroup\)/.test(stage) && /混了不同类型/.test(stage)
+  );
+  ok(
+    "H4 \u2605picked \u4E3A null \u5C31\u4E0D\u5EFA\u7EBF\uFF08\u7981\u6B62\u9759\u9ED8\u964D\u7EA7\uFF09",
+    /if \(!picked\)/.test(stage),
+    "\u539F\u6765\u65E0\u6761\u4EF6\u6784\u9020 conn = \u7EBF\u753B\u5F97\u51FA\u4F46\u6570\u636E\u4E0D\u6D41"
+  );
+  ok(
+    "H5 \u2605\u5EFA\u4E0B\u6E38\u7528\u7684\u7C7B\u578B/\u7AEF\u53E3\u90FD\u6765\u81EA\u6295\u5F71\uFF0C\u4E0D\u662F\u539F\u59CB\u5B57\u6BB5",
+    !/pickLinkPorts\(\s*String\(srcNode\?\.nodeType/.test(stage)
+  );
+}
 console.log(`[\u7EC4\u7AEF\u53E3\u7A7F\u900F] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : "\uFF0C\u5168\u90E8\u901A\u8FC7 \u2705"}`);
 if (fail) process.exit(1);
 /*!

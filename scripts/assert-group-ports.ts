@@ -251,5 +251,42 @@ function groupNode(id: string, memberIds: string[]): NodeModel {
     );
 }
 
+/* ══════════════════════════════════════════════════════════════════
+ * H. ★ 2026-11-23 用户实测漏网：异类组仍能连下游，且无报错
+ *
+ *   根因：「拖线到空白 → 新建下游卡」这条路径**没走投影入口**：
+ *     · 用 `String(srcNode?.nodeType ?? "")` 直读原始类型（组卡是 "builtin.group"）
+ *     · `registry.get("builtin.group")` → undefined → outputs 为空
+ *   → pickLinkPorts 返回 null，但**仍然无条件构造了 conn**（端口填空串）。
+ *   现象就是"线连上了、没报错、组线其实不通数据"。
+ *
+ *   这一类"静默降级"必须锁死：picked === null 就不许建线。
+ * ══════════════════════════════════════════════════════════════════ */
+{
+    const stage = strip(read("src/app/editor/EditorStage.tsx"));
+    ok(
+        "H1 ★建下游路径走 upstreamTypeOf（不再直读 nodeType）",
+        /const srcUpType = upstreamTypeOf\(srcNode, nodes\)/.test(stage),
+        "直读 srcNode.nodeType 对组卡得到 builtin.group",
+    );
+    ok(
+        "H2 ★建下游路径走 upstreamPortsOf（不再 registry.get(nodeType)）",
+        /const srcPorts = upstreamPortsOf\(srcNode, nodes\)/.test(stage),
+    );
+    ok(
+        "H3 ★混角色组：不建线并提示",
+        /const srcIsMixedGroup =/.test(stage) && /if \(srcIsMixedGroup\)/.test(stage) && /混了不同类型/.test(stage),
+    );
+    ok(
+        "H4 ★picked 为 null 就不建线（禁止静默降级）",
+        /if \(!picked\)/.test(stage),
+        "原来无条件构造 conn = 线画得出但数据不流",
+    );
+    ok(
+        "H5 ★建下游用的类型/端口都来自投影，不是原始字段",
+        !/pickLinkPorts\(\s*String\(srcNode\?\.nodeType/.test(stage),
+    );
+}
+
 console.log(`[组端口穿透] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : "，全部通过 ✅"}`);
 if (fail) process.exit(1);
