@@ -1914,12 +1914,13 @@ export function EditorStage({
                 continue;
             }
             /* ⑤ 同角色校验（口径①）：组里已有成员时以它们为准，空组接受任何业务卡 */
-            const members = nodes.filter((m) => m.groupId === hit.id && m.id !== node.id);
-            const deny = canDropIntoGroup(
-                [businessRoleOfType(node.nodeType)],
-                members.map((m) => businessRoleOfType(m.nodeType)),
-                (role) => BUSINESS_ROLE_LABEL[role],
-            );
+            /*
+             * ★ 2026-11-23 用户定稿：**取消同角色限制**。
+             *   异类卡可以自由进组（组 = 纯整理容器），所以这里只拦"非业务节点"。
+             *   混角色组的代价是**组线用不了**，那件事由 connectionSnap 的三个投影
+             *   入口把关（不是在这里拦入组）。
+             */
+            const deny = canDropIntoGroup([businessRoleOfType(node.nodeType)]);
             if (deny) {
                 denied = deny;
                 continue; // 拒绝：位置照提交，但不进组（用户看得见卡停在原地附近，同时拿到原因）
@@ -2091,15 +2092,35 @@ export function EditorStage({
              * 角色仍用 businessNodesOf 穿透（组=成员，语义不变）。
              */
             const isGroup = src.kind === "group";
-            const member = isGroup ? businessNodesOf(src, nodes)[0] : null;
-            const effType = String(member?.nodeType ?? src.nodeType ?? "");
-            const chosen = pickLinkPorts(
-                effType,
-                type,
-                upstreamPortsOf(src, nodes),
-                downstreamPortsOf(placed),
-                {},
-            );
+            /*
+             * ★ 2026-11-23 混角色组不能当上游（组线不可用）。
+             *
+             * 这里原来用 `businessNodesOf(src, nodes)[0]` 取第一个成员的类型 ——
+             * 混角色时等于**随机挑一个**，会连到错误的类。
+             * 与拖线路径（useConnectionDrag）用同一判据：成员角色必须唯一。
+             *
+             * 只影响"要不要自动连线"：**卡片照建**（用户点的是新建下游，不该因为
+             * 组内混类就连卡都不给建），只是不连线并说明原因。
+             */
+            const srcMembers = isGroup ? businessNodesOf(src, nodes) : [];
+            const srcRoles = srcMembers.map((m) => businessRoleOfType(m.nodeType)).filter(Boolean);
+            const mixedGroup =
+                isGroup && srcMembers.length > 0 &&
+                (srcRoles.length !== srcMembers.length || new Set(srcRoles).size > 1);
+            const effType = mixedGroup ? "" : String(srcMembers[0]?.nodeType ?? src.nodeType ?? "");
+            const chosen = mixedGroup
+                ? null
+                : pickLinkPorts(
+                      effType,
+                      type,
+                      upstreamPortsOf(src, nodes),
+                      downstreamPortsOf(placed),
+                      {},
+                  );
+            /*
+             * ★ `fromPort: isGroup ? "" : chosen.fromPort` —— 组线不挂具体出端口，
+             *   因为组没有自己的端口（端口属于成员）。这是既有口径，不改。
+             */
             if (chosen) {
                 conn = makeConnection({
                     from: src.id,

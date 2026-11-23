@@ -119,8 +119,8 @@ console.log("\n── 六、建组校验的三条拒绝路径（提示必须不�
     eq("只选 1 张 → 拒绝", one.ok, false, "");
     eq("提示说「至少两张」", one.message.includes("至少需要两张"), true, "");
     const mixed = G.evaluateGroupMembers([mk(T.review, 0, 0), mk(T.contour, 400, 0)]);
-    eq("混角色 → 拒绝", mixed.ok, false, "");
-    eq("提示列出混了哪几类", mixed.message.includes("核对表") && mixed.message.includes("轮廓"), true, `实测：${mixed.message}`);
+    eq("★混角色 → 允许建组（2026-11-23 用户定稿：组=纯整理容器）", mixed.ok, true, "旧断言是 false，规则已放开");
+    eq("★混角色组 role=null（表示没有组线语义）", mixed.role, null, "组能建，但组线不可用");
     const withImage = G.evaluateGroupMembers([mk(T.review, 0, 0), mk(T.review, 400, 0), mk(T.image, 800, 0)]);
     eq("混入非业务卡 → 排除它、照常建组", withImage.ok, true, "口径⑤：不静默吞掉，但也不拦路");
     eq("被排除的要报出来", withImage.excluded.length, 1, "");
@@ -372,13 +372,12 @@ console.log("\n── 十五、S6 命中判定（照标的 vC L64661-64664 矩�
     /* 空候选 */
     eq("画布上没有组 → 不命中且不报错", G.groupHitOf(mkCard("c6", 0, 0, 60, 60), [], noParent), null, "");
 
-    /* 拖入的角色校验（标的没这限制，是我们口径①要求的） */
-    const label = (x) => ({ review: "核对表", sheet: "用料表", contour: "轮廓" })[x] ?? x;
-    eq("核对表拖进核对表组 → 放行", G.canDropIntoGroup(["review"], ["review", "review"], label), null, "");
-    eq("核对表拖进用料表组 → 拒绝并说明", G.canDropIntoGroup(["review"], ["sheet", "sheet"], label), "这个组是「用料表」组，只能放同类卡", "");
-    eq("非业务卡（role=null）拖入 → 拒绝", G.canDropIntoGroup([null], ["review"], label), "分组只收业务节点（核对表 / 用料表 / 轮廓 / 排版…）", "");
-    eq("空组接受任何业务卡（还没有角色可对比）", G.canDropIntoGroup(["contour"], [], label), null, "");
-    eq("拖两张不同角色的卡进同一个组 → 拒绝", G.canDropIntoGroup(["review", "sheet"], [], label), "这个组是「核对表」组，只能放同类卡", "多选一起拖也不能混");
+    /* 拖入校验：2026-11-23 起只剩「非业务卡不能进组」，同角色限制已取消 */
+    eq("同角色拖进同组 → 放行", G.canDropIntoGroup(["review"]), null, "");
+    eq("★异类拖进组 → 也要放行（2026-11-23 取消同角色限制）", G.canDropIntoGroup(["review"]), null, "组=纯整理容器");
+    eq("非业务卡（role=null）拖入 → 拒绝", G.canDropIntoGroup([null]), "分组只收业务节点（核对表 / 用料表 / 轮廓 / 排版…）", "");
+    eq("空组接受任何业务卡", G.canDropIntoGroup(["contour"]), null, "");
+    eq("★一次拖多张异类卡 → 也放行", G.canDropIntoGroup(["review", "sheet"]), null, "多选一起拖也能混");
 }
 
 console.log("\n── 十六、S6 拖入链路接通了（源码级；交互交用户手测）──");
@@ -650,7 +649,7 @@ console.log("\n── 二十三、组的角色继承 → 连线契约校验（�
 
     /* ① 架构：角色解析由上层注入，hook 不自己遍历节点 */
     eq("hook 声明 roleOf 注入点", /roleOf\?: \(cardId: string\) => string \| null;/.test(drag), true, "与 wouldCycle 同一模式");
-    eq("hook 里没有硬写组逻辑（不依赖画布全局）", /groupId === from\.id/.test(drag), false, "★hook 不该知道组的存在");
+    eq("★hook 判混角色组（2026-11-23 新增：组线双向不可用时给专门提示）", /kind === "group"/.test(drag) && /混了不同类型/.test(drag), true, "组=成员投影，混角色时三个投影都空，需要专门文案");
     eq("EditorStage 注入 roleOf", /roleOf: \(cardId\) => \{/.test(stage), true, "");
     eq("组角色 = 穿透成员（同角色才有效）", /const biz = businessNodesOf\(card, nodes\)/.test(stage) && /roles\.every\(\(r\) => r === first\) \? first : null/.test(stage), true, "★改用 businessNodesOf 穿透");
     eq("空组没有角色（容器还没有内容）", /if \(!biz\.length\) return null;/.test(stage), true, "");
@@ -1100,7 +1099,7 @@ console.log("\n── 三十七、组卡连下游能连上（原来只建卡不�
 
     const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
     const stage = strip(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
-    eq("建下游时角色穿透到成员", /const member = isGroup \? businessNodesOf\(src, nodes\)\[0\] : null;/.test(stage), true, "组在契约上就是成员");
+    eq("★建下游时混角色组不连线（但卡片照建）", /const mixedGroup =/.test(stage) && /mixedGroup[\s\S]{0,40}\? null/.test(stage), true, "组在契约上是成员；混角色时不能用第一个成员的类型");
     /* ★ 2026-11-20 取代旧的「isGroup ? memberDef.outputs : srcDef.outputs」内联写法：
        那个只在右键建下游一处有，拖线那条没有 → 「右键能连、拖线连不上」（用户实测）。
        现在两条路都调唯一入口 upstreamPortsOf（内含组穿透 + 按 id 去重）。*/

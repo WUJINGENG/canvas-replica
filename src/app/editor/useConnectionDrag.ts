@@ -40,6 +40,7 @@ import type { PaintConnection } from "./useConnectionPainter";
  * 少了端口契约（accepts）那一半，正是"DXF 的几何被塞进排样数据口"的来路。
  */
 import { pickLinkPorts, contractOfType, upstreamPortsOf, downstreamPortsOf, upstreamTypeOf } from "./business/connectionSnap";
+import { businessRoleOfType } from "./business/businessFlow";
 
 /** 卡片在屏幕上的矩形（卡片级吸附用）*/
 type CardRect = { cardId: string; left: number; top: number; right: number; bottom: number };
@@ -495,6 +496,35 @@ export function useConnectionDrag(args: {
                 }
             }
         }
+        /*
+         * ★ 2026-11-23 **混角色组：组线双向都不可用**（用户定稿）。
+         *
+         * 为什么必须单独判、单独提示：
+         *   组 = 成员的投影，而混角色时"用哪一类"没有答案 →
+         *     · upstreamTypeOf  → ""（类型不确定）
+         *     · upstreamPortsOf → []（多套端口合并即错）
+         *     · roleOf          → null（角色不唯一）
+         *   三个投影都给出空，最终会走到下面那句"没有合法端口" —— 但那句话
+         *   对用户是误导（他会去查类型兼容，而真正原因是组里混了类型）。
+         *
+         * 反向（上游 → 组）本来就走不通：downstreamPortsOf 对组恒返回 []（组无输入口）。
+         * 所以这里只需处理"组当上游"，两侧合起来就是"组线双向都不能连"。
+         *
+         * ⚠ 只挡组线；**成员自己的线完全不受影响** —— 成员是独立业务节点。
+         */
+        if (from?.kind === "group") {
+            const members = allNodes.filter((n) => n.groupId === from.id && n.kind !== "group");
+            if (members.length) {
+                const roles = members.map((m) => businessRoleOfType(m.nodeType)).filter(Boolean);
+                const firstRole = roles[0];
+                const mixed = roles.length !== members.length || roles.some((r) => r !== firstRole);
+                if (mixed) {
+                    report("这个组里混了不同类型，组线用不了；请拆组，或直接用组内单张卡连");
+                    return;
+                }
+            }
+        }
+
         /* ② 端口对挑选：只在双方都有端口清单时做（组没有，沿用用户的拖拽端口）*/
         if (fromDef && toDef) {
             /*

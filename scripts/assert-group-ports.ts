@@ -201,5 +201,55 @@ function groupNode(id: string, memberIds: string[]): NodeModel {
     ok("F6 唯一入口在 connectionSnap 导出", /export function upstreamPortsOf/.test(strip(read("src/app/editor/business/connectionSnap.ts"))));
 }
 
-console.log(`[组端口穿透] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);
+/* ══════════════════════════════════════════════════════════════════
+ * G. ★ 2026-11-23 混角色组：组线双向都不可用（用户定稿）
+ *
+ *   组 = 成员的三个投影（类型 / 端口清单 / 角色）。混角色时"用哪一类"没有答案，
+ *   所以三个投影必须**一起**返回空，否则连线会静默挂错口（F 段就是那次事故的记录）。
+ *
+ *   入方向本来就不可用：downstreamPortsOf 对组恒返回 []（组无输入口）。
+ *   所以"双向不可用" = 出方向挡在三个投影 + 入方向本来就空。
+ * ══════════════════════════════════════════════════════════════════ */
+{
+    /* ① 单角色组：一切照旧（不能因为改规则把正常组线弄坏）*/
+    const rv1 = bizNode("m1", t.review as string);
+    const rv2 = bizNode("m2", t.review as string);
+    const gSame = groupNode("gs", ["m1", "m2"]);
+    const sameAll = [gSame, { ...rv1, groupId: "gs" }, { ...rv2, groupId: "gs" }] as never;
+    ok("G1 单角色组 → 类型照常穿透", upstreamTypeOf(gSame, sameAll) === (t.review as string), upstreamTypeOf(gSame, sameAll));
+    ok("G2 单角色组 → 端口清单非空", upstreamPortsOf(gSame, sameAll).length > 0);
+
+    /* ② 混角色组：三个投影全部返回空 */
+    const ct1 = bizNode("m3", t.contour as string);
+    const gMix = groupNode("gm", ["m1", "m3"]);
+    const mixAll = [gMix, { ...rv1, groupId: "gm" }, { ...ct1, groupId: "gm" }] as never;
+    ok("G3 ★混角色组 → 类型为空串", upstreamTypeOf(gMix, mixAll) === "", "不能随机挑第一个成员");
+    ok("G4 ★混角色组 → 端口清单为空", upstreamPortsOf(gMix, mixAll).length === 0, "合并两套端口即错");
+    ok(
+        "G5 ★混角色组 → pickLinkPorts 返回 null（组线连不出）",
+        pickLinkPorts(
+            upstreamTypeOf(gMix, mixAll),
+            t.contour as string,
+            upstreamPortsOf(gMix, mixAll),
+            downstreamPortsOf(ct1),
+        ) === null,
+    );
+
+    /* ③ 空组 / 含非业务卡：同样不算单角色 */
+    const gEmpty = groupNode("ge", []);
+    ok("G6 空组 → 类型为空串", upstreamTypeOf(gEmpty, [gEmpty] as never) === "");
+    ok("G7 空组 → 端口清单为空", upstreamPortsOf(gEmpty, [gEmpty] as never).length === 0);
+
+    /* ④ 入方向：组永远不是下游（本来就成立，锁住不让回退）*/
+    ok("G8 ★组无输入端口（组线入方向天然不可用）", downstreamPortsOf(gSame as never).length === 0);
+
+    /* ⑤ 成员自己的线不受影响（组是纯容器）*/
+    ok("G9 ★成员端口不受组影响", upstreamPortsOf({ ...rv1, groupId: "gm" } as never, mixAll).length > 0);
+    ok(
+        "G10 ★成员类型不受组影响",
+        upstreamTypeOf({ ...rv1, groupId: "gm" } as never, mixAll) === (t.review as string),
+    );
+}
+
+console.log(`[组端口穿透] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : "，全部通过 ✅"}`);
 if (fail) process.exit(1);

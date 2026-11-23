@@ -34429,15 +34429,29 @@ function pickLinkPorts(upstreamType, targetType, upstreamOutputs, targetInputs, 
   }
   return null;
 }
+function groupRoleOfMembersOf(groupId, all) {
+  const members = all.filter((n) => n.groupId === groupId && n.kind !== "group");
+  if (!members.length) return null;
+  let role = null;
+  for (const m of members) {
+    const r2 = businessRoleOfType(m.nodeType);
+    if (!r2) return null;
+    if (role && role !== r2) return null;
+    role = r2;
+  }
+  return role ? members[0] : null;
+}
 function upstreamTypeOf(node, all = []) {
   if (!node) return "";
   if (node.kind !== "group") return String(node.nodeType ?? "");
-  const member = all.find((n) => n.groupId === node.id && n.kind !== "group");
-  return String(member?.nodeType ?? "");
+  const groupRole = groupRoleOfMembersOf(node.id, all);
+  if (!groupRole) return "";
+  return String(groupRole.nodeType ?? "");
 }
 function upstreamPortsOf(node, all = []) {
   if (!node) return [];
   if (node.kind === "group") {
+    if (!groupRoleOfMembersOf(node.id, all)) return [];
     const members = all.filter((n) => n.groupId === node.id && n.kind !== "group");
     const merged = [];
     const seen = /* @__PURE__ */ new Set();
@@ -34622,7 +34636,38 @@ function groupNode(id, memberIds) {
   ok("F5 \u2605\u53F3\u952E\u4E0D\u518D\u81EA\u5DF1\u7B97 memberDef.outputs", !/memberDef\?\.outputs/.test(stage));
   ok("F6 \u552F\u4E00\u5165\u53E3\u5728 connectionSnap \u5BFC\u51FA", /export function upstreamPortsOf/.test(strip(read("src/app/editor/business/connectionSnap.ts"))));
 }
-console.log(`[\u7EC4\u7AEF\u53E3\u7A7F\u900F] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
+{
+  const rv1 = bizNode("m1", t.review);
+  const rv2 = bizNode("m2", t.review);
+  const gSame = groupNode("gs", ["m1", "m2"]);
+  const sameAll = [gSame, { ...rv1, groupId: "gs" }, { ...rv2, groupId: "gs" }];
+  ok("G1 \u5355\u89D2\u8272\u7EC4 \u2192 \u7C7B\u578B\u7167\u5E38\u7A7F\u900F", upstreamTypeOf(gSame, sameAll) === t.review, upstreamTypeOf(gSame, sameAll));
+  ok("G2 \u5355\u89D2\u8272\u7EC4 \u2192 \u7AEF\u53E3\u6E05\u5355\u975E\u7A7A", upstreamPortsOf(gSame, sameAll).length > 0);
+  const ct1 = bizNode("m3", t.contour);
+  const gMix = groupNode("gm", ["m1", "m3"]);
+  const mixAll = [gMix, { ...rv1, groupId: "gm" }, { ...ct1, groupId: "gm" }];
+  ok("G3 \u2605\u6DF7\u89D2\u8272\u7EC4 \u2192 \u7C7B\u578B\u4E3A\u7A7A\u4E32", upstreamTypeOf(gMix, mixAll) === "", "\u4E0D\u80FD\u968F\u673A\u6311\u7B2C\u4E00\u4E2A\u6210\u5458");
+  ok("G4 \u2605\u6DF7\u89D2\u8272\u7EC4 \u2192 \u7AEF\u53E3\u6E05\u5355\u4E3A\u7A7A", upstreamPortsOf(gMix, mixAll).length === 0, "\u5408\u5E76\u4E24\u5957\u7AEF\u53E3\u5373\u9519");
+  ok(
+    "G5 \u2605\u6DF7\u89D2\u8272\u7EC4 \u2192 pickLinkPorts \u8FD4\u56DE null\uFF08\u7EC4\u7EBF\u8FDE\u4E0D\u51FA\uFF09",
+    pickLinkPorts(
+      upstreamTypeOf(gMix, mixAll),
+      t.contour,
+      upstreamPortsOf(gMix, mixAll),
+      downstreamPortsOf(ct1)
+    ) === null
+  );
+  const gEmpty = groupNode("ge", []);
+  ok("G6 \u7A7A\u7EC4 \u2192 \u7C7B\u578B\u4E3A\u7A7A\u4E32", upstreamTypeOf(gEmpty, [gEmpty]) === "");
+  ok("G7 \u7A7A\u7EC4 \u2192 \u7AEF\u53E3\u6E05\u5355\u4E3A\u7A7A", upstreamPortsOf(gEmpty, [gEmpty]).length === 0);
+  ok("G8 \u2605\u7EC4\u65E0\u8F93\u5165\u7AEF\u53E3\uFF08\u7EC4\u7EBF\u5165\u65B9\u5411\u5929\u7136\u4E0D\u53EF\u7528\uFF09", downstreamPortsOf(gSame).length === 0);
+  ok("G9 \u2605\u6210\u5458\u7AEF\u53E3\u4E0D\u53D7\u7EC4\u5F71\u54CD", upstreamPortsOf({ ...rv1, groupId: "gm" }, mixAll).length > 0);
+  ok(
+    "G10 \u2605\u6210\u5458\u7C7B\u578B\u4E0D\u53D7\u7EC4\u5F71\u54CD",
+    upstreamTypeOf({ ...rv1, groupId: "gm" }, mixAll) === t.review
+  );
+}
+console.log(`[\u7EC4\u7AEF\u53E3\u7A7F\u900F] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : "\uFF0C\u5168\u90E8\u901A\u8FC7 \u2705"}`);
 if (fail) process.exit(1);
 /*!
  * General purpose geometry functions for polygon/Bezier calculations

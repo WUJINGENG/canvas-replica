@@ -261,6 +261,34 @@ export function hasPortContract(nodeType: string): boolean {
  * ══════════════════════════════════════════════════════════════════ */
 
 /**
+ * 组内成员的**共同业务角色**（`null` = 混了不同类型 / 空组 / 含非业务卡）。
+ *
+ * ★ 2026-11-23 新增 —— 这是「组线能不能用」的**唯一判据**。
+ *
+ * 为什么必须是它（不能各自判）：
+ *   组的三个投影（类型 / 端口清单 / 角色）都必须对同一件事给出**同一个答案**。
+ *   分散判 = 三个地方各写一遍"组里是不是同一类"，迟早有一个漏（本文件 L266-278 记过这次事故）。
+ *
+ * 返回成员的**第一个**（代表节点）：角色唯一时，成员类型必然相同，取哪个都一样。
+ * 调用方只需要 `!== null` 来判断"这个组能不能当上游"。
+ */
+function groupRoleOfMembersOf(
+    groupId: string,
+    all: readonly { id: string; groupId?: string; kind?: string; nodeType?: string }[],
+): { nodeType?: string } | null {
+    const members = all.filter((n) => n.groupId === groupId && n.kind !== "group");
+    if (!members.length) return null;
+    let role: ReturnType<typeof businessRoleOfType> | null = null;
+    for (const m of members) {
+        const r = businessRoleOfType(m.nodeType);
+        if (!r) return null; /* 含非业务卡 → 不算单角色 */
+        if (role && role !== r) return null; /* 混角色 */
+        role = r;
+    }
+    return role ? members[0] : null;
+}
+
+/**
  * 解析「这个节点作为上游，业务上是什么类型」—— **唯一实现**（组穿透）。
  *
  * ══════════ 为什么必须有它（2026-11-20 实测定案）══════════
@@ -287,9 +315,20 @@ export function upstreamTypeOf(
 ): string {
     if (!node) return "";
     if (node.kind !== "group") return String(node.nodeType ?? "");
-    /* 组 → 成员类型。建组/入组强制同角色，所以取第一个成员就是全组的答案。*/
-    const member = all.find((n) => n.groupId === node.id && n.kind !== "group");
-    return String(member?.nodeType ?? "");
+    /*
+     * ★ 2026-11-23：组内混了不同类型 → **返回空串**（= 这个组不能当上游用）。
+     *
+     * 为什么要在这里挡（而不是在 UI 里加 if）：
+     *   组 = 成员，这个"穿透"只有本文件一处。角色 / 类型 / 端口清单是同一件事的
+     *   三个投影（见上方 L266-278 的教训）—— 只要有一个投影给出错答案，
+     *   连线就会静默挂错口。所以必须**三个投影一起**对混角色返回空。
+     *
+     * 旧行为（错的）：`all.find(m => m.groupId === node.id)` 取第一个成员的类型，
+     *   混角色时等于**随机挑一个**，静默且不可定位。
+     */
+    const groupRole = groupRoleOfMembersOf(node.id, all);
+    if (!groupRole) return "";
+    return String(groupRole.nodeType ?? "");
 }
 
 /** 端口清单里的一个端口（只取连线需要的字段） */
@@ -308,8 +347,9 @@ export function upstreamPortsOf(
 ): UpstreamPort[] {
     if (!node) return [];
 
-    /* ① 组 → 穿透到成员（成员同角色，清单必然一致；仍按 id 去重防重复声明）*/
+    /* ★ 2026-11-23 组 → 先判"是不是单角色"，不是就一律无端口（组线不可用）*/
     if (node.kind === "group") {
+        if (!groupRoleOfMembersOf(node.id, all)) return [];
         const members = all.filter((n) => n.groupId === node.id && n.kind !== "group");
         const merged: UpstreamPort[] = [];
         const seen = new Set<string>();
@@ -323,7 +363,6 @@ export function upstreamPortsOf(
         return merged;
     }
 
-    /* ② 单卡 → 自己的端口 */
     return ownPortsOf(node);
 }
 

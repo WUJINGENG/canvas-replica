@@ -62,6 +62,19 @@ export type GroupBounds = { x: number; y: number; w: number; h: number };
  *
  * ★ 现算不存字段（见文件头④）：成员进出组后角色自动跟着变，
  *   不会出现"组还标着核对表，里面已经混进轮廓"。
+/**
+ * 组内**业务角色是否唯一**（`null` = 混了不同类型，或含非业务卡）。
+ *
+ * ★ 2026-11-23 语义变更（用户定稿）：
+ *   这个函数**不再**用来"拒绝建组/拒绝入组" —— 异类卡可以自由打组（组 = 纯整理容器）。
+ *   它现在的唯一用途是：**决定这个组能不能用「组线」**。
+ *
+ *   为什么组线必须要求单角色：
+ *     组线的端口清单是从**成员**投影出来的（upstreamTypeOf / upstreamPortsOf）。
+ *     混角色时 → 类型不确定（该用哪一类？）、端口清单多套（合并即错），
+ *     连线会静默挂错口 → 数据串。所以混角色组一律不许拉组线。
+ *
+ *   成员卡自己的线**不受影响**：成员是独立业务节点，它连谁与组无关。
  */
 export function groupRoleOf(children: readonly NodeModel[]): BusinessRole | null {
     let role: BusinessRole | null = null;
@@ -479,18 +492,20 @@ export function wouldCycle(
  * 所以拖入时必须校验；被拒时调用方必须 toast，不能静默不进（否则用户以为进去了）。
  *
  * @returns null = 可以入组；字符串 = 拒绝原因（直接给用户看）
+/**
+ * 拖入前能不能进这个组。
+ *
+ * ★ 2026-11-23 用户定稿变更：**取消「同角色」限制**。
+ *   标的本就没有这个限制（任何卡都能进任何组），我们当初加它是为了让"组的下游"有唯一答案。
+ *   现在用户明确：组是**纯整理容器**，异类卡允许混在一起；
+ *   代价是**混角色组不能用组线**（由 groupRoleOf + connectionSnap 三投影共同保证）。
+ *
+ * 仍然唯一的拦路条件：**非业务节点不能进组**（组卡、便签没有业务含义，进组算不出任何东西）。
+ *
+ * @returns null = 可以入组；字符串 = 拒绝原因（直接给用户看）
  */
-export function canDropIntoGroup(
-    draggedRoles: readonly (BusinessRole | null)[],
-    memberRoles: readonly (BusinessRole | null)[],
-    labelOf: (role: BusinessRole) => string,
-): string | null {
-    const roles = [...draggedRoles, ...memberRoles];
-    if (roles.some((r) => !r)) return "分组只收业务节点（核对表 / 用料表 / 轮廓 / 排版…）";
-    const set = new Set(roles.filter(Boolean) as BusinessRole[]);
-    if (set.size > 1) {
-        return `这个组是「${labelOf(memberRoles[0] ?? set.values().next().value as BusinessRole)}」组，只能放同类卡`;
-    }
+export function canDropIntoGroup(draggedRoles: readonly (BusinessRole | null)[]): string | null {
+    if (draggedRoles.some((r) => !r)) return "分组只收业务节点（核对表 / 用料表 / 轮廓 / 排版…）";
     return null;
 }
 
@@ -501,7 +516,8 @@ export function canDropIntoGroup(
  * 为什么不能用简单的 `(y, x)` 硬排序（我之前就是这么写的，是错的）：
  *   标的先把成员按 y 排，然后**从每行第一个元素的 y 起**，把
  *   `a[p].y - 行首y <= 24` 的都归为**同一行**，行内再按 `x, y, id` 重排。
- *   也就是说"同一排"允许 24px 的参差 —— 用户摆卡片不可能像素对齐，
+ *
+ * 也就是说"同一排"允许 24px 的参差 —— 用户摆卡片不可能像素对齐，
  *   硬按 y 排序会把明明同排的卡拆成好几行，网格列数、行高、组框尺寸全都跟着算错。
  *
  * 三处排序键都照原文：
@@ -892,18 +908,19 @@ export function evaluateGroupMembers(selected: readonly NodeModel[]): GroupCandi
         };
     }
 
+    /*
+     * ★ 2026-11-23 用户定稿：**混角色不再拒绝建组**。
+     *
+     * 原来这里是 `if (!role) return { ok:false, included:[], message:"一个组只能放同一类卡" }`。
+     * 现在改成：照收，但 `role` 置 null —— 表示「这个组没有组线语义」。
+     *
+     * 为什么这样不会出事：组线的合法性由 connectionSnap 的三个投影入口把关
+     *   （upstreamTypeOf / upstreamPortsOf 遇到非单角色组 → 返回空），
+     *   所以"建得出组、连不出线"是**结构上成立**的，不靠 UI 拦截。
+     */
     const role = groupRoleOf(business);
-    if (!role) {
-        const kinds = [...new Set(business.map((n) => businessRoleOfType(n.nodeType)))].filter(Boolean) as BusinessRole[];
-        return {
-            included: [],
-            excluded: [...excluded, ...business.map((n) => ({ node: n, reason: "mixed-role" as const }))],
-            role: null,
-            ok: false,
-            message: `一个组只能放同一类卡（现在混了：${kinds.map((k) => BUSINESS_ROLE_LABEL[k]).join("、")}）`,
-        };
-    }
 
+    /* 组内混了不同类型 → 组没有组线语义（role = null），但组照常存在 */
     /*
      * ★ 2026-11-17 删除了一段错误判据：原来这里检查「这个角色有没有可批量连接的下游，
      *   没有就拒绝建组」。那是把"组"当成了有业务用途的东西 —— 与用户口径相反：
