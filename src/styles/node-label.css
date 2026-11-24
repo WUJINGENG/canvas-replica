@@ -22,7 +22,11 @@
     border-radius: calc(18px + var(--canvas-label-frame-w, 2px));
 }
 
-/* ── 图标：卡片外右上角，沿 45° 向外，离角约 8px（屏幕）─────────── */
+/* ── 图标：卡片外右上角，图标盒左下角贴卡片外接矩形右上角 ──────────
+ * 盒子是正方形、尖头沿盒子 ↙↗ 对角线（见 nodeLabelIcons.ts），
+ * 所以尖头方向 = 卡片右上角的 45° 角平分线；transform-origin 在盒子左下角
+ * （= 卡片角），反缩放时只沿角平分线放大，不会偏离对角线。
+ * 盒子不进卡片外接矩形：不遮右上角缩放手柄。 */
 .node-label-action {
     position: absolute;
     left: 100%;
@@ -31,11 +35,7 @@
     width: 18px;
     height: 18px;
     transform-origin: bottom left;
-    transform: translate(
-            calc(1.5 * var(--canvas-label-action-lift, 4px)),
-            calc(-1.5 * var(--canvas-label-action-lift, 4px))
-        )
-        scale(var(--canvas-label-ui-scale, 1));
+    transform: scale(var(--canvas-label-ui-scale, 1));
     opacity: 0;
     visibility: hidden;
     /* 离开卡片后稍等再藏：斜着移向图标时不闪 */
@@ -49,10 +49,9 @@
 }
 .node-label-action-bridge {
     position: absolute;
-    left: -8px;
-    bottom: -8px;
-    width: calc(100% + 8px);
-    height: calc(100% + 8px);
+    /* 盒子已贴着卡片角，不再向卡片里伸（避免压住右上角缩放手柄）；
+     * 斜穿圆角空白时靠上面的 0.18s 隐藏延迟兜住 */
+    inset: 0;
 }
 .node-label-action-btn {
     position: relative;
