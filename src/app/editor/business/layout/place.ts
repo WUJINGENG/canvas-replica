@@ -301,15 +301,20 @@ export function resultLikeOfEvent(record: Record<string, unknown>): Record<strin
     const placements: Record<string, unknown>[] = [];
     const layouts = Array.isArray(solution.layouts) ? (solution.layouts as Record<string, unknown>[]) : null;
     if (layouts) {
-        /* 板材：每张板一个 layout，bin = 板下标 */
+        /*
+         * 板材：每张板一个 layout，板号 = layout 下标。
+         * ★ 2026-11-24：键名用最终 result 的 `sheetIndex`（parse.parseRawPlacement 只认它）。
+         *   修前写成 `bin` —— 归一化读不到，candidate 帧落库后所有件都算在第 1 张板上
+         *   （逐张件数错 → 牛皮"只计排了件的皮"会把有件的皮当空皮）。
+         */
         layouts.forEach((layout, binIdx) => {
             const items = layout && Array.isArray(layout.placed_items) ? (layout.placed_items as unknown[]) : [];
-            for (const item of items) placements.push({ ...(item as Record<string, unknown>), bin: binIdx });
+            for (const item of items) placements.push({ ...(item as Record<string, unknown>), sheetIndex: binIdx });
         });
     } else {
         const layout = (solution.layout ?? {}) as Record<string, unknown>;
         const items = Array.isArray(layout.placed_items) ? (layout.placed_items as unknown[]) : [];
-        for (const item of items) placements.push({ ...(item as Record<string, unknown>), bin: 0 });
+        for (const item of items) placements.push({ ...(item as Record<string, unknown>), sheetIndex: 0 });
     }
     return {
         placements,

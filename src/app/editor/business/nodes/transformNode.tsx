@@ -32,7 +32,7 @@ import { applyTransforms, applyReviewTransforms, type TransformOp } from "../tra
 import { transformOpsOf, setTransformOps } from "../transform/transformParams";
 import { TransformControls } from "../transform/transformControls";
 import { transformLabel, opKey } from "../transform/transformOps";
-import { layoutSuggestionsOf, suggestionToOp, usageText } from "../transform/transformLayoutUtil";
+import { readLayoutUtil, suggestionToOp, usageText } from "../transform/transformLayoutUtil";
 
 export function TransformNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
@@ -69,9 +69,10 @@ export function TransformNode({ node }: NodeBodyProps) {
      * 排版传来的利用率「建议」（上游 layoutUtil 源）。
      * ★ 2026-11-12 用户定稿①：**只展示，不自动生效** —— 用户点「采用」才变成操作。
      * 仍是派生数据：节点里不存，断线就自然没有 —— 与项目既有原则一致。
+     * ★ 2026-11-24：同一次读取还拿到「算不出的桶 + 原因」（issues），下面逐桶显示，不再静默。
      */
-    const suggestions = useMemo(
-        () => layoutSuggestionsOf(sourcesAtPortOf(doc.allNodes(), conns, node.id, "util")),
+    const { suggestions, issues: layoutIssues } = useMemo(
+        () => readLayoutUtil(sourcesAtPortOf(doc.allNodes(), conns, node.id, "util")),
         [doc, conns, node.id],
     );
 
@@ -201,13 +202,22 @@ export function TransformNode({ node }: NodeBodyProps) {
         const gaps = new Map<string, { key: string; label: string; rows: number[] }>();
         for (const [k, g] of groups) if (g.rows.length) gaps.set(k, g);
         return gaps;
-    }, [upstream]);
+    }, [upstream, hasLayoutResult]);
     const utilGapBuckets = utilGapByBucket.size;
+
+    /*
+     * 上游报来的「算不出」原因（2026-11-24）。缺利用率那类，本卡已按自己的行号逐桶提示
+     * （utilGapByBucket，更可操作）→ 同一桶不重复说；本卡没判出来的（行来源不同）才用上游这条。
+     */
+    const shownIssues = layoutIssues.filter(
+        (i) => !(i.code === "needsUtilInput" && utilGapByBucket.has(bucketKeyOf(i.category, i.name, i.desc))),
+    );
 
     const srcCount = upstream.length;
     const outCount = transformed ? Math.max(0, transformed.length - 1) : 0;
     const hasOps = ops.length > 0;
     const utilCount = suggestions.length;
+    const issueCount = layoutIssues.length;
 
     /*
      * 「已接上游」= 行数据 **或** 利用率建议，任一有就算接了。
@@ -215,12 +225,12 @@ export function TransformNode({ node }: NodeBodyProps) {
      * 于是用户看到"排版结果没传过来"（其实传了，只是没显示）。
      */
     const hasRows = srcCount > 0;
-    const connected = hasRows || utilCount > 0;
+    const connected = hasRows || utilCount > 0 || issueCount > 0;
 
     const status = !connected
         ? "未接上游"
         : !hasRows
-          ? `已接排版 · ${utilCount} 条利用率建议`
+          ? `已接排版 · ${utilCount} 条利用率建议${issueCount ? ` · ${issueCount} 条算不出` : ""}`
           : hasOps
             ? `${srcCount} → ${outCount} 行`
             : `${srcCount} 行 · 未变换`;
@@ -392,6 +402,18 @@ export function TransformNode({ node }: NodeBodyProps) {
                                     「{g.label}」有 <b>{g.rows.length}</b> 行没填「利用率」（
                                     {g.rows.length <= 6 ? `第 ${g.rows.join("、")} 行` : `第 ${g.rows.slice(0, 6).join("、")} 行等`}
                                     ）—— 这个桶要先有原利用率才能反写；其它桶不受影响。
+                                </div>
+                            ))}
+                        </div>
+                    ) : null}
+                    {/*
+                     * ★ 2026-11-24：排版算不出 / 算出离谱值的桶，逐桶写明原因（修前静默丢掉，只剩"0 条建议"）。
+                     */}
+                    {shownIssues.length ? (
+                        <div className="tf-note" style={{ color: "var(--danger)" }} {...V}>
+                            {shownIssues.map((i) => (
+                                <div key={`${i.category}|${i.name}|${i.desc}`} {...V}>
+                                    「{i.category}{i.name ? " / " + i.name : ""}{i.desc ? " / " + i.desc : ""}」没有利用率建议：{i.reason}
                                 </div>
                             ))}
                         </div>

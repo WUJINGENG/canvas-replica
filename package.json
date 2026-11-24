@@ -54,7 +54,8 @@
     "check:labels": "esbuild scripts/assert-labels.ts --bundle --platform=node --format=esm --outfile=scripts/assert-labels.mjs --alias:@=./src && node scripts/assert-labels.mjs",
     "check:rowsgroup": "esbuild scripts/assert-rows-group.ts --bundle --platform=node --format=esm --outfile=scripts/assert-rows-group.mjs --alias:@=./src && node scripts/assert-rows-group.mjs",
     "check:rowsplit": "esbuild scripts/assert-row-split.ts --bundle --platform=node --format=esm --outfile=scripts/assert-row-split.mjs --alias:@=./src && node scripts/assert-row-split.mjs",
-    "check:cover": "esbuild scripts/assert-product-cover.ts --bundle --platform=node --format=esm --outfile=scripts/assert-product-cover.mjs --alias:@=./src && node scripts/assert-product-cover.mjs"
+    "check:cover": "esbuild scripts/assert-product-cover.ts --bundle --platform=node --format=esm --outfile=scripts/assert-product-cover.mjs --alias:@=./src && node scripts/assert-product-cover.mjs",
+    "check:utilcontract": "esbuild scripts/assert-layout-util-contract.ts --bundle --platform=node --format=esm --outfile=scripts/assert-layout-util-contract.mjs --alias:@=./src --external:react --external:react-dom --loader:.css=empty && node scripts/assert-layout-util-contract.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.3",

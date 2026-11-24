@@ -7,28 +7,31 @@
  *   → 所以三口径收在这一个纯函数里，UI 只许调它，不许另算。
  *
  * ══════════ 三条口径（用户口径 2026-10-17/18 定稿）══════════
- *   ① 头层牛皮（SF）：逐张相加
- *        满皮张   = 皮面积(m²) × 10.76 ÷ [825 ÷ (版本数 × 10)]
+ *   口径由**物料种类**（materialRules.materialKindOf，与分子 actualUsageOf 同一把尺子）决定，
+ *   所以分子分母的采购单位按构造就一致：
+ *   ① 头层牛皮（SF）：只算**排了件的皮**，逐张相加
+ *        满皮张   = 皮真实面积(m²，逐张 sheetAreaMm2) × 10.76 ÷ [825 ÷ (版本数 × 10)]
  *        余料张   = 同上，但分母再 ÷ (填充密度 ÷ 100)
- *        ⚠ "哪张打折"看 isLast（官方位次最后一张；拿不到官方编号时 = 入参最后一张）
- *        ⚠ 数据不齐（没导轮廓 / 张数对不上 / 版本数拿不到）→ **落回口径③，不猜**
+ *        ⚠ "哪张打折"看 isLast（后端标；按 NestFab 实际顺序判定是后端第 3 步的事）
  *   ② 人造革 / 布类 / 辅布（米）：排版长度本身就是用量，**宽幅不参与**
  *        卷材模式：stripUsedMm（后端 strip_width 原值）
  *        板材模式：(张数−1) × 板长 + 末张实排（末张余料不计入，与利用率口径一致）
  *        ÷1000 只是毫米换米（源项目特别强调不是除宽幅）
- *   ③ 其余（环保板材/封板/海绵/乳胶/记忆棉，张）：
- *        (张数−1) 整张 + 末张实排 ÷ 板长
+ *   ③ 板材 / 海绵（张）：板材模式下 (张数−1) 整张 + 末张实排 ÷ 板长
  *   三条最后都 ÷ 生产套数（sets，默认 1）。
+ *
+ * ══════════ 算不出就明说（2026-11-24 用户定稿，删掉"落回口径③"）══════════
+ *   修前：牛皮缺轮廓 / 革布缺长度时**悄悄落回口径③**，算出"张"或"米"，
+ *   分子却是 SF —— KS1315 实测反推出 31.35（SF ÷ 张），再被变换卡当非法值静默丢掉。
+ *   现在：每条口径缺什么就返回 `{ ok:false, reason }`，由变换卡原样显示，**绝不换算法**。
  *
  * ══════════ 常数出处 ══════════
  *   10.76 = m² → SF（平方英尺）换算
  *   825、10 = 牛皮标准当量公式的固定常数（WoodPage.jsx:447 原话「825、10 = 固定常数」）
- *   STRIP_LENGTH_CATEGORIES = ['人造革','布类','辅布']（WoodPage.jsx:117 逐字）
+ *   革布类别 = materialKindOf 的 fabric（人造革|布类|辅布，WoodPage.jsx:117 同一份清单）
  */
 import type { NestingMode, NestingPlateMeta } from "./types";
-
-/** 按"排版长度（米）"计量的类别（与排版方式无关，用户口径 2026-10-18）*/
-export const STRIP_LENGTH_CATEGORIES = ["人造革", "布类", "辅布"];
+import { materialKindOf } from "./materialRules";
 
 /** 牛皮当量固定常数（WoodPage.jsx:447）*/
 const HIDE_BASE = 825;
@@ -52,125 +55,130 @@ export type UsageInput = {
     /** 逐板元数据（含 usedMm / fillDensity / isLast；来自 normalizeOutcome 的 costproPlates）*/
     plates: NestingPlateMeta[];
     /**
-     * 牛皮专用：每张皮的**轮廓真实面积**（m²，鞋带公式，不是外接框）。
-     * 顺序必须与 plates 一一对应（用户 2026-10-17 确认）。缺 → 落回口径③。
-     */
-    containersAreaM2?: number[];
-    /**
      * 牛皮专用：版本数（备注括号如 (95) 的平均，usageRidIndex.js:104）。
-     * 由调用方解析备注传入；拿不到传 0 → 落回口径③（源项目「不猜」规则）。
+     * 由调用方解析备注传入；拿不到传 0 → 明确报「算不出」（不猜、不换口径）。
      */
     hideVersion?: number;
     /** 生产套数（默认 1 = 不折算）*/
     sets?: number;
 };
 
-export type UsageResult = {
-    /** 排版用量（口径③=张；②=米；①=SF）。0 = 数据不足算不出 */
-    value: number;
-    /** 走的哪条口径 + 关键数字（诊断行，照源项目 formula 字段的做法）*/
-    formula: string;
-};
+/** 排版用量的采购单位（与 materialRules 的 actualUsage 单位一一对应）*/
+export type UsageUnit = "张" | "米" | "SF";
 
-/** 通用口径③（= 源项目 actualUsageOf，WoodPage.jsx:242-268）*/
-function genericUsage(input: UsageInput): UsageResult | null {
+/**
+ * 排版用量：要么带单位的数，要么明确的"算不出 + 原因"（2026-11-24，删掉静默落回）。
+ *   formula = 走的哪条口径 + 关键数字（诊断行，照源项目 formula 字段的做法）
+ */
+export type UsageResult =
+    | { ok: true; value: number; unit: UsageUnit; formula: string }
+    | { ok: false; reason: string };
+
+const fail = (reason: string): UsageResult => ({ ok: false, reason });
+
+/** 这张板（皮）有没有排件（未用的皮不进用量；items 由前端按摆位数，两种帧同源）*/
+export function plateHasParts(p: NestingPlateMeta): boolean {
+    return Number(p.items) > 0 || Number(p.partAreaMm2) > 0;
+}
+
+/** 板材模式的"(张数−1) 整张 + 末张实排"里要的两个数；拿不到返回原因 */
+function sheetsSpan(input: UsageInput): { n: number; L: number; lastUsed: number } | string {
+    const L = Number(input.plateL) || 0;
+    if (!(L > 0)) return "结果里没有板长（costproPlateL），是旧结果，请重排";
+    const n = Number(input.sheets) || input.plates.length || 0;
+    if (!(n > 0)) return "结果里没有用板张数，请重排";
+    const lastUsed = input.plates.length ? Number(input.plates[input.plates.length - 1].usedMm) || 0 : 0;
+    return { n, L, lastUsed };
+}
+
+/** ① 头层牛皮：逐张真实面积 → SF */
+function hideUsage(input: UsageInput): UsageResult {
+    if (input.mode !== "sheets") return fail("头层牛皮要按皮张（板材模式）排版才能算 SF 用量，这份结果是卷材模式");
+    const version = Number(input.hideVersion) || 0;
+    if (!(version > 0)) return fail("备注里拿不到牛皮版本数（如 (95)）");
+    const used = input.plates.filter(plateHasParts);
+    if (!used.length) return fail("结果里没有排了件的皮（缺逐张数据 costproPlates），请重排");
+    const noArea = used.filter((p) => !(Number(p.sheetAreaMm2) > 0));
+    if (noArea.length) {
+        return fail(`第 ${noArea.map((p) => p.index).join("、")} 张皮缺真实面积（sheetAreaMm2），是旧结果，请重排`);
+    }
+    /* 末张 = 后端标的 isLast；它若落在没排件的皮上，按入参顺序取最后一张排了件的（后端实际排序接入前的现状）*/
+    const flagged = used.findIndex((p) => p.isLast === true);
+    const lastIdx = flagged >= 0 ? flagged : used.length - 1;
+    const full = HIDE_BASE / (version * HIDE_VERSION_SCALE);
+    let sum = 0;
+    const parts = used.map((p, i) => {
+        const areaM2 = Number(p.sheetAreaMm2) / 1e6;
+        const fill = Number(p.fillDensity) || 0;
+        const discount = i === lastIdx && fill > 0;
+        sum += (areaM2 * M2_TO_SF) / (discount ? full / (fill / 100) : full);
+        return `#${p.index} ${areaM2.toFixed(3)}m²${discount ? `×密度${fill.toFixed(1)}%（最后一张）` : "（满皮）"}`;
+    });
+    const skipped = input.plates.length - used.length;
+    return {
+        ok: true,
+        value: sum,
+        unit: "SF",
+        formula:
+            `牛皮逐张（真实面积）：版本数 ${version}｜满皮当量 ${full.toFixed(4)}｜${parts.join(" ")}` +
+            (skipped > 0 ? `｜另有 ${skipped} 张皮没排件，不计` : ""),
+    };
+}
+
+/** ② 革布：排版长度 → 米 */
+function stripLengthUsage(input: UsageInput): UsageResult {
     if (input.mode === "strip") {
-        /* 卷材：排版长度本身就是用量（米）；宽幅不参与 */
-        const used = Number(input.stripUsedMm) || 0;
-        if (!(used > 0)) return null;
+        const usedMm = Number(input.stripUsedMm) || 0;
+        if (!(usedMm > 0)) return fail("卷材结果里没有排版长度（strip_width），请重排");
         return {
-            value: used / 1000,
-            formula: `卷材排版长度 ${Math.round(used)} mm → ${(used / 1000).toFixed(3)} 米（÷1000 是毫米换米，不是宽幅；宽幅不参与）`,
+            ok: true,
+            value: usedMm / 1000,
+            unit: "米",
+            formula: `${input.category} 卷材排版长度 ${Math.round(usedMm)} mm → ${(usedMm / 1000).toFixed(3)} 米（÷1000 是毫米换米，不是宽幅；宽幅不参与）`,
         };
     }
-    /* 固定板材：(n−1) 整张 + 末张实排 ÷ 板长 */
-    const L = Number(input.plateL) || 0;
-    if (!(L > 0)) return null;
-    const n = Number(input.sheets) || input.plates.length || 0;
-    if (n <= 0) return null;
-    const last = input.plates.length ? Number(input.plates[input.plates.length - 1].usedMm) || 0 : 0;
+    const span = sheetsSpan(input);
+    if (typeof span === "string") return fail(span);
+    const usedMm = (span.n - 1) * span.L + span.lastUsed;
+    if (!(usedMm > 0)) return fail("板材模式结果里排版长度为 0，请重排");
     return {
-        value: n - 1 + last / L,
-        formula: `${n} 张 = 前 ${Math.max(0, n - 1)} 张整张 + 末张实排 ${Math.round(last)} mm ÷ 板长 ${Math.round(L)} mm`,
+        ok: true,
+        value: usedMm / 1000,
+        unit: "米",
+        formula:
+            `${input.category} 固定板材 ${span.n} 张 × 板长 ${Math.round(span.L)} mm（末张实排 ${Math.round(span.lastUsed)} mm）` +
+            ` = ${Math.round(usedMm)} mm → ${(usedMm / 1000).toFixed(3)} 米（÷1000 是毫米换米，不是宽幅；宽幅不参与）`,
+    };
+}
+
+/** ③ 板材 / 海绵：张（= 源项目 actualUsageOf，WoodPage.jsx:242-268）*/
+function sheetCountUsage(input: UsageInput): UsageResult {
+    if (input.mode === "strip") {
+        return fail(`按卷材模式排的结果用量单位是米，和「${input.category}」的采购单位「张」对不上，不能反推；请按板材模式重排`);
+    }
+    const span = sheetsSpan(input);
+    if (typeof span === "string") return fail(span);
+    return {
+        ok: true,
+        value: span.n - 1 + span.lastUsed / span.L,
+        unit: "张",
+        formula: `${span.n} 张 = 前 ${Math.max(0, span.n - 1)} 张整张 + 末张实排 ${Math.round(span.lastUsed)} mm ÷ 板长 ${Math.round(span.L)} mm`,
     };
 }
 
 /** 排版用量（三口径唯一入口）*/
 export function layoutUsageOf(input: UsageInput): UsageResult {
     const n = Number(input.sets) > 0 ? Number(input.sets) : 1;
-
-    /* ── 口径①：头层牛皮（只在板材模式；WoodPage.jsx:438 同款条件）── */
-    if (input.category === "头层牛皮" && input.mode === "sheets") {
-        const plates = input.plates;
-        const areas = input.containersAreaM2;
-        const version = Number(input.hideVersion) || 0;
-        /* 数据不齐 → 落回③（张数对不上 / 没导轮廓 / 版本数拿不到；源项目「不猜」规则）*/
-        if (plates.length && areas && areas.length === plates.length && version > 0) {
-            const full = HIDE_BASE / (version * HIDE_VERSION_SCALE);
-            let sum = 0;
-            let ok = true;
-            const flags: boolean[] = [];
-            plates.forEach((p, i) => {
-                const areaM2 = Number(areas[i]) || 0;
-                if (!(areaM2 > 0)) {
-                    ok = false;
-                    return;
-                }
-                /* isLast 兜底：源项目对旧数据用"入参最后一张"（WoodPage.jsx:469）*/
-                const last = typeof p.isLast === "boolean" ? p.isLast : i === plates.length - 1;
-                const fill = Number(p.fillDensity) || 0;
-                const denom = last && fill > 0 ? full / (fill / 100) : full;
-                sum += (areaM2 * M2_TO_SF) / denom;
-                flags[i] = last && fill > 0;
-            });
-            if (ok && sum > 0) {
-                return {
-                    value: sum / n,
-                    formula:
-                        `牛皮逐张：版本数 ${version}｜满皮当量 ${full.toFixed(4)}｜` +
-                        plates
-                            .map(
-                                (p, i) =>
-                                    `#${i + 1} ${(Number(areas[i]) || 0).toFixed(3)}m²` +
-                                    `${flags[i] ? `×密度${Number(p.fillDensity).toFixed(1)}%（官方最后一张）` : "（满皮）"}`,
-                            )
-                            .join(" "),
-                };
-            }
-        }
-        /* 不齐 → 继续往下落回通用口径（不猜、不报错，与源项目一致）*/
-    }
-
-    /* ── 口径②：人造革/布类/辅布 → 排版长度（米），与排版方式无关 ── */
-    if (STRIP_LENGTH_CATEGORIES.includes(input.category)) {
-        let usedMm = 0;
-        let how = "";
-        if (input.mode === "strip") {
-            usedMm = Number(input.stripUsedMm) || 0;
-            how = "卷材排版长度";
-        } else {
-            const L = Number(input.plateL) || 0;
-            const sheetN = Number(input.sheets) || input.plates.length || 0;
-            if (L > 0 && sheetN > 0) {
-                /* 总长 = (张数−1)×板长 + 末张实排（末张余料不计入，与利用率口径一致）*/
-                const lastUsed = input.plates.length ? Number(input.plates[input.plates.length - 1].usedMm) || 0 : 0;
-                usedMm = (sheetN - 1) * L + lastUsed;
-                how = `固定板材 ${sheetN} 张 × 板长 ${Math.round(L)} mm（末张实排 ${Math.round(lastUsed)} mm）`;
-            }
-        }
-        if (usedMm > 0) {
-            return {
-                value: usedMm / 1000 / n,
-                formula: `${input.category} 排版长度 ${Math.round(usedMm)} mm → ${(usedMm / 1000).toFixed(3)} 米（${how}；÷1000 是毫米换米，不是宽幅；宽幅不参与）`,
-            };
-        }
-        /* 明细缺失 → 落回通用口径（源项目 L493：不猜）*/
-    }
-
-    /* ── 口径③：通用（= actualUsageOf）── */
-    const u = genericUsage(input);
-    if (!u || !(u.value > 0)) return { value: 0, formula: "" };
-    /* 通用口径③本身按"套"算的话要 ÷ 套数；
-       源项目对③也统一 ÷ n（WoodPage.jsx:524 `u.value / n`）*/
-    return { value: u.value / n, formula: `${u.formula}｜÷ 套数 ${n}` };
+    const kind = materialKindOf(input.category);
+    const u =
+        kind === "leather"
+            ? hideUsage(input)
+            : kind === "fabric"
+              ? stripLengthUsage(input)
+              : kind === "board" || kind === "sponge"
+                ? sheetCountUsage(input)
+                : fail(`「${input.category}」不是二维排版物料，没有排版用量口径`);
+    if (!u.ok) return u;
+    if (!(u.value > 0)) return fail("排版用量算出来是 0，请检查结果");
+    return { ...u, value: u.value / n, formula: `${u.formula}｜÷ 套数 ${n}` };
 }

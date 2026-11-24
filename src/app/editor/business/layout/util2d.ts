@@ -31,7 +31,6 @@ import {
     materialDescOf,
     bucketKeyOf,
 } from "./materialRules";
-import type { UsageResult } from "./usage";
 
 export {
     materialKindOf,
@@ -78,15 +77,32 @@ export function avgUtilOf(rows: readonly (readonly string[])[]): number {
     return n > 0 ? sum / n : 0;
 }
 
-/** 桶内 Σ实际用量（采购单位）—— 系数按每行自己的备注解析*/
-export function actualUsageSumOf(category: string, rows: readonly (readonly string[])[]): number {
+/**
+ * 整板规格（mm）—— 排版结果里冻结的 costproPlateL × costproPlateW（= 当次排版卡参数）。
+ *
+ * ★ 2026-11-24 用户定稿：**板材反推的分子分母用同一个板规格 = 排版卡参数**。
+ *   修前：分子 boardCoeff 按备注解析（如 2400×1220 = 2.928㎡），分母（张）按排版板 2440×1220
+ *   排 → 同一张板两种面积，反推利用率系统性偏约 1.7%（14 份真实板材结果全是这种情况）。
+ *   只作用于板材（board）；海绵/牛皮/革布的系数照旧从备注解析。
+ *   不传（或缺长宽）= 照旧按备注 —— 老调用方行为不变。
+ */
+export type SheetSpec = { lengthMm: number; widthMm: number };
+
+/** 一行的系数（唯一入口：备注解析 + 板材按排版板规格覆盖 boardCoeff）*/
+function placeholdersOfRow(category: string, row: readonly string[], sheetSpec?: SheetSpec) {
+    const p = parseRemarkParams(String(row[COL.remark] ?? ""), category);
+    const ph = placeholdersOf(p.v1, p.v2);
+    const L = num(sheetSpec?.lengthMm);
+    const W = num(sheetSpec?.widthMm);
+    if (materialKindOf(category) === "board" && L > 0 && W > 0) return { ...ph, boardCoeff: (L * W) / 1e6 };
+    return ph;
+}
+
+/** 桶内 Σ实际用量（采购单位）—— 系数按每行自己的备注解析（板材可按排版板规格，见 SheetSpec）*/
+export function actualUsageSumOf(category: string, rows: readonly (readonly string[])[], sheetSpec?: SheetSpec): number {
     const kind = materialKindOf(category);
     let sum = 0;
-    for (const row of rows) {
-        const p = parseRemarkParams(String(row[COL.remark] ?? ""), category);
-        const ph = placeholdersOf(p.v1, p.v2);
-        sum += actualUsageOf(kind, row, ph);
-    }
+    for (const row of rows) sum += actualUsageOf(kind, row, placeholdersOfRow(category, row, sheetSpec));
     return sum;
 }
 
@@ -102,13 +118,15 @@ export function actualUsageSumOf(category: string, rows: readonly (readonly stri
  *   满足不了上面的等式（实测 0.90 vs 应为 0.80，见 solveUtilization2D 注释）。
  * ⚠ U 空/≤0 时按 1（与 actualUsageOf 的兜底一致：除 1 = 没除）。
  */
-export function actualUsageWeightedSumOf(category: string, rows: readonly (readonly string[])[]): number {
+export function actualUsageWeightedSumOf(
+    category: string,
+    rows: readonly (readonly string[])[],
+    sheetSpec?: SheetSpec,
+): number {
     const kind = materialKindOf(category);
     let sum = 0;
     for (const row of rows) {
-        const p = parseRemarkParams(String(row[COL.remark] ?? ""), category);
-        const ph = placeholdersOf(p.v1, p.v2);
-        const actual = actualUsageOf(kind, row, ph);
+        const actual = actualUsageOf(kind, row, placeholdersOfRow(category, row, sheetSpec));
         if (!(actual > 0)) continue;
         const u = num(row[COL.utilization]);
         sum += actual * (u > 0 ? u : 1);
@@ -136,15 +154,17 @@ export type Solve2DResult = {
  *
  * @param category 物料类别（决定净用量公式、系数默认值、口径分组）
  * @param rows     该**桶**参与排样的行（单套口径）
- * @param usage    layoutUsageOf 的结果（排版用量，采购单位）
+ * @param usage    layoutUsageOf **算成功**的排版用量（采购单位；算不出的调用方自己报原因，不传进来）
+ * @param sheetSpec 板材的排版板规格（结果冻结的 costproPlateL×W），分子分母同一把尺子
  */
 export function solveUtilization2D(input: {
     category: string;
     rows: readonly (readonly string[])[];
-    usage: UsageResult;
+    usage: { value: number; formula?: string };
+    sheetSpec?: SheetSpec;
 }): Solve2DResult {
     const rows = input.rows ?? [];
-    const actualSum = actualUsageSumOf(input.category, rows);
+    const actualSum = actualUsageSumOf(input.category, rows, input.sheetSpec);
     if (!(actualSum > 0)) {
         return { ok: false, reason: "该桶净用量为 0（尺寸缺宽/缺长或数量为 0），算不出利用率", actualSum };
     }
@@ -207,7 +227,7 @@ export function solveUtilization2D(input: {
      * 【注意】走不到这里时利用率已经全部 >0（上面有 needsUtilInput 的前置拦截），
      *   所以加权求和里不会再出现"空 → 按 1"的编数分支。
      */
-    const weightedSum = actualUsageWeightedSumOf(input.category, rows);
+    const weightedSum = actualUsageWeightedSumOf(input.category, rows, input.sheetSpec);
 
     const util = weightedSum / consume;
     if (!(util > 0)) return { ok: false, reason: "算不出有效利用率", actualSum };

@@ -335,8 +335,8 @@ console.log(`\n[归一化] 通过 ${pass} 条`);
     const like1 = resultLikeOfEvent(sheetsEvent);
     const pl1 = like1.placements as Record<string, unknown>[];
     eq("板材 candidate 摊平后 2 件", pl1.length, 2, "App.tsx:1287 冻结最优解");
-    eq("第 1 件 bin", pl1[0].bin, 0, "layouts 下标");
-    eq("第 2 件 bin", pl1[1].bin, 1, "layouts 下标");
+    eq("第 1 件 sheetIndex", pl1[0].sheetIndex, 0, "layouts 下标（最终 result 同名键）");
+    eq("第 2 件 sheetIndex", pl1[1].sheetIndex, 1, "layouts 下标（最终 result 同名键）");
     eq("sheets 透传", like1.sheets, 2, "protocol.ts:28");
     eq("plateL 透传", like1.costproPlateL, 1000, "protocol.ts:29");
 
@@ -358,6 +358,7 @@ console.log(`\n[归一化] 通过 ${pass} 条`);
     eq("板材 candidate 能归一化成 outcome", !!out2, true, "否则「当前最优解」按钮无从落库");
     if (out2) {
         eq("outcome 件数", out2.placements.length, 2, "同上");
+        eq("outcome 两件分在两张板", out2.placements.map((p) => p.bin), [0, 1], "修前 candidate 全落第 1 张板");
         eq("outcome mode", out2.mode, "sheets", "有 layouts 就是板材");
         eq("outcome sheets", out2.sheets, 2, "取 costproSheets，不自己重算");
     }
@@ -375,7 +376,7 @@ console.log(`\n[归一化] 通过 ${pass} 条`);
     const like2 = resultLikeOfEvent(stripEvent);
     const pl2 = like2.placements as Record<string, unknown>[];
     eq("条带 candidate 摊平后 1 件", pl2.length, 1, "solution.layout.placed_items");
-    eq("条带 bin 恒 0", pl2[0].bin, 0, "单条带无板号");
+    eq("条带 sheetIndex 恒 0", pl2[0].sheetIndex, 0, "单条带无板号");
     eq("stripWidth 取 costproStripWidth", like2.stripWidth, 800, "protocol.ts:50");
 }
 

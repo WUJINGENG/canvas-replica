@@ -34,12 +34,30 @@ import type { ConnectionModel } from "../../nodes/demoConnections";
  *   · "rows"   → { rid: string; c: readonly string[]; box?: number[] }
  *   · "parts"  → { path: string; imageWidth?: number; imageHeight?: number; contours?: unknown[] }
  *                （轮廓节点提出来的一帧几何；像素坐标，下游按帧尺寸换 mm）
- *   · "layoutUtil" → { category: string; name?: string; desc?: string; util: number }
+ *   · "layoutUtil" → { category: string; name?: string; desc?: string; util?: number; issue?: … }（见 LayoutUtilPayload）
  *                （排版节点算出的**某一桶**物料的材料利用率，小数 0.82 = 82%；
  *                  identity = utilIdentityKey(类别, 名称, 描述)（三段，与分桶键同一把尺子）；
  *                  老数据可能缺 name/desc → 该维度不限定。
- *                  用户 2026-11-12 定稿：它只是**上游建议**，下游展示后由用户手动采用，不自动生效）
+ *                  用户 2026-11-12 定稿：它只是**上游建议**，下游展示后由用户手动采用，不自动生效。
+ *                  2026-11-24：算不出时**照样产出一条**，带 issue（原因），不再静默不产出）
  */
+/** 排版节点算不出某桶利用率的原因种类（producer 侧；消费侧另有 outOfRange）*/
+export type LayoutUtilIssueCode = "noRows" | "needsUtilInput" | "usage" | "notComputable";
+
+/** "layoutUtil" 的 payload：util 与 issue **二选一** */
+export type LayoutUtilPayload = {
+    category: string;
+    name?: string;
+    desc?: string;
+    /** 反推利用率（小数）；有 issue 时没有 */
+    util?: number;
+    /** 排版用量（采购单位）*/
+    usage?: number;
+    /** 排版用量的单位（张 / 米 / SF / 条）*/
+    usageUnit?: string;
+    usageFormula?: string;
+    issue?: { code: LayoutUtilIssueCode; reason: string };
+};
 /**
  * 数据形态（原始数据的"种类"）。
  *

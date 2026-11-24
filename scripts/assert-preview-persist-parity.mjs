@@ -211,7 +211,8 @@ console.log("\n── 三、不完整数据会被 isPersistableOutcome 拦下（
             mode: "sheets", sheets: 1, stripWidth: 2440, costproPlateL: 2440, placements: [{ rid: "r1", bin: 0 }],
         },
     });
-    eq("（对照）缺 costproPlates → 产出 0 条（这就是修前停止后建议消失的原因）", broken.length, 0, "");
+    eq("（对照）缺 costproPlates → 0 条利用率（这就是修前停止后建议消失的原因）", broken.filter((s) => s.payload.util != null).length, 0, "");
+    eq("（对照）且明确报原因，不再静默（2026-11-24）", broken.map((s) => s.payload.issue?.code), ["usage"], "变换卡逐桶显示原因");
     eq("这种数据 isPersistableOutcome 判定为不可落库", TY.isPersistableOutcome({
         mode: "sheets", sheets: 1, placements: [{ rid: "r1" }],
     }), false, "落库守卫会拦住它");

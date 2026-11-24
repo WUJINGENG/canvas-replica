@@ -19,13 +19,13 @@
 import type { NodeModel } from "../../nodes/nodeModel";
 import { businessOf } from "../types";
 import { ridOfTaskRow, rowIdOf, tableConfigOf, type TableRowCard } from "../../nodes/table/tableModel";
-import type { FlowSource, SourceProducer } from "./source";
+import type { FlowSource, LayoutUtilIssueCode, SourceProducer } from "./source";
 import { nodeTypeOf } from "./source";
 import { groupOrderOf } from "../groupRules";
 import { utilIdentityKey } from "../layout/metrics";
 import { LAYOUT_ROW_PORTS, sourcesAtPorts } from "./source";
 import { buildWoodGroups, layoutWood, DEFAULT_KERF_MM } from "../layout/wood1d";
-import { parseRemarkParams, polygonAreaMm2, solveUtilization2D } from "../layout/util2d";
+import { parseRemarkParams, solveUtilization2D } from "../layout/util2d";
 import { materialDescOf, materialKindOf } from "../layout/materialRules";
 import { layoutUsageOf } from "../layout/usage";
 import { COL } from "../reviewRows";
@@ -330,6 +330,25 @@ const nestingProducer: SourceProducer = (node, ctx) => {
      * 与本文件 L32-33 的 WOOD_CATEGORY 同口径），不由端口路由 ——
      * 所以表连哪个口都能出数据，口名不再要求用户理解内部规则。
      */
+    /*
+     * ★ 2026-11-24：某桶算不出利用率时**照样产出一条 layoutUtil**，payload 带 issue（原因），
+     *   不再 `continue` 静默不产出 —— 修前变换卡只能看到"0 条建议"，不知道为什么。
+     *   身份与成功时同一把尺子（utilIdentityKey），下游按身份对齐、显示原因。
+     */
+    const pushIssue = (category: string, name: string, desc: string, code: LayoutUtilIssueCode, reason: string) => {
+        out.push({
+            fromNodeId: node.id,
+            fromPort: "usage",
+            sourceKind: "layoutUtil",
+            identity: utilIdentityKey(category, name, desc),
+            payload: {
+                category,
+                ...(name ? { name } : {}),
+                ...(desc ? { desc } : {}),
+                issue: { code, reason },
+            },
+        });
+    };
     const wood = layout?.wood;
     const sets = Math.max(1, Math.round(Number(wood?.sets) || 1));
     const kerfMm = Number(wood?.kerfMm) > 0 ? Number(wood?.kerfMm) : DEFAULT_KERF_MM;
@@ -338,9 +357,12 @@ const nestingProducer: SourceProducer = (node, ctx) => {
         .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
     if (woodRows.length) {
         for (const r of layoutWood(buildWoodGroups(woodRows), sets, kerfMm)) {
-            /* 反推不出（净用量 0 / 排版用量 0）→ 不产出，绝不拿 0 顶替（0% 会把用量算成 0）*/
-            if (!(r.utilization > 0)) continue;
             const name = String(r.name ?? "").trim();
+            /* 反推不出（净用量 0 / 排版用量 0）→ 报原因，绝不拿 0 顶替（0% 会把用量算成 0）*/
+            if (!(r.utilization > 0)) {
+                pushIssue(WOOD_CATEGORY, name, String(r.desc ?? "").trim(), "notComputable", "净用量或排版用量为 0（尺寸缺长、数量为 0 或没排出料），算不出利用率");
+                continue;
+            }
             out.push({
                 fromNodeId: node.id,
                 fromPort: "usage",
@@ -359,6 +381,7 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                      * 这样下游能看到"这个百分比是从多少用量算的"，不只是一个孤立的数。
                      */
                     usage: r.layoutQtyPerSet,
+                    usageUnit: "条",
                     usageFormula: `排版用量 = 总根数 ${r.stocks.length} 根 ÷ 套数 ${sets} = ${r.layoutQtyPerSet.toFixed(4)} 条`,
                 },
             });
@@ -407,33 +430,12 @@ const nestingProducer: SourceProducer = (node, ctx) => {
          *   （costproPlateL），producer 只该读它；留着这行等于给界面值开后门。
          */
         /*
-         * 容器轮廓真实面积（m²，牛皮/不规则口径要它；鞋带公式，不是外接框）。
-         *
-         * ★ 2026-11-11：容器必须**按桶取**，不能所有桶共用一份 ——
-         *   一个排版节点可以有多个桶，各桶用的皮张/容器可能不同；
-         *   共用全局列表会把不属于这个桶的面积算进它的排版用量。
-         *
-         * ★ 2026-11-15：**删掉「退回全局 layout.containers」这条回退**。
-         *   全局容器是**当前界面**的轮廓 —— 改了轮廓没重排，反写就会跟着飘，
-         *   与板长、套数是同一个病根（用当前状态解释历史结果）。
-         *   现在只认结果自带的 costproContainers：
-         *     · 固定板材不需要它 → 照常算
-         *     · 牛皮/不规则需要它却没带 → 该桶**不产出并明确提示**（不猜、不回退）
+         * ★ 2026-11-24：**不再读 costproContainers**。
+         *   它只有 sparrow 的最终结果带（nestfab 与中间帧都没有），牛皮皮面积一缺就静默落回
+         *   "按张"算 → 单位错配（KS1315 反推出 31.35）。皮的真实面积两个引擎、两种帧都在
+         *   逐张数据 costproPlates[].sheetAreaMm2 里（后端 nestStats 算，前端 buildPlateMetas 透传），
+         *   layoutUsageOf 直接读它。costproContainers 仍供画布画皮框（LayoutStage），与计算无关。
          */
-        const containerAreasOfBucket = (result: Record<string, unknown>): number[] => {
-            const raw = result.costproContainers;
-            if (!Array.isArray(raw) || !raw.length) return [];
-            return raw
-                .map((c) => {
-                    const o = c as { points?: ReadonlyArray<readonly [number, number]>; w?: number; h?: number };
-                    if (Array.isArray(o?.points)) return polygonAreaMm2(o.points) / 1e6;
-                    const w = Number(o?.w) || 0;
-                    const h = Number(o?.h) || 0;
-                    return w > 0 && h > 0 ? (w * h) / 1e6 : 0;
-                })
-                .filter((v) => v > 0);
-        };
-
         for (const rawKey of bucketKeys) {
             const result = results[rawKey] as Record<string, unknown> | undefined;
             if (!result) continue;
@@ -461,8 +463,11 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                 }
                 return true;
             });
-            /* 该桶在核对表里没有行 → 算不出实际用量，跳过（不猜）*/
-            if (!bucketRows.length) continue;
+            /* 该桶在核对表里没有行 → 算不出实际用量（不猜），报原因 */
+            if (!bucketRows.length) {
+                pushIssue(category, bName, bDesc, "noRows", "排版卡「排样数据」口上找不到这个桶的行（核对表没连，或行的类别/名称/备注改过），算不出实际用量");
+                continue;
+            }
 
             /*
              * ★ 2026-11-15 行级参与选择：**分子只算这份结果覆盖的行**。
@@ -481,7 +486,10 @@ const nestingProducer: SourceProducer = (node, ctx) => {
             const rowsOfBucket = covered
                 ? bucketRows.filter((r) => r.rid && covered.has(r.rid))
                 : bucketRows;
-            if (!rowsOfBucket.length) continue;
+            if (!rowsOfBucket.length) {
+                pushIssue(category, bName, bDesc, "noRows", "这次排版送排的行在表里都找不到了（行被删或重新识别过），请重排");
+                continue;
+            }
 
             /* 牛皮版本数 = 该桶各行备注括号第一个数的平均（源项目 usageRidIndex.js:104）*/
             const vers = rowsOfBucket
@@ -489,8 +497,6 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                 .filter((v) => v > 0);
             const hideVersion = vers.length ? vers.reduce((a, b) => a + b, 0) / vers.length : 0;
 
-            /* 这个桶自己的容器面积（不规则/牛皮口径）*/
-            const bucketContainerAreas: number[] = containerAreasOfBucket(result);
             /* 逐板元数据（排版用量的"末张只算已用部分"靠它）*/
             const bucketPlates = Array.isArray(result.costproPlates)
                 ? (result.costproPlates as unknown[])
@@ -514,7 +520,6 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                     Number(result.costproSheets) ||
                     bucketPlates.length,
                 plates: bucketPlates as never,
-                ...(bucketContainerAreas.length ? { containersAreaM2: bucketContainerAreas } : {}),
                 hideVersion,
                 /**
                  * 套数 —— **只读结果自带**（后端回显的 `sets`），不再读界面 `params.sets`。
@@ -536,10 +541,33 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                 sets: Math.max(1, Math.trunc(Number(result.sets) || 0) || 1),
             });
 
+            /* 用量算不出（缺字段 / 模式与采购单位不符）→ 报原因，不换口径硬算 */
+            if (!usage.ok) {
+                pushIssue(category, bName, bDesc, "usage", usage.reason);
+                continue;
+            }
+
             /* rows 只要 12 列本体（rid 是我们上面加的身份，不进公式）*/
-            const solved = solveUtilization2D({ category, rows: rowsOfBucket.map((r) => r.c), usage });
-            /* 该桶反推不出（净用量 0 / 排版用量 0 / 没结果）→ 不产出，绝不拿 0 顶替 */
-            if (!solved.ok || !(solved.util! > 0)) continue;
+            const solved = solveUtilization2D({
+                category,
+                rows: rowsOfBucket.map((r) => r.c),
+                usage,
+                /* 板材：分子按排版板规格（结果冻结的排版卡参数），与分母同一把尺子（用户 2026-11-24 定稿）*/
+                sheetSpec: { lengthMm: Number(result.costproPlateL) || 0, widthMm: Number(result.costproPlateW) || 0 },
+            });
+            /* 该桶反推不出 → 报原因（缺利用率另有 code，变换卡按行号提示），绝不拿 0 顶替 */
+            if (!solved.ok || !(solved.util! > 0)) {
+                pushIssue(
+                    category,
+                    bName,
+                    bDesc,
+                    solved.needsUtilInput ? "needsUtilInput" : "notComputable",
+                    solved.needsUtilInput
+                        ? `这个桶有 ${solved.missingUtilRows?.length ?? 0} 行没填「利用率」，要先有原利用率才能反写`
+                        : solved.reason ?? "算不出有效利用率",
+                );
+                continue;
+            }
             out.push({
                 fromNodeId: node.id,
                 fromPort: "usage",
@@ -562,6 +590,7 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                      * 利用率就是 solveUtilization2D 用它反推的，一起带给下游（用户 2026-11-12）。
                      */
                     usage: usage.value,
+                    usageUnit: usage.unit,
                     usageFormula: usage.formula,
                 },
             });

@@ -158,14 +158,14 @@ const row = (o: { cat?: string; name?: string; size?: string; qty?: string; rema
     /* ★ 核心：单位一致才合理（<100% 且 >0）。若把张当面积算会得到荒谬值 */
     ok("D5 结果在 (0,1] 区间内", (solved.util ?? 0) > 0 && (solved.util ?? 0) <= 1, solved.util);
 
-    /* 利用率全空 → 按 1 不加权（二维的行常来自核对表，该列空）*/
+    /* 利用率全空 → 不产出、要求补利用率（2026-11-15 用户口径：没有原利用率就没有反写依据）*/
     const noU = solveUtilization2D({
         category: "环保板材",
         rows: [row({ cat: "环保板材", size: "150×100", qty: "1", remark: "(1920*920)", util: "" })],
         usage: { value: 1, formula: "t" },
     });
-    ok("D6 利用率全空 → 仍能算", noU.ok === true, noU);
-    ok("D7 并标记兜底", noU.avgFallback === true);
+    ok("D6 利用率全空 → 不产出", noU.ok === false, noU);
+    ok("D7 并标记缺利用率 + 行号", noU.needsUtilInput === true && JSON.stringify(noU.missingUtilRows) === "[1]", noU);
 
     /* 拒绝条件 */
     ok("D8 净用量 0 → 拒绝", solveUtilization2D({ category: "环保板材", rows: [row({ size: "150", qty: "1" })], usage: { value: 1, formula: "" } }).ok === false);
@@ -288,26 +288,28 @@ const row = (o: { cat?: string; name?: string; size?: string; qty?: string; rema
     if (ent) {
         const util = Number((ent.payload as { util?: number }).util);
         ok("G3 利用率是正数", util > 0, util);
-        /* 手算：净 = 60×50×2/10000 = 0.6㎡；系数 1920×920/1e6 = 1.7664；U=0.8
-           实际 = 0.6/1.7664/0.8 张；×avgU 0.8；÷排版用量 (1 整张 + 156/2440) */
-        const expect = ((0.6 / 1.7664 / 0.8) * 0.8) / (1 + 156 / 2440);
-        near("G4 数值与手算一致（用备注里的板规格）", util, expect, 1e-9);
+        /* 手算：净 = 60×50×2/10000 = 0.6㎡；U=0.8
+           ★ 2026-11-24 用户定稿：板材系数按**排版板规格**（结果冻结 2440×1220 = 2.9768㎡），不按备注 1920×920，
+           分子分母同一把尺子。实际 = 0.6/2.9768/0.8 张；×U 0.8；÷排版用量 (1 整张 + 156/2440) */
+        const expect = ((0.6 / 2.9768 / 0.8) * 0.8) / (1 + 156 / 2440);
+        near("G4 数值与手算一致（板材按排版板规格 2440×1220，不按备注）", util, expect, 1e-9);
     }
 
-    /* ② 没填备注和利用率 → 仍能算（默认系数 1220×2440、利用率按 1） */
+    /* ② 没填利用率 → 不出建议，改出「缺利用率」原因（2026-11-15 口径 + 2026-11-24 原因不静默）*/
     const empty = run([mkRow("", "")]);
     const ent2 = pick(empty);
-    ok("G5 核对表没填 → 也产出（兜底默认系数）", !!ent2);
-    if (ent2) {
-        const util2 = Number((ent2.payload as { util?: number }).util);
-        const expect2 = (0.6 / ((1220 * 2440) / 1e6) / 1) * 1 / (1 + 156 / 2440);
-        near("G6 兜底值 = 用默认板规格算", util2, expect2, 1e-9);
-    }
-    /* 两种情形结果必须不同 —— 证明备注真的参与计算 */
-    if (ent && ent2) {
-        ok(
-            "G7 填与不填备注，结果不同",
-            Math.abs(Number((ent.payload as { util?: number }).util) - Number((ent2.payload as { util?: number }).util)) > 1e-6,
+    ok("G5 核对表没填利用率 → 产出 needsUtilInput 原因、没有利用率", !!ent2 &&
+        (ent2.payload as { issue?: { code?: string }; util?: number }).issue?.code === "needsUtilInput" &&
+        (ent2.payload as { util?: number }).util === undefined, ent2?.payload);
+
+    /* ③ 备注写不同板规格 → 板材结果相同（板规格以排版卡参数为准，备注只用于分桶描述）*/
+    const other = pick(run([mkRow("(1220*2440)", "0.8")]));
+    if (ent && other) {
+        near(
+            "G6 备注 1920×920 与 1220×2440 → 同一个利用率",
+            Number((ent.payload as { util?: number }).util),
+            Number((other.payload as { util?: number }).util),
+            1e-12,
         );
     }
 }

@@ -50,7 +50,7 @@ ok(
         !/\b(function|const)\s+(mergeLayoutUtils|sameLayoutUtils|layoutUtilOpsOf)\b/.test(UTIL),
 );
 ok("A7 transformProducer 不再合并建议", !/mergeLayoutUtils|layoutUtilOpsOf/.test(PRODUCER));
-ok("A8 变换卡展示建议 + 采用入口", /layoutSuggestionsOf/.test(NODE) && /suggestionToOp/.test(NODE) && /采用/.test(NODE));
+ok("A8 变换卡展示建议 + 采用入口", /readLayoutUtil/.test(NODE) && /suggestionToOp/.test(NODE) && /采用/.test(NODE));
 ok("A9 ops 只来自节点（不再合并）", /transformOpsOf\(node\)/.test(NODE));
 
 /* ══════ 造源 ══════ */

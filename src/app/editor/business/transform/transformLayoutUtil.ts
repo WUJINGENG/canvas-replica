@@ -9,10 +9,14 @@
  *   ② 利用率一律按 **类别 + 名称 + 描述** 对齐（描述=备注解析的物料描述）。
  *      → 键的唯一实现仍在 layout/metrics.utilIdentityKey（三段），这里只消费。
  *
- * 本文件现在只做一件事：从 flow 的 layoutUtil 源里抽出建议列表，
- * 过滤非法值，按三段身份去重。渲染层（变换卡）拿它显示 + 提供「采用」。
+ * 本文件现在只做一件事：从 flow 的 layoutUtil 源里抽出建议列表 + 算不出的原因，
+ * 按三段身份去重。渲染层（变换卡）拿它显示 + 提供「采用」。
+ *
+ * ★ 2026-11-24 用户定稿（第 1 步：原因看得见）：
+ *   修前：上游算不出就不产出、算出离谱值（如 KS1315 的 31.35 = 3135%）在这里被静默丢掉，
+ *   变换卡只显示"0 条建议"。现在两类都进 issues，变换卡逐桶写明原因。
  */
-import type { FlowSource } from "../flow/source";
+import type { FlowSource, LayoutUtilIssueCode, LayoutUtilPayload } from "../flow/source";
 
 /**
  * 一条上游建议（name/desc 空串 = 该维度不限定；util 是小数，0.79 = 79%）
@@ -32,6 +36,15 @@ export type LayoutUtilSuggestion = {
     formula: string;
 };
 
+/** 一桶算不出利用率的原因（producer 的 issue，或这里判出的 outOfRange）*/
+export type LayoutUtilIssue = {
+    category: string;
+    name: string;
+    desc: string;
+    code: LayoutUtilIssueCode | "outOfRange";
+    reason: string;
+};
+
 /**
  * 利用率的合法范围（唯一判据）。
  *
@@ -45,43 +58,69 @@ function isPlausibleUtil(u: number): boolean {
 }
 
 /**
- * 从上游来源里抽出排版利用率建议（`sourceKind === "layoutUtil"`）。
+ * 从上游来源里抽出排版利用率建议 + 算不出的原因（`sourceKind === "layoutUtil"`）。
  *
- * 顺序 = 来源顺序（排版产出顺序），同三段身份只认第一份。
- * 0 / 非法值 / 缺类别一律不收（0% 会把用量算成 0 —— 宁缺勿错）。
+ * 顺序 = 来源顺序（排版产出顺序），同三段身份只认第一份（建议与原因共用一个去重集合）。
+ * 0 / 非法值不进建议（0% 会把用量算成 0 —— 宁缺勿错），而是进 issues 并写明原因。
+ * 缺类别的源无从对齐，直接忽略。
  */
-export function layoutSuggestionsOf(sources: readonly FlowSource[]): LayoutUtilSuggestion[] {
-    const out: LayoutUtilSuggestion[] = [];
+export function readLayoutUtil(sources: readonly FlowSource[]): {
+    suggestions: LayoutUtilSuggestion[];
+    issues: LayoutUtilIssue[];
+} {
+    const suggestions: LayoutUtilSuggestion[] = [];
+    const issues: LayoutUtilIssue[] = [];
     const seen = new Set<string>();
     for (const s of sources) {
         if (s.sourceKind !== "layoutUtil") continue;
-        const p = s.payload as
-            | { category?: string; name?: string; desc?: string; util?: number; usage?: number; usageFormula?: string }
-            | undefined;
+        const p = s.payload as Partial<LayoutUtilPayload> | undefined;
         const category = String(p?.category ?? "").trim();
         const name = String(p?.name ?? "").trim();
         const desc = String(p?.desc ?? "").trim();
-        const util = Number(p?.util);
-        if (!category || !isPlausibleUtil(util)) continue;
+        if (!category) continue;
         /* 三段身份去重：identity 就是 utilIdentityKey 的产物，直接用（不再自拼）*/
         const k = s.identity || `${category}\0${name}\0${desc}`;
         if (seen.has(k)) continue;
         seen.add(k);
+        const formula = String(p?.usageFormula ?? "").trim();
+        if (p?.issue) {
+            issues.push({ category, name, desc, code: p.issue.code, reason: String(p.issue.reason ?? "").trim() || "算不出利用率" });
+            continue;
+        }
+        const util = Number(p?.util);
+        if (!isPlausibleUtil(util)) {
+            issues.push({
+                category,
+                name,
+                desc,
+                code: "outOfRange",
+                reason:
+                    `反推出 ${Number.isFinite(util) ? `${Number((util * 100).toFixed(2))}%` : "非数字"}，` +
+                    `超出合理范围（0–${MAX_PLAUSIBLE_UTIL * 100}%），多半是排版用量和实际用量单位对不上，没作为建议` +
+                    (formula ? `｜用量算式：${formula}` : ""),
+            });
+            continue;
+        }
         /*
          * 用量：**不参与合法性校验**。利用率合法但用量缺失（旧数据、或算量程序没跑）时，
          * 建议仍然显示，只是那一位留空 —— 不能因为少个用量就把整条利用率建议丢掉。
          */
         const usage = Number(p?.usage);
-        out.push({
+        suggestions.push({
             category,
             name,
             desc,
             util,
             usage: Number.isFinite(usage) && usage > 0 ? usage : 0,
-            formula: String(p?.usageFormula ?? "").trim(),
+            formula,
         });
     }
-    return out;
+    return { suggestions, issues };
+}
+
+/** 只要建议列表的调用方用（= readLayoutUtil(...).suggestions，不另写一套过滤）*/
+export function layoutSuggestionsOf(sources: readonly FlowSource[]): LayoutUtilSuggestion[] {
+    return readLayoutUtil(sources).suggestions;
 }
 
 /**

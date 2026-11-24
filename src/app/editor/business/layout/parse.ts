@@ -86,7 +86,6 @@ function placementOf(
     }
 
     const angleRaw = Number(raw.rotation ?? raw.angle ?? raw.angleDeg ?? 0);
-    const rawBin = Number(raw.sheetIndex ?? raw.sheet ?? bin);
     const reflected = (raw as { reflected?: unknown }).reflected;
 
     return {
@@ -96,7 +95,7 @@ function placementOf(
         yMm,
         angleDeg: Number.isFinite(angleRaw) ? Number(angleRaw.toFixed(4)) : 0,
         ...(reflected === true ? { reflected: true } : {}),
-        bin: Number.isFinite(rawBin) ? Math.max(0, Math.trunc(rawBin)) : 0,
+        bin: binOfRaw(raw, bin),
     };
 }
 
@@ -170,6 +169,16 @@ function assignCopyIndex(list: NestingPlacementOut[]): NestingPlacementOut[] {
     });
 }
 
+/**
+ * 一件摆放的板号（唯一判据，两种形态共用）：自带 sheetIndex / sheet 就用，否则用容器给的板号。
+ * ★ 2026-11-24：形态一（item_id+transformation）原来只认容器板号 → candidate 帧摊平后
+ *   （resultLikeOfEvent 写 sheetIndex）全落第 1 张板。
+ */
+function binOfRaw(raw: Record<string, unknown>, fallback: number): number {
+    const n = Number(raw.sheetIndex ?? raw.sheet ?? fallback);
+    return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0;
+}
+
 /** 从 result/中间解的 placed_items 取原始摆放（统一处理两种容器形态）*/
 function collectRaw(
     items: unknown[],
@@ -197,7 +206,7 @@ function collectRaw(
                 yMm: Number(t.translation?.[1] ?? 0) || 0,
                 angleDeg: Number(t.rotation ?? 0) || 0,
                 ...(t.reflected === true ? { reflected: true } : {}),
-                bin,
+                bin: binOfRaw(r, bin),
             });
             continue;
         }

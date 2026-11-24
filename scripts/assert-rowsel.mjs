@@ -159,7 +159,8 @@ console.log("\n── 四、端到端：反写只按落库 selectedRids，不看
     eq("界面选择（三行）不影响结果 —— 只认落库覆盖行", run(mkResult(["r1", "r2"]), { [key]: ["r1"] })[0]?.payload.util, only12[0]?.payload.util, "改勾选没重排，数字不许飘");
     eq("老结果无 selectedRids → 按全桶（如实兼容）", allThree.length, 1, "");
     const noneCov = run(mkResult([]), undefined);
-    eq("覆盖行为空 → 该桶不产出（宁缺勿假）", noneCov.length, 0, "");
+    eq("覆盖行为空 → 该桶不产出利用率（宁缺勿假）", noneCov.filter((s) => s.payload.util != null).length, 0, "");
+    eq("覆盖行为空 → 明确报 noRows 原因（2026-11-24 不再静默）", noneCov.map((s) => s.payload.issue?.code), ["noRows"], "");
 }
 
 console.log("\n── 五、源码级：过滤 owner 唯一 + 计算不读 pickerGroups ──");

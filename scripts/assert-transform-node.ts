@@ -52,7 +52,7 @@ ok("B8 已并入总清单（源码含注册）", /TRANSFORM_BUSINESS_NODES/.test
     ok(
         "B10 卡片展示收到的排版利用率建议（suggestions）",
         /suggestions/.test(readFileSyncNode("src/app/editor/business/nodes/transformNode.tsx", "utf8")) &&
-            /layoutSuggestionsOf/.test(readFileSyncNode("src/app/editor/business/nodes/transformNode.tsx", "utf8")),
+            /readLayoutUtil/.test(readFileSyncNode("src/app/editor/business/nodes/transformNode.tsx", "utf8")),
     );
 }
 
