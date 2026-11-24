@@ -335,6 +335,66 @@ export function isGroupCollapsed(node: { params?: unknown }): boolean {
 }
 
 /**
+ * ★ 2026-11-24 **「被折叠藏起来」的唯一口径**（原来 EditorStage 里写了两份：
+ *   positionedNodes 的 hiddenByCollapse、painter 注入的 collapsedGroupOf）。
+ *
+ * 沿 groupId 逐级上溯（组可嵌套），返回遇到的**第一个已折叠的组**的 id；
+ *   · 不在组里 / 一路都没折叠 → null
+ *   · 父链断了（groupId 指向不存在或非组的卡 = 孤儿）→ null（按顶层处理，不藏）
+ *   · 成环脏数据 → seen 挡住，不死循环
+ *
+ * 只读、纯函数：不改任何节点。
+ */
+export function collapsedAncestorOf(
+    node: Pick<NodeModel, "groupId">,
+    byId: ReadonlyMap<string, Pick<NodeModel, "id" | "kind" | "groupId" | "params">>,
+): string | null {
+    let gid = node.groupId;
+    const seen = new Set<string>();
+    while (gid && !seen.has(gid)) {
+        seen.add(gid);
+        const owner = byId.get(gid);
+        if (!owner || owner.kind !== "group") return null;
+        if (isGroupCollapsed(owner)) return owner.id;
+        gid = owner.groupId;
+    }
+    return null;
+}
+
+/**
+ * 这张卡此刻是否**不在画面上**（被折叠的组藏起来）。
+ *
+ * 口径与渲染完全一致：**组卡本身永远不藏**（折叠的是"组里的东西"，组卡要留着显示标题条；
+ *   嵌套时里层组卡也照旧显示，与原 positionedNodes 行为一致）。
+ *
+ * 用途（全部走这一个函数，不许再写第二份）：
+ *   · 渲染：positionedNodes 只渲染不藏的卡
+ *   · 框选 / 吸附：只拿不藏的卡做几何求交（藏起来的卡坐标还在原处，
+ *     不过滤就会被框扫到 → 用户框旁边一张卡，组内看不见的成员也被选中
+ *     → 打组报「不在同一层」、Delete 误删、拖动误带）
+ *   · 选中集：折叠 / 撤销后把已藏起来的卡从选中里去掉（visibleSelectionOf）
+ */
+export function isHiddenByCollapse(
+    node: Pick<NodeModel, "kind" | "groupId">,
+    byId: ReadonlyMap<string, Pick<NodeModel, "id" | "kind" | "groupId" | "params">>,
+): boolean {
+    return node.kind !== "group" && collapsedAncestorOf(node, byId) !== null;
+}
+
+/**
+ * 选中集里只留**画面上看得见**的卡（不存在的 id 也一并去掉）。
+ * 没有要去掉的 → 原样返回同一个数组（调用方可用引用相等判断"没变"，避免无谓重渲染）。
+ */
+export function visibleSelectionOf(ids: readonly string[], nodes: readonly NodeModel[]): string[] {
+    const byId = new Map(nodes.map((n) => [n.id, n] as const));
+    const kept = ids.filter((id) => {
+        const n = byId.get(id);
+        return !!n && !isHiddenByCollapse(n, byId);
+    });
+    return kept.length === ids.length ? (ids as string[]) : kept;
+}
+
+/**
  * 折叠/展开时，组框该变成什么样。
  *
  * @param current 组当前几何

@@ -299,10 +299,11 @@ var nodeWith = (group) => ({ params: { business: { group } } });
 }
 {
   const stage = strip(read("src/app/editor/EditorStage.tsx"));
-  ok("C0 \u2605positionedNodes \u8FC7\u6EE4\u6298\u53E0\u7EC4\u6210\u5458", /hiddenByCollapse/.test(stage));
-  ok("C1 \u2605\u6CBF groupId \u4E0A\u6EAF\uFF08\u652F\u6301\u5D4C\u5957\u7EC4\uFF09", /while \(gid && !seen\.has\(gid\)\)/.test(stage));
-  ok("C2 \u2605\u7EC4\u5361\u672C\u8EAB\u4E0D\u9690\u85CF\uFF08\u53EA\u85CF\u6210\u5458\uFF09", /n\.kind === "group" \|\| !hiddenByCollapse/.test(stage));
-  ok("C3 \u6709\u9632\u73AF\uFF08seen\uFF09", /seen\.add\(gid\)/.test(stage));
+  const rules = strip(read("src/app/editor/business/groupRules.ts"));
+  ok("C0 \u2605positionedNodes \u7528\u552F\u4E00\u53E3\u5F84 isHiddenByCollapse \u8FC7\u6EE4", /nodes\.filter\(\(n\) => !isHiddenByCollapse\(n, byId\)\)/.test(stage));
+  ok("C1 \u2605\u6CBF groupId \u4E0A\u6EAF\uFF08\u652F\u6301\u5D4C\u5957\u7EC4\uFF09", /while \(gid && !seen\.has\(gid\)\)/.test(rules));
+  ok("C2 \u2605\u7EC4\u5361\u672C\u8EAB\u4E0D\u9690\u85CF\uFF08\u53EA\u85CF\u6210\u5458\uFF09", /node\.kind !== "group" && collapsedAncestorOf/.test(rules));
+  ok("C3 \u6709\u9632\u73AF\uFF08seen\uFF09", /seen\.add\(gid\)/.test(rules));
   ok("C4 \u6CA1\u6709\u6298\u53E0\u7EC4\u65F6\u8D70\u539F\u8DEF\u5F84\uFF08\u4E0D\u591A\u505A\u6392\u5E8F\uFF09", /visible\.length === nodes\.length/.test(stage));
   const gnode = strip(read("src/app/editor/nodes/GroupNode.tsx"));
   const gnodeRaw = read("src/app/editor/nodes/GroupNode.tsx");

@@ -48,8 +48,16 @@ type MarqueeState = {
 };
 
 export type ViewportInteractionOptions = {
-    /** 当前所有卡片的世界矩形（求交用） */
+    /**
+     * 当前**所有**卡片的世界矩形（含被折叠组藏起来的成员）。
+     * 只用于"拖组带成员"（expandGroups 要靠 groupId 找到藏起来的成员一起移动）。
+     */
     cards: () => CardBox[];
+    /**
+     * ★ 2026-11-24 画面上**看得见**的卡（= 渲染的那些）。框选求交、拖动吸附只认它。
+     * 藏起来的成员坐标还在原处，拿全量去求交就会把看不见的卡框进来 / 吸附到看不见的卡上。
+     */
+    visibleCards: () => CardBox[];
     /** 当前选中 id（additive 合并用） */
     selection: () => string[];
     /** 框选矩形变化（null = 结束/取消） */
@@ -438,7 +446,8 @@ export function useViewportInteraction(
                      *   而拖入/拖出正是用户要的核心交互。
                      */
                     const moving = all.filter((c) => idSet.has(c.id));
-                    const others = all.filter((c) => !idSet.has(c.id));
+                    /* 吸附基准只取看得见的卡（不会贴到被折叠藏起来的成员上）*/
+                    const others = optRef.current.visibleCards().filter((c) => !idSet.has(c.id));
                     const threshold = Math.max(
                         7 * origin.pointerWorldScaleX,
                         7 * origin.pointerWorldScaleY,
@@ -686,7 +695,8 @@ export function useViewportInteraction(
                 const local = { x: e.clientX - rect.left, y: e.clientY - rect.top };
                 const screenRect = marqueeFrom({ x: marquee.startX, y: marquee.startY }, local);
                 const worldRect = toWorldRect(screenRect, vpRef.current);
-                const ids = intersectCards(optRef.current.cards(), worldRect).map((c) => c.id);
+                /* 只框看得见的卡；additive 合并的旧选中已在折叠时剪掉了隐藏成员 */
+                const ids = intersectCards(optRef.current.visibleCards(), worldRect).map((c) => c.id);
                 optRef.current.onSelection(mergeSelection(optRef.current.selection(), ids, marquee.additive));
                 optRef.current.onMarquee(null);
                 marquee = null;

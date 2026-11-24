@@ -120,10 +120,12 @@ const nodeWith = (group: unknown) => ({ params: { business: { group } } });
 /* ═══ C 渲染过滤（折叠组的成员不渲染）═══ */
 {
     const stage = strip(read("src/app/editor/EditorStage.tsx"));
-    ok("C0 ★positionedNodes 过滤折叠组成员", /hiddenByCollapse/.test(stage));
-    ok("C1 ★沿 groupId 上溯（支持嵌套组）", /while \(gid && !seen\.has\(gid\)\)/.test(stage));
-    ok("C2 ★组卡本身不隐藏（只藏成员）", /n\.kind === "group" \|\| !hiddenByCollapse/.test(stage));
-    ok("C3 有防环（seen）", /seen\.add\(gid\)/.test(stage));
+    /* 2026-11-24：上溯/防环/组卡不藏收进 groupRules.isHiddenByCollapse（行为断言见 check:groupvisibility）*/
+    const rules = strip(read("src/app/editor/business/groupRules.ts"));
+    ok("C0 ★positionedNodes 用唯一口径 isHiddenByCollapse 过滤", /nodes\.filter\(\(n\) => !isHiddenByCollapse\(n, byId\)\)/.test(stage));
+    ok("C1 ★沿 groupId 上溯（支持嵌套组）", /while \(gid && !seen\.has\(gid\)\)/.test(rules));
+    ok("C2 ★组卡本身不隐藏（只藏成员）", /node\.kind !== "group" && collapsedAncestorOf/.test(rules));
+    ok("C3 有防环（seen）", /seen\.add\(gid\)/.test(rules));
     ok("C4 没有折叠组时走原路径（不多做排序）", /visible\.length === nodes\.length/.test(stage));
 
     const gnode = strip(read("src/app/editor/nodes/GroupNode.tsx"));

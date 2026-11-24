@@ -83,11 +83,13 @@ const stage = strip(read("src/app/editor/EditorStage.tsx"));
     ok("C2 ★painter 不读 params.business（组状态知识不泄漏进来）",
         !/params\.business/.test(painter));
     ok("C3 查询函数由 EditorStage（文档层）注入", /collapsedGroupOf:\s*\(cid/.test(stage));
-    ok("C4 ★用 isGroupCollapsed 判定（规则层唯一口径，不自己读字段）",
-        /isGroupCollapsed\(owner\)/.test(stage));
-    ok("C5 沿 groupId 逐级上溯（嵌套组）", /gid\s*=\s*owner\.groupId/.test(stage));
-    ok("C6 有防环（seen）", /seen\.has\(gid\)/.test(stage));
-    ok("C7 不在组里 / 组未折叠 → null（正常连到卡）", /return null/.test(stage));
+    /* 2026-11-24：上溯逻辑收进 groupRules.collapsedAncestorOf（与渲染共用，唯一口径）*/
+    const rules = strip(read("src/app/editor/business/groupRules.ts"));
+    ok("C4 ★collapsedGroupOf 走规则层 collapsedAncestorOf（不自己再写一份）",
+        /collapsedAncestorOf\(cur, byId\)/.test(stage) && /isGroupCollapsed\(owner\)/.test(rules));
+    ok("C5 沿 groupId 逐级上溯（嵌套组）", /gid\s*=\s*owner\.groupId/.test(rules));
+    ok("C6 有防环（seen）", /seen\.has\(gid\)/.test(rules));
+    ok("C7 不在组里 / 组未折叠 → null（正常连到卡）", /return null/.test(rules));
 }
 
 /* ═══ D 几何计算：组框边缘的算法对不对 ═══ */

@@ -47,6 +47,7 @@
     "check:grouparrange": "esbuild scripts/assert-group-arrange.ts --bundle --platform=node --format=esm --outfile=scripts/assert-group-arrange.mjs --alias:@=./src && node scripts/assert-group-arrange.mjs",
     "check:groupcollapse": "esbuild scripts/assert-group-collapse.ts --bundle --platform=node --format=esm --outfile=scripts/assert-group-collapse.mjs --alias:@=./src && node scripts/assert-group-collapse.mjs",
     "check:cablecollapse": "esbuild scripts/assert-connection-collapse.ts --bundle --platform=node --format=esm --outfile=scripts/assert-connection-collapse.mjs --alias:@=./src && node scripts/assert-connection-collapse.mjs",
+    "check:groupvisibility": "esbuild scripts/assert-grouping-visibility.ts --bundle --platform=node --format=esm --outfile=scripts/assert-grouping-visibility.mjs --alias:@=./src && node scripts/assert-grouping-visibility.mjs",
     "check:quickmenu": "esbuild scripts/assert-quickmenu-group.ts --bundle --platform=node --format=esm --outfile=scripts/assert-quickmenu-group.mjs --alias:@=./src && node scripts/assert-quickmenu-group.mjs",
     "check:group-membership": "esbuild scripts/assert-group-membership.ts --bundle --platform=node --format=esm --outfile=scripts/assert-group-membership.mjs --alias:@=./src && node scripts/assert-group-membership.mjs",
     "check:canvas-fitview": "esbuild scripts/assert-canvas-fitview.ts --bundle --platform=node --format=esm --outfile=scripts/assert-canvas-fitview.mjs --alias:@=./src && node scripts/assert-canvas-fitview.mjs",

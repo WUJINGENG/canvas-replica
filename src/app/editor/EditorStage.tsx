@@ -83,7 +83,7 @@ import { pickLinkPorts, upstreamTypeOf, upstreamPortsOf, downstreamPortsOf } fro
 /* ★ 2026-11-20：business/groupLinks.ts（折叠成员出边）已整体删除 —— 容器语义下
  *   打组/入组/出组不碰连线，折叠函数失去存在意义（一对一连线被折叠会丢路由、串数据）。
  *   归属变化的传播走 flow/canvasChange.ts 的 diffGroupMembership（见下方传播 effect）。 */
-import { evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, wouldCycle, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf, isGroupCollapsed, groupDisplayOf, groupCollapseGeometry, isSafeGroupBackground, GROUP_PAD, GROUP_HEAD } from "./business/groupRules";
+import { evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, wouldCycle, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf, isGroupCollapsed, collapsedAncestorOf, isHiddenByCollapse, visibleSelectionOf, groupDisplayOf, groupCollapseGeometry, isSafeGroupBackground, GROUP_PAD, GROUP_HEAD } from "./business/groupRules";
 import { canvasAutoLayout } from "./business/canvasAutoLayout";
 import { fitViewportOf } from "./business/viewportFit";
 import {
@@ -363,25 +363,15 @@ export function EditorStage({
          *   · 组折叠了           → 组 id（painter 会把端点挪到组框边缘）
          *
          * ⚠ 沿 groupId 逐级上溯（组可以嵌套）：外层组折叠时，里层成员也一起算进去。
-         *   写法与 positionedNodes 里的 hiddenByCollapse 一致（同一套上溯 + 防环）。
+         *   与 positionedNodes 共用 groupRules.collapsedAncestorOf（唯一口径，不再各写一份）。
          *
          * ⚠ **纯只读查询**：不修改 nodes、不修改 connections。
          *   业务逻辑（数据流、派生、溯源、组角色）完全感知不到这里的存在。
          */
         collapsedGroupOf: (cid: string): string | null => {
             const byId = new Map(nodes.map((n) => [n.id, n]));
-            let cur = byId.get(cid);
-            if (!cur) return null;
-            let gid = cur.groupId;
-            const seen = new Set<string>();
-            while (gid && !seen.has(gid)) {
-                seen.add(gid);
-                const owner = byId.get(gid);
-                if (!owner || owner.kind !== "group") return null;
-                if (isGroupCollapsed(owner)) return owner.id;
-                gid = owner.groupId;
-            }
-            return null;
+            const cur = byId.get(cid);
+            return cur ? collapsedAncestorOf(cur, byId) : null;
         },
         geoCtx: {
             visualH: (gc) => {
@@ -1273,23 +1263,11 @@ export function EditorStage({
          * 为什么沿 groupId 往上走（而不是只看直接父级）：
          *   组可以嵌套（`groupKeys` 里 group 自己也有 parentId）。
          *   外层组折叠时，里层组的成员也必须一起不渲染。
-         *   写法与上面的 `depthOf` 一致（同一套上溯 + 防环），不引入第二种遍历风格。
+         *   判定统一走 groupRules.isHiddenByCollapse（框选/吸附/选中集也用它，口径唯一）。
          *
          * 注意：**组卡本身不隐藏**。折叠的是"组里的东西"，组卡要留着显示标题条。
          */
-        const hiddenByCollapse = (n: NodeModel): boolean => {
-            let gid = n.groupId;
-            const seen = new Set<string>();
-            while (gid && !seen.has(gid)) {
-                seen.add(gid);
-                const owner = byId.get(gid);
-                if (!owner || owner.kind !== "group") return false;
-                if (isGroupCollapsed(owner)) return true;
-                gid = owner.groupId;
-            }
-            return false;
-        };
-        const visible = nodes.filter((n) => n.kind === "group" || !hiddenByCollapse(n));
+        const visible = nodes.filter((n) => !isHiddenByCollapse(n, byId));
         if (visible.length === nodes.length) {
             /* 没有折叠组 → 走原路径（保持引用不变，避免无谓重排）*/
             return [...nodes].sort(
@@ -1313,7 +1291,8 @@ export function EditorStage({
         setNodes(snap.cards as NodeModel[]);
         setConnections(snap.connections as ConnectionModel[]);
         setNodeLabels(snap.nodeLabels as CanvasNodeLabelCatalog | undefined);
-        setSelection((prev) => prev.filter((id) => (snap.cards as NodeModel[]).some((c) => c.id === id)));
+        /* 选中集过滤：不存在的卡 + 被快照里的折叠组藏起来的卡（撤销到折叠态时不能留着看不见的选中）*/
+        setSelection((prev) => visibleSelectionOf(prev, snap.cards as NodeModel[]));
         // 下一帧解除，避免这次写入又被记进历史
         window.setTimeout(() => hist.endApply(), 0);
     };
@@ -1775,16 +1754,14 @@ export function EditorStage({
         if (!selected.length) return;
 
         /*
-         * 归一后仍跨层级 = 真异常（脏数据 / 一卡多组），这时拒绝是正确的。
-         * 提示保留，但文案要说清是"数据异常"而不是"你选错了"。
+         * 归一后仍跨层级 → 拒绝（照标的 L43776 同层级校验，唯一一道）。
+         * ★ 2026-11-24：原来这里连写了两个一模一样的 `levels.size > 1`，第二个永远走不到，删掉。
+         *   文案也改准：折叠组的隐藏成员已不会被框进来（isHiddenByCollapse），
+         *   剩下能走到这里的是用户 Shift 混选了组内和组外的卡，不是"数据异常"。
          */
         const levels = new Set(selected.map((n) => n.groupId || ""));
         if (levels.size > 1) {
-            setToast("选中的卡片不在同一层（可能数据异常）；请分开打组");
-            return;
-        }
-        if (levels.size > 1) {
-            setToast("只能把同一层级的卡片放进新组（不能把组里的卡和外面的卡混着选）");
+            setToast("只能把同一层级的卡片放进新组（不能把组里的卡和外面的卡混着选）；请分开打组");
             return;
         }
         /* ★ 必须传全量 nodes：组卡"掀到底"要靠它找组内成员（成员不在选中集里）*/
@@ -2621,7 +2598,7 @@ export function EditorStage({
      *   成员可能被移动过，重算会让组变大变小（用户会发现"展开后组尺寸变了"）。
      *   小云雀专门存 expandedSize 就是为这个。照搬。
      *
-     * 界面反馈：折叠后成员不渲染（见 positionedNodes 的 hiddenByCollapse），
+     * 界面反馈：折叠后成员不渲染（见 positionedNodes / groupRules.isHiddenByCollapse），
      *   展开后会看到成员回到原位 —— 因为它们从没被移动过，只是不渲染。
      */
     const toggleGroupCollapsed = (groupId: string) => {
@@ -2640,16 +2617,25 @@ export function EditorStage({
             nextCollapsed,
             fallbackExpanded: fallback,
         });
-        setNodes((prev) =>
-            prev.map((n) => {
-                if (n.id !== groupId) return n;
-                const params = { ...(n.params ?? {}) } as Record<string, unknown>;
-                const business = { ...((params.business as Record<string, unknown>) ?? {}) };
-                business.group = next.display;
-                params.business = business;
-                return { ...n, ...next.bounds, params, updatedAt: Date.now() };
-            }),
-        );
+        /* 组卡写回（唯一一处）：几何 + params.business.group */
+        const applyTo = (n: NodeModel): NodeModel => {
+            if (n.id !== groupId) return n;
+            const params = { ...(n.params ?? {}) } as Record<string, unknown>;
+            const business = { ...((params.business as Record<string, unknown>) ?? {}) };
+            business.group = next.display;
+            params.business = business;
+            return { ...n, ...next.bounds, params, updatedAt: Date.now() };
+        };
+        setNodes((prev) => prev.map(applyTo));
+        /*
+         * ★ 2026-11-24 折叠后把被藏起来的成员从选中里去掉（同一个 applyTo 算出折叠后的节点）。
+         *   不去掉 → 选中集里留着看不见的卡：Delete 会删掉它们、拖动会带走它们、打组报跨层。
+         *   展开不会藏卡，跳过。
+         */
+        if (nextCollapsed) {
+            const after = nodes.map(applyTo);
+            setSelection((prev) => visibleSelectionOf(prev, after));
+        }
         setToast(nextCollapsed ? "已折叠分组" : "已展开分组");
         onSave();
     };
@@ -2729,6 +2715,8 @@ export function EditorStage({
         // 吸附必须用**实时**节点坐标（原来用静态 DEMO_NODES，拖过之后吸附基准就错了）
         // 投影唯一实现见 cardProjections.toSnapCard
         cards: () => nodes.map(toSnapCard),
+        /* 画面上看得见的卡 = 渲染入口 positionedNodes（框选 / 吸附只认这些，见 groupRules.isHiddenByCollapse）*/
+        visibleCards: () => positionedNodes.map(toSnapCard),
         selection: () => selection,
         onMarquee: setMarquee,
         /**

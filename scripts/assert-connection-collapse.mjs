@@ -62,13 +62,14 @@ var stage = strip(read("src/app/editor/EditorStage.tsx"));
     !/params\.business/.test(painter)
   );
   ok("C3 \u67E5\u8BE2\u51FD\u6570\u7531 EditorStage\uFF08\u6587\u6863\u5C42\uFF09\u6CE8\u5165", /collapsedGroupOf:\s*\(cid/.test(stage));
+  const rules = strip(read("src/app/editor/business/groupRules.ts"));
   ok(
-    "C4 \u2605\u7528 isGroupCollapsed \u5224\u5B9A\uFF08\u89C4\u5219\u5C42\u552F\u4E00\u53E3\u5F84\uFF0C\u4E0D\u81EA\u5DF1\u8BFB\u5B57\u6BB5\uFF09",
-    /isGroupCollapsed\(owner\)/.test(stage)
+    "C4 \u2605collapsedGroupOf \u8D70\u89C4\u5219\u5C42 collapsedAncestorOf\uFF08\u4E0D\u81EA\u5DF1\u518D\u5199\u4E00\u4EFD\uFF09",
+    /collapsedAncestorOf\(cur, byId\)/.test(stage) && /isGroupCollapsed\(owner\)/.test(rules)
   );
-  ok("C5 \u6CBF groupId \u9010\u7EA7\u4E0A\u6EAF\uFF08\u5D4C\u5957\u7EC4\uFF09", /gid\s*=\s*owner\.groupId/.test(stage));
-  ok("C6 \u6709\u9632\u73AF\uFF08seen\uFF09", /seen\.has\(gid\)/.test(stage));
-  ok("C7 \u4E0D\u5728\u7EC4\u91CC / \u7EC4\u672A\u6298\u53E0 \u2192 null\uFF08\u6B63\u5E38\u8FDE\u5230\u5361\uFF09", /return null/.test(stage));
+  ok("C5 \u6CBF groupId \u9010\u7EA7\u4E0A\u6EAF\uFF08\u5D4C\u5957\u7EC4\uFF09", /gid\s*=\s*owner\.groupId/.test(rules));
+  ok("C6 \u6709\u9632\u73AF\uFF08seen\uFF09", /seen\.has\(gid\)/.test(rules));
+  ok("C7 \u4E0D\u5728\u7EC4\u91CC / \u7EC4\u672A\u6298\u53E0 \u2192 null\uFF08\u6B63\u5E38\u8FDE\u5230\u5361\uFF09", /return null/.test(rules));
 }
 {
   const group = { x: 0, y: 0, w: 1e3, h: 500 };
