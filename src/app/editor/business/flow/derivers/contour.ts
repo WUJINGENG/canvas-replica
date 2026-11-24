@@ -93,9 +93,18 @@ const derive: Deriver = (node, sources, _ctx) => {
      * 于是给 accepts 和连线菜单补了 DXF 入口，实际那条路什么都不干）。
      * 无用的分支就是误导源 —— 本项目原则：多余就删，不留"能跑但没用"的结构。
      */
-    const aliveRowIds = new Set(
-        sources.filter((s) => s.sourceKind === "rows").map((s) => s.identity),
-    );
+    /*
+     * ★ 2026-11-24 活着的身份 = 行 rid ∪ 零件身份（partKey）。
+     *   拆分行合件后轮廓绑的是零件身份（= 原行 rid）；用户删掉原行、留下拆出来的行时，
+     *   这个零件还在 → 绑定必须保留（用户口径「删掉其中一行，剩下的照样合计」）。
+     */
+    const aliveRowIds = new Set<string>();
+    for (const s of sources) {
+        if (s.sourceKind !== "rows") continue;
+        aliveRowIds.add(s.identity);
+        const partKey = String((s.payload as { partKey?: string } | undefined)?.partKey ?? "");
+        if (partKey) aliveRowIds.add(partKey);
+    }
     let next = adopted.node;
     const frames = framesOf(businessOf(next)?.contour);
     let bindingsChanged = false;

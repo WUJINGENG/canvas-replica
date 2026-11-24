@@ -120,6 +120,8 @@ function tableConfigOf(node) {
       c: normalizeCells(Array.isArray(o.c) ? o.c : []),
       ...box ? { box } : {},
       ...touched && touched.length ? { touched } : {},
+      /* ★ 2026-11-24 拆分来源（同上，挑字段写法必须同步加）*/
+      ...typeof card.splitOf === "string" && card.splitOf.trim() ? { splitOf: card.splitOf.trim() } : {},
       ...src2 && src2.nodeId && src2.identity ? { src: src2 } : {},
       ...origin && origin.reviewNodeId && origin.rid ? { origin } : {}
     });
@@ -228,12 +230,7 @@ var reviewRowSource = {
 var SHEET_SUFFIX = ".sheet";
 var REVIEW_SUFFIX2 = ".review";
 function toCards(rows) {
-  return rows.map((row) => ({
-    rid: row.rid,
-    c: row.c.slice(),
-    ...row.box ? { box: row.box } : {},
-    ...row.origin ? { origin: { ...row.origin } } : {}
-  }));
+  return rows.map((row) => ({ ...row, c: row.c.slice() }));
 }
 function toRows(node) {
   return tableConfigOf(node).rowCards.map((card) => ({
@@ -353,10 +350,18 @@ function commitTableRows(nodes, nodeId, rows, patch = {}) {
   }
   const rootOwner = findRootOwnerNode(snapshot, nodeId);
   if (rootOwner) {
-    const nextRoot = appendRowsIntoRoot(rootOwner, rows);
+    const rootRows = rows.map((row) => row.splitOf ? { ...row, splitOf: rootRowIdOf(snapshot, nodeId, row.splitOf) } : row);
+    const nextRoot = appendRowsIntoRoot(rootOwner, rootRows);
     if (nextRoot !== rootOwner) updates.set(rootOwner.id, nextRoot);
   }
   return nodes.map((n) => updates.get(n.id) ?? n);
+}
+function rootRowIdOf(nodes, tableId, rid) {
+  const table = nodes.find((n) => n.id === tableId);
+  const card = table ? tableConfigOf(table).rowCards.find((c) => c.rid === rid) : void 0;
+  if (!card?.src || card.src.nodeId === tableId) return rid;
+  const up = splitIdentity(card.src.identity);
+  return up ? resolveTrueOwner(nodes, up).rowId : rid;
 }
 function findRootOwnerNode(nodes, tableId) {
   const table = nodes.find((n) => n.id === tableId);
@@ -381,7 +386,8 @@ function appendRowsIntoRoot(root, rows) {
       rid,
       c: (row.c ?? []).map((x) => String(x ?? "")),
       ...row.box ? { box: row.box } : {},
-      ...row.touched && row.touched.length ? { touched: row.touched } : {}
+      ...row.touched && row.touched.length ? { touched: row.touched } : {},
+      ...row.splitOf ? { splitOf: row.splitOf } : {}
     });
   }
   const merged = [];
@@ -395,7 +401,13 @@ function appendRowsIntoRoot(root, rows) {
       continue;
     }
     handled.add(rid);
-    merged.push({ ...row, c: next.c, ...next.box ? { box: next.box } : {}, ...next.touched ? { touched: next.touched } : {} });
+    merged.push({
+      ...row,
+      c: next.c,
+      ...next.box ? { box: next.box } : {},
+      ...next.touched ? { touched: next.touched } : {},
+      ...next.splitOf ? { splitOf: next.splitOf } : {}
+    });
   }
   for (const [rid, row] of byRid) {
     if (handled.has(rid)) continue;
@@ -444,6 +456,7 @@ function sameRows(a, b) {
     if (x.src?.nodeId !== y.src?.nodeId || rowIdOf(x.src) !== rowIdOf(y.src)) return false;
     if (x.c.join("") !== y.c.join("")) return false;
     if (!!x.box !== !!y.box) return false;
+    if ((x.splitOf ?? "") !== (y.splitOf ?? "")) return false;
   }
   return true;
 }
@@ -464,7 +477,9 @@ var derive = (node, sources, ctx) => {
         rowId: String(payload.rid ?? source.identity),
         ...Array.isArray(payload.box) && payload.box.length === 4 ? { box: [payload.box[0], payload.box[1], payload.box[2], payload.box[3]] } : {},
         /* ★ 手改列标记随行流动：丢了它，核对表重建后手改会被材料补全覆盖 */
-        ...Array.isArray(payload.touched) && payload.touched.length ? { touched: payload.touched.map((n) => Number(n)).filter((n) => Number.isFinite(n)) } : {}
+        ...Array.isArray(payload.touched) && payload.touched.length ? { touched: payload.touched.map((n) => Number(n)).filter((n) => Number.isFinite(n)) } : {},
+        /* ★ 2026-11-24 拆分来源随行流动（核对表与真身同一个 rid 空间，原样带）*/
+        ...payload.splitOf ? { splitOf: String(payload.splitOf) } : {}
       });
     }
   }
@@ -491,7 +506,9 @@ var derive = (node, sources, ctx) => {
       const nextCard = {
         ...cur,
         src,
-        ...cur.box ? {} : seed.box ? { box: seed.box } : {}
+        ...cur.box ? {} : seed.box ? { box: seed.box } : {},
+        /* 拆分来源与 box 同属"绑定关系"：本行还没有时从真身补上 */
+        ...cur.splitOf ? {} : seed.splitOf ? { splitOf: seed.splitOf } : {}
       };
       next[at] = nextCard;
       usedRids.add(seed.rid);
@@ -502,7 +519,8 @@ var derive = (node, sources, ctx) => {
         src,
         ...seed.box ? { box: seed.box } : {},
         /* ★ 手改列标记来自真身（图片/图纸节点），新表第一次铺行时一并带到行上 */
-        ...seed.touched && seed.touched.length ? { touched: seed.touched } : {}
+        ...seed.touched && seed.touched.length ? { touched: seed.touched } : {},
+        ...seed.splitOf ? { splitOf: seed.splitOf } : {}
       });
     }
     usedRids.add(seed.rid);

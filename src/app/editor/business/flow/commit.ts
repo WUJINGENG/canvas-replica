@@ -155,12 +155,26 @@ export function commitTableRows(
      */
     const rootOwner = findRootOwnerNode(snapshot, nodeId);
     if (rootOwner) {
-        const nextRoot = appendRowsIntoRoot(rootOwner, rows);
+        /* ★ 2026-11-24 splitOf 是本表的 rid；落到真身前换成真身那一行的 rid（用料表里复制的行也认得原行）*/
+        const rootRows = rows.map((row) => (row.splitOf ? { ...row, splitOf: rootRowIdOf(snapshot, nodeId, row.splitOf) } : row));
+        const nextRoot = appendRowsIntoRoot(rootOwner, rootRows);
         if (nextRoot !== rootOwner) updates.set(rootOwner.id, nextRoot);
     }
 
     /* ③ 组装结果（保持原顺序，未变的节点原样返回）*/
     return nodes.map((n) => updates.get(n.id) ?? n);
+}
+
+/**
+ * 本表某一行（rid）在**最顶层真身**里的 rid：投影行沿 src 溯源（resolveTrueOwner 唯一实现），
+ * 自有行 / 已删的行 → 原样（自有行落到真身时 rid 不变；已删的行无从溯源，不猜）。
+ */
+function rootRowIdOf(nodes: readonly NodeModel[], tableId: string, rid: string): string {
+    const table = nodes.find((n) => n.id === tableId);
+    const card = table ? tableConfigOf(table).rowCards.find((c) => c.rid === rid) : undefined;
+    if (!card?.src || card.src.nodeId === tableId) return rid;
+    const up = splitIdentity(card.src.identity);
+    return up ? resolveTrueOwner(nodes, up).rowId : rid;
 }
 
 /**
@@ -196,7 +210,7 @@ function findRootOwnerNode(nodes: readonly NodeModel[], tableId: string): NodeMo
  * ⚠ rid 原样保留，绝不重发号（后端发的唯一身份，不漂移）。
  */
 function appendRowsIntoRoot(root: NodeModel, rows: readonly ReviewRow[]): NodeModel {
-    const biz = businessOf(root) as { rows?: { rid?: string; c?: string[]; box?: number[]; touched?: number[] }[] } | null;
+    const biz = businessOf(root) as { rows?: { rid?: string; c?: string[]; box?: number[]; touched?: number[]; splitOf?: string }[] } | null;
     const current = Array.isArray(biz?.rows) ? biz!.rows! : [];
 
     const byRid = new Map<string, (typeof current)[number]>();
@@ -208,6 +222,7 @@ function appendRowsIntoRoot(root: NodeModel, rows: readonly ReviewRow[]): NodeMo
             c: (row.c ?? []).map((x) => String(x ?? "")),
             ...(row.box ? { box: row.box } : {}),
             ...(row.touched && row.touched.length ? { touched: row.touched } : {}),
+            ...(row.splitOf ? { splitOf: row.splitOf } : {}),
         });
     }
 
@@ -223,7 +238,13 @@ function appendRowsIntoRoot(root: NodeModel, rows: readonly ReviewRow[]): NodeMo
             continue;
         }
         handled.add(rid);
-        merged.push({ ...row, c: next.c, ...(next.box ? { box: next.box } : {}), ...(next.touched ? { touched: next.touched } : {}) });
+        merged.push({
+            ...row,
+            c: next.c,
+            ...(next.box ? { box: next.box } : {}),
+            ...(next.touched ? { touched: next.touched } : {}),
+            ...(next.splitOf ? { splitOf: next.splitOf } : {}),
+        });
     }
     /* 真身没有、本表有 → 追加（复制行/插入行）*/
     for (const [rid, row] of byRid) {

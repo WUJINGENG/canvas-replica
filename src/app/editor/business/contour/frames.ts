@@ -97,6 +97,8 @@ export function frameById(frames: readonly BusinessContourFrame[], frameId: stri
 export function summarizeFrames(frames: readonly BusinessContourFrame[]): {
     contours: number;
     rows: number;
+    /** 零件数（拆分行合件后；老摘要按 rows）*/
+    parts: number;
     withBox: number;
     paired: number;
     locked: number;
@@ -108,6 +110,7 @@ export function summarizeFrames(frames: readonly BusinessContourFrame[]): {
 } {
     let contours = 0;
     let rows = 0;
+    let parts = 0;
     let withBox = 0;
     let paired = 0;
     let locked = 0;
@@ -124,6 +127,7 @@ export function summarizeFrames(frames: readonly BusinessContourFrame[]): {
         if (b) {
             hasBind = true;
             rows += b.rows;
+            parts += typeof b.parts === "number" ? b.parts : b.rows;
             withBox += b.withBox;
             paired += b.paired;
             locked += b.locked;
@@ -131,7 +135,7 @@ export function summarizeFrames(frames: readonly BusinessContourFrame[]): {
             unpaired += b.unpaired;
         }
     }
-    return { contours, rows, withBox, paired, locked, skipped, unpaired, hasBind, failed, pending };
+    return { contours, rows, parts, withBox, paired, locked, skipped, unpaired, hasBind, failed, pending };
 }
 
 /**

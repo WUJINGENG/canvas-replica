@@ -45,6 +45,18 @@ export function sheetRowIdOf(sourceNodeId: string, sourceRowId: string): string 
     return `${SHEET_ROW_PREFIX}${hash16(sourceNodeId)}-${hash16(sourceRowId)}`;
 }
 
+/**
+ * ★ 2026-11-24 拆分来源换到用料表的 rid 空间：来源行的 splitOf 是**来源表**的 rid，
+ *   用料表里那一行的号是 sheetRowIdOf(来源表, 原行)，所以按同一条公式换算（与 rid 派生同一把尺子）。
+ *   来源没有 splitOf → 本行也不带（不留上一轮的旧值）。
+ */
+function withSplitOf(card: TableRowCard, srcNodeId: string, payload: unknown): TableRowCard {
+    const splitOf = String((payload as { splitOf?: string } | undefined)?.splitOf ?? "").trim();
+    const { splitOf: _old, ...rest } = card;
+    void _old;
+    return splitOf ? { ...rest, splitOf: sheetRowIdOf(srcNodeId, splitOf) } : rest;
+}
+
 /** 行集合是否一致（判"有没有变化"用）*/
 function sameRows(a: readonly TableRowCard[], b: readonly TableRowCard[]): boolean {
     if (a.length !== b.length) return false;
@@ -52,6 +64,7 @@ function sameRows(a: readonly TableRowCard[], b: readonly TableRowCard[]): boole
         if (a[i].rid !== b[i].rid) return false;
         if (a[i].src?.nodeId !== b[i].src?.nodeId || a[i].src?.identity !== b[i].src?.identity) return false;
         if (a[i].c.join("\u0001") !== b[i].c.join("\u0001")) return false;
+        if ((a[i].splitOf ?? "") !== (b[i].splitOf ?? "")) return false;
     }
     return true;
 }
@@ -99,7 +112,7 @@ const derive: Deriver = (node, sources, _ctx) => {
         const hit = rowSources.find((s) => s.fromNodeId === srcNodeId && s.identity === srcRowId);
         if (!hit) continue; // 来源已断开 → 不再保留（= 断线清数据）
         wanted.add(rid);
-        next.push({
+        next.push(withSplitOf({
             ...card,
             rid,
             c: columns.map((_c, i) => {
@@ -107,7 +120,7 @@ const derive: Deriver = (node, sources, _ctx) => {
                 return String(cells[i] ?? "");
             }),
             src: { nodeId: srcNodeId, identity: `${srcNodeId}|${srcRowId}` },
-        });
+        }, srcNodeId, hit.payload));
     }
 
     /* ③ 来源里新增的行 → 追加末尾（不插队，不动已有顺序）*/
@@ -123,7 +136,7 @@ const derive: Deriver = (node, sources, _ctx) => {
         };
         const box = (source.payload as { box?: number[] }).box;
         if (Array.isArray(box) && box.length === 4) card.box = box as TableRowCard["box"];
-        next.push(card);
+        next.push(withSplitOf(card, source.fromNodeId, source.payload));
     }
 
     /* 列定义从 0 → 12 也是一次真变化：不能因为行没变就跳过（否则列永远补不上）*/

@@ -15,14 +15,14 @@ import type { TableRowSource } from "./tableRowSource";
 const SHEET_SUFFIX = ".sheet";
 const REVIEW_SUFFIX = ".review";
 
-/** 行 → 卡片（保留 origin 与 box：它们都是行的一部分） */
+/**
+ * 行 → 卡片：**整条搬**（与核对表 review-rows-store.commitReviewRows 同口径）。
+ * ★ 2026-11-24：原来这里挑字段（只留 rid/c/box/origin），src / touched / splitOf 每提交一次就丢一次 ——
+ *   用料表里复制出来的行记不住拆分来源，派生行的 src 也被抹掉、靠下一轮派生重建。
+ *   tableModel 的规则是「行上加字段，读写都得带着」；整条搬就不会再漏下一个字段。
+ */
 function toCards(rows: readonly ReviewRow[]) {
-    return rows.map((row) => ({
-        rid: row.rid,
-        c: row.c.slice(),
-        ...(row.box ? { box: row.box } : {}),
-        ...(row.origin ? { origin: { ...row.origin } } : {}),
-    }));
+    return rows.map((row) => ({ ...row, c: row.c.slice() }));
 }
 
 /** 卡片 → 行（同上） */

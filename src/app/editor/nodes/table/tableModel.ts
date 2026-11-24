@@ -144,6 +144,12 @@ export type TableRowCard = {
      */
     touched?: number[];
     /**
+     * ★ 2026-11-24 **拆分来源**：这行是从哪一行（同表 rid）拆出来的（复制行时写，见 business/rowParts.ts）。
+     *   与 box/touched 同性质 —— 行的一部分，所有搬运整行带着；派生到下游表时换成下游的 rid 空间
+     *   （derivers/sheet.ts）。零件身份由它**现算**（rowPartsOf），本字段只记血缘、不记"是不是同件"。
+     */
+    splitOf?: string;
+    /**
      * @deprecated 旧口径（来源指针），已由 src 取代。
      * 保留只为读老数据时不炸；新写入一律写 src，读到 origin 时按 src 兜底解释。
      */
@@ -201,12 +207,15 @@ export function ridOfTaskRow(taskId: string, rowIndex: number): string {
     return `r${rowIndex}-p${taskKeyOf(taskId)}x${rowIndex}`;
 }
 
+/** 用户造的行号前缀（插入 / 复制 / 粘贴补行）。rowParts 靠它认"用户造的行"，与发号同一个常量 */
+export const USER_ROW_PREFIX = "r-1-";
+
 /** 用户造的行号（插入 / 复制 / 粘贴补行）：随机尾段，且避开已用集合 */
 export function ridOfUserRow(existing?: Iterable<string>): string {
     const seen = new Set(existing || []);
     let id = "";
     do {
-        id = `r-1-${Math.random().toString(36).slice(2, 7)}`;
+        id = `${USER_ROW_PREFIX}${Math.random().toString(36).slice(2, 7)}`;
     } while (seen.has(id));
     return id;
 }
@@ -337,7 +346,7 @@ export function tableConfigOf(node: NodeModel): TableConfig {
          * ★ 2026-11-20：`touched`（手改过的列）同样必须读出来保留。
          *   本函数是**挑字段**写法（上面 src/box/origin 都栽过同一个坑），
          *   新加的字段不在这里搬一次 → 读一次就丢 → 材料补全把手改列重新覆盖。
-         *   ⚠ 规则：**行上加字段，这里必须同步加**（顺序：rid → c → box → touched → src → origin）。
+         *   ⚠ 规则：**行上加字段，这里必须同步加**（顺序：rid → c → box → touched → splitOf → src → origin）。
          */
         const touchedRaw = (card as { touched?: unknown }).touched;
         const touched = Array.isArray(touchedRaw)
@@ -348,6 +357,10 @@ export function tableConfigOf(node: NodeModel): TableConfig {
             c: normalizeCells(Array.isArray(o.c) ? o.c : []),
             ...(box ? { box } : {}),
             ...(touched && touched.length ? { touched } : {}),
+            /* ★ 2026-11-24 拆分来源（同上，挑字段写法必须同步加）*/
+            ...(typeof (card as { splitOf?: unknown }).splitOf === "string" && (card as { splitOf: string }).splitOf.trim()
+                ? { splitOf: (card as { splitOf: string }).splitOf.trim() }
+                : {}),
             ...(src && src.nodeId && src.identity ? { src } : {}),
             ...(origin && origin.reviewNodeId && origin.rid ? { origin } : {}),
         });

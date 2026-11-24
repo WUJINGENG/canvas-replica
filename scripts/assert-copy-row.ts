@@ -121,12 +121,13 @@ function cardsOf(result: unknown): TableRowCard[] {
 /* ═══ C 源码结构：两处复制行都去 src ═══ */
 {
     const te = read("src/app/editor/business/table/TableEditorCore.tsx");
-    /* duplicateRow */
-    ok("C1 duplicateRow 整条拷贝", /\{\s*\.\.\.source,\s*rid:\s*ridOfUserRow\(used\),\s*c:\s*\[\.\.\.source\.c\]\s*\}/.test(te));
-    ok("C2 ★duplicateRow 删掉 src", /delete copy\.src;/.test(te));
-    /* 右键菜单 */
-    ok("C3 右键复制行整条拷贝", /const copy = \{\s*\.\.\.next\[i\],\s*rid,\s*c:\s*\[\.\.\.next\[i\]\.c\]\s*\};/.test(te));
-    ok("C4 ★右键复制行也删 src", /delete \(copy as \{ src\?: unknown \}\)\.src;/.test(te));
+    /* ★ 2026-11-24 两处复制行收进同一个构造 rowParts.splitCopyOf（另记 splitOf，见 assert-row-split）*/
+    const rp = read("src/app/editor/business/rowParts.ts");
+    ok("C1 构造整条拷贝", /\{\s*\.\.\.source,\s*rid,\s*c:\s*\[\.\.\.source\.c\]/.test(rp));
+    ok("C2 ★构造删掉 src", /delete copy\.src;/.test(rp));
+    /* 两处调用都走它 */
+    ok("C3 duplicateRow 走共用构造", /splitCopyOf\(source, rows, ridOfUserRow\(used\)\)/.test(te));
+    ok("C4 ★右键复制行也走共用构造", /splitCopyOf\(next\[i\], rows, rid\)/.test(te));
 }
 
 /* ═══ D 挑字段陷阱：所有"拆开重拼"的地方都要带 touched ═══ */

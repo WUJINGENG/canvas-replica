@@ -1557,6 +1557,7 @@ function taskKeyOf(taskId) {
 function ridOfTaskRow(taskId, rowIndex) {
   return `r${rowIndex}-p${taskKeyOf(taskId)}x${rowIndex}`;
 }
+var USER_ROW_PREFIX = "r-1-";
 function protocolParamsOf(node) {
   return node.params?.protocolParams ?? {};
 }
@@ -1611,6 +1612,8 @@ function tableConfigOf(node) {
       c: normalizeCells(Array.isArray(o.c) ? o.c : []),
       ...box ? { box } : {},
       ...touched && touched.length ? { touched } : {},
+      /* ★ 2026-11-24 拆分来源（同上，挑字段写法必须同步加）*/
+      ...typeof card.splitOf === "string" && card.splitOf.trim() ? { splitOf: card.splitOf.trim() } : {},
       ...src2 && src2.nodeId && src2.identity ? { src: src2 } : {},
       ...origin && origin.reviewNodeId && origin.rid ? { origin } : {}
     });
@@ -2267,6 +2270,58 @@ function layoutUsageOf(input) {
   return { value: u.value / n, formula: `${u.formula}\uFF5C\xF7 \u5957\u6570 ${n}` };
 }
 
+// src/app/editor/business/contour/algo/box.ts
+var clamp01 = (value) => Math.min(1, Math.max(0, value));
+function normalizeBox2(raw) {
+  if (!Array.isArray(raw) || raw.length < 4) return null;
+  const nums = raw.slice(0, 4).map(Number);
+  if (nums.some((n) => !Number.isFinite(n))) return null;
+  let [x0, y0, x1, y1] = nums;
+  if (x1 < x0 || y1 < y0) {
+    x1 = x0 + Math.abs(x1);
+    y1 = y0 + Math.abs(y1);
+  }
+  const r4 = (v) => Math.round(v * 1e4) / 1e4;
+  const box = [r4(clamp01(x0)), r4(clamp01(y0)), r4(clamp01(x1)), r4(clamp01(y1))];
+  if (box[2] - box[0] <= 0 || box[3] - box[1] <= 0) return null;
+  return box;
+}
+
+// src/app/editor/business/rowParts.ts
+var cell = (row, col) => String(row.c?.[col] ?? "").trim();
+var sameIdentityCells = (a, b) => cell(a, COL.name) === cell(b, COL.name) && cell(a, COL.subPart) === cell(b, COL.subPart) && cell(a, COL.size) === cell(b, COL.size);
+var boxKeyOf = (row) => {
+  const box = normalizeBox2(row.box);
+  return box ? box.join(",") : "";
+};
+var isUserMadeRow = (row) => row.rid.startsWith(USER_ROW_PREFIX) || (rowIdOf(row.src) ?? "").startsWith(USER_ROW_PREFIX);
+function rowPartsOf(rows) {
+  const byRid = new Map(rows.map((r) => [r.rid, r]));
+  const out = /* @__PURE__ */ new Map();
+  const earlier = [];
+  for (const row of rows) {
+    const own = { partKey: row.rid, inferred: false };
+    let info = own;
+    const splitOf = String(row.splitOf ?? "").trim();
+    if (splitOf && splitOf !== row.rid) {
+      const root = byRid.get(splitOf);
+      if (root) {
+        info = sameIdentityCells(row, root) ? { partKey: out.get(root.rid)?.partKey ?? root.rid, inferred: false } : own;
+      } else {
+        const sibling = earlier.find((r) => String(r.splitOf ?? "") === splitOf);
+        info = !sibling || sameIdentityCells(row, sibling) ? { partKey: splitOf, inferred: false } : own;
+      }
+    } else if (!splitOf && isUserMadeRow(row)) {
+      const key = boxKeyOf(row);
+      const twin = key ? earlier.find((r) => boxKeyOf(r) === key && cell(r, COL.subPart) === cell(row, COL.subPart) && cell(r, COL.size) === cell(row, COL.size)) : void 0;
+      if (twin) info = { partKey: out.get(twin.rid)?.partKey ?? twin.rid, inferred: true };
+    }
+    out.set(row.rid, info);
+    earlier.push(row);
+  }
+  return out;
+}
+
 // src/app/editor/business/transform/transformSpec.ts
 var trim = (s) => String(s == null ? "" : s).trim();
 var joinLenBase = (len, base) => Number(base) > 0 ? `${len}#${base}` : String(len);
@@ -2618,9 +2673,10 @@ var imageProducer = (node) => {
       payload: { path, mimeType: String(biz?.attachment?.mimeType ?? "image/png") }
     });
   }
-  for (const row of biz?.rows ?? []) {
+  const bizRows = (biz?.rows ?? []).filter((row) => String(row?.rid ?? "").trim());
+  const parts = rowPartsOf(bizRows.map((row) => ({ rid: String(row.rid).trim(), c: row.c ?? [], box: row.box, splitOf: row.splitOf })));
+  for (const row of bizRows) {
     const rid = String(row?.rid ?? "").trim();
-    if (!rid) continue;
     out.push({
       fromNodeId: node.id,
       /* 真身 = 图片自己（核对表/用料表拿到的是投影，见 rowsProducer）*/
@@ -2633,7 +2689,9 @@ var imageProducer = (node) => {
         c: (row.c ?? []).map((x) => String(x ?? "")),
         ...Array.isArray(row.box) && row.box.length === 4 ? { box: row.box } : {},
         /* ★ 手改列标记随行流动（行的一部分）：丢了它，核对表重建后手改会被材料补全覆盖 */
-        ...Array.isArray(row.touched) && row.touched.length ? { touched: row.touched } : {}
+        ...Array.isArray(row.touched) && row.touched.length ? { touched: row.touched } : {},
+        ...row.splitOf ? { splitOf: row.splitOf } : {},
+        ...partFieldsOf(rid, parts.get(rid))
       }
     });
   }
@@ -2692,6 +2750,7 @@ var contourProducer = (node) => {
 };
 var rowsProducer = (node, ctx) => {
   const cards = tableConfigOf(node).rowCards;
+  const parts = rowPartsOf(cards);
   return cards.map((card) => ({
     fromNodeId: node.id,
     /*
@@ -2706,9 +2765,20 @@ var rowsProducer = (node, ctx) => {
     fromPort: "rows",
     sourceKind: "rows",
     identity: String(card.rid ?? ""),
-    payload: { rid: String(card.rid ?? ""), c: card.c.slice(), ...card.box ? { box: card.box } : {} }
+    payload: {
+      rid: String(card.rid ?? ""),
+      c: card.c.slice(),
+      ...card.box ? { box: card.box } : {},
+      /* ★ 2026-11-24 拆分来源 + 零件身份（下游：用料表派生换号、轮廓合件配对、排版找几何）*/
+      ...card.splitOf ? { splitOf: card.splitOf } : {},
+      ...partFieldsOf(card.rid, parts.get(card.rid))
+    }
   }));
 };
+function partFieldsOf(rid, info) {
+  if (!info || !info.partKey || info.partKey === rid) return {};
+  return { partKey: info.partKey, ...info.inferred ? { partInferred: true } : {} };
+}
 var ROW_OWNER_MAX_HOPS = 8;
 function rowOwnerOf(node, card, nodes) {
   let curId = node.id;
@@ -2952,7 +3022,9 @@ function rowsGroupsOf(nodes, sources) {
       rows.push({
         rid,
         c: (payload.c ?? []).slice(),
-        ...Array.isArray(payload.box) && payload.box.length === 4 ? { box: payload.box } : {}
+        ...Array.isArray(payload.box) && payload.box.length === 4 ? { box: payload.box } : {},
+        ...payload.partKey ? { partKey: String(payload.partKey) } : {},
+        ...payload.partInferred ? { partInferred: true } : {}
       });
     }
     if (!rows.length) continue;

@@ -127,9 +127,11 @@ function reviewNode(id: string, cards: { rid: string; c: string[]; touched?: num
 /* ═══ D 复制行口径统一 ═══ */
 {
     const te = strip(read("src/app/editor/business/table/TableEditorCore.tsx"));
-    ok("D1 duplicateRow 整条沿用（{...source}）", /\{\s*\.\.\.source,\s*rid:\s*ridOfUserRow\(used\),\s*c:/.test(te));
+    /* ★ 2026-11-24 两处复制行共用 rowParts.splitCopyOf（拆分行合件）：整条沿用的断言落到那一个构造上 */
+    const rp = strip(read("src/app/editor/business/rowParts.ts"));
+    ok("D1 duplicateRow 走共用构造，构造整条沿用（{...source}）", /splitCopyOf\(source, rows, ridOfUserRow\(used\)\)/.test(te) && /\{\s*\.\.\.source,\s*rid,\s*c:\s*\[\.\.\.source\.c\]/.test(rp));
     /* 右键菜单那处必须也是整条拷贝（原来只拿 { rid, c } → 丢 box/touched）*/
-    ok("D2 ★右键复制行也整条沿用（已修）", /\{\s*\.\.\.next\[i\],\s*rid,\s*c:\s*\[\.\.\.next\[i\]\.c\]\s*\}/.test(te));
+    ok("D2 ★右键复制行也走同一构造（已修）", /splitCopyOf\(next\[i\], rows, rid\)/.test(te));
     ok("D3 不再有只拿 { rid, c } 的复制行", !/\{\s*rid,\s*c:\s*\[\.\.\.next\[i\]\.c\]\s*\}/.test(te));
 }
 

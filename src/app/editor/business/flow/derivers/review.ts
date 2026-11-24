@@ -61,7 +61,7 @@ function rowIdOfSrc(src: TableRowSrc, nodes: readonly NodeModel[]): string {
  *   以前投影时把它丢了 → 核对表行永远没有框 → 点了没反应（2026-11-09 修）。
  */
 type RowBox4 = [number, number, number, number];
-type RowSeed = { rid: string; c: string[]; fromNodeId: string; rowId: string; box?: RowBox4; touched?: number[] };
+type RowSeed = { rid: string; c: string[]; fromNodeId: string; rowId: string; box?: RowBox4; touched?: number[]; splitOf?: string };
 
 function sameRows(a: readonly TableRowCard[], b: readonly TableRowCard[]): boolean {
     if (a.length !== b.length) return false;
@@ -72,6 +72,7 @@ function sameRows(a: readonly TableRowCard[], b: readonly TableRowCard[]): boole
         if (x.src?.nodeId !== y.src?.nodeId || rowIdOf(x.src) !== rowIdOf(y.src)) return false;
         if (x.c.join("\u0001") !== y.c.join("\u0001")) return false;
         if (!!x.box !== !!y.box) return false;
+        if ((x.splitOf ?? "") !== (y.splitOf ?? "")) return false;
     }
     return true;
 }
@@ -87,7 +88,7 @@ const derive: Deriver = (node, sources, ctx) => {
     for (const source of sources) {
         if (source.sourceKind === "rows") {
             live.add(rowKeyOf(source.fromNodeId, source.identity));
-            const payload = source.payload as { rid?: string; c?: string[]; box?: number[]; touched?: number[] };
+            const payload = source.payload as { rid?: string; c?: string[]; box?: number[]; touched?: number[]; splitOf?: string };
             seeds.push({
                 rid: String(payload.rid ?? source.identity),
                 c: (payload.c ?? []).map((x) => String(x ?? "")),
@@ -100,6 +101,8 @@ const derive: Deriver = (node, sources, ctx) => {
                 ...(Array.isArray(payload.touched) && payload.touched.length
                     ? { touched: payload.touched.map((n) => Number(n)).filter((n) => Number.isFinite(n)) }
                     : {}),
+                /* ★ 2026-11-24 拆分来源随行流动（核对表与真身同一个 rid 空间，原样带）*/
+                ...(payload.splitOf ? { splitOf: String(payload.splitOf) } : {}),
             });
         }
         /*
@@ -168,6 +171,8 @@ const derive: Deriver = (node, sources, ctx) => {
                 ...cur,
                 src,
                 ...(cur.box ? {} : seed.box ? { box: seed.box } : {}),
+                /* 拆分来源与 box 同属"绑定关系"：本行还没有时从真身补上 */
+                ...(cur.splitOf ? {} : seed.splitOf ? { splitOf: seed.splitOf } : {}),
             };
             next[at] = nextCard;
             usedRids.add(seed.rid);
@@ -179,6 +184,7 @@ const derive: Deriver = (node, sources, ctx) => {
                 ...(seed.box ? { box: seed.box } : {}),
                 /* ★ 手改列标记来自真身（图片/图纸节点），新表第一次铺行时一并带到行上 */
                 ...(seed.touched && seed.touched.length ? { touched: seed.touched } : {}),
+                ...(seed.splitOf ? { splitOf: seed.splitOf } : {}),
             });
         }
         usedRids.add(seed.rid);

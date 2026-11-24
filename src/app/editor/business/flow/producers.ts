@@ -29,6 +29,7 @@ import { parseRemarkParams, polygonAreaMm2, solveUtilization2D } from "../layout
 import { materialDescOf, materialKindOf } from "../layout/materialRules";
 import { layoutUsageOf } from "../layout/usage";
 import { COL } from "../reviewRows";
+import { rowPartsOf, type RowPartInfo } from "../rowParts";
 
 /** 一维排版只处理木方（源码 buildWoodGroups 同口径）*/
 const WOOD_CATEGORY = "木方";
@@ -50,7 +51,7 @@ const imageProducer: SourceProducer = (node) => {
     const biz = businessOf(node) as
         | {
               attachment?: { path?: string; mimeType?: string };
-              rows?: { rid?: string; c?: string[]; box?: number[]; touched?: number[] }[];
+              rows?: { rid?: string; c?: string[]; box?: number[]; touched?: number[]; splitOf?: string }[];
           }
         | undefined;
     const out: FlowSource[] = [];
@@ -67,9 +68,11 @@ const imageProducer: SourceProducer = (node) => {
     }
 
     /* 识别出来的行：每行一份原始数据，身份 = 行 rid（与后端 uuid 同源，稳定）*/
-    for (const row of biz?.rows ?? []) {
+    const bizRows = (biz?.rows ?? []).filter((row) => String(row?.rid ?? "").trim());
+    /* 零件身份（拆分行合件）在**有整表的地方**算一次随行下发 —— 下游只拿到单行，算不了 */
+    const parts = rowPartsOf(bizRows.map((row) => ({ rid: String(row.rid).trim(), c: row.c ?? [], box: row.box, splitOf: row.splitOf })));
+    for (const row of bizRows) {
         const rid = String(row?.rid ?? "").trim();
-        if (!rid) continue; // 没有行身份的非法行不收（不猜）
         out.push({
             fromNodeId: node.id,
             /* 真身 = 图片自己（核对表/用料表拿到的是投影，见 rowsProducer）*/
@@ -83,6 +86,8 @@ const imageProducer: SourceProducer = (node) => {
                 ...(Array.isArray(row.box) && row.box.length === 4 ? { box: row.box } : {}),
                 /* ★ 手改列标记随行流动（行的一部分）：丢了它，核对表重建后手改会被材料补全覆盖 */
                 ...(Array.isArray(row.touched) && row.touched.length ? { touched: row.touched } : {}),
+                ...(row.splitOf ? { splitOf: row.splitOf } : {}),
+                ...partFieldsOf(rid, parts.get(rid)),
             },
         });
     }
@@ -218,6 +223,7 @@ const contourProducer: SourceProducer = (node) => {
  */
 const rowsProducer: SourceProducer = (node, ctx) => {
     const cards = tableConfigOf(node).rowCards;
+    const parts = rowPartsOf(cards);
     return cards.map((card) => ({
         fromNodeId: node.id,
         /*
@@ -232,9 +238,25 @@ const rowsProducer: SourceProducer = (node, ctx) => {
         fromPort: "rows",
         sourceKind: "rows" as const,
         identity: String(card.rid ?? ""),
-        payload: { rid: String(card.rid ?? ""), c: card.c.slice(), ...(card.box ? { box: card.box } : {}) },
+        payload: {
+            rid: String(card.rid ?? ""),
+            c: card.c.slice(),
+            ...(card.box ? { box: card.box } : {}),
+            /* ★ 2026-11-24 拆分来源 + 零件身份（下游：用料表派生换号、轮廓合件配对、排版找几何）*/
+            ...(card.splitOf ? { splitOf: card.splitOf } : {}),
+            ...partFieldsOf(card.rid, parts.get(card.rid)),
+        },
     }));
 };
+
+/**
+ * 零件身份 → payload 字段。没拆过（partKey = 自己）就**不写**：单行的 payload 与以前逐字一致，
+ * sourcesKeyOf / 下游判变化都不受影响。
+ */
+function partFieldsOf(rid: string, info: RowPartInfo | undefined): { partKey?: string; partInferred?: true } {
+    if (!info || !info.partKey || info.partKey === rid) return {};
+    return { partKey: info.partKey, ...(info.inferred ? { partInferred: true as const } : {}) };
+}
 
 /** 行的真身最多追几跳（图片→核对表→用料表 是 2 跳；上限只防脏数据成环）*/
 const ROW_OWNER_MAX_HOPS = 8;

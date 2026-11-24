@@ -301,6 +301,8 @@ export type BusinessContourFrame = {
     /** 本帧的行↔轮廓绑定摘要（仅状态提示；真相永远是 contour.partRowId） */
     bindSummary?: {
         rows: number;
+        /** ★ 2026-11-24 合件后的零件数（老数据没有 → 按 rows）*/
+        parts?: number;
         withBox: number;
         paired: number;
         locked: number;

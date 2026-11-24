@@ -37,6 +37,7 @@ import { applyPatchItems, type ContourData } from "./algo/contourPipeline";
 import { applyItemsOf, buildFillRows, rowsToParts } from "./algo/autoFillRun";
 import { normalizeBox } from "./algo/box";
 import { buildApplyPatch, type PairHow } from "./algo/aiRead";
+import { findPart, mergePartRows, type PartRow } from "../rowParts";
 
 /** 尺寸单位：核对表「尺寸」列是 AI 识别出的**厘米**原文（如 60*40）。
  *  源项目全项目默认 cm，buildApplyPatch 内部 toMm 会 ×10。改这里等于改全项目口径，别乱动。 */
@@ -70,6 +71,8 @@ export type RowBindingResult = {
     stats: {
         /** 上游核对表总行数 */
         rows: number;
+        /** ★ 2026-11-24 合件后的零件数（拆分行 4+2 算 1 个；没拆过 = rows）*/
+        parts: number;
         /** 有定位框、实际参与配对的行数 */
         withBox: number;
         /** 本次新绑定成功的行数 */
@@ -163,31 +166,38 @@ export function boundRidOf(contour: { partRowId?: unknown } | null | undefined):
  * @param preserveBound 默认 true：**已绑定的轮廓不被自动改写**（复制继承绑定的必然要求）
  */
 export function bindRowsToContours(input: {
-    rows: readonly ReviewRow[] | null | undefined;
+    rows: readonly PartRow[] | null | undefined;
     contours: readonly ContourData[];
     imageWidth: number;
     imageHeight: number;
     preserveBound?: boolean;
 }): RowBindingResult {
-    const allRows = Array.isArray(input.rows) ? input.rows : [];
+    const allRows = (Array.isArray(input.rows) ? input.rows : []).filter(Boolean);
     const contours = Array.isArray(input.contours) ? input.contours : [];
     const preserveBound = input.preserveBound !== false;
 
-    // ① 三平行数组**同步过滤**：只留有框的行。
+    /*
+     * ⓪ ★ 2026-11-24 **拆分行先合件**（rowParts.mergePartRows，唯一实现）：
+     *   一行拆成 4 + 2 的两行文字框一模一样，算法是一行配一条轮廓 → 只有一行配得上。
+     *   合成一个零件（rid = 零件身份、数量 = 合计、框取原行）再交给算法 —— 算法一行不改。
+     *   绑上后 partRowId = 零件身份、copyCount = 合计；排版按零件身份给每行同一份几何。
+     */
+    const rowParts = mergePartRows(allRows);
+
+    // ① 三平行数组**同步过滤**：只留有框的零件。
     //    漏掉任意一条同步都会让框和行错位（比不配更糟）—— 这是最容易出的错。
     const keptRows: string[][] = [];
     const keptBoxes: unknown[] = [];
     const keptRids: string[] = [];
     const skippedRids: string[] = [];
-    for (const row of allRows) {
-        if (!row) continue;
-        if (!hasUsableBox(row)) {
-            if (row.rid) skippedRids.push(String(row.rid));
+    for (const part of rowParts) {
+        if (!hasUsableBox(part.row)) {
+            for (const r of part.rows) if (r.rid) skippedRids.push(String(r.rid));
             continue;
         }
-        keptRows.push(cellsOf(row));
-        keptBoxes.push(row.box);
-        keptRids.push(String(row.rid || ""));
+        keptRows.push(cellsOf(part.row));
+        keptBoxes.push(part.row.box);
+        keptRids.push(String(part.partKey || ""));
     }
 
     /** ② 不许被自动改的轮廓 = 用户锁定的 ∪ 已绑定的（后者是"不抢占"的实现点） */
@@ -210,6 +220,7 @@ export function bindRowsToContours(input: {
         skippedRids,
         stats: {
             rows: allRows.length,
+            parts: rowParts.length,
             withBox: keptRows.length,
             paired: 0,
             preserved: boundByContour.size,
@@ -282,6 +293,7 @@ export function bindRowsToContours(input: {
         skippedRids,
         stats: {
             rows: allRows.length,
+            parts: rowParts.length,
             withBox: keptRows.length,
             paired: pairs.length,
             preserved: preserved.length,
@@ -293,6 +305,8 @@ export function bindRowsToContours(input: {
 /** 绑定摘要的形状（存进 params.business.contour.bindSummary） */
 export type ContourBindSummary = {
     rows: number;
+    /** 零件数（拆分行合件后）；老摘要没有这个字段 → 读的地方按 rows 兜底（bindTotalOf）*/
+    parts: number;
     withBox: number;
     paired: number;
     locked: number;
@@ -311,6 +325,7 @@ export type ContourBindSummary = {
 export function bindSummaryOf(binding: RowBindingResult): ContourBindSummary {
     return {
         rows: binding.stats.rows,
+        parts: binding.stats.parts,
         withBox: binding.stats.withBox,
         paired: binding.stats.paired,
         locked: binding.stats.locked,
@@ -332,10 +347,21 @@ export function bindSummaryOf(binding: RowBindingResult): ContourBindSummary {
  */
 export function bindingStateOf(
     contour: { partRowId?: unknown } | null | undefined,
-    rows: readonly ReviewRow[] | null | undefined,
-): { state: "unbound" | "ok" | "stale"; row: ReviewRow | null } {
+    rows: readonly PartRow[] | null | undefined,
+): { state: "unbound" | "ok" | "stale"; row: PartRow | null; part: ReturnType<typeof findPart> } {
     const rid = boundRidOf(contour);
-    if (!rid) return { state: "unbound", row: null };
-    const hit = (Array.isArray(rows) ? rows : []).find((r) => r?.rid === rid) ?? null;
-    return hit ? { state: "ok", row: hit } : { state: "stale", row: null };
+    if (!rid) return { state: "unbound", row: null, part: null };
+    /*
+     * ★ 2026-11-24 按**零件**认：轮廓绑的是零件身份（拆分行合件后），
+     *   老绑定指向零件里某一行的 rid 也算还绑着（findPart 两种都认）。
+     *   返回的 row 是合件后的代表行（数量 = 合计），part 带明细给界面显示「4+2」。
+     */
+    const part = findPart(mergePartRows(Array.isArray(rows) ? rows : []), rid);
+    return part ? { state: "ok", row: part.row, part } : { state: "stale", row: null, part: null };
+}
+
+/** 摘要里"已绑 x / 总数"的总数：零件数（老摘要没有 parts → 行数）*/
+export function bindTotalOf(summary: { rows: number; parts?: number } | null | undefined): number {
+    if (!summary) return 0;
+    return typeof summary.parts === "number" ? summary.parts : summary.rows;
 }

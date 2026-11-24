@@ -233,6 +233,8 @@ function tableConfigOf(node) {
       c: normalizeCells(Array.isArray(o.c) ? o.c : []),
       ...box ? { box } : {},
       ...touched && touched.length ? { touched } : {},
+      /* ★ 2026-11-24 拆分来源（同上，挑字段写法必须同步加）*/
+      ...typeof card.splitOf === "string" && card.splitOf.trim() ? { splitOf: card.splitOf.trim() } : {},
       ...src2 && src2.nodeId && src2.identity ? { src: src2 } : {},
       ...origin && origin.reviewNodeId && origin.rid ? { origin } : {}
     });
@@ -478,8 +480,9 @@ function reviewNode(id, cards) {
 }
 {
   const te = strip(read("src/app/editor/business/table/TableEditorCore.tsx"));
-  ok("D1 duplicateRow \u6574\u6761\u6CBF\u7528\uFF08{...source}\uFF09", /\{\s*\.\.\.source,\s*rid:\s*ridOfUserRow\(used\),\s*c:/.test(te));
-  ok("D2 \u2605\u53F3\u952E\u590D\u5236\u884C\u4E5F\u6574\u6761\u6CBF\u7528\uFF08\u5DF2\u4FEE\uFF09", /\{\s*\.\.\.next\[i\],\s*rid,\s*c:\s*\[\.\.\.next\[i\]\.c\]\s*\}/.test(te));
+  const rp = strip(read("src/app/editor/business/rowParts.ts"));
+  ok("D1 duplicateRow \u8D70\u5171\u7528\u6784\u9020\uFF0C\u6784\u9020\u6574\u6761\u6CBF\u7528\uFF08{...source}\uFF09", /splitCopyOf\(source, rows, ridOfUserRow\(used\)\)/.test(te) && /\{\s*\.\.\.source,\s*rid,\s*c:\s*\[\.\.\.source\.c\]/.test(rp));
+  ok("D2 \u2605\u53F3\u952E\u590D\u5236\u884C\u4E5F\u8D70\u540C\u4E00\u6784\u9020\uFF08\u5DF2\u4FEE\uFF09", /splitCopyOf\(next\[i\], rows, rid\)/.test(te));
   ok("D3 \u4E0D\u518D\u6709\u53EA\u62FF { rid, c } \u7684\u590D\u5236\u884C", !/\{\s*rid,\s*c:\s*\[\.\.\.next\[i\]\.c\]\s*\}/.test(te));
 }
 {

@@ -40,7 +40,8 @@ import { extractContoursIntoNode } from "../contour/extract";
 import { allContours, frameIdOf, frameLabelOf, frameOfContour, framesKeyOf, framesOf, summarizeFrames, withFrameContours , hasImageUnderlay } from "../contour/frames";
 import { alignContourAtPoint } from "../contour/align";
 import { contourMismatchOf, rowsGroupsOf, sourcesOfNode } from "../flow/queries";
-import { bindingStateOf, manualBindPatch } from "../contour/row-binding";
+import { bindingStateOf, bindTotalOf, manualBindPatch } from "../contour/row-binding";
+import { findPart, mergePartRows, partBreakdownText, type MergedPart } from "../rowParts";
 import { C_NAME, C_QTY, C_SIZE } from "../contour/algo/aiRead";
 import { contourPathD, contourThumbViewBox } from "../contour/render";
 import { contourRectText, contourSizeText, removeContour, resizeContourMm, type ContourPropPatch } from "../contour/patch";
@@ -80,24 +81,31 @@ function contourName(contour: ContourData, index: number): string {
     return label || `轮廓 ${index + 1}`;
 }
 
-/** 绑定状态的短文案（列表里用） */
-/** 「绑定行」下拉的一个选项（平铺与按图分组共用一份）*/
-function rowOption(r: { rid: string; c: readonly string[] }) {
+/**
+ * 「绑定行」下拉的一个选项（平铺与按图分组共用一份）。
+ * ★ 2026-11-24 选项是**零件**（拆分行合成一个）：value = 零件身份；
+ *   拆过的显示「×6（4+2，共 2 行）」，老数据推断出来的加「推断」。没拆过的与以前逐字一样。
+ */
+function partOption(p: MergedPart) {
+    const r = p.row;
     const nm = String(r.c[C_NAME] ?? "").trim() || "(未命名)";
     const sz = String(r.c[C_SIZE] ?? "").trim();
     const q = String(r.c[C_QTY] ?? "").trim();
+    const qty = partBreakdownText(p) || (q ? `×${q}` : "");
     return (
-        <option key={r.rid} value={r.rid}>
-            {`${nm}${sz ? ` · ${sz}` : ""}${q ? ` ×${q}` : ""}`}
+        <option key={p.partKey} value={p.partKey}>
+            {`${nm}${sz ? ` · ${sz}` : ""}${qty ? ` ${qty}` : ""}${p.inferred ? " · 推断" : ""}`}
         </option>
     );
 }
 
-function bindText(contour: ContourData, rows: readonly unknown[]): { text: string; tone: "ok" | "warn" | "muted" } {
-    const state = bindingStateOf(contour, rows as never);
-    if (state.state === "unbound") return { text: "未配对", tone: "muted" };
-    if (state.state === "stale") return { text: "行已失效", tone: "warn" };
-    return { text: "已绑", tone: "ok" };
+/** 绑定状态的短文案 + 实时件数（列表里用；件数按上游行实时合计，表里改数量立刻跟着变）*/
+function bindText(contour: ContourData, rows: Parameters<typeof bindingStateOf>[1]): { text: string; tone: "ok" | "warn" | "muted"; qty: number } {
+    const state = bindingStateOf(contour, rows);
+    const stored = Number(contour.copyCount ?? 1) || 1;
+    if (state.state === "unbound") return { text: "未配对", tone: "muted", qty: stored };
+    if (state.state === "stale") return { text: "行已失效", tone: "warn", qty: stored };
+    return { text: state.part && state.part.rows.length > 1 ? `已绑 ${state.part.rows.length} 行` : "已绑", tone: "ok", qty: state.part?.total ?? stored };
 }
 
 export function ContourNode({ node }: NodeBodyProps) {
@@ -158,6 +166,11 @@ export function ContourNode({ node }: NodeBodyProps) {
         const seen = new Set<string>();
         return rowGroups.flatMap((g) => g.rows).filter((r) => (seen.has(r.rid) ? false : (seen.add(r.rid), true)));
     }, [rowGroups]);
+    /** ★ 2026-11-24 零件（拆分行合件，rowParts.mergePartRows 唯一实现）：下拉 / 手动绑定 / 按行生成都吃它 */
+    const parts = useMemo(() => mergePartRows(rows), [rows]);
+    const partGroups = useMemo(() => rowGroups.map((g) => ({ ...g, parts: mergePartRows(g.rows) })), [rowGroups]);
+    /** 当前轮廓绑的零件（老绑定指向零件里某一行也认）；下拉选中值与「已绑定 N 行」都看它 */
+    const activePart = active ? bindingStateOf(active, rows).part : null;
     /**
      * ★ 2026-11-16 口径定稿：**有没有底图，只问 image 口**（判据在 contour/frames.ts 单点定义）。
      *   它决定几何来源走哪条路：有底图=提取，无底图=按行生成。两者互斥，不再并存。
@@ -226,7 +239,7 @@ export function ContourNode({ node }: NodeBodyProps) {
      *   · 几何 points 一点不动（physicalWidth 是标定不是缩放）
      *   · 绑上之后，后续「提取轮廓」不会冲掉它（已绑定进 lockedIds）
      *
-     * @param rid 行身份；空串 = 解除绑定
+     * @param rid 零件身份（下拉选项的 value）；空串 = 解除绑定
      */
     const bindRow = (rid: string) => {
         if (!editable || !active) return;
@@ -236,13 +249,18 @@ export function ContourNode({ node }: NodeBodyProps) {
             setNotice("已解除与该行的绑定 · 名称与尺寸保留");
             return;
         }
-        const row = rows.find((r) => String((r as { rid?: string }).rid ?? "") === rid);
-        if (!row) {
+        const part = findPart(parts, rid);
+        if (!part) {
             setNotice("这一行已不在上游表里（可能被删或断线）");
             return;
         }
-        patchOne(active.id, manualBindPatch(row as never) as never);
-        setNotice("已绑定该行 · 名称/尺寸/数量按行生成（几何未改动）");
+        /* 绑的是零件：partRowId = 零件身份、数量 = 几行合计（拆分行 4+2 → 6）*/
+        patchOne(active.id, manualBindPatch(part.row) as never);
+        setNotice(
+            part.rows.length > 1
+                ? `已绑定该零件 · 共 ${part.rows.length} 行，合计 ${part.total}（${part.qtys.join("+")}）`
+                : "已绑定该行 · 名称/尺寸/数量按行生成（几何未改动）",
+        );
     };
 
     const selectContour = (id: string) => {
@@ -291,7 +309,8 @@ export function ContourNode({ node }: NodeBodyProps) {
             setNotice("这张卡已有底图 · 轮廓应从底图「提取」，不按行生成");
             return;
         }
-        const plan = planSynthFrames(rows.map((r) => ({ rid: r.rid, cells: r.c })));
+        /* 按零件生成（拆分行 4+2 只生成一条、件数 6；否则同一个零件会多出一条轮廓）*/
+        const plan = planSynthFrames(parts.map((p) => ({ rid: p.partKey, cells: p.row.c })));
         if (plan.frames.length === 0) {
             setNotice(
                 plan.skipped.length
@@ -456,8 +475,8 @@ export function ContourNode({ node }: NodeBodyProps) {
         if (busy || stats.pending === frames.length) return { text: "提取中", tone: "muted" as const };
         if (!stats.hasBind) return { text: `${stats.contours} 条 · ${frames.length} 图`, tone: "muted" as const };
         if (stats.withBox === 0) return { text: `已绑 ${stats.paired} · 无定位框`, tone: "warn" as const };
-        if (stats.unpaired === 0 && stats.skipped === 0) return { text: `已绑 ${stats.paired}/${stats.rows}`, tone: "ok" as const };
-        return { text: `已绑 ${stats.paired}/${stats.rows} · 未绑 ${stats.unpaired}`, tone: "warn" as const };
+        if (stats.unpaired === 0 && stats.skipped === 0) return { text: `已绑 ${stats.paired}/${stats.parts}`, tone: "ok" as const };
+        return { text: `已绑 ${stats.paired}/${stats.parts} · 未绑 ${stats.unpaired}`, tone: "warn" as const };
     })();
 
     const note = notice
@@ -592,7 +611,7 @@ export function ContourNode({ node }: NodeBodyProps) {
                                     )}
                                 </span>
                                 <b {...V}>{contourName(c, i)}</b>
-                                {c.copyCount && c.copyCount > 1 ? <em {...V}>×{c.copyCount}</em> : null}
+                                {bt.qty > 1 ? <em {...V}>×{bt.qty}</em> : null}
                                 <span className={`tone-${bt.tone}`} {...V}>{bt.text}</span>
                                 <button
                                     type="button"
@@ -717,7 +736,7 @@ export function ContourNode({ node }: NodeBodyProps) {
                         <Block
                             icon={CONTOUR_ICONS.LAYERS}
                             title="轮廓"
-                            extra={`${frameContours.length} 条${frames.length > 1 ? ` · 共 ${stats.contours}` : ""}${activeFrame?.bindSummary ? ` · 已绑 ${activeFrame.bindSummary.paired}/${activeFrame.bindSummary.rows}` : ""}`}
+                            extra={`${frameContours.length} 条${frames.length > 1 ? ` · 共 ${stats.contours}` : ""}${activeFrame?.bindSummary ? ` · 已绑 ${activeFrame.bindSummary.paired}/${bindTotalOf(activeFrame.bindSummary)}` : ""}`}
                             open={openLayers}
                             onToggle={() => setOpenLayers((v) => !v)}
                         >
@@ -750,7 +769,7 @@ export function ContourNode({ node }: NodeBodyProps) {
                                         <label {...V}>
                                             <span {...V}>绑定行</span>
                                             <select
-                                                value={String((active as { partRowId?: string }).partRowId ?? "")}
+                                                value={activePart?.partKey ?? String((active as { partRowId?: string }).partRowId ?? "")}
                                                 disabled={!editable}
                                                 title={
                                                     rows.length
@@ -762,13 +781,13 @@ export function ContourNode({ node }: NodeBodyProps) {
                                             >
                                                 <option value="">{rows.length ? "未绑定（选一行绑上）" : "没有可绑的行"}</option>
                                                 {/* ★ 2026-11-24 多张图的行按图分组（零件名常相似，平铺分不清归属）；只有一组时照旧平铺 */}
-                                                {rowGroups.length > 1
-                                                    ? rowGroups.map((g) => (
+                                                {partGroups.length > 1
+                                                    ? partGroups.map((g) => (
                                                           <optgroup key={g.ownerNodeId} label={`${g.title}（${g.rows.length} 行）`}>
-                                                              {g.rows.map(rowOption)}
+                                                              {g.parts.map(partOption)}
                                                           </optgroup>
                                                       ))
-                                                    : rows.map(rowOption)}
+                                                    : parts.map(partOption)}
                                             </select>
                                         </label>
                                         {textCell("名称", String(active.label ?? ""), (raw) => patchOne(active.id, { label: raw }))}
@@ -797,6 +816,14 @@ export function ContourNode({ node }: NodeBodyProps) {
                                         )}
                                     </div>
 
+                                    {/* ★ 2026-11-24 绑的是拆分零件 → 写明几行、合计与明细（只显示，不校验）*/}
+                                    {activePart && activePart.rows.length > 1 ? (
+                                        <div className="contour-meta" {...V}>
+                                            <span {...V}>已绑定</span>
+                                            <b {...V}>{`${activePart.rows.length} 行，合计 ${activePart.total}（${activePart.qtys.join("+")}）`}</b>
+                                            {activePart.inferred ? <em {...V}>推断</em> : null}
+                                        </div>
+                                    ) : null}
                                     {/* 核对表投递的两项信息（源项目显示在尺寸旁，不能少） */}
                                     <div className="contour-meta" {...V}>
                                         <span {...V}>核对表尺寸</span>

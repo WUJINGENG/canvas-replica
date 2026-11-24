@@ -48,6 +48,7 @@ import { columnWidth, protocolParamsOf } from "../../nodes/table/tableModel";
 import { beginResizeDrag } from "../../interaction/tableResize";
 import type { ReviewRow } from "../reviewRows";
 import { ridOfUserRow, newUserRow } from "../../nodes/table/tableModel";
+import { splitCopyOf } from "../rowParts";
 import { businessOf, withBusiness } from "../types";
 import { tableRowSourceOf, type TableRowSource } from "./tableRowSource";
 import { resolveSelectionRect, type CellPosition, type SelectionRect } from "./selection-rect";
@@ -1099,9 +1100,11 @@ export function TableEditorCore({
              *   → 判为"投影消失" → **重建核对表时被删掉**（用户实测）。
              *   口径依据：reviewRows.ts 的注释早写明「人工行/导入行/**复制行**：没有 src
              *   → 任何重算都不会删它」；tableModel.newUserRow（自有行标准做法）也只给 rid+c。
+             *
+             * ★ 2026-11-24 构造收进 rowParts.splitCopyOf（与行菜单「复制行」共用一份）：
+             *   顺带记 splitOf（用户定稿「复制行自动算拆分」），轮廓卡据此把 4+2 认成同一个零件。
              */
-            const copy: ReviewRow = { ...source, rid: ridOfUserRow(used), c: [...source.c] };
-            delete copy.src;
+            const copy = splitCopyOf(source, rows, ridOfUserRow(used));
             const nextRows = [...rows];
             nextRows.splice(rowIndex + 1, 0, copy);
             commitWithHistory(nextRows);
@@ -1791,16 +1794,10 @@ export function TableEditorCore({
                                           const rid = ridOfUserRow(used);
                                           used.add(rid);
                                           /*
-                                           * ★ 2026-11-20 修正两处（与 duplicateRow 同一口径）：
-                                           *   ① 整条浅拷贝（原来只拿 `{ rid, c }` → 丢 box/touched/edited
-                                           *      → 点行不高亮原图文字框）
-                                           *   ② **必须去掉 src**：复制行是自有行，不是上游投影。
-                                           *      继承 src 后仍指向图片节点，但 rid 是新号、上游没这条数据
-                                           *      → derive 判为"投影消失" → 重建核对表时被删掉（用户实测）。
+                                           * 与 duplicateRow 同一个构造（rowParts.splitCopyOf）：整条浅拷贝、去 src、记 splitOf。
+                                           * 零件身份按**复制前**的整表算（rows），连续复制同一行都指回原行。
                                            */
-                                          const copy = { ...next[i], rid, c: [...next[i].c] };
-                                          delete (copy as { src?: unknown }).src;
-                                          next.splice(i + 1, 0, copy);
+                                          next.splice(i + 1, 0, splitCopyOf(next[i], rows, rid));
                                       }
                                       commitWithHistory(next);
                                       setRowMenu(null);

@@ -15,7 +15,7 @@
  *   blob URL 也必须 revoke，否则同时开几个轮廓节点会一直涨。
  */
 import type { NodeModel } from "../../nodes/nodeModel";
-import type { ReviewRow } from "../reviewRows";
+import type { PartRow } from "../rowParts";
 import { setRun } from "../run";
 import { withBusiness, businessOf } from "../types";
 import { attachmentPreviewUrl } from "../upload";
@@ -59,7 +59,7 @@ export async function extractContoursIntoNode(args: {
     node: NodeModel;
     port: ContourNodePort;
     params?: ContourParams;
-    rowGroups?: readonly { imagePath: string; rows: readonly ReviewRow[] }[] | null;
+    rowGroups?: readonly { imagePath: string; rows: readonly PartRow[] }[] | null;
 }): Promise<ContourExtractOutcome> {
     const { node, port } = args;
     const rowGroups = args.rowGroups ?? [];

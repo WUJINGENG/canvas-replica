@@ -87,6 +87,8 @@ function tableConfigOf(node) {
       c: normalizeCells(Array.isArray(o.c) ? o.c : []),
       ...box ? { box } : {},
       ...touched && touched.length ? { touched } : {},
+      /* ★ 2026-11-24 拆分来源（同上，挑字段写法必须同步加）*/
+      ...typeof card.splitOf === "string" && card.splitOf.trim() ? { splitOf: card.splitOf.trim() } : {},
       ...src2 && src2.nodeId && src2.identity ? { src: src2 } : {},
       ...origin && origin.reviewNodeId && origin.rid ? { origin } : {}
     });
@@ -202,6 +204,7 @@ function sameRows(a, b) {
     if (x.src?.nodeId !== y.src?.nodeId || rowIdOf(x.src) !== rowIdOf(y.src)) return false;
     if (x.c.join("") !== y.c.join("")) return false;
     if (!!x.box !== !!y.box) return false;
+    if ((x.splitOf ?? "") !== (y.splitOf ?? "")) return false;
   }
   return true;
 }
@@ -222,7 +225,9 @@ var derive = (node, sources, ctx) => {
         rowId: String(payload.rid ?? source.identity),
         ...Array.isArray(payload.box) && payload.box.length === 4 ? { box: [payload.box[0], payload.box[1], payload.box[2], payload.box[3]] } : {},
         /* ★ 手改列标记随行流动：丢了它，核对表重建后手改会被材料补全覆盖 */
-        ...Array.isArray(payload.touched) && payload.touched.length ? { touched: payload.touched.map((n) => Number(n)).filter((n) => Number.isFinite(n)) } : {}
+        ...Array.isArray(payload.touched) && payload.touched.length ? { touched: payload.touched.map((n) => Number(n)).filter((n) => Number.isFinite(n)) } : {},
+        /* ★ 2026-11-24 拆分来源随行流动（核对表与真身同一个 rid 空间，原样带）*/
+        ...payload.splitOf ? { splitOf: String(payload.splitOf) } : {}
       });
     }
   }
@@ -249,7 +254,9 @@ var derive = (node, sources, ctx) => {
       const nextCard = {
         ...cur,
         src,
-        ...cur.box ? {} : seed.box ? { box: seed.box } : {}
+        ...cur.box ? {} : seed.box ? { box: seed.box } : {},
+        /* 拆分来源与 box 同属"绑定关系"：本行还没有时从真身补上 */
+        ...cur.splitOf ? {} : seed.splitOf ? { splitOf: seed.splitOf } : {}
       };
       next[at] = nextCard;
       usedRids.add(seed.rid);
@@ -260,7 +267,8 @@ var derive = (node, sources, ctx) => {
         src,
         ...seed.box ? { box: seed.box } : {},
         /* ★ 手改列标记来自真身（图片/图纸节点），新表第一次铺行时一并带到行上 */
-        ...seed.touched && seed.touched.length ? { touched: seed.touched } : {}
+        ...seed.touched && seed.touched.length ? { touched: seed.touched } : {},
+        ...seed.splitOf ? { splitOf: seed.splitOf } : {}
       });
     }
     usedRids.add(seed.rid);
@@ -349,10 +357,11 @@ function cardsOf(result) {
 }
 {
   const te = read("src/app/editor/business/table/TableEditorCore.tsx");
-  ok("C1 duplicateRow \u6574\u6761\u62F7\u8D1D", /\{\s*\.\.\.source,\s*rid:\s*ridOfUserRow\(used\),\s*c:\s*\[\.\.\.source\.c\]\s*\}/.test(te));
-  ok("C2 \u2605duplicateRow \u5220\u6389 src", /delete copy\.src;/.test(te));
-  ok("C3 \u53F3\u952E\u590D\u5236\u884C\u6574\u6761\u62F7\u8D1D", /const copy = \{\s*\.\.\.next\[i\],\s*rid,\s*c:\s*\[\.\.\.next\[i\]\.c\]\s*\};/.test(te));
-  ok("C4 \u2605\u53F3\u952E\u590D\u5236\u884C\u4E5F\u5220 src", /delete \(copy as \{ src\?: unknown \}\)\.src;/.test(te));
+  const rp = read("src/app/editor/business/rowParts.ts");
+  ok("C1 \u6784\u9020\u6574\u6761\u62F7\u8D1D", /\{\s*\.\.\.source,\s*rid,\s*c:\s*\[\.\.\.source\.c\]/.test(rp));
+  ok("C2 \u2605\u6784\u9020\u5220\u6389 src", /delete copy\.src;/.test(rp));
+  ok("C3 duplicateRow \u8D70\u5171\u7528\u6784\u9020", /splitCopyOf\(source, rows, ridOfUserRow\(used\)\)/.test(te));
+  ok("C4 \u2605\u53F3\u952E\u590D\u5236\u884C\u4E5F\u8D70\u5171\u7528\u6784\u9020", /splitCopyOf\(next\[i\], rows, rid\)/.test(te));
 }
 {
   const tm = read("src/app/editor/nodes/table/tableModel.ts");

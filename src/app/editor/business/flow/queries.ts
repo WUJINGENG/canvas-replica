@@ -12,6 +12,7 @@ import type { NodeModel } from "../../nodes/nodeModel";
 import { COL } from "../reviewRows";
 import type { ConnectionModel } from "../../nodes/demoConnections";
 import type { ReviewRow } from "../reviewRows";
+import type { PartRow } from "../rowParts";
 import { businessOf } from "../types";
 import { filterBuckets, isExcluded, pickRows, type RowSelection } from "../layout/buckets";
 import { framesKeyOf } from "../contour/frames";
@@ -78,8 +79,8 @@ export type RowsGroup = {
     title: string;
     /** 真身作为底图连进来时的路径（= 帧的 source.path）；真身不是本节点底图 → 空串 */
     imagePath: string;
-    /** 这一组的行（rid 去重，保持来源顺序）*/
-    rows: ReviewRow[];
+    /** 这一组的行（rid 去重，保持来源顺序）；带零件身份（拆分行合件用，见 business/rowParts.ts）*/
+    rows: PartRow[];
 };
 
 /**
@@ -109,10 +110,10 @@ export function rowsGroupsOf(nodes: readonly NodeModel[], sources: readonly Flow
     for (const [owner, list] of byOwner) {
         const producer = list.find((s) => s.fromNodeId !== owner)?.fromNodeId ?? owner;
         const seen = new Set<string>();
-        const rows: ReviewRow[] = [];
+        const rows: PartRow[] = [];
         for (const s of list) {
             if (s.fromNodeId !== producer) continue;
-            const payload = s.payload as { rid?: string; c?: string[]; box?: number[] };
+            const payload = s.payload as { rid?: string; c?: string[]; box?: number[]; partKey?: string; partInferred?: boolean };
             const rid = String(payload.rid ?? s.identity);
             if (!rid || seen.has(rid)) continue;
             seen.add(rid);
@@ -120,6 +121,8 @@ export function rowsGroupsOf(nodes: readonly NodeModel[], sources: readonly Flow
                 rid,
                 c: (payload.c ?? []).slice(),
                 ...(Array.isArray(payload.box) && payload.box.length === 4 ? { box: payload.box as ReviewRow["box"] } : {}),
+                ...(payload.partKey ? { partKey: String(payload.partKey) } : {}),
+                ...(payload.partInferred ? { partInferred: true } : {}),
             });
         }
         if (!rows.length) continue;
@@ -473,9 +476,11 @@ export function layoutModelOf(
     for (const s of rowSources) {
         if (s.sourceKind !== "rows") continue;
         hasRows = true;
-        const payload = s.payload as { rid?: string; c?: string[] };
+        const payload = s.payload as { rid?: string; c?: string[]; partKey?: string };
         const cells = payload.c ?? [];
         const rid = String(payload.rid ?? s.identity);
+        /* ★ 2026-11-24 零件身份：拆分出来的行（4+2）共用原行那条轮廓的几何，数量各算各的 */
+        const partKey = String(payload.partKey ?? "").trim();
         const category = String(cells[COL.category] ?? "").trim() || "未分类";
         const name = String(cells[COL.name] ?? "").trim();
         /* 子部件名称：用来匹配几何（DXF 的 pieceName 写在这一列）*/
@@ -505,10 +510,11 @@ export function layoutModelOf(
         /*
          * 几何匹配顺序（2026-11-11）：
          *   ① **行身份**（rid）—— 轮廓绑定的行，最可靠
+         *   ①' **零件身份**（partKey）—— 拆分行：轮廓绑的是零件（原行 rid），兄弟行按它拿同一份几何
          *   ② **子部件名称**（partName）—— DXF 的 pieceName 写在这一列
-         * 两者都没有 → 该行算缺几何（不猜）
+         * 都没有 → 该行算缺几何（不猜）
          */
-        const hit = geoByRid.get(rid) ?? (partName ? geoByName.get(partName) : undefined);
+        const hit = geoByRid.get(rid) ?? (partKey ? geoByRid.get(partKey) : undefined) ?? (partName ? geoByName.get(partName) : undefined);
 
         let group = groups.get(key);
         if (!group) {

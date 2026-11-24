@@ -76,7 +76,8 @@ eq("没有行身份就不写（不把空数量猜成 1 件）", /if \(!rid\) ret
 eq("manualBindPatch 走 buildApplyPatch（不自己拼字段）", /return buildApplyPatch\(\{/.test(binding), true, "");
 eq("它写 rowId（→ partRowId）", /rowId: part\.rowId,/.test(binding), true, "");
 eq("它写 unit=ROW_UNIT（cm，与自动配对同口径）", /unit: ROW_UNIT,/.test(binding), true, "");
-eq("卡片绑定走 patchOne 唯一写路径", /patchOne\(active\.id, manualBindPatch\(row as never\)/.test(node), true, "");
+// ★ 2026-11-24 拆分行合件：绑的是零件代表行（rid = 零件身份、数量 = 合计），写路径不变
+eq("卡片绑定走 patchOne 唯一写路径", /patchOne\(active\.id, manualBindPatch\(part\.row\)/.test(node), true, "");
 eq("解除绑定只清身份、保留已写入数据", /patchOne\(active\.id, \{ partRowId: "" \}/.test(node), true, "");
 
 console.log("\n── 五、未绑定不进排样（删名称回退）──");

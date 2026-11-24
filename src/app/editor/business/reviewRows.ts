@@ -40,6 +40,8 @@ export type ReviewRow = {
      * 删核对表重建/复制行换 rid 后会与行失联 → 手改被覆盖，已下沉到行上。
      */
     touched?: number[];
+    /** ★ 2026-11-24 拆分来源（同表 rid），与 TableRowCard.splitOf 同义；见 business/rowParts.ts */
+    splitOf?: string;
     /**
      * 来源指针（**只有用料表的行才有**）：指向"这行来自哪张核对表的哪一行"。
      * 作用：连体同步按它对齐（核对表改/删 → 用料表跟）；点行按它回溯高亮模板图；

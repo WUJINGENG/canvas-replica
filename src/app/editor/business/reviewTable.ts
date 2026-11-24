@@ -73,8 +73,9 @@ export function seedReviewTable(node: NodeModel): NodeModel {
     if (!needColumns && !needWidths) return node;
 
     const nextColumns = needColumns ? REVIEW_HEADERS.slice() : cfg.columns;
+    /* 整条搬（box / src / touched / splitOf 都是行的一部分），只按新列数补/截 c */
     const nextCards = cfg.rowCards.map((card) => ({
-        rid: card.rid,
+        ...card,
         c: nextColumns.map((_c, i) => String(card.c[i] ?? "")),
     }));
 
