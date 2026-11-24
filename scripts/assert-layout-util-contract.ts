@@ -1,5 +1,5 @@
 /**
- * assert-layout-util-contract.ts —— 排版利用率「契约」断言（2026-11-24，第 1+2 步）
+ * assert-layout-util-contract.ts —— 排版利用率「契约」断言（2026-11-24，第 1+2+3 步）
  *
  * 用户定稿：
  *   ① 算不出 / 算出离谱值 → 变换卡写明原因，不再静默丢弃
@@ -79,48 +79,95 @@ for (const doc of ["KS1271", "KS1075", "KS1076", "KS1077"]) {
     ok(`A ${doc} 用量单位 = 张`, units.every((u) => u === "张"), String(units));
 }
 
-/* ══════ B KS1315 头层牛皮（nestfab，无 costproContainers）══════ */
+/* ══════ B KS1315 头层牛皮（nestfab，无 costproContainers）══════
+ * 2026-11-24 用户定稿：满皮 = 整张面积×10.76÷满皮当量；没排满（NestFab 实际最后一张）
+ *   = 零件面积×10.76÷满皮当量÷填充密度；只排了一张也算最后一张。
+ * 真实数据（2026-11-24 重排后从用户电脑读取）：皮1 12 件 / 皮2 11 件。 */
 console.log("\n[B] KS1315 头层牛皮");
+const FULL95 = 825 / (95 * 10);
+const sfFull = (sheetMm2: number) => (sheetMm2 / 1e6) * 10.76 / FULL95;
+const sfLast = (partMm2: number, fill: number) => (partMm2 / 1e6) * 10.76 / FULL95 / (fill / 100);
+/** 模拟新后端：按给定的实际出板位次标 nestOrder，排了件且位次最大者 isLast */
+const withOrder = (g: Graph, orders: number[]) => {
+    const plates = firstResult(g).costproPlates as any[];
+    plates.forEach((p, i) => (p.nestOrder = orders[i]));
+    const usedOrders = plates.filter((p) => p.items > 0).map((p) => p.nestOrder);
+    plates.forEach((p) => (p.isLast = p.items > 0 && p.nestOrder === Math.max(...usedOrders)));
+    return g;
+};
 {
     const g = FIX.KS1315;
+    const [h1, h2] = firstResult(g).costproPlates as any[];
     ok("B0 真实结果确实没有 costproContainers（nestfab）", !("costproContainers" in firstResult(g)));
-    const { suggestions, issues } = readLayoutUtil(produce(g));
-    ok("B1 有 1 条建议、无原因", suggestions.length === 1 && issues.length === 0, JSON.stringify(issues));
-    const s = suggestions[0];
-    ok("B2 利用率 = 71.40%", !!s && (s.util * 100).toFixed(2) === "71.40", String(s?.util));
-    const p = payloads(g)[0];
-    ok("B3 用量单位 = SF", p.usageUnit === "SF", String(p.usageUnit));
-    ok("B4 用量 ≈ 86.42 SF（真实面积 3.783 + 3.848 m²，皮 2 按密度 82.94% 打折）", near(p.usage!, 86.42, 5e-4), String(p.usage));
-    ok("B5 算式写明按真实面积", /真实面积/.test(String(p.usageFormula)) && /3\.783m²/.test(String(p.usageFormula)));
-    console.log(`  修前 31.35（SF÷张，被静默丢弃）→ 修后 ${(s.util * 100).toFixed(2)}%｜${p.usageFormula}`);
 
-    /* B6 导入了第 3 张皮但没排件 → 不计入，数值不变 */
-    const g2 = clone(g);
-    const r2 = firstResult(g2);
-    r2.costproPlates.push({ index: 3, name: "皮 3", items: 0, parts: [], isLast: false, sheetAreaMm2: 4000000 });
-    const s2 = readLayoutUtil(produce(g2)).suggestions[0];
-    ok("B6 空皮不进用量（仍 71.40%）", !!s2 && (s2.util * 100).toFixed(2) === "71.40", String(s2?.util));
-    ok("B6' 算式注明空皮不计", /另有 1 张皮没排件/.test(String(payloads(g2)[0].usageFormula)));
+    /* B1 库里的现存结果是旧后端产的（没有 NestFab 实际顺序）→ 不猜，给原因让重排 */
+    const r0 = readLayoutUtil(produce(g));
+    ok("B1 旧结果（无 nestOrder）→ 0 建议 1 原因，提示重排",
+        r0.suggestions.length === 0 && r0.issues.length === 1 && r0.issues[0].code === "usage" && /实际出板顺序/.test(r0.issues[0].reason) && /重排/.test(r0.issues[0].reason),
+        JSON.stringify(r0.issues));
 
-    /* B7 isLast 落在空皮上 → 末张按入参顺序取最后一张排了件的（与修前同口径），数值不变 */
-    const g3 = clone(g2);
-    const r3 = firstResult(g3);
-    r3.costproPlates[1].isLast = false;
-    r3.costproPlates[2].isLast = true;
-    const s3 = readLayoutUtil(produce(g3)).suggestions[0];
-    ok("B7 isLast 在空皮上 → 末张取最后一张排了件的", !!s3 && (s3.util * 100).toFixed(2) === "71.40", String(s3?.util));
+    /* B2 新后端：实际顺序 皮1→皮2（皮2 没排满）*/
+    const gA = withOrder(clone(g), [1, 2]);
+    const expA = sfFull(h1.sheetAreaMm2) + sfLast(h2.partAreaMm2, h2.fillDensity);
+    const pA = payloads(gA)[0];
+    const sA = readLayoutUtil(produce(gA)).suggestions[0];
+    ok("B2 用量 = 皮1 整张 + 皮2 零件÷密度", near(pA.usage!, expA, 1e-9), `${pA.usage} vs ${expA}`);
+    ok("B3 用量单位 = SF", pA.usageUnit === "SF", String(pA.usageUnit));
+    /* 分子 Σ(实际用量×行利用率) 与排版顺序无关（13 行 Σ = 61.7043 SF）*/
+    const actual = sA ? sA.util * pA.usage! : NaN;
+    ok("B4 利用率 = 分子 61.7043 SF ÷ 排版用量", near(actual, 61.7043, 1e-5), `${actual}`);
+    ok("B5 算式写明 满皮整张 / 没排满零件÷密度",
+        /#1 整张3\.783m²（满皮）/.test(String(pA.usageFormula)) && /#2 零件1\.561m²÷密度81\.4%（没排满·最后一张）/.test(String(pA.usageFormula)),
+        String(pA.usageFormula));
+    console.log(`  实际顺序 皮1→皮2：${pA.usage!.toFixed(2)} SF，利用率 ${(sA.util * 100).toFixed(2)}%｜${pA.usageFormula}`);
+
+    /* B6 导入了第 3 张皮但没排件 → 不计入、也不是最后一张，数值不变 */
+    const g2 = clone(gA);
+    firstResult(g2).costproPlates.push({ index: 3, name: "皮 3", items: 0, parts: [], nestOrder: 3, isLast: false, sheetAreaMm2: 4000000 });
+    const p2 = payloads(g2)[0];
+    ok("B6 空皮不进用量（数值不变）", near(p2.usage!, expA, 1e-9), String(p2.usage));
+    ok("B6' 算式注明空皮不计", /另有 1 张皮没排件/.test(String(p2.usageFormula)));
+
+    /* B7 NestFab 重排：实际顺序 皮2→皮1（入参第 1 张才是没排满的最后一张）→ 按实际顺序算 */
+    const gB = withOrder(clone(g), [2, 1]);
+    const expB = sfLast(h1.partAreaMm2, h1.fillDensity) + sfFull(h2.sheetAreaMm2);
+    const pB = payloads(gB)[0];
+    ok("B7 实际顺序 皮2→皮1 → 皮1 按零件÷密度、皮2 按整张", near(pB.usage!, expB, 1e-9) && /#1 零件/.test(String(pB.usageFormula)), `${pB.usage} vs ${expB}`);
+    ok("B7' 分子不变、利用率 = 分子 ÷ 新用量", near(pB.util! * pB.usage!, actual, 1e-9), `${pB.util}`);
+    console.log(`  实际顺序 皮2→皮1：${pB.usage!.toFixed(2)} SF，利用率 ${((actual / expB) * 100).toFixed(2)}%`);
+
+    /* B8 只排了一张、没排满 → 它就是最后一张（旧结果也成立：与顺序无关）*/
+    const gC = clone(g);
+    const rC = firstResult(gC);
+    rC.costproPlates = [rC.costproPlates[1]];
+    delete rC.costproPlates[0].isLast;
+    const pC = payloads(gC)[0];
+    const expC = sfLast(h2.partAreaMm2, h2.fillDensity);
+    ok("B8 只排一张没排满 → 零件面积÷密度", near(pC.usage!, expC, 1e-9) && /没排满·最后一张/.test(String(pC.usageFormula)), `${pC.usage} vs ${expC}`);
+
+    /* B9 两张皮只排了一张（第 2 张空）、旧结果无顺序 → 排了件的那张即最后一张 */
+    const gD = clone(g);
+    const rD = firstResult(gD);
+    rD.costproPlates = [rC.costproPlates[0], { index: 2, name: "皮 2", items: 0, parts: [], isLast: true, sheetAreaMm2: 4000000 }];
+    const pD = payloads(gD)[0];
+    ok("B9 只有一张排了件（空皮上标了 isLast 也不认）→ 仍按那张零件÷密度", near(pD.usage!, expC, 1e-9), `${pD.usage} vs ${expC}`);
 }
 
 /* ══════ C 算不出 → 原因（不再静默）══════ */
 console.log("\n[C] 算不出必须给原因");
 {
-    /* C1 牛皮缺真实面积（旧结果）→ usage 原因，点名哪张皮 */
-    const g = clone(FIX.KS1315);
+    /* C1 牛皮满皮缺真实面积 → usage 原因，只点名满皮（没排满那张按零件面积算，不需要整张面积）*/
+    const g = withOrder(clone(FIX.KS1315), [1, 2]);
     for (const p of firstResult(g).costproPlates) delete p.sheetAreaMm2;
     const { suggestions, issues } = readLayoutUtil(produce(g));
     ok("C1 缺皮面积 → 0 建议 1 原因", suggestions.length === 0 && issues.length === 1);
-    ok("C1' 原因 = usage，点名 sheetAreaMm2", issues[0]?.code === "usage" && /第 1、2 张皮缺真实面积/.test(issues[0]?.reason ?? ""), issues[0]?.reason);
+    ok("C1' 原因 = usage，只点名满皮第 1 张", issues[0]?.code === "usage" && /第 1 张皮缺真实面积/.test(issues[0]?.reason ?? ""), issues[0]?.reason);
     ok("C1'' 绝不落回按张算", !payloads(g).some((p) => p.util != null));
+    /* C1b 最后一张缺填充密度 → 原因，不当满皮算 */
+    const g1b = withOrder(clone(FIX.KS1315), [1, 2]);
+    delete firstResult(g1b).costproPlates[1].fillDensity;
+    const i1b = readLayoutUtil(produce(g1b)).issues;
+    ok("C1b 最后一张缺填充密度 → 原因", i1b.length === 1 && /最后一张（第 2 张）缺零件面积或填充密度/.test(i1b[0].reason), JSON.stringify(i1b));
 
     /* C2 牛皮按卷材模式 → 单位不符原因 */
     const g2 = clone(FIX.KS1315);
@@ -141,7 +188,7 @@ console.log("\n[C] 算不出必须给原因");
     ok("C4 缺 costproPlateL → 原因", i4.length === 3 && i4.every((i) => /costproPlateL/.test(i.reason)), JSON.stringify(i4));
 
     /* C5 行利用率全空 → needsUtilInput 原因 */
-    const g5 = clone(FIX.KS1315);
+    const g5 = withOrder(clone(FIX.KS1315), [1, 2]);
     for (const n of g5.nodes) for (const rc of n.params?.protocolParams?.table?.rowCards ?? []) rc.c[COL.utilization] = "";
     const i5 = readLayoutUtil(produce(g5)).issues;
     ok("C5 缺利用率 → needsUtilInput", i5.length === 1 && i5[0].code === "needsUtilInput", JSON.stringify(i5));
@@ -182,9 +229,10 @@ console.log("\n[C] 算不出必须给原因");
 console.log("\n[D] candidate / 最终 同路径");
 {
     const bins = [
-        { index: 1, name: "皮 1", partCount: 1, utilization: 38.8, fillDensity: 79.5, nestLengthMm: 900, partAreaMm2: 1468577, sheetAreaMm2: 3783030, hasOffcut: true },
-        { index: 2, name: "皮 2", partCount: 1, utilization: 81.6, fillDensity: 82.9, nestLengthMm: 1781, partAreaMm2: 3140527, sheetAreaMm2: 3848017, hasOffcut: true },
-        { index: 3, name: "皮 3", partCount: 0, utilization: 0, fillDensity: 0, nestLengthMm: 0, partAreaMm2: 0, sheetAreaMm2: 4000000, hasOffcut: false },
+        /* 后端按 NestFab 实际出板顺序标：皮1 nestID=2（最后一张）、皮2 nestID=1、空皮 3 */
+        { index: 1, nestOrder: 2, isLast: true, name: "皮 1", partCount: 1, utilization: 38.8, fillDensity: 79.5, nestLengthMm: 900, partAreaMm2: 1468577, sheetAreaMm2: 3783030, hasOffcut: true },
+        { index: 2, nestOrder: 1, isLast: false, name: "皮 2", partCount: 1, utilization: 81.6, fillDensity: 82.9, nestLengthMm: 1781, partAreaMm2: 3140527, sheetAreaMm2: 3848017, hasOffcut: true },
+        { index: 3, nestOrder: 3, isLast: false, name: "皮 3", partCount: 0, utilization: 0, fillDensity: 0, nestLengthMm: 0, partAreaMm2: 0, sheetAreaMm2: 4000000, hasOffcut: false },
     ];
     const ctx = stripContextOf({ mode: "sheets", binWidth: 2720, binLength: 1840, edgeSpacingMm: 5 } as NestingRequest);
     const finalRaw = {
@@ -206,14 +254,17 @@ console.log("\n[D] candidate / 最终 同路径");
     };
     const fin = normalizeOutcome(finalRaw, ctx, ["rA", "rB"]);
     const cand = normalizeOutcome(resultLikeOfEvent(event), ctx, ["rA", "rB"]);
-    const pick = (o: typeof fin) => (o?.costproPlates ?? []).map((p) => [p.items, p.sheetAreaMm2, p.fillDensity, p.isLast]);
+    const pick = (o: typeof fin) => (o?.costproPlates ?? []).map((p) => [p.items, p.sheetAreaMm2, p.fillDensity, p.isLast, p.nestOrder]);
     ok("D1 两条路径的逐张数据一致（件数/真实面积/密度/末张）", JSON.stringify(pick(fin)) === JSON.stringify(pick(cand)), JSON.stringify([pick(fin), pick(cand)]));
     const use = (o: typeof fin) =>
         layoutUsageOf({ category: "头层牛皮", mode: "sheets", stripUsedMm: 0, plateL: 1840, sheets: 3, plates: o?.costproPlates ?? [], hideVersion: 95 });
     const uf = use(fin);
     const uc = use(cand);
     ok("D2 两条路径算出同一个 SF 用量", uf.ok && uc.ok && near(uf.value, uc.value), JSON.stringify([uf, uc]));
-    ok("D3 空的第 3 张皮不计（isLast 在空皮上 → 末张取皮 2 打折）", uf.ok && /另有 1 张皮没排件/.test(uf.formula) && /#2 3\.848m²×密度82\.9%/.test(uf.formula), uf.ok ? uf.formula : uf.reason);
+    ok("D3 后端 isLast/nestOrder 原样透传（不再按数组末尾覆盖）", JSON.stringify(pick(fin).map((x) => [x[3], x[4]])) === JSON.stringify([[true, 2], [false, 1], [false, 3]]), JSON.stringify(pick(fin)));
+    ok("D4 皮1（实际最后一张）按零件÷密度、皮2 满皮、空皮 3 不计",
+        uf.ok && /另有 1 张皮没排件/.test(uf.formula) && /#1 零件1\.469m²÷密度79\.5%/.test(uf.formula) && /#2 整张3\.848m²（满皮）/.test(uf.formula),
+        uf.ok ? uf.formula : uf.reason);
 }
 
 console.log(`\n[利用率契约] 通过 ${pass} 条，失败 ${fail} 条`);

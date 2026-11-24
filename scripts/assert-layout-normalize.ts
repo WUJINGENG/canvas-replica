@@ -173,9 +173,10 @@ const square = (x: number, y: number): number[][] => [
         ],
         /* 后端 nestStats.js:104-123 的 bins 形状（利用率/密度都是百分数）*/
         bins: [
-            { index: 1, name: "Sheet 1", partCount: 1, utilization: 88.5, fillDensity: 91.2,
+            /* 后端按引擎实际出板顺序标：入参第 1 张实际是第 2 个出板 → 它是最后一张 */
+            { index: 1, nestOrder: 2, isLast: true, name: "Sheet 1", partCount: 1, utilization: 88.5, fillDensity: 91.2,
               nestLengthMm: 150, partAreaMm2: 2000000, sheetAreaMm2: 2440000, hasOffcut: true },
-            { index: 2, name: "Sheet 2", partCount: 1, utilization: 12.3, fillDensity: 20,
+            { index: 2, nestOrder: 1, isLast: false, name: "Sheet 2", partCount: 1, utilization: 12.3, fillDensity: 20,
               nestLengthMm: 35, partAreaMm2: 105000, sheetAreaMm2: 2440000, hasOffcut: true },
         ],
     };
@@ -203,8 +204,9 @@ const square = (x: number, y: number): number[][] => [
     eq("板0 hasOffcut 透传", p0?.hasOffcut, true, "nestStats.js:103");
     eq("板0 name 透传", p0?.name, "Sheet 1", "nestStats.js:106");
 
-    /* isLast 兜底 = 入参最后一张（官方 nestID 未透传，WoodPage.jsx:469 同款兜底）*/
-    eq("isLast 只标最后一张", [p0?.isLast, p1?.isLast], [false, true], "WoodPage.jsx:469 兜底口径");
+    /* isLast / nestOrder = 后端按实际出板顺序标的，原样透传（2026-11-24 起前端不再按数组末尾覆盖）*/
+    eq("isLast 原样透传（实际最后一张是入参第 1 张）", [p0?.isLast, p1?.isLast], [true, false], "nestStats.js isLast");
+    eq("nestOrder 原样透传", [p0?.nestOrder, p1?.nestOrder], [2, 1], "nestStats.js nestOrder");
 
     /* 整体 utilization 仍是 0~1 小数（与板级百分数**不同口径**，别混）*/
     /* ★ 口径修正：NestingOutcome **不再带 utilization**

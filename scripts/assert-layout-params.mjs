@@ -46,7 +46,8 @@ function paramsHashOf(params, mode, containerCount) {
       params.spacing,
       params.margin,
       params.rotations,
-      params.timeLimitSec,
+      layoutTimeLimitSec(params),
+      // ★ 唯一出口（不是裸 params.timeLimitSec）
       params.sets,
       containerCount
     ].join("|")
@@ -86,11 +87,6 @@ function buildNestingRequest(input) {
   } else {
     binW = Math.max(1, params.binWidth);
     binL = isSheets ? Math.max(1, params.binLength) : binW;
-    if (isSheets && binW > binL) {
-      const t = binW;
-      binW = binL;
-      binL = t;
-    }
   }
   if (params.engine === "nestfab" && mode === "strip") {
     return {
@@ -162,6 +158,9 @@ function buildNestingRequest(input) {
      *  但传给后端的 binLength 是 binWidth（solver.worker.ts:366）—— 两者必须分开存。 */
     materialLengthMm: Math.max(1, params.binLength),
     spacing: Math.max(0, params.spacing),
+    /* ★ 套数显式发给后端（件数已乘过它，后端无法反推），并要求结果回显 ——
+       producer 算反写要用它把"排版用量(N套)"换算到与净用量(单套)同单位。 */
+    sets: Math.max(1, Math.round(params.sets) || 1),
     /* ★ 边距字段名是 edgeSpacingMm（不是 margin）—— nestfabStreamService.js:87 / sparrowNativeService.js:372
        ★ 用户拍板（2026-11-09 选 A「跟源项目等价」）：
          源项目容器模式**照传用户边距**（solver.worker.ts:626 `edgeSpacingMm: EDGE_SPACING_MM`），
@@ -169,7 +168,8 @@ function buildNestingRequest(input) {
          所以这里也照传原值 —— 与源项目行为逐位一致（含那个 edge 偏移）。 */
     edgeSpacingMm: Math.max(0, params.margin),
     rotations: rotationsOf(params.rotations),
-    timeLimitSec: params.timeLimitSec,
+    /* ★ 时限唯一出口：按当前引擎取它自己那份挡位（老数据带错值也在这里被纠正）*/
+    timeLimitSec: layoutTimeLimitSec(params),
     mode,
     engine: params.engine,
     ...sheetStock !== void 0 ? { sheetStock } : {},
@@ -202,6 +202,48 @@ function boundsOf(points) {
   }
   if (!Number.isFinite(minX)) return { w: 0, h: 0 };
   return { w: maxX - minX, h: maxY - minY };
+}
+var TIME_PRESETS_BY_ENGINE = {
+  sparrow: [
+    ["fast", "\u5FEB\u901F", 150],
+    ["standard", "\u6807\u51C6", 300],
+    ["deep", "\u6DF1\u5EA6", 600]
+  ],
+  nestfab: [
+    ["fast", "\u5FEB\u901F", 30],
+    ["standard", "\u6807\u51C6", 60],
+    ["deep", "\u6DF1\u5EA6", 90]
+  ]
+};
+var TIME_PRESETS = TIME_PRESETS_BY_ENGINE.sparrow;
+function timePresetsOf(engine) {
+  return TIME_PRESETS_BY_ENGINE[engine] ?? TIME_PRESETS_BY_ENGINE.sparrow;
+}
+function timeLimitSecOf(engine, preset) {
+  const table = timePresetsOf(engine);
+  return table.find(([k]) => k === preset)?.[2] ?? table[1][2];
+}
+function timePresetOf(engine, sec) {
+  const table = timePresetsOf(engine);
+  const target = Math.max(1, Number(sec) || 0);
+  let key = table[1][0];
+  let best = Infinity;
+  for (const [k, , v] of table) {
+    const d = Math.abs(Math.log(target / v));
+    if (d < best) {
+      best = d;
+      key = k;
+    }
+  }
+  return key;
+}
+function timePresetForKey(params) {
+  const engine = params.engine === "nestfab" ? "nestfab" : "sparrow";
+  return params.timePresetByEngine?.[engine] ?? timePresetOf(engine, params.timeLimitSec);
+}
+function layoutTimeLimitSec(params) {
+  const engine = params.engine === "nestfab" ? "nestfab" : "sparrow";
+  return timeLimitSecOf(engine, timePresetForKey(params));
 }
 
 // scripts/assert-layout-params.ts

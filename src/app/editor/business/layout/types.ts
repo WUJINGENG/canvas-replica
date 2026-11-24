@@ -224,7 +224,7 @@ export type NestingPlacementOut = {
  * 只保留画布与后续导出真正需要的字段，字段名与源项目一致。
  */
 export type NestingPlateMeta = {
-    /** 编号（1 起；后端 bins[].index = 入参顺序）*/
+    /** 编号（1 起；后端 bins[].index = 入参顺序；实际出板位次见 nestOrder）*/
     index: number;
     /** 板名（'Sheet 1' / '皮 1'）*/
     name?: string;
@@ -252,10 +252,14 @@ export type NestingPlateMeta = {
     /** 这张板有没有余料（已用区域 < 整板；后端 hasOffcut 统一算）*/
     hasOffcut?: boolean;
     /**
-     * 是否"官方位次的最后一张"（牛皮用量按它的填充密度打折）。
-     * ⚠ 未定位：后端 bins[].index 是入参顺序，NestFab 重排板序后的官方 nestID
-     *   没有透传进最终结果 → 这里先用"入参最后一张"（与源项目对旧后端的兜底一致，
-     *   WoodPage.jsx:469），拿到官方编号后再升级判据。
+     * 引擎**实际出板位次**（后端 nestStats.js 产：NestFab 容器模式 = 官方 nestID，
+     * 其它来源 = index）。有它 = 新后端，isLast 可信；旧结果没有。
+     */
+    nestOrder?: number;
+    /**
+     * 后端标的"最后一张"（排了件的板里 nestOrder 最大的那张；只排一张即它）。
+     * 原样透传，前端不按数组末尾猜。**消费方不要直接读**：一律走
+     * metrics.lastSheetOf / markLastSheet（标题、牛皮用量同一判据）。
      */
     isLast?: boolean;
 };

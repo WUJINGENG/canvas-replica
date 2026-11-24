@@ -18508,23 +18508,78 @@ function contourBaseWidth(imageWidth) {
 // src/app/editor/business/contour/ContourPreview.tsx
 var import_react3 = __toESM(require_react(), 1);
 
+// src/app/editor/business/nodeLabels.ts
+var LABEL_PRESETS = [
+  { id: "canvas_label_preset_pending_check", name: "\u5F85\u6838\u5BF9", color: "#F7A74B", order: 0 },
+  { id: "canvas_label_preset_checked", name: "\u5DF2\u6838\u5BF9", color: "#52992E", order: 1 },
+  { id: "canvas_label_preset_needs_changes", name: "\u9700\u4FEE\u6539", color: "#F64E4B", order: 2 },
+  { id: "canvas_label_preset_final", name: "\u5DF2\u5B9A\u7A3F", color: "#2698FF", order: 3 },
+  { id: "canvas_label_preset_focus", name: "\u91CD\u70B9", color: "#9059FF", order: 4 }
+];
+var LABEL_PALETTE = LABEL_PRESETS.map((p) => p.color);
+var PRESET_IDS = new Set(LABEL_PRESETS.map((p) => p.id));
+var HEX3_RE = /^#?([0-9a-fA-F]{3})$/;
+var HEX6_RE = /^#?([0-9a-fA-F]{6})$/;
+function normalizeLabelColor(input) {
+  const t2 = input.trim();
+  if (t2.length === 0) return null;
+  const m3 = t2.match(HEX3_RE);
+  if (m3) {
+    return "#" + m3[1].split("").map((h) => h + h).join("").toUpperCase();
+  }
+  const m6 = t2.match(HEX6_RE);
+  if (m6) {
+    const up = m6[1].toUpperCase();
+    return t2.startsWith("#") ? t2.toUpperCase() : "#" + up;
+  }
+  return null;
+}
+function normalizeLabelCatalog(raw) {
+  if (!raw || typeof raw !== "object") return void 0;
+  const src = raw.byId;
+  if (!src || typeof src !== "object" || Array.isArray(src)) return void 0;
+  const byId = {};
+  for (const [id, item] of Object.entries(src)) {
+    if (!id || !item || typeof item !== "object") continue;
+    const i2 = item;
+    const name = i2.name;
+    const colorRaw = i2.color;
+    const order = i2.order;
+    if (typeof name !== "string") continue;
+    if (name.trim().length === 0) continue;
+    const color = typeof colorRaw === "string" ? normalizeLabelColor(colorRaw) : null;
+    if (color === null) continue;
+    if (typeof order !== "number" || !isFinite(order)) continue;
+    byId[id] = { id, name, color, order };
+  }
+  return Object.keys(byId).length > 0 ? { byId } : void 0;
+}
+
 // src/shared/canvasGraphWire.ts
 function toWireGraph(graph) {
-  return {
+  const wire = {
     nodes: graph.cards,
     connections: graph.connections,
     viewport: graph.viewport
   };
+  if (graph.nodeLabels) wire.nodeLabels = graph.nodeLabels;
+  return wire;
 }
 function fromWireGraph(wire) {
   const w = wire && typeof wire === "object" ? wire : {};
   const vp = w.viewport;
   const validViewport = vp && typeof vp === "object" && Number.isFinite(Number(vp.scale)) ? { x: Number(vp.x) || 0, y: Number(vp.y) || 0, scale: Number(vp.scale) || 1 } : void 0;
-  return {
+  const graph = {
     cards: Array.isArray(w.nodes) ? w.nodes : [],
     connections: Array.isArray(w.connections) ? w.connections : [],
     viewport: validViewport
   };
+  const labels = w.nodeLabels;
+  const byId = labels && typeof labels === "object" ? labels.byId : void 0;
+  if (byId && typeof byId === "object" && !Array.isArray(byId)) {
+    graph.nodeLabels = { byId };
+  }
+  return graph;
 }
 var DEFAULT_VIEWPORT = { x: 0, y: 0, scale: 1 };
 
@@ -18533,7 +18588,12 @@ function graphToWire(graph) {
   return toWireGraph(graph);
 }
 function graphFromWire(wire) {
-  return fromWireGraph(wire);
+  const graph = fromWireGraph(wire);
+  if (graph.nodeLabels === void 0) return graph;
+  const nodeLabels = normalizeLabelCatalog(graph.nodeLabels);
+  if (nodeLabels) return { ...graph, nodeLabels };
+  const { nodeLabels: _dropped, ...rest } = graph;
+  return rest;
 }
 function graphFromUnknown(raw) {
   if (!raw || typeof raw !== "object") return emptyCanvasGraph();
@@ -18559,6 +18619,11 @@ function rowKeyParse(key) {
   const rowId = s.slice(bar + 1);
   return nodeId && rowId ? { nodeId, rowId } : null;
 }
+function rowIdOf(src) {
+  if (!src) return null;
+  if (src.rowId) return src.rowId;
+  return rowKeyParse(src.identity)?.rowId ?? null;
+}
 function taskKeyOf(taskId) {
   const s = String(taskId || "");
   if (!s) return "notask";
@@ -18571,11 +18636,12 @@ function taskKeyOf(taskId) {
 function ridOfTaskRow(taskId, rowIndex) {
   return `r${rowIndex}-p${taskKeyOf(taskId)}x${rowIndex}`;
 }
+var USER_ROW_PREFIX = "r-1-";
 function ridOfUserRow(existing) {
   const seen = new Set(existing || []);
   let id = "";
   do {
-    id = `r-1-${Math.random().toString(36).slice(2, 7)}`;
+    id = `${USER_ROW_PREFIX}${Math.random().toString(36).slice(2, 7)}`;
   } while (seen.has(id));
   return id;
 }
@@ -18639,6 +18705,8 @@ function tableConfigOf(node) {
       c: normalizeCells(Array.isArray(o.c) ? o.c : []),
       ...box ? { box } : {},
       ...touched && touched.length ? { touched } : {},
+      /* ★ 2026-11-24 拆分来源（同上，挑字段写法必须同步加）*/
+      ...typeof card.splitOf === "string" && card.splitOf.trim() ? { splitOf: card.splitOf.trim() } : {},
       ...src2 && src2.nodeId && src2.identity ? { src: src2 } : {},
       ...origin && origin.reviewNodeId && origin.rid ? { origin } : {}
     });
@@ -20846,6 +20914,7 @@ function frameOfContour(frames, contourId) {
 function summarizeFrames(frames) {
   let contours2 = 0;
   let rows = 0;
+  let parts = 0;
   let withBox = 0;
   let paired = 0;
   let locked = 0;
@@ -20862,6 +20931,7 @@ function summarizeFrames(frames) {
     if (b) {
       hasBind = true;
       rows += b.rows;
+      parts += typeof b.parts === "number" ? b.parts : b.rows;
       withBox += b.withBox;
       paired += b.paired;
       locked += b.locked;
@@ -20869,7 +20939,7 @@ function summarizeFrames(frames) {
       unpaired += b.unpaired;
     }
   }
-  return { contours: contours2, rows, withBox, paired, locked, skipped, unpaired, hasBind, failed, pending: pending3 };
+  return { contours: contours2, rows, parts, withBox, paired, locked, skipped, unpaired, hasBind, failed, pending: pending3 };
 }
 function withFrameContours(node, frameId, contours2, patch) {
   const data = businessOf(node)?.contour;
@@ -20892,6 +20962,101 @@ function frameLabelOf(source) {
 }
 function hasImageUnderlay(sources) {
   return sources.some((s) => s.sourceKind === "image");
+}
+function rowsOfFrame(frame, frameCount, groups) {
+  const path = String(frame.source?.path ?? "");
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const g of groups) {
+    const mine = g.imagePath ? g.imagePath === path : frameCount === 1;
+    if (!mine) continue;
+    for (const r2 of g.rows) {
+      if (seen.has(r2.rid)) continue;
+      seen.add(r2.rid);
+      out.push(r2);
+    }
+  }
+  return out;
+}
+
+// src/app/editor/business/rowParts.ts
+var cell = (row, col) => String(row.c?.[col] ?? "").trim();
+var sameIdentityCells = (a, b) => cell(a, COL.name) === cell(b, COL.name) && cell(a, COL.subPart) === cell(b, COL.subPart) && cell(a, COL.size) === cell(b, COL.size);
+var boxKeyOf = (row) => {
+  const box = normalizeBox(row.box);
+  return box ? box.join(",") : "";
+};
+var isUserMadeRow = (row) => row.rid.startsWith(USER_ROW_PREFIX) || (rowIdOf(row.src) ?? "").startsWith(USER_ROW_PREFIX);
+function rowPartsOf(rows) {
+  const byRid = new Map(rows.map((r2) => [r2.rid, r2]));
+  const out = /* @__PURE__ */ new Map();
+  const earlier = [];
+  for (const row of rows) {
+    const own = { partKey: row.rid, inferred: false };
+    let info = own;
+    const splitOf = String(row.splitOf ?? "").trim();
+    if (splitOf && splitOf !== row.rid) {
+      const root = byRid.get(splitOf);
+      if (root) {
+        info = sameIdentityCells(row, root) ? { partKey: out.get(root.rid)?.partKey ?? root.rid, inferred: false } : own;
+      } else {
+        const sibling = earlier.find((r2) => String(r2.splitOf ?? "") === splitOf);
+        info = !sibling || sameIdentityCells(row, sibling) ? { partKey: splitOf, inferred: false } : own;
+      }
+    } else if (!splitOf && isUserMadeRow(row)) {
+      const key = boxKeyOf(row);
+      const twin = key ? earlier.find((r2) => boxKeyOf(r2) === key && cell(r2, COL.subPart) === cell(row, COL.subPart) && cell(r2, COL.size) === cell(row, COL.size)) : void 0;
+      if (twin) info = { partKey: out.get(twin.rid)?.partKey ?? twin.rid, inferred: true };
+    }
+    out.set(row.rid, info);
+    earlier.push(row);
+  }
+  return out;
+}
+function mergePartRows(rows) {
+  const order = [];
+  const groups = /* @__PURE__ */ new Map();
+  for (const r2 of rows) {
+    const key = String(r2.partKey || r2.rid);
+    const list = groups.get(key);
+    if (list) list.push(r2);
+    else {
+      groups.set(key, [r2]);
+      order.push(key);
+    }
+  }
+  return order.map((partKey) => {
+    const members = groups.get(partKey);
+    const rep = members.find((r2) => r2.rid === partKey) ?? members[0];
+    const qtys = members.map((r2) => parseQty(r2.c?.[COL.qty]));
+    const total = qtys.reduce((a, b) => a + b, 0);
+    const box = (normalizeBox(rep.box) ? rep : members.find((r2) => normalizeBox(r2.box)))?.box;
+    const c = (rep.c ?? []).slice();
+    if (members.length > 1) c[COL.qty] = String(total);
+    return {
+      partKey,
+      row: { rid: partKey, c, ...box ? { box } : {}, partKey },
+      rows: members,
+      qtys,
+      total,
+      inferred: members.some((r2) => r2.partInferred)
+    };
+  });
+}
+function findPart(parts, rid) {
+  const id = String(rid ?? "").trim();
+  if (!id) return null;
+  return parts.find((p) => p.partKey === id) ?? parts.find((p) => p.rows.some((r2) => r2.rid === id)) ?? null;
+}
+function partBreakdownText(part) {
+  if (part.rows.length <= 1) return "";
+  return `\xD7${part.total}\uFF08${part.qtys.join("+")}\uFF0C\u5171 ${part.rows.length} \u884C\uFF09`;
+}
+function splitCopyOf(source, rows, rid) {
+  const partKey = rowPartsOf(rows).get(source.rid)?.partKey ?? source.rid;
+  const copy = { ...source, rid, c: [...source.c], splitOf: partKey };
+  delete copy.src;
+  return copy;
 }
 
 // src/app/editor/business/contour/row-binding.ts
@@ -20928,22 +21093,22 @@ function boundRidOf(contour) {
   return rid || null;
 }
 function bindRowsToContours(input) {
-  const allRows = Array.isArray(input.rows) ? input.rows : [];
+  const allRows = (Array.isArray(input.rows) ? input.rows : []).filter(Boolean);
   const contours2 = Array.isArray(input.contours) ? input.contours : [];
   const preserveBound = input.preserveBound !== false;
+  const rowParts = mergePartRows(allRows);
   const keptRows = [];
   const keptBoxes = [];
   const keptRids = [];
   const skippedRids = [];
-  for (const row of allRows) {
-    if (!row) continue;
-    if (!hasUsableBox(row)) {
-      if (row.rid) skippedRids.push(String(row.rid));
+  for (const part of rowParts) {
+    if (!hasUsableBox(part.row)) {
+      for (const r2 of part.rows) if (r2.rid) skippedRids.push(String(r2.rid));
       continue;
     }
-    keptRows.push(cellsOf(row));
-    keptBoxes.push(row.box);
-    keptRids.push(String(row.rid || ""));
+    keptRows.push(cellsOf(part.row));
+    keptBoxes.push(part.row.box);
+    keptRids.push(String(part.partKey || ""));
   }
   const protectedIds = /* @__PURE__ */ new Set();
   const boundByContour = /* @__PURE__ */ new Map();
@@ -20963,6 +21128,7 @@ function bindRowsToContours(input) {
     skippedRids,
     stats: {
       rows: allRows.length,
+      parts: rowParts.length,
       withBox: keptRows.length,
       paired: 0,
       preserved: boundByContour.size,
@@ -21020,6 +21186,7 @@ function bindRowsToContours(input) {
     skippedRids,
     stats: {
       rows: allRows.length,
+      parts: rowParts.length,
       withBox: keptRows.length,
       paired: pairs.length,
       preserved: preserved.length,
@@ -21030,6 +21197,7 @@ function bindRowsToContours(input) {
 function bindSummaryOf(binding) {
   return {
     rows: binding.stats.rows,
+    parts: binding.stats.parts,
     withBox: binding.stats.withBox,
     paired: binding.stats.paired,
     locked: binding.stats.locked,
@@ -21040,9 +21208,13 @@ function bindSummaryOf(binding) {
 }
 function bindingStateOf(contour, rows) {
   const rid = boundRidOf(contour);
-  if (!rid) return { state: "unbound", row: null };
-  const hit = (Array.isArray(rows) ? rows : []).find((r2) => r2?.rid === rid) ?? null;
-  return hit ? { state: "ok", row: hit } : { state: "stale", row: null };
+  if (!rid) return { state: "unbound", row: null, part: null };
+  const part = findPart(mergePartRows(Array.isArray(rows) ? rows : []), rid);
+  return part ? { state: "ok", row: part.row, part } : { state: "stale", row: null, part: null };
+}
+function bindTotalOf(summary) {
+  if (!summary) return 0;
+  return typeof summary.parts === "number" ? summary.parts : summary.rows;
 }
 
 // src/app/editor/business/contour/algo/edge.ts
@@ -21464,15 +21636,12 @@ function alignContourAtPoint(contour, point, maxDist) {
 
 // src/app/editor/business/contour/extract.ts
 async function extractContoursIntoNode(args) {
-  const { node, port, rows, reviewImagePath } = args;
+  const { node, port } = args;
+  const rowGroups = args.rowGroups ?? [];
   const params = args.params ?? defaultContourParams();
   const data = businessOf(node)?.contour;
   const frames = framesOf(data);
   if (!frames.length) return { kind: "no-source" };
-  const pairPath = String(reviewImagePath ?? "").trim();
-  const pairFrameIds = new Set(
-    pairPath ? frames.filter((f) => f.source?.path === pairPath).map((f) => f.id) : frames.length === 1 ? [frames[0].id] : []
-  );
   const alignMode = String(data?.alignMode ?? "auto") === "manual" ? "manual" : "auto";
   port.updateNode(node.id, (n) => setRun(n, { status: "running", done: 0, total: frames.length, startedAt: Date.now() }));
   port.updateNode(
@@ -21512,8 +21681,8 @@ async function extractContoursIntoNode(args) {
       }
       let nextContours = contours2;
       let summary = null;
-      const isPairFrame = pairFrameIds.has(frameId);
-      if (isPairFrame && Array.isArray(rows) && rows.length) {
+      const rows = rowsOfFrame(frame, frames.length, rowGroups);
+      if (rows.length) {
         const binding = bindRowsToContours({
           rows,
           contours: contours2,
@@ -21759,8 +21928,22 @@ function collectInboundSources(nodes, connections, nodeId, producers) {
     for (const source of produce(upstream, ctx)) {
       out.push({
         ...source,
-        // 端口记录**这条线**的端口（同一节点被不同端口连时语义不同）
-        fromPort: String(conn.fromPort || source.fromPort || ""),
+        /*
+         * ★ 2026-11-24 改为**来源自己的口优先**。
+         *
+         * 原来连线优先（`conn.fromPort || source.fromPort`）：
+         *   直连时两者本来就一致，没问题；但**组线**不是 ——
+         *   组卡是容器，没有自己的端口语义，用户画一条「组 → 下游」的线时
+         *   `fromPort` 可能被标成 image（实测：组里图片产出的 rows 被标成 image，
+         *   见 2026-11-24 的 KS1315 画布诊断 `b9d00224@image`）。
+         *   于是「这份数据从哪个口出来」这个字段被污染成组线的口。
+         *
+         * 字段定义就是「从产出者哪个口出来」→ 必须由产出者说了算。
+         * 目前没有任何代码读取 FlowSource.fromPort（读 .fromPort 的地方
+         * 全是 ConnectionModel / 画线 UI），所以这个修正不改变现有行为，
+         * 只是把契约修回自洽，避免以后有人读它时被组线误导。
+         */
+        fromPort: String(source.fromPort || conn.fromPort || ""),
         // 落在接收方的哪个入口（端口契约据此过滤）
         toPort: String(conn.toPort ?? "")
       });
@@ -21948,6 +22131,24 @@ function netAreaOf(points) {
 var NUL = String.fromCharCode(0);
 function utilIdentityKey(category, name, desc) {
   return `${String(category ?? "").trim()}${NUL}${String(name ?? "").trim()}${NUL}${String(desc ?? "").trim()}`;
+}
+function plateHasParts(p) {
+  return Number(p.items) > 0 || Number(p.partAreaMm2) > 0;
+}
+function lastSheetOf(plates) {
+  const list = plates ?? [];
+  const used = list.map((p, pos) => ({ p, pos })).filter(({ p }) => plateHasParts(p));
+  if (!used.length) return { ok: false, reason: "\u7ED3\u679C\u91CC\u6CA1\u6709\u6392\u4E86\u4EF6\u7684\u677F" };
+  if (used.length === 1) return { ok: true, pos: used[0].pos };
+  const flagged = used.filter(({ p }) => p.isLast === true && Number.isFinite(p.nestOrder));
+  if (flagged.length === 1) return { ok: true, pos: flagged[0].pos };
+  if (flagged.length > 1) return { ok: false, reason: "\u7ED3\u679C\u91CC\u6807\u4E86\u4E0D\u6B62\u4E00\u5F20\u6700\u540E\u4E00\u5F20\uFF0C\u6570\u636E\u5F02\u5E38\uFF0C\u8BF7\u91CD\u6392" };
+  return { ok: false, reason: "\u8FD9\u4EFD\u6392\u7248\u7ED3\u679C\u6CA1\u6709 NestFab \u5B9E\u9645\u51FA\u677F\u987A\u5E8F\uFF08\u65E7\u7ED3\u679C\uFF09\uFF0C\u5206\u4E0D\u51FA\u54EA\u5F20\u6CA1\u6392\u6EE1\uFF0C\u8BF7\u91CD\u6392" };
+}
+function markLastSheet(plates) {
+  if (!plates) return null;
+  const v = lastSheetOf(plates);
+  return plates.map((p, pos) => ({ ...p, isLast: v.ok && v.pos === pos }));
 }
 function nestLabelOf(stat, i2 = 0, lengthOverrideMm) {
   const st = stat ?? {};
@@ -22246,33 +22447,25 @@ var num4 = (v) => {
   const n = parseFloat(String(v ?? ""));
   return Number.isFinite(n) ? n : 0;
 };
-function polygonAreaMm2(points) {
-  if (!points || points.length < 3) return 0;
-  let sum = 0;
-  for (let i2 = 0; i2 < points.length; i2 += 1) {
-    const a = points[i2];
-    const b = points[(i2 + 1) % points.length];
-    sum += a[0] * b[1] - b[0] * a[1];
-  }
-  return Math.abs(sum / 2);
+function placeholdersOfRow(category, row, sheetSpec) {
+  const p = parseRemarkParams(String(row[COL.remark] ?? ""), category);
+  const ph = placeholdersOf(p.v1, p.v2);
+  const L = num4(sheetSpec?.lengthMm);
+  const W = num4(sheetSpec?.widthMm);
+  if (materialKindOf(category) === "board" && L > 0 && W > 0) return { ...ph, boardCoeff: L * W / 1e6 };
+  return ph;
 }
-function actualUsageSumOf(category, rows) {
+function actualUsageSumOf(category, rows, sheetSpec) {
   const kind = materialKindOf(category);
   let sum = 0;
-  for (const row of rows) {
-    const p = parseRemarkParams(String(row[COL.remark] ?? ""), category);
-    const ph = placeholdersOf(p.v1, p.v2);
-    sum += actualUsageOf(kind, row, ph);
-  }
+  for (const row of rows) sum += actualUsageOf(kind, row, placeholdersOfRow(category, row, sheetSpec));
   return sum;
 }
-function actualUsageWeightedSumOf(category, rows) {
+function actualUsageWeightedSumOf(category, rows, sheetSpec) {
   const kind = materialKindOf(category);
   let sum = 0;
   for (const row of rows) {
-    const p = parseRemarkParams(String(row[COL.remark] ?? ""), category);
-    const ph = placeholdersOf(p.v1, p.v2);
-    const actual = actualUsageOf(kind, row, ph);
+    const actual = actualUsageOf(kind, row, placeholdersOfRow(category, row, sheetSpec));
     if (!(actual > 0)) continue;
     const u = num4(row[COL.utilization]);
     sum += actual * (u > 0 ? u : 1);
@@ -22281,7 +22474,7 @@ function actualUsageWeightedSumOf(category, rows) {
 }
 function solveUtilization2D(input) {
   const rows = input.rows ?? [];
-  const actualSum = actualUsageSumOf(input.category, rows);
+  const actualSum = actualUsageSumOf(input.category, rows, input.sheetSpec);
   if (!(actualSum > 0)) {
     return { ok: false, reason: "\u8BE5\u6876\u51C0\u7528\u91CF\u4E3A 0\uFF08\u5C3A\u5BF8\u7F3A\u5BBD/\u7F3A\u957F\u6216\u6570\u91CF\u4E3A 0\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387", actualSum };
   }
@@ -22304,94 +22497,104 @@ function solveUtilization2D(input) {
       missingUtilRows
     };
   }
-  const weightedSum = actualUsageWeightedSumOf(input.category, rows);
+  const weightedSum = actualUsageWeightedSumOf(input.category, rows, input.sheetSpec);
   const util = weightedSum / consume;
   if (!(util > 0)) return { ok: false, reason: "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387", actualSum };
   return { ok: true, util, actualSum };
 }
 
 // src/app/editor/business/layout/usage.ts
-var STRIP_LENGTH_CATEGORIES = ["\u4EBA\u9020\u9769", "\u5E03\u7C7B", "\u8F85\u5E03"];
 var HIDE_BASE = 825;
 var HIDE_VERSION_SCALE = 10;
 var M2_TO_SF = 10.76;
-function genericUsage(input) {
+var fail = (reason) => ({ ok: false, reason });
+function sheetsSpan(input) {
+  const L = Number(input.plateL) || 0;
+  if (!(L > 0)) return "\u7ED3\u679C\u91CC\u6CA1\u6709\u677F\u957F\uFF08costproPlateL\uFF09\uFF0C\u662F\u65E7\u7ED3\u679C\uFF0C\u8BF7\u91CD\u6392";
+  const n = Number(input.sheets) || input.plates.length || 0;
+  if (!(n > 0)) return "\u7ED3\u679C\u91CC\u6CA1\u6709\u7528\u677F\u5F20\u6570\uFF0C\u8BF7\u91CD\u6392";
+  const lastUsed = input.plates.length ? Number(input.plates[input.plates.length - 1].usedMm) || 0 : 0;
+  return { n, L, lastUsed };
+}
+function hideUsage(input) {
+  if (input.mode !== "sheets") return fail("\u5934\u5C42\u725B\u76AE\u8981\u6309\u76AE\u5F20\uFF08\u677F\u6750\u6A21\u5F0F\uFF09\u6392\u7248\u624D\u80FD\u7B97 SF \u7528\u91CF\uFF0C\u8FD9\u4EFD\u7ED3\u679C\u662F\u5377\u6750\u6A21\u5F0F");
+  const version = Number(input.hideVersion) || 0;
+  if (!(version > 0)) return fail("\u5907\u6CE8\u91CC\u62FF\u4E0D\u5230\u725B\u76AE\u7248\u672C\u6570\uFF08\u5982 (95)\uFF09");
+  const used = input.plates.filter(plateHasParts);
+  if (!used.length) return fail("\u7ED3\u679C\u91CC\u6CA1\u6709\u6392\u4E86\u4EF6\u7684\u76AE\uFF08\u7F3A\u9010\u5F20\u6570\u636E costproPlates\uFF09\uFF0C\u8BF7\u91CD\u6392");
+  const last = lastSheetOf(input.plates);
+  if (!last.ok) return fail(last.reason);
+  const lastPlate = input.plates[last.pos];
+  const noArea = used.filter((p) => p !== lastPlate && !(Number(p.sheetAreaMm2) > 0));
+  if (noArea.length) {
+    return fail(`\u7B2C ${noArea.map((p) => p.index).join("\u3001")} \u5F20\u76AE\u7F3A\u771F\u5B9E\u9762\u79EF\uFF08sheetAreaMm2\uFF09\uFF0C\u662F\u65E7\u7ED3\u679C\uFF0C\u8BF7\u91CD\u6392`);
+  }
+  const lastFill = Number(lastPlate.fillDensity) || 0;
+  const lastPartM2 = (Number(lastPlate.partAreaMm2) || 0) / 1e6;
+  if (!(lastFill > 0) || !(lastPartM2 > 0)) {
+    return fail(`\u6700\u540E\u4E00\u5F20\uFF08\u7B2C ${lastPlate.index} \u5F20\uFF09\u7F3A\u96F6\u4EF6\u9762\u79EF\u6216\u586B\u5145\u5BC6\u5EA6\uFF0C\u8BF7\u91CD\u6392`);
+  }
+  const full = HIDE_BASE / (version * HIDE_VERSION_SCALE);
+  let sum = 0;
+  const parts = used.map((p) => {
+    if (p === lastPlate) {
+      sum += lastPartM2 * M2_TO_SF / full / (lastFill / 100);
+      return `#${p.index} \u96F6\u4EF6${lastPartM2.toFixed(3)}m\xB2\xF7\u5BC6\u5EA6${lastFill.toFixed(1)}%\uFF08\u6CA1\u6392\u6EE1\xB7\u6700\u540E\u4E00\u5F20\uFF09`;
+    }
+    const areaM22 = Number(p.sheetAreaMm2) / 1e6;
+    sum += areaM22 * M2_TO_SF / full;
+    return `#${p.index} \u6574\u5F20${areaM22.toFixed(3)}m\xB2\uFF08\u6EE1\u76AE\uFF09`;
+  });
+  const skipped = input.plates.length - used.length;
+  return {
+    ok: true,
+    value: sum,
+    unit: "SF",
+    formula: `\u725B\u76AE\u9010\u5F20\uFF08\u6EE1\u76AE=\u6574\u5F20\u9762\u79EF\uFF0C\u6CA1\u6392\u6EE1=\u96F6\u4EF6\u9762\u79EF\xF7\u586B\u5145\u5BC6\u5EA6\uFF09\uFF1A\u7248\u672C\u6570 ${version}\uFF5C\u6EE1\u76AE\u5F53\u91CF ${full.toFixed(4)}\uFF5C${parts.join(" ")}` + (skipped > 0 ? `\uFF5C\u53E6\u6709 ${skipped} \u5F20\u76AE\u6CA1\u6392\u4EF6\uFF0C\u4E0D\u8BA1` : "")
+  };
+}
+function stripLengthUsage(input) {
   if (input.mode === "strip") {
-    const used = Number(input.stripUsedMm) || 0;
-    if (!(used > 0)) return null;
+    const usedMm2 = Number(input.stripUsedMm) || 0;
+    if (!(usedMm2 > 0)) return fail("\u5377\u6750\u7ED3\u679C\u91CC\u6CA1\u6709\u6392\u7248\u957F\u5EA6\uFF08strip_width\uFF09\uFF0C\u8BF7\u91CD\u6392");
     return {
-      value: used / 1e3,
-      formula: `\u5377\u6750\u6392\u7248\u957F\u5EA6 ${Math.round(used)} mm \u2192 ${(used / 1e3).toFixed(3)} \u7C73\uFF08\xF71000 \u662F\u6BEB\u7C73\u6362\u7C73\uFF0C\u4E0D\u662F\u5BBD\u5E45\uFF1B\u5BBD\u5E45\u4E0D\u53C2\u4E0E\uFF09`
+      ok: true,
+      value: usedMm2 / 1e3,
+      unit: "\u7C73",
+      formula: `${input.category} \u5377\u6750\u6392\u7248\u957F\u5EA6 ${Math.round(usedMm2)} mm \u2192 ${(usedMm2 / 1e3).toFixed(3)} \u7C73\uFF08\xF71000 \u662F\u6BEB\u7C73\u6362\u7C73\uFF0C\u4E0D\u662F\u5BBD\u5E45\uFF1B\u5BBD\u5E45\u4E0D\u53C2\u4E0E\uFF09`
     };
   }
-  const L = Number(input.plateL) || 0;
-  if (!(L > 0)) return null;
-  const n = Number(input.sheets) || input.plates.length || 0;
-  if (n <= 0) return null;
-  const last = input.plates.length ? Number(input.plates[input.plates.length - 1].usedMm) || 0 : 0;
+  const span = sheetsSpan(input);
+  if (typeof span === "string") return fail(span);
+  const usedMm = (span.n - 1) * span.L + span.lastUsed;
+  if (!(usedMm > 0)) return fail("\u677F\u6750\u6A21\u5F0F\u7ED3\u679C\u91CC\u6392\u7248\u957F\u5EA6\u4E3A 0\uFF0C\u8BF7\u91CD\u6392");
   return {
-    value: n - 1 + last / L,
-    formula: `${n} \u5F20 = \u524D ${Math.max(0, n - 1)} \u5F20\u6574\u5F20 + \u672B\u5F20\u5B9E\u6392 ${Math.round(last)} mm \xF7 \u677F\u957F ${Math.round(L)} mm`
+    ok: true,
+    value: usedMm / 1e3,
+    unit: "\u7C73",
+    formula: `${input.category} \u56FA\u5B9A\u677F\u6750 ${span.n} \u5F20 \xD7 \u677F\u957F ${Math.round(span.L)} mm\uFF08\u672B\u5F20\u5B9E\u6392 ${Math.round(span.lastUsed)} mm\uFF09 = ${Math.round(usedMm)} mm \u2192 ${(usedMm / 1e3).toFixed(3)} \u7C73\uFF08\xF71000 \u662F\u6BEB\u7C73\u6362\u7C73\uFF0C\u4E0D\u662F\u5BBD\u5E45\uFF1B\u5BBD\u5E45\u4E0D\u53C2\u4E0E\uFF09`
+  };
+}
+function sheetCountUsage(input) {
+  if (input.mode === "strip") {
+    return fail(`\u6309\u5377\u6750\u6A21\u5F0F\u6392\u7684\u7ED3\u679C\u7528\u91CF\u5355\u4F4D\u662F\u7C73\uFF0C\u548C\u300C${input.category}\u300D\u7684\u91C7\u8D2D\u5355\u4F4D\u300C\u5F20\u300D\u5BF9\u4E0D\u4E0A\uFF0C\u4E0D\u80FD\u53CD\u63A8\uFF1B\u8BF7\u6309\u677F\u6750\u6A21\u5F0F\u91CD\u6392`);
+  }
+  const span = sheetsSpan(input);
+  if (typeof span === "string") return fail(span);
+  return {
+    ok: true,
+    value: span.n - 1 + span.lastUsed / span.L,
+    unit: "\u5F20",
+    formula: `${span.n} \u5F20 = \u524D ${Math.max(0, span.n - 1)} \u5F20\u6574\u5F20 + \u672B\u5F20\u5B9E\u6392 ${Math.round(span.lastUsed)} mm \xF7 \u677F\u957F ${Math.round(span.L)} mm`
   };
 }
 function layoutUsageOf(input) {
   const n = Number(input.sets) > 0 ? Number(input.sets) : 1;
-  if (input.category === "\u5934\u5C42\u725B\u76AE" && input.mode === "sheets") {
-    const plates = input.plates;
-    const areas = input.containersAreaM2;
-    const version = Number(input.hideVersion) || 0;
-    if (plates.length && areas && areas.length === plates.length && version > 0) {
-      const full = HIDE_BASE / (version * HIDE_VERSION_SCALE);
-      let sum = 0;
-      let ok2 = true;
-      const flags = [];
-      plates.forEach((p, i2) => {
-        const areaM22 = Number(areas[i2]) || 0;
-        if (!(areaM22 > 0)) {
-          ok2 = false;
-          return;
-        }
-        const last = typeof p.isLast === "boolean" ? p.isLast : i2 === plates.length - 1;
-        const fill = Number(p.fillDensity) || 0;
-        const denom = last && fill > 0 ? full / (fill / 100) : full;
-        sum += areaM22 * M2_TO_SF / denom;
-        flags[i2] = last && fill > 0;
-      });
-      if (ok2 && sum > 0) {
-        return {
-          value: sum / n,
-          formula: `\u725B\u76AE\u9010\u5F20\uFF1A\u7248\u672C\u6570 ${version}\uFF5C\u6EE1\u76AE\u5F53\u91CF ${full.toFixed(4)}\uFF5C` + plates.map(
-            (p, i2) => `#${i2 + 1} ${(Number(areas[i2]) || 0).toFixed(3)}m\xB2${flags[i2] ? `\xD7\u5BC6\u5EA6${Number(p.fillDensity).toFixed(1)}%\uFF08\u5B98\u65B9\u6700\u540E\u4E00\u5F20\uFF09` : "\uFF08\u6EE1\u76AE\uFF09"}`
-          ).join(" ")
-        };
-      }
-    }
-  }
-  if (STRIP_LENGTH_CATEGORIES.includes(input.category)) {
-    let usedMm = 0;
-    let how = "";
-    if (input.mode === "strip") {
-      usedMm = Number(input.stripUsedMm) || 0;
-      how = "\u5377\u6750\u6392\u7248\u957F\u5EA6";
-    } else {
-      const L = Number(input.plateL) || 0;
-      const sheetN = Number(input.sheets) || input.plates.length || 0;
-      if (L > 0 && sheetN > 0) {
-        const lastUsed = input.plates.length ? Number(input.plates[input.plates.length - 1].usedMm) || 0 : 0;
-        usedMm = (sheetN - 1) * L + lastUsed;
-        how = `\u56FA\u5B9A\u677F\u6750 ${sheetN} \u5F20 \xD7 \u677F\u957F ${Math.round(L)} mm\uFF08\u672B\u5F20\u5B9E\u6392 ${Math.round(lastUsed)} mm\uFF09`;
-      }
-    }
-    if (usedMm > 0) {
-      return {
-        value: usedMm / 1e3 / n,
-        formula: `${input.category} \u6392\u7248\u957F\u5EA6 ${Math.round(usedMm)} mm \u2192 ${(usedMm / 1e3).toFixed(3)} \u7C73\uFF08${how}\uFF1B\xF71000 \u662F\u6BEB\u7C73\u6362\u7C73\uFF0C\u4E0D\u662F\u5BBD\u5E45\uFF1B\u5BBD\u5E45\u4E0D\u53C2\u4E0E\uFF09`
-      };
-    }
-  }
-  const u = genericUsage(input);
-  if (!u || !(u.value > 0)) return { value: 0, formula: "" };
-  return { value: u.value / n, formula: `${u.formula}\uFF5C\xF7 \u5957\u6570 ${n}` };
+  const kind = materialKindOf(input.category);
+  const u = kind === "leather" ? hideUsage(input) : kind === "fabric" ? stripLengthUsage(input) : kind === "board" || kind === "sponge" ? sheetCountUsage(input) : fail(`\u300C${input.category}\u300D\u4E0D\u662F\u4E8C\u7EF4\u6392\u7248\u7269\u6599\uFF0C\u6CA1\u6709\u6392\u7248\u7528\u91CF\u53E3\u5F84`);
+  if (!u.ok) return u;
+  if (!(u.value > 0)) return fail("\u6392\u7248\u7528\u91CF\u7B97\u51FA\u6765\u662F 0\uFF0C\u8BF7\u68C0\u67E5\u7ED3\u679C");
+  return { ...u, value: u.value / n, formula: `${u.formula}\uFF5C\xF7 \u5957\u6570 ${n}` };
 }
 
 // src/app/editor/business/transform/transformSpec.ts
@@ -22744,6 +22947,12 @@ var transformProducer = (node, ctx) => {
   const rids = reattachRids(transformed, upstream);
   return transformed.map((cells, i2) => ({
     fromNodeId: node.id,
+    /*
+     * 真身 = 变换卡自己。
+     * 变换会删行/加行/重新贴 rid（reattachRids），产出的行已经不是上游那一份了，
+     * 所以归属到变换卡；下游按真身分组时它就是独立一组（没有底图，imagePath 为空）。
+     */
+    ownerNodeId: node.id,
     fromPort: "rows",
     sourceKind: "rows",
     identity: rids[i2],
@@ -23686,11 +23895,14 @@ var imageProducer = (node) => {
       payload: { path, mimeType: String(biz?.attachment?.mimeType ?? "image/png") }
     });
   }
-  for (const row of biz?.rows ?? []) {
+  const bizRows = (biz?.rows ?? []).filter((row) => String(row?.rid ?? "").trim());
+  const parts = rowPartsOf(bizRows.map((row) => ({ rid: String(row.rid).trim(), c: row.c ?? [], box: row.box, splitOf: row.splitOf })));
+  for (const row of bizRows) {
     const rid = String(row?.rid ?? "").trim();
-    if (!rid) continue;
     out.push({
       fromNodeId: node.id,
+      /* 真身 = 图片自己（核对表/用料表拿到的是投影，见 rowsProducer）*/
+      ownerNodeId: node.id,
       fromPort: "rows",
       sourceKind: "rows",
       identity: rid,
@@ -23699,7 +23911,9 @@ var imageProducer = (node) => {
         c: (row.c ?? []).map((x2) => String(x2 ?? "")),
         ...Array.isArray(row.box) && row.box.length === 4 ? { box: row.box } : {},
         /* ★ 手改列标记随行流动（行的一部分）：丢了它，核对表重建后手改会被材料补全覆盖 */
-        ...Array.isArray(row.touched) && row.touched.length ? { touched: row.touched } : {}
+        ...Array.isArray(row.touched) && row.touched.length ? { touched: row.touched } : {},
+        ...row.splitOf ? { splitOf: row.splitOf } : {},
+        ...partFieldsOf(rid, parts.get(rid))
       }
     });
   }
@@ -23714,6 +23928,8 @@ var dxfProducer = (node) => {
     const rid = ridOfTaskRow(sha, index);
     out.push({
       fromNodeId: node.id,
+      /* 真身 = DXF 卡自己（行由它解析产出）*/
+      ownerNodeId: node.id,
       fromPort: "rows",
       sourceKind: "rows",
       identity: rid,
@@ -23754,28 +23970,82 @@ var contourProducer = (node) => {
   }
   return out;
 };
-var rowsProducer = (node) => {
+var rowsProducer = (node, ctx) => {
   const cards = tableConfigOf(node).rowCards;
+  const parts = rowPartsOf(cards);
   return cards.map((card) => ({
     fromNodeId: node.id,
+    /*
+     * ★ 2026-11-24 真身 = 沿行卡 src 一路追到的**非表格**节点（图片 / DXF / 变换），
+     *   自有行（人工/导入/复制，src 指向自己或没有 src）真身就是本表。
+     *   只看一跳不够：用料表的派生行 src 指向的是**核对表**（derivers/sheet.ts:109/122），
+     *   图片 → 核对表 → 用料表 → 轮廓 时一跳得到的是核对表，配不上帧。
+     *   以前不带真身，下游只能"取第一个来源"猜一行属于哪张图，多图多表必然丢行
+     *   （2026-11-24 KS1315：两张核对表 12 行，轮廓卡只拿到 5 行）。
+     */
+    ownerNodeId: rowOwnerOf(node, card, ctx?.nodes),
     fromPort: "rows",
     sourceKind: "rows",
     identity: String(card.rid ?? ""),
-    payload: { rid: String(card.rid ?? ""), c: card.c.slice(), ...card.box ? { box: card.box } : {} }
+    payload: {
+      rid: String(card.rid ?? ""),
+      c: card.c.slice(),
+      ...card.box ? { box: card.box } : {},
+      /* ★ 2026-11-24 拆分来源 + 零件身份（下游：用料表派生换号、轮廓合件配对、排版找几何）*/
+      ...card.splitOf ? { splitOf: card.splitOf } : {},
+      ...partFieldsOf(card.rid, parts.get(card.rid))
+    }
   }));
 };
+function partFieldsOf(rid, info) {
+  if (!info || !info.partKey || info.partKey === rid) return {};
+  return { partKey: info.partKey, ...info.inferred ? { partInferred: true } : {} };
+}
+var ROW_OWNER_MAX_HOPS = 8;
+function rowOwnerOf(node, card, nodes) {
+  let curId = node.id;
+  let cur = card;
+  for (let hop = 0; hop < ROW_OWNER_MAX_HOPS && cur; hop++) {
+    const src = cur.src;
+    if (!src?.nodeId || src.nodeId === curId) return curId;
+    const up = nodes?.find((n) => n.id === src.nodeId);
+    const upType = up ? nodeTypeOf(up) : "";
+    if (!up || upType !== "review" && upType !== "sheet") return src.nodeId;
+    const rowId = rowIdOf(src);
+    curId = up.id;
+    cur = rowId ? tableConfigOf(up).rowCards.find((c) => String(c.rid ?? "") === rowId) : void 0;
+  }
+  return curId;
+}
 var nestingProducer = (node, ctx) => {
   if (!ctx) return [];
   const layout = businessOf(node)?.layout;
   const out = [];
+  const pushIssue = (category, name, desc, code, reason) => {
+    out.push({
+      fromNodeId: node.id,
+      fromPort: "usage",
+      sourceKind: "layoutUtil",
+      identity: utilIdentityKey(category, name, desc),
+      payload: {
+        category,
+        ...name ? { name } : {},
+        ...desc ? { desc } : {},
+        issue: { code, reason }
+      }
+    });
+  };
   const wood = layout?.wood;
   const sets = Math.max(1, Math.round(Number(wood?.sets) || 1));
   const kerfMm = Number(wood?.kerfMm) > 0 ? Number(wood?.kerfMm) : DEFAULT_KERF_MM;
   const woodRows = sourcesAtPorts(ctx.nodes, ctx.connections, node.id, ctx.producers, LAYOUT_ROW_PORTS).filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
   if (woodRows.length) {
     for (const r2 of layoutWood(buildWoodGroups(woodRows), sets, kerfMm)) {
-      if (!(r2.utilization > 0)) continue;
       const name = String(r2.name ?? "").trim();
+      if (!(r2.utilization > 0)) {
+        pushIssue(WOOD_CATEGORY, name, String(r2.desc ?? "").trim(), "notComputable", "\u51C0\u7528\u91CF\u6216\u6392\u7248\u7528\u91CF\u4E3A 0\uFF08\u5C3A\u5BF8\u7F3A\u957F\u3001\u6570\u91CF\u4E3A 0 \u6216\u6CA1\u6392\u51FA\u6599\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387");
+        continue;
+      }
       out.push({
         fromNodeId: node.id,
         fromPort: "usage",
@@ -23794,6 +24064,7 @@ var nestingProducer = (node, ctx) => {
            * 这样下游能看到"这个百分比是从多少用量算的"，不只是一个孤立的数。
            */
           usage: r2.layoutQtyPerSet,
+          usageUnit: "\u6761",
           usageFormula: `\u6392\u7248\u7528\u91CF = \u603B\u6839\u6570 ${r2.stocks.length} \u6839 \xF7 \u5957\u6570 ${sets} = ${r2.layoutQtyPerSet.toFixed(4)} \u6761`
         }
       });
@@ -23806,17 +24077,6 @@ var nestingProducer = (node, ctx) => {
       const p = s.payload;
       return { rid: String(p.rid ?? ""), c: (p.c ?? []).slice() };
     });
-    const containerAreasOfBucket = (result) => {
-      const raw = result.costproContainers;
-      if (!Array.isArray(raw) || !raw.length) return [];
-      return raw.map((c) => {
-        const o = c;
-        if (Array.isArray(o?.points)) return polygonAreaMm2(o.points) / 1e6;
-        const w = Number(o?.w) || 0;
-        const h = Number(o?.h) || 0;
-        return w > 0 && h > 0 ? w * h / 1e6 : 0;
-      }).filter((v) => v > 0);
-    };
     for (const rawKey of bucketKeys) {
       const result = results[rawKey];
       if (!result) continue;
@@ -23836,13 +24096,18 @@ var nestingProducer = (node, ctx) => {
         }
         return true;
       });
-      if (!bucketRows.length) continue;
+      if (!bucketRows.length) {
+        pushIssue(category, bName, bDesc, "noRows", "\u6392\u7248\u5361\u300C\u6392\u6837\u6570\u636E\u300D\u53E3\u4E0A\u627E\u4E0D\u5230\u8FD9\u4E2A\u6876\u7684\u884C\uFF08\u6838\u5BF9\u8868\u6CA1\u8FDE\uFF0C\u6216\u884C\u7684\u7C7B\u522B/\u540D\u79F0/\u5907\u6CE8\u6539\u8FC7\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5B9E\u9645\u7528\u91CF");
+        continue;
+      }
       const covered = Array.isArray(result.selectedRids) ? new Set(result.selectedRids.map(String)) : null;
       const rowsOfBucket = covered ? bucketRows.filter((r2) => r2.rid && covered.has(r2.rid)) : bucketRows;
-      if (!rowsOfBucket.length) continue;
+      if (!rowsOfBucket.length) {
+        pushIssue(category, bName, bDesc, "noRows", "\u8FD9\u6B21\u6392\u7248\u9001\u6392\u7684\u884C\u5728\u8868\u91CC\u90FD\u627E\u4E0D\u5230\u4E86\uFF08\u884C\u88AB\u5220\u6216\u91CD\u65B0\u8BC6\u522B\u8FC7\uFF09\uFF0C\u8BF7\u91CD\u6392");
+        continue;
+      }
       const vers = rowsOfBucket.map((r2) => parseRemarkParams(String(r2.c[COL.remark] ?? ""), category).v1).filter((v) => v > 0);
       const hideVersion = vers.length ? vers.reduce((a, b) => a + b, 0) / vers.length : 0;
-      const bucketContainerAreas = containerAreasOfBucket(result);
       const bucketPlates = Array.isArray(result.costproPlates) ? result.costproPlates : [];
       const usage = layoutUsageOf({
         category,
@@ -23858,7 +24123,6 @@ var nestingProducer = (node, ctx) => {
         plateL: Number(result.costproPlateL) || 0,
         sheets: Number(result.sheets) || Number(result.costproSheets) || bucketPlates.length,
         plates: bucketPlates,
-        ...bucketContainerAreas.length ? { containersAreaM2: bucketContainerAreas } : {},
         hideVersion,
         /**
          * 套数 —— **只读结果自带**（后端回显的 `sets`），不再读界面 `params.sets`。
@@ -23879,8 +24143,27 @@ var nestingProducer = (node, ctx) => {
          */
         sets: Math.max(1, Math.trunc(Number(result.sets) || 0) || 1)
       });
-      const solved = solveUtilization2D({ category, rows: rowsOfBucket.map((r2) => r2.c), usage });
-      if (!solved.ok || !(solved.util > 0)) continue;
+      if (!usage.ok) {
+        pushIssue(category, bName, bDesc, "usage", usage.reason);
+        continue;
+      }
+      const solved = solveUtilization2D({
+        category,
+        rows: rowsOfBucket.map((r2) => r2.c),
+        usage,
+        /* 板材：分子按排版板规格（结果冻结的排版卡参数），与分母同一把尺子（用户 2026-11-24 定稿）*/
+        sheetSpec: { lengthMm: Number(result.costproPlateL) || 0, widthMm: Number(result.costproPlateW) || 0 }
+      });
+      if (!solved.ok || !(solved.util > 0)) {
+        pushIssue(
+          category,
+          bName,
+          bDesc,
+          solved.needsUtilInput ? "needsUtilInput" : "notComputable",
+          solved.needsUtilInput ? `\u8FD9\u4E2A\u6876\u6709 ${solved.missingUtilRows?.length ?? 0} \u884C\u6CA1\u586B\u300C\u5229\u7528\u7387\u300D\uFF0C\u8981\u5148\u6709\u539F\u5229\u7528\u7387\u624D\u80FD\u53CD\u5199` : solved.reason ?? "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387"
+        );
+        continue;
+      }
       out.push({
         fromNodeId: node.id,
         fromPort: "usage",
@@ -23903,6 +24186,7 @@ var nestingProducer = (node, ctx) => {
            * 利用率就是 solveUtilization2D 用它反推的，一起带给下游（用户 2026-11-12）。
            */
           usage: usage.value,
+          usageUnit: usage.unit,
           usageFormula: usage.formula
         }
       });
@@ -23959,22 +24243,41 @@ function sourcesAtPortOf(nodes, connections, nodeId, portId) {
 function sourcesAtPortsOf(nodes, connections, nodeId, portIds) {
   return sourcesAtPorts(nodes, connections, nodeId, SOURCE_PRODUCERS, portIds);
 }
-function rowsContextOf(nodes, connections, sources) {
+function rowsGroupsOf(nodes, sources) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  const rowSource = sources.find((s) => s.sourceKind === "rows");
-  if (!rowSource) return null;
-  const rows = sources.filter((s) => s.sourceKind === "rows" && s.fromNodeId === rowSource.fromNodeId).map((s) => {
-    const payload = s.payload;
-    return {
-      rid: String(payload.rid ?? s.identity),
-      c: (payload.c ?? []).slice(),
-      ...Array.isArray(payload.box) && payload.box.length === 4 ? { box: payload.box } : {}
-    };
-  });
-  void byId;
-  void connections;
-  const imagePath = String(sources.find((s) => s.sourceKind === "image")?.identity ?? "");
-  return { reviewNodeId: rowSource.fromNodeId, rows, imagePath };
+  const byOwner = /* @__PURE__ */ new Map();
+  for (const s of sources) {
+    if (s.sourceKind !== "rows") continue;
+    const owner = String(s.ownerNodeId || s.fromNodeId);
+    const list = byOwner.get(owner);
+    if (list) list.push(s);
+    else byOwner.set(owner, [s]);
+  }
+  const groups = [];
+  for (const [owner, list] of byOwner) {
+    const producer = list.find((s) => s.fromNodeId !== owner)?.fromNodeId ?? owner;
+    const seen = /* @__PURE__ */ new Set();
+    const rows = [];
+    for (const s of list) {
+      if (s.fromNodeId !== producer) continue;
+      const payload = s.payload;
+      const rid = String(payload.rid ?? s.identity);
+      if (!rid || seen.has(rid)) continue;
+      seen.add(rid);
+      rows.push({
+        rid,
+        c: (payload.c ?? []).slice(),
+        ...Array.isArray(payload.box) && payload.box.length === 4 ? { box: payload.box } : {},
+        ...payload.partKey ? { partKey: String(payload.partKey) } : {},
+        ...payload.partInferred ? { partInferred: true } : {}
+      });
+    }
+    if (!rows.length) continue;
+    const imagePath = String(sources.find((s) => s.sourceKind === "image" && s.fromNodeId === owner)?.identity ?? "");
+    const title = String(byId.get(owner)?.title ?? "").trim() || imagePath.split(/[\\/]/).pop() || "\u884C\u6570\u636E";
+    groups.push({ ownerNodeId: owner, title, imagePath, rows });
+  }
+  return groups;
 }
 function contourSourcesOf(sources, nodes) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -24089,6 +24392,7 @@ function layoutModelOf(nodes, connections, nodeId) {
     const payload = s.payload;
     const cells = payload.c ?? [];
     const rid = String(payload.rid ?? s.identity);
+    const partKey = String(payload.partKey ?? "").trim();
     const category = String(cells[COL.category] ?? "").trim() || "\u672A\u5206\u7C7B";
     const name = String(cells[COL.name] ?? "").trim();
     const partName = String(cells[COL.subPart] ?? "").trim();
@@ -24104,7 +24408,7 @@ function layoutModelOf(nodes, connections, nodeId) {
     const rp = parseRemarkParams(remark, category);
     const desc = materialDescOf(kind, cells, rp);
     const key = bucketKeyOf(category, name, desc);
-    const hit = geoByRid.get(rid) ?? (partName ? geoByName.get(partName) : void 0);
+    const hit = geoByRid.get(rid) ?? (partKey ? geoByRid.get(partKey) : void 0) ?? (partName ? geoByName.get(partName) : void 0);
     let group = groups.get(key);
     if (!group) {
       group = { key, category, name, desc, parts: [], totalQty: 0, missingGeo: 0 };
@@ -24305,11 +24609,20 @@ function contourName(contour, index) {
   const label = String(contour.label ?? "").trim();
   return label || `\u8F6E\u5ED3 ${index + 1}`;
 }
+function partOption(p) {
+  const r2 = p.row;
+  const nm = String(r2.c[C_NAME] ?? "").trim() || "(\u672A\u547D\u540D)";
+  const sz = String(r2.c[C_SIZE] ?? "").trim();
+  const q = String(r2.c[C_QTY] ?? "").trim();
+  const qty = partBreakdownText(p) || (q ? `\xD7${q}` : "");
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("option", { value: p.partKey, children: `${nm}${sz ? ` \xB7 ${sz}` : ""}${qty ? ` ${qty}` : ""}${p.inferred ? " \xB7 \u63A8\u65AD" : ""}` }, p.partKey);
+}
 function bindText(contour, rows) {
   const state = bindingStateOf(contour, rows);
-  if (state.state === "unbound") return { text: "\u672A\u914D\u5BF9", tone: "muted" };
-  if (state.state === "stale") return { text: "\u884C\u5DF2\u5931\u6548", tone: "warn" };
-  return { text: "\u5DF2\u7ED1", tone: "ok" };
+  const stored = Number(contour.copyCount ?? 1) || 1;
+  if (state.state === "unbound") return { text: "\u672A\u914D\u5BF9", tone: "muted", qty: stored };
+  if (state.state === "stale") return { text: "\u884C\u5DF2\u5931\u6548", tone: "warn", qty: stored };
+  return { text: state.part && state.part.rows.length > 1 ? `\u5DF2\u7ED1 ${state.part.rows.length} \u884C` : "\u5DF2\u7ED1", tone: "ok", qty: state.part?.total ?? stored };
 }
 function ContourNode({ node }) {
   const doc = useBodyDoc();
@@ -24343,12 +24656,14 @@ function ContourNode({ node }) {
     () => sourcesOfNode(doc.allNodes(), asConnections(doc.connections()), node.id),
     [doc, node.id, data?.framesKey]
   );
-  const rowCtx = (0, import_react7.useMemo)(
-    () => rowsContextOf(doc.allNodes(), doc.connections(), sources),
-    [doc, sources]
-  );
-  const rows = rowCtx?.rows ?? [];
-  const reviewImagePath = rowCtx?.imagePath ?? "";
+  const rowGroups = (0, import_react7.useMemo)(() => rowsGroupsOf(doc.allNodes(), sources), [doc, sources]);
+  const rows = (0, import_react7.useMemo)(() => {
+    const seen = /* @__PURE__ */ new Set();
+    return rowGroups.flatMap((g) => g.rows).filter((r2) => seen.has(r2.rid) ? false : (seen.add(r2.rid), true));
+  }, [rowGroups]);
+  const parts = (0, import_react7.useMemo)(() => mergePartRows(rows), [rows]);
+  const partGroups = (0, import_react7.useMemo)(() => rowGroups.map((g) => ({ ...g, parts: mergePartRows(g.rows) })), [rowGroups]);
+  const activePart = active ? bindingStateOf(active, rows).part : null;
   const underlay = hasImageUnderlay(sources);
   const mismatch = (0, import_react7.useMemo)(
     () => contourMismatchOf(node, doc.allNodes(), asConnections(doc.connections()), node.id),
@@ -24389,13 +24704,15 @@ function ContourNode({ node }) {
       setNotice("\u5DF2\u89E3\u9664\u4E0E\u8BE5\u884C\u7684\u7ED1\u5B9A \xB7 \u540D\u79F0\u4E0E\u5C3A\u5BF8\u4FDD\u7559");
       return;
     }
-    const row = rows.find((r2) => String(r2.rid ?? "") === rid);
-    if (!row) {
+    const part = findPart(parts, rid);
+    if (!part) {
       setNotice("\u8FD9\u4E00\u884C\u5DF2\u4E0D\u5728\u4E0A\u6E38\u8868\u91CC\uFF08\u53EF\u80FD\u88AB\u5220\u6216\u65AD\u7EBF\uFF09");
       return;
     }
-    patchOne(active.id, manualBindPatch(row));
-    setNotice("\u5DF2\u7ED1\u5B9A\u8BE5\u884C \xB7 \u540D\u79F0/\u5C3A\u5BF8/\u6570\u91CF\u6309\u884C\u751F\u6210\uFF08\u51E0\u4F55\u672A\u6539\u52A8\uFF09");
+    patchOne(active.id, manualBindPatch(part.row));
+    setNotice(
+      part.rows.length > 1 ? `\u5DF2\u7ED1\u5B9A\u8BE5\u96F6\u4EF6 \xB7 \u5171 ${part.rows.length} \u884C\uFF0C\u5408\u8BA1 ${part.total}\uFF08${part.qtys.join("+")}\uFF09` : "\u5DF2\u7ED1\u5B9A\u8BE5\u884C \xB7 \u540D\u79F0/\u5C3A\u5BF8/\u6570\u91CF\u6309\u884C\u751F\u6210\uFF08\u51E0\u4F55\u672A\u6539\u52A8\uFF09"
+    );
   };
   const selectContour = (id) => {
     const frame = frameOfContour(frames, id);
@@ -24426,7 +24743,7 @@ function ContourNode({ node }) {
       setNotice("\u8FD9\u5F20\u5361\u5DF2\u6709\u5E95\u56FE \xB7 \u8F6E\u5ED3\u5E94\u4ECE\u5E95\u56FE\u300C\u63D0\u53D6\u300D\uFF0C\u4E0D\u6309\u884C\u751F\u6210");
       return;
     }
-    const plan = planSynthFrames(rows.map((r2) => ({ rid: r2.rid, cells: r2.c })));
+    const plan = planSynthFrames(parts.map((p) => ({ rid: p.partKey, cells: p.row.c })));
     if (plan.frames.length === 0) {
       setNotice(
         plan.skipped.length ? `\u6CA1\u6709\u53EF\u751F\u6210\u7684\u884C\uFF1A${plan.skipped.length} \u884C\u5C3A\u5BF8\u7F3A\u5931/\u89E3\u6790\u4E0D\u51FA` : "\u7528\u6599\u8868\u91CC\u6CA1\u6709\u300C\u73AF\u4FDD\u677F\u6750 / \u6D77\u7EF5\u300D\u7684\u884C"
@@ -24514,8 +24831,7 @@ function ContourNode({ node }) {
         node,
         port,
         params: contourParamsOf(data),
-        rows: rows.length ? rows : null,
-        reviewImagePath
+        rowGroups
       });
       if (res.kind === "no-source") setNotice("\u8FD8\u6CA1\u6709\u5E95\u56FE\uFF1A\u8BF7\u4ECE\u6A21\u677F\u56FE\u7247\u3001\u6838\u5BF9\u8868\u6216\u7528\u6599\u8868\u8FDE\u7EBF\u8FC7\u6765");
       else if (res.kind === "failed") setNotice(`\u63D0\u53D6\u5931\u8D25\uFF1A${res.reason}`);
@@ -24549,8 +24865,8 @@ function ContourNode({ node }) {
     if (busy || stats.pending === frames.length) return { text: "\u63D0\u53D6\u4E2D", tone: "muted" };
     if (!stats.hasBind) return { text: `${stats.contours} \u6761 \xB7 ${frames.length} \u56FE`, tone: "muted" };
     if (stats.withBox === 0) return { text: `\u5DF2\u7ED1 ${stats.paired} \xB7 \u65E0\u5B9A\u4F4D\u6846`, tone: "warn" };
-    if (stats.unpaired === 0 && stats.skipped === 0) return { text: `\u5DF2\u7ED1 ${stats.paired}/${stats.rows}`, tone: "ok" };
-    return { text: `\u5DF2\u7ED1 ${stats.paired}/${stats.rows} \xB7 \u672A\u7ED1 ${stats.unpaired}`, tone: "warn" };
+    if (stats.unpaired === 0 && stats.skipped === 0) return { text: `\u5DF2\u7ED1 ${stats.paired}/${stats.parts}`, tone: "ok" };
+    return { text: `\u5DF2\u7ED1 ${stats.paired}/${stats.parts} \xB7 \u672A\u7ED1 ${stats.unpaired}`, tone: "warn" };
   })();
   const note = notice || (mismatch ? "\u5E95\u56FE\u5DF2\u66F4\u6362 \xB7 \u8F6E\u5ED3\u4ECD\u662F\u65E7\u56FE\u7684\uFF0C\u70B9\u300C\u63D0\u53D6\u8F6E\u5ED3\u300D\u66F4\u65B0" : "") || (staleCount ? `${staleCount} \u6761\u8F6E\u5ED3\u7684\u884C\u5DF2\u4E0D\u5B58\u5728\uFF08\u6E90\u5934\u884C\u88AB\u5220\uFF09` : "") || (alignMode === "manual" ? "\u624B\u52A8\u62C9\u76F4\uFF1A\u70B9\u8F6E\u5ED3\u4E0A\u7684\u67D0\u6761\u8FB9\u5373\u8F6C\u6B63" : "") || (active ? `\u5DF2\u9009\u4E2D\uFF1A${contourName(active, contours2.indexOf(active))}` : "\u70B9\u9884\u89C8\u6216\u300C\u8F6E\u5ED3\u300D\u91CC\u7684\u6761\u76EE\u9009\u4E2D");
   const previewFrames = frames.map((frame) => ({
@@ -24639,9 +24955,9 @@ function ContourNode({ node }) {
                 ) })
               ) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("i", { style: { background: String(c.color ?? "") || CONTOUR_DEFAULT_STROKE }, ...V }) }),
               /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("b", { ...V, children: contourName(c, i2) }),
-              c.copyCount && c.copyCount > 1 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("em", { ...V, children: [
+              bt.qty > 1 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("em", { ...V, children: [
                 "\xD7",
-                c.copyCount
+                bt.qty
               ] }) : null,
               /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: `tone-${bt.tone}`, ...V, children: bt.text }),
               /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
@@ -24758,7 +25074,7 @@ function ContourNode({ node }) {
               {
                 icon: CONTOUR_ICONS.LAYERS,
                 title: "\u8F6E\u5ED3",
-                extra: `${frameContours.length} \u6761${frames.length > 1 ? ` \xB7 \u5171 ${stats.contours}` : ""}${activeFrame?.bindSummary ? ` \xB7 \u5DF2\u7ED1 ${activeFrame.bindSummary.paired}/${activeFrame.bindSummary.rows}` : ""}`,
+                extra: `${frameContours.length} \u6761${frames.length > 1 ? ` \xB7 \u5171 ${stats.contours}` : ""}${activeFrame?.bindSummary ? ` \xB7 \u5DF2\u7ED1 ${activeFrame.bindSummary.paired}/${bindTotalOf(activeFrame.bindSummary)}` : ""}`,
                 open: openLayers,
                 onToggle: () => setOpenLayers((v) => !v),
                 children: !activeFrame ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "contour-block-empty", ...V, children: "\u8FD8\u6CA1\u6709\u8F6E\u5ED3" }) : renderFrameRows(activeFrame)
@@ -24779,21 +25095,14 @@ function ContourNode({ node }) {
                       /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
                         "select",
                         {
-                          value: String(active.partRowId ?? ""),
+                          value: activePart?.partKey ?? String(active.partRowId ?? ""),
                           disabled: !editable,
                           title: rows.length ? "\u6307\u5B9A\u8FD9\u6761\u8F6E\u5ED3\u5C5E\u4E8E\u6838\u5BF9\u8868/\u7528\u6599\u8868\u7684\u54EA\u4E00\u884C \xB7 \u9009\u4E2D\u540E\u540D\u79F0/\u5C3A\u5BF8/\u6570\u91CF\u6309\u8BE5\u884C\u751F\u6210\uFF08\u51E0\u4F55\u4E0D\u53D8\uFF09" : "\u4E0A\u6E38\u6CA1\u6709\u884C\u6570\u636E\uFF1A\u8FDE\u6838\u5BF9\u8868\u6216\u7528\u6599\u8868\u624D\u80FD\u7ED1\u5B9A",
                           onChange: (e) => bindRow(e.target.value),
                           ...V,
                           children: [
                             /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("option", { value: "", children: rows.length ? "\u672A\u7ED1\u5B9A\uFF08\u9009\u4E00\u884C\u7ED1\u4E0A\uFF09" : "\u6CA1\u6709\u53EF\u7ED1\u7684\u884C" }),
-                            rows.map((r2) => {
-                              const c = r2.c ?? [];
-                              const rid = String(r2.rid ?? "");
-                              const nm = String(c[C_NAME] ?? "").trim() || "(\u672A\u547D\u540D)";
-                              const sz = String(c[C_SIZE] ?? "").trim();
-                              const q = String(c[C_QTY] ?? "").trim();
-                              return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("option", { value: rid, children: `${nm}${sz ? ` \xB7 ${sz}` : ""}${q ? ` \xD7${q}` : ""}` }, rid);
-                            })
+                            partGroups.length > 1 ? partGroups.map((g) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("optgroup", { label: `${g.title}\uFF08${g.rows.length} \u884C\uFF09`, children: g.parts.map(partOption) }, g.ownerNodeId)) : parts.map(partOption)
                           ]
                         }
                       )
@@ -24825,6 +25134,11 @@ function ContourNode({ node }) {
                       )
                     )
                   ] }),
+                  activePart && activePart.rows.length > 1 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "contour-meta", ...V, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { ...V, children: "\u5DF2\u7ED1\u5B9A" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("b", { ...V, children: `${activePart.rows.length} \u884C\uFF0C\u5408\u8BA1 ${activePart.total}\uFF08${activePart.qtys.join("+")}\uFF09` }),
+                    activePart.inferred ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("em", { ...V, children: "\u63A8\u65AD" }) : null
+                  ] }) : null,
                   /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "contour-meta", ...V, children: [
                     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { ...V, children: "\u6838\u5BF9\u8868\u5C3A\u5BF8" }),
                     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("b", { ...V, children: String(active.sizeText ?? "").trim() || "\u2014" }),
@@ -25427,7 +25741,7 @@ function LayoutStage({
     const placements = preview && preview.placements.length ? preview.placements : result && result.placements.length ? result.placements : null;
     if (!placements) return null;
     const plates = preview && preview.plates.length ? preview.plates : result ? platesOfResult(result, params) : [];
-    const stats = preview?.stats ?? result?.costproPlates ?? null;
+    const stats = markLastSheet(preview?.stats ?? result?.costproPlates ?? null);
     const fallbackUsed = platesUsedMm(placements, plates);
     const used = plates.map((_, i2) => {
       const sameAsUsage = Number(stats?.[i2]?.usedMm) || 0;
@@ -26735,7 +27049,7 @@ function LayoutNode({ node }) {
   const missingNoMatch = missingParts.filter((p) => !!p.name);
   const usableCount = (group?.parts.length ?? 0) - missingParts.length;
   const canRun = editable && !!group && usableCount > 0 && !isRunningNow;
-  const cell = (label, control) => /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("label", { ...V, children: [
+  const cell2 = (label, control) => /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("label", { ...V, children: [
     /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { ...V, children: label }),
     control
   ] });
@@ -26837,7 +27151,7 @@ function LayoutNode({ node }) {
                 onToggle: () => setOpenParams((v) => !v),
                 children: [
                   /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "contour-grid", ...V, children: [
-                    cell(
+                    cell2(
                       "\u5F15\u64CE",
                       /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
                         "select",
@@ -26855,14 +27169,14 @@ function LayoutNode({ node }) {
                         }
                       )
                     ),
-                    containers.length > 0 ? cell(
+                    containers.length > 0 ? cell2(
                       "\u5BB9\u5668",
                       /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "layout-locked-note", ...V, children: [
                         "\u4E0D\u89C4\u5219 \xB7 ",
                         containers.length,
                         " \u5F20"
                       ] })
-                    ) : cell(
+                    ) : cell2(
                       "\u5BB9\u5668",
                       /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
                         "select",
@@ -26881,7 +27195,7 @@ function LayoutNode({ node }) {
                         }
                       )
                     ),
-                    cell(
+                    cell2(
                       "\u65CB\u8F6C",
                       /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
                         "select",
@@ -26901,7 +27215,7 @@ function LayoutNode({ node }) {
                         }
                       )
                     ),
-                    cell(
+                    cell2(
                       "\u89C4\u683C",
                       /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                         "select",
@@ -26919,7 +27233,7 @@ function LayoutNode({ node }) {
                         }
                       )
                     ),
-                    containers.length === 0 && cell(
+                    containers.length === 0 && cell2(
                       "\u957F\uFF08mm\uFF09",
                       /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                         "input",
@@ -26933,7 +27247,7 @@ function LayoutNode({ node }) {
                         }
                       )
                     ),
-                    containers.length === 0 && cell(
+                    containers.length === 0 && cell2(
                       "\u5BBD\uFF08mm\uFF09",
                       /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                         "input",
@@ -26947,7 +27261,7 @@ function LayoutNode({ node }) {
                         }
                       )
                     ),
-                    cell(
+                    cell2(
                       "\u95F4\u9699\uFF08mm\uFF09",
                       /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                         "input",
@@ -26962,7 +27276,7 @@ function LayoutNode({ node }) {
                         }
                       )
                     ),
-                    cell(
+                    cell2(
                       "\u8FB9\u8DDD\uFF08mm\uFF09",
                       /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                         "input",
@@ -27086,7 +27400,7 @@ function LayoutNode({ node }) {
                     },
                     key
                   )) }),
-                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "contour-grid", ...V, children: cell(
+                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "contour-grid", ...V, children: cell2(
                     "\u6570\u91CF",
                     /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                       "input",
@@ -28779,8 +29093,8 @@ var KS = {
 function buildBomSheet(xlsx, groups, headFields, title) {
   const ws = xlsx.utils.aoa_to_sheet([]);
   const merges = [];
-  const put = (r3, c, cell) => {
-    ws[xlsx.utils.encode_cell({ r: r3, c })] = cell;
+  const put = (r3, c, cell2) => {
+    ws[xlsx.utils.encode_cell({ r: r3, c })] = cell2;
   };
   const mc = (r1, c1, r22, c2) => merges.push({ s: { r: r1, c: c1 }, e: { r: r22, c: c2 } });
   const putMerge = (rowIdx, c1, c2, v, style) => {
@@ -29928,8 +30242,9 @@ var MAX_PLAUSIBLE_UTIL = 10;
 function isPlausibleUtil(u) {
   return Number.isFinite(u) && u > 0 && u < MAX_PLAUSIBLE_UTIL;
 }
-function layoutSuggestionsOf(sources) {
-  const out = [];
+function readLayoutUtil(sources) {
+  const suggestions = [];
+  const issues = [];
   const seen = /* @__PURE__ */ new Set();
   for (const s of sources) {
     if (s.sourceKind !== "layoutUtil") continue;
@@ -29937,22 +30252,37 @@ function layoutSuggestionsOf(sources) {
     const category = String(p?.category ?? "").trim();
     const name = String(p?.name ?? "").trim();
     const desc = String(p?.desc ?? "").trim();
-    const util = Number(p?.util);
-    if (!category || !isPlausibleUtil(util)) continue;
+    if (!category) continue;
     const k = s.identity || `${category}\0${name}\0${desc}`;
     if (seen.has(k)) continue;
     seen.add(k);
+    const formula = String(p?.usageFormula ?? "").trim();
+    if (p?.issue) {
+      issues.push({ category, name, desc, code: p.issue.code, reason: String(p.issue.reason ?? "").trim() || "\u7B97\u4E0D\u51FA\u5229\u7528\u7387" });
+      continue;
+    }
+    const util = Number(p?.util);
+    if (!isPlausibleUtil(util)) {
+      issues.push({
+        category,
+        name,
+        desc,
+        code: "outOfRange",
+        reason: `\u53CD\u63A8\u51FA ${Number.isFinite(util) ? `${Number((util * 100).toFixed(2))}%` : "\u975E\u6570\u5B57"}\uFF0C\u8D85\u51FA\u5408\u7406\u8303\u56F4\uFF080\u2013${MAX_PLAUSIBLE_UTIL * 100}%\uFF09\uFF0C\u591A\u534A\u662F\u6392\u7248\u7528\u91CF\u548C\u5B9E\u9645\u7528\u91CF\u5355\u4F4D\u5BF9\u4E0D\u4E0A\uFF0C\u6CA1\u4F5C\u4E3A\u5EFA\u8BAE` + (formula ? `\uFF5C\u7528\u91CF\u7B97\u5F0F\uFF1A${formula}` : "")
+      });
+      continue;
+    }
     const usage = Number(p?.usage);
-    out.push({
+    suggestions.push({
       category,
       name,
       desc,
       util,
       usage: Number.isFinite(usage) && usage > 0 ? usage : 0,
-      formula: String(p?.usageFormula ?? "").trim()
+      formula
     });
   }
-  return out;
+  return { suggestions, issues };
 }
 function usageText(value) {
   if (!Number.isFinite(value) || value <= 0) return "";
@@ -29990,8 +30320,8 @@ function TransformNode({ node }) {
       return { rid: String(payload.rid ?? s.identity), c: (payload.c ?? []).slice() };
     });
   }, [doc, conns, node.id]);
-  const suggestions = (0, import_react16.useMemo)(
-    () => layoutSuggestionsOf(sourcesAtPortOf(doc.allNodes(), conns, node.id, "util")),
+  const { suggestions, issues: layoutIssues } = (0, import_react16.useMemo)(
+    () => readLayoutUtil(sourcesAtPortOf(doc.allNodes(), conns, node.id, "util")),
     [doc, conns, node.id]
   );
   const ops = (0, import_react16.useMemo)(() => transformOpsOf(node), [node]);
@@ -30057,15 +30387,19 @@ function TransformNode({ node }) {
     const gaps = /* @__PURE__ */ new Map();
     for (const [k, g] of groups) if (g.rows.length) gaps.set(k, g);
     return gaps;
-  }, [upstream]);
+  }, [upstream, hasLayoutResult]);
   const utilGapBuckets = utilGapByBucket.size;
+  const shownIssues = layoutIssues.filter(
+    (i2) => !(i2.code === "needsUtilInput" && utilGapByBucket.has(bucketKeyOf(i2.category, i2.name, i2.desc)))
+  );
   const srcCount = upstream.length;
   const outCount = transformed ? Math.max(0, transformed.length - 1) : 0;
   const hasOps = ops.length > 0;
   const utilCount = suggestions.length;
+  const issueCount = layoutIssues.length;
   const hasRows = srcCount > 0;
-  const connected = hasRows || utilCount > 0;
-  const status = !connected ? "\u672A\u63A5\u4E0A\u6E38" : !hasRows ? `\u5DF2\u63A5\u6392\u7248 \xB7 ${utilCount} \u6761\u5229\u7528\u7387\u5EFA\u8BAE` : hasOps ? `${srcCount} \u2192 ${outCount} \u884C` : `${srcCount} \u884C \xB7 \u672A\u53D8\u6362`;
+  const connected = hasRows || utilCount > 0 || issueCount > 0;
+  const status = !connected ? "\u672A\u63A5\u4E0A\u6E38" : !hasRows ? `\u5DF2\u63A5\u6392\u7248 \xB7 ${utilCount} \u6761\u5229\u7528\u7387\u5EFA\u8BAE${issueCount ? ` \xB7 ${issueCount} \u6761\u7B97\u4E0D\u51FA` : ""}` : hasOps ? `${srcCount} \u2192 ${outCount} \u884C` : `${srcCount} \u884C \xB7 \u672A\u53D8\u6362`;
   const statusTone = !connected ? "warn" : hasRows && hasOps ? "ok" : "muted";
   const chips = hasOps ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "mj-actions tf-actions", ...V, children: [
     /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "tf-actions-title", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { ...V, children: "\u5DF2\u5E94\u7528\u64CD\u4F5C" }) }),
@@ -30181,6 +30515,14 @@ function TransformNode({ node }) {
         g.rows.length <= 6 ? `\u7B2C ${g.rows.join("\u3001")} \u884C` : `\u7B2C ${g.rows.slice(0, 6).join("\u3001")} \u884C\u7B49`,
         "\uFF09\u2014\u2014 \u8FD9\u4E2A\u6876\u8981\u5148\u6709\u539F\u5229\u7528\u7387\u624D\u80FD\u53CD\u5199\uFF1B\u5176\u5B83\u6876\u4E0D\u53D7\u5F71\u54CD\u3002"
       ] }, g.key)) }) : null,
+      shownIssues.length ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "tf-note", style: { color: "var(--danger)" }, ...V, children: shownIssues.map((i2) => /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { ...V, children: [
+        "\u300C",
+        i2.category,
+        i2.name ? " / " + i2.name : "",
+        i2.desc ? " / " + i2.desc : "",
+        "\u300D\u6CA1\u6709\u5229\u7528\u7387\u5EFA\u8BAE\uFF1A",
+        i2.reason
+      ] }, `${i2.category}|${i2.name}|${i2.desc}`)) }) : null,
       !hasRows ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "tf-note", ...V, children: [
         "\u5DF2\u6536\u5230 ",
         utilCount,
@@ -31983,12 +32325,7 @@ var reviewRowSource = {
 var SHEET_SUFFIX = ".sheet";
 var REVIEW_SUFFIX2 = ".review";
 function toCards(rows) {
-  return rows.map((row) => ({
-    rid: row.rid,
-    c: row.c.slice(),
-    ...row.box ? { box: row.box } : {},
-    ...row.origin ? { origin: { ...row.origin } } : {}
-  }));
+  return rows.map((row) => ({ ...row, c: row.c.slice() }));
 }
 function toRows(node) {
   return tableConfigOf(node).rowCards.map((card) => ({
@@ -32785,12 +33122,12 @@ function TableEditorCore({
       const target = event.target;
       if (!target || typeof target.closest !== "function") return;
       if (target.closest("input,textarea,select,[contenteditable='true']")) return;
-      const cell = target.closest("td");
-      if (!cell) return;
+      const cell2 = target.closest("td");
+      if (!cell2) return;
       const ctx = activeImeCtx;
       if (!ctx || ctx.editing || !ctx.anchor) return;
       if (document.activeElement === element) return;
-      const rect = cell.getBoundingClientRect();
+      const rect = cell2.getBoundingClientRect();
       element.style.left = `${Math.round(rect.left)}px`;
       element.style.top = `${Math.round(rect.bottom - 2)}px`;
       try {
@@ -33021,8 +33358,7 @@ function TableEditorCore({
       const source2 = rows[rowIndex];
       if (!source2) return;
       const used = new Set(rows.map((r2) => r2.rid));
-      const copy = { ...source2, rid: ridOfUserRow(used), c: [...source2.c] };
-      delete copy.src;
+      const copy = splitCopyOf(source2, rows, ridOfUserRow(used));
       const nextRows = [...rows];
       nextRows.splice(rowIndex + 1, 0, copy);
       commitWithHistory(nextRows);
@@ -33072,12 +33408,12 @@ function TableEditorCore({
       activeImeCtx = imeCtxRef.current;
       selectingRef.current = true;
       downPosRef.current = { x: event.clientX, y: event.clientY };
-      const cell = { row: rowIndex, col: colIndex };
+      const cell2 = { row: rowIndex, col: colIndex };
       if (event.shiftKey) {
-        setSelEnd(cell);
+        setSelEnd(cell2);
       } else {
-        setAnchor(cell);
-        setSelEnd(cell);
+        setAnchor(cell2);
+        setSelEnd(cell2);
         setEditing(null);
       }
       focusTable();
@@ -33097,17 +33433,17 @@ function TableEditorCore({
     if (!rect || !rows.length) return null;
     const wrap = tableWrapRef.current;
     if (!wrap) return null;
-    const cell = wrap.querySelector(`td[data-cell="${rect.r2}:${rect.c2}"]`);
-    if (!cell) return lastHandlePosRef.current;
+    const cell2 = wrap.querySelector(`td[data-cell="${rect.r2}:${rect.c2}"]`);
+    if (!cell2) return lastHandlePosRef.current;
     let x2 = 0;
     let y = 0;
-    let el = cell;
+    let el = cell2;
     while (el && el !== wrap) {
       x2 += el.offsetLeft;
       y += el.offsetTop;
       el = el.offsetParent;
     }
-    const pos = { x: x2 + cell.offsetWidth - 3.5, y: y + cell.offsetHeight - 3.5 };
+    const pos = { x: x2 + cell2.offsetWidth - 3.5, y: y + cell2.offsetHeight - 3.5 };
     lastHandlePosRef.current = pos;
     return pos;
   }, [fill, selRect, rows.length, scrollTick, sizeTick]);
@@ -33148,9 +33484,9 @@ function TableEditorCore({
           const wrap = tableWrapRef.current;
           if (!wrap) return;
           const rect = fill?.preview ?? selRect;
-          const cell = wrap.querySelector(`td[data-cell="${rect.r2}:${rect.c2}"]`);
-          if (!cell) return;
-          const cr = cell.getBoundingClientRect();
+          const cell2 = wrap.querySelector(`td[data-cell="${rect.r2}:${rect.c2}"]`);
+          if (!cell2) return;
+          const cr = cell2.getBoundingClientRect();
           setNearFillCorner(Math.abs(event.clientX - cr.right) <= 12 && Math.abs(event.clientY - cr.bottom) <= 12);
         },
         onMouseLeave: () => setNearFillCorner(false),
@@ -33502,9 +33838,7 @@ function TableEditorCore({
                         if (!targets.has(next[i2].rid)) continue;
                         const rid = ridOfUserRow(used);
                         used.add(rid);
-                        const copy = { ...next[i2], rid, c: [...next[i2].c] };
-                        delete copy.src;
-                        next.splice(i2 + 1, 0, copy);
+                        next.splice(i2 + 1, 0, splitCopyOf(next[i2], rows, rid));
                       }
                       commitWithHistory(next);
                       setRowMenu(null);
@@ -33680,10 +34014,18 @@ function commitTableRows(nodes, nodeId, rows, patch = {}) {
   }
   const rootOwner = findRootOwnerNode(snapshot, nodeId);
   if (rootOwner) {
-    const nextRoot = appendRowsIntoRoot(rootOwner, rows);
+    const rootRows = rows.map((row) => row.splitOf ? { ...row, splitOf: rootRowIdOf(snapshot, nodeId, row.splitOf) } : row);
+    const nextRoot = appendRowsIntoRoot(rootOwner, rootRows);
     if (nextRoot !== rootOwner) updates.set(rootOwner.id, nextRoot);
   }
   return nodes.map((n) => updates.get(n.id) ?? n);
+}
+function rootRowIdOf(nodes, tableId, rid) {
+  const table = nodes.find((n) => n.id === tableId);
+  const card = table ? tableConfigOf(table).rowCards.find((c) => c.rid === rid) : void 0;
+  if (!card?.src || card.src.nodeId === tableId) return rid;
+  const up = splitIdentity(card.src.identity);
+  return up ? resolveTrueOwner(nodes, up).rowId : rid;
 }
 function findRootOwnerNode(nodes, tableId) {
   const table = nodes.find((n) => n.id === tableId);
@@ -33708,7 +34050,8 @@ function appendRowsIntoRoot(root, rows) {
       rid,
       c: (row.c ?? []).map((x2) => String(x2 ?? "")),
       ...row.box ? { box: row.box } : {},
-      ...row.touched && row.touched.length ? { touched: row.touched } : {}
+      ...row.touched && row.touched.length ? { touched: row.touched } : {},
+      ...row.splitOf ? { splitOf: row.splitOf } : {}
     });
   }
   const merged = [];
@@ -33722,7 +34065,13 @@ function appendRowsIntoRoot(root, rows) {
       continue;
     }
     handled.add(rid);
-    merged.push({ ...row, c: next.c, ...next.box ? { box: next.box } : {}, ...next.touched ? { touched: next.touched } : {} });
+    merged.push({
+      ...row,
+      c: next.c,
+      ...next.box ? { box: next.box } : {},
+      ...next.touched ? { touched: next.touched } : {},
+      ...next.splitOf ? { splitOf: next.splitOf } : {}
+    });
   }
   for (const [rid, row] of byRid) {
     if (handled.has(rid)) continue;
@@ -33754,7 +34103,7 @@ function TableStaticPreview({
   return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "table-static-preview", onDoubleClick: () => onOpen?.(), ...V, children: [
     /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("table", { ...V, children: [
       /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("thead", { ...V, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("tr", { ...V, children: columns.map((c, i2) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("th", { ...V, children: c }, i2)) }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("tbody", { ...V, children: rows.map((row, ri) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("tr", { ...V, children: row.slice(0, colCap).map((cell, ci) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("td", { ...V, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { ...V, children: cell || "\u2014" }) }, ci)) }, ri)) })
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("tbody", { ...V, children: rows.map((row, ri) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("tr", { ...V, children: row.slice(0, colCap).map((cell2, ci) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("td", { ...V, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { ...V, children: cell2 || "\u2014" }) }, ci)) }, ri)) })
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("small", { className: "table-static-preview-hint", ...V, children: [
       `\u53CC\u51FB\u6253\u5F00\u8868\u683C\uFF0C\u6216\u653E\u5927\u5230 ${Math.round(EDITABLE_SCALE_THRESHOLD * 100)}% \u540E\u7F16\u8F91`,
@@ -33785,7 +34134,7 @@ function seedReviewTable(node) {
   if (!needColumns && !needWidths) return node;
   const nextColumns = needColumns ? REVIEW_HEADERS.slice() : cfg.columns;
   const nextCards = cfg.rowCards.map((card) => ({
-    rid: card.rid,
+    ...card,
     c: nextColumns.map((_c, i2) => String(card.c[i2] ?? ""))
   }));
   return writeTable(setTableShape(node, nextColumns, nextCards), {
@@ -34514,11 +34863,11 @@ function downstreamPortsOf(node) {
 
 // scripts/assert-group-ports.ts
 var pass = 0;
-var fail = 0;
+var fail2 = 0;
 var ok = (n, c, extra) => {
   if (c) pass += 1;
   else {
-    fail += 1;
+    fail2 += 1;
     console.log(`  \u2717 ${n}${extra !== void 0 ? "  " + JSON.stringify(extra) : ""}`);
   }
 };
@@ -34814,8 +35163,8 @@ function groupNode(id, memberIds) {
     /n\.kind === "group" \? !!businessRoleOfNode\(n, all as never\)/.test(strip(read("src/app/editor/business/groupRules.ts")))
   );
 }
-console.log(`[\u7EC4\u7AEF\u53E3\u7A7F\u900F] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : "\uFF0C\u5168\u90E8\u901A\u8FC7 \u2705"}`);
-if (fail) process.exit(1);
+console.log(`[\u7EC4\u7AEF\u53E3\u7A7F\u900F] \u901A\u8FC7 ${pass} \u6761${fail2 ? `\uFF0C\u5931\u8D25 ${fail2} \u6761` : "\uFF0C\u5168\u90E8\u901A\u8FC7 \u2705"}`);
+if (fail2) process.exit(1);
 /*!
  * General purpose geometry functions for polygon/Bezier calculations
  * Copyright 2015 Jack Qiao

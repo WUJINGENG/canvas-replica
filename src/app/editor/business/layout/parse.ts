@@ -118,44 +118,48 @@ function maxXOfPl(raw: Record<string, unknown>): number | null {
 }
 
 /**
- * 后端逐板统计 → 我们的板元数据（**live/candidate 与最终 bins 同一套公式**）。
+ * 后端逐板统计 → 我们的板元数据（**live/candidate 与最终 bins 同一套公式**；
+ *   place.ts buildPlateMetas 也复用 plateStatOf，只补 items/parts/usedMm）。
  *   来源：nestStats.js 的 buildNestStats 输出（nestStats.js:104-123）
  * ★ 2026-11-14：`isLast` 现在由后端产（nestStats.js 按官方位次 index 最大值判定，
  *   依据 settings.ini `OnlyAssessLastSheetForRemnants=True` —— 官方只评估位次最后一张）。
  *   本函数只做**透传**，不自己推：NestFab 会重排板序，前端按数组末尾猜必然错
  *   （metrics.ts:162-164 早就是这句判据，缺的只是这个字段）。
  */
+function plateStatOf(st: Record<string, unknown>, i: number): NestingPlateMeta {
+    const num = (v: unknown): number | undefined => {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : undefined;
+    };
+    return {
+        index: num(st.index) ?? i + 1,
+        name: st.name ? String(st.name) : undefined,
+        items: num(st.partCount) ?? 0,
+        utilization: num(st.utilization),
+        fillDensity: num(st.fillDensity),
+        nestLengthMm: num(st.nestLengthMm),
+        partAreaMm2: num(st.partAreaMm2),
+        sheetAreaMm2: num(st.sheetAreaMm2),
+        hasOffcut: st.hasOffcut === true,
+        /**
+         * 官方板尺寸（mm）—— 左上角引号里那串 `'2440x1220'` 就是它。
+         * 后端 nestStats.js:115 产 `sheetDims: {w,h}`，这里原样透传，不换算、不猜。
+         */
+        ...(st.sheetDims && typeof st.sheetDims === "object"
+            ? { sheetDims: st.sheetDims as { w?: number; h?: number } }
+            : {}),
+        /**
+         * 后端给了就照用；**没给就留 undefined**（不填 false、不按末尾猜）。
+         * 下游只经 metrics.lastSheetOf 消费（需同时有 nestOrder 才算可信）。
+         */
+        ...(typeof st.isLast === "boolean" ? { isLast: st.isLast } : {}),
+        /** 引擎实际出板位次（新后端才有；lastSheetOf 凭它认定 isLast 可信）*/
+        ...(num(st.nestOrder) != null ? { nestOrder: num(st.nestOrder) } : {}),
+    };
+}
+
 function toPlateStats(list: Record<string, unknown>[]): NestingPlateMeta[] {
-    return list.map((st, i) => {
-        const num = (v: unknown): number | undefined => {
-            const n = Number(v);
-            return Number.isFinite(n) ? n : undefined;
-        };
-        return {
-            index: num(st.index) ?? i + 1,
-            name: st.name ? String(st.name) : undefined,
-            items: num(st.partCount) ?? 0,
-            utilization: num(st.utilization),
-            fillDensity: num(st.fillDensity),
-            nestLengthMm: num(st.nestLengthMm),
-            partAreaMm2: num(st.partAreaMm2),
-            sheetAreaMm2: num(st.sheetAreaMm2),
-            hasOffcut: st.hasOffcut === true,
-            /**
-             * 官方板尺寸（mm）—— 左上角引号里那串 `'2440x1220'` 就是它。
-             * 后端 nestStats.js:115 产 `sheetDims: {w,h}`，这里原样透传，不换算、不猜。
-             */
-            ...(st.sheetDims && typeof st.sheetDims === "object"
-                ? { sheetDims: st.sheetDims as { w?: number; h?: number } }
-                : {}),
-            /**
-             * 后端给了就照用；**没给就留 undefined**（不填 false、不按末尾猜）。
-             * 下游 metrics.ts:167 的判据是 `st.isLast === true`，
-             * undefined 自然走"只显示一个百分比"，与官方旧版行为一致。
-             */
-            ...(typeof st.isLast === "boolean" ? { isLast: st.isLast } : {}),
-        };
-    });
+    return list.map((st, i) => plateStatOf(st, i));
 }
 
 /** 给同一 rid 的多件补 copyIndex（sparrow 的 name 只写 rid，多件同名）*/
@@ -276,5 +280,5 @@ function rightEdgeOf(
     return span == null ? x : x + span;
 }
 
-export { identityOf, placementOf, maxXOfPl, toPlateStats, assignCopyIndex, collectRaw, rotatedMaxXOf, rightEdgeOf };
+export { identityOf, placementOf, maxXOfPl, plateStatOf, toPlateStats, assignCopyIndex, collectRaw, rotatedMaxXOf, rightEdgeOf };
 export type { RawEventRecord };

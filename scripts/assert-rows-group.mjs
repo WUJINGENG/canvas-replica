@@ -1792,6 +1792,19 @@ var NUL = String.fromCharCode(0);
 function utilIdentityKey(category, name, desc) {
   return `${String(category ?? "").trim()}${NUL}${String(name ?? "").trim()}${NUL}${String(desc ?? "").trim()}`;
 }
+function plateHasParts(p) {
+  return Number(p.items) > 0 || Number(p.partAreaMm2) > 0;
+}
+function lastSheetOf(plates) {
+  const list = plates ?? [];
+  const used = list.map((p, pos) => ({ p, pos })).filter(({ p }) => plateHasParts(p));
+  if (!used.length) return { ok: false, reason: "\u7ED3\u679C\u91CC\u6CA1\u6709\u6392\u4E86\u4EF6\u7684\u677F" };
+  if (used.length === 1) return { ok: true, pos: used[0].pos };
+  const flagged = used.filter(({ p }) => p.isLast === true && Number.isFinite(p.nestOrder));
+  if (flagged.length === 1) return { ok: true, pos: flagged[0].pos };
+  if (flagged.length > 1) return { ok: false, reason: "\u7ED3\u679C\u91CC\u6807\u4E86\u4E0D\u6B62\u4E00\u5F20\u6700\u540E\u4E00\u5F20\uFF0C\u6570\u636E\u5F02\u5E38\uFF0C\u8BF7\u91CD\u6392" };
+  return { ok: false, reason: "\u8FD9\u4EFD\u6392\u7248\u7ED3\u679C\u6CA1\u6709 NestFab \u5B9E\u9645\u51FA\u677F\u987A\u5E8F\uFF08\u65E7\u7ED3\u679C\uFF09\uFF0C\u5206\u4E0D\u51FA\u54EA\u5F20\u6CA1\u6392\u6EE1\uFF0C\u8BF7\u91CD\u6392" };
+}
 
 // src/app/editor/business/reviewRows.ts
 var REVIEW_COLUMNS = [
@@ -2122,33 +2135,25 @@ var num3 = (v) => {
   const n = parseFloat(String(v ?? ""));
   return Number.isFinite(n) ? n : 0;
 };
-function polygonAreaMm2(points) {
-  if (!points || points.length < 3) return 0;
-  let sum = 0;
-  for (let i = 0; i < points.length; i += 1) {
-    const a = points[i];
-    const b = points[(i + 1) % points.length];
-    sum += a[0] * b[1] - b[0] * a[1];
-  }
-  return Math.abs(sum / 2);
+function placeholdersOfRow(category, row, sheetSpec) {
+  const p = parseRemarkParams(String(row[COL.remark] ?? ""), category);
+  const ph = placeholdersOf(p.v1, p.v2);
+  const L = num3(sheetSpec?.lengthMm);
+  const W = num3(sheetSpec?.widthMm);
+  if (materialKindOf(category) === "board" && L > 0 && W > 0) return { ...ph, boardCoeff: L * W / 1e6 };
+  return ph;
 }
-function actualUsageSumOf(category, rows) {
+function actualUsageSumOf(category, rows, sheetSpec) {
   const kind = materialKindOf(category);
   let sum = 0;
-  for (const row of rows) {
-    const p = parseRemarkParams(String(row[COL.remark] ?? ""), category);
-    const ph = placeholdersOf(p.v1, p.v2);
-    sum += actualUsageOf(kind, row, ph);
-  }
+  for (const row of rows) sum += actualUsageOf(kind, row, placeholdersOfRow(category, row, sheetSpec));
   return sum;
 }
-function actualUsageWeightedSumOf(category, rows) {
+function actualUsageWeightedSumOf(category, rows, sheetSpec) {
   const kind = materialKindOf(category);
   let sum = 0;
   for (const row of rows) {
-    const p = parseRemarkParams(String(row[COL.remark] ?? ""), category);
-    const ph = placeholdersOf(p.v1, p.v2);
-    const actual = actualUsageOf(kind, row, ph);
+    const actual = actualUsageOf(kind, row, placeholdersOfRow(category, row, sheetSpec));
     if (!(actual > 0)) continue;
     const u = num3(row[COL.utilization]);
     sum += actual * (u > 0 ? u : 1);
@@ -2157,7 +2162,7 @@ function actualUsageWeightedSumOf(category, rows) {
 }
 function solveUtilization2D(input) {
   const rows = input.rows ?? [];
-  const actualSum = actualUsageSumOf(input.category, rows);
+  const actualSum = actualUsageSumOf(input.category, rows, input.sheetSpec);
   if (!(actualSum > 0)) {
     return { ok: false, reason: "\u8BE5\u6876\u51C0\u7528\u91CF\u4E3A 0\uFF08\u5C3A\u5BF8\u7F3A\u5BBD/\u7F3A\u957F\u6216\u6570\u91CF\u4E3A 0\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387", actualSum };
   }
@@ -2180,94 +2185,104 @@ function solveUtilization2D(input) {
       missingUtilRows
     };
   }
-  const weightedSum = actualUsageWeightedSumOf(input.category, rows);
+  const weightedSum = actualUsageWeightedSumOf(input.category, rows, input.sheetSpec);
   const util = weightedSum / consume;
   if (!(util > 0)) return { ok: false, reason: "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387", actualSum };
   return { ok: true, util, actualSum };
 }
 
 // src/app/editor/business/layout/usage.ts
-var STRIP_LENGTH_CATEGORIES = ["\u4EBA\u9020\u9769", "\u5E03\u7C7B", "\u8F85\u5E03"];
 var HIDE_BASE = 825;
 var HIDE_VERSION_SCALE = 10;
 var M2_TO_SF = 10.76;
-function genericUsage(input) {
+var fail = (reason) => ({ ok: false, reason });
+function sheetsSpan(input) {
+  const L = Number(input.plateL) || 0;
+  if (!(L > 0)) return "\u7ED3\u679C\u91CC\u6CA1\u6709\u677F\u957F\uFF08costproPlateL\uFF09\uFF0C\u662F\u65E7\u7ED3\u679C\uFF0C\u8BF7\u91CD\u6392";
+  const n = Number(input.sheets) || input.plates.length || 0;
+  if (!(n > 0)) return "\u7ED3\u679C\u91CC\u6CA1\u6709\u7528\u677F\u5F20\u6570\uFF0C\u8BF7\u91CD\u6392";
+  const lastUsed = input.plates.length ? Number(input.plates[input.plates.length - 1].usedMm) || 0 : 0;
+  return { n, L, lastUsed };
+}
+function hideUsage(input) {
+  if (input.mode !== "sheets") return fail("\u5934\u5C42\u725B\u76AE\u8981\u6309\u76AE\u5F20\uFF08\u677F\u6750\u6A21\u5F0F\uFF09\u6392\u7248\u624D\u80FD\u7B97 SF \u7528\u91CF\uFF0C\u8FD9\u4EFD\u7ED3\u679C\u662F\u5377\u6750\u6A21\u5F0F");
+  const version = Number(input.hideVersion) || 0;
+  if (!(version > 0)) return fail("\u5907\u6CE8\u91CC\u62FF\u4E0D\u5230\u725B\u76AE\u7248\u672C\u6570\uFF08\u5982 (95)\uFF09");
+  const used = input.plates.filter(plateHasParts);
+  if (!used.length) return fail("\u7ED3\u679C\u91CC\u6CA1\u6709\u6392\u4E86\u4EF6\u7684\u76AE\uFF08\u7F3A\u9010\u5F20\u6570\u636E costproPlates\uFF09\uFF0C\u8BF7\u91CD\u6392");
+  const last = lastSheetOf(input.plates);
+  if (!last.ok) return fail(last.reason);
+  const lastPlate = input.plates[last.pos];
+  const noArea = used.filter((p) => p !== lastPlate && !(Number(p.sheetAreaMm2) > 0));
+  if (noArea.length) {
+    return fail(`\u7B2C ${noArea.map((p) => p.index).join("\u3001")} \u5F20\u76AE\u7F3A\u771F\u5B9E\u9762\u79EF\uFF08sheetAreaMm2\uFF09\uFF0C\u662F\u65E7\u7ED3\u679C\uFF0C\u8BF7\u91CD\u6392`);
+  }
+  const lastFill = Number(lastPlate.fillDensity) || 0;
+  const lastPartM2 = (Number(lastPlate.partAreaMm2) || 0) / 1e6;
+  if (!(lastFill > 0) || !(lastPartM2 > 0)) {
+    return fail(`\u6700\u540E\u4E00\u5F20\uFF08\u7B2C ${lastPlate.index} \u5F20\uFF09\u7F3A\u96F6\u4EF6\u9762\u79EF\u6216\u586B\u5145\u5BC6\u5EA6\uFF0C\u8BF7\u91CD\u6392`);
+  }
+  const full = HIDE_BASE / (version * HIDE_VERSION_SCALE);
+  let sum = 0;
+  const parts = used.map((p) => {
+    if (p === lastPlate) {
+      sum += lastPartM2 * M2_TO_SF / full / (lastFill / 100);
+      return `#${p.index} \u96F6\u4EF6${lastPartM2.toFixed(3)}m\xB2\xF7\u5BC6\u5EA6${lastFill.toFixed(1)}%\uFF08\u6CA1\u6392\u6EE1\xB7\u6700\u540E\u4E00\u5F20\uFF09`;
+    }
+    const areaM22 = Number(p.sheetAreaMm2) / 1e6;
+    sum += areaM22 * M2_TO_SF / full;
+    return `#${p.index} \u6574\u5F20${areaM22.toFixed(3)}m\xB2\uFF08\u6EE1\u76AE\uFF09`;
+  });
+  const skipped = input.plates.length - used.length;
+  return {
+    ok: true,
+    value: sum,
+    unit: "SF",
+    formula: `\u725B\u76AE\u9010\u5F20\uFF08\u6EE1\u76AE=\u6574\u5F20\u9762\u79EF\uFF0C\u6CA1\u6392\u6EE1=\u96F6\u4EF6\u9762\u79EF\xF7\u586B\u5145\u5BC6\u5EA6\uFF09\uFF1A\u7248\u672C\u6570 ${version}\uFF5C\u6EE1\u76AE\u5F53\u91CF ${full.toFixed(4)}\uFF5C${parts.join(" ")}` + (skipped > 0 ? `\uFF5C\u53E6\u6709 ${skipped} \u5F20\u76AE\u6CA1\u6392\u4EF6\uFF0C\u4E0D\u8BA1` : "")
+  };
+}
+function stripLengthUsage(input) {
   if (input.mode === "strip") {
-    const used = Number(input.stripUsedMm) || 0;
-    if (!(used > 0)) return null;
+    const usedMm2 = Number(input.stripUsedMm) || 0;
+    if (!(usedMm2 > 0)) return fail("\u5377\u6750\u7ED3\u679C\u91CC\u6CA1\u6709\u6392\u7248\u957F\u5EA6\uFF08strip_width\uFF09\uFF0C\u8BF7\u91CD\u6392");
     return {
-      value: used / 1e3,
-      formula: `\u5377\u6750\u6392\u7248\u957F\u5EA6 ${Math.round(used)} mm \u2192 ${(used / 1e3).toFixed(3)} \u7C73\uFF08\xF71000 \u662F\u6BEB\u7C73\u6362\u7C73\uFF0C\u4E0D\u662F\u5BBD\u5E45\uFF1B\u5BBD\u5E45\u4E0D\u53C2\u4E0E\uFF09`
+      ok: true,
+      value: usedMm2 / 1e3,
+      unit: "\u7C73",
+      formula: `${input.category} \u5377\u6750\u6392\u7248\u957F\u5EA6 ${Math.round(usedMm2)} mm \u2192 ${(usedMm2 / 1e3).toFixed(3)} \u7C73\uFF08\xF71000 \u662F\u6BEB\u7C73\u6362\u7C73\uFF0C\u4E0D\u662F\u5BBD\u5E45\uFF1B\u5BBD\u5E45\u4E0D\u53C2\u4E0E\uFF09`
     };
   }
-  const L = Number(input.plateL) || 0;
-  if (!(L > 0)) return null;
-  const n = Number(input.sheets) || input.plates.length || 0;
-  if (n <= 0) return null;
-  const last = input.plates.length ? Number(input.plates[input.plates.length - 1].usedMm) || 0 : 0;
+  const span = sheetsSpan(input);
+  if (typeof span === "string") return fail(span);
+  const usedMm = (span.n - 1) * span.L + span.lastUsed;
+  if (!(usedMm > 0)) return fail("\u677F\u6750\u6A21\u5F0F\u7ED3\u679C\u91CC\u6392\u7248\u957F\u5EA6\u4E3A 0\uFF0C\u8BF7\u91CD\u6392");
   return {
-    value: n - 1 + last / L,
-    formula: `${n} \u5F20 = \u524D ${Math.max(0, n - 1)} \u5F20\u6574\u5F20 + \u672B\u5F20\u5B9E\u6392 ${Math.round(last)} mm \xF7 \u677F\u957F ${Math.round(L)} mm`
+    ok: true,
+    value: usedMm / 1e3,
+    unit: "\u7C73",
+    formula: `${input.category} \u56FA\u5B9A\u677F\u6750 ${span.n} \u5F20 \xD7 \u677F\u957F ${Math.round(span.L)} mm\uFF08\u672B\u5F20\u5B9E\u6392 ${Math.round(span.lastUsed)} mm\uFF09 = ${Math.round(usedMm)} mm \u2192 ${(usedMm / 1e3).toFixed(3)} \u7C73\uFF08\xF71000 \u662F\u6BEB\u7C73\u6362\u7C73\uFF0C\u4E0D\u662F\u5BBD\u5E45\uFF1B\u5BBD\u5E45\u4E0D\u53C2\u4E0E\uFF09`
+  };
+}
+function sheetCountUsage(input) {
+  if (input.mode === "strip") {
+    return fail(`\u6309\u5377\u6750\u6A21\u5F0F\u6392\u7684\u7ED3\u679C\u7528\u91CF\u5355\u4F4D\u662F\u7C73\uFF0C\u548C\u300C${input.category}\u300D\u7684\u91C7\u8D2D\u5355\u4F4D\u300C\u5F20\u300D\u5BF9\u4E0D\u4E0A\uFF0C\u4E0D\u80FD\u53CD\u63A8\uFF1B\u8BF7\u6309\u677F\u6750\u6A21\u5F0F\u91CD\u6392`);
+  }
+  const span = sheetsSpan(input);
+  if (typeof span === "string") return fail(span);
+  return {
+    ok: true,
+    value: span.n - 1 + span.lastUsed / span.L,
+    unit: "\u5F20",
+    formula: `${span.n} \u5F20 = \u524D ${Math.max(0, span.n - 1)} \u5F20\u6574\u5F20 + \u672B\u5F20\u5B9E\u6392 ${Math.round(span.lastUsed)} mm \xF7 \u677F\u957F ${Math.round(span.L)} mm`
   };
 }
 function layoutUsageOf(input) {
   const n = Number(input.sets) > 0 ? Number(input.sets) : 1;
-  if (input.category === "\u5934\u5C42\u725B\u76AE" && input.mode === "sheets") {
-    const plates = input.plates;
-    const areas = input.containersAreaM2;
-    const version = Number(input.hideVersion) || 0;
-    if (plates.length && areas && areas.length === plates.length && version > 0) {
-      const full = HIDE_BASE / (version * HIDE_VERSION_SCALE);
-      let sum = 0;
-      let ok2 = true;
-      const flags = [];
-      plates.forEach((p, i) => {
-        const areaM22 = Number(areas[i]) || 0;
-        if (!(areaM22 > 0)) {
-          ok2 = false;
-          return;
-        }
-        const last = typeof p.isLast === "boolean" ? p.isLast : i === plates.length - 1;
-        const fill = Number(p.fillDensity) || 0;
-        const denom = last && fill > 0 ? full / (fill / 100) : full;
-        sum += areaM22 * M2_TO_SF / denom;
-        flags[i] = last && fill > 0;
-      });
-      if (ok2 && sum > 0) {
-        return {
-          value: sum / n,
-          formula: `\u725B\u76AE\u9010\u5F20\uFF1A\u7248\u672C\u6570 ${version}\uFF5C\u6EE1\u76AE\u5F53\u91CF ${full.toFixed(4)}\uFF5C` + plates.map(
-            (p, i) => `#${i + 1} ${(Number(areas[i]) || 0).toFixed(3)}m\xB2${flags[i] ? `\xD7\u5BC6\u5EA6${Number(p.fillDensity).toFixed(1)}%\uFF08\u5B98\u65B9\u6700\u540E\u4E00\u5F20\uFF09` : "\uFF08\u6EE1\u76AE\uFF09"}`
-          ).join(" ")
-        };
-      }
-    }
-  }
-  if (STRIP_LENGTH_CATEGORIES.includes(input.category)) {
-    let usedMm = 0;
-    let how = "";
-    if (input.mode === "strip") {
-      usedMm = Number(input.stripUsedMm) || 0;
-      how = "\u5377\u6750\u6392\u7248\u957F\u5EA6";
-    } else {
-      const L = Number(input.plateL) || 0;
-      const sheetN = Number(input.sheets) || input.plates.length || 0;
-      if (L > 0 && sheetN > 0) {
-        const lastUsed = input.plates.length ? Number(input.plates[input.plates.length - 1].usedMm) || 0 : 0;
-        usedMm = (sheetN - 1) * L + lastUsed;
-        how = `\u56FA\u5B9A\u677F\u6750 ${sheetN} \u5F20 \xD7 \u677F\u957F ${Math.round(L)} mm\uFF08\u672B\u5F20\u5B9E\u6392 ${Math.round(lastUsed)} mm\uFF09`;
-      }
-    }
-    if (usedMm > 0) {
-      return {
-        value: usedMm / 1e3 / n,
-        formula: `${input.category} \u6392\u7248\u957F\u5EA6 ${Math.round(usedMm)} mm \u2192 ${(usedMm / 1e3).toFixed(3)} \u7C73\uFF08${how}\uFF1B\xF71000 \u662F\u6BEB\u7C73\u6362\u7C73\uFF0C\u4E0D\u662F\u5BBD\u5E45\uFF1B\u5BBD\u5E45\u4E0D\u53C2\u4E0E\uFF09`
-      };
-    }
-  }
-  const u = genericUsage(input);
-  if (!u || !(u.value > 0)) return { value: 0, formula: "" };
-  return { value: u.value / n, formula: `${u.formula}\uFF5C\xF7 \u5957\u6570 ${n}` };
+  const kind = materialKindOf(input.category);
+  const u = kind === "leather" ? hideUsage(input) : kind === "fabric" ? stripLengthUsage(input) : kind === "board" || kind === "sponge" ? sheetCountUsage(input) : fail(`\u300C${input.category}\u300D\u4E0D\u662F\u4E8C\u7EF4\u6392\u7248\u7269\u6599\uFF0C\u6CA1\u6709\u6392\u7248\u7528\u91CF\u53E3\u5F84`);
+  if (!u.ok) return u;
+  if (!(u.value > 0)) return fail("\u6392\u7248\u7528\u91CF\u7B97\u51FA\u6765\u662F 0\uFF0C\u8BF7\u68C0\u67E5\u7ED3\u679C");
+  return { ...u, value: u.value / n, formula: `${u.formula}\uFF5C\xF7 \u5957\u6570 ${n}` };
 }
 
 // src/app/editor/business/contour/algo/box.ts
@@ -2799,14 +2814,31 @@ var nestingProducer = (node, ctx) => {
   if (!ctx) return [];
   const layout = businessOf(node)?.layout;
   const out = [];
+  const pushIssue = (category, name, desc, code, reason) => {
+    out.push({
+      fromNodeId: node.id,
+      fromPort: "usage",
+      sourceKind: "layoutUtil",
+      identity: utilIdentityKey(category, name, desc),
+      payload: {
+        category,
+        ...name ? { name } : {},
+        ...desc ? { desc } : {},
+        issue: { code, reason }
+      }
+    });
+  };
   const wood = layout?.wood;
   const sets = Math.max(1, Math.round(Number(wood?.sets) || 1));
   const kerfMm = Number(wood?.kerfMm) > 0 ? Number(wood?.kerfMm) : DEFAULT_KERF_MM;
   const woodRows = sourcesAtPorts(ctx.nodes, ctx.connections, node.id, ctx.producers, LAYOUT_ROW_PORTS).filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
   if (woodRows.length) {
     for (const r of layoutWood(buildWoodGroups(woodRows), sets, kerfMm)) {
-      if (!(r.utilization > 0)) continue;
       const name = String(r.name ?? "").trim();
+      if (!(r.utilization > 0)) {
+        pushIssue(WOOD_CATEGORY, name, String(r.desc ?? "").trim(), "notComputable", "\u51C0\u7528\u91CF\u6216\u6392\u7248\u7528\u91CF\u4E3A 0\uFF08\u5C3A\u5BF8\u7F3A\u957F\u3001\u6570\u91CF\u4E3A 0 \u6216\u6CA1\u6392\u51FA\u6599\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387");
+        continue;
+      }
       out.push({
         fromNodeId: node.id,
         fromPort: "usage",
@@ -2825,6 +2857,7 @@ var nestingProducer = (node, ctx) => {
            * 这样下游能看到"这个百分比是从多少用量算的"，不只是一个孤立的数。
            */
           usage: r.layoutQtyPerSet,
+          usageUnit: "\u6761",
           usageFormula: `\u6392\u7248\u7528\u91CF = \u603B\u6839\u6570 ${r.stocks.length} \u6839 \xF7 \u5957\u6570 ${sets} = ${r.layoutQtyPerSet.toFixed(4)} \u6761`
         }
       });
@@ -2837,17 +2870,6 @@ var nestingProducer = (node, ctx) => {
       const p = s.payload;
       return { rid: String(p.rid ?? ""), c: (p.c ?? []).slice() };
     });
-    const containerAreasOfBucket = (result) => {
-      const raw = result.costproContainers;
-      if (!Array.isArray(raw) || !raw.length) return [];
-      return raw.map((c) => {
-        const o = c;
-        if (Array.isArray(o?.points)) return polygonAreaMm2(o.points) / 1e6;
-        const w = Number(o?.w) || 0;
-        const h = Number(o?.h) || 0;
-        return w > 0 && h > 0 ? w * h / 1e6 : 0;
-      }).filter((v) => v > 0);
-    };
     for (const rawKey of bucketKeys) {
       const result = results[rawKey];
       if (!result) continue;
@@ -2867,13 +2889,18 @@ var nestingProducer = (node, ctx) => {
         }
         return true;
       });
-      if (!bucketRows.length) continue;
+      if (!bucketRows.length) {
+        pushIssue(category, bName, bDesc, "noRows", "\u6392\u7248\u5361\u300C\u6392\u6837\u6570\u636E\u300D\u53E3\u4E0A\u627E\u4E0D\u5230\u8FD9\u4E2A\u6876\u7684\u884C\uFF08\u6838\u5BF9\u8868\u6CA1\u8FDE\uFF0C\u6216\u884C\u7684\u7C7B\u522B/\u540D\u79F0/\u5907\u6CE8\u6539\u8FC7\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5B9E\u9645\u7528\u91CF");
+        continue;
+      }
       const covered = Array.isArray(result.selectedRids) ? new Set(result.selectedRids.map(String)) : null;
       const rowsOfBucket = covered ? bucketRows.filter((r) => r.rid && covered.has(r.rid)) : bucketRows;
-      if (!rowsOfBucket.length) continue;
+      if (!rowsOfBucket.length) {
+        pushIssue(category, bName, bDesc, "noRows", "\u8FD9\u6B21\u6392\u7248\u9001\u6392\u7684\u884C\u5728\u8868\u91CC\u90FD\u627E\u4E0D\u5230\u4E86\uFF08\u884C\u88AB\u5220\u6216\u91CD\u65B0\u8BC6\u522B\u8FC7\uFF09\uFF0C\u8BF7\u91CD\u6392");
+        continue;
+      }
       const vers = rowsOfBucket.map((r) => parseRemarkParams(String(r.c[COL.remark] ?? ""), category).v1).filter((v) => v > 0);
       const hideVersion = vers.length ? vers.reduce((a, b) => a + b, 0) / vers.length : 0;
-      const bucketContainerAreas = containerAreasOfBucket(result);
       const bucketPlates = Array.isArray(result.costproPlates) ? result.costproPlates : [];
       const usage = layoutUsageOf({
         category,
@@ -2889,7 +2916,6 @@ var nestingProducer = (node, ctx) => {
         plateL: Number(result.costproPlateL) || 0,
         sheets: Number(result.sheets) || Number(result.costproSheets) || bucketPlates.length,
         plates: bucketPlates,
-        ...bucketContainerAreas.length ? { containersAreaM2: bucketContainerAreas } : {},
         hideVersion,
         /**
          * 套数 —— **只读结果自带**（后端回显的 `sets`），不再读界面 `params.sets`。
@@ -2910,8 +2936,27 @@ var nestingProducer = (node, ctx) => {
          */
         sets: Math.max(1, Math.trunc(Number(result.sets) || 0) || 1)
       });
-      const solved = solveUtilization2D({ category, rows: rowsOfBucket.map((r) => r.c), usage });
-      if (!solved.ok || !(solved.util > 0)) continue;
+      if (!usage.ok) {
+        pushIssue(category, bName, bDesc, "usage", usage.reason);
+        continue;
+      }
+      const solved = solveUtilization2D({
+        category,
+        rows: rowsOfBucket.map((r) => r.c),
+        usage,
+        /* 板材：分子按排版板规格（结果冻结的排版卡参数），与分母同一把尺子（用户 2026-11-24 定稿）*/
+        sheetSpec: { lengthMm: Number(result.costproPlateL) || 0, widthMm: Number(result.costproPlateW) || 0 }
+      });
+      if (!solved.ok || !(solved.util > 0)) {
+        pushIssue(
+          category,
+          bName,
+          bDesc,
+          solved.needsUtilInput ? "needsUtilInput" : "notComputable",
+          solved.needsUtilInput ? `\u8FD9\u4E2A\u6876\u6709 ${solved.missingUtilRows?.length ?? 0} \u884C\u6CA1\u586B\u300C\u5229\u7528\u7387\u300D\uFF0C\u8981\u5148\u6709\u539F\u5229\u7528\u7387\u624D\u80FD\u53CD\u5199` : solved.reason ?? "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387"
+        );
+        continue;
+      }
       out.push({
         fromNodeId: node.id,
         fromPort: "usage",
@@ -2934,6 +2979,7 @@ var nestingProducer = (node, ctx) => {
            * 利用率就是 solveUtilization2D 用它反推的，一起带给下游（用户 2026-11-12）。
            */
           usage: usage.value,
+          usageUnit: usage.unit,
           usageFormula: usage.formula
         }
       });
@@ -3037,13 +3083,13 @@ function rowsGroupsOf(nodes, sources) {
 
 // scripts/assert-rows-group.ts
 var pass = 0;
-var fail = 0;
+var fail2 = 0;
 var ok = (n, c, extra) => {
   if (c) {
     pass += 1;
     return;
   }
-  fail += 1;
+  fail2 += 1;
   console.log(`  \u2717 ${n}${extra === void 0 ? "" : "  " + JSON.stringify(extra)}`);
 };
 var eq = (n, a, b) => ok(`${n}\uFF08\u671F\u671B ${JSON.stringify(b)}\uFF0C\u5B9E\u9645 ${JSON.stringify(a)}\uFF09`, JSON.stringify(a) === JSON.stringify(b));
@@ -3140,8 +3186,8 @@ var frame = (path) => ({ source: { nodeId: "", path, mimeType: "image/png" } });
   eq("G3 \u6CA1\u6709\u884C\u6765\u6E90 \u2192 \u7A7A", rowsGroupsOf(nodes, []).length, 0);
 }
 console.log(`
-[\u884C\u6309\u771F\u8EAB\u5206\u7EC4] \u901A\u8FC7 ${pass} \u6761` + (fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : "\uFF0C\u5168\u90E8\u901A\u8FC7 \u2705"));
-if (fail) process.exit(1);
+[\u884C\u6309\u771F\u8EAB\u5206\u7EC4] \u901A\u8FC7 ${pass} \u6761` + (fail2 ? `\uFF0C\u5931\u8D25 ${fail2} \u6761` : "\uFF0C\u5168\u90E8\u901A\u8FC7 \u2705"));
+if (fail2) process.exit(1);
 /*! Bundled license information:
 
 react/cjs/react.production.js:

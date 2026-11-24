@@ -10,9 +10,10 @@
  *   口径由**物料种类**（materialRules.materialKindOf，与分子 actualUsageOf 同一把尺子）决定，
  *   所以分子分母的采购单位按构造就一致：
  *   ① 头层牛皮（SF）：只算**排了件的皮**，逐张相加
- *        满皮张   = 皮真实面积(m²，逐张 sheetAreaMm2) × 10.76 ÷ [825 ÷ (版本数 × 10)]
- *        余料张   = 同上，但分母再 ÷ (填充密度 ÷ 100)
- *        ⚠ "哪张打折"看 isLast（后端标；按 NestFab 实际顺序判定是后端第 3 步的事）
+ *        满皮张   = 整张皮真实面积(m²，sheetAreaMm2) × 10.76 ÷ [825 ÷ (版本数 × 10)]
+ *        没排满   = 零件面积(m²，partAreaMm2) × 10.76 ÷ [825 ÷ (版本数 × 10)] ÷ (填充密度 ÷ 100)
+ *        ★ 2026-11-24 用户定稿：没排满 = NestFab **实际出板顺序**的最后一张；只排一张也算最后一张。
+ *          "哪张是最后一张"只认 metrics.lastSheetOf（与标题同一个判据），判不出就报原因。
  *   ② 人造革 / 布类 / 辅布（米）：排版长度本身就是用量，**宽幅不参与**
  *        卷材模式：stripUsedMm（后端 strip_width 原值）
  *        板材模式：(张数−1) × 板长 + 末张实排（末张余料不计入，与利用率口径一致）
@@ -32,6 +33,9 @@
  */
 import type { NestingMode, NestingPlateMeta } from "./types";
 import { materialKindOf } from "./materialRules";
+import { lastSheetOf, plateHasParts } from "./metrics";
+
+export { plateHasParts };
 
 /** 牛皮当量固定常数（WoodPage.jsx:447）*/
 const HIDE_BASE = 825;
@@ -52,7 +56,7 @@ export type UsageInput = {
     plateL: number;
     /** 用板张数（后端 sheets 口径）*/
     sheets: number;
-    /** 逐板元数据（含 usedMm / fillDensity / isLast；来自 normalizeOutcome 的 costproPlates）*/
+    /** 逐板元数据（含 usedMm / fillDensity / partAreaMm2 / isLast / nestOrder；来自 normalizeOutcome 的 costproPlates）*/
     plates: NestingPlateMeta[];
     /**
      * 牛皮专用：版本数（备注括号如 (95) 的平均，usageRidIndex.js:104）。
@@ -76,11 +80,6 @@ export type UsageResult =
 
 const fail = (reason: string): UsageResult => ({ ok: false, reason });
 
-/** 这张板（皮）有没有排件（未用的皮不进用量；items 由前端按摆位数，两种帧同源）*/
-export function plateHasParts(p: NestingPlateMeta): boolean {
-    return Number(p.items) > 0 || Number(p.partAreaMm2) > 0;
-}
-
 /** 板材模式的"(张数−1) 整张 + 末张实排"里要的两个数；拿不到返回原因 */
 function sheetsSpan(input: UsageInput): { n: number; L: number; lastUsed: number } | string {
     const L = Number(input.plateL) || 0;
@@ -91,28 +90,35 @@ function sheetsSpan(input: UsageInput): { n: number; L: number; lastUsed: number
     return { n, L, lastUsed };
 }
 
-/** ① 头层牛皮：逐张真实面积 → SF */
+/** ① 头层牛皮：满皮按整张面积、没排满（最后一张）按 零件面积 ÷ 填充密度 → SF */
 function hideUsage(input: UsageInput): UsageResult {
     if (input.mode !== "sheets") return fail("头层牛皮要按皮张（板材模式）排版才能算 SF 用量，这份结果是卷材模式");
     const version = Number(input.hideVersion) || 0;
     if (!(version > 0)) return fail("备注里拿不到牛皮版本数（如 (95)）");
     const used = input.plates.filter(plateHasParts);
     if (!used.length) return fail("结果里没有排了件的皮（缺逐张数据 costproPlates），请重排");
-    const noArea = used.filter((p) => !(Number(p.sheetAreaMm2) > 0));
+    const last = lastSheetOf(input.plates);
+    if (!last.ok) return fail(last.reason);
+    const lastPlate = input.plates[last.pos];
+    const noArea = used.filter((p) => p !== lastPlate && !(Number(p.sheetAreaMm2) > 0));
     if (noArea.length) {
         return fail(`第 ${noArea.map((p) => p.index).join("、")} 张皮缺真实面积（sheetAreaMm2），是旧结果，请重排`);
     }
-    /* 末张 = 后端标的 isLast；它若落在没排件的皮上，按入参顺序取最后一张排了件的（后端实际排序接入前的现状）*/
-    const flagged = used.findIndex((p) => p.isLast === true);
-    const lastIdx = flagged >= 0 ? flagged : used.length - 1;
+    const lastFill = Number(lastPlate.fillDensity) || 0;
+    const lastPartM2 = (Number(lastPlate.partAreaMm2) || 0) / 1e6;
+    if (!(lastFill > 0) || !(lastPartM2 > 0)) {
+        return fail(`最后一张（第 ${lastPlate.index} 张）缺零件面积或填充密度，请重排`);
+    }
     const full = HIDE_BASE / (version * HIDE_VERSION_SCALE);
     let sum = 0;
-    const parts = used.map((p, i) => {
+    const parts = used.map((p) => {
+        if (p === lastPlate) {
+            sum += (lastPartM2 * M2_TO_SF) / full / (lastFill / 100);
+            return `#${p.index} 零件${lastPartM2.toFixed(3)}m²÷密度${lastFill.toFixed(1)}%（没排满·最后一张）`;
+        }
         const areaM2 = Number(p.sheetAreaMm2) / 1e6;
-        const fill = Number(p.fillDensity) || 0;
-        const discount = i === lastIdx && fill > 0;
-        sum += (areaM2 * M2_TO_SF) / (discount ? full / (fill / 100) : full);
-        return `#${p.index} ${areaM2.toFixed(3)}m²${discount ? `×密度${fill.toFixed(1)}%（最后一张）` : "（满皮）"}`;
+        sum += (areaM2 * M2_TO_SF) / full;
+        return `#${p.index} 整张${areaM2.toFixed(3)}m²（满皮）`;
     });
     const skipped = input.plates.length - used.length;
     return {
@@ -120,7 +126,7 @@ function hideUsage(input: UsageInput): UsageResult {
         value: sum,
         unit: "SF",
         formula:
-            `牛皮逐张（真实面积）：版本数 ${version}｜满皮当量 ${full.toFixed(4)}｜${parts.join(" ")}` +
+            `牛皮逐张（满皮=整张面积，没排满=零件面积÷填充密度）：版本数 ${version}｜满皮当量 ${full.toFixed(4)}｜${parts.join(" ")}` +
             (skipped > 0 ? `｜另有 ${skipped} 张皮没排件，不计` : ""),
     };
 }

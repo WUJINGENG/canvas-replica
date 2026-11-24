@@ -9,7 +9,7 @@
  */
 import { buildVirtualStrip, normalizePolygonToOrigin } from "./virtualStrip";
 import { computeOverlaps, toWorldRing } from "./overlaps";
-import { collectRaw, assignCopyIndex, toPlateStats, rightEdgeOf } from "./parse";
+import { collectRaw, assignCopyIndex, plateStatOf, toPlateStats, rightEdgeOf } from "./parse";
 import type { RawEventRecord } from "./parse";
 import type {
     NestingMode,
@@ -141,8 +141,8 @@ export function buildPlateMetas(
         for (const p of inPlate) agg.set(p.rid, (agg.get(p.rid) ?? 0) + 1);
 
         return {
-            index: num(bin.index) ?? i + 1,
-            name: bin.name ? String(bin.name) : undefined,
+            /* 后端逐板统计字段（含 isLast / nestOrder 原样透传）与预览同一个映射 */
+            ...plateStatOf(bin, i),
             items: inPlate.length,
             parts: [...agg.entries()].map(([name, qty]) => ({ name, qty })),
             /*
@@ -161,14 +161,6 @@ export function buildPlateMetas(
                 /* 后端没给才自己量（板内右沿 + edge，solver.worker.ts:563 口径）*/
                 return Math.round(((rawByBin.get(i) ?? 0) + edge) * 100) / 100;
             })(),
-            utilization: num(bin.utilization),
-            fillDensity: num(bin.fillDensity),
-            nestLengthMm: num(bin.nestLengthMm),
-            partAreaMm2: num(bin.partAreaMm2),
-            sheetAreaMm2: num(bin.sheetAreaMm2),
-            hasOffcut: bin.hasOffcut === true,
-            /* ⚠ 兜底：官方 nestID 未透传（见 types.ts isLast 注释）→ 入参最后一张 */
-            isLast: i === plateCount - 1,
         };
     });
 }

@@ -1748,6 +1748,158 @@ var require_polygon_clipping_cjs = __commonJS({
   }
 });
 
+// src/app/editor/business/plugin.ts
+var BUSINESS_PLUGIN_ID = "infinite-canvas";
+var BUSINESS_NODE_TYPES = {
+  productImage: `${BUSINESS_PLUGIN_ID}.product-image`,
+  templateImage: `${BUSINESS_PLUGIN_ID}.template-image`,
+  dxf: `${BUSINESS_PLUGIN_ID}.dxf`,
+  review: `${BUSINESS_PLUGIN_ID}.review`,
+  /** 用料表：多张核对表的汇总（拼接，一行对一行；行带 origin 回指来源） */
+  sheet: `${BUSINESS_PLUGIN_ID}.sheet`,
+  /**
+   * 轮廓（**自动提取专用**）。
+   * 用户 2026-11-08 裁定拆成两个节点：
+   *   · 轮廓节点 = 机器从图纸提轮廓（本类型）
+   *   · 手绘轮廓 = 钢笔工具画（另一个节点类型，本轮不做）
+   * 所以本节点**不带任何手绘/挖孔/矩形/布尔能力**。
+   */
+  contour: `${BUSINESS_PLUGIN_ID}.contour`,
+  /**
+   * 排版（排样工作台）。
+   * 接两条线：核对表（数据：分类/数量/rid）+ DXF 或轮廓（几何）。
+   * 一次排一组（按核对表「类别」列分组）；结果可反写利用率到用料表。
+   * 连线规则见 businessFlow.ts（dxf/sheet/contour → nesting → costing）。
+   */
+  nesting: `${BUSINESS_PLUGIN_ID}.nesting`,
+  /**
+   * 变换（改规格 / 尺寸 / 单价 / 利用率）。
+   * 用户 2026-11-10 定稿：独立业务节点，连线 用料表 → 变换 → BOM。
+   * 算法逐字移植自 CostPro-AI/src/labor-test/costingTransform.js。
+   */
+  transform: `${BUSINESS_PLUGIN_ID}.transform`
+};
+
+// src/app/editor/business/businessFlow.ts
+var FUTURE_NODE_TYPES = {
+  contour: BUSINESS_NODE_TYPES.contour,
+  nesting: BUSINESS_NODE_TYPES.nesting,
+  costing: "infinite-canvas.costing",
+  bom: "infinite-canvas.bom"
+};
+var BUSINESS_ROLE_OF_TYPE = {
+  [BUSINESS_NODE_TYPES.productImage]: "product",
+  [BUSINESS_NODE_TYPES.templateImage]: "template",
+  [BUSINESS_NODE_TYPES.dxf]: "dxf",
+  [BUSINESS_NODE_TYPES.review]: "review",
+  [BUSINESS_NODE_TYPES.sheet]: "sheet",
+  [FUTURE_NODE_TYPES.contour]: "contour",
+  [FUTURE_NODE_TYPES.nesting]: "nesting",
+  /** 变换：改规格/尺寸/单价/利用率，下游只有 BOM（用户 2026-11-10 定稿） */
+  [BUSINESS_NODE_TYPES.transform]: "transform",
+  /**
+   * ★ 2026-11-17 补漏：`BusinessRole` 声明了 `bom`、`BUSINESS_FLOW` 里也有 `Bom → []`，
+   *   但这张映射表当初漏了 bom —— 后果是 `businessRoleOfType(bom)` 返回 null，
+   *   BOM 卡被判成"非业务节点"：不能打组、不参与业务判定、连线契约也不校验它。
+   *   （由「BOM 是终点没有下游，但两张 BOM 打组完全合理」这条口径测出来的。）
+   */
+  [FUTURE_NODE_TYPES.bom]: "bom"
+};
+var BUSINESS_FLOW = {
+  [BUSINESS_NODE_TYPES.productImage]: [BUSINESS_NODE_TYPES.templateImage, BUSINESS_NODE_TYPES.dxf],
+  [BUSINESS_NODE_TYPES.templateImage]: [BUSINESS_NODE_TYPES.review, FUTURE_NODE_TYPES.contour],
+  /**
+   * DXF 的下游。
+   *
+   * ★2026-11-14 撤销一次错误改动：这里曾补过 `contour`，**已退回**。
+   *   理由见 contourNodes.tsx 的注释 —— DXF 连到轮廓卡在代码链路上不建帧、
+   *   不产轮廓、也不影响绑定，给它开路只会多一条"连上但什么都不发生"的死路。
+   *   本项目最忌讳的就是这种：用户连了线、界面没报错、数据却没动。
+   */
+  [BUSINESS_NODE_TYPES.dxf]: [BUSINESS_NODE_TYPES.review, FUTURE_NODE_TYPES.nesting],
+  /**
+   * ★ 2026-11-09 用户口径：**核对表也要能直连排版**。
+   *   源项目是 Review → [Contour, Sheet]（排版只从用料表来）；
+   *   本项目的业务流是「DXF/轮廓 都过核对表，再由核对表把 分类+数量 交给排版」，
+   *   所以把 nesting 加进核对表的下游。
+   */
+  [BUSINESS_NODE_TYPES.review]: [FUTURE_NODE_TYPES.contour, BUSINESS_NODE_TYPES.sheet, FUTURE_NODE_TYPES.nesting],
+  /**
+   * ★ 2026-11-10 用户定稿：**用料表不再是排版的上游**。
+   *   依据（代码本来就是这样，只是连线没摆对）：queries.ts:273-278
+   *     「数据（分类/名称/尺寸/数量/行身份）来自核对表的行；几何来自 DXF 或轮廓」
+   *     —— layoutModelOf 根本不读用料表。
+   *   用料表的下游只有 BOM（将来加「变换」后是 变换 → BOM）。
+   */
+  /*
+   * 用料表的下游：变换 / BOM / **排版**。
+   * ★ 排版是 2026-11-11 补回来的 —— 原先只剩 [transform, bom]：
+   *   做「用料表→变换→BOM」那条链时把 nesting 覆盖掉了（不是新增，是替换），
+   *   结果从用料表拉线到空白处，菜单里根本不出现「排版」，用户接不上一维排版的数据源。
+   *
+   * ⚠ 这里只修「菜单给不给建」；「数据进哪个口」由节点声明的 ports 契约管
+   *   （见 register.ts 的 BusinessPortSemantics）。
+   */
+  [BUSINESS_NODE_TYPES.sheet]: [
+    BUSINESS_NODE_TYPES.transform,
+    FUTURE_NODE_TYPES.bom,
+    FUTURE_NODE_TYPES.nesting,
+    /**
+     * ★ 2026-11-14 补：用料表 → **轮廓**。
+     *
+     * 用户原话："端口只有核对表，但是连核对表也能实现，语义模糊"。
+     * 实际是两处不一致：
+     *   · 轮廓卡的 rows 口 accepts 只写 review（拉线吸附时用料表没候选）
+     *   · 这里用料表的下游又没有 contour（下拉菜单里根本不给建这条线）
+     * 而轮廓卡读行看的是 `sourceKind === "rows"`（contour.ts:60 起），
+     * 核对表与用料表产的是**同一套 12 列行** → 数据侧本来就通，只是声明挡住了。
+     *
+     * 为什么必须允许：用料表 = 多张核对表的汇总，占位规划/矩形轮廓直接从汇总走
+     * 才不用一张张核对表去连（用户 2026-11-14 要的"用料表直接自动创建矩形轮廓"）。
+     */
+    FUTURE_NODE_TYPES.contour
+  ],
+  /**
+   * ★ 2026-11-10 用户定稿：变换 → BOM。
+   *   变换的输出是与用料表**同构的 12 列行**（bomNodes.tsx 注释：
+   *   「BOM 输入允许来自用料表 或 变换，同一套 12 列行契约，下游不用关心是谁」），
+   *   所以 BOM 卡一行都不用改。
+   *   用料表仍然可以直连 BOM（保留两条路）。
+   */
+  [BUSINESS_NODE_TYPES.transform]: [FUTURE_NODE_TYPES.bom],
+  /**
+   * ⚠ 这一条是**我们新增**，源项目 BUSINESS_FLOW 里没有 Contour 作为 key。
+   * 理由（合理但是推断，不是抄）：轮廓的产物是排版/算料的输入。
+   * 用户尚未裁定要不要留（已上报）；留着不会造成错误行为（nesting 未注册 → 菜单过滤掉），
+   * 但**不能假装它是源项目口径**，所以在这里明写。
+   */
+  [FUTURE_NODE_TYPES.contour]: [FUTURE_NODE_TYPES.nesting],
+  /**
+   * ★ 2026-11-10 用户定稿：排版 → 变换（**利用率注入链首**）。
+   *
+   * 这里原本是"排版直连 BOM 的中间状态"，注释写着"等变换节点建好就改成指向变换，
+   * 利用率注入的唯一入口是变换节点（甲方案）" —— 变换节点已建好，按定稿落地。
+   *
+   * 数据怎么走（用户 2026-11-10 第二轮确认「反写利用率属于变换一种」）：
+   *   排版产出「每类物料的材料利用率」→（见 flow/producers.ts 的 nestingProducer）
+   *   → 变换自动变成 setUtil 操作 → BOM。
+   *   不再跨节点改用料表：断线即失效、每一类可单独撤销、上游不被污染。
+   */
+  [FUTURE_NODE_TYPES.nesting]: [BUSINESS_NODE_TYPES.transform],
+  [FUTURE_NODE_TYPES.bom]: []
+};
+
+// src/app/editor/business/nodeLabels.ts
+var LABEL_PRESETS = [
+  { id: "canvas_label_preset_pending_check", name: "\u5F85\u6838\u5BF9", color: "#F7A74B", order: 0 },
+  { id: "canvas_label_preset_checked", name: "\u5DF2\u6838\u5BF9", color: "#52992E", order: 1 },
+  { id: "canvas_label_preset_needs_changes", name: "\u9700\u4FEE\u6539", color: "#F64E4B", order: 2 },
+  { id: "canvas_label_preset_final", name: "\u5DF2\u5B9A\u7A3F", color: "#2698FF", order: 3 },
+  { id: "canvas_label_preset_focus", name: "\u91CD\u70B9", color: "#9059FF", order: 4 }
+];
+var LABEL_PALETTE = LABEL_PRESETS.map((p) => p.color);
+var PRESET_IDS = new Set(LABEL_PRESETS.map((p) => p.id));
+
 // src/app/editor/business/reviewRows.ts
 var REVIEW_COLUMNS = [
   // 列顺序 = **老项目（CostPro-AI）的 12 列口径**（`AIAssistant.jsx:224`）：
@@ -1857,7 +2009,6 @@ function placementOf(raw, ridByIndex, fallbackCopy, bin) {
     yMm = Math.min(...ys);
   }
   const angleRaw = Number(raw.rotation ?? raw.angle ?? raw.angleDeg ?? 0);
-  const rawBin = Number(raw.sheetIndex ?? raw.sheet ?? bin);
   const reflected = raw.reflected;
   return {
     rid,
@@ -1866,7 +2017,7 @@ function placementOf(raw, ridByIndex, fallbackCopy, bin) {
     yMm,
     angleDeg: Number.isFinite(angleRaw) ? Number(angleRaw.toFixed(4)) : 0,
     ...reflected === true ? { reflected: true } : {},
-    bin: Number.isFinite(rawBin) ? Math.max(0, Math.trunc(rawBin)) : 0
+    bin: binOfRaw(raw, bin)
   };
 }
 function maxXOfPl(raw) {
@@ -1880,6 +2031,35 @@ function maxXOfPl(raw) {
   }
   return Number.isFinite(mx) ? mx : null;
 }
+function plateStatOf(st, i) {
+  const num = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : void 0;
+  };
+  return {
+    index: num(st.index) ?? i + 1,
+    name: st.name ? String(st.name) : void 0,
+    items: num(st.partCount) ?? 0,
+    utilization: num(st.utilization),
+    fillDensity: num(st.fillDensity),
+    nestLengthMm: num(st.nestLengthMm),
+    partAreaMm2: num(st.partAreaMm2),
+    sheetAreaMm2: num(st.sheetAreaMm2),
+    hasOffcut: st.hasOffcut === true,
+    /**
+     * 官方板尺寸（mm）—— 左上角引号里那串 `'2440x1220'` 就是它。
+     * 后端 nestStats.js:115 产 `sheetDims: {w,h}`，这里原样透传，不换算、不猜。
+     */
+    ...st.sheetDims && typeof st.sheetDims === "object" ? { sheetDims: st.sheetDims } : {},
+    /**
+     * 后端给了就照用；**没给就留 undefined**（不填 false、不按末尾猜）。
+     * 下游只经 metrics.lastSheetOf 消费（需同时有 nestOrder 才算可信）。
+     */
+    ...typeof st.isLast === "boolean" ? { isLast: st.isLast } : {},
+    /** 引擎实际出板位次（新后端才有；lastSheetOf 凭它认定 isLast 可信）*/
+    ...num(st.nestOrder) != null ? { nestOrder: num(st.nestOrder) } : {}
+  };
+}
 function assignCopyIndex(list) {
   const seen = /* @__PURE__ */ new Map();
   return list.map((p) => {
@@ -1888,6 +2068,10 @@ function assignCopyIndex(list) {
     seen.set(p.rid, next);
     return { ...p, copyIndex: next };
   });
+}
+function binOfRaw(raw, fallback) {
+  const n = Number(raw.sheetIndex ?? raw.sheet ?? fallback);
+  return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0;
 }
 function collectRaw(items, ridByIndex, bin) {
   const out = [];
@@ -1906,7 +2090,7 @@ function collectRaw(items, ridByIndex, bin) {
         yMm: Number(t.translation?.[1] ?? 0) || 0,
         angleDeg: Number(t.rotation ?? 0) || 0,
         ...t.reflected === true ? { reflected: true } : {},
-        bin
+        bin: binOfRaw(r, bin)
       });
       continue;
     }
@@ -1914,6 +2098,35 @@ function collectRaw(items, ridByIndex, bin) {
     if (one) out.push(one);
   }
   return out;
+}
+function rotatedMaxXOf(points, angleDeg) {
+  if (!Array.isArray(points) || !points.length) return null;
+  const rad = (Number(angleDeg) || 0) * (Math.PI / 180);
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  let mx = -Infinity;
+  for (const q of points) {
+    if (!Array.isArray(q)) continue;
+    const x = Number(q[0]);
+    const y = Number(q[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const rx = x * cos - y * sin;
+    if (rx > mx) mx = rx;
+  }
+  return Number.isFinite(mx) ? mx : null;
+}
+function rightEdgeOf(raw, ridByIndex, partPoints) {
+  const fromPoints = maxXOfPl(raw);
+  if (fromPoints != null) return fromPoints;
+  const tr = raw.translation ?? raw.transformation?.translation;
+  const x = Number(tr?.[0]);
+  if (!Number.isFinite(x)) return null;
+  const angle = Number(raw.rotation ?? raw.angle ?? raw.angleDeg ?? 0) || 0;
+  const { rid } = identityOf(raw, ridByIndex);
+  const idx = rid ? ridByIndex.indexOf(rid) : -1;
+  const pts = idx >= 0 ? partPoints?.[idx] : void 0;
+  const span = pts ? rotatedMaxXOf(pts, angle) : null;
+  return span == null ? x : x + span;
 }
 
 // src/app/editor/business/layout/place.ts
@@ -1941,6 +2154,47 @@ function stripContextOf(request) {
     ...partPoints.length ? { partPoints } : {}
   };
 }
+function buildPlateMetas(bins, rawList, edge, plateCount, placements, geom) {
+  const rawByBin = /* @__PURE__ */ new Map();
+  for (let i = 0; i < rawList.length; i += 1) {
+    const raw = rawList[i];
+    const binRaw = Number(raw.sheetIndex ?? raw.sheet ?? 0);
+    const bin = Number.isFinite(binRaw) ? Math.max(0, Math.trunc(binRaw)) : 0;
+    const right = rightEdgeOf(raw, geom?.ridByIndex ?? [], geom?.partPoints ?? null);
+    if (right != null && right > (rawByBin.get(bin) ?? 0)) rawByBin.set(bin, right);
+  }
+  const num = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : void 0;
+  };
+  return Array.from({ length: plateCount }, (_unused, i) => {
+    const inPlate = placements.filter((p) => p.bin === i);
+    const bin = bins[i] ?? {};
+    const agg = /* @__PURE__ */ new Map();
+    for (const p of inPlate) agg.set(p.rid, (agg.get(p.rid) ?? 0) + 1);
+    return {
+      /* 后端逐板统计字段（含 isLast / nestOrder 原样透传）与预览同一个映射 */
+      ...plateStatOf(bin, i),
+      items: inPlate.length,
+      parts: [...agg.entries()].map(([name, qty]) => ({ name, qty })),
+      /*
+       * ★ 2026-11-15：**已排长度优先用后端官方值 nestLengthMm**，前端几何只作退路。
+       *
+       * 为什么（实测）：前端自算右沿要懂"零件怎么旋转"，而 candidate 帧与最终帧给的
+       *   原料不同（一个只有 transformation、一个有旋转后的 points）→ 同一个解算出
+       *   两个值（best=1020.01 vs final=420.01），落库后反写利用率就不一致。
+       *   后端 nestStats 的 nestLengthMm 两帧都算得出 420.01，且**已经含边距**
+       *   （nestStats.js 里加过 edge），与用量口径同源。
+       *   所以：引擎给的事实优先，前端量算是兜底 —— 这也正是"用后端返回的数据计算"。
+       */
+      usedMm: (() => {
+        const official = num(bin.nestLengthMm);
+        if (official != null && official > 0) return Math.round(official * 100) / 100;
+        return Math.round(((rawByBin.get(i) ?? 0) + edge) * 100) / 100;
+      })()
+    };
+  });
+}
 function resultLikeOfEvent(record) {
   const solution = record.solution ?? {};
   const placements = [];
@@ -1948,17 +2202,23 @@ function resultLikeOfEvent(record) {
   if (layouts) {
     layouts.forEach((layout, binIdx) => {
       const items = layout && Array.isArray(layout.placed_items) ? layout.placed_items : [];
-      for (const item of items) placements.push({ ...item, bin: binIdx });
+      for (const item of items) placements.push({ ...item, sheetIndex: binIdx });
     });
   } else {
     const layout = solution.layout ?? {};
     const items = Array.isArray(layout.placed_items) ? layout.placed_items : [];
-    for (const item of items) placements.push({ ...item, bin: 0 });
+    for (const item of items) placements.push({ ...item, sheetIndex: 0 });
   }
   return {
     placements,
     /* 板数与条带长：事件里在顶层 costpro* 字段上（protocol.ts:28-31,50-51）*/
     sheets: record.costproSheets,
+    /*
+     * ★ 2026-11-15：套数也要透传，否则中间帧落库后 sets 恒为 1
+     *   （实测 best.sets=1 vs final.sets=2）→ 排版用量不除套数 → 反写偏 N 倍。
+     *   后端两个引擎都已在 result 里回显 sets，事件帧同样带（protocol 层原样传）。
+     */
+    sets: record.sets,
     stripWidth: record.costproStripWidth ?? solution.strip_width,
     costproSheets: record.costproSheets,
     costproPlateL: record.costproPlateL,
@@ -1995,42 +2255,14 @@ function normalizeOutcome(resultRaw, ctx, ridByIndex) {
   const realSheets = Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : ctx.mode === "sheets" ? sheetCount : Math.max(1, Math.ceil((backendStripWidth - 1e-6) / Math.max(1, ctx.plateW)));
   const strip = buildVirtualStrip(withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount, ctx.perContainerW, ctx.offsets);
   const officialBins = Array.isArray(resultRaw.bins) ? resultRaw.bins : [];
-  const rawByBin = /* @__PURE__ */ new Map();
-  for (let i = 0; i < rawList.length; i += 1) {
-    const raw2 = rawList[i];
-    const binRaw = Number(raw2.sheetIndex ?? raw2.sheet ?? 0);
-    const bin = Number.isFinite(binRaw) ? Math.max(0, Math.trunc(binRaw)) : 0;
-    const mx = maxXOfPl(raw2);
-    const fallback = Number(raw2.translation?.[0] ?? 0) || 0;
-    const right = mx ?? fallback;
-    if (right > (rawByBin.get(bin) ?? 0)) rawByBin.set(bin, right);
-  }
-  const plates = strip.plates.map((_plate, i) => {
-    const inPlate = strip.placements.filter((p) => p.bin === i);
-    const bin = officialBins[i] ?? {};
-    const num = (v) => {
-      const n = Number(v);
-      return Number.isFinite(n) ? n : void 0;
-    };
-    const agg = /* @__PURE__ */ new Map();
-    for (const p of inPlate) agg.set(p.rid, (agg.get(p.rid) ?? 0) + 1);
-    return {
-      index: num(bin.index) ?? i + 1,
-      name: bin.name ? String(bin.name) : void 0,
-      items: inPlate.length,
-      parts: [...agg.entries()].map(([name, qty]) => ({ name, qty })),
-      /* 板内已排 + edge（画布可视口径，solver.worker.ts:563）*/
-      usedMm: Math.round(((rawByBin.get(i) ?? 0) + ctx.edge) * 100) / 100,
-      utilization: num(bin.utilization),
-      fillDensity: num(bin.fillDensity),
-      nestLengthMm: num(bin.nestLengthMm),
-      partAreaMm2: num(bin.partAreaMm2),
-      sheetAreaMm2: num(bin.sheetAreaMm2),
-      hasOffcut: bin.hasOffcut === true,
-      /* ⚠ 兜底：官方 nestID 未透传（见 types.ts isLast 注释）→ 入参最后一张 */
-      isLast: i === strip.plates.length - 1
-    };
-  });
+  const plates = buildPlateMetas(
+    officialBins,
+    rawList,
+    ctx.edge,
+    strip.plates.length,
+    strip.placements,
+    { ridByIndex, partPoints: ctx.partPoints }
+  );
   const backendSummary = resultRaw.nestSummary;
   const nestSummary = (() => {
     if (backendSummary && typeof backendSummary === "object") {
@@ -2071,6 +2303,13 @@ function normalizeOutcome(resultRaw, ctx, ridByIndex) {
     mode: ctx.mode,
     /* sheets = 实际板数（报表口径）*/
     sheets: realSheets,
+    /**
+     * 套数 = **后端回显的请求值**（NestingRequest.sets）。
+     * 缺字段时按 1，但**绝不回退到界面 params.sets** ——
+     * 那样会把"当前参数"又请回来（用户实测：改套数不重排，反写跟着飘）。
+     * 老结果没有这个字段 → 由 producer 判"缺数据"并明确提示，不猜。
+     */
+    sets: Math.max(1, Math.trunc(Number(resultRaw.sets) || 0) || 1),
     density: Number(resultRaw.density ?? 0) || 0,
     /* stripWidth = 后端条带总长（条带模式）；板材模式下它是单板宽，画框用 costproPlateL */
     stripWidth: backendStripWidth || strip.width,
@@ -2265,8 +2504,11 @@ var square = (x, y) => [
     ],
     /* 后端 nestStats.js:104-123 的 bins 形状（利用率/密度都是百分数）*/
     bins: [
+      /* 后端按引擎实际出板顺序标：入参第 1 张实际是第 2 个出板 → 它是最后一张 */
       {
         index: 1,
+        nestOrder: 2,
+        isLast: true,
         name: "Sheet 1",
         partCount: 1,
         utilization: 88.5,
@@ -2278,6 +2520,8 @@ var square = (x, y) => [
       },
       {
         index: 2,
+        nestOrder: 1,
+        isLast: false,
         name: "Sheet 2",
         partCount: 1,
         utilization: 12.3,
@@ -2306,7 +2550,8 @@ var square = (x, y) => [
   eq("\u677F0 nestLengthMm \u900F\u4F20", p0?.nestLengthMm, 150, "nestStats.js:117");
   eq("\u677F0 hasOffcut \u900F\u4F20", p0?.hasOffcut, true, "nestStats.js:103");
   eq("\u677F0 name \u900F\u4F20", p0?.name, "Sheet 1", "nestStats.js:106");
-  eq("isLast \u53EA\u6807\u6700\u540E\u4E00\u5F20", [p0?.isLast, p1?.isLast], [false, true], "WoodPage.jsx:469 \u515C\u5E95\u53E3\u5F84");
+  eq("isLast \u539F\u6837\u900F\u4F20\uFF08\u5B9E\u9645\u6700\u540E\u4E00\u5F20\u662F\u5165\u53C2\u7B2C 1 \u5F20\uFF09", [p0?.isLast, p1?.isLast], [true, false], "nestStats.js isLast");
+  eq("nestOrder \u539F\u6837\u900F\u4F20", [p0?.nestOrder, p1?.nestOrder], [2, 1], "nestStats.js nestOrder");
   eq("\u5F52\u4E00\u5316\u7ED3\u679C\u4E0D\u5E26 utilization", "utilization" in out, false, "App.tsx:868-872 \u6D3E\u751F\u53E3\u5F84");
 }
 {
@@ -2436,8 +2681,8 @@ console.log(`
   const like1 = resultLikeOfEvent(sheetsEvent);
   const pl1 = like1.placements;
   eq("\u677F\u6750 candidate \u644A\u5E73\u540E 2 \u4EF6", pl1.length, 2, "App.tsx:1287 \u51BB\u7ED3\u6700\u4F18\u89E3");
-  eq("\u7B2C 1 \u4EF6 bin", pl1[0].bin, 0, "layouts \u4E0B\u6807");
-  eq("\u7B2C 2 \u4EF6 bin", pl1[1].bin, 1, "layouts \u4E0B\u6807");
+  eq("\u7B2C 1 \u4EF6 sheetIndex", pl1[0].sheetIndex, 0, "layouts \u4E0B\u6807\uFF08\u6700\u7EC8 result \u540C\u540D\u952E\uFF09");
+  eq("\u7B2C 2 \u4EF6 sheetIndex", pl1[1].sheetIndex, 1, "layouts \u4E0B\u6807\uFF08\u6700\u7EC8 result \u540C\u540D\u952E\uFF09");
   eq("sheets \u900F\u4F20", like1.sheets, 2, "protocol.ts:28");
   eq("plateL \u900F\u4F20", like1.costproPlateL, 1e3, "protocol.ts:29");
   const req2 = {
@@ -2458,6 +2703,7 @@ console.log(`
   eq("\u677F\u6750 candidate \u80FD\u5F52\u4E00\u5316\u6210 outcome", !!out2, true, "\u5426\u5219\u300C\u5F53\u524D\u6700\u4F18\u89E3\u300D\u6309\u94AE\u65E0\u4ECE\u843D\u5E93");
   if (out2) {
     eq("outcome \u4EF6\u6570", out2.placements.length, 2, "\u540C\u4E0A");
+    eq("outcome \u4E24\u4EF6\u5206\u5728\u4E24\u5F20\u677F", out2.placements.map((p) => p.bin), [0, 1], "\u4FEE\u524D candidate \u5168\u843D\u7B2C 1 \u5F20\u677F");
     eq("outcome mode", out2.mode, "sheets", "\u6709 layouts \u5C31\u662F\u677F\u6750");
     eq("outcome sheets", out2.sheets, 2, "\u53D6 costproSheets\uFF0C\u4E0D\u81EA\u5DF1\u91CD\u7B97");
   }
@@ -2473,7 +2719,7 @@ console.log(`
   const like2 = resultLikeOfEvent(stripEvent);
   const pl2 = like2.placements;
   eq("\u6761\u5E26 candidate \u644A\u5E73\u540E 1 \u4EF6", pl2.length, 1, "solution.layout.placed_items");
-  eq("\u6761\u5E26 bin \u6052 0", pl2[0].bin, 0, "\u5355\u6761\u5E26\u65E0\u677F\u53F7");
+  eq("\u6761\u5E26 sheetIndex \u6052 0", pl2[0].sheetIndex, 0, "\u5355\u6761\u5E26\u65E0\u677F\u53F7");
   eq("stripWidth \u53D6 costproStripWidth", like2.stripWidth, 800, "protocol.ts:50");
 }
 if (failures.length) {

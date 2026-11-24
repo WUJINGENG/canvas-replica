@@ -13,7 +13,7 @@
  *     ② 回退（条带/无 nestSummary）：totalArea ÷ (材料宽 × 已排长度) × 100
  *   其中 totalArea = Σ(零件净面积 × 数量)（App.tsx:864，**需求**面积，不是已排实例面积）
  */
-import type { NestSummary, NestingMode } from "./types";
+import type { NestSummary, NestingMode, NestingPlateMeta } from "./types";
 
 /**
  * 零件净面积（mm²）= |外轮廓面积| − Σ|孔洞面积|
@@ -116,6 +116,47 @@ export function utilIdentityParse(key: string): { category: string; name: string
     };
 }
 
+/** 这张板（皮）有没有排件（未用的皮不进用量、不算"最后一张"）*/
+export function plateHasParts(p: Pick<NestingPlateMeta, "items" | "partAreaMm2">): boolean {
+    return Number(p.items) > 0 || Number(p.partAreaMm2) > 0;
+}
+
+/**
+ * "最后一张"判定结果：pos = 在传入数组里的下标。
+ *   最后一张 = **没排满**的那张：标题显示第二个百分比、牛皮按 零件面积 ÷ 填充密度 计用量。
+ */
+export type LastSheetVerdict = { ok: true; pos: number } | { ok: false; reason: string };
+
+/**
+ * ★ "最后一张"的**唯一判据**（2026-11-24 用户定稿；标题与牛皮用量都只认它）：
+ *   ① 只看排了件的板；一张都没排 → 没有最后一张。
+ *   ② 只排了一张 → 它就是最后一张（"一张也算最后一张"；与顺序无关，旧结果也成立）。
+ *   ③ 多张 → 认后端按**引擎实际出板顺序**标的 isLast（nestStats.js 产，NestFab 容器模式
+ *      按官方 nestID）。可信标记 = 同时带数字 `nestOrder`（新后端才有）。
+ *   ④ 多张但没有可信标记（旧结果：后端当时按入参顺序标、前端又按数组末尾覆盖）→
+ *      **不猜**，返回原因让用户重排。
+ */
+export function lastSheetOf(plates: ReadonlyArray<NestingPlateMeta> | null | undefined): LastSheetVerdict {
+    const list = plates ?? [];
+    const used = list.map((p, pos) => ({ p, pos })).filter(({ p }) => plateHasParts(p));
+    if (!used.length) return { ok: false, reason: "结果里没有排了件的板" };
+    if (used.length === 1) return { ok: true, pos: used[0].pos };
+    const flagged = used.filter(({ p }) => p.isLast === true && Number.isFinite(p.nestOrder));
+    if (flagged.length === 1) return { ok: true, pos: flagged[0].pos };
+    if (flagged.length > 1) return { ok: false, reason: "结果里标了不止一张最后一张，数据异常，请重排" };
+    return { ok: false, reason: "这份排版结果没有 NestFab 实际出板顺序（旧结果），分不出哪张没排满，请重排" };
+}
+
+/**
+ * 把判定结果写回逐板 isLast（给标题用：nestLabelOf 只看 `isLast === true`）。
+ * 判不出 → 全部 false（标题只显示一个百分比；用量那边会给出原因）。
+ */
+export function markLastSheet<T extends NestingPlateMeta>(plates: ReadonlyArray<T> | null | undefined): T[] | null {
+    if (!plates) return null;
+    const v = lastSheetOf(plates);
+    return plates.map((p, pos) => ({ ...p, isLast: v.ok && v.pos === pos }));
+}
+
 /**
  * 逐张 Nest 标注文案（**照 Workspace.tsx:506-518 逐行**）。
  *
@@ -127,9 +168,9 @@ export function utilIdentityParse(key: string): { category: string; name: string
  *   —— 只对最后一张评估余料，所以只有它有第二个数。
  *   ⚠ 判据是 isLast（官方位次），**不是** hasOffcut（已用区域<整板，比官方宽得多）。
  *
- * @param stat  该板元数据（costproPlates[i]）
+ * @param stat  该板元数据（costproPlates[i]）；**调用方须先过 markLastSheet**，
+ *              isLast 才是"最后一张"唯一判据（lastSheetOf）的结论
  * @param i     板下标（0 基，拼 "Nest N" 与 "Sheet n" 兜底）
- * @param isLast 是否官方最后一张（拿不到官方编号时由调用方按入参最后一张兜底）
  */
 export function nestLabelOf(
     stat: {
@@ -182,12 +223,9 @@ export function nestLabelOf(
             : "";
     const nm = dimsStr || st.name || `Sheet ${Number.isFinite(Number(st.index)) ? Number(st.index) : i + 1}`;
     /*
-     * 双百分比的唯一判据 = **后端给的 isLast && 填充密度>0**（Workspace.tsx:513）。
-     * ⚠ 不用"入参最后一张"兜底：官方 isLast = 官方位次(index)最大的那张，
-     *   而 NestFab 会重排板序（solver.worker.ts:545-548 原文），入参最后一张可能是错的。
-     * ★ 2026-11-14：后端已产 isLast（nestStats.js 按 index 最大值判定，
-     *   依据 settings.ini `OnlyAssessLastSheetForRemnants=True`）→ 第二个百分比现在能显示了。
-     *   数据没到之前仍然不显示（"没数据就不猜"，用户口径 1-A）。
+     * 双百分比 = **isLast && 填充密度>0**（Workspace.tsx:513）。
+     * isLast 由 markLastSheet → lastSheetOf 给出（引擎实际出板顺序；只排一张即最后一张），
+     * 判不出时为 false → 只显示一个百分比（"没数据就不猜"）。
      */
     const showBoth = st.isLast === true && fill > 0;
     const pct = showBoth ? `${utilNm.toFixed(2)}% / ${fill.toFixed(2)}%` : `${utilNm.toFixed(2)}%`;

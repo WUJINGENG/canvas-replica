@@ -34,7 +34,7 @@ import {
     platesUsedMm,
     viewportOf,
 } from "./virtualStrip";
-import { nestLabelOf, netAreaOf, plateHeaderOf } from "./metrics";
+import { markLastSheet, nestLabelOf, netAreaOf, plateHeaderOf } from "./metrics";
 
 /** viewBox 内边距（mm）*/
 const PAD_MM = 12;
@@ -195,7 +195,8 @@ export function LayoutStage({
          * ★ 2026-11-14：挪到 `used` **前面**定义 —— 因为每板长度现在优先取官方
          *   nestLengthMm，必须先有 stats。
          */
-        const stats = preview?.stats ?? result?.costproPlates ?? null;
+        /* isLast 统一按 lastSheetOf 判（与牛皮用量同一判据），标题只消费结论 */
+        const stats = markLastSheet(preview?.stats ?? result?.costproPlates ?? null);
 
         /*
          * 每板"已排长度"口径 —— **必须与反写利用率同源**（用户 2026-11-14 定）。
