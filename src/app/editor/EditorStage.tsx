@@ -24,7 +24,7 @@ import { CanvasTools } from "./CanvasTools";
 import { useOverlayState } from "./state/useOverlayState";
 import { useCanvasToolState } from "./state/useCanvasToolState";
 import type { CanvasDocState } from "./state/useCanvasDoc";
-import { CanvasHistory } from "./state/canvasHistory";
+import { CanvasHistory, type HistorySnapshot } from "./state/canvasHistory";
 import { useStageEnvironment } from "./state/useStageEnvironment";
 import { isEditable, EDITABLE_SCALE_THRESHOLD } from "./state/editability";
 import { deriveMultiBounds, derivePositions, deriveSelectedItems } from "./state/derive";
@@ -44,6 +44,7 @@ import { arrangePositions, arrangeSimple, layeringOf, GAP_F_DC_HORIZONTAL, GAP_F
 import { downstreamOptionsOf } from "./business/downstreamOptions";
 import { recomputeNode } from "./business/flow/engine";
 import { makeConnection } from "./business/relations";
+import type { CanvasNodeLabelCatalog } from "./business/nodeLabels";
 
 /**
  * 记忆化的卡片。
@@ -207,7 +208,7 @@ export function EditorStage({
         setPlacementPoint,
     } = useCanvasToolState();
     /** 画布文档（源码 C.value / Ve / Ro）：卡片、选中、llm 实测高，纯数据层 */
-    const { nodes, setNodes, selection, setSelection, measured, setMeasured, removeCards, connections, setConnections } = doc;
+    const { nodes, setNodes, selection, setSelection, measured, setMeasured, removeCards, connections, setConnections, nodeLabels, setNodeLabels } = doc;
 
     /* ── 「粘鼠标」新建模式（用户口径 2026-11-08 选 B：照标的，点菜单项即进入）──
      * pendingCreate：准备建什么 + 从哪条线拉过来的（null = 不在该模式）
@@ -1291,13 +1292,14 @@ export function EditorStage({
 
     /* ── 撤销 / 重做 / 复制粘贴 / 分组（源码 CC L65568 的键盘分支）──────────────── */
     /** 当前快照（源码 cf L50238） */
-    const takeSnapshot = () => ({ cards: nodes, connections });
-    /** 应用快照（源码 Y6 L50304 的可前端部分：cards + connections + 选中集过滤） */
-    const applySnapshot = (snap: { cards: unknown[]; connections: unknown[] }) => {
+    const takeSnapshot = (): HistorySnapshot => ({ cards: nodes, connections, nodeLabels });
+    /** 应用快照（源码 Y6 L50304 的可前端部分：cards + connections + 标签目录 + 选中集过滤） */
+    const applySnapshot = (snap: HistorySnapshot) => {
         const hist = historyRef.current!;
         hist.beginApply();
         setNodes(snap.cards as NodeModel[]);
         setConnections(snap.connections as ConnectionModel[]);
+        setNodeLabels(snap.nodeLabels as CanvasNodeLabelCatalog | undefined);
         setSelection((prev) => prev.filter((id) => (snap.cards as NodeModel[]).some((c) => c.id === id)));
         // 下一帧解除，避免这次写入又被记进历史
         window.setTimeout(() => hist.endApply(), 0);
@@ -1305,8 +1307,8 @@ export function EditorStage({
     /** 源码 ke() 里的 TA()：内容变了就 280ms 后落快照 */
     useEffect(() => {
         const hist = historyRef.current!;
-        hist.schedule({ cards: nodes, connections });
-    }, [nodes, connections]);
+        hist.schedule({ cards: nodes, connections, nodeLabels });
+    }, [nodes, connections, nodeLabels]);
 
     /**
      * 「DXF → 核对表」的同步由**数据流动层**负责（business/flow/：连线变化 → 接收方 derive）。

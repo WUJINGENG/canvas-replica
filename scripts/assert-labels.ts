@@ -41,6 +41,7 @@ import {
     type CanvasNodeLabelCatalog,
     type LabelMembership,
 } from "@/app/editor/business/nodeLabels";
+import { CanvasHistory } from "@/app/editor/state/canvasHistory";
 import { graphFromWire, graphToWire, type CanvasGraphWire } from "@/app/editor/state/canvasDocContract";
 
 let pass = 0;
@@ -250,7 +251,7 @@ type N = { id: string; labelRefs?: Record<string, true>; updatedAt?: number };
 {
     let threw = false;
     try { deleteLabel({ catalog: undefined, nodes: [] as N[] }, "canvas_label_preset_focus"); } catch { threw = true; }
-    ok("H1 删预设抛错", threw);
+    ok("U1 删预设抛错", threw);
 }
 
 /* ═══ I 未变化节点引用不变 ═══ */
@@ -347,6 +348,28 @@ type N = { id: string; labelRefs?: Record<string, true>; updatedAt?: number };
         const r = graphFromWire({ nodes: [], connections: [], nodeLabels: bad } as unknown as Partial<CanvasGraphWire>);
         ok(`W4 坏形状兜底：${name}`, !("nodeLabels" in r), r);
     }
+}
+
+/* ═══ U 撤销快照（S3：canvasHistory 带 nodeLabels）═══ */
+{
+    const g = globalThis as unknown as { window?: unknown };
+    if (!g.window) g.window = { setTimeout: () => 0, clearTimeout: () => {} };
+    const cat = { byId: { x: { id: "x", name: "X", color: "#AAAAAA", order: 5 } } };
+    const h = new CanvasHistory();
+    const snap = h.snapshot({ cards: [], connections: [], nodeLabels: cat });
+    ok("U1 快照含 nodeLabels", JSON.stringify(snap.nodeLabels) === JSON.stringify(cat));
+    cat.byId.x.name = "改了";
+    ok("U2 快照是深拷贝", (snap.nodeLabels as typeof cat).byId.x.name === "X");
+
+    const before = { byId: { x: { id: "x", name: "旧", color: "#AAAAAA", order: 5 } } };
+    const after = { byId: { x: { id: "x", name: "新", color: "#AAAAAA", order: 5 } } };
+    const h2 = new CanvasHistory();
+    h2.commit({ cards: [], connections: [], nodeLabels: before });
+    h2.commit({ cards: [], connections: [], nodeLabels: after });
+    const target = h2.undo({ cards: [], connections: [], nodeLabels: after });
+    ok("U3 只改目录也能撤销，回到改之前", (target?.nodeLabels as typeof before | undefined)?.byId.x.name === "旧", target);
+    const redo = h2.redo({ cards: [], connections: [], nodeLabels: before });
+    ok("U4 重做回到改之后", (redo?.nodeLabels as typeof after | undefined)?.byId.x.name === "新", redo);
 }
 
 console.log(`[标签规则层] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);

@@ -19,11 +19,15 @@
  * 【本版边界】
  *   · 只快照 cards（复刻版有 cards 与 connections 两份状态；connections 也一起存）
  *   · 不恢复回收站里的媒体（Y6 前半段），因为没有后端
+ *   · 快照含 nodeLabels 文档级标签目录（对标小云雀 transact 全文档快照；
+ *     不带的话撤销"新建/改名/删标签"会只回退节点上的 labelRefs、目录不回退）
  */
 
 export type HistorySnapshot = {
     cards: unknown[];
     connections: unknown[];
+    /** 文档级标签目录（可缺省 = 只有预设） */
+    nodeLabels?: unknown;
 };
 
 /** 源码 `Vn` = 深拷贝（structuredClone 等价；这里用它 + JSON 兜底） */
@@ -57,7 +61,7 @@ export class CanvasHistory {
 
     /** 源码 cf() L50238 */
     snapshot(state: HistorySnapshot): HistorySnapshot {
-        return deepClone({ cards: state.cards, connections: state.connections });
+        return deepClone({ cards: state.cards, connections: state.connections, nodeLabels: state.nodeLabels });
     }
 
     /** 源码 Fy() L50263：立即落快照 */

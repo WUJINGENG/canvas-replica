@@ -359,6 +359,113 @@ function deleteLabel(state, id) {
   return { catalog: newCatalog, nodes: newNodes };
 }
 
+// src/app/editor/state/canvasHistory.ts
+function deepClone(value) {
+  try {
+    return structuredClone(value);
+  } catch {
+    return JSON.parse(JSON.stringify(value));
+  }
+}
+function signature(snapshot) {
+  return snapshot ? JSON.stringify(snapshot) : "";
+}
+var LIMIT = 10;
+var CanvasHistory = class {
+  constructor() {
+    /** 源码 `pu` L41105：撤销栈 */
+    this.undoStack = [];
+    /** 源码 `np` L41106：重做栈 */
+    this.redoStack = [];
+    /** 源码 `Td`：上一次快照 */
+    this.last = null;
+    /** 源码 `Js`：280ms 拖尾定时器 */
+    this.timer = 0;
+    /** 源码 `sg`：应用快照期间禁止再记录 */
+    this.applying = false;
+  }
+  /** 源码 cf() L50238 */
+  snapshot(state) {
+    return deepClone({ cards: state.cards, connections: state.connections, nodeLabels: state.nodeLabels });
+  }
+  /** 源码 Fy() L50263：立即落快照 */
+  commit(state) {
+    if (this.timer) {
+      window.clearTimeout(this.timer);
+      this.timer = 0;
+    }
+    if (this.applying) return;
+    const next = this.snapshot(state);
+    if (!this.last) {
+      this.last = next;
+      return;
+    }
+    if (signature(next) !== signature(this.last)) {
+      this.undoStack.push(this.last);
+      if (this.undoStack.length > LIMIT) this.undoStack.shift();
+      this.redoStack.splice(0);
+      this.last = next;
+    }
+  }
+  /** 源码 TA() L50287：280ms 内连续改动静默 */
+  schedule(state) {
+    if (this.applying) return;
+    if (this.timer) window.clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => this.commit(state), 280);
+  }
+  /** 源码 Uy() L50254：清空（切画布时调） */
+  reset(state) {
+    if (this.timer) {
+      window.clearTimeout(this.timer);
+      this.timer = 0;
+    }
+    this.undoStack.splice(0);
+    this.redoStack.splice(0);
+    this.last = state ? this.snapshot(state) : null;
+  }
+  /** 源码 LA() L50329：撤销。返回应用哪份快照；没有可撤销的返回 null */
+  undo(state) {
+    if (this.timer) {
+      window.clearTimeout(this.timer);
+      this.timer = 0;
+    }
+    this.commit(state);
+    const target = this.undoStack.pop();
+    const current = this.snapshot(state);
+    if (!target) return null;
+    this.redoStack.push(current);
+    if (this.redoStack.length > LIMIT) this.redoStack.shift();
+    this.last = target;
+    return target;
+  }
+  /** 源码 EA() L50344：重做 */
+  redo(state) {
+    if (this.timer) {
+      window.clearTimeout(this.timer);
+      this.timer = 0;
+    }
+    this.commit(state);
+    const target = this.redoStack.pop();
+    const current = this.snapshot(state);
+    if (!target) return null;
+    this.undoStack.push(current);
+    if (this.undoStack.length > LIMIT) this.undoStack.shift();
+    this.last = target;
+    return target;
+  }
+  /** 供 UI 判断可用性（源码模板里用 pu.length / np.length 禁用按钮） */
+  get sizes() {
+    return { undo: this.undoStack.length, redo: this.redoStack.length };
+  }
+  /** 应用快照期间用，避免自己触发自己（源码 sg 的作用） */
+  beginApply() {
+    this.applying = true;
+  }
+  endApply() {
+    this.applying = false;
+  }
+};
+
 // src/shared/canvasGraphWire.ts
 function toWireGraph(graph) {
   const wire = {
@@ -567,7 +674,7 @@ var ok = (n, c, extra) => {
   } catch {
     threw = true;
   }
-  ok("H1 \u5220\u9884\u8BBE\u629B\u9519", threw);
+  ok("U1 \u5220\u9884\u8BBE\u629B\u9519", threw);
 }
 {
   const cat = { byId: { la: { id: "la", name: "A", color: "#AAAAAA", order: 0 } } };
@@ -643,6 +750,26 @@ var ok = (n, c, extra) => {
     const r = graphFromWire({ nodes: [], connections: [], nodeLabels: bad });
     ok(`W4 \u574F\u5F62\u72B6\u515C\u5E95\uFF1A${name}`, !("nodeLabels" in r), r);
   }
+}
+{
+  const g = globalThis;
+  if (!g.window) g.window = { setTimeout: () => 0, clearTimeout: () => {
+  } };
+  const cat = { byId: { x: { id: "x", name: "X", color: "#AAAAAA", order: 5 } } };
+  const h = new CanvasHistory();
+  const snap = h.snapshot({ cards: [], connections: [], nodeLabels: cat });
+  ok("U1 \u5FEB\u7167\u542B nodeLabels", JSON.stringify(snap.nodeLabels) === JSON.stringify(cat));
+  cat.byId.x.name = "\u6539\u4E86";
+  ok("U2 \u5FEB\u7167\u662F\u6DF1\u62F7\u8D1D", snap.nodeLabels.byId.x.name === "X");
+  const before = { byId: { x: { id: "x", name: "\u65E7", color: "#AAAAAA", order: 5 } } };
+  const after = { byId: { x: { id: "x", name: "\u65B0", color: "#AAAAAA", order: 5 } } };
+  const h2 = new CanvasHistory();
+  h2.commit({ cards: [], connections: [], nodeLabels: before });
+  h2.commit({ cards: [], connections: [], nodeLabels: after });
+  const target = h2.undo({ cards: [], connections: [], nodeLabels: after });
+  ok("U3 \u53EA\u6539\u76EE\u5F55\u4E5F\u80FD\u64A4\u9500\uFF0C\u56DE\u5230\u6539\u4E4B\u524D", target?.nodeLabels?.byId.x.name === "\u65E7", target);
+  const redo = h2.redo({ cards: [], connections: [], nodeLabels: before });
+  ok("U4 \u91CD\u505A\u56DE\u5230\u6539\u4E4B\u540E", redo?.nodeLabels?.byId.x.name === "\u65B0", redo);
 }
 console.log(`[\u6807\u7B7E\u89C4\u5219\u5C42] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
 if (fail) process.exit(1);
