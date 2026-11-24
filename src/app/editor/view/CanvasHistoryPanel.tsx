@@ -24,8 +24,8 @@ import { useCallback, useEffect, useState } from "react";
 import { V } from "@/shared/scopes";
 import { getBackend } from "../../platform/backend";
 import type { Project } from "../../platform/backend";
-/* 与图片卡同一个取图口：带 token 取附件字节（<img> 直连 /uploads 带不了 token）*/
-import { attachmentPreviewUrl } from "../business/upload";
+/* 产品主图封面：取图 + 去留白 + 完整显示，与首页画布卡共用 */
+import { ProductCover, useProductCover } from "./ProductCover";
 
 type Props = {
     /** 当前画布 id（列表里高亮它，避免"点自己"）*/
@@ -36,38 +36,13 @@ type Props = {
 };
 
 /**
- * 画布封面（= 该画布的产品主图）。
- *
- * 取法与图片卡完全一致（attachmentPreviewUrl 带 Bearer 取字节 → blob URL），
- * 成功才渲染 <img>；没有路径或取不到 → 什么都不渲染（用户口径：没有主图就留空）。
- * 卸载时释放 blob，避免泄漏。
+ * 画布封面（= 该画布的产品主图）：取图、去留白、完整显示统一走 ProductCover
+ * （与首页画布卡同一份）。没有路径或取不到 → 什么都不渲染（用户口径：没有主图就留空）。
  */
 function CanvasCover({ path, name }: { path?: string; name: string }) {
-    const [url, setUrl] = useState("");
-    useEffect(() => {
-        const p = String(path || "");
-        if (!p) return;
-        let alive = true;
-        let made = "";
-        attachmentPreviewUrl(p, "image/png")
-            .then((u) => {
-                if (!alive) {
-                    URL.revokeObjectURL(u);
-                    return;
-                }
-                made = u;
-                setUrl(u);
-            })
-            .catch(() => {
-                /* 取不到就留空：不显示破图 */
-            });
-        return () => {
-            alive = false;
-            if (made) URL.revokeObjectURL(made);
-        };
-    }, [path]);
+    const { url } = useProductCover(path);
     if (!url) return null;
-    return <img className="canvas-history-cover" src={url} alt={name} loading="lazy" {...V} />;
+    return <ProductCover url={url} alt={name} />;
 }
 
 /** 时间显示：与标的一致只到「月/日 时:分」（源项目同一粒度）*/

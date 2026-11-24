@@ -24,6 +24,8 @@ import "@/styles/pen-draw.css";
 import "@/styles/login.css";
 /* 标签：外框 + 右上角图标 + 下拉面板（本项目手写样式，颜色用令牌） */
 import "@/styles/node-label.css";
+/* 产品主图封面（首页画布卡 + 历史记录共用）：完整显示 + 统一留白 */
+import "@/styles/product-cover.css";
 
 import { CanvasAppRoot } from "@/app/CanvasAppRoot";
 import { createCostProBackend, setBackend } from "@/app/platform/backend";

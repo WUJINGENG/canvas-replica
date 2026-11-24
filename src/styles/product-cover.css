@@ -1,0 +1,32 @@
+/*
+ * 产品主图封面（view/ProductCover.tsx）—— 首页画布卡 .thumb 与历史记录 .canvas-history-thumb 共用。
+ * 完整显示（contain，不裁切）+ 统一留白；底色沿用各自容器（浅灰令牌），
+ * 纯色底/透明底的主图已在 ProductCover 里抠成透明，放在灰底上观感一致。
+ */
+.product-cover {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    padding: var(--product-cover-pad, 10%);
+    pointer-events: none;
+}
+/* 选择器多一级：压过旧的 `.thumb img{object-fit:cover}` 与 `.thumb>img{scale(1.045)}` */
+.thumb .product-cover .product-cover-img,
+.canvas-history-thumb .product-cover .product-cover-img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    transform: none;
+}
+/* 首页卡：顶部有「仅自己」徽标和 4 个操作按钮（top 8px + 高 28px），让出这一行 */
+.thumb .product-cover {
+    --product-cover-pad: 42px 10% 12px;
+}
+/* 历史记录：没有压在图上的按钮，四周 10% */
+.canvas-history-thumb .product-cover {
+    --product-cover-pad: 10%;
+}

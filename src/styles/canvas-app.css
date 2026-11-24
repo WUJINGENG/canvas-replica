@@ -3704,20 +3704,15 @@ button.bom-alert:disabled {
     transform: translateY(-1px);
 }
 
-/* 上图：固定比例，没图时是空容器（不显示破图、不显示"空项目"字样）*/
+/* 上图：固定比例，没图时是空容器（不显示破图、不显示"空项目"字样）。
+ * 图本身由 ProductCover 渲染（完整显示 + 留白，样式见 product-cover.css）*/
 .canvas-history-card[data-v-11564ed9] .canvas-history-thumb {
+    position: relative;
     display: block;
     width: 100%;
     aspect-ratio: 251.9 / 157.43;
     overflow: hidden;
     background: var(--canvas-param-fill);
-}
-
-.canvas-history-card[data-v-11564ed9] .canvas-history-thumb img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
 }
 
 /* 下名：与标的 .project-body 同构（12px 内边距、标题 12px、时间 10px）*/

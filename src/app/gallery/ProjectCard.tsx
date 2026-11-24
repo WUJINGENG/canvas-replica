@@ -26,57 +26,15 @@ import { V } from "@/shared/scopes";
 import { GALLERY_ICONS } from "./galleryIcons";
 import { GALLERY_EXTRA_ICONS } from "./galleryExtraIcons";
 import { VISIBILITY_LABEL, type GalleryProject } from "./types";
-/* 取附件字节的唯一入口（<img> 直连 /uploads 带不了 token）—— 与图片卡、历史面板同一个 */
-import { attachmentPreviewUrl } from "../editor/business/upload";
+/* 产品主图封面：取图 + 去留白 + 完整显示，与历史面板共用 */
+import { ProductCover, useProductCover } from "../editor/view/ProductCover";
 
-/**
+/*
  * 卡片封面 = 该画布的**产品主图**。
- *
- * 为什么不直接用 p.thumbUrl：后端给的是附件**相对路径**（要 Authorization 才能取字节），
- * 不是公开 URL。所以这里用 attachmentPreviewUrl 换成 blob URL（与图片卡完全同一套）。
+ * 后端给的是附件相对路径（要 Authorization 才能取字节），取图、去留白、完整显示
+ * 统一走 editor/view/ProductCover（与编辑器历史记录面板同一份）。
  * 没有主图 / 取不到 → 渲染标的的 `.thumb-empty`（✦ + 「空项目」），这是标的原样，不是占位发明。
  */
-function useProjectCover(project: GalleryProject): { url: string; loading: boolean; failed: boolean } {
-    /* 已经给成可直接用的 URL（data:/blob:/http）就原样用 */
-    const direct = project.thumbUrl || "";
-    const isDirect = /^(data:|blob:|https?:)/i.test(direct);
-    const [url, setUrl] = useState(isDirect ? direct : "");
-    const [loading, setLoading] = useState(!isDirect && !!project.thumbPath);
-    const [failed, setFailed] = useState(false);
-
-    const path = project.thumbPath || "";
-    useEffect(() => {
-        if (isDirect || !path) {
-            setLoading(false);
-            return;
-        }
-        let alive = true;
-        let made = "";
-        setLoading(true);
-        setFailed(false);
-        attachmentPreviewUrl(path, "image/png")
-            .then((u) => {
-                if (!alive) {
-                    URL.revokeObjectURL(u);
-                    return;
-                }
-                made = u;
-                setUrl(u);
-                setLoading(false);
-            })
-            .catch(() => {
-                if (!alive) return;
-                setFailed(true);
-                setLoading(false);
-            });
-        return () => {
-            alive = false;
-            if (made) URL.revokeObjectURL(made);
-        };
-    }, [isDirect, path]);
-
-    return { url: direct && isDirect ? direct : url, loading, failed };
-}
 
 export type ProjectCardProps = {
     project: GalleryProject;
@@ -131,7 +89,7 @@ export function ProjectCard({
     const [draft, setDraft] = useState(project.title);
     const inputRef = useRef<HTMLInputElement | null>(null);
     /** 封面（产品主图）：走 attachmentPreviewUrl 取字节 */
-    const cover = useProjectCover(project);
+    const cover = useProductCover(project.thumbPath, project.thumbUrl);
 
     useEffect(() => {
         if (!editing) return;
@@ -209,7 +167,7 @@ export function ProjectCard({
                  * 取图中先不闪空态（loading），取失败才落空态，避免"有主图却显示空项目"。
                  */}
                 {cover.url ? (
-                    <img src={cover.url} alt="" draggable={false} {...V} />
+                    <ProductCover url={cover.url} />
                 ) : cover.loading ? (
                     <div className="thumb-empty" {...V} />
                 ) : (
