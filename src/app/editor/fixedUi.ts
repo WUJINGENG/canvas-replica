@@ -32,17 +32,28 @@ export type WorldUiVars = {
     "--canvas-fixed-ui-offset": string;
     "--canvas-menu-ui-scale": string;
     "--canvas-menu-ui-offset": string;
+    /** 标签图标/面板的反缩放（小云雀模块 976024 @12186645：max(1, .5/zoom)）—— 缩小到 50% 以下才开始放大补偿 */
+    "--canvas-label-ui-scale": string;
+    /** 标签外框宽度：屏幕上恒 2px（同模块 sR = 2/zoom） */
+    "--canvas-label-frame-w": string;
+    /** 标签图标上移量：屏幕上恒 4px（同模块 translateY(-4/zoom px)） */
+    "--canvas-label-action-lift": string;
 };
 
-/** 按标的公式算出 `.world` 上要写的 4 个 CSS 变量 */
+/** 按标的公式算出 `.world` 上要写的 CSS 变量（4 个固定 UI + 3 个标签） */
 export function worldUiVars(scale: number): WorldUiVars {
     const e = 1 / Math.max(Number.MIN_VALUE, scale);
     const o = Math.min(FIXED_UI_MAX, e);
     const s = Math.min(MENU_UI_MAX, Math.max(1, e));
+    /* 小云雀 976024：safeZoom = max(zoom>0 ? zoom : 1, .01) */
+    const safeZoom = Math.max(Number.isFinite(scale) && scale > 0 ? scale : 1, 0.01);
     return {
         "--canvas-fixed-ui-scale": String(o),
         "--canvas-fixed-ui-offset": `${FIXED_UI_PAD * o}px`,
         "--canvas-menu-ui-scale": String(s),
         "--canvas-menu-ui-offset": `${MENU_UI_PAD * s}px`,
+        "--canvas-label-ui-scale": String(Math.max(1, 0.5 / safeZoom)),
+        "--canvas-label-frame-w": `${2 / safeZoom}px`,
+        "--canvas-label-action-lift": `${4 / safeZoom}px`,
     };
 }

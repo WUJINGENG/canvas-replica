@@ -187,6 +187,7 @@ export function EditorStage({
         setPendingLink,
         settingsCardId,
         setSettingsCardId,
+        setLabelPanelCardId,
         tableFullscreenId,
         openTableFullscreen,
         closeTableFullscreen,
@@ -2696,8 +2697,11 @@ export function EditorStage({
          */
         onSelection: (ids) => {
             setSelection(ids);
-            /* 选中被清空 → 同时退出核对模式（清高亮 = 门关闭）*/
-            if (ids.length === 0) setHighlightedRid(null);
+            /* 选中被清空 → 同时退出核对模式（清高亮 = 门关闭）、关标签面板 */
+            if (ids.length === 0) {
+                setHighlightedRid(null);
+                setLabelPanelCardId(null);
+            }
         },
         onSelect: setSelection,
         onDragStart: (ids) => {
@@ -2812,6 +2816,7 @@ export function EditorStage({
             setPendingCreate(null);
             setCursorPoint(null);
             closeMenu();
+            setLabelPanelCardId(null);
         },
         /**
          * 源码 yC L65207（全览 fit view）：
@@ -3319,6 +3324,7 @@ export function EditorStage({
                                         // 源码 _T（L53249）：未选中则先选中该卡；关其它面板；
                                         // ★ 2026-11-17 改成"选中节点菜单"（标的 ji L74347）：
                                         setSettingsCardId(null);
+                                        setLabelPanelCardId(null);
                                         const rect = stageRef.current?.getBoundingClientRect();
                                         if (!rect) return;
                                         setMenuPos({ x: e.clientX - rect.left + 8, y: e.clientY - rect.top + 8 });

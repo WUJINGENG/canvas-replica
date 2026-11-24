@@ -41,6 +41,7 @@ import {
     type CanvasNodeLabelCatalog,
     type LabelMembership,
 } from "@/app/editor/business/nodeLabels";
+import { worldUiVars } from "@/app/editor/fixedUi";
 import { CanvasHistory } from "@/app/editor/state/canvasHistory";
 import { graphFromWire, graphToWire, type CanvasGraphWire } from "@/app/editor/state/canvasDocContract";
 
@@ -370,6 +371,26 @@ type N = { id: string; labelRefs?: Record<string, true>; updatedAt?: number };
     ok("U3 只改目录也能撤销，回到改之前", (target?.nodeLabels as typeof before | undefined)?.byId.x.name === "旧", target);
     const redo = h2.redo({ cards: [], connections: [], nodeLabels: before });
     ok("U4 重做回到改之后", (redo?.nodeLabels as typeof after | undefined)?.byId.x.name === "新", redo);
+}
+
+/* ═══ Z 缩放变量（S4：fixedUi.worldUiVars 标签三件套，小云雀 976024）═══ */
+{
+    const cases: [number, string, string, string][] = [
+        [0.25, "2", "8px", "16px"],
+        [0.5, "1", "4px", "8px"],
+        [1, "1", "2px", "4px"],
+        [2, "1", "1px", "2px"],
+        [0, "1", "2px", "4px"],
+        [Number.NaN, "1", "2px", "4px"],
+    ];
+    for (const [s, ui, fw, lift] of cases) {
+        const v = worldUiVars(s);
+        ok(
+            `Z scale=${s}`,
+            v["--canvas-label-ui-scale"] === ui && v["--canvas-label-frame-w"] === fw && v["--canvas-label-action-lift"] === lift,
+            v,
+        );
+    }
 }
 
 console.log(`[标签规则层] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);

@@ -359,6 +359,27 @@ function deleteLabel(state, id) {
   return { catalog: newCatalog, nodes: newNodes };
 }
 
+// src/app/editor/fixedUi.ts
+var FIXED_UI_MAX = 1.8;
+var MENU_UI_MAX = 3;
+var FIXED_UI_PAD = 24;
+var MENU_UI_PAD = 8;
+function worldUiVars(scale) {
+  const e = 1 / Math.max(Number.MIN_VALUE, scale);
+  const o = Math.min(FIXED_UI_MAX, e);
+  const s = Math.min(MENU_UI_MAX, Math.max(1, e));
+  const safeZoom = Math.max(Number.isFinite(scale) && scale > 0 ? scale : 1, 0.01);
+  return {
+    "--canvas-fixed-ui-scale": String(o),
+    "--canvas-fixed-ui-offset": `${FIXED_UI_PAD * o}px`,
+    "--canvas-menu-ui-scale": String(s),
+    "--canvas-menu-ui-offset": `${MENU_UI_PAD * s}px`,
+    "--canvas-label-ui-scale": String(Math.max(1, 0.5 / safeZoom)),
+    "--canvas-label-frame-w": `${2 / safeZoom}px`,
+    "--canvas-label-action-lift": `${4 / safeZoom}px`
+  };
+}
+
 // src/app/editor/state/canvasHistory.ts
 function deepClone(value) {
   try {
@@ -770,6 +791,24 @@ var ok = (n, c, extra) => {
   ok("U3 \u53EA\u6539\u76EE\u5F55\u4E5F\u80FD\u64A4\u9500\uFF0C\u56DE\u5230\u6539\u4E4B\u524D", target?.nodeLabels?.byId.x.name === "\u65E7", target);
   const redo = h2.redo({ cards: [], connections: [], nodeLabels: before });
   ok("U4 \u91CD\u505A\u56DE\u5230\u6539\u4E4B\u540E", redo?.nodeLabels?.byId.x.name === "\u65B0", redo);
+}
+{
+  const cases = [
+    [0.25, "2", "8px", "16px"],
+    [0.5, "1", "4px", "8px"],
+    [1, "1", "2px", "4px"],
+    [2, "1", "1px", "2px"],
+    [0, "1", "2px", "4px"],
+    [Number.NaN, "1", "2px", "4px"]
+  ];
+  for (const [s, ui, fw, lift] of cases) {
+    const v = worldUiVars(s);
+    ok(
+      `Z scale=${s}`,
+      v["--canvas-label-ui-scale"] === ui && v["--canvas-label-frame-w"] === fw && v["--canvas-label-action-lift"] === lift,
+      v
+    );
+  }
 }
 console.log(`[\u6807\u7B7E\u89C4\u5219\u5C42] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
 if (fail) process.exit(1);

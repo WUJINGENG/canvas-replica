@@ -34,6 +34,11 @@ export function useOverlayState() {
     const [pendingLink, setPendingLink] = useState<{ dir: "input" | "output"; cardId: string; portId?: string } | null>(null);
     /** 图片设置面板展开的卡片 id（源码 Xc） */
     const [settingsCardId, setSettingsCardId] = useState<string | null>(null);
+    /**
+     * 标签下拉面板打开的卡片 id（对标小云雀 CanvasNodeLabelAction 的 open 单例）。
+     * 画布级单例：同一时刻只开一张卡的面板；点空白 / Esc / 右键 / 放大卡片时关闭。
+     */
+    const [labelPanelCardId, setLabelPanelCardId] = useState<string | null>(null);
     /** 全屏表格 id（源码 fn.value）；null = 关闭 */
     const [tableFullscreenId, setTableFullscreenId] = useState<string | null>(null);
     const openTableFullscreen = (id: string) => setTableFullscreenId(id);
@@ -61,6 +66,7 @@ export function useOverlayState() {
     const openExpanded = (id: string) => {
         setTableFullscreenId(null);
         setSettingsCardId(null);
+        setLabelPanelCardId(null);
         setExpandedCardId(id);
     };
     /** 唯一写入口：关（照 `qr()`）*/
@@ -91,6 +97,8 @@ export function useOverlayState() {
         setPendingLink,
         settingsCardId,
         setSettingsCardId,
+        labelPanelCardId,
+        setLabelPanelCardId,
         tableFullscreenId,
         openTableFullscreen,
         closeTableFullscreen,

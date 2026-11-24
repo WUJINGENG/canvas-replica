@@ -88,6 +88,12 @@ export const POINTER_OWNERS = [
      *   仍由 INTERACTIVE_POINTER_SELECTOR 按标签自动豁免。
      */
     ".contour-preview-svg",
+    /**
+     * 标签图标 / 标签下拉面板（对标小云雀 CanvasNodeLabelAction：nodrag nopan + stopPropagation）。
+     * 不登记的话：在面板空白处按下会拖动卡片或开始框选。
+     */
+    ".node-label-action",
+    ".node-label-panel",
 ] as const;
 
 /**
@@ -131,8 +137,14 @@ export const WHEEL_OWNERS = [
      * 不登记的话会落到外层画布 → 越滚越远，预览图完全不受控。
      */
     ".layout-stage",
+    /** 标签面板：列表多了要能滚，不能滚成画布缩放 */
+    ".node-label-action",
+    ".node-label-panel",
 ] as const;
 
 /** contextmenu 由元素自己拥有 */
 export const CONTEXT_OWNERS = [
+    /** 标签图标/面板上右键不弹画布菜单 */
+    ".node-label-action",
+    ".node-label-panel",
 ] as const;
