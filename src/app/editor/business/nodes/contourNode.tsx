@@ -39,7 +39,7 @@ import { CONTOUR_PARAM_SPECS, clampContourParam, contourParamsOf, type ContourPa
 import { extractContoursIntoNode } from "../contour/extract";
 import { allContours, frameIdOf, frameLabelOf, frameOfContour, framesKeyOf, framesOf, summarizeFrames, withFrameContours , hasImageUnderlay } from "../contour/frames";
 import { alignContourAtPoint } from "../contour/align";
-import { contourMismatchOf, rowsContextOf, sourcesOfNode } from "../flow/queries";
+import { contourMismatchOf, rowsGroupsOf, sourcesOfNode } from "../flow/queries";
 import { bindingStateOf, manualBindPatch } from "../contour/row-binding";
 import { C_NAME, C_QTY, C_SIZE } from "../contour/algo/aiRead";
 import { contourPathD, contourThumbViewBox } from "../contour/render";
@@ -81,6 +81,18 @@ function contourName(contour: ContourData, index: number): string {
 }
 
 /** 绑定状态的短文案（列表里用） */
+/** 「绑定行」下拉的一个选项（平铺与按图分组共用一份）*/
+function rowOption(r: { rid: string; c: readonly string[] }) {
+    const nm = String(r.c[C_NAME] ?? "").trim() || "(未命名)";
+    const sz = String(r.c[C_SIZE] ?? "").trim();
+    const q = String(r.c[C_QTY] ?? "").trim();
+    return (
+        <option key={r.rid} value={r.rid}>
+            {`${nm}${sz ? ` · ${sz}` : ""}${q ? ` ×${q}` : ""}`}
+        </option>
+    );
+}
+
 function bindText(contour: ContourData, rows: readonly unknown[]): { text: string; tone: "ok" | "warn" | "muted" } {
     const state = bindingStateOf(contour, rows as never);
     if (state.state === "unbound") return { text: "未配对", tone: "muted" };
@@ -137,14 +149,15 @@ export function ContourNode({ node }: NodeBodyProps) {
         () => sourcesOfNode(doc.allNodes(), asConnections(doc.connections()), node.id),
         [doc, node.id, data?.framesKey],
     );
-    /** 行（用于部件绑定/配对）—— 由 rows 类来源解析 */
-    /* 传连线：rowsContextOf 要用它穿透到上游图片（否则 imagePath 永远空 → 显示"没有底图"）*/
-    const rowCtx = useMemo(
-        () => rowsContextOf(doc.allNodes(), doc.connections(), sources),
-        [doc, sources],
-    );
-    const rows = rowCtx?.rows ?? [];
-    const reviewImagePath = rowCtx?.imagePath ?? "";
+    /**
+     * 行（用于部件绑定/配对）—— 按真身分组（★ 2026-11-24：多图多表全收，不再只取第一张表）。
+     *   rowGroups：自动配对按帧归属 + 下拉按图分组显示；rows：全部行（绑定/过期判定/按行生成用）。
+     */
+    const rowGroups = useMemo(() => rowsGroupsOf(doc.allNodes(), sources), [doc, sources]);
+    const rows = useMemo(() => {
+        const seen = new Set<string>();
+        return rowGroups.flatMap((g) => g.rows).filter((r) => (seen.has(r.rid) ? false : (seen.add(r.rid), true)));
+    }, [rowGroups]);
     /**
      * ★ 2026-11-16 口径定稿：**有没有底图，只问 image 口**（判据在 contour/frames.ts 单点定义）。
      *   它决定几何来源走哪条路：有底图=提取，无底图=按行生成。两者互斥，不再并存。
@@ -396,8 +409,7 @@ export function ContourNode({ node }: NodeBodyProps) {
                 node,
                 port,
                 params: contourParamsOf(data),
-                rows: rows.length ? (rows as never) : null,
-                reviewImagePath,
+                rowGroups,
             });
             if (res.kind === "no-source") setNotice("还没有底图：请从模板图片、核对表或用料表连线过来");
             else if (res.kind === "failed") setNotice(`提取失败：${res.reason}`);
@@ -749,18 +761,14 @@ export function ContourNode({ node }: NodeBodyProps) {
                                                 {...V}
                                             >
                                                 <option value="">{rows.length ? "未绑定（选一行绑上）" : "没有可绑的行"}</option>
-                                                {rows.map((r) => {
-                                                    const c = (r as { c?: string[] }).c ?? [];
-                                                    const rid = String((r as { rid?: string }).rid ?? "");
-                                                    const nm = String(c[C_NAME] ?? "").trim() || "(未命名)";
-                                                    const sz = String(c[C_SIZE] ?? "").trim();
-                                                    const q = String(c[C_QTY] ?? "").trim();
-                                                    return (
-                                                        <option key={rid} value={rid}>
-                                                            {`${nm}${sz ? ` · ${sz}` : ""}${q ? ` ×${q}` : ""}`}
-                                                        </option>
-                                                    );
-                                                })}
+                                                {/* ★ 2026-11-24 多张图的行按图分组（零件名常相似，平铺分不清归属）；只有一组时照旧平铺 */}
+                                                {rowGroups.length > 1
+                                                    ? rowGroups.map((g) => (
+                                                          <optgroup key={g.ownerNodeId} label={`${g.title}（${g.rows.length} 行）`}>
+                                                              {g.rows.map(rowOption)}
+                                                          </optgroup>
+                                                      ))
+                                                    : rows.map(rowOption)}
                                             </select>
                                         </label>
                                         {textCell("名称", String(active.label ?? ""), (raw) => patchOne(active.id, { label: raw }))}

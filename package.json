@@ -51,6 +51,7 @@
     "check:group-membership": "esbuild scripts/assert-group-membership.ts --bundle --platform=node --format=esm --outfile=scripts/assert-group-membership.mjs --alias:@=./src && node scripts/assert-group-membership.mjs",
     "check:canvas-fitview": "esbuild scripts/assert-canvas-fitview.ts --bundle --platform=node --format=esm --outfile=scripts/assert-canvas-fitview.mjs --alias:@=./src && node scripts/assert-canvas-fitview.mjs",
     "check:labels": "esbuild scripts/assert-labels.ts --bundle --platform=node --format=esm --outfile=scripts/assert-labels.mjs --alias:@=./src && node scripts/assert-labels.mjs",
+    "check:rowsgroup": "esbuild scripts/assert-rows-group.ts --bundle --platform=node --format=esm --outfile=scripts/assert-rows-group.mjs --alias:@=./src && node scripts/assert-rows-group.mjs",
     "check:cover": "esbuild scripts/assert-product-cover.ts --bundle --platform=node --format=esm --outfile=scripts/assert-product-cover.mjs --alias:@=./src && node scripts/assert-product-cover.mjs"
   },
   "dependencies": {

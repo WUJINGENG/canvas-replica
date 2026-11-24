@@ -52,6 +52,26 @@ export type SourceKind = "image" | "dxf" | "rows" | "parts" | "layoutUtil";
 export type FlowSource = {
     /** 产出这份数据的节点 id（撤销/回溯/高亮都用它）*/
     fromNodeId: string;
+    /**
+     * ★ 2026-11-24：这份数据**真正属于哪个节点**（真身）。
+     *
+     * 为什么必须与 fromNodeId 分开（两个概念，不能合并）：
+     *   · `fromNodeId` = 谁把它产出来的。表格卡投影上游的行时，产出者是表格卡，
+     *     而真身是那张**图片** —— 用料表的派生行号 `s-<fromNodeId>-<rid>`
+     *     （derivers/sheet.ts:115 sheetRowIdOf）依赖这个语义，**改了会让所有派生行重建**。
+     *   · `ownerNodeId` = 这份数据的所有者。用于「一行属于哪张图」的归属判定
+     *     （flow/queries.ts 的 rowsGroupsOf，唯一读取处）。
+     *
+     * 谁填：
+     *   · 图片/DXF/轮廓/变换 → 填自己（与 fromNodeId 相同，可省略）
+     *   · 核对表/用料表的投影行 → 沿行卡 src 追到的非表格节点（producers.ts rowOwnerOf，
+     *     用料表要追两跳：用料表 → 核对表 → 图片）；自有行 = 表自己
+     * 不填 = 与 fromNodeId 相同。
+     *
+     * ⚠ 不参与 identity：sourceKeyOf 只用 fromNodeId|sourceKind|identity，
+     *   加它不会让同一份数据被判成两份。
+     */
+    ownerNodeId?: string;
     /** 从哪个端口出来的（同节点不同端口是不同语义）*/
     fromPort: string;
     /**
@@ -164,8 +184,22 @@ export function collectInboundSources(
         for (const source of produce(upstream, ctx)) {
             out.push({
                 ...source,
-                // 端口记录**这条线**的端口（同一节点被不同端口连时语义不同）
-                fromPort: String(conn.fromPort || source.fromPort || ""),
+                /*
+                 * ★ 2026-11-24 改为**来源自己的口优先**。
+                 *
+                 * 原来连线优先（`conn.fromPort || source.fromPort`）：
+                 *   直连时两者本来就一致，没问题；但**组线**不是 ——
+                 *   组卡是容器，没有自己的端口语义，用户画一条「组 → 下游」的线时
+                 *   `fromPort` 可能被标成 image（实测：组里图片产出的 rows 被标成 image，
+                 *   见 2026-11-24 的 KS1315 画布诊断 `b9d00224@image`）。
+                 *   于是「这份数据从哪个口出来」这个字段被污染成组线的口。
+                 *
+                 * 字段定义就是「从产出者哪个口出来」→ 必须由产出者说了算。
+                 * 目前没有任何代码读取 FlowSource.fromPort（读 .fromPort 的地方
+                 * 全是 ConnectionModel / 画线 UI），所以这个修正不改变现有行为，
+                 * 只是把契约修回自洽，避免以后有人读它时被组线误导。
+                 */
+                fromPort: String(source.fromPort || conn.fromPort || ""),
                 // 落在接收方的哪个入口（端口契约据此过滤）
                 toPort: String(conn.toPort ?? ""),
             });

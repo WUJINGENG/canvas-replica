@@ -258,3 +258,32 @@ export function frameLabelOf(source: BusinessContourSource | null | undefined): 
 export function hasImageUnderlay(sources: readonly { sourceKind: string }[]): boolean {
     return sources.some((s) => s.sourceKind === "image");
 }
+
+/**
+ * ★ 2026-11-24 某一帧**该配哪些行**（自动配对归属的唯一判定；extract.ts 调用）。
+ *
+ * 铁律二（数据自带归属身份）：行属于哪张图，就只配那张图的帧 —— 坐标系不同硬套必错。
+ *   · 组的 imagePath（真身的底图路径）== 帧的 source.path → 归这一帧；
+ *   · 组没有底图（DXF / 变换 / 表格自有行 / 真身没连到本卡 image 口）：
+ *     **只有一帧**时没有歧义，照配；多帧时判不出来就如实不配（不跨图瞎配）。
+ * 与旧口径（单表单图）逐位等价：单帧时组要么路径命中、要么无路径，都会配上。
+ */
+export function rowsOfFrame<R extends { rid: string }>(
+    frame: Pick<BusinessContourFrame, "source">,
+    frameCount: number,
+    groups: readonly { imagePath: string; rows: readonly R[] }[],
+): R[] {
+    const path = String(frame.source?.path ?? "");
+    const seen = new Set<string>();
+    const out: R[] = [];
+    for (const g of groups) {
+        const mine = g.imagePath ? g.imagePath === path : frameCount === 1;
+        if (!mine) continue;
+        for (const r of g.rows) {
+            if (seen.has(r.rid)) continue;
+            seen.add(r.rid);
+            out.push(r);
+        }
+    }
+    return out;
+}

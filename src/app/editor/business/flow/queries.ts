@@ -70,41 +70,73 @@ export function sourcesAtPortsOf(
     return sourcesAtPorts(nodes, connections, nodeId, SOURCE_PRODUCERS, portIds);
 }
 
-/** 把 rows 类来源解析成"行 + 行所属的底图路径"（轮廓绑定/配对用）*/
-export function rowsContextOf(
-    nodes: readonly NodeModel[],
-    connections: readonly { from: string; to: string }[],
-    sources: readonly FlowSource[],
-): { reviewNodeId: string; rows: ReviewRow[]; imagePath: string } | null {
+/** 一组行：同一个真身（图片/DXF/变换/表格自有行）的行 + 真身在本节点 image 口上的底图路径 */
+export type RowsGroup = {
+    /** 真身节点 id（FlowSource.ownerNodeId）*/
+    ownerNodeId: string;
+    /** 给人看的组名（真身卡片标题；没有标题退回底图文件名）*/
+    title: string;
+    /** 真身作为底图连进来时的路径（= 帧的 source.path）；真身不是本节点底图 → 空串 */
+    imagePath: string;
+    /** 这一组的行（rid 去重，保持来源顺序）*/
+    rows: ReviewRow[];
+};
+
+/**
+ * 把 rows 类来源**按真身分组**（轮廓绑定下拉 / 自动配对的唯一归属判定）。
+ *
+ * ★ 2026-11-24 替换原 rowsContextOf（它只取"第一张带行的表"和"第一张图"，
+ *   组线连 2 图 2 表时 12 行只剩 5 行，第二张图永远不配对）。
+ *
+ * 口径：
+ *   · 全收：每个真身一组，不丢任何一张表/图。
+ *   · 同一真身被多处报出（图片自己的 rows + 核对表投影 + 用料表投影）时**只取一个产出者**：
+ *     优先投影表（用户在表里改过的才是要绑的那一份，与旧实现"取表的行"同口径），
+ *     其次真身自己；否则同一行会以不同 rid 出现两次（用料表 rid 是 `s-<表>-<行>`）。
+ *   · 底图路径只认本节点收到的 image 来源（2026-11-16 口径：底图不穿透）。
+ */
+export function rowsGroupsOf(nodes: readonly NodeModel[], sources: readonly FlowSource[]): RowsGroup[] {
     const byId = new Map(nodes.map((n) => [n.id, n]));
-    // 取第一张带来行的核对表（与既有实现同口径：一行属于一张图）
-    const rowSource = sources.find((s) => s.sourceKind === "rows");
-    if (!rowSource) return null;
-    const rows: ReviewRow[] = sources
-        .filter((s) => s.sourceKind === "rows" && s.fromNodeId === rowSource.fromNodeId)
-        .map((s) => {
+    const byOwner = new Map<string, FlowSource[]>();
+    for (const s of sources) {
+        if (s.sourceKind !== "rows") continue;
+        const owner = String(s.ownerNodeId || s.fromNodeId);
+        const list = byOwner.get(owner);
+        if (list) list.push(s);
+        else byOwner.set(owner, [s]);
+    }
+    const groups: RowsGroup[] = [];
+    for (const [owner, list] of byOwner) {
+        const producer = list.find((s) => s.fromNodeId !== owner)?.fromNodeId ?? owner;
+        const seen = new Set<string>();
+        const rows: ReviewRow[] = [];
+        for (const s of list) {
+            if (s.fromNodeId !== producer) continue;
             const payload = s.payload as { rid?: string; c?: string[]; box?: number[] };
-            return {
-                rid: String(payload.rid ?? s.identity),
+            const rid = String(payload.rid ?? s.identity);
+            if (!rid || seen.has(rid)) continue;
+            seen.add(rid);
+            rows.push({
+                rid,
                 c: (payload.c ?? []).slice(),
                 ...(Array.isArray(payload.box) && payload.box.length === 4 ? { box: payload.box as ReviewRow["box"] } : {}),
-            };
-        });
-    void byId;
-    void connections;
-    /**
-     * ★ 2026-11-16 口径定稿（用户）：**底图只是底图，不穿透。**
-     *   原来这里穿透到上游找图（baseImagePathOf），实测会把**图纸文件**当底图：
-     *   dxf→review→sheet→（rows 口）→轮廓卡，于是 4 张画布各多出一个
-     *   path=`….dxf`、轮廓 0 条的空壳帧，而连线表里 `dxf→轮廓卡` 是 0 条。
-     *   现在只认本节点 image 口连来的那张图 —— 与 derivers/contour.ts 建帧的来源**同一个口**，
-     *   所以 extract.ts:74 那句「只有 path 等于 reviewImagePath 的帧参与配对」必然对得上。
-     *
-     *   多图限制（与既有口径一致，不新增规则）：一行属于一张图，
-     *   所以这里取第一个 image 来源；本节点若连了多张图，配对只认第一张。
-     */
-    const imagePath = String(sources.find((s) => s.sourceKind === "image")?.identity ?? "");
-    return { reviewNodeId: rowSource.fromNodeId, rows, imagePath };
+            });
+        }
+        if (!rows.length) continue;
+        /*
+         * ★ 2026-11-16 口径定稿（用户）：**底图只是底图，不穿透。**
+         *   原来这里穿透到上游找图（baseImagePathOf），实测会把**图纸文件**当底图：
+         *   dxf→review→sheet→（rows 口）→轮廓卡，于是 4 张画布各多出一个
+         *   path=`….dxf`、轮廓 0 条的空壳帧，而连线表里 `dxf→轮廓卡` 是 0 条。
+         *   现在只认本节点收到的 image 来源 —— 与 derivers/contour.ts 建帧的来源同一份，
+         *   所以 extract.ts 按 `frame.source.path === group.imagePath` 归属必然对得上。
+         * ★ 2026-11-24：多图不再"只认第一张"—— 每组找**它自己**那张底图。
+         */
+        const imagePath = String(sources.find((s) => s.sourceKind === "image" && s.fromNodeId === owner)?.identity ?? "");
+        const title = String(byId.get(owner)?.title ?? "").trim() || imagePath.split(/[\\/]/).pop() || "行数据";
+        groups.push({ ownerNodeId: owner, title, imagePath, rows });
+    }
+    return groups;
 }
 
 /** 轮廓卡：当前帧来源（用于展示/比对）*/

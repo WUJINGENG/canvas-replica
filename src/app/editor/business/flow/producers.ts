@@ -18,7 +18,7 @@
  */
 import type { NodeModel } from "../../nodes/nodeModel";
 import { businessOf } from "../types";
-import { ridOfTaskRow, tableConfigOf } from "../../nodes/table/tableModel";
+import { ridOfTaskRow, rowIdOf, tableConfigOf, type TableRowCard } from "../../nodes/table/tableModel";
 import type { FlowSource, SourceProducer } from "./source";
 import { nodeTypeOf } from "./source";
 import { groupOrderOf } from "../groupRules";
@@ -72,6 +72,8 @@ const imageProducer: SourceProducer = (node) => {
         if (!rid) continue; // 没有行身份的非法行不收（不猜）
         out.push({
             fromNodeId: node.id,
+            /* 真身 = 图片自己（核对表/用料表拿到的是投影，见 rowsProducer）*/
+            ownerNodeId: node.id,
             fromPort: "rows",
             sourceKind: "rows",
             identity: rid,
@@ -128,6 +130,8 @@ const dxfProducer: SourceProducer = (node) => {
         const rid = ridOfTaskRow(sha, index);
         out.push({
             fromNodeId: node.id,
+            /* 真身 = DXF 卡自己（行由它解析产出）*/
+            ownerNodeId: node.id,
             fromPort: "rows",
             sourceKind: "rows",
             identity: rid,
@@ -212,16 +216,51 @@ const contourProducer: SourceProducer = (node) => {
  * 为什么按行而不是按表：用料表要"一行对一行"拼接、轮廓要"哪一行绑哪个部件"，
  * 都需要行级身份。按表给就得下游自己再拆一遍，等于让每个接收方重复实现同一件事。
  */
-const rowsProducer: SourceProducer = (node) => {
+const rowsProducer: SourceProducer = (node, ctx) => {
     const cards = tableConfigOf(node).rowCards;
     return cards.map((card) => ({
         fromNodeId: node.id,
+        /*
+         * ★ 2026-11-24 真身 = 沿行卡 src 一路追到的**非表格**节点（图片 / DXF / 变换），
+         *   自有行（人工/导入/复制，src 指向自己或没有 src）真身就是本表。
+         *   只看一跳不够：用料表的派生行 src 指向的是**核对表**（derivers/sheet.ts:109/122），
+         *   图片 → 核对表 → 用料表 → 轮廓 时一跳得到的是核对表，配不上帧。
+         *   以前不带真身，下游只能"取第一个来源"猜一行属于哪张图，多图多表必然丢行
+         *   （2026-11-24 KS1315：两张核对表 12 行，轮廓卡只拿到 5 行）。
+         */
+        ownerNodeId: rowOwnerOf(node, card, ctx?.nodes),
         fromPort: "rows",
         sourceKind: "rows" as const,
         identity: String(card.rid ?? ""),
         payload: { rid: String(card.rid ?? ""), c: card.c.slice(), ...(card.box ? { box: card.box } : {}) },
     }));
 };
+
+/** 行的真身最多追几跳（图片→核对表→用料表 是 2 跳；上限只防脏数据成环）*/
+const ROW_OWNER_MAX_HOPS = 8;
+
+/**
+ * 表格行的真身节点 id（rowsProducer 的 ownerNodeId 唯一实现）。
+ *
+ * 规则：行卡 src 指向别的**表格**（核对表/用料表）→ 到那张表里按 rowId 找到那张行卡继续追；
+ *       指向非表格节点 → 那就是真身；指向自己 / 没有 src → 本表就是真身。
+ * 边界：没有 nodes 快照（ctx 缺省的调用方）或上游节点/行已不在 → 停在已知的最远一跳，不猜。
+ */
+function rowOwnerOf(node: NodeModel, card: TableRowCard, nodes?: readonly NodeModel[]): string {
+    let curId = node.id;
+    let cur: TableRowCard | undefined = card;
+    for (let hop = 0; hop < ROW_OWNER_MAX_HOPS && cur; hop++) {
+        const src: TableRowCard["src"] = cur.src;
+        if (!src?.nodeId || src.nodeId === curId) return curId;
+        const up: NodeModel | undefined = nodes?.find((n) => n.id === src.nodeId);
+        const upType = up ? nodeTypeOf(up) : "";
+        if (!up || (upType !== "review" && upType !== "sheet")) return src.nodeId;
+        const rowId = rowIdOf(src);
+        curId = up.id;
+        cur = rowId ? tableConfigOf(up).rowCards.find((c) => String(c.rid ?? "") === rowId) : undefined;
+    }
+    return curId;
+}
 
 /** 全项目唯一的源头注册表：节点类型短名 → 产出实现 */
 /**

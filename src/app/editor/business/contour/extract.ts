@@ -7,8 +7,8 @@
  *
  * 【契约层两条铁律的落点】
  *   · 铁律一（线只传数据 / 全收）：上游几张图就提几帧，**不跳过任何一张**。
- *   · 铁律二（数据自带归属身份）：核对表的行只属于 `sync.fromSha` 那一张图，
- *     所以**只有 path 等于 reviewImagePath 的那一帧参与配对**；其它帧只提轮廓不配对
+ *   · 铁律二（数据自带归属身份）：每组行只属于它真身那张图（flow/queries.ts rowsGroupsOf），
+ *     所以**每帧只配自己那张图的行**（contour/frames.ts rowsOfFrame）；配不上的帧只提轮廓不配对
  *     （拿别的图的尺寸去套这行 = 坐标系不同还硬算 = 必错）。
  *
  * 【内存】一张 3072² 的图，蒙版画布约占 37MB。提完立刻缩成 0×0（源项目同口径），
@@ -20,7 +20,7 @@ import { setRun } from "../run";
 import { withBusiness, businessOf } from "../types";
 import { attachmentPreviewUrl } from "../upload";
 import { buildContoursFromMask, buildHandoffJob, type ContourData } from "./algo/contourPipeline";
-import { framesOf, withFrameContours, withFramePatch } from "./frames";
+import { framesOf, rowsOfFrame, withFrameContours, withFramePatch } from "./frames";
 import { contourParamsFingerprint, defaultContourParams, type ContourParams } from "./params";
 import { bindRowsToContours, bindSummaryOf, type ContourBindSummary } from "./row-binding";
 import { autoAlignAndSync } from "./align";
@@ -53,17 +53,16 @@ export type ContourExtractOutcome =
  * @param node   轮廓节点（其 business.contour.frames 必须已由调用方按连线写好）
  * @param port   写端口（引擎给 CanvasOps 适配器，卡片给 BodyDoc.updateNode）
  * @param params 提取参数；缺省用默认值（= 与源项目逐位等价），全帧共用
- * @param rows   上游核对表的行（给了就在**归属帧**里自动绑一次）
- * @param reviewImagePath 这批行所属的图（`sync.fromSha`）——只有这一帧参与配对
+ * @param rowGroups 上游的行，按真身分组（flow/queries.ts rowsGroupsOf）；每帧只绑自己那组
  */
 export async function extractContoursIntoNode(args: {
     node: NodeModel;
     port: ContourNodePort;
     params?: ContourParams;
-    rows?: readonly ReviewRow[] | null;
-    reviewImagePath?: string;
+    rowGroups?: readonly { imagePath: string; rows: readonly ReviewRow[] }[] | null;
 }): Promise<ContourExtractOutcome> {
-    const { node, port, rows, reviewImagePath } = args;
+    const { node, port } = args;
+    const rowGroups = args.rowGroups ?? [];
     const params = args.params ?? defaultContourParams();
 
     // 规则 1：只读字段，不查连线
@@ -71,20 +70,6 @@ export async function extractContoursIntoNode(args: {
     const frames = framesOf(data);
     if (!frames.length) return { kind: "no-source" };
 
-    const pairPath = String(reviewImagePath ?? "").trim();
-    /**
-     * 配对归属帧（铁律二：按身份归属）：
-     *   · 有 fromSha → 只配 path 等于它的那一帧；
-     *   · 没有 fromSha（老数据 / 手工行）但**只有一帧** → 归属不可判定但没有歧义，照绑；
-     *   · 没有 fromSha 且有多帧 → 判不出来就如实不配（宁可"未配对"，也不跨图瞎配）。
-     */
-    const pairFrameIds = new Set(
-        pairPath
-            ? frames.filter((f) => f.source?.path === pairPath).map((f) => f.id)
-            : frames.length === 1
-              ? [frames[0].id]
-              : [],
-    );
     const alignMode = String((data as { alignMode?: string } | undefined)?.alignMode ?? "auto") === "manual" ? "manual" : "auto";
 
     // 运行态：总步数 = 帧数（连线的流动动效、卡片转圈都靠它，不自造第二套状态）
@@ -132,13 +117,14 @@ export async function extractContoursIntoNode(args: {
             }
 
             /**
-             * 配对只做给**归属帧**：行属于哪张图（sync.fromSha）就只配那张图上的轮廓。
+             * 配对只做给**归属帧**：行属于哪张图（按真身分组）就只配那张图上的轮廓。
              * 其它帧照提轮廓、照样落库，只是不绑行 —— 这不是"漏做"，是坐标系决定的。
              */
             let nextContours: ContourData[] = contours;
             let summary: ContourBindSummary | null = null;
-            const isPairFrame = pairFrameIds.has(frameId);
-            if (isPairFrame && Array.isArray(rows) && rows.length) {
+            /* 配对归属帧（铁律二：按身份归属，判定唯一实现在 frames.ts rowsOfFrame）*/
+            const rows = rowsOfFrame(frame, frames.length, rowGroups);
+            if (rows.length) {
                 const binding = bindRowsToContours({
                     rows,
                     contours,

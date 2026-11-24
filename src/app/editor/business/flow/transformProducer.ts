@@ -126,6 +126,12 @@ export const transformProducer: SourceProducer = (node, ctx) => {
 
     return transformed.map((cells, i) => ({
         fromNodeId: node.id,
+        /*
+         * 真身 = 变换卡自己。
+         * 变换会删行/加行/重新贴 rid（reattachRids），产出的行已经不是上游那一份了，
+         * 所以归属到变换卡；下游按真身分组时它就是独立一组（没有底图，imagePath 为空）。
+         */
+        ownerNodeId: node.id,
         fromPort: "rows",
         sourceKind: "rows" as const,
         identity: rids[i],

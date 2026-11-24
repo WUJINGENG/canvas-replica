@@ -52,7 +52,8 @@ const layout = codeOnly(readFileSync(join(ROOT, "src/app/editor/business/nodes/l
 console.log("\n── 一、底图只是底图：穿透已根除 ──");
 eq("deriver 里没有任何 baseImagePathOf 调用", (deriv.match(/baseImagePathOf\(/g) ?? []).length, 0, "只许出现在注释里（已剥离）");
 eq("deriver 建帧只认 image 来源", /if \(s\.sourceKind !== "image"\) continue;/.test(deriv), true, "");
-eq("rowsContextOf 的 imagePath 从本节点 image 口取", /sources\.find\(\(s\) => s\.sourceKind === "image"\)\?\.identity/.test(queries), true, "");
+/* ★ 2026-11-24 rowsContextOf → rowsGroupsOf：仍只从本节点收到的 image 来源取，按真身逐组取（不再"只认第一张"）*/
+eq("rowsGroupsOf 的 imagePath 从本节点 image 来源取（按真身）", /sources\.find\(\(s\) => s\.sourceKind === "image" && s\.fromNodeId === owner\)\?\.identity/.test(queries), true, "");
 eq("穿透函数本身已删（不留死代码）", /export function baseImagePathOf/.test(queries), false, "");
 
 console.log("\n── 二、有没有底图 = 单点判据 ──");
