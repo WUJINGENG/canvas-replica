@@ -390,3 +390,40 @@ export function deleteLabel<N extends { id: string; labelRefs?: Record<string, t
 
     return { catalog: newCatalog, nodes: newNodes };
 }
+/* ══════════ 命令分发（S5：EditorStage.runLabelCommand 与面板共用这一份命令形状）═══ */
+
+/** 面板发出的标签命令（对标小云雀模块 65504 的命令集） */
+export type LabelCommand =
+    | { kind: "create"; name: string; color?: string; nodeIds?: string[] }
+    | { kind: "rename"; id: string; name: string }
+    | { kind: "color"; id: string; color: string }
+    | { kind: "membership"; labelId: string; nodeIds: string[]; assigned: boolean }
+    | { kind: "delete"; id: string };
+
+/** 自定义标签 id（预设 id 固定；自定义用 uuid，前缀便于在数据里认出来） */
+export function newLabelId(): string {
+    const uuid = globalThis.crypto?.randomUUID?.();
+    return `canvas_label_${uuid || `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`}`;
+}
+
+/**
+ * 按命令调用上面对应的纯函数（唯一分发点，不含任何新规则）。
+ * 校验失败照原样抛 Error（文案来自各命令），由调用方转成提示。
+ */
+export function applyLabelCommand<N extends { id: string; labelRefs?: Record<string, true>; updatedAt?: number }>(
+    state: { catalog: CanvasNodeLabelCatalog | undefined; nodes: N[] },
+    cmd: LabelCommand,
+): { catalog: CanvasNodeLabelCatalog | undefined; nodes: N[] } {
+    switch (cmd.kind) {
+        case "create":
+            return createLabel(state, { id: newLabelId(), name: cmd.name, color: cmd.color, nodeIds: cmd.nodeIds });
+        case "rename":
+            return renameLabel(state, cmd.id, cmd.name);
+        case "color":
+            return setLabelColor(state, cmd.id, cmd.color);
+        case "membership":
+            return setLabelMembership(state, { labelId: cmd.labelId, nodeIds: cmd.nodeIds, assigned: cmd.assigned });
+        case "delete":
+            return deleteLabel(state, cmd.id);
+    }
+}

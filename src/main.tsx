@@ -22,6 +22,8 @@ import "@/styles/asset-library.css";
 import "@/styles/pen-draw.css";
 // 登录页样式
 import "@/styles/login.css";
+/* 标签：外框 + 右上角图标 + 下拉面板（本项目手写样式，颜色用令牌） */
+import "@/styles/node-label.css";
 
 import { CanvasAppRoot } from "@/app/CanvasAppRoot";
 import { createCostProBackend, setBackend } from "@/app/platform/backend";

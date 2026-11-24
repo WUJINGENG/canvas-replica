@@ -44,7 +44,15 @@ import { arrangePositions, arrangeSimple, layeringOf, GAP_F_DC_HORIZONTAL, GAP_F
 import { downstreamOptionsOf } from "./business/downstreamOptions";
 import { recomputeNode } from "./business/flow/engine";
 import { makeConnection } from "./business/relations";
-import type { CanvasNodeLabelCatalog } from "./business/nodeLabels";
+import {
+    applyLabelCommand,
+    isLabelableNode,
+    labelsOfNode,
+    type CanvasNodeLabel,
+    type CanvasNodeLabelCatalog,
+    type LabelCommand,
+} from "./business/nodeLabels";
+import { NodeLabelPanel } from "./nodes/NodeLabelPanel";
 
 /**
  * 记忆化的卡片。
@@ -53,6 +61,9 @@ import type { CanvasNodeLabelCatalog } from "./business/nodeLabels";
  * 效果：拖动提交时只重渲染"坐标真正变化"的那一张卡，而不是全部卡片。
  * 依据：长帧归因里松手一帧 276ms 全花在"所有卡片重渲染"上。
  */
+/** 没有标签的卡共用的空数组（引用稳定，配合 MemoNodeCard 的浅比较） */
+const NO_LABELS: readonly CanvasNodeLabel[] = [];
+
 const MemoNodeCard = memo(NodeCard, (prev: Record<string, unknown>, next: Record<string, unknown>) => {
     for (const k of Object.keys(next)) {
         if (typeof prev[k] === "function" || typeof next[k] === "function") continue;
@@ -187,6 +198,7 @@ export function EditorStage({
         setPendingLink,
         settingsCardId,
         setSettingsCardId,
+        labelPanelCardId,
         setLabelPanelCardId,
         tableFullscreenId,
         openTableFullscreen,
@@ -2681,6 +2693,38 @@ export function EditorStage({
         onSave();
     };
 
+    /**
+     * 标签的**唯一写入口**（与 setGroupBackground 同一模式）：
+     *   只读拦截 → business/nodeLabels.applyLabelCommand（纯函数）→ 写回目录与节点 → 存盘。
+     * 返回 null = 成功；否则返回给面板显示的错误文案（文案来自规则层）。
+     */
+    const runLabelCommand = (cmd: LabelCommand): string | null => {
+        if (!canEdit) return "只读";
+        let next: { catalog: CanvasNodeLabelCatalog | undefined; nodes: NodeModel[] };
+        try {
+            next = applyLabelCommand({ catalog: nodeLabels, nodes }, cmd);
+        } catch (err) {
+            return err instanceof Error ? err.message : String(err);
+        }
+        setNodeLabels(next.catalog);
+        if (next.nodes !== nodes) setNodes(next.nodes);
+        onSave();
+        return null;
+    };
+    /**
+     * 每张卡的已解析标签（外框/面板用）。没标签的卡共用同一个空数组，
+     * MemoNodeCard 的浅比较才不会因为"新数组"把所有卡都重渲染。
+     */
+    const labelsById = useMemo(() => {
+        const map = new Map<string, CanvasNodeLabel[]>();
+        for (const n of nodes) {
+            if (!n.labelRefs) continue;
+            const list = labelsOfNode(nodeLabels, n.labelRefs);
+            if (list.length) map.set(n.id, list);
+        }
+        return map;
+    }, [nodes, nodeLabels]);
+
     useViewportInteraction(stageRef, viewport, setViewport, tool, {
         // 吸附必须用**实时**节点坐标（原来用静态 DEMO_NODES，拖过之后吸附基准就错了）
         // 投影唯一实现见 cardProjections.toSnapCard
@@ -2697,11 +2741,10 @@ export function EditorStage({
          */
         onSelection: (ids) => {
             setSelection(ids);
-            /* 选中被清空 → 同时退出核对模式（清高亮 = 门关闭）、关标签面板 */
-            if (ids.length === 0) {
-                setHighlightedRid(null);
-                setLabelPanelCardId(null);
-            }
+            /* 选中被清空 → 同时退出核对模式（清高亮 = 门关闭）*/
+            if (ids.length === 0) setHighlightedRid(null);
+            /* 选中被清空 → 同时关标签面板 */
+            if (ids.length === 0) setLabelPanelCardId(null);
         },
         onSelect: setSelection,
         onDragStart: (ids) => {
@@ -3304,6 +3347,22 @@ export function EditorStage({
                                     }}
                     /* ★ 2026-11-17（S6-3）：拖动中有卡片压着这个组框 → 绿色高亮（标的 .drop-target）*/
                     dropTarget={dropTarget === n.id}
+                                    /* 标签：外框（主标签色）+ 右上角图标 + 面板（写入只走 runLabelCommand）*/
+                                    labels={labelsById.get(n.id) ?? NO_LABELS}
+                                    labelAction={canEdit && isLabelableNode(n)}
+                                    labelPanelOpen={labelPanelCardId === n.id}
+                                    onToggleLabelPanel={() => setLabelPanelCardId((p) => (p === n.id ? null : n.id))}
+                                    labelPanel={
+                                        labelPanelCardId === n.id ? (
+                                            <NodeLabelPanel
+                                                nodeId={n.id}
+                                                catalog={nodeLabels}
+                                                nodes={nodes}
+                                                onCommand={runLabelCommand}
+                                                onClose={() => setLabelPanelCardId(null)}
+                                            />
+                                        ) : undefined
+                                    }
                                     onOpenCard={() => openCardByDoubleClick(n.id)}
                                     onCardPointerDown={(e) => {
                                         /*

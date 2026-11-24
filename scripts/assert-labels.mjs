@@ -358,6 +358,24 @@ function deleteLabel(state, id) {
   });
   return { catalog: newCatalog, nodes: newNodes };
 }
+function newLabelId() {
+  const uuid = globalThis.crypto?.randomUUID?.();
+  return `canvas_label_${uuid || `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`}`;
+}
+function applyLabelCommand(state, cmd) {
+  switch (cmd.kind) {
+    case "create":
+      return createLabel(state, { id: newLabelId(), name: cmd.name, color: cmd.color, nodeIds: cmd.nodeIds });
+    case "rename":
+      return renameLabel(state, cmd.id, cmd.name);
+    case "color":
+      return setLabelColor(state, cmd.id, cmd.color);
+    case "membership":
+      return setLabelMembership(state, { labelId: cmd.labelId, nodeIds: cmd.nodeIds, assigned: cmd.assigned });
+    case "delete":
+      return deleteLabel(state, cmd.id);
+  }
+}
 
 // src/app/editor/fixedUi.ts
 var FIXED_UI_MAX = 1.8;
@@ -809,6 +827,29 @@ var ok = (n, c, extra) => {
       v
     );
   }
+}
+{
+  const st = { catalog: void 0, nodes: [{ id: "n1" }, { id: "n2" }] };
+  const r1 = applyLabelCommand(st, { kind: "create", name: "\u5916\u534F", nodeIds: ["n1"] });
+  const created = Object.values(r1.catalog?.byId ?? {})[0];
+  ok("R1 create \u751F\u6210 canvas_label_ \u524D\u7F00 id", !!created && created.id.startsWith("canvas_label_") && !isPresetLabelId(created.id), created);
+  ok("R1.1 create \u6253\u5230\u6307\u5B9A\u5361", r1.nodes[0].labelRefs?.[created.id] === true && r1.nodes[1] === st.nodes[1]);
+  ok("R2 \u4E24\u6B21 newLabelId \u4E0D\u540C", newLabelId() !== newLabelId());
+  const r2 = applyLabelCommand(r1, { kind: "membership", labelId: "canvas_label_preset_final", nodeIds: ["n2"], assigned: true });
+  ok("R3 membership \u6253\u9884\u8BBE", labelsOfNode(r2.catalog, r2.nodes[1].labelRefs)[0]?.name === "\u5DF2\u5B9A\u7A3F");
+  const r3 = applyLabelCommand(r2, { kind: "color", id: "canvas_label_preset_final", color: "#123" });
+  ok("R4 \u6539\u9884\u8BBE\u8272 \u2192 \u7269\u5316\u8FDB\u76EE\u5F55", r3.catalog?.byId.canvas_label_preset_final?.color === "#112233");
+  const r4 = applyLabelCommand(r3, { kind: "rename", id: created.id, name: "\u5916\u534F\u4EF6" });
+  ok("R5 rename", r4.catalog?.byId[created.id]?.name === "\u5916\u534F\u4EF6");
+  let threw = "";
+  try {
+    applyLabelCommand(r4, { kind: "create", name: "\u5916\u534F\u4EF6" });
+  } catch (e) {
+    threw = e.message;
+  }
+  ok("R6 \u91CD\u540D create \u629B\u89C4\u5219\u5C42\u6587\u6848", threw === "\u5F53\u524D\u753B\u5E03\u5DF2\u5B58\u5728\u540C\u540D\u6807\u7B7E", threw);
+  const r5 = applyLabelCommand(r4, { kind: "delete", id: created.id });
+  ok("R7 delete \u6E05 ref \u4E0E\u76EE\u5F55", !r5.catalog?.byId[created.id] && !r5.nodes[0].labelRefs);
 }
 console.log(`[\u6807\u7B7E\u89C4\u5219\u5C42] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
 if (fail) process.exit(1);

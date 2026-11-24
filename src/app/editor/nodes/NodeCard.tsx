@@ -36,6 +36,9 @@ import { isMidjourney } from "../connectionGeometry";
 import { inputChannelsOf } from "./table/tableModel";
 import { NodeLod } from "./NodeLod";
 import { allowsResize, lodPlaceholderFor } from "./kindRegistry";
+import type { CanvasNodeLabel } from "../business/nodeLabels";
+import { NodeLabelFrame } from "./NodeLabelFrame";
+import { NodeLabelAction } from "./NodeLabelAction";
 
 export function NodeCard({
     node,
@@ -67,6 +70,11 @@ export function NodeCard({
     dropTarget = false,
     captureMenuOpen = false,
     assetMenuOpen = false,
+    labels,
+    labelAction = false,
+    labelPanelOpen = false,
+    onToggleLabelPanel,
+    labelPanel,
 }: {
     node: NodeModel;
     selected?: boolean;
@@ -127,6 +135,15 @@ export function NodeCard({
     captureMenuOpen?: boolean;
     /** 资产菜单打开（源码 eo.value?.cardId === l.id） */
     assetMenuOpen?: boolean;
+    /** 已解析的标签（EditorStage 用 labelsOfNode 算好传入；主标签决定外框颜色） */
+    labels?: readonly CanvasNodeLabel[];
+    /** 是否显示右上角标签图标（可编辑 且 组卡/业务节点） */
+    labelAction?: boolean;
+    /** 标签面板是否打开（画布级单例 labelPanelCardId === id） */
+    labelPanelOpen?: boolean;
+    onToggleLabelPanel?: () => void;
+    /** 标签面板（EditorStage 组装；卡片只负责放位置，和图标是兄弟节点） */
+    labelPanel?: ReactNode;
 }) {
     /** 结构类来自快照；`selected` 等运行时状态在这里叠加 */
     /**
@@ -271,6 +288,14 @@ export function NodeCard({
             {...V}
         >
             <NewBadge shown={generationUnread(node as never)} />
+            {/* 标签外框在 LOD 分支之外：远景也显示 */}
+            <NodeLabelFrame labels={labels} />
+            {!lod && labelAction ? (
+                <>
+                    <NodeLabelAction open={labelPanelOpen} onToggle={onToggleLabelPanel ?? (() => {})} />
+                    {labelPanelOpen ? labelPanel : null}
+                </>
+            ) : null}
             {lod ? (
                 // 源码 t_(l)：LOD 态只渲染占位，端口与正文整棵不渲染（互斥）
                 <NodeLod shown placeholderHtml={lodPlaceholderHtml || lodPlaceholderFor(node)} {...V} />

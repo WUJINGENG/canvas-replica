@@ -37,6 +37,8 @@ import {
     setLabelColor,
     setLabelMembership,
     deleteLabel,
+    applyLabelCommand,
+    newLabelId,
     type CanvasNodeLabel,
     type CanvasNodeLabelCatalog,
     type LabelMembership,
@@ -391,6 +393,31 @@ type N = { id: string; labelRefs?: Record<string, true>; updatedAt?: number };
             v,
         );
     }
+}
+
+/* ═══ R 命令分发（S5：applyLabelCommand / newLabelId）═══ */
+{
+    const st = { catalog: undefined as CanvasNodeLabelCatalog | undefined, nodes: [{ id: "n1" }, { id: "n2" }] as N[] };
+    const r1 = applyLabelCommand(st, { kind: "create", name: "外协", nodeIds: ["n1"] });
+    const created = Object.values(r1.catalog?.byId ?? {})[0];
+    ok("R1 create 生成 canvas_label_ 前缀 id", !!created && created.id.startsWith("canvas_label_") && !isPresetLabelId(created.id), created);
+    ok("R1.1 create 打到指定卡", r1.nodes[0].labelRefs?.[created!.id] === true && r1.nodes[1] === st.nodes[1]);
+    ok("R2 两次 newLabelId 不同", newLabelId() !== newLabelId());
+    const r2 = applyLabelCommand(r1, { kind: "membership", labelId: "canvas_label_preset_final", nodeIds: ["n2"], assigned: true });
+    ok("R3 membership 打预设", labelsOfNode(r2.catalog, r2.nodes[1].labelRefs)[0]?.name === "已定稿");
+    const r3 = applyLabelCommand(r2, { kind: "color", id: "canvas_label_preset_final", color: "#123" });
+    ok("R4 改预设色 → 物化进目录", r3.catalog?.byId.canvas_label_preset_final?.color === "#112233");
+    const r4 = applyLabelCommand(r3, { kind: "rename", id: created!.id, name: "外协件" });
+    ok("R5 rename", r4.catalog?.byId[created!.id]?.name === "外协件");
+    let threw = "";
+    try {
+        applyLabelCommand(r4, { kind: "create", name: "外协件" });
+    } catch (e) {
+        threw = (e as Error).message;
+    }
+    ok("R6 重名 create 抛规则层文案", threw === "当前画布已存在同名标签", threw);
+    const r5 = applyLabelCommand(r4, { kind: "delete", id: created!.id });
+    ok("R7 delete 清 ref 与目录", !r5.catalog?.byId[created!.id] && !r5.nodes[0].labelRefs);
 }
 
 console.log(`[标签规则层] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);
