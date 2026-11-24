@@ -2103,6 +2103,31 @@ function lastSheetOf(plates) {
   if (flagged.length > 1) return { ok: false, reason: "\u7ED3\u679C\u91CC\u6807\u4E86\u4E0D\u6B62\u4E00\u5F20\u6700\u540E\u4E00\u5F20\uFF0C\u6570\u636E\u5F02\u5E38\uFF0C\u8BF7\u91CD\u6392" };
   return { ok: false, reason: "\u8FD9\u4EFD\u6392\u7248\u7ED3\u679C\u6CA1\u6709 NestFab \u5B9E\u9645\u51FA\u677F\u987A\u5E8F\uFF08\u65E7\u7ED3\u679C\uFF09\uFF0C\u5206\u4E0D\u51FA\u54EA\u5F20\u6CA1\u6392\u6EE1\uFF0C\u8BF7\u91CD\u6392" };
 }
+function sheetNoOf(p, i = 0) {
+  if (p && Number.isFinite(Number(p.nestOrder))) return Number(p.nestOrder);
+  if (p && Number.isFinite(Number(p.index))) return Number(p.index);
+  return i + 1;
+}
+function sheetDisplayOrder(nestOrders, count) {
+  const identity = Array.from({ length: Math.max(0, count) }, (_, i) => i);
+  if (!nestOrders || count <= 1) return identity;
+  const keys = identity.map((i) => Number(nestOrders[i]));
+  if (!keys.every((k) => Number.isFinite(k)) || new Set(keys).size !== keys.length) return identity;
+  return identity.slice().sort((a, b) => keys[a] - keys[b]);
+}
+function nestLabelOf(stat, i = 0, lengthOverrideMm) {
+  const st = stat ?? {};
+  const utilNm = Number(st.utilization) || 0;
+  const fill = Number(st.fillDensity) || 0;
+  const nl = st.nestLengthMm != null && Number(st.nestLengthMm) > 0 ? Math.round(Number(st.nestLengthMm)) : lengthOverrideMm != null && lengthOverrideMm > 0 ? Math.round(lengthOverrideMm) : Math.round(Number(st.usedMm) || 0);
+  const dims = st.sheetDims;
+  const dimsStr = dims && Number.isFinite(Number(dims.w)) && Number.isFinite(Number(dims.h)) && Number(dims.w) > 0 && Number(dims.h) > 0 ? `${Math.round(Number(dims.w))}x${Math.round(Number(dims.h))}` : "";
+  const no = sheetNoOf(st, i);
+  const nm = dimsStr || st.name || `Sheet ${no}`;
+  const showBoth = st.isLast === true && fill > 0;
+  const pct = showBoth ? `${utilNm.toFixed(2)}% / ${fill.toFixed(2)}%` : `${utilNm.toFixed(2)}%`;
+  return `Nest ${no} (x1): '${nm}' (${pct}, ${nl}mm)`;
+}
 
 // src/app/editor/business/reviewRows.ts
 var REVIEW_COLUMNS = [
@@ -2513,23 +2538,23 @@ function hideUsage(input) {
   const lastPlate = input.plates[last.pos];
   const noArea = used.filter((p) => p !== lastPlate && !(Number(p.sheetAreaMm2) > 0));
   if (noArea.length) {
-    return fail(`\u7B2C ${noArea.map((p) => p.index).join("\u3001")} \u5F20\u76AE\u7F3A\u771F\u5B9E\u9762\u79EF\uFF08sheetAreaMm2\uFF09\uFF0C\u662F\u65E7\u7ED3\u679C\uFF0C\u8BF7\u91CD\u6392`);
+    return fail(`\u7B2C ${noArea.map((p) => sheetNoOf(p)).join("\u3001")} \u5F20\u76AE\u7F3A\u771F\u5B9E\u9762\u79EF\uFF08sheetAreaMm2\uFF09\uFF0C\u662F\u65E7\u7ED3\u679C\uFF0C\u8BF7\u91CD\u6392`);
   }
   const lastFill = Number(lastPlate.fillDensity) || 0;
   const lastPartM2 = (Number(lastPlate.partAreaMm2) || 0) / 1e6;
   if (!(lastFill > 0) || !(lastPartM2 > 0)) {
-    return fail(`\u6700\u540E\u4E00\u5F20\uFF08\u7B2C ${lastPlate.index} \u5F20\uFF09\u7F3A\u96F6\u4EF6\u9762\u79EF\u6216\u586B\u5145\u5BC6\u5EA6\uFF0C\u8BF7\u91CD\u6392`);
+    return fail(`\u6700\u540E\u4E00\u5F20\uFF08\u7B2C ${sheetNoOf(lastPlate)} \u5F20\uFF09\u7F3A\u96F6\u4EF6\u9762\u79EF\u6216\u586B\u5145\u5BC6\u5EA6\uFF0C\u8BF7\u91CD\u6392`);
   }
   const full = HIDE_BASE / (version * HIDE_VERSION_SCALE);
   let sum = 0;
-  const parts = used.map((p) => {
+  const parts = [...used].sort((a, b) => sheetNoOf(a) - sheetNoOf(b)).map((p) => {
     if (p === lastPlate) {
       sum += lastPartM2 * M2_TO_SF / full / (lastFill / 100);
-      return `#${p.index} \u96F6\u4EF6${lastPartM2.toFixed(3)}m\xB2\xF7\u5BC6\u5EA6${lastFill.toFixed(1)}%\uFF08\u6CA1\u6392\u6EE1\xB7\u6700\u540E\u4E00\u5F20\uFF09`;
+      return `#${sheetNoOf(p)} \u96F6\u4EF6${lastPartM2.toFixed(3)}m\xB2\xF7\u5BC6\u5EA6${lastFill.toFixed(1)}%\uFF08\u6CA1\u6392\u6EE1\xB7\u6700\u540E\u4E00\u5F20\uFF09`;
     }
     const areaM22 = Number(p.sheetAreaMm2) / 1e6;
     sum += areaM22 * M2_TO_SF / full;
-    return `#${p.index} \u6574\u5F20${areaM22.toFixed(3)}m\xB2\uFF08\u6EE1\u76AE\uFF09`;
+    return `#${sheetNoOf(p)} \u6574\u5F20${areaM22.toFixed(3)}m\xB2\uFF08\u6EE1\u76AE\uFF09`;
   });
   const skipped = input.plates.length - used.length;
   return {
@@ -3385,7 +3410,7 @@ function normalizePolygonToOrigin(points) {
   if (!Number.isFinite(minX) || !Number.isFinite(minY)) return [];
   return points.map(([x, y]) => [x - minX, y - minY]);
 }
-function buildVirtualStrip(placements, mode, plateL, plateW, edge, sheetCount, perContainerW, offsets) {
+function buildVirtualStrip(placements, mode, plateL, plateW, edge, sheetCount, perContainerW, offsets, nestOrders) {
   const L = Math.max(1, plateL);
   const W = Math.max(1, plateW);
   const e = Math.max(0, edge);
@@ -3397,7 +3422,15 @@ function buildVirtualStrip(placements, mode, plateL, plateW, edge, sheetCount, p
     const w = perContainerW?.[i];
     return Number.isFinite(Number(w)) && Number(w) > 0 ? Number(w) : L;
   };
-  const offs = isSheets ? Array.isArray(offsets) && offsets.length === count && offsets.every((v) => Number.isFinite(Number(v))) ? offsets.map(Number) : Array.from({ length: count }, (_, i) => i * (srcW(i) + g)) : [0];
+  const offs = isSheets ? Array.isArray(offsets) && offsets.length === count && offsets.every((v) => Number.isFinite(Number(v))) ? offsets.map(Number) : (() => {
+    const out2 = new Array(count).fill(0);
+    let cursor = 0;
+    for (const i of sheetDisplayOrder(nestOrders, count)) {
+      out2[i] = cursor;
+      cursor += srcW(i) + g;
+    }
+    return out2;
+  })() : [0];
   const plates = isSheets ? Array.from({ length: count }, (_, i) => ({ index: i, x: offs[i], w: srcW(i), h: W })) : [{ index: 0, x: 0, w: L, h: W }];
   const out = placements.map((p) => {
     const plateX = isSheets ? offs[Math.min(Math.max(0, p.bin), offs.length - 1)] : 0;
@@ -3702,8 +3735,18 @@ function normalizeOutcome(resultRaw, ctx, ridByIndex) {
   const sheetCount = Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : Math.max(...withCopy.map((p) => p.bin)) + 1;
   const backendStripWidth = Number(resultRaw.stripWidth ?? resultRaw.strip_width ?? 0) || 0;
   const realSheets = Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : ctx.mode === "sheets" ? sheetCount : Math.max(1, Math.ceil((backendStripWidth - 1e-6) / Math.max(1, ctx.plateW)));
-  const strip = buildVirtualStrip(withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount, ctx.perContainerW, ctx.offsets);
   const officialBins = Array.isArray(resultRaw.bins) ? resultRaw.bins : [];
+  const strip = buildVirtualStrip(
+    withCopy,
+    ctx.mode,
+    ctx.plateL,
+    ctx.plateW,
+    ctx.edge,
+    sheetCount,
+    ctx.perContainerW,
+    ctx.offsets,
+    officialBins.map((b, i) => plateStatOf(b ?? {}, i).nestOrder)
+  );
   const plates = buildPlateMetas(
     officialBins,
     rawList,
@@ -3889,7 +3932,7 @@ var withOrder = (g, orders) => {
   const gB = withOrder(clone(g), [2, 1]);
   const expB = sfLast(h1.partAreaMm2, h1.fillDensity) + sfFull(h2.sheetAreaMm2);
   const pB = payloads(gB)[0];
-  ok("B7 \u5B9E\u9645\u987A\u5E8F \u76AE2\u2192\u76AE1 \u2192 \u76AE1 \u6309\u96F6\u4EF6\xF7\u5BC6\u5EA6\u3001\u76AE2 \u6309\u6574\u5F20", near(pB.usage, expB, 1e-9) && /#1 零件/.test(String(pB.usageFormula)), `${pB.usage} vs ${expB}`);
+  ok("B7 \u5B9E\u9645\u987A\u5E8F \u76AE2\u2192\u76AE1 \u2192 \u76AE1 \u6309\u96F6\u4EF6\xF7\u5BC6\u5EA6\u3001\u76AE2 \u6309\u6574\u5F20\uFF1B\u7B97\u5F0F\u6309\u51FA\u677F\u7F16\u53F7\uFF08\u5165\u53C2\u76AE2 \u663E\u793A #1\uFF09", near(pB.usage, expB, 1e-9) && /#1 整张3\.848m²（满皮） #2 零件3\.048m²/.test(String(pB.usageFormula)), `${pB.usage} vs ${expB}`);
   ok("B7' \u5206\u5B50\u4E0D\u53D8\u3001\u5229\u7528\u7387 = \u5206\u5B50 \xF7 \u65B0\u7528\u91CF", near(pB.util * pB.usage, actual, 1e-9), `${pB.util}`);
   console.log(`  \u5B9E\u9645\u987A\u5E8F \u76AE2\u2192\u76AE1\uFF1A${pB.usage.toFixed(2)} SF\uFF0C\u5229\u7528\u7387 ${(actual / expB * 100).toFixed(2)}%`);
   const gC = clone(g);
@@ -4007,9 +4050,80 @@ console.log("\n[D] candidate / \u6700\u7EC8 \u540C\u8DEF\u5F84");
   ok("D3 \u540E\u7AEF isLast/nestOrder \u539F\u6837\u900F\u4F20\uFF08\u4E0D\u518D\u6309\u6570\u7EC4\u672B\u5C3E\u8986\u76D6\uFF09", JSON.stringify(pick(fin).map((x) => [x[3], x[4]])) === JSON.stringify([[true, 2], [false, 1], [false, 3]]), JSON.stringify(pick(fin)));
   ok(
     "D4 \u76AE1\uFF08\u5B9E\u9645\u6700\u540E\u4E00\u5F20\uFF09\u6309\u96F6\u4EF6\xF7\u5BC6\u5EA6\u3001\u76AE2 \u6EE1\u76AE\u3001\u7A7A\u76AE 3 \u4E0D\u8BA1",
-    uf.ok && /另有 1 张皮没排件/.test(uf.formula) && /#1 零件1\.469m²÷密度79\.5%/.test(uf.formula) && /#2 整张3\.848m²（满皮）/.test(uf.formula),
+    uf.ok && /另有 1 张皮没排件/.test(uf.formula) && /#1 整张3\.848m²（满皮） #2 零件1\.469m²÷密度79\.5%/.test(uf.formula),
     uf.ok ? uf.formula : uf.reason
   );
+}
+console.log("\n[E] \u663E\u793A\u987A\u5E8F\u6309\u5B9E\u9645\u51FA\u677F\u987A\u5E8F");
+{
+  const rect = (w) => [[0, 0], [w, 0], [w, 500], [0, 500]];
+  const ctx = stripContextOf({
+    mode: "sheets",
+    binWidth: 500,
+    binLength: 1e3,
+    edgeSpacingMm: 5,
+    containers: [rect(1e3), rect(800), rect(900)]
+  });
+  const binsOf = (orders) => [1, 2, 3].map((index, i) => ({
+    index,
+    name: `\u76AE ${index}`,
+    partCount: i < 2 ? 1 : 0,
+    utilization: 10,
+    fillDensity: 50,
+    nestLengthMm: 100,
+    partAreaMm2: i < 2 ? 1e5 : 0,
+    sheetAreaMm2: 5e5,
+    ...orders[i] != null ? { nestOrder: orders[i], isLast: i === 0 } : {}
+  }));
+  const placements = [
+    { name: "rA", translation: [100, 0], rotation: 0, sheetIndex: 0, points: [[100, 0], [150, 0], [150, 40], [100, 40]] },
+    { name: "rB", translation: [20, 0], rotation: 0, sheetIndex: 1, points: [[20, 0], [35, 0], [35, 30], [20, 30]] }
+  ];
+  const fin = normalizeOutcome({ engine: "nestfab", mode: "sheets", sheets: 3, bins: binsOf([2, 1, 3]), placements }, ctx, ["rA", "rB"]);
+  ok("E1 X \u8D77\u70B9\u6309\u5B9E\u9645\u987A\u5E8F\u7D2F\u52A0\uFF1A\u76AE2=0\u3001\u76AE1=800+100\u3001\u76AE3=900+1000+100", JSON.stringify(fin.costproSheetOffsets) === "[900,0,2000]", JSON.stringify(fin.costproSheetOffsets));
+  ok(
+    "E2 \u96F6\u4EF6\u8DDF\u7740\u81EA\u5DF1\u7684\u76AE\u8D70\uFF08bin \u4E0D\u53D8\uFF0Cx = \u677F\u5185 + \u672C\u76AE\u8D77\u70B9 + \u8FB9\u8DDD\uFF09",
+    fin.placements.find((p) => p.rid === "rA")?.bin === 0 && fin.placements.find((p) => p.rid === "rA")?.xMm === 100 + 900 + 5 && fin.placements.find((p) => p.rid === "rB")?.bin === 1 && fin.placements.find((p) => p.rid === "rB")?.xMm === 20 + 0 + 5,
+    JSON.stringify(fin.placements.map((p) => [p.rid, p.bin, p.xMm]))
+  );
+  ok(
+    "E3 \u9010\u677F\u6570\u636E\u4ECD\u6309\u5BFC\u5165\u8EAB\u4EFD\u6392\u5217\uFF08index 1,2,3 / \u76AE\u540D\u4E0D\u53D8\uFF09",
+    JSON.stringify(fin.costproPlates?.map((p) => [p.index, p.name, p.nestOrder])) === JSON.stringify([[1, "\u76AE 1", 2], [2, "\u76AE 2", 1], [3, "\u76AE 3", 3]]),
+    JSON.stringify(fin.costproPlates?.map((p) => [p.index, p.name, p.nestOrder]))
+  );
+  const event = {
+    kind: "event",
+    type: "candidate",
+    costproSheets: 3,
+    nestStats: binsOf([2, 1, 3]),
+    solution: { layouts: [
+      { placed_items: [{ item_id: 0, transformation: { rotation: 0, translation: [100, 0] } }] },
+      { placed_items: [{ item_id: 1, transformation: { rotation: 0, translation: [20, 0] } }] },
+      { placed_items: [] }
+    ] }
+  };
+  const cand = normalizeOutcome(resultLikeOfEvent(event), ctx, ["rA", "rB"]);
+  ok("E4 candidate \u5E27\u540C\u4E00\u5957 X \u8D77\u70B9", JSON.stringify(cand.costproSheetOffsets) === JSON.stringify(fin.costproSheetOffsets), JSON.stringify(cand.costproSheetOffsets));
+  const old = normalizeOutcome({ engine: "nestfab", mode: "sheets", sheets: 3, bins: binsOf([]), placements }, ctx, ["rA", "rB"]);
+  ok("E5 \u65E7\u7ED3\u679C\uFF08\u65E0 nestOrder\uFF09\u4FDD\u6301\u539F\u987A\u5E8F\uFF08\u7D2F\u52A0\uFF1A0 / 1100 / 2000\uFF09", JSON.stringify(old.costproSheetOffsets) === "[0,1100,2000]", JSON.stringify(old.costproSheetOffsets));
+  ok(
+    "E6 \u6807\u9898 Nest \u7F16\u53F7 = \u5B9E\u9645\u51FA\u677F\u4F4D\u6B21\uFF0C\u76AE\u540D\u4E0D\u53D8",
+    nestLabelOf(fin.costproPlates[0], 0).startsWith("Nest 2 (x1)") && nestLabelOf(fin.costproPlates[1], 1).startsWith("Nest 1 (x1)") && nestLabelOf(old.costproPlates[0], 0).startsWith("Nest 1 (x1)")
+  );
+  const use = (o) => layoutUsageOf({ category: "\u5934\u5C42\u725B\u76AE", mode: "sheets", stripUsedMm: 0, plateL: 1e3, sheets: 3, plates: o.costproPlates ?? [], hideVersion: 95 });
+  const u = use(fin);
+  ok("E7 \u7528\u91CF\u53EA\u770B\u8EAB\u4EFD\u4E0E\u6700\u540E\u4E00\u5F20\uFF0C\u4E0E\u6446\u653E\u4F4D\u7F6E\u65E0\u5173\uFF08\u76AE1 \u6CA1\u6392\u6EE1\u6309\u96F6\u4EF6\xF7\u5BC6\u5EA6\uFF09", u.ok && /#1 整张.* #2 零件/.test(u.formula), u.ok ? u.formula : u.reason);
+  const r9 = layoutUsageOf({
+    category: "\u5934\u5C42\u725B\u76AE",
+    mode: "sheets",
+    stripUsedMm: 0,
+    plateL: 1e3,
+    sheets: 3,
+    hideVersion: 95,
+    plates: (fin.costproPlates ?? []).map((p) => p.index === 2 ? { ...p, sheetAreaMm2: void 0 } : p)
+  });
+  ok('E9 \u539F\u56E0\u91CC\u7684"\u7B2C N \u5F20"\u4E5F\u7528\u51FA\u677F\u7F16\u53F7\uFF08\u5165\u53C2\u76AE2 = \u7B2C 1 \u5F20\uFF09', !r9.ok && /第 1 张皮缺真实面积/.test(r9.reason), r9.ok ? r9.formula : r9.reason);
+  ok("E8 \u4F4D\u6B21\u91CD\u590D/\u7F3A\u5931 \u2192 \u539F\u987A\u5E8F", JSON.stringify(sheetDisplayOrder([1, 1, 2], 3)) === "[0,1,2]" && JSON.stringify(sheetDisplayOrder([2, void 0, 1], 3)) === "[0,1,2]" && JSON.stringify(sheetDisplayOrder([3, 1, 2], 3)) === "[1,2,0]");
 }
 console.log(`
 [\u5229\u7528\u7387\u5951\u7EA6] \u901A\u8FC7 ${pass} \u6761\uFF0C\u5931\u8D25 ${fail2} \u6761`);

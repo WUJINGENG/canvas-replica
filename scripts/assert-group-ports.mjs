@@ -22145,6 +22145,11 @@ function lastSheetOf(plates) {
   if (flagged.length > 1) return { ok: false, reason: "\u7ED3\u679C\u91CC\u6807\u4E86\u4E0D\u6B62\u4E00\u5F20\u6700\u540E\u4E00\u5F20\uFF0C\u6570\u636E\u5F02\u5E38\uFF0C\u8BF7\u91CD\u6392" };
   return { ok: false, reason: "\u8FD9\u4EFD\u6392\u7248\u7ED3\u679C\u6CA1\u6709 NestFab \u5B9E\u9645\u51FA\u677F\u987A\u5E8F\uFF08\u65E7\u7ED3\u679C\uFF09\uFF0C\u5206\u4E0D\u51FA\u54EA\u5F20\u6CA1\u6392\u6EE1\uFF0C\u8BF7\u91CD\u6392" };
 }
+function sheetNoOf(p, i2 = 0) {
+  if (p && Number.isFinite(Number(p.nestOrder))) return Number(p.nestOrder);
+  if (p && Number.isFinite(Number(p.index))) return Number(p.index);
+  return i2 + 1;
+}
 function markLastSheet(plates) {
   if (!plates) return null;
   const v = lastSheetOf(plates);
@@ -22157,10 +22162,11 @@ function nestLabelOf(stat, i2 = 0, lengthOverrideMm) {
   const nl = st.nestLengthMm != null && Number(st.nestLengthMm) > 0 ? Math.round(Number(st.nestLengthMm)) : lengthOverrideMm != null && lengthOverrideMm > 0 ? Math.round(lengthOverrideMm) : Math.round(Number(st.usedMm) || 0);
   const dims = st.sheetDims;
   const dimsStr = dims && Number.isFinite(Number(dims.w)) && Number.isFinite(Number(dims.h)) && Number(dims.w) > 0 && Number(dims.h) > 0 ? `${Math.round(Number(dims.w))}x${Math.round(Number(dims.h))}` : "";
-  const nm = dimsStr || st.name || `Sheet ${Number.isFinite(Number(st.index)) ? Number(st.index) : i2 + 1}`;
+  const no = sheetNoOf(st, i2);
+  const nm = dimsStr || st.name || `Sheet ${no}`;
   const showBoth = st.isLast === true && fill > 0;
   const pct = showBoth ? `${utilNm.toFixed(2)}% / ${fill.toFixed(2)}%` : `${utilNm.toFixed(2)}%`;
-  return `Nest ${st.index ?? i2 + 1} (x1): '${nm}' (${pct}, ${nl}mm)`;
+  return `Nest ${no} (x1): '${nm}' (${pct}, ${nl}mm)`;
 }
 function plateHeaderOf(plateL, plateW, usedList, isStrip) {
   const L = Math.round(plateL);
@@ -22527,23 +22533,23 @@ function hideUsage(input) {
   const lastPlate = input.plates[last.pos];
   const noArea = used.filter((p) => p !== lastPlate && !(Number(p.sheetAreaMm2) > 0));
   if (noArea.length) {
-    return fail(`\u7B2C ${noArea.map((p) => p.index).join("\u3001")} \u5F20\u76AE\u7F3A\u771F\u5B9E\u9762\u79EF\uFF08sheetAreaMm2\uFF09\uFF0C\u662F\u65E7\u7ED3\u679C\uFF0C\u8BF7\u91CD\u6392`);
+    return fail(`\u7B2C ${noArea.map((p) => sheetNoOf(p)).join("\u3001")} \u5F20\u76AE\u7F3A\u771F\u5B9E\u9762\u79EF\uFF08sheetAreaMm2\uFF09\uFF0C\u662F\u65E7\u7ED3\u679C\uFF0C\u8BF7\u91CD\u6392`);
   }
   const lastFill = Number(lastPlate.fillDensity) || 0;
   const lastPartM2 = (Number(lastPlate.partAreaMm2) || 0) / 1e6;
   if (!(lastFill > 0) || !(lastPartM2 > 0)) {
-    return fail(`\u6700\u540E\u4E00\u5F20\uFF08\u7B2C ${lastPlate.index} \u5F20\uFF09\u7F3A\u96F6\u4EF6\u9762\u79EF\u6216\u586B\u5145\u5BC6\u5EA6\uFF0C\u8BF7\u91CD\u6392`);
+    return fail(`\u6700\u540E\u4E00\u5F20\uFF08\u7B2C ${sheetNoOf(lastPlate)} \u5F20\uFF09\u7F3A\u96F6\u4EF6\u9762\u79EF\u6216\u586B\u5145\u5BC6\u5EA6\uFF0C\u8BF7\u91CD\u6392`);
   }
   const full = HIDE_BASE / (version * HIDE_VERSION_SCALE);
   let sum = 0;
-  const parts = used.map((p) => {
+  const parts = [...used].sort((a, b) => sheetNoOf(a) - sheetNoOf(b)).map((p) => {
     if (p === lastPlate) {
       sum += lastPartM2 * M2_TO_SF / full / (lastFill / 100);
-      return `#${p.index} \u96F6\u4EF6${lastPartM2.toFixed(3)}m\xB2\xF7\u5BC6\u5EA6${lastFill.toFixed(1)}%\uFF08\u6CA1\u6392\u6EE1\xB7\u6700\u540E\u4E00\u5F20\uFF09`;
+      return `#${sheetNoOf(p)} \u96F6\u4EF6${lastPartM2.toFixed(3)}m\xB2\xF7\u5BC6\u5EA6${lastFill.toFixed(1)}%\uFF08\u6CA1\u6392\u6EE1\xB7\u6700\u540E\u4E00\u5F20\uFF09`;
     }
     const areaM22 = Number(p.sheetAreaMm2) / 1e6;
     sum += areaM22 * M2_TO_SF / full;
-    return `#${p.index} \u6574\u5F20${areaM22.toFixed(3)}m\xB2\uFF08\u6EE1\u76AE\uFF09`;
+    return `#${sheetNoOf(p)} \u6574\u5F20${areaM22.toFixed(3)}m\xB2\uFF08\u6EE1\u76AE\uFF09`;
   });
   const skipped = input.plates.length - used.length;
   return {
@@ -25699,17 +25705,19 @@ function platesOfResult(result, params) {
   }
   const cs = result.costproContainers;
   if (cs && cs.length) {
-    const offs = result.costproSheetOffsets;
+    const offs2 = result.costproSheetOffsets;
     let cursor = 0;
     return cs.map((box, i2) => {
       const w = Math.max(1, Number(box?.w) || L);
       const h = Math.max(1, Number(box?.h) || H);
-      const x2 = Array.isArray(offs) && Number.isFinite(Number(offs[i2])) ? Number(offs[i2]) : cursor;
+      const x2 = Array.isArray(offs2) && Number.isFinite(Number(offs2[i2])) ? Number(offs2[i2]) : cursor;
       cursor += w + gap;
       return { index: i2, x: x2, w, h };
     });
   }
-  return Array.from({ length: n }, (_, i2) => ({ index: i2, x: i2 * (L + gap), w: L, h: H }));
+  const offs = result.costproSheetOffsets;
+  const useOffs = Array.isArray(offs) && offs.length === n && offs.every((v) => Number.isFinite(Number(v)));
+  return Array.from({ length: n }, (_, i2) => ({ index: i2, x: useOffs ? Number(offs[i2]) : i2 * (L + gap), w: L, h: H }));
 }
 function LayoutStage({
   group,
@@ -25790,9 +25798,9 @@ function LayoutStage({
   const sheetOffsets = (0, import_react10.useMemo)(() => {
     if (!outlinePolys) return null;
     const n = outlinePolys.length;
-    const raw = result?.costproSheetOffsets;
-    if (Array.isArray(raw) && raw.length === n && raw.every((v) => Number.isFinite(Number(v)))) {
-      return raw.map(Number);
+    const fromPlan = plan?.plates;
+    if (fromPlan && fromPlan.length === n && fromPlan.every((p) => Number.isFinite(Number(p.x)))) {
+      return fromPlan.map((p) => Number(p.x));
     }
     const offs = [];
     let cursor = 0;
@@ -25801,7 +25809,7 @@ function LayoutStage({
       cursor += (cWidths?.[i2] || 0) + SHEET_GAP_MM;
     }
     return offs;
-  }, [outlinePolys, cWidths, result]);
+  }, [outlinePolys, cWidths, plan]);
   const fallbackW = Math.max(1, Number(params.binWidth) || 1e3);
   const fallbackH = Math.max(1, Number(params.binLength) || 1e3);
   const plateW = outlinePolys ? Math.max(1, ...(sheetOffsets ?? [0]).map((x2, i2) => x2 + (cWidths?.[i2] ?? 0))) : plan ? Math.max(...plan.plates.map((p) => p.x + p.w), 1) : loose?.w ?? fallbackW;

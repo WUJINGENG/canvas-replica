@@ -18,6 +18,7 @@ import { readLayoutUtil } from "@/app/editor/business/transform/transformLayoutU
 import { layoutUsageOf } from "@/app/editor/business/layout/usage";
 import { normalizeOutcome, resultLikeOfEvent, stripContextOf } from "@/app/editor/business/layout/place";
 import type { NestingRequest } from "@/app/editor/business/layout/types";
+import { nestLabelOf, sheetDisplayOrder } from "@/app/editor/business/layout/metrics";
 import { COL } from "@/app/editor/business/reviewRows";
 
 let pass = 0;
@@ -132,7 +133,7 @@ const withOrder = (g: Graph, orders: number[]) => {
     const gB = withOrder(clone(g), [2, 1]);
     const expB = sfLast(h1.partAreaMm2, h1.fillDensity) + sfFull(h2.sheetAreaMm2);
     const pB = payloads(gB)[0];
-    ok("B7 实际顺序 皮2→皮1 → 皮1 按零件÷密度、皮2 按整张", near(pB.usage!, expB, 1e-9) && /#1 零件/.test(String(pB.usageFormula)), `${pB.usage} vs ${expB}`);
+    ok("B7 实际顺序 皮2→皮1 → 皮1 按零件÷密度、皮2 按整张；算式按出板编号（入参皮2 显示 #1）", near(pB.usage!, expB, 1e-9) && /#1 整张3\.848m²（满皮） #2 零件3\.048m²/.test(String(pB.usageFormula)), `${pB.usage} vs ${expB}`);
     ok("B7' 分子不变、利用率 = 分子 ÷ 新用量", near(pB.util! * pB.usage!, actual, 1e-9), `${pB.util}`);
     console.log(`  实际顺序 皮2→皮1：${pB.usage!.toFixed(2)} SF，利用率 ${((actual / expB) * 100).toFixed(2)}%`);
 
@@ -263,8 +264,59 @@ console.log("\n[D] candidate / 最终 同路径");
     ok("D2 两条路径算出同一个 SF 用量", uf.ok && uc.ok && near(uf.value, uc.value), JSON.stringify([uf, uc]));
     ok("D3 后端 isLast/nestOrder 原样透传（不再按数组末尾覆盖）", JSON.stringify(pick(fin).map((x) => [x[3], x[4]])) === JSON.stringify([[true, 2], [false, 1], [false, 3]]), JSON.stringify(pick(fin)));
     ok("D4 皮1（实际最后一张）按零件÷密度、皮2 满皮、空皮 3 不计",
-        uf.ok && /另有 1 张皮没排件/.test(uf.formula) && /#1 零件1\.469m²÷密度79\.5%/.test(uf.formula) && /#2 整张3\.848m²（满皮）/.test(uf.formula),
+        uf.ok && /另有 1 张皮没排件/.test(uf.formula) && /#1 整张3\.848m²（满皮） #2 零件1\.469m²÷密度79\.5%/.test(uf.formula),
         uf.ok ? uf.formula : uf.reason);
+}
+
+/* ══════ E 显示顺序 = 后端实际出板顺序（只动位置，不动身份）══════ */
+console.log("\n[E] 显示顺序按实际出板顺序");
+{
+    const rect = (w: number): [number, number][] => [[0, 0], [w, 0], [w, 500], [0, 500]];
+    const ctx = stripContextOf({
+        mode: "sheets", binWidth: 500, binLength: 1000, edgeSpacingMm: 5, containers: [rect(1000), rect(800), rect(900)],
+    } as unknown as NestingRequest);
+    const binsOf = (orders: (number | undefined)[]) =>
+        [1, 2, 3].map((index, i) => ({
+            index, name: `皮 ${index}`, partCount: i < 2 ? 1 : 0, utilization: 10, fillDensity: 50,
+            nestLengthMm: 100, partAreaMm2: i < 2 ? 1e5 : 0, sheetAreaMm2: 5e5,
+            ...(orders[i] != null ? { nestOrder: orders[i], isLast: i === 0 } : {}),
+        }));
+    const placements = [
+        { name: "rA", translation: [100, 0], rotation: 0, sheetIndex: 0, points: [[100, 0], [150, 0], [150, 40], [100, 40]] },
+        { name: "rB", translation: [20, 0], rotation: 0, sheetIndex: 1, points: [[20, 0], [35, 0], [35, 30], [20, 30]] },
+    ];
+    /* NestFab 实际顺序：入参皮2 先出（nestID 1）、皮1 后出（2，没排满）、空皮3 最后（3）*/
+    const fin = normalizeOutcome({ engine: "nestfab", mode: "sheets", sheets: 3, bins: binsOf([2, 1, 3]), placements }, ctx, ["rA", "rB"])!;
+    ok("E1 X 起点按实际顺序累加：皮2=0、皮1=800+100、皮3=900+1000+100", JSON.stringify(fin.costproSheetOffsets) === "[900,0,2000]", JSON.stringify(fin.costproSheetOffsets));
+    ok("E2 零件跟着自己的皮走（bin 不变，x = 板内 + 本皮起点 + 边距）",
+        fin.placements.find((p) => p.rid === "rA")?.bin === 0 && fin.placements.find((p) => p.rid === "rA")?.xMm === 100 + 900 + 5 &&
+        fin.placements.find((p) => p.rid === "rB")?.bin === 1 && fin.placements.find((p) => p.rid === "rB")?.xMm === 20 + 0 + 5,
+        JSON.stringify(fin.placements.map((p) => [p.rid, p.bin, p.xMm])));
+    ok("E3 逐板数据仍按导入身份排列（index 1,2,3 / 皮名不变）",
+        JSON.stringify(fin.costproPlates?.map((p) => [p.index, p.name, p.nestOrder])) === JSON.stringify([[1, "皮 1", 2], [2, "皮 2", 1], [3, "皮 3", 3]]),
+        JSON.stringify(fin.costproPlates?.map((p) => [p.index, p.name, p.nestOrder])));
+    const event = {
+        kind: "event", type: "candidate", costproSheets: 3, nestStats: binsOf([2, 1, 3]),
+        solution: { layouts: [
+            { placed_items: [{ item_id: 0, transformation: { rotation: 0, translation: [100, 0] } }] },
+            { placed_items: [{ item_id: 1, transformation: { rotation: 0, translation: [20, 0] } }] },
+            { placed_items: [] },
+        ] },
+    };
+    const cand = normalizeOutcome(resultLikeOfEvent(event), ctx, ["rA", "rB"])!;
+    ok("E4 candidate 帧同一套 X 起点", JSON.stringify(cand.costproSheetOffsets) === JSON.stringify(fin.costproSheetOffsets), JSON.stringify(cand.costproSheetOffsets));
+    const old = normalizeOutcome({ engine: "nestfab", mode: "sheets", sheets: 3, bins: binsOf([]), placements }, ctx, ["rA", "rB"])!;
+    ok("E5 旧结果（无 nestOrder）保持原顺序（累加：0 / 1100 / 2000）", JSON.stringify(old.costproSheetOffsets) === "[0,1100,2000]", JSON.stringify(old.costproSheetOffsets));
+    ok("E6 标题 Nest 编号 = 实际出板位次，皮名不变",
+        nestLabelOf(fin.costproPlates![0], 0).startsWith("Nest 2 (x1)") && nestLabelOf(fin.costproPlates![1], 1).startsWith("Nest 1 (x1)") &&
+        nestLabelOf(old.costproPlates![0], 0).startsWith("Nest 1 (x1)"));
+    const use = (o: typeof fin) => layoutUsageOf({ category: "头层牛皮", mode: "sheets", stripUsedMm: 0, plateL: 1000, sheets: 3, plates: o.costproPlates ?? [], hideVersion: 95 });
+    const u = use(fin);
+    ok("E7 用量只看身份与最后一张，与摆放位置无关（皮1 没排满按零件÷密度）", u.ok && /#1 整张.* #2 零件/.test(u.formula), u.ok ? u.formula : u.reason);
+    const r9 = layoutUsageOf({ category: "头层牛皮", mode: "sheets", stripUsedMm: 0, plateL: 1000, sheets: 3, hideVersion: 95,
+        plates: (fin.costproPlates ?? []).map((p) => (p.index === 2 ? { ...p, sheetAreaMm2: undefined } : p)) });
+    ok("E9 原因里的\"第 N 张\"也用出板编号（入参皮2 = 第 1 张）", !r9.ok && /第 1 张皮缺真实面积/.test(r9.reason), r9.ok ? r9.formula : r9.reason);
+    ok("E8 位次重复/缺失 → 原顺序", JSON.stringify(sheetDisplayOrder([1, 1, 2], 3)) === "[0,1,2]" && JSON.stringify(sheetDisplayOrder([2, undefined, 1], 3)) === "[0,1,2]" && JSON.stringify(sheetDisplayOrder([3, 1, 2], 3)) === "[1,2,0]");
 }
 
 console.log(`\n[利用率契约] 通过 ${pass} 条，失败 ${fail} 条`);

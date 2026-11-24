@@ -1,3 +1,6 @@
+// src/app/editor/business/layout/metrics.ts
+var NUL = String.fromCharCode(0);
+
 // src/app/editor/business/layout/virtualStrip.ts
 function normalizePolygonToOrigin(points) {
   if (!points.length) return [];

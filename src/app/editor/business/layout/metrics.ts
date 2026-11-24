@@ -148,6 +148,37 @@ export function lastSheetOf(plates: ReadonlyArray<NestingPlateMeta> | null | und
 }
 
 /**
+ * 板/皮的**显示编号**（1 起；唯一实现）：标题 `Nest N`、用量算式 `#N`、原因里的"第 N 张"都用它。
+ *   新后端 = 实际出板位次 nestOrder（皮名 `皮 N` 也由后端按它命名）；旧结果没有 → 导入编号 index。
+ *   ⚠ 只是显示：零件→板归属、轮廓→板对应一律按板下标（bin），不按编号或名字。
+ */
+export function sheetNoOf(p: { nestOrder?: number; index?: number } | undefined, i = 0): number {
+    if (p && Number.isFinite(Number(p.nestOrder))) return Number(p.nestOrder);
+    if (p && Number.isFinite(Number(p.index))) return Number(p.index);
+    return i + 1;
+}
+
+/**
+ * ★ 板/皮的**画布显示顺序**（唯一实现，2026-11-24 用户定：按后端实际出板顺序显示，
+ *   排满的在前、没排满的最后一张在末尾；不改上传/导入顺序）。
+ *
+ * 返回"从左到右依次画哪张"（元素 = 板下标 bin，即 costproPlates / containers / 零件 bin 的身份下标）。
+ *   · 只改**位置**：板下标、零件→板归属、轮廓→板对应全部不变。
+ *   · 每张都有 nestOrder 且互不重复（新后端）→ 按 nestOrder 升序；
+ *     否则（旧结果 / live 帧没统计 / 数据不全）→ 原顺序 0..count-1。
+ */
+export function sheetDisplayOrder(
+    nestOrders: ReadonlyArray<number | null | undefined> | null | undefined,
+    count: number,
+): number[] {
+    const identity = Array.from({ length: Math.max(0, count) }, (_, i) => i);
+    if (!nestOrders || count <= 1) return identity;
+    const keys = identity.map((i) => Number(nestOrders[i]));
+    if (!keys.every((k) => Number.isFinite(k)) || new Set(keys).size !== keys.length) return identity;
+    return identity.slice().sort((a, b) => keys[a] - keys[b]);
+}
+
+/**
  * 把判定结果写回逐板 isLast（给标题用：nestLabelOf 只看 `isLast === true`）。
  * 判不出 → 全部 false（标题只显示一个百分比；用量那边会给出原因）。
  */
@@ -181,6 +212,8 @@ export function nestLabelOf(
         nestLengthMm?: number;
         usedMm?: number;
         isLast?: boolean;
+        /** 引擎实际出板位次（新后端才有）→ "Nest N" 的 N */
+        nestOrder?: number;
         /** 官方板尺寸（mm）—— 左上角引号里那串就是它，照官方取 w×h */
         sheetDims?: { w?: number; h?: number };
     } | undefined,
@@ -221,7 +254,8 @@ export function nestLabelOf(
         dims && Number.isFinite(Number(dims.w)) && Number.isFinite(Number(dims.h)) && Number(dims.w) > 0 && Number(dims.h) > 0
             ? `${Math.round(Number(dims.w))}x${Math.round(Number(dims.h))}`
             : "";
-    const nm = dimsStr || st.name || `Sheet ${Number.isFinite(Number(st.index)) ? Number(st.index) : i + 1}`;
+    const no = sheetNoOf(st, i);
+    const nm = dimsStr || st.name || `Sheet ${no}`;
     /*
      * 双百分比 = **isLast && 填充密度>0**（Workspace.tsx:513）。
      * isLast 由 markLastSheet → lastSheetOf 给出（引擎实际出板顺序；只排一张即最后一张），
@@ -229,7 +263,8 @@ export function nestLabelOf(
      */
     const showBoth = st.isLast === true && fill > 0;
     const pct = showBoth ? `${utilNm.toFixed(2)}% / ${fill.toFixed(2)}%` : `${utilNm.toFixed(2)}%`;
-    return `Nest ${st.index ?? i + 1} (x1): '${nm}' (${pct}, ${nl}mm)`;
+    /* Nest 编号 = sheetNoOf（实际出板位次；旧结果 = 导入编号）*/
+    return `Nest ${no} (x1): '${nm}' (${pct}, ${nl}mm)`;
 }
 
 /**

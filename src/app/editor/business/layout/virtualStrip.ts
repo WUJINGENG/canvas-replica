@@ -18,6 +18,7 @@
  *   这样导出/校验/统计都能直接复用这份 placements。
  */
 import type { NestingMode, NestingPlacementOut } from "./types";
+import { sheetDisplayOrder } from "./metrics";
 
 /** 画布上两张板之间的视觉间隙（mm）。源项目 solver.worker.ts:52 原文值 */
 export const SHEET_GAP_MM = 100;
@@ -98,6 +99,7 @@ export type VerticalStrip = {
  * @param sheetCount 板数（至少 1）
  * @param perContainerW 不规则容器：各张容器外接框宽（worker 的 perContainerW，solver.worker.ts:246）
  * @param offsets    官方 X 起点（worker 的 offsets：NestFab refX 归一；sparrow 无 → 走兜底）
+ * @param nestOrders 逐板实际出板位次（下标 = 板下标；来自后端 nestStats）→ 兜底摆位按它从左到右排
  */
 export function buildVirtualStrip(
     placements: ReadonlyArray<NestingPlacementOut>,
@@ -108,6 +110,7 @@ export function buildVirtualStrip(
     sheetCount: number,
     perContainerW?: number[] | null,
     offsets?: number[] | null,
+    nestOrders?: ReadonlyArray<number | null | undefined> | null,
 ): VerticalStrip {
     const L = Math.max(1, plateL);
     const W = Math.max(1, plateW);
@@ -121,7 +124,10 @@ export function buildVirtualStrip(
     /**
      * 每张板的 X 起点。**照 solver.worker.ts:219-221 逐行**：
      *   ① 有官方 offsets（长度对得上）→ 直接用
-     *   ② 否则兜底 `i * (该张宽 + gap)`（每张皮宽度可以不同 → 用 perContainerW[i]）
+     *   ② 否则兜底：按**显示顺序**（metrics.sheetDisplayOrder：实际出板顺序，旧结果=原顺序）
+     *      逐张累加「该张宽 + gap」（每张皮宽度可以不同 → 用 perContainerW[i]）。
+     *      ★ 2026-11-24 由 `i * (该张宽 + gap)` 改为累加：皮宽不同时旧式会让相邻皮重叠/留空，
+     *        且与 LayoutStage 轮廓兜底（累加）不是同一套 —— 现在两处同源（轮廓直接用这里的 x）。
      *   ③ 都没有（矩形板材/条带）→ 同一板长 L
      * 条带模式只有 1 个"框"，起点 0。
      */
@@ -133,7 +139,15 @@ export function buildVirtualStrip(
     const offs: number[] = isSheets
         ? Array.isArray(offsets) && offsets.length === count && offsets.every((v) => Number.isFinite(Number(v)))
             ? offsets.map(Number)
-            : Array.from({ length: count }, (_, i) => i * (srcW(i) + g))
+            : (() => {
+                  const out = new Array<number>(count).fill(0);
+                  let cursor = 0;
+                  for (const i of sheetDisplayOrder(nestOrders, count)) {
+                      out[i] = cursor;
+                      cursor += srcW(i) + g;
+                  }
+                  return out;
+              })()
         : [0];
 
     const plates: StripPlate[] = isSheets

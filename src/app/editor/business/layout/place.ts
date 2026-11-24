@@ -218,7 +218,11 @@ export function normalizePreview(
         ? Math.max(1, (layoutsRaw as unknown[]).length)
         : Math.max(1, Math.ceil((stripWidthRaw - 1e-6) / Math.max(1, ctx.plateW)));
 
-    const strip = buildVirtualStrip(withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount, ctx.perContainerW, ctx.offsets);
+    const stats = Array.isArray(record.nestStats) && record.nestStats.length ? toPlateStats(record.nestStats) : null;
+    const strip = buildVirtualStrip(
+        withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount, ctx.perContainerW, ctx.offsets,
+        stats?.map((s) => s.nestOrder),
+    );
 
     return {
         sequence: Number(record.sequence ?? 0),
@@ -236,7 +240,7 @@ export function normalizePreview(
          * 没有就不带这个字段 —— 呈现层据此不画 Nest 行（绝不显示 0.00%）。
          * ⚠ isLast 后端不产（nestStats.js:104-123）→ 这里**不猜**，留空。
          */
-        ...(Array.isArray(record.nestStats) && record.nestStats.length ? { stats: toPlateStats(record.nestStats) } : {}),
+        ...(stats ? { stats } : {}),
         /*
          * ★ 2026-11-15：候选帧**也**产出逐板元数据，与最终帧同一实现（buildPlateMetas）。
          *
@@ -374,15 +378,18 @@ export function normalizeOutcome(
           ? sheetCount
           : Math.max(1, Math.ceil((backendStripWidth - 1e-6) / Math.max(1, ctx.plateW)));
 
-    const strip = buildVirtualStrip(withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount, ctx.perContainerW, ctx.offsets);
-
+    const officialBins = (Array.isArray(resultRaw.bins) ? resultRaw.bins : []) as Record<string, unknown>[];
+    /* 显示顺序 = 后端实际出板顺序（与预览帧同一入口：buildVirtualStrip → metrics.sheetDisplayOrder）*/
+    const strip = buildVirtualStrip(
+        withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount, ctx.perContainerW, ctx.offsets,
+        officialBins.map((b, i) => plateStatOf(b ?? {}, i).nestOrder),
+    );
 
     /**
      * 逐板元数据（照源项目 costproPlates：worker 的 sheetsMeta + 后端 bins[] 同一口径）。
      * ★ 2026-11-15：构建逻辑抽到 `buildPlateMetas`（**唯一实现**），这里只做调用 ——
      *   候选帧走的是同一个函数，两种帧形状因此天然一致（见该函数注释里的事故说明）。
      */
-    const officialBins = (Array.isArray(resultRaw.bins) ? resultRaw.bins : []) as Record<string, unknown>[];
     const plates: NestingPlateMeta[] = buildPlateMetas(
         officialBins,
         rawList,

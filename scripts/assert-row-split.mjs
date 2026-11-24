@@ -2534,6 +2534,11 @@ function lastSheetOf(plates) {
   if (flagged.length > 1) return { ok: false, reason: "\u7ED3\u679C\u91CC\u6807\u4E86\u4E0D\u6B62\u4E00\u5F20\u6700\u540E\u4E00\u5F20\uFF0C\u6570\u636E\u5F02\u5E38\uFF0C\u8BF7\u91CD\u6392" };
   return { ok: false, reason: "\u8FD9\u4EFD\u6392\u7248\u7ED3\u679C\u6CA1\u6709 NestFab \u5B9E\u9645\u51FA\u677F\u987A\u5E8F\uFF08\u65E7\u7ED3\u679C\uFF09\uFF0C\u5206\u4E0D\u51FA\u54EA\u5F20\u6CA1\u6392\u6EE1\uFF0C\u8BF7\u91CD\u6392" };
 }
+function sheetNoOf(p, i = 0) {
+  if (p && Number.isFinite(Number(p.nestOrder))) return Number(p.nestOrder);
+  if (p && Number.isFinite(Number(p.index))) return Number(p.index);
+  return i + 1;
+}
 
 // src/app/editor/business/layout/wood1d.ts
 var DEFAULT_STOCK_CM = 200;
@@ -2921,23 +2926,23 @@ function hideUsage(input) {
   const lastPlate = input.plates[last.pos];
   const noArea = used.filter((p) => p !== lastPlate && !(Number(p.sheetAreaMm2) > 0));
   if (noArea.length) {
-    return fail(`\u7B2C ${noArea.map((p) => p.index).join("\u3001")} \u5F20\u76AE\u7F3A\u771F\u5B9E\u9762\u79EF\uFF08sheetAreaMm2\uFF09\uFF0C\u662F\u65E7\u7ED3\u679C\uFF0C\u8BF7\u91CD\u6392`);
+    return fail(`\u7B2C ${noArea.map((p) => sheetNoOf(p)).join("\u3001")} \u5F20\u76AE\u7F3A\u771F\u5B9E\u9762\u79EF\uFF08sheetAreaMm2\uFF09\uFF0C\u662F\u65E7\u7ED3\u679C\uFF0C\u8BF7\u91CD\u6392`);
   }
   const lastFill = Number(lastPlate.fillDensity) || 0;
   const lastPartM2 = (Number(lastPlate.partAreaMm2) || 0) / 1e6;
   if (!(lastFill > 0) || !(lastPartM2 > 0)) {
-    return fail(`\u6700\u540E\u4E00\u5F20\uFF08\u7B2C ${lastPlate.index} \u5F20\uFF09\u7F3A\u96F6\u4EF6\u9762\u79EF\u6216\u586B\u5145\u5BC6\u5EA6\uFF0C\u8BF7\u91CD\u6392`);
+    return fail(`\u6700\u540E\u4E00\u5F20\uFF08\u7B2C ${sheetNoOf(lastPlate)} \u5F20\uFF09\u7F3A\u96F6\u4EF6\u9762\u79EF\u6216\u586B\u5145\u5BC6\u5EA6\uFF0C\u8BF7\u91CD\u6392`);
   }
   const full = HIDE_BASE / (version * HIDE_VERSION_SCALE);
   let sum = 0;
-  const parts = used.map((p) => {
+  const parts = [...used].sort((a, b) => sheetNoOf(a) - sheetNoOf(b)).map((p) => {
     if (p === lastPlate) {
       sum += lastPartM2 * M2_TO_SF / full / (lastFill / 100);
-      return `#${p.index} \u96F6\u4EF6${lastPartM2.toFixed(3)}m\xB2\xF7\u5BC6\u5EA6${lastFill.toFixed(1)}%\uFF08\u6CA1\u6392\u6EE1\xB7\u6700\u540E\u4E00\u5F20\uFF09`;
+      return `#${sheetNoOf(p)} \u96F6\u4EF6${lastPartM2.toFixed(3)}m\xB2\xF7\u5BC6\u5EA6${lastFill.toFixed(1)}%\uFF08\u6CA1\u6392\u6EE1\xB7\u6700\u540E\u4E00\u5F20\uFF09`;
     }
     const areaM22 = Number(p.sheetAreaMm2) / 1e6;
     sum += areaM22 * M2_TO_SF / full;
-    return `#${p.index} \u6574\u5F20${areaM22.toFixed(3)}m\xB2\uFF08\u6EE1\u76AE\uFF09`;
+    return `#${sheetNoOf(p)} \u6574\u5F20${areaM22.toFixed(3)}m\xB2\uFF08\u6EE1\u76AE\uFF09`;
   });
   const skipped = input.plates.length - used.length;
   return {

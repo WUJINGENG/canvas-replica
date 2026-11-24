@@ -216,18 +216,23 @@ eq("SHEET_GAP_MM = 100", SHEET_GAP_MM, 100, "solver.worker.ts:52 原文值");
     eq("y 取负", d, "M0.00,0.00L10.00,0.00L10.00,-5.00Z", "Workspace.tsx:34 -q[1]");
     eq("空点串 → 空", outlinePathOf([]), "", "L36 d ? d+Z : 空串");
 
-    /* 逐张容器偏移：兜底 = i*(该张宽+gap)（solver.worker.ts:221）*/
+    /* 逐张容器偏移：兜底 = 按显示顺序逐张累加「该张宽+gap」（2026-11-24 由 i*(w_i+gap) 改：
+       皮宽不同时旧式会重叠/留空，且与 LayoutStage 轮廓兜底不同源）*/
     const perW = [1000, 3000];
     const stripC = buildVirtualStrip([], "sheets", 3000, 2000, 0, 2, perW);
     eq("第1张起点 0", stripC.offsets[0], 0, "i=0");
-    eq("第2张起点 = 1*(3000+100)", stripC.offsets[1], 3100, "worker :221 用的是 perContainerW[i]=3000");
+    eq("第2张起点 = 第1张宽 1000 + gap 100", stripC.offsets[1], 1100, "累加，不是 i*(w_i+gap)");
     eq("各张用自己的宽", stripC.plates.map((p) => p.w), [1000, 3000], "perContainerW");
-    eq("总宽覆盖最右边界", stripC.width, 6100, "3100+3000（worker :247-249 max(offs+w)）");
+    eq("总宽覆盖最右边界", stripC.width, 6100, "max(offs+w, (n-1)*(L+g)+L)");
+    /* 显示顺序 = 实际出板顺序（nestOrders）：入参第 2 张先出 → 它在最左 */
+    const stripO = buildVirtualStrip([], "sheets", 3000, 2000, 0, 2, perW, null, [2, 1]);
+    eq("按出板顺序：第2张起点 0、第1张起点 3000+100", stripO.offsets, [3100, 0], "metrics.sheetDisplayOrder");
+    eq("按出板顺序：板身份不变", stripO.plates.map((p) => [p.index, p.w]), [[0, 1000], [1, 3000]], "只动 x");
 
     /* 官方 offsets 优先（NestFab refX；长度必须对得上）*/
     const stripD = buildVirtualStrip([], "sheets", 3000, 2000, 0, 2, perW, [0, 2100]);
     eq("官方 offsets 生效", stripD.offsets, [0, 2100], "solver.worker.ts:458-460");
-    eq("长度不符则忽略", buildVirtualStrip([], "sheets", 3000, 2000, 0, 2, perW, [0]).offsets[1], 3100, "回退兜底 = i*(w_i+gap)");
+    eq("长度不符则忽略", buildVirtualStrip([], "sheets", 3000, 2000, 0, 2, perW, [0]).offsets[1], 1100, "回退兜底 = 累加");
 }
 
 /* ══════════════ 汇总 ══════════════ */

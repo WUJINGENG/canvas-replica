@@ -33,7 +33,7 @@
  */
 import type { NestingMode, NestingPlateMeta } from "./types";
 import { materialKindOf } from "./materialRules";
-import { lastSheetOf, plateHasParts } from "./metrics";
+import { lastSheetOf, plateHasParts, sheetNoOf } from "./metrics";
 
 export { plateHasParts };
 
@@ -102,23 +102,24 @@ function hideUsage(input: UsageInput): UsageResult {
     const lastPlate = input.plates[last.pos];
     const noArea = used.filter((p) => p !== lastPlate && !(Number(p.sheetAreaMm2) > 0));
     if (noArea.length) {
-        return fail(`第 ${noArea.map((p) => p.index).join("、")} 张皮缺真实面积（sheetAreaMm2），是旧结果，请重排`);
+        return fail(`第 ${noArea.map((p) => sheetNoOf(p)).join("、")} 张皮缺真实面积（sheetAreaMm2），是旧结果，请重排`);
     }
     const lastFill = Number(lastPlate.fillDensity) || 0;
     const lastPartM2 = (Number(lastPlate.partAreaMm2) || 0) / 1e6;
     if (!(lastFill > 0) || !(lastPartM2 > 0)) {
-        return fail(`最后一张（第 ${lastPlate.index} 张）缺零件面积或填充密度，请重排`);
+        return fail(`最后一张（第 ${sheetNoOf(lastPlate)} 张）缺零件面积或填充密度，请重排`);
     }
     const full = HIDE_BASE / (version * HIDE_VERSION_SCALE);
     let sum = 0;
-    const parts = used.map((p) => {
+    /* 算式按显示编号（实际出板顺序）列出，与画布从左到右一致 */
+    const parts = [...used].sort((a, b) => sheetNoOf(a) - sheetNoOf(b)).map((p) => {
         if (p === lastPlate) {
             sum += (lastPartM2 * M2_TO_SF) / full / (lastFill / 100);
-            return `#${p.index} 零件${lastPartM2.toFixed(3)}m²÷密度${lastFill.toFixed(1)}%（没排满·最后一张）`;
+            return `#${sheetNoOf(p)} 零件${lastPartM2.toFixed(3)}m²÷密度${lastFill.toFixed(1)}%（没排满·最后一张）`;
         }
         const areaM2 = Number(p.sheetAreaMm2) / 1e6;
         sum += (areaM2 * M2_TO_SF) / full;
-        return `#${p.index} 整张${areaM2.toFixed(3)}m²（满皮）`;
+        return `#${sheetNoOf(p)} 整张${areaM2.toFixed(3)}m²（满皮）`;
     });
     const skipped = input.plates.length - used.length;
     return {

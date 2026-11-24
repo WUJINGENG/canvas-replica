@@ -1923,6 +1923,16 @@ var COL = Object.fromEntries(REVIEW_COLUMNS.map((column, index) => [column.key, 
 var REVIEW_HEADERS = REVIEW_COLUMNS.map((column) => column.zh);
 var FIELD_ORDER = REVIEW_COLUMNS.filter((column) => column.recognized).map((column) => column.key);
 
+// src/app/editor/business/layout/metrics.ts
+var NUL = String.fromCharCode(0);
+function sheetDisplayOrder(nestOrders, count) {
+  const identity = Array.from({ length: Math.max(0, count) }, (_, i) => i);
+  if (!nestOrders || count <= 1) return identity;
+  const keys = identity.map((i) => Number(nestOrders[i]));
+  if (!keys.every((k) => Number.isFinite(k)) || new Set(keys).size !== keys.length) return identity;
+  return identity.slice().sort((a, b) => keys[a] - keys[b]);
+}
+
 // src/app/editor/business/layout/virtualStrip.ts
 var SHEET_GAP_MM = 100;
 function normalizePolygonToOrigin(points) {
@@ -1936,7 +1946,7 @@ function normalizePolygonToOrigin(points) {
   if (!Number.isFinite(minX) || !Number.isFinite(minY)) return [];
   return points.map(([x, y]) => [x - minX, y - minY]);
 }
-function buildVirtualStrip(placements, mode, plateL, plateW, edge, sheetCount, perContainerW, offsets) {
+function buildVirtualStrip(placements, mode, plateL, plateW, edge, sheetCount, perContainerW, offsets, nestOrders) {
   const L = Math.max(1, plateL);
   const W = Math.max(1, plateW);
   const e = Math.max(0, edge);
@@ -1948,7 +1958,15 @@ function buildVirtualStrip(placements, mode, plateL, plateW, edge, sheetCount, p
     const w = perContainerW?.[i];
     return Number.isFinite(Number(w)) && Number(w) > 0 ? Number(w) : L;
   };
-  const offs = isSheets ? Array.isArray(offsets) && offsets.length === count && offsets.every((v) => Number.isFinite(Number(v))) ? offsets.map(Number) : Array.from({ length: count }, (_, i) => i * (srcW(i) + g)) : [0];
+  const offs = isSheets ? Array.isArray(offsets) && offsets.length === count && offsets.every((v) => Number.isFinite(Number(v))) ? offsets.map(Number) : (() => {
+    const out2 = new Array(count).fill(0);
+    let cursor = 0;
+    for (const i of sheetDisplayOrder(nestOrders, count)) {
+      out2[i] = cursor;
+      cursor += srcW(i) + g;
+    }
+    return out2;
+  })() : [0];
   const plates = isSheets ? Array.from({ length: count }, (_, i) => ({ index: i, x: offs[i], w: srcW(i), h: W })) : [{ index: 0, x: 0, w: L, h: W }];
   const out = placements.map((p) => {
     const plateX = isSheets ? offs[Math.min(Math.max(0, p.bin), offs.length - 1)] : 0;
@@ -2253,8 +2271,18 @@ function normalizeOutcome(resultRaw, ctx, ridByIndex) {
   const sheetCount = Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : Math.max(...withCopy.map((p) => p.bin)) + 1;
   const backendStripWidth = Number(resultRaw.stripWidth ?? resultRaw.strip_width ?? 0) || 0;
   const realSheets = Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : ctx.mode === "sheets" ? sheetCount : Math.max(1, Math.ceil((backendStripWidth - 1e-6) / Math.max(1, ctx.plateW)));
-  const strip = buildVirtualStrip(withCopy, ctx.mode, ctx.plateL, ctx.plateW, ctx.edge, sheetCount, ctx.perContainerW, ctx.offsets);
   const officialBins = Array.isArray(resultRaw.bins) ? resultRaw.bins : [];
+  const strip = buildVirtualStrip(
+    withCopy,
+    ctx.mode,
+    ctx.plateL,
+    ctx.plateW,
+    ctx.edge,
+    sheetCount,
+    ctx.perContainerW,
+    ctx.offsets,
+    officialBins.map((b, i) => plateStatOf(b ?? {}, i).nestOrder)
+  );
   const plates = buildPlateMetas(
     officialBins,
     rawList,

@@ -124,7 +124,10 @@ function platesOfResult(result: BusinessLayoutResult, params: BusinessLayoutPara
             return { index: i, x, w, h };
         });
     }
-    return Array.from({ length: n }, (_, i) => ({ index: i, x: i * (L + gap), w: L, h: H }));
+    /* 矩形板：同样以落库的 X 起点为准（与零件同一套）；旧结果没有 → 等宽并排 */
+    const offs = result.costproSheetOffsets;
+    const useOffs = Array.isArray(offs) && offs.length === n && offs.every((v) => Number.isFinite(Number(v)));
+    return Array.from({ length: n }, (_, i) => ({ index: i, x: useOffs ? Number(offs![i]) : i * (L + gap), w: L, h: H }));
 }
 
 export function LayoutStage({
@@ -290,10 +293,16 @@ export function LayoutStage({
     const sheetOffsets = useMemo(() => {
         if (!outlinePolys) return null;
         const n = outlinePolys.length;
-        /* ① 官方 X 起点优先（与 worker 摆零件同一套 → 轮廓与零件永远对齐）*/
-        const raw = result?.costproSheetOffsets;
-        if (Array.isArray(raw) && raw.length === n && raw.every((v) => Number.isFinite(Number(v)))) {
-            return raw.map(Number);
+        /*
+         * ① 与零件**同一份**板框 X（plan.plates：预览帧 = buildVirtualStrip 的 x；
+         *    落库结果 = platesOfResult ← costproSheetOffsets）→ 轮廓与零件永远对齐，
+         *    显示顺序（实际出板顺序）也只由 buildVirtualStrip 一处决定。
+         *    ★ 2026-11-24：修前这里读 result.costproSheetOffsets —— 排版进行中 result 是**上一版**，
+         *      预览零件按新顺序摆、轮廓按旧顺序画会错位。
+         */
+        const fromPlan = plan?.plates;
+        if (fromPlan && fromPlan.length === n && fromPlan.every((p) => Number.isFinite(Number(p.x)))) {
+            return fromPlan.map((p) => Number(p.x));
         }
         /* ② 兜底：按前一张宽 + gap 累计（Workspace.tsx:353-355）*/
         const offs: number[] = [];
@@ -303,7 +312,7 @@ export function LayoutStage({
             cursor += (cWidths?.[i] || 0) + SHEET_GAP_MM;
         }
         return offs;
-    }, [outlinePolys, cWidths, result]);
+    }, [outlinePolys, cWidths, plan]);
 
     /*
      * ★这里**不能**早退（2026-11-14 修白屏）。
