@@ -110,7 +110,7 @@ export function EditorShell({
 
     /** 当前图的快照（防抖保存时读它；用 ref 避免把频繁变化的数组塞进依赖） */
     const graphRef = useRef<CanvasGraph>({ cards: doc.nodes, connections: doc.connections, viewport: initialGraph?.viewport });
-    graphicRefSync(graphRef, doc.nodes, doc.connections, initialGraph?.viewport);
+    graphicRefSync(graphRef, doc.nodes, doc.connections, initialGraph?.viewport, doc.nodeLabels);
 
     /**
      * 画布级身份的可变视图（2026-11-07）：props 是只读的，而**上传评审报告**会让后端
@@ -165,7 +165,7 @@ export function EditorShell({
         }
         if (access === "read") return;
         requestSave();
-    }, [doc.nodes, doc.connections, access, requestSave]);
+    }, [doc.nodes, doc.connections, doc.nodeLabels, access, requestSave]);
 
     /** 返回首页前立刻落盘（不等防抖，避免最后 600ms 的改动丢失） */
     const handleBack = useCallback(() => {
@@ -210,14 +210,16 @@ export function EditorShell({
 }
 
 /**
- * 把最新 nodes/connections 同步进 graphRef（渲染期赋值，无副作用）。
+ * 把最新 nodes/connections/标签目录 同步进 graphRef（渲染期赋值，无副作用）。
  * 单独抽出来只为让"图从哪来"这件事只有一处写法。
+ * 标签目录为空时不带键（老画布存回去不多出 nodeLabels）。
  */
 function graphicRefSync(
     ref: { current: CanvasGraph },
     nodes: CanvasGraph["cards"],
     connections: CanvasGraph["connections"],
     viewport: CanvasGraph["viewport"],
+    nodeLabels: CanvasGraph["nodeLabels"],
 ): void {
-    ref.current = { cards: nodes, connections, viewport };
+    ref.current = nodeLabels ? { cards: nodes, connections, viewport, nodeLabels } : { cards: nodes, connections, viewport };
 }

@@ -19,6 +19,7 @@
 
 import type { NodeModel } from "../nodes/nodeModel";
 import type { ConnectionModel } from "../nodes/demoConnections";
+import { normalizeLabelCatalog, type CanvasNodeLabel } from "../business/nodeLabels";
 import {
     DEFAULT_VIEWPORT,
     fromWireGraph as fromWireGeneric,
@@ -32,10 +33,10 @@ import {
 export type CanvasViewport = WireViewport;
 
 /** 画布图 —— 前端内存与后端 graph 的**唯一契约**（严格类型，不许宽松形状） */
-export type CanvasGraph = DocGraph<NodeModel, ConnectionModel>;
+export type CanvasGraph = DocGraph<NodeModel, ConnectionModel, CanvasNodeLabel>;
 
 /** 线上形状 —— 后端 `canvas_documents.graph` 的字面结构（只差 nodes ↔ cards 一层） */
-export type CanvasGraphWire = WireGraph<NodeModel, ConnectionModel>;
+export type CanvasGraphWire = WireGraph<NodeModel, ConnectionModel, CanvasNodeLabel>;
 
 /**
  * 内部 → 线上（**具体化**的转换入口）。
@@ -44,12 +45,21 @@ export type CanvasGraphWire = WireGraph<NodeModel, ConnectionModel>;
  * 「backend 不许写宽松类型」的落点。
  */
 export function graphToWire(graph: CanvasGraph): CanvasGraphWire {
-    return toWireGeneric<NodeModel, ConnectionModel>(graph);
+    return toWireGeneric<NodeModel, ConnectionModel, CanvasNodeLabel>(graph);
 }
 
-/** 线上 → 内部（具体化；形状兜底见 shared 注释） */
+/**
+ * 线上 → 内部（具体化；形状兜底见 shared 注释）。
+ * 标签目录在这里做**条目级**规范化（规则唯一 owner：business/nodeLabels.ts），
+ * 规范化后为空就不带这个键。
+ */
 export function graphFromWire(wire: Partial<CanvasGraphWire> | null | undefined): CanvasGraph {
-    return fromWireGeneric<NodeModel, ConnectionModel>(wire);
+    const graph = fromWireGeneric<NodeModel, ConnectionModel, CanvasNodeLabel>(wire);
+    if (graph.nodeLabels === undefined) return graph;
+    const nodeLabels = normalizeLabelCatalog(graph.nodeLabels);
+    if (nodeLabels) return { ...graph, nodeLabels };
+    const { nodeLabels: _dropped, ...rest } = graph;
+    return rest;
 }
 
 /**

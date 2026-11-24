@@ -41,6 +41,7 @@ import {
     type CanvasNodeLabelCatalog,
     type LabelMembership,
 } from "@/app/editor/business/nodeLabels";
+import { graphFromWire, graphToWire, type CanvasGraphWire } from "@/app/editor/state/canvasDocContract";
 
 let pass = 0;
 let fail = 0;
@@ -316,6 +317,36 @@ type N = { id: string; labelRefs?: Record<string, true>; updatedAt?: number };
     const st = { catalog: undefined, nodes: [{ id: "n1" }, { id: "n2" }] as N[] };
     const r = createLabel(st, { id: "c2", name: "测试", nodeIds: ["n1"] });
     ok("N1 n2 不变", r.nodes[1] === st.nodes[1]);
+}
+
+/* ═══ W 存盘往返（S2：canvasGraphWire + canvasDocContract）═══ */
+{
+    const wire = {
+        nodes: [{ id: "n1", kind: "group", labelRefs: { c1: true } }],
+        connections: [],
+        viewport: { x: 0, y: 0, scale: 1 },
+        nodeLabels: { byId: { c1: { id: "c1", name: "自定义", color: "#abc", order: 5 } } },
+    } as unknown as Partial<CanvasGraphWire>;
+    const g = graphFromWire(wire);
+    ok("W1 读入保留 nodeLabels 且颜色规范化", g.nodeLabels?.byId.c1?.color === "#AABBCC", g.nodeLabels);
+    ok("W1.1 读入保留节点 labelRefs", g.cards[0]?.labelRefs?.c1 === true);
+    const back = graphToWire(g);
+    ok("W2 往返保留 nodeLabels", back.nodeLabels?.byId.c1?.name === "自定义");
+    const again = graphToWire(graphFromWire(JSON.parse(JSON.stringify(back))));
+    ok("W2.1 JSON 往返两次稳定", JSON.stringify(again) === JSON.stringify(back));
+
+    const old = graphToWire(graphFromWire({ nodes: [], connections: [] }));
+    ok("W3 老数据往返不出现 nodeLabels 键", !("nodeLabels" in old));
+
+    for (const [name, bad] of [
+        ["字符串", "x"],
+        ["数组", []],
+        ["byId 为数组", { byId: [] }],
+        ["条目颜色非法", { byId: { c1: { id: "c1", name: "a", color: "red", order: 1 } } }],
+    ] as [string, unknown][]) {
+        const r = graphFromWire({ nodes: [], connections: [], nodeLabels: bad } as unknown as Partial<CanvasGraphWire>);
+        ok(`W4 坏形状兜底：${name}`, !("nodeLabels" in r), r);
+    }
 }
 
 console.log(`[标签规则层] 通过 ${pass} 条${fail ? `，失败 ${fail} 条` : ""}`);

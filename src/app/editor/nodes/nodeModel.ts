@@ -127,6 +127,8 @@ export type NodeModel = {
     };
     /** 分组归属（源码 `card.groupId`，指向 group 卡 id） */
     groupId?: string;
+    /** 已打的标签（对标小云雀 node.labelRefs：只存 id，名称/颜色在文档级 nodeLabels 目录里） */
+    labelRefs?: Record<string, true>;
     /** 结果（源码 `result`：Bn 里用 `result.w/h` 算高；to(t) 返回它） */
     result?: { kind: "image" | "video" | "audio" | "file"; url?: string; w?: number; h?: number } | null;
     /** 输入（源码 `inputs[]`：QS 用它推 nodeType；连线落点也用） */

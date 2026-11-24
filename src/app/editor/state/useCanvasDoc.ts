@@ -16,6 +16,7 @@ import type { NodeModel } from "../nodes/nodeModel";
 import { DEMO_NODES } from "../nodes/demoNodes";
 import { DEMO_CONNECTIONS, type ConnectionModel } from "../nodes/demoConnections";
 import type { CanvasGraph } from "./canvasDocContract";
+import type { CanvasNodeLabelCatalog } from "../business/nodeLabels";
 
 /**
  * useCanvasDoc 的返回值类型。
@@ -42,6 +43,13 @@ export type CanvasDocState = {
     measured: Record<string, number>;
     setMeasured: Dispatch<SetStateAction<Record<string, number>>>;
     removeCards: (ids: string[]) => void;
+    /**
+     * 文档级标签目录（对标小云雀 doc.nodeLabels）。
+     * 和 cards/connections 一样是文档数据：要进存盘（EditorShell graphRef）和撤销快照（EditorStage）。
+     * undefined = 只有预设、没有自定义/改过的标签。
+     */
+    nodeLabels: CanvasNodeLabelCatalog | undefined;
+    setNodeLabels: Dispatch<SetStateAction<CanvasNodeLabelCatalog | undefined>>;
 };
 
 export function useCanvasDoc(initial?: CanvasGraph | null): CanvasDocState {
@@ -70,6 +78,9 @@ export function useCanvasDoc(initial?: CanvasGraph | null): CanvasDocState {
     const [connections, setConnections] = useState<ConnectionModel[]>(() =>
         initial ? initial.connections.slice() : DEMO_CONNECTIONS.slice(),
     );
+
+    /** 标签目录（DEMO 无） */
+    const [nodeLabels, setNodeLabels] = useState<CanvasNodeLabelCatalog | undefined>(() => initial?.nodeLabels);
 
     /** 选中集合（源码 Ve） */
     const [selection, setSelection] = useState<string[]>([]);
@@ -144,5 +155,7 @@ export function useCanvasDoc(initial?: CanvasGraph | null): CanvasDocState {
         measured,
         setMeasured,
         removeCards,
+        nodeLabels,
+        setNodeLabels,
     };
 }

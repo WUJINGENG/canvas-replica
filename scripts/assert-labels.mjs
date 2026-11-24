@@ -359,6 +359,46 @@ function deleteLabel(state, id) {
   return { catalog: newCatalog, nodes: newNodes };
 }
 
+// src/shared/canvasGraphWire.ts
+function toWireGraph(graph) {
+  const wire = {
+    nodes: graph.cards,
+    connections: graph.connections,
+    viewport: graph.viewport
+  };
+  if (graph.nodeLabels) wire.nodeLabels = graph.nodeLabels;
+  return wire;
+}
+function fromWireGraph(wire) {
+  const w = wire && typeof wire === "object" ? wire : {};
+  const vp = w.viewport;
+  const validViewport = vp && typeof vp === "object" && Number.isFinite(Number(vp.scale)) ? { x: Number(vp.x) || 0, y: Number(vp.y) || 0, scale: Number(vp.scale) || 1 } : void 0;
+  const graph = {
+    cards: Array.isArray(w.nodes) ? w.nodes : [],
+    connections: Array.isArray(w.connections) ? w.connections : [],
+    viewport: validViewport
+  };
+  const labels = w.nodeLabels;
+  const byId = labels && typeof labels === "object" ? labels.byId : void 0;
+  if (byId && typeof byId === "object" && !Array.isArray(byId)) {
+    graph.nodeLabels = { byId };
+  }
+  return graph;
+}
+
+// src/app/editor/state/canvasDocContract.ts
+function graphToWire(graph) {
+  return toWireGraph(graph);
+}
+function graphFromWire(wire) {
+  const graph = fromWireGraph(wire);
+  if (graph.nodeLabels === void 0) return graph;
+  const nodeLabels = normalizeLabelCatalog(graph.nodeLabels);
+  if (nodeLabels) return { ...graph, nodeLabels };
+  const { nodeLabels: _dropped, ...rest } = graph;
+  return rest;
+}
+
 // scripts/assert-labels.ts
 var pass = 0;
 var fail = 0;
@@ -577,6 +617,32 @@ var ok = (n, c, extra) => {
   const st = { catalog: void 0, nodes: [{ id: "n1" }, { id: "n2" }] };
   const r = createLabel(st, { id: "c2", name: "\u6D4B\u8BD5", nodeIds: ["n1"] });
   ok("N1 n2 \u4E0D\u53D8", r.nodes[1] === st.nodes[1]);
+}
+{
+  const wire = {
+    nodes: [{ id: "n1", kind: "group", labelRefs: { c1: true } }],
+    connections: [],
+    viewport: { x: 0, y: 0, scale: 1 },
+    nodeLabels: { byId: { c1: { id: "c1", name: "\u81EA\u5B9A\u4E49", color: "#abc", order: 5 } } }
+  };
+  const g = graphFromWire(wire);
+  ok("W1 \u8BFB\u5165\u4FDD\u7559 nodeLabels \u4E14\u989C\u8272\u89C4\u8303\u5316", g.nodeLabels?.byId.c1?.color === "#AABBCC", g.nodeLabels);
+  ok("W1.1 \u8BFB\u5165\u4FDD\u7559\u8282\u70B9 labelRefs", g.cards[0]?.labelRefs?.c1 === true);
+  const back = graphToWire(g);
+  ok("W2 \u5F80\u8FD4\u4FDD\u7559 nodeLabels", back.nodeLabels?.byId.c1?.name === "\u81EA\u5B9A\u4E49");
+  const again = graphToWire(graphFromWire(JSON.parse(JSON.stringify(back))));
+  ok("W2.1 JSON \u5F80\u8FD4\u4E24\u6B21\u7A33\u5B9A", JSON.stringify(again) === JSON.stringify(back));
+  const old = graphToWire(graphFromWire({ nodes: [], connections: [] }));
+  ok("W3 \u8001\u6570\u636E\u5F80\u8FD4\u4E0D\u51FA\u73B0 nodeLabels \u952E", !("nodeLabels" in old));
+  for (const [name, bad] of [
+    ["\u5B57\u7B26\u4E32", "x"],
+    ["\u6570\u7EC4", []],
+    ["byId \u4E3A\u6570\u7EC4", { byId: [] }],
+    ["\u6761\u76EE\u989C\u8272\u975E\u6CD5", { byId: { c1: { id: "c1", name: "a", color: "red", order: 1 } } }]
+  ]) {
+    const r = graphFromWire({ nodes: [], connections: [], nodeLabels: bad });
+    ok(`W4 \u574F\u5F62\u72B6\u515C\u5E95\uFF1A${name}`, !("nodeLabels" in r), r);
+  }
 }
 console.log(`[\u6807\u7B7E\u89C4\u5219\u5C42] \u901A\u8FC7 ${pass} \u6761${fail ? `\uFF0C\u5931\u8D25 ${fail} \u6761` : ""}`);
 if (fail) process.exit(1);
