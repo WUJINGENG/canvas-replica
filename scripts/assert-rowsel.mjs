@@ -102,6 +102,8 @@ console.log("\n── 四、端到端：反写只按落库 selectedRids，不看
     const P = await bundle("src/app/editor/business/flow/producers.ts", join(HERE, "_rs2.mjs"));
     const RR = await bundle("src/app/editor/business/reviewRows.ts", join(HERE, "_rs3.mjs"));
     const MR = await bundle("src/app/editor/business/layout/materialRules.ts", join(HERE, "_rs4.mjs"));
+    /* ★ 用量账本：构造合法 ledger（rowHash 必须由 buildLedger 生成）*/
+    const UL = await bundle("src/app/editor/business/layout/usageLedger.ts", join(HERE, "_rs5.mjs"));
     const COL = RR.COL;
     const COLS = RR.REVIEW_HEADERS.slice();
     const cells = (name, size, qty, u, rm) => {
@@ -127,33 +129,45 @@ console.log("\n── 四、端到端：反写只按落库 selectedRids，不看
         },
     };
     /*
-     * ★ 2026-11-24 迁移：result 必须带 netUsage（引擎净用量）。
+     * ★ 2026-11-25 迁到「用量账本」契约（layout/usageLedger.ts）。
      *
-     * 改造前：反写利用率的分子由 producer 内部用前端公式现算，测试只需给 selectedRids。
-     * 改造后：分子来自引擎（排版前取好、随结果落库），所以这里要按 selectedRids
-     *   构造对应的引擎行 —— 这与"哪个行参与排样"完全同源，正是本节要验证的东西。
+     * 老写法给 result 挂 netUsage（按下标、已除过当时的 U）；新契约是 usageLedger：
+     *   { v:2, sheetSpec, rows: { [rid]: LedgerRow & { rowHash } } }，反推走 solveFromLedger。
      *
-     * A_i（不含 U 的量）按件数线性给：r1 2 件 → 2, r2 3 件 → 3, r3 9 件 → 9。
-     * U 全为 0.8 → actualUsage_i = A_i ÷ 0.8（引擎通式）。
+     * 这里用真实的 ledgerRequestOf + buildLedger 构造账本 —— 因为 buildLedger 会用
+     * ledgerRowHash(该行 c) 生成 rowHash，手搓 hash 必然对不上，会被判成 changed。
+     *
+     * AI[i] = 该行不含 U 的量（r1 2 件 / r2 3 件 / r3 9 件）；U 全 0.8
+     *   → actualUsage_i = AI[i] ÷ 0.8（引擎通式），base_i = AI[i]。
      */
     const AI = { r1: 2, r2: 3, r3: 9 };
     const UU = 0.8;
-    const mkNetUsage = (rids) => {
-        const list = Array.isArray(rids) ? rids : ["r1", "r2", "r3"];
-        const rowsE = list.map((r) => ({ ok: true, netUsage: AI[r] * UU, actualUsage: AI[r], unit: "张", hollow: false, specMissing: false }));
-        return {
-            ok: true,
-            rows: rowsE,
-            summary: {
-                count: rowsE.length,
-                netTotal: list.reduce((s, r) => s + AI[r] * UU, 0),
-                actualTotal: list.reduce((s, r) => s + AI[r], 0),
-                hollowRows: 0,
-                specMissingRows: 0,
-                problems: 0,
-            },
-            problems: [],
+    const rowByRid = {
+        r1: { rid: "r1", c: cells("松木指接板-12MM", "100*50", "2", "0.8", "(1220*2440*12)") },
+        r2: { rid: "r2", c: cells("松木指接板-12MM", "100*50", "3", "0.8", "(1220*2440*12)") },
+        r3: { rid: "r3", c: cells("松木指接板-12MM", "100*50", "9", "0.8", "(1220*2440*12)") },
+    };
+    /* 按 rid 列表造账本：只把这几行当「已送出」，与排样参与行完全同源 */
+    const mkLedger = (rids) => {
+        const list = Array.isArray(rids) && rids.length ? rids : ["r1", "r2", "r3"];
+        const sent = UL.ledgerRequestOf(list.map((r) => rowByRid[r]), list);
+        /* 后端返回形状：LedgerRow[] —— base 不含 U，netUsage = base × U */
+        const resp = {
+            rows: list.map((r) => ({
+                rid: r,
+                ok: true,
+                skipped: false,
+                code: "ok",
+                base: AI[r],
+                netUsage: AI[r] * UU,
+                actualUsage: AI[r],
+                unit: "张",
+                hollow: false,
+                specMissing: false,
+            })),
+            sheetSpec: { lengthMm: 2440, widthMm: 1220 },
         };
+        return UL.buildLedger(sent, resp);
     };
     const mkResult = (selectedRids) => ({
         category: "环保板材",
@@ -166,8 +180,8 @@ console.log("\n── 四、端到端：反写只按落库 selectedRids，不看
         costproPlateL: 2440,
         costproPlates: [{ usedMm: 600, utilization: 40, fillDensity: 70, nestLengthMm: 590 }],
         placements: [],
-        /* ★ 引擎净用量：按 selectedRids 同一批行构造（与"哪个行参与排样"同源）*/
-        netUsage: mkNetUsage(selectedRids),
+        /* ★ 用量账本：按 selectedRids 同一批行构造（与「哪个行参与排样」同源）*/
+        usageLedger: mkLedger(selectedRids),
         ...(selectedRids ? { selectedRids } : {}),
     });
     const run = (result, uiSelection) => {
@@ -211,7 +225,20 @@ console.log("\n── 五、源码级：过滤 owner 唯一 + 计算不读 picke
     eq("一维走同一个判据函数", /filterRowsBySelection\(/.test(w), true, "useWood1D.ts");
     eq("一维计算吃的是 planRows（过滤后）", /buildOneDPlan\(planRows/.test(w) && /buildWoodGroups\(planRows\)/.test(w), true, "");
     eq("一维面板判「有没有木方」用未过滤行（全取消也不隐藏）", /hasWoodRow\(rows\)/.test(w), true, "");
-    eq("落库记 selectedRids，来源是实际送排的行", /selectedRids: \[\.\.\.new Set\(built\.ridByIndex\)\]/.test(st), true, "不是界面值");
+    /*
+     * ★ 2026-11-25：上游把「声明 + 内联」重构成了「先声明变量，再简写传对象」。
+     *   新写法还多一个好处：同一个 selectedRids 也用来构造账本（ledgerRequestOf），
+     *   所以「记账本的行」和「记 selectedRids 的行」天然同源。
+     *   断言相应改成同时验这三件事，而不是死盯某一种写法。
+     */
+    eq(
+        "落库记 selectedRids，来源是实际送排的行",
+        /const selectedRids = \[\.\.\.new Set\(built\.ridByIndex\)\]/.test(st) &&
+            /selectedRids,\s*\n\s*usageLedger,/.test(st) &&
+            /ledgerRequestOf\([^)]*selectedRids\)/.test(st),
+        true,
+        "不是界面值；且与账本同源",
+    );
     eq("results 写入 selectedRids", /selectedRids: meta\.selectedRids,/.test(st), true, "");
     eq("反写按 result.selectedRids 过滤", /new Set\(\(result\.selectedRids as readonly string\[\]\)\.map\(String\)\)/.test(pr), true, "producers.ts");
     eq("反写不回读界面 rowSelection", /rowSelection/.test(pr), false, "有就是第二处判定");

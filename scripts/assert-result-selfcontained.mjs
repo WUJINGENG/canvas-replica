@@ -51,6 +51,8 @@ async function bundle(entry, out) {
 const P = await bundle("src/app/editor/business/flow/producers.ts", join(HERE, "_sc1.mjs"));
 const RR = await bundle("src/app/editor/business/reviewRows.ts", join(HERE, "_sc2.mjs"));
 const MR = await bundle("src/app/editor/business/layout/materialRules.ts", join(HERE, "_sc3.mjs"));
+/* ★ 用量账本：构造合法 ledger（rowHash 必须由 buildLedger 生成）*/
+const UL = await bundle("src/app/editor/business/layout/usageLedger.ts", join(HERE, "_sc4.mjs"));
 const COL = RR.COL;
 const COLS = RR.REVIEW_HEADERS.slice();
 
@@ -89,17 +91,34 @@ const results = {
         costproPlates: [{ usedMm: 1175, utilization: 36.06, fillDensity: 75.52, nestLengthMm: 1165 }],
         placements: [],
         /*
-         * ★ 2026-11-24 迁移：result 必须带 netUsage（引擎净用量）。
-         *   改造前反写分子由 producer 内部现算；改造后来自引擎、随结果落库。
+         * ★ 2026-11-25 迁到「用量账本」契约（layout/usageLedger.ts）。
+         *   改造前反写分子由 producer 内部现算；改造后来自账本、随结果落库。
          *   本节验证的是「改界面参数反写不能变」，与具体数值无关，
-         *   给一份固定的引擎值即可 —— 若 producer 还偷偷读界面值，这个断言照样会红。
+         *   给一份固定账本即可 —— 若 producer 还偷偷读界面值，断言照样会红。
+         *
+         *   必须走真实 ledgerRequestOf + buildLedger：rowHash 由 buildLedger 按行内容生成，
+         *   手搓必然对不上、会被判成 changed。
          */
-        netUsage: {
-            ok: true,
-            rows: [{ ok: true, netUsage: 0.6, actualUsage: 0.75, unit: "\u5f20", hollow: false, specMissing: false }],
-            summary: { count: 1, netTotal: 0.6, actualTotal: 0.75, hollowRows: 0, specMissingRows: 0, problems: 0 },
-            problems: [],
-        },
+        usageLedger: (() => {
+            const bucketRows = [{ rid: "r1", c: cells("2", "0.8", "(1220*2440*12)") }];
+            const rids = bucketRows.map((r) => r.rid);
+            const sent = UL.ledgerRequestOf(bucketRows, rids);
+            return UL.buildLedger(sent, {
+                rows: rids.map((rid) => ({
+                    rid,
+                    ok: true,
+                    skipped: false,
+                    code: "ok",
+                    base: 0.6,
+                    netUsage: 0.6,
+                    actualUsage: 0.75,
+                    unit: "\u5f20",
+                    hollow: false,
+                    specMissing: false,
+                })),
+                sheetSpec: { lengthMm: 2440, widthMm: 1220 },
+            });
+        })(),
     },
 };
 

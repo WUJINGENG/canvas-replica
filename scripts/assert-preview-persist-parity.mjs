@@ -49,6 +49,8 @@ const PLACE = await bundle("src/app/editor/business/layout/place.ts", join(HERE,
 const P = await bundle("src/app/editor/business/flow/producers.ts", join(HERE, "_pr.mjs"));
 const RR = await bundle("src/app/editor/business/reviewRows.ts", join(HERE, "_rw.mjs"));
 const MR = await bundle("src/app/editor/business/layout/materialRules.ts", join(HERE, "_mr2.mjs"));
+/* ★ 用量账本：构造合法 ledger（rowHash 必须由 buildLedger 生成）*/
+const UL = await bundle("src/app/editor/business/layout/usageLedger.ts", join(HERE, "_ul.mjs"));
 const TY = await bundle("src/app/editor/business/layout/types.ts", join(HERE, "_ty.mjs"));
 
 const COL = RR.COL;
@@ -82,25 +84,40 @@ const keyA = MR.bucketKeyOf("环保板材", "松木指接板-12MM", "1220*2440*1
 const producers = P.SOURCE_PRODUCERS;
 
 /**
- * ★ 2026-11-24 迁移：给每份 result 补 netUsage（引擎净用量）。
+ * ★ 2026-11-25 迁到「用量账本」契约（layout/usageLedger.ts）。
  *
- * 改造前：反写分子由 producer 内部用前端公式现算，测试不用管。
- * 改造后：分子来自引擎（排版前取好、随结果落库）。本注入器按"桶里的行"造一条引擎值 ——
- *   本节验证的是「候选帧 vs 最终帧落库后建议必须一致」，与具体数值无关，
- *   所以只要两边的 netUsage 一样，对比就成立。
+ * 老写法给 result 挂 netUsage（按下标、已除过当时的 U）；新契约是 usageLedger：
+ *   { v:2, sheetSpec, rows: { [rid]: LedgerRow & { rowHash } } }，反推走 solveFromLedger。
+ *
+ * 必须走真实的 ledgerRequestOf + buildLedger —— 因为 buildLedger 用 ledgerRowHash(该行 c)
+ * 生成 rowHash，手搓 hash 必然对不上，会被判成 changed 而报错。
+ *
+ * 本节验证的是「候选帧 vs 最终帧落库后建议必须一致」，与具体数值无关，
+ *   所以只要两边账本一样，对比就成立。
  */
-const withNetUsage = (results) => {
+const withUsageLedger = (results) => {
+    /* 桶里只有一行 r1；账本也只覆盖它 */
+    const bucketRows = [{ rid: "r1", c: mkCells("环保板材", "松木指接板-12MM", "100*50", "2", "0.8", "(1220*2440*12)") }];
+    const rids = bucketRows.map((r) => r.rid);
+    const sent = UL.ledgerRequestOf(bucketRows, rids);
+    const ledger = UL.buildLedger(sent, {
+        rows: rids.map((rid) => ({
+            rid,
+            ok: true,
+            skipped: false,
+            code: "ok",
+            base: 0.6,
+            netUsage: 0.6,
+            actualUsage: 0.75,
+            unit: "\u5f20",
+            hollow: false,
+            specMissing: false,
+        })),
+        sheetSpec: { lengthMm: 2440, widthMm: 1220 },
+    });
     const out = {};
     for (const [k, v] of Object.entries(results)) {
-        out[k] = {
-            ...v,
-            netUsage: {
-                ok: true,
-                rows: [{ ok: true, netUsage: 0.6, actualUsage: 0.75, unit: "\u5f20", hollow: false, specMissing: false }],
-                summary: { count: 1, netTotal: 0.6, actualTotal: 0.75, hollowRows: 0, specMissingRows: 0, problems: 0 },
-                problems: [],
-            },
-        };
+        out[k] = { ...v, usageLedger: ledger };
     }
     return out;
 };
@@ -113,7 +130,7 @@ const runProducer = (results) => {
         params: {
             business: {
                 role: "nesting",
-                layout: { params: { binLength: 2440, binWidth: 1220, sets: 1, margin: 10, spacing: 0 }, results: withNetUsage(results) },
+                layout: { params: { binLength: 2440, binWidth: 1220, sets: 1, margin: 10, spacing: 0 }, results: withUsageLedger(results) },
             },
         },
     };
