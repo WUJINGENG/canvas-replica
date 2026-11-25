@@ -21,6 +21,7 @@ import type { NodeModel } from "../nodes/nodeModel";
 import type { ReviewSync } from "./sync";
 import type { ContourParams } from "./contour/params";
 import type { ReviewRow } from "./reviewRows";
+import type { UsageLedger } from "./layout/usageLedger";
 
 /**
  * 业务角色 —— 这张卡在业务线里是干什么的。
@@ -536,6 +537,12 @@ export type BusinessLayoutResult = {
      *   缺字段 = 老数据（当时整桶都排）→ 按全桶处理，不猜、不回退界面值。
      */
     selectedRids?: string[];
+    /**
+     * ★ 2026-11-24：本次排版的**用量账本**（反推利用率的唯一分子来源，见 layout/usageLedger.ts）。
+     *   排版前由后端引擎为「本次送排的行」算好，按 rid 存 base（不含利用率）+ 行内容 hash。
+     *   缺字段 / 老版本 = 改造前排的结果 → producer 明确要求重排，不回退任何本地公式。
+     */
+    usageLedger?: UsageLedger;
 };
 
 /** 手导的容器轮廓（不规则的皮张/板） */

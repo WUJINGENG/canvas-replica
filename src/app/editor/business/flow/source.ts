@@ -57,6 +57,11 @@ export type LayoutUtilPayload = {
     usageUnit?: string;
     usageFormula?: string;
     issue?: { code: LayoutUtilIssueCode; reason: string };
+    /**
+     * 板材：备注里的板规格 ≠ 本次排版板规格（只提示）。
+     *   rows = 桶内行号（1-based）；bomRatio = 采用后 BOM 用量 ÷ 排版用量
+     */
+    specMismatch?: { rows: number[]; remark: string; sheet: string; bomRatio: number };
 };
 /**
  * 数据形态（原始数据的"种类"）。

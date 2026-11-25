@@ -34,6 +34,8 @@ export type LayoutUtilSuggestion = {
     util: number;
     usage: number;
     formula: string;
+    /** 备注板规格与排版板不一致时的提示文案（采用后 BOM 会与排版用量对不上）；一致 = 空串 */
+    specWarning: string;
 };
 
 /** 一桶算不出利用率的原因（producer 的 issue，或这里判出的 outOfRange）*/
@@ -106,6 +108,11 @@ export function readLayoutUtil(sources: readonly FlowSource[]): {
          * 建议仍然显示，只是那一位留空 —— 不能因为少个用量就把整条利用率建议丢掉。
          */
         const usage = Number(p?.usage);
+        const mm = p?.specMismatch;
+        const rowsText = mm && Array.isArray(mm.rows)
+            ? (mm.rows.length <= 6 ? `第 ${mm.rows.join("、")} 行` : `第 ${mm.rows.slice(0, 6).join("、")} 行等 ${mm.rows.length} 行`)
+            : "";
+        const pct = mm && Number(mm.bomRatio) > 0 ? Math.abs(Number(mm.bomRatio) - 1) * 100 : 0;
         suggestions.push({
             category,
             name,
@@ -113,6 +120,9 @@ export function readLayoutUtil(sources: readonly FlowSource[]): {
             util,
             usage: Number.isFinite(usage) && usage > 0 ? usage : 0,
             formula,
+            specWarning: mm
+                ? `${rowsText}备注板规格 ${mm.remark} 与排版板 ${mm.sheet} 不一致，采用后 BOM 会与排版用量相差 ${Number(pct.toFixed(2))}%（${Number(mm.bomRatio) > 1 ? "偏多" : "偏少"}）。请把备注改成排版板规格后重新排版`
+                : "",
         });
     }
     return { suggestions, issues };

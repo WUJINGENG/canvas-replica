@@ -126,12 +126,48 @@ console.log("\n── 四、端到端：反写只按落库 selectedRids，不看
             business: { role: "review", rows: [] },
         },
     };
+    /*
+     * ★ 2026-11-24 迁移：result 必须带 netUsage（引擎净用量）。
+     *
+     * 改造前：反写利用率的分子由 producer 内部用前端公式现算，测试只需给 selectedRids。
+     * 改造后：分子来自引擎（排版前取好、随结果落库），所以这里要按 selectedRids
+     *   构造对应的引擎行 —— 这与"哪个行参与排样"完全同源，正是本节要验证的东西。
+     *
+     * A_i（不含 U 的量）按件数线性给：r1 2 件 → 2, r2 3 件 → 3, r3 9 件 → 9。
+     * U 全为 0.8 → actualUsage_i = A_i ÷ 0.8（引擎通式）。
+     */
+    const AI = { r1: 2, r2: 3, r3: 9 };
+    const UU = 0.8;
+    const mkNetUsage = (rids) => {
+        const list = Array.isArray(rids) ? rids : ["r1", "r2", "r3"];
+        const rowsE = list.map((r) => ({ ok: true, netUsage: AI[r] * UU, actualUsage: AI[r], unit: "张", hollow: false, specMissing: false }));
+        return {
+            ok: true,
+            rows: rowsE,
+            summary: {
+                count: rowsE.length,
+                netTotal: list.reduce((s, r) => s + AI[r] * UU, 0),
+                actualTotal: list.reduce((s, r) => s + AI[r], 0),
+                hollowRows: 0,
+                specMissingRows: 0,
+                problems: 0,
+            },
+            problems: [],
+        };
+    };
     const mkResult = (selectedRids) => ({
-        category: "环保板材", name: "松木指接板-12MM", desc: "1220*2440*12",
-        mode: "sheets", sheets: 1, sets: 1, stripWidth: 2440,
+        category: "环保板材",
+        name: "松木指接板-12MM",
+        desc: "1220*2440*12",
+        mode: "sheets",
+        sheets: 1,
+        sets: 1,
+        stripWidth: 2440,
         costproPlateL: 2440,
         costproPlates: [{ usedMm: 600, utilization: 40, fillDensity: 70, nestLengthMm: 590 }],
         placements: [],
+        /* ★ 引擎净用量：按 selectedRids 同一批行构造（与"哪个行参与排样"同源）*/
+        netUsage: mkNetUsage(selectedRids),
         ...(selectedRids ? { selectedRids } : {}),
     });
     const run = (result, uiSelection) => {

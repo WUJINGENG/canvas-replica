@@ -25,8 +25,8 @@ import { groupOrderOf } from "../groupRules";
 import { utilIdentityKey } from "../layout/metrics";
 import { LAYOUT_ROW_PORTS, sourcesAtPorts } from "./source";
 import { buildWoodGroups, layoutWood, DEFAULT_KERF_MM } from "../layout/wood1d";
-import { parseRemarkParams, solveUtilization2D } from "../layout/util2d";
-import { materialDescOf, materialKindOf } from "../layout/materialRules";
+import { solveFromLedger, type UsageLedger } from "../layout/usageLedger";
+import { materialDescOf, materialKindOf, parseRemarkParams } from "../layout/materialRules";
 import { layoutUsageOf } from "../layout/usage";
 import { COL } from "../reviewRows";
 import { rowPartsOf, type RowPartInfo } from "../rowParts";
@@ -390,11 +390,11 @@ const nestingProducer: SourceProducer = (node, ctx) => {
 
     /* ══════ 二维（板材 / 革 / 海绵 / 牛皮 …）══════
      * 行取自「核对表行」口；排版用量取自**已保存的排样结果**。
-     * 口径**完全照源项目**：
-     *   Σ实际用量（采购单位）= Σ(净用量 ÷ 系数 ÷ 该行利用率)，系数按每行备注解析
-     *   排版用量（同单位）   = layout/usage.ts 的 layoutUsageOf（三口径：牛皮逐张×填充密度、
-     *                          革布按长度、其余按张+末张实排）
-     * 两者同单位才能相除 —— 这是前两次算错的根子（分子面积、分母张数）。
+     * 口径：
+     *   分子 Σbase（采购单位，不含利用率）= 排版时落库的用量账本（后端引擎，见 layout/usageLedger.ts）
+     *   分母 排版用量（同单位）           = layout/usage.ts 的 layoutUsageOf（三口径：牛皮逐张×填充密度、
+     *                                       革布按长度、其余按张+末张实排）
+     *   U′ = Σbase ÷ 排版用量。两者同单位才能相除 —— 前两次算错的根子（分子面积、分母张数）。
      *
      * ⚠ 没有结果 = 还没排过 → 不产出（不猜一个"应该的"利用率）。
      */
@@ -406,9 +406,8 @@ const nestingProducer: SourceProducer = (node, ctx) => {
          * 二维的行取自「排样数据」口（rows + 旧 sheet 并集）—— 与分桶同源
          * （flow/queries.ts layoutModelOf 用的就是同一个口清单 LAYOUT_ROW_PORTS），
          * 两边不同源就会"排的是这批料、反推的是那批料"。
-         * 用户 2026-11-11 确认：「核对表也用这些数据，只是刚才没有填」——
-         *   反推利用率需要的 备注（解析板规格→系数）与 利用率列，表里**本来就有**，
-         *   只是要用户填；没填时按类别默认系数、利用率按 1 兜底（引擎同款兜底）。
+         * 这里的行只用于两件事：① 按 selectedRids 圈出这份结果覆盖的行 ② 与账本比对行内容 hash
+         *   （排版后改过就要求重排）。用量本身不在前端算。
          */
         /*
          * ★ 2026-11-15：行必须**带 rid**。
@@ -547,27 +546,46 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                 continue;
             }
 
-            /* rows 只要 12 列本体（rid 是我们上面加的身份，不进公式）*/
-            const solved = solveUtilization2D({
-                category,
-                rows: rowsOfBucket.map((r) => r.c),
-                usage,
-                /* 板材：分子按排版板规格（结果冻结的排版卡参数），与分母同一把尺子（用户 2026-11-24 定稿）*/
-                sheetSpec: { lengthMm: Number(result.costproPlateL) || 0, widthMm: Number(result.costproPlateW) || 0 },
-            });
-            /* 该桶反推不出 → 报原因（缺利用率另有 code，变换卡按行号提示），绝不拿 0 顶替 */
-            if (!solved.ok || !(solved.util! > 0)) {
-                pushIssue(
-                    category,
-                    bName,
-                    bDesc,
-                    solved.needsUtilInput ? "needsUtilInput" : "notComputable",
-                    solved.needsUtilInput
-                        ? `这个桶有 ${solved.missingUtilRows?.length ?? 0} 行没填「利用率」，要先有原利用率才能反写`
-                        : solved.reason ?? "算不出有效利用率",
-                );
+            /*
+             * 反推利用率：U′ = Σ base ÷ 排版用量（layout/usageLedger.ts，唯一实现）。
+             *   分子只来自排版时落库的用量账本（后端引擎、与核算同一入口），按 rid 对应；
+             *   rowsOfBucket 已按本次送排的行（selectedRids）过滤 —— 与账本覆盖同一批行。
+             */
+            const solved = solveFromLedger(result.usageLedger as UsageLedger | undefined, rowsOfBucket, usage.value);
+            if (!solved.ok) {
+                pushIssue(category, bName, bDesc, solved.code === "needsUtilInput" ? "needsUtilInput" : "notComputable", solved.reason);
                 continue;
             }
+            /*
+             * 板规格一致性（只提示，不改数）：板材反推用的是**本次排版板**（账本 sheetSpec），
+             *   核算/BOM 用的是**备注里写的板规格**。两者不同 → 采用后 BOM 与排版用量会差这个面积比。
+             *   比较不分长宽顺序（2440*1220 与 1220*2440 是同一块板）。
+             */
+            const ledgerSpec = (result.usageLedger as UsageLedger | undefined)?.sheetSpec ?? null;
+            const specMismatch = (() => {
+                if (!ledgerSpec || materialKindOf(category) !== "board") return undefined;
+                const sheet = [ledgerSpec.lengthMm, ledgerSpec.widthMm].sort((a, b) => a - b);
+                const bad: number[] = [];
+                let remarkSpec: [number, number] | null = null;
+                rowsOfBucket.forEach((r, i) => {
+                    const rp = parseRemarkParams(String(r.c[COL.remark] ?? ""), category);
+                    const spec = [Number(rp.v1) || 0, Number(rp.v2) || 0].sort((a, b) => a - b) as [number, number];
+                    if (!(spec[0] > 0 && spec[1] > 0)) return;
+                    if (Math.abs(spec[0] - sheet[0]) > 0.5 || Math.abs(spec[1] - sheet[1]) > 0.5) {
+                        bad.push(i + 1);
+                        remarkSpec ??= [Number(rp.v1), Number(rp.v2)];
+                    }
+                });
+                if (!bad.length || !remarkSpec) return undefined;
+                const ratio = (sheet[0] * sheet[1]) / (remarkSpec[0] * remarkSpec[1]);
+                return {
+                    rows: bad,
+                    remark: `${remarkSpec[0]}×${remarkSpec[1]}`,
+                    sheet: `${ledgerSpec.lengthMm}×${ledgerSpec.widthMm}`,
+                    /* 采用后 BOM 用量 ÷ 排版用量（>1 = BOM 偏多）*/
+                    bomRatio: ratio,
+                };
+            })();
             out.push({
                 fromNodeId: node.id,
                 fromPort: "usage",
@@ -584,14 +602,17 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                     category,
                     ...(bName ? { name: bName } : {}),
                     ...(bDesc ? { desc: bDesc } : {}),
-                    util: solved.util!,
+                    util: solved.util,
                     /*
                      * 排版用量（采购单位：张 / 米 / SF，随类别口径变）+ 它的算式。
-                     * 利用率就是 solveUtilization2D 用它反推的，一起带给下游（用户 2026-11-12）。
+                     * 利用率就是 solveFromLedger 用它反推的，一起带给下游（用户 2026-11-12）。
                      */
                     usage: usage.value,
                     usageUnit: usage.unit,
-                    usageFormula: usage.formula,
+                    ...(specMismatch ? { specMismatch } : {}),
+                    usageFormula:
+                        `${usage.formula}｜分子 Σbase ${solved.baseSum.toFixed(4)}（${solved.rowCount} 行）` +
+                        (solved.specMissingRows ? `｜⚠ ${solved.specMissingRows} 行备注没写规格，按类别默认值算` : ""),
                 },
             });
         }

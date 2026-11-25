@@ -72,16 +72,14 @@ export function parseRemarkParams(remark: string, category: string): { v1: numbe
     return { v1: v1 || d.v1 || 0, v2: v2 || d.v2 || 0, text };
 }
 
-/** 系数（源项目 computePlaceholders @135621，逐字）*/
-export function placeholdersOf(v1: number, v2: number) {
-    return {
-        fabricCoeff: (v1 || 1.4) - 0.01,
-        boardCoeff: ((v1 || 1220) * (v2 || 2440)) / 1e6,
-        spongeDivisor: (2000 * (v1 || 1500)) / 1e6,
-        leatherCoeff: 825 / ((v1 || 95) * 10),
-        woodLengthDiv: (v1 || 2000) / 10,
-    };
-}
+/*
+ * ★ 2026-11-24：**删掉了 placeholdersOf（系数表）**。
+ *
+ * 它算的是 boardCoeff / spongeDivisor / leatherCoeff / fabricCoeff / woodLengthDiv ——
+ * 那五个系数的唯一 owner 是后端引擎（computePlaceholders，material-rules.json 配送）。
+ * 它原来只被已删除的 netUsageOf / actualUsageOf 使用；现在前端不再算用量，它就没有调用方了。
+ * 留着就是"能跑但没用"的多余结构 —— 本项目原则：多余就删。
+ */
 
 export type MaterialKind = "board" | "sponge" | "leather" | "fabric" | "wood" | "generic";
 
@@ -121,73 +119,6 @@ export function isNestableAny(kind: MaterialKind): boolean {
     return isNestable2D(kind) || kind === "wood";
 }
 
-/** 尺寸拆段（与 wood1d 同一套分隔符：* × / 都算；真实数据是全角 ×）*/
-function splitSize(size: string): string[] {
-    return String(size ?? "").replace(/\s/g, "").split(/[*×/]/);
-}
-
-/**
- * 净用量（源项目 materials[].netUsage 公式）。
- *
- *   板材/封板/夹板/海绵/牛皮/革布 = (J×K×N)/10000     → ㎡
- *   木方                          = J×N/woodLengthDiv  → 条
- *   其余                          = N                  → 件
- *
- * ⚠ 单位是"该类别自己的计量单位"，不是统一面积 —— 调用方必须配同样的分母。
- */
-export function netUsageOf(kind: MaterialKind, row: readonly string[], ph: ReturnType<typeof placeholdersOf>): number {
-    const seg = splitSize(String(row[COL.size] ?? ""));
-    const lenCm = num(seg[0]);
-    const widCm = num(seg[1]);
-    const qty = num(row[COL.qty]);
-    if (!(qty > 0)) return 0;
-
-    if (kind === "wood") {
-        if (!(lenCm > 0) || !(ph.woodLengthDiv > 0)) return 0;
-        return (lenCm * qty) / ph.woodLengthDiv;
-    }
-    if (kind === "generic") return qty;
-    /* 板材 / 海绵 / 牛皮 / 革布：面积口径 */
-    if (!(lenCm > 0) || !(widCm > 0)) return 0;
-    return (lenCm * widCm * qty) / 10000;
-}
-
-/**
- * 实际用量（源项目 materials[].actualUsage 公式）—— **采购单位**。
- *
- *   板材  = 净 / boardCoeff / U        → 张
- *   海绵  = 净 / spongeDivisor / U     → 件
- *   牛皮  = 净 × 10.7 / leatherCoeff / U → SF（10.7 是 m²→SF 换算，照引擎字面）
- *   革布  = 净 / fabricCoeff / U       → 米
- *   木方  = 净 / U                     → 条
- *
- * U（该行原利用率）≤0 时按 1 —— 引擎 board.js:52 同款兜底（`util > 0 ? util : 1`）。
- */
-export function actualUsageOf(
-    kind: MaterialKind,
-    row: readonly string[],
-    ph: ReturnType<typeof placeholdersOf>,
-): number {
-    const net = netUsageOf(kind, row, ph);
-    if (!(net > 0)) return 0;
-    const u = num(row[COL.utilization]);
-    const util = u > 0 ? u : 1;
-    switch (kind) {
-        case "board":
-            return ph.boardCoeff > 0 ? net / ph.boardCoeff / util : 0;
-        case "sponge":
-            return ph.spongeDivisor > 0 ? net / ph.spongeDivisor / util : 0;
-        case "leather":
-            return ph.leatherCoeff > 0 ? (net * 10.7) / ph.leatherCoeff / util : 0;
-        case "fabric":
-            return ph.fabricCoeff > 0 ? net / ph.fabricCoeff / util : 0;
-        case "wood":
-            return net / util;
-        default:
-            return net / util;
-    }
-}
-
 /**
  * 物料描述（源项目 descriptionRule，消费处 @140803）。
  *
@@ -198,6 +129,18 @@ export function actualUsageOf(
  *
  * 用户 2026-11-11 定：**分桶键 = 类别 + 名称 + 物料描述**（描述就是这里产出的东西）。
  */
+/**
+ * 尺寸拆段 —— **仅供物料描述用**（取宽/厚，不参与任何用量计算）。
+ *
+ * ⚠ 2026-11-24：这里曾经有一个功能相同的 splitSize 也服务 netUsageOf。
+ *   netUsageOf 已删除（净用量改由后端引擎算，见 layout/client.fetchUsageLedger 与 layout/usageLedger.ts），
+ *   但 materialDescOf 仍然需要「按 * × / 拆段取第 2、3 段」来拼物料描述。
+ *   保留一份最小实现；**它不解析「空」段** —— 描述只认外形尺寸，挖空不该影响物料身份。
+ */
+function splitSize(size: string): string[] {
+    return String(size ?? "").replace(/\s/g, "").split(/[*×/]/);
+}
+
 export function materialDescOf(
     kind: MaterialKind,
     row: readonly string[],

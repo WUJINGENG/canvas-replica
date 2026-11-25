@@ -92,6 +92,9 @@ import {
 } from "./business/layout/params";
 import { mergeOutcomeStats } from "./business/layout/mergeOutcome";
 import { bestOf, disposeAll, disposeNode, startRun, stopRun } from "./business/layout/runner";
+/* ★ 2026-11-24：引擎净用量（前端不再自己算用量公式，改调后端引擎 —— 见该函数注释）*/
+import { fetchUsageLedger } from "./business/layout/client";
+import { buildLedger, ledgerRequestOf, type UsageLedger } from "./business/layout/usageLedger";
 import { IDLE_STATE, isPersistableOutcome, type NestingOutcome, type NestingUiMap, type NestingUiState } from "./business/layout/types";
 import { MediaViewer, type ViewerItem } from "./view/MediaViewer";
 import { Connections } from "./nodes/Connections";
@@ -630,9 +633,19 @@ export function EditorStage({
                  *   不是界面上的当前选择：后端按什么排的，结果就只属于那些行。
                  */
                 selectedRids: string[];
+                /**
+                 * ★ 2026-11-24：本次排版的**用量账本**（layout/usageLedger.ts），排样起流前取好。
+                 *   persistOutcome 是同步的，所以账本必须在落库前已就绪；取失败时存 { error }，
+                 *   让变换卡显示真实原因，而不是笼统的"请重排"。
+                 */
+                usageLedger: UsageLedger;
+                /** 本轮排版的编号：落库前核对，防止"等账本期间又点了一次排版"串用上一轮的 meta */
+                runToken: number;
             }
         >
     >(new Map());
+    /** nodeId → 当前这一轮排版的编号（startNesting 自增；stopNesting 也自增 = 作废等待中的那一轮）*/
+    const nestRunTokenRef = useRef(new Map<string, number>());
 
     /**
      * ★ **唯一落库入口**：把一次排版结果写进节点。
@@ -666,7 +679,7 @@ export function EditorStage({
                 return false;
             }
             const meta = runMetaRef.current.get(nodeId);
-            if (!meta) return false;
+            if (!meta || meta.runToken !== nestRunTokenRef.current.get(nodeId)) return false;
             /* ★ 结果键 = 桶 key（类别|名称|描述）：同类别多桶各存各的 */
             const resKey = meta.key || meta.category;
             const category = meta.category;
@@ -722,6 +735,8 @@ export function EditorStage({
                                  *   老结果没这个字段 = 当时是全桶排的 → producer 按全桶处理（如实，不是猜）。
                                  */
                                 selectedRids: meta.selectedRids,
+                                /* ★ 用量账本：反推利用率的唯一分子来源（见 layout/usageLedger.ts）*/
+                                usageLedger: meta.usageLedger,
                             };
                             return withBusiness(n, { layout: { ...prevData, results, error: undefined } });
                         }),
@@ -730,9 +745,9 @@ export function EditorStage({
         [setNodes],
     );
 
-    /** 开始排样：校验 → 起流 → 边跑边更新运行态 → 结束时写一次节点 */
+    /** 开始排样：校验 → 取净用量 → 起流 → 边跑边更新运行态 → 结束时写一次节点 */
     const startNesting = useCallback(
-        (nodeId: string, bucketKey?: string) => {
+        async (nodeId: string, bucketKey?: string) => {
             const node = nodes.find((n) => n.id === nodeId);
             if (!node) return;
             /* 已有的在跑 → runner 会拒绝（in-flight 锁），这里先给用户明确反馈 */
@@ -756,7 +771,30 @@ export function EditorStage({
             const startedAt = Date.now();
             patchNestingUi(nodeId, { status: "running", phase: "准备中", preview: null, startedAt });
 
-            /* 落库上下文（分类 + 两个 hash）—— 冻结/停止时 persistOutcome 要用 */
+            /*
+             * ★ 2026-11-24：先取**用量账本**，再起流（layout/usageLedger.ts 三条不变量的落点）。
+             *   ② 只送本次真正送排的行：built.ridByIndex 去重 = 发给排样后端的零件身份（已含行勾选裁剪）
+             *   板规格取**本次请求**的 built.request（不是上一次的结果）；不规则容器 / 卷材不传 → 照备注
+             *   取失败不阻断排样：账本记 { error }，变换卡显示真实原因
+             */
+            const runToken = (nestRunTokenRef.current.get(nodeId) ?? 0) + 1;
+            nestRunTokenRef.current.set(nodeId, runToken);
+            const selectedRids = [...new Set(built.ridByIndex)];
+            const sent = ledgerRequestOf(group?.rows ?? [], selectedRids);
+            const req = built.request;
+            const sheetSpec =
+                req.mode === "sheets" && !req.containers?.length && req.binLength > 0 && req.binWidth > 0
+                    ? { lengthMm: req.binLength, widthMm: req.binWidth }
+                    : undefined;
+            let usageLedger: UsageLedger;
+            try {
+                usageLedger = buildLedger(sent, await fetchUsageLedger(sent, { sheetSpec }));
+            } catch (e) {
+                usageLedger = { v: 2, sheetSpec: null, rows: {}, error: e instanceof Error ? e.message : String(e) };
+            }
+            /* 等账本期间用户又点了排版 / 停止 → 这一轮作废，不覆盖新一轮的 meta、也不起流 */
+            if (nestRunTokenRef.current.get(nodeId) !== runToken) return;
+
             runMetaRef.current.set(nodeId, {
                 /* 桶身份：结果键用它，producer 反推利用率时也用它匹配行 */
                 key: group?.key ?? category,
@@ -765,8 +803,9 @@ export function EditorStage({
                 desc: group?.desc ?? "",
                 paramsHash: built.paramsHash,
                 partsHash: built.partsHash,
-                /* 去重：一个 rid 有 N 件就在 ridByIndex 里出现 N 次，参与行只算一行 */
-                selectedRids: [...new Set(built.ridByIndex)],
+                selectedRids,
+                usageLedger,
+                runToken,
             });
             const started = startRun(nodeId, built.request, built.ridByIndex, {
                 onPhase: (phase) => {
@@ -858,6 +897,8 @@ export function EditorStage({
              */
             const best = bestOf(nodeId);
             if (best) persistOutcome(nodeId, best);
+            /* 作废还在等用量账本、尚未起流的那一轮（startNesting 醒来后看到编号变了就不会起流）*/
+            nestRunTokenRef.current.set(nodeId, (nestRunTokenRef.current.get(nodeId) ?? 0) + 1);
             stopRun(nodeId);
             patchNestingUi(nodeId, IDLE_STATE);
         },

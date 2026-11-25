@@ -81,6 +81,30 @@ const reviewNode = {
 const keyA = MR.bucketKeyOf("环保板材", "松木指接板-12MM", "1220*2440*12");
 const producers = P.SOURCE_PRODUCERS;
 
+/**
+ * ★ 2026-11-24 迁移：给每份 result 补 netUsage（引擎净用量）。
+ *
+ * 改造前：反写分子由 producer 内部用前端公式现算，测试不用管。
+ * 改造后：分子来自引擎（排版前取好、随结果落库）。本注入器按"桶里的行"造一条引擎值 ——
+ *   本节验证的是「候选帧 vs 最终帧落库后建议必须一致」，与具体数值无关，
+ *   所以只要两边的 netUsage 一样，对比就成立。
+ */
+const withNetUsage = (results) => {
+    const out = {};
+    for (const [k, v] of Object.entries(results)) {
+        out[k] = {
+            ...v,
+            netUsage: {
+                ok: true,
+                rows: [{ ok: true, netUsage: 0.6, actualUsage: 0.75, unit: "\u5f20", hollow: false, specMissing: false }],
+                summary: { count: 1, netTotal: 0.6, actualTotal: 0.75, hollowRows: 0, specMissingRows: 0, problems: 0 },
+                problems: [],
+            },
+        };
+    }
+    return out;
+};
+
 /** 用一份 results 跑 producer，返回产出的建议数组 */
 const runProducer = (results) => {
     const layoutNode = {
@@ -89,7 +113,7 @@ const runProducer = (results) => {
         params: {
             business: {
                 role: "nesting",
-                layout: { params: { binLength: 2440, binWidth: 1220, sets: 1, margin: 10, spacing: 0 }, results },
+                layout: { params: { binLength: 2440, binWidth: 1220, sets: 1, margin: 10, spacing: 0 }, results: withNetUsage(results) },
             },
         },
     };

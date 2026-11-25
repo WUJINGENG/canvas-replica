@@ -1026,7 +1026,13 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                                     picked
                                                         ? part.points
                                                             ? `${part.name || "(未命名)"} · ${part.size || "无尺寸"} · 勾上=参与本次排样与反写`
-                                                            : `${part.name || "(未命名)"} · 缺几何（名称没对上 DXF）`
+                                                            : `${part.name || "(未命名)"} · 缺几何（${
+                                                                  part.missingReason === "hidden"
+                                                                      ? "绑定的轮廓被隐藏，在轮廓卡里取消隐藏即可"
+                                                                      : part.missingReason === "unbound"
+                                                                        ? "没有轮廓绑定这一行，去轮廓卡「绑定行」里选上"
+                                                                        : "名称没对上 DXF"
+                                                              }）`
                                                         : `${part.name || "(未命名)"} · 未勾选 → 本次不排、不反写`
                                                 }
                                                 {...V}

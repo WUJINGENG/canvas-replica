@@ -295,6 +295,13 @@ export type LayoutPart = {
     points: Array<[number, number]> | null;
     /** 几何内容身份（DXF 的 pieceKey；画布还原/去重用）*/
     pieceKey?: string;
+    /**
+     * ★ 2026-11-24 缺几何的原因（points 为 null 时才有）—— 给红点提示用，不参与任何计算。
+     *   hidden  = 有轮廓绑着这一行，但轮廓被隐藏（contourToPart 丢弃 visible=false）
+     *   unbound = 几何来自轮廓，但没有轮廓绑定这一行
+     *   noMatch = 只有 DXF，按「子部件名称」没对上
+     */
+    missingReason?: "hidden" | "unbound" | "noMatch";
 };
 
 /**
@@ -315,6 +322,15 @@ export type LayoutGroup = {
     /** 物料描述（备注解析出的规格，见 materialDescOf）*/
     desc: string;
     parts: LayoutPart[];
+    /**
+     * ★ 2026-11-24：这个桶的**原始 12 列行，带行身份**（按 rid 去重；一行拆成多个 part 也只收一次）。
+     *
+     * 为什么要它：`parts` 只留了 rid/name/size/qty，而算用量账本要全部 12 列。
+     * 为什么带 rid：账本按 rid 对应（usageLedger.ts 不变量①），也用于按本次送排的行过滤（不变量②）。
+     * ⚠ 这里是**整桶**的行，不随行勾选裁剪 —— 裁剪发生在 EditorStage.startNesting 里
+     *   （ledgerRequestOf(group.rows, 本次送排的 rid)），保证只有"真正送排"的行进账本。
+     */
+    rows: { rid: string; c: string[] }[];
     /** 总件数（含数量）*/
     totalQty: number;
     /** 缺几何的件数（>0 时这组不能直接排）*/
@@ -401,6 +417,8 @@ export function layoutModelOf(
     let sawContour = false;
     /** ★ 2026-11-16：未绑定行身份的轮廓条数（它们不参与排样，必须报给界面）*/
     let unboundContours = 0;
+    /** ★ 2026-11-24：被**隐藏**但绑着行的轮廓的行身份（只用于说明缺几何的原因）*/
+    const hiddenRids = new Set<string>();
     for (const s of geoSources) {
         if (s.sourceKind === "dxf") {
             const payload = s.payload as { parts?: Array<{ pieceName?: string; points?: Array<[number, number]> }> };
@@ -436,6 +454,10 @@ export function layoutModelOf(
                     visible?: boolean;
                 }>;
             };
+            for (const c of payload.contours ?? []) {
+                const hid = String((c as { partRowId?: string }).partRowId ?? "").trim();
+                if (c?.visible === false && hid) hiddenRids.add(hid);
+            }
             const parts = contoursToParts(payload.contours as never);
             let unboundHere = 0;
             for (const part of parts) {
@@ -469,6 +491,8 @@ export function layoutModelOf(
      * 物料描述由 materialDescOf 产出（它按类别走不同规则：板材看板规格+厚度、
      *   海绵看 2000*v1*厚、其余取备注解析结果）—— 那是引擎的口径，搬自后端。
      */
+    /** 按「桶键 + 行 rid」去重用的集合（见下方 group.rows 收集）*/
+    const seenRowRids = new Set<string>();
     const groups = new Map<string, LayoutGroup>();
     let hasRows = false;
     /* 没进二维排样的行统计（木方走一维；其余是五金/杂项，压根不排）—— 给卡片提示用 */
@@ -518,8 +542,13 @@ export function layoutModelOf(
 
         let group = groups.get(key);
         if (!group) {
-            group = { key, category, name, desc, parts: [], totalQty: 0, missingGeo: 0 };
+            group = { key, category, name, desc, parts: [], rows: [], totalQty: 0, missingGeo: 0 };
             groups.set(key, group);
+        }
+        /* ★ 2026-11-24：收原始 12 列行（按 rid 去重；一行因拆分展开成多个 part 时只收一次）*/
+        if (!seenRowRids.has(`${key}\u0000${rid}`)) {
+            seenRowRids.add(`${key}\u0000${rid}`);
+            group.rows.push({ rid, c: cells.slice() });
         }
         group.parts.push({
             rid,
@@ -528,6 +557,16 @@ export function layoutModelOf(
             qty,
             points: hit ? hit.points : null,
             ...(hit?.pieceKey ? { pieceKey: hit.pieceKey } : {}),
+            ...(hit
+                ? {}
+                : {
+                      missingReason:
+                          hiddenRids.has(rid) || (partKey && hiddenRids.has(partKey))
+                              ? ("hidden" as const)
+                              : sawContour
+                                ? ("unbound" as const)
+                                : ("noMatch" as const),
+                  }),
         });
         group.totalQty += qty;
         if (!hit) group.missingGeo += 1;

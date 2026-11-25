@@ -2345,6 +2345,168 @@ function layoutWood(groups, sets, kerfMm = DEFAULT_KERF_MM) {
   return out;
 }
 
+// src/app/editor/business/layout/virtualStrip.ts
+var SHEET_GAP_MM = 100;
+function normalizePolygonToOrigin(points) {
+  if (!points.length) return [];
+  let minX = Infinity;
+  let minY = Infinity;
+  for (const [x, y] of points) {
+    if (Number.isFinite(x) && x < minX) minX = x;
+    if (Number.isFinite(y) && y < minY) minY = y;
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return [];
+  return points.map(([x, y]) => [x - minX, y - minY]);
+}
+function buildVirtualStrip(placements, mode, plateL, plateW, edge, sheetCount, perContainerW, offsets, nestOrders) {
+  const L = Math.max(1, plateL);
+  const W = Math.max(1, plateW);
+  const e = Math.max(0, edge);
+  const isSheets = mode === "sheets";
+  const usedMaxBin = placements.length ? Math.max(...placements.map((p) => p.bin)) : 0;
+  const count = Math.max(1, sheetCount, usedMaxBin + 1);
+  const g = SHEET_GAP_MM;
+  const srcW = (i) => {
+    const w = perContainerW?.[i];
+    return Number.isFinite(Number(w)) && Number(w) > 0 ? Number(w) : L;
+  };
+  const offs = isSheets ? Array.isArray(offsets) && offsets.length === count && offsets.every((v) => Number.isFinite(Number(v))) ? offsets.map(Number) : (() => {
+    const out2 = new Array(count).fill(0);
+    let cursor = 0;
+    for (const i of sheetDisplayOrder(nestOrders, count)) {
+      out2[i] = cursor;
+      cursor += srcW(i) + g;
+    }
+    return out2;
+  })() : [0];
+  const plates = isSheets ? Array.from({ length: count }, (_, i) => ({ index: i, x: offs[i], w: srcW(i), h: W })) : [{ index: 0, x: 0, w: L, h: W }];
+  const out = placements.map((p) => {
+    const plateX = isSheets ? offs[Math.min(Math.max(0, p.bin), offs.length - 1)] : 0;
+    return {
+      ...p,
+      xMm: p.xMm + plateX + e,
+      yMm: p.yMm + e
+    };
+  });
+  const width = isSheets ? Math.max(1, ...plates.map((p) => p.x + p.w), (count - 1) * (L + g) + L) : L;
+  return { placements: out, plates, width, height: W, offsets: offs };
+}
+
+// src/app/editor/business/layout/params.ts
+function hash32(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+var TIME_PRESETS_BY_ENGINE = {
+  sparrow: [
+    ["fast", "\u5FEB\u901F", 150],
+    ["standard", "\u6807\u51C6", 300],
+    ["deep", "\u6DF1\u5EA6", 600]
+  ],
+  nestfab: [
+    ["fast", "\u5FEB\u901F", 30],
+    ["standard", "\u6807\u51C6", 60],
+    ["deep", "\u6DF1\u5EA6", 90]
+  ]
+};
+var TIME_PRESETS = TIME_PRESETS_BY_ENGINE.sparrow;
+
+// src/app/editor/business/layout/usageLedger.ts
+function ledgerRowHash(cells) {
+  const parts = [];
+  for (let i = 0; i < cells.length; i += 1) {
+    if (i === COL.utilization) continue;
+    parts.push(String(cells[i] ?? ""));
+  }
+  return hash32(parts.join(""));
+}
+function ledgerRequestOf(rows, selectedRids) {
+  const want = new Set(selectedRids);
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const r of rows) {
+    if (!want.has(r.rid) || seen.has(r.rid)) continue;
+    seen.add(r.rid);
+    out.push({ rid: r.rid, c: r.c.slice() });
+  }
+  return out;
+}
+function buildLedger(sent, resp) {
+  const hashByRid = new Map(sent.map((r) => [r.rid, ledgerRowHash(r.c)]));
+  const rows = {};
+  for (const e of resp.rows) {
+    if (!e.rid || !hashByRid.has(e.rid) || rows[e.rid]) continue;
+    rows[e.rid] = { ...e, rowHash: hashByRid.get(e.rid) };
+  }
+  return { v: 2, sheetSpec: resp.sheetSpec ?? null, rows };
+}
+function solveFromLedger(ledger, current, usage) {
+  if (!ledger || ledger.v !== 2 || !ledger.rows) {
+    return { ok: false, code: "noLedger", reason: "\u8FD9\u4EFD\u6392\u7248\u7ED3\u679C\u6CA1\u6709\u7528\u91CF\u8D26\u672C\uFF08\u6539\u9020\u524D\u6392\u7684\uFF09\uFF0C\u8BF7\u91CD\u65B0\u70B9\u300C\u6392\u7248\u300D" };
+  }
+  if (ledger.error) {
+    return { ok: false, code: "ledgerError", reason: `\u6392\u7248\u65F6\u6CA1\u53D6\u5230\u7528\u91CF\uFF1A${ledger.error}\u3002\u8BF7\u68C0\u67E5\u767B\u5F55/\u540E\u7AEF\u540E\u91CD\u65B0\u70B9\u300C\u6392\u7248\u300D` };
+  }
+  if (!(usage > 0)) {
+    return { ok: false, code: "usage", reason: "\u6392\u7248\u7528\u91CF\u4E3A 0\uFF08\u62FF\u4E0D\u5230\u5F20\u6570/\u957F\u5EA6/\u9762\u79EF\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387" };
+  }
+  const notCovered = [];
+  const changed = [];
+  const noUtil = [];
+  const failed = [];
+  let baseSum = 0;
+  let rowCount = 0;
+  let specMissingRows = 0;
+  current.forEach((r, i) => {
+    const n = i + 1;
+    const e = ledger.rows[r.rid];
+    if (!e) {
+      notCovered.push(n);
+      return;
+    }
+    if (e.rowHash !== ledgerRowHash(r.c)) {
+      changed.push(n);
+      return;
+    }
+    if (e.skipped) return;
+    if (!e.ok) {
+      if (e.code === "noUtil") noUtil.push(n);
+      else failed.push({ n, reason: e.reason ?? "\u7B97\u4E0D\u51FA\u7528\u91CF" });
+      return;
+    }
+    const u = Number(r.c[COL.utilization]);
+    if (!(Number.isFinite(u) && u > 0)) {
+      noUtil.push(n);
+      return;
+    }
+    baseSum += Number(e.base) || 0;
+    rowCount += 1;
+    if (e.specMissing) specMissingRows += 1;
+  });
+  const where = (ns) => ns.length <= 6 ? `\u7B2C ${ns.join("\u3001")} \u884C` : `\u7B2C ${ns.slice(0, 6).join("\u3001")} \u884C\u7B49 ${ns.length} \u884C`;
+  if (notCovered.length) {
+    return { ok: false, code: "notCovered", reason: `${where(notCovered)}\u4E0D\u5728\u8FD9\u6B21\u6392\u7248\u7684\u7528\u91CF\u8D26\u672C\u91CC\uFF0C\u8BF7\u91CD\u65B0\u70B9\u300C\u6392\u7248\u300D`, rows: notCovered };
+  }
+  if (changed.length) {
+    return { ok: false, code: "changed", reason: `${where(changed)}\u5728\u6392\u7248\u540E\u6539\u8FC7\uFF08\u5C3A\u5BF8/\u6570\u91CF/\u5907\u6CE8\u7B49\uFF09\uFF0C\u7528\u91CF\u5DF2\u5931\u6548\uFF0C\u8BF7\u91CD\u65B0\u70B9\u300C\u6392\u7248\u300D`, rows: changed };
+  }
+  if (noUtil.length) {
+    return { ok: false, code: "needsUtilInput", reason: `${where(noUtil)}\u6CA1\u586B\u300C\u5229\u7528\u7387\u300D\uFF1A\u53CD\u5199\u8981\u5148\u6709\u539F\u5229\u7528\u7387\u4F5C\u4F9D\u636E\uFF0C\u8BF7\u5148\u8865\u9F50`, rows: noUtil };
+  }
+  if (failed.length) {
+    const f = failed[0];
+    return { ok: false, code: "rowFailed", reason: `\u7B2C ${f.n} \u884C\u7B97\u4E0D\u51FA\u7528\u91CF\uFF1A${f.reason}`, rows: failed.map((x) => x.n) };
+  }
+  if (!(rowCount > 0) || !(baseSum > 0)) {
+    return { ok: false, code: "empty", reason: "\u8FD9\u6279\u884C\u6CA1\u6709\u53EF\u8BA1\u5165\u7684\u7528\u91CF\uFF08\u90FD\u4E3A\u7A7A\u884C\u6216\u6570\u91CF\u4E3A 0\uFF09" };
+  }
+  return { ok: true, util: baseSum / usage, baseSum, rowCount, specMissingRows };
+}
+
 // src/app/editor/business/layout/materialRules.ts
 var REMARK_DEFAULTS = {
   \u73AF\u4FDD\u677F\u6750: { v1: 1220, v2: 2440 },
@@ -2380,15 +2542,6 @@ function parseRemarkParams(remark, category) {
   const v2 = nums.length > 1 ? parseFloat(nums[1] ?? "") : 0;
   return { v1: v1 || d.v1 || 0, v2: v2 || d.v2 || 0, text };
 }
-function placeholdersOf(v1, v2) {
-  return {
-    fabricCoeff: (v1 || 1.4) - 0.01,
-    boardCoeff: (v1 || 1220) * (v2 || 2440) / 1e6,
-    spongeDivisor: 2e3 * (v1 || 1500) / 1e6,
-    leatherCoeff: 825 / ((v1 || 95) * 10),
-    woodLengthDiv: (v1 || 2e3) / 10
-  };
-}
 function materialKindOf(category) {
   const c = String(category ?? "").trim();
   if (/板材|封板|夹板/.test(c)) return "board";
@@ -2398,42 +2551,11 @@ function materialKindOf(category) {
   if (c === "\u6728\u65B9") return "wood";
   return "generic";
 }
+function isNestable2D(kind) {
+  return kind === "board" || kind === "sponge" || kind === "leather" || kind === "fabric";
+}
 function splitSize2(size) {
   return String(size ?? "").replace(/\s/g, "").split(/[*×/]/);
-}
-function netUsageOf(kind, row, ph) {
-  const seg = splitSize2(String(row[COL.size] ?? ""));
-  const lenCm = num2(seg[0]);
-  const widCm = num2(seg[1]);
-  const qty = num2(row[COL.qty]);
-  if (!(qty > 0)) return 0;
-  if (kind === "wood") {
-    if (!(lenCm > 0) || !(ph.woodLengthDiv > 0)) return 0;
-    return lenCm * qty / ph.woodLengthDiv;
-  }
-  if (kind === "generic") return qty;
-  if (!(lenCm > 0) || !(widCm > 0)) return 0;
-  return lenCm * widCm * qty / 1e4;
-}
-function actualUsageOf(kind, row, ph) {
-  const net = netUsageOf(kind, row, ph);
-  if (!(net > 0)) return 0;
-  const u = num2(row[COL.utilization]);
-  const util = u > 0 ? u : 1;
-  switch (kind) {
-    case "board":
-      return ph.boardCoeff > 0 ? net / ph.boardCoeff / util : 0;
-    case "sponge":
-      return ph.spongeDivisor > 0 ? net / ph.spongeDivisor / util : 0;
-    case "leather":
-      return ph.leatherCoeff > 0 ? net * 10.7 / ph.leatherCoeff / util : 0;
-    case "fabric":
-      return ph.fabricCoeff > 0 ? net / ph.fabricCoeff / util : 0;
-    case "wood":
-      return net / util;
-    default:
-      return net / util;
-  }
 }
 function materialDescOf(kind, row, ph) {
   const seg = splitSize2(String(row[COL.size] ?? ""));
@@ -2452,66 +2574,8 @@ function materialDescOf(kind, row, ph) {
 function widthOrZero(w) {
   return Number.isFinite(w) ? w : 0;
 }
-
-// src/app/editor/business/layout/util2d.ts
-var num3 = (v) => {
-  const n = parseFloat(String(v ?? ""));
-  return Number.isFinite(n) ? n : 0;
-};
-function placeholdersOfRow(category, row, sheetSpec) {
-  const p = parseRemarkParams(String(row[COL.remark] ?? ""), category);
-  const ph = placeholdersOf(p.v1, p.v2);
-  const L = num3(sheetSpec?.lengthMm);
-  const W = num3(sheetSpec?.widthMm);
-  if (materialKindOf(category) === "board" && L > 0 && W > 0) return { ...ph, boardCoeff: L * W / 1e6 };
-  return ph;
-}
-function actualUsageSumOf(category, rows, sheetSpec) {
-  const kind = materialKindOf(category);
-  let sum = 0;
-  for (const row of rows) sum += actualUsageOf(kind, row, placeholdersOfRow(category, row, sheetSpec));
-  return sum;
-}
-function actualUsageWeightedSumOf(category, rows, sheetSpec) {
-  const kind = materialKindOf(category);
-  let sum = 0;
-  for (const row of rows) {
-    const actual = actualUsageOf(kind, row, placeholdersOfRow(category, row, sheetSpec));
-    if (!(actual > 0)) continue;
-    const u = num3(row[COL.utilization]);
-    sum += actual * (u > 0 ? u : 1);
-  }
-  return sum;
-}
-function solveUtilization2D(input) {
-  const rows = input.rows ?? [];
-  const actualSum = actualUsageSumOf(input.category, rows, input.sheetSpec);
-  if (!(actualSum > 0)) {
-    return { ok: false, reason: "\u8BE5\u6876\u51C0\u7528\u91CF\u4E3A 0\uFF08\u5C3A\u5BF8\u7F3A\u5BBD/\u7F3A\u957F\u6216\u6570\u91CF\u4E3A 0\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387", actualSum };
-  }
-  const consume = num3(input.usage?.value);
-  if (!(consume > 0)) {
-    return { ok: false, reason: "\u6392\u7248\u7528\u91CF\u4E3A 0\uFF08\u62FF\u4E0D\u5230\u5F20\u6570/\u957F\u5EA6/\u9762\u79EF\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387", actualSum };
-  }
-  const missingUtilRows = [];
-  rows.forEach((row, i) => {
-    if (!(num3(row[COL.utilization]) > 0)) missingUtilRows.push(i + 1);
-  });
-  if (missingUtilRows.length) {
-    const n = missingUtilRows.length;
-    const where = missingUtilRows.length <= 6 ? `\u7B2C ${missingUtilRows.join("\u3001")} \u884C` : `\u7B2C ${missingUtilRows.slice(0, 6).join("\u3001")} \u884C\u7B49 ${n} \u884C`;
-    return {
-      ok: false,
-      reason: `\u6838\u5BF9\u8868\u6709 ${n} \u884C\u6CA1\u586B\u300C\u5229\u7528\u7387\u300D\uFF08${where}\uFF09\uFF1A\u53CD\u5199\u5229\u7528\u7387\u8981\u5148\u6709\u539F\u5229\u7528\u7387\u4F5C\u4F9D\u636E\uFF0C\u8BF7\u5148\u8865\u9F50\u518D\u6392\u7248`,
-      actualSum,
-      needsUtilInput: true,
-      missingUtilRows
-    };
-  }
-  const weightedSum = actualUsageWeightedSumOf(input.category, rows, input.sheetSpec);
-  const util = weightedSum / consume;
-  if (!(util > 0)) return { ok: false, reason: "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387", actualSum };
-  return { ok: true, util, actualSum };
+function bucketKeyOf(category, name, desc) {
+  return [category, name, desc].map((x) => String(x ?? "").trim()).join("|");
 }
 
 // src/app/editor/business/layout/usage.ts
@@ -3263,23 +3327,36 @@ var nestingProducer = (node, ctx) => {
         pushIssue(category, bName, bDesc, "usage", usage.reason);
         continue;
       }
-      const solved = solveUtilization2D({
-        category,
-        rows: rowsOfBucket.map((r) => r.c),
-        usage,
-        /* 板材：分子按排版板规格（结果冻结的排版卡参数），与分母同一把尺子（用户 2026-11-24 定稿）*/
-        sheetSpec: { lengthMm: Number(result.costproPlateL) || 0, widthMm: Number(result.costproPlateW) || 0 }
-      });
-      if (!solved.ok || !(solved.util > 0)) {
-        pushIssue(
-          category,
-          bName,
-          bDesc,
-          solved.needsUtilInput ? "needsUtilInput" : "notComputable",
-          solved.needsUtilInput ? `\u8FD9\u4E2A\u6876\u6709 ${solved.missingUtilRows?.length ?? 0} \u884C\u6CA1\u586B\u300C\u5229\u7528\u7387\u300D\uFF0C\u8981\u5148\u6709\u539F\u5229\u7528\u7387\u624D\u80FD\u53CD\u5199` : solved.reason ?? "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387"
-        );
+      const solved = solveFromLedger(result.usageLedger, rowsOfBucket, usage.value);
+      if (!solved.ok) {
+        pushIssue(category, bName, bDesc, solved.code === "needsUtilInput" ? "needsUtilInput" : "notComputable", solved.reason);
         continue;
       }
+      const ledgerSpec = result.usageLedger?.sheetSpec ?? null;
+      const specMismatch = (() => {
+        if (!ledgerSpec || materialKindOf(category) !== "board") return void 0;
+        const sheet = [ledgerSpec.lengthMm, ledgerSpec.widthMm].sort((a, b) => a - b);
+        const bad = [];
+        let remarkSpec = null;
+        rowsOfBucket.forEach((r, i) => {
+          const rp = parseRemarkParams(String(r.c[COL.remark] ?? ""), category);
+          const spec = [Number(rp.v1) || 0, Number(rp.v2) || 0].sort((a, b) => a - b);
+          if (!(spec[0] > 0 && spec[1] > 0)) return;
+          if (Math.abs(spec[0] - sheet[0]) > 0.5 || Math.abs(spec[1] - sheet[1]) > 0.5) {
+            bad.push(i + 1);
+            remarkSpec ??= [Number(rp.v1), Number(rp.v2)];
+          }
+        });
+        if (!bad.length || !remarkSpec) return void 0;
+        const ratio = sheet[0] * sheet[1] / (remarkSpec[0] * remarkSpec[1]);
+        return {
+          rows: bad,
+          remark: `${remarkSpec[0]}\xD7${remarkSpec[1]}`,
+          sheet: `${ledgerSpec.lengthMm}\xD7${ledgerSpec.widthMm}`,
+          /* 采用后 BOM 用量 ÷ 排版用量（>1 = BOM 偏多）*/
+          bomRatio: ratio
+        };
+      })();
       out.push({
         fromNodeId: node.id,
         fromPort: "usage",
@@ -3299,11 +3376,12 @@ var nestingProducer = (node, ctx) => {
           util: solved.util,
           /*
            * 排版用量（采购单位：张 / 米 / SF，随类别口径变）+ 它的算式。
-           * 利用率就是 solveUtilization2D 用它反推的，一起带给下游（用户 2026-11-12）。
+           * 利用率就是 solveFromLedger 用它反推的，一起带给下游（用户 2026-11-12）。
            */
           usage: usage.value,
           usageUnit: usage.unit,
-          usageFormula: usage.formula
+          ...specMismatch ? { specMismatch } : {},
+          usageFormula: `${usage.formula}\uFF5C\u5206\u5B50 \u03A3base ${solved.baseSum.toFixed(4)}\uFF08${solved.rowCount} \u884C\uFF09` + (solved.specMissingRows ? `\uFF5C\u26A0 ${solved.specMissingRows} \u884C\u5907\u6CE8\u6CA1\u5199\u89C4\u683C\uFF0C\u6309\u7C7B\u522B\u9ED8\u8BA4\u503C\u7B97` : "")
         }
       });
     }
@@ -3385,63 +3463,20 @@ function readLayoutUtil(sources) {
       continue;
     }
     const usage = Number(p?.usage);
+    const mm = p?.specMismatch;
+    const rowsText = mm && Array.isArray(mm.rows) ? mm.rows.length <= 6 ? `\u7B2C ${mm.rows.join("\u3001")} \u884C` : `\u7B2C ${mm.rows.slice(0, 6).join("\u3001")} \u884C\u7B49 ${mm.rows.length} \u884C` : "";
+    const pct = mm && Number(mm.bomRatio) > 0 ? Math.abs(Number(mm.bomRatio) - 1) * 100 : 0;
     suggestions.push({
       category,
       name,
       desc,
       util,
       usage: Number.isFinite(usage) && usage > 0 ? usage : 0,
-      formula
+      formula,
+      specWarning: mm ? `${rowsText}\u5907\u6CE8\u677F\u89C4\u683C ${mm.remark} \u4E0E\u6392\u7248\u677F ${mm.sheet} \u4E0D\u4E00\u81F4\uFF0C\u91C7\u7528\u540E BOM \u4F1A\u4E0E\u6392\u7248\u7528\u91CF\u76F8\u5DEE ${Number(pct.toFixed(2))}%\uFF08${Number(mm.bomRatio) > 1 ? "\u504F\u591A" : "\u504F\u5C11"}\uFF09\u3002\u8BF7\u628A\u5907\u6CE8\u6539\u6210\u6392\u7248\u677F\u89C4\u683C\u540E\u91CD\u65B0\u6392\u7248` : ""
     });
   }
   return { suggestions, issues };
-}
-
-// src/app/editor/business/layout/virtualStrip.ts
-var SHEET_GAP_MM = 100;
-function normalizePolygonToOrigin(points) {
-  if (!points.length) return [];
-  let minX = Infinity;
-  let minY = Infinity;
-  for (const [x, y] of points) {
-    if (Number.isFinite(x) && x < minX) minX = x;
-    if (Number.isFinite(y) && y < minY) minY = y;
-  }
-  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return [];
-  return points.map(([x, y]) => [x - minX, y - minY]);
-}
-function buildVirtualStrip(placements, mode, plateL, plateW, edge, sheetCount, perContainerW, offsets, nestOrders) {
-  const L = Math.max(1, plateL);
-  const W = Math.max(1, plateW);
-  const e = Math.max(0, edge);
-  const isSheets = mode === "sheets";
-  const usedMaxBin = placements.length ? Math.max(...placements.map((p) => p.bin)) : 0;
-  const count = Math.max(1, sheetCount, usedMaxBin + 1);
-  const g = SHEET_GAP_MM;
-  const srcW = (i) => {
-    const w = perContainerW?.[i];
-    return Number.isFinite(Number(w)) && Number(w) > 0 ? Number(w) : L;
-  };
-  const offs = isSheets ? Array.isArray(offsets) && offsets.length === count && offsets.every((v) => Number.isFinite(Number(v))) ? offsets.map(Number) : (() => {
-    const out2 = new Array(count).fill(0);
-    let cursor = 0;
-    for (const i of sheetDisplayOrder(nestOrders, count)) {
-      out2[i] = cursor;
-      cursor += srcW(i) + g;
-    }
-    return out2;
-  })() : [0];
-  const plates = isSheets ? Array.from({ length: count }, (_, i) => ({ index: i, x: offs[i], w: srcW(i), h: W })) : [{ index: 0, x: 0, w: L, h: W }];
-  const out = placements.map((p) => {
-    const plateX = isSheets ? offs[Math.min(Math.max(0, p.bin), offs.length - 1)] : 0;
-    return {
-      ...p,
-      xMm: p.xMm + plateX + e,
-      yMm: p.yMm + e
-    };
-  });
-  const width = isSheets ? Math.max(1, ...plates.map((p) => p.x + p.w), (count - 1) * (L + g) + L) : L;
-  return { placements: out, plates, width, height: W, offsets: offs };
 }
 
 // src/app/editor/business/layout/overlaps.ts
@@ -3837,6 +3872,239 @@ function normalizeOutcome(resultRaw, ctx, ridByIndex) {
   };
 }
 
+// src/app/editor/business/layout/buckets.ts
+function filterBuckets(groups, excluded) {
+  if (!excluded || excluded.length === 0) return groups;
+  const set = new Set(excluded);
+  return groups.filter((g) => !set.has(g.key));
+}
+function isExcluded(excluded, key) {
+  return (excluded ?? []).includes(key);
+}
+function pickRows(groups, selection) {
+  if (!selection || Object.keys(selection).length === 0) return groups;
+  return groups.map((g) => {
+    const list = selection[g.key];
+    if (!Array.isArray(list)) return g;
+    const set = new Set(list);
+    const parts = g.parts.filter((p) => set.has(p.rid));
+    if (parts.length === g.parts.length) return g;
+    return { ...g, parts };
+  });
+}
+
+// src/app/editor/business/layout/contourParts.ts
+var CURVE_STEPS = 4;
+var num3 = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+function bboxOf(points) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of points) {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  if (!Number.isFinite(minX)) return { minX: 0, minY: 0, w: 0, h: 0 };
+  return { minX, minY, w: maxX - minX, h: maxY - minY };
+}
+function sampleSegment(a, b, steps) {
+  const hox = num3(a.handleOut?.x);
+  const hoy = num3(a.handleOut?.y);
+  const hix = num3(b.handleIn?.x);
+  const hiy = num3(b.handleIn?.y);
+  const hasCp1 = hox !== 0 || hoy !== 0;
+  const hasCp2 = hix !== 0 || hiy !== 0;
+  if (!hasCp1 && !hasCp2) return [];
+  const cp1 = hasCp1 ? { x: a.x + hox, y: a.y + hoy } : { x: a.x, y: a.y };
+  const cp2 = hasCp2 ? { x: b.x + hix, y: b.y + hiy } : { x: b.x, y: b.y };
+  const out = [];
+  for (let i = 1; i < steps; i += 1) {
+    const t = i / steps;
+    const mt = 1 - t;
+    out.push([
+      mt * mt * mt * a.x + 3 * mt * mt * t * cp1.x + 3 * mt * t * t * cp2.x + t * t * t * b.x,
+      mt * mt * mt * a.y + 3 * mt * mt * t * cp1.y + 3 * mt * t * t * cp2.y + t * t * t * b.y
+    ]);
+  }
+  return out;
+}
+function flattenContour(points) {
+  const list = Array.isArray(points) ? points : [];
+  const n = list.length;
+  if (n < 3) return [];
+  const out = [];
+  for (let i = 0; i < n; i += 1) {
+    const a = list[i];
+    const b = list[(i + 1) % n];
+    if (!a || !b) continue;
+    out.push([num3(a.x), num3(a.y)]);
+    out.push(...sampleSegment({ x: num3(a.x), y: num3(a.y), handleOut: a.handleOut }, { x: num3(b.x), y: num3(b.y), handleIn: b.handleIn }, CURVE_STEPS));
+  }
+  return out;
+}
+function contourToPart(c) {
+  if (!c) return null;
+  if (c.visible === false) return null;
+  const flat = flattenContour(c.points);
+  if (flat.length < 3) return null;
+  const raw = flat.map(([x, y]) => [x, -y]);
+  const rbb = bboxOf(raw);
+  if (!(rbb.w > 0) || !(rbb.h > 0)) return null;
+  const targetWmm = num3(c.physicalWidth);
+  const k = targetWmm > 0 ? targetWmm / rbb.w : 1;
+  const scaled = raw.map(([x, y]) => [(x - rbb.minX) * k, (y - rbb.minY) * k]);
+  const sbb = bboxOf(scaled);
+  if (!(sbb.w > 0) || !(sbb.h > 0)) return null;
+  return {
+    /* 匹配核对表「子部件名称」列（DXF 那条路用的是 pieceName，同名同口径）*/
+    pieceName: String(c.partName || c.label || "").trim(),
+    partRowId: String(c.partRowId ?? "").trim(),
+    sizeCm: String(c.sizeText ?? ""),
+    /* 材质标记：源项目从 partName/label 取 "9MM" 这类；我们只作参考，不参与分桶 */
+    material: String(c.partCategory ?? "").trim(),
+    spec: String(c.partCategory ?? "").trim(),
+    qty: Math.max(1, Math.round(num3(c.copyCount) || 1)),
+    points: scaled,
+    wMm: sbb.w,
+    hMm: sbb.h,
+    /* 外接矩形面积（与 DXF 同口径，源项目 :148）*/
+    areaM2: sbb.w * sbb.h / 1e6
+  };
+}
+function contoursToParts(list) {
+  const arr = Array.isArray(list) ? list : [];
+  const out = [];
+  for (const c of arr) {
+    const p = contourToPart(c);
+    if (p) out.push(p);
+  }
+  return out;
+}
+
+// src/app/editor/business/flow/queries.ts
+function sourcesAtPortOf(nodes, connections, nodeId, portId) {
+  return sourcesAtPort(nodes, connections, nodeId, SOURCE_PRODUCERS, portId);
+}
+function sourcesAtPortsOf(nodes, connections, nodeId, portIds) {
+  return sourcesAtPorts(nodes, connections, nodeId, SOURCE_PRODUCERS, portIds);
+}
+function layoutModelOf(nodes, connections, nodeId) {
+  const rowSources = sourcesAtPortsOf(nodes, connections, nodeId, LAYOUT_ROW_PORTS);
+  const geoSources = sourcesAtPortOf(nodes, connections, nodeId, "parts");
+  const geoByName = /* @__PURE__ */ new Map();
+  const geoByRid = /* @__PURE__ */ new Map();
+  let sawDxf = false;
+  let sawContour = false;
+  let unboundContours = 0;
+  const hiddenRids = /* @__PURE__ */ new Set();
+  for (const s of geoSources) {
+    if (s.sourceKind === "dxf") {
+      const payload = s.payload;
+      for (const part of payload.parts ?? []) {
+        const name = String(part?.pieceName ?? "").trim();
+        const points = part?.points;
+        if (!name || !Array.isArray(points) || points.length < 3) continue;
+        if (!geoByName.has(name)) geoByName.set(name, { points });
+      }
+      if ((payload.parts ?? []).length) sawDxf = true;
+    } else if (s.sourceKind === "parts") {
+      const payload = s.payload;
+      for (const c of payload.contours ?? []) {
+        const hid = String(c.partRowId ?? "").trim();
+        if (c?.visible === false && hid) hiddenRids.add(hid);
+      }
+      const parts = contoursToParts(payload.contours);
+      let unboundHere = 0;
+      for (const part of parts) {
+        if (part.points.length < 3) continue;
+        const rid = String(part.partRowId ?? "").trim();
+        if (rid && !geoByRid.has(rid)) geoByRid.set(rid, { points: part.points });
+        if (!rid) unboundHere += 1;
+      }
+      unboundContours += unboundHere;
+      if (parts.length) sawContour = true;
+    }
+  }
+  const seenRowRids = /* @__PURE__ */ new Set();
+  const groups = /* @__PURE__ */ new Map();
+  let hasRows = false;
+  const skipped = { wood: 0, unnested: 0 };
+  for (const s of rowSources) {
+    if (s.sourceKind !== "rows") continue;
+    hasRows = true;
+    const payload = s.payload;
+    const cells = payload.c ?? [];
+    const rid = String(payload.rid ?? s.identity);
+    const partKey = String(payload.partKey ?? "").trim();
+    const category = String(cells[COL.category] ?? "").trim() || "\u672A\u5206\u7C7B";
+    const name = String(cells[COL.name] ?? "").trim();
+    const partName = String(cells[COL.subPart] ?? "").trim();
+    const size = String(cells[COL.size] ?? "").trim();
+    const qty = Math.max(1, Math.round(Number(cells[COL.qty]) || 1));
+    const remark = String(cells[COL.remark] ?? "");
+    const kind = materialKindOf(category);
+    if (!isNestable2D(kind)) {
+      if (kind === "wood") skipped.wood += 1;
+      else skipped.unnested += 1;
+      continue;
+    }
+    const rp = parseRemarkParams(remark, category);
+    const desc = materialDescOf(kind, cells, rp);
+    const key = bucketKeyOf(category, name, desc);
+    const hit = geoByRid.get(rid) ?? (partKey ? geoByRid.get(partKey) : void 0) ?? (partName ? geoByName.get(partName) : void 0);
+    let group = groups.get(key);
+    if (!group) {
+      group = { key, category, name, desc, parts: [], rows: [], totalQty: 0, missingGeo: 0 };
+      groups.set(key, group);
+    }
+    if (!seenRowRids.has(`${key}\0${rid}`)) {
+      seenRowRids.add(`${key}\0${rid}`);
+      group.rows.push({ rid, c: cells.slice() });
+    }
+    group.parts.push({
+      rid,
+      name,
+      size,
+      qty,
+      points: hit ? hit.points : null,
+      ...hit?.pieceKey ? { pieceKey: hit.pieceKey } : {},
+      ...hit ? {} : {
+        missingReason: hiddenRids.has(rid) || partKey && hiddenRids.has(partKey) ? "hidden" : sawContour ? "unbound" : "noMatch"
+      }
+    });
+    group.totalQty += qty;
+    if (!hit) group.missingGeo += 1;
+  }
+  const geometryFrom = sawDxf && sawContour ? "mixed" : sawDxf ? "dxf" : sawContour ? "contour" : "none";
+  const allGroups = [...groups.values()].sort((a, b) => a.category.localeCompare(b.category, "zh-CN"));
+  const self2 = nodes.find((n) => n.id === nodeId);
+  const selfBiz = businessOf(self2 ?? {})?.layout;
+  const excludedKeys = selfBiz?.excludedBuckets;
+  const rowSelection = selfBiz?.rowSelection;
+  const visibleGroups = filterBuckets(allGroups, excludedKeys);
+  return {
+    groups: pickRows(visibleGroups, rowSelection),
+    /**
+     * ★ 2026-11-15：给"行勾选器"用的桶 —— 已按桶排除过滤，但**行没裁**。
+     *   与 excludedGroups 同一个道理：UI 需要看见全貌，执行只吃 groups。
+     *   ⚠ 除了勾选器，任何计算都不许消费这个字段（否则行级选择形同虚设）。
+     */
+    pickerGroups: visibleGroups,
+    excludedGroups: allGroups.filter((g) => isExcluded(excludedKeys, g.key)),
+    skippedRows: skipped,
+    unboundContours,
+    hasRows,
+    hasGeometry: sawDxf || sawContour,
+    geometryFrom
+  };
+}
+
 // scripts/assert-layout-util-contract.ts
 var pass = 0;
 var fail2 = 0;
@@ -3854,6 +4122,23 @@ var FIX = JSON.parse(
 var clone = (v) => JSON.parse(JSON.stringify(v));
 var layoutOf = (g) => g.nodes.find((n) => n.params?.business?.layout?.results);
 var produce = (g) => SOURCE_PRODUCERS.get("nesting")(layoutOf(g), { nodes: g.nodes, connections: g.connections, producers: SOURCE_PRODUCERS });
+function withLedger(g, netUsageOfRows2) {
+  const lay = layoutOf(g);
+  if (!lay) return g;
+  const results = lay.params.business.layout.results;
+  for (const key of Object.keys(results)) {
+    const rows = layoutModelOf(g.nodes, g.connections, lay.id).groups.find((x) => x.key === key)?.rows ?? [];
+    if (!rows.length) continue;
+    const selected = Array.isArray(results[key].selectedRids) ? results[key].selectedRids : rows.map((r) => r.rid);
+    const sent = ledgerRequestOf(rows, selected);
+    const L = Number(results[key].costproPlateL) || 0;
+    const W = Number(results[key].costproPlateW) || 0;
+    results[key].usageLedger = buildLedger(sent, netUsageOfRows2(sent, { sheetSpec: L > 0 && W > 0 ? { lengthMm: L, widthMm: W } : void 0 }));
+  }
+  return g;
+}
+var { netUsageOfRows } = await import("../../CostPro-Backend-V2/src/services/engineNetUsageService.js");
+for (const k of Object.keys(FIX)) withLedger(FIX[k], netUsageOfRows);
 var payloads = (g) => produce(g).map((s) => s.payload);
 var firstResult = (g) => Object.values(layoutOf(g).params.business.layout.results)[0];
 var OLD_PLATE = [

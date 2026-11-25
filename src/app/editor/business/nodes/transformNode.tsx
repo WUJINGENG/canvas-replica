@@ -384,6 +384,12 @@ export function TransformNode({ node }: NodeBodyProps) {
                                                 {adopted ? "已采用" : "采用"}
                                             </button>
                                         </div>
+                                        {/* 备注板规格 ≠ 排版板：采用后 BOM 会与排版用量对不上（只提示，不拦采用）*/}
+                                        {g.specWarning ? (
+                                            <div className="tf-note" style={{ color: "var(--warning, #b7791f)" }} {...V}>
+                                                ⚠ {g.specWarning}
+                                            </div>
+                                        ) : null}
                                     </div>
                                 );
                             })}

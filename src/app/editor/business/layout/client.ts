@@ -12,11 +12,12 @@
  *   源项目 solver.worker.ts 本来就是三段：doStart(通信) / buildVirtualStrip(摆位) / sheetsMeta(统计)。
  *   混在一个 617 行文件里时，坐标口径一改就不知道影响谁；拆开后每段都能被纯函数断言覆盖。
  */
-import { streamNesting } from "../../../platform/backend";
+import { requestBase, streamNesting } from "../../../platform/backend";
 import type { NestingOutcome, NestingPreview, NestingRequest, NestingUiState } from "./types";
 import { normalizePreview, normalizeOutcome, resultLikeOfEvent, stripContextOf } from "./place";
 import type { StripContext } from "./place";
 import type { RawEventRecord } from "./parse";
+import type { BucketRow, LedgerRow, UsageLedger } from "./usageLedger";
 
 /* 对外接口保持不变（原先从 client 导入的调用方无需改动）*/
 export { normalizePreview, normalizeOutcome, stripContextOf };
@@ -135,4 +136,37 @@ export function startNesting(
 
 export function isRunning(state: NestingUiState | undefined): state is Extract<NestingUiState, { status: "running" }> {
     return state?.status === "running";
+}
+
+/* ══════════════ 用量账本（2026-11-24）══════════════ */
+
+/**
+ * 取用量账本（后端 `POST /api/v2/engine/net-usage`；契约唯一定义在后端 engineNetUsageController.js）。
+ *
+ * 前端不再持有任何物料用量公式 —— 净用量/系数/挖空扣减的唯一 owner 是后端引擎，
+ * 且后端与核算走同一个 calculateValueRow（板面积来源 sheetSpec 是它的正式参数）。
+ *
+ * @param rows      本次送排的行（带 rid；用 usageLedger.ledgerRequestOf 生成）
+ * @param sheetSpec 本次排版的板规格（**本次请求参数**，不是旧结果）；不规则容器/卷材不传
+ */
+export async function fetchUsageLedger(
+    rows: readonly BucketRow[],
+    opts: { sheetSpec?: { lengthMm: number; widthMm: number }; requireSpec?: boolean } = {},
+): Promise<{ rows: LedgerRow[]; sheetSpec: UsageLedger["sheetSpec"] }> {
+    const res = await requestBase<{ success: boolean; message?: string; data?: { rows: LedgerRow[]; sheetSpec: UsageLedger["sheetSpec"] } }>(
+        "/api/v2",
+        "/engine/net-usage",
+        {
+            method: "POST",
+            body: JSON.stringify({
+                rows: rows.map((r) => ({ rid: r.rid, c: r.c })),
+                requireSpec: !!opts.requireSpec,
+                ...(opts.sheetSpec ? { sheetSpec: opts.sheetSpec } : {}),
+            }),
+        },
+    );
+    if (!res || !res.success || !res.data || !Array.isArray(res.data.rows)) {
+        throw new Error(res?.message || "用量接口没有返回结果");
+    }
+    return { rows: res.data.rows, sheetSpec: res.data.sheetSpec ?? null };
 }

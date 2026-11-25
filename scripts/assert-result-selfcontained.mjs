@@ -88,6 +88,18 @@ const results = {
         costproPlateL: 2440, // 那次排版用的板长
         costproPlates: [{ usedMm: 1175, utilization: 36.06, fillDensity: 75.52, nestLengthMm: 1165 }],
         placements: [],
+        /*
+         * ★ 2026-11-24 迁移：result 必须带 netUsage（引擎净用量）。
+         *   改造前反写分子由 producer 内部现算；改造后来自引擎、随结果落库。
+         *   本节验证的是「改界面参数反写不能变」，与具体数值无关，
+         *   给一份固定的引擎值即可 —— 若 producer 还偷偷读界面值，这个断言照样会红。
+         */
+        netUsage: {
+            ok: true,
+            rows: [{ ok: true, netUsage: 0.6, actualUsage: 0.75, unit: "\u5f20", hollow: false, specMissing: false }],
+            summary: { count: 1, netTotal: 0.6, actualTotal: 0.75, hollowRows: 0, specMissingRows: 0, problems: 0 },
+            problems: [],
+        },
     },
 };
 

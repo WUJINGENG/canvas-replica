@@ -20,6 +20,9 @@ import { normalizeOutcome, resultLikeOfEvent, stripContextOf } from "@/app/edito
 import type { NestingRequest } from "@/app/editor/business/layout/types";
 import { nestLabelOf, sheetDisplayOrder } from "@/app/editor/business/layout/metrics";
 import { COL } from "@/app/editor/business/reviewRows";
+/* ★ 2026-11-24：分桶（拿每桶的原始行）—— 给 result 注入引擎净用量要用 */
+import { layoutModelOf } from "@/app/editor/business/flow/queries";
+import { buildLedger, ledgerRequestOf } from "@/app/editor/business/layout/usageLedger";
 
 let pass = 0;
 let fail = 0;
@@ -40,6 +43,33 @@ const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 const layoutOf = (g: Graph) => g.nodes.find((n) => n.params?.business?.layout?.results);
 const produce = (g: Graph): FlowSource[] =>
     SOURCE_PRODUCERS.get("nesting")!(layoutOf(g), { nodes: g.nodes, connections: g.connections, producers: SOURCE_PRODUCERS } as never);
+
+/**
+ * ★ 2026-11-24：给 fixture 的每份 result 注入**用量账本**（与 EditorStage.startNesting 同一套构造）。
+ *   · 行 = 该桶的原始行，按本份结果的 selectedRids 过滤（缺字段 = 当时整桶都排）
+ *   · 板规格 = 这份结果的板（fixture 里它就是当次请求参数）
+ *   · 用量直接调后端引擎服务 —— 测试里不重造任何物料公式
+ */
+function withLedger(g: Graph, netUsageOfRows: (rows: { rid: string; c: string[] }[], o?: object) => any): Graph {
+    const lay = layoutOf(g);
+    if (!lay) return g;
+    const results = lay.params.business.layout.results as Record<string, any>;
+    for (const key of Object.keys(results)) {
+        const rows = layoutModelOf(g.nodes as never, g.connections as never, lay.id).groups.find((x) => x.key === key)?.rows ?? [];
+        if (!rows.length) continue;
+        const selected: string[] = Array.isArray(results[key].selectedRids) ? results[key].selectedRids : rows.map((r) => r.rid);
+        const sent = ledgerRequestOf(rows, selected);
+        const L = Number(results[key].costproPlateL) || 0;
+        const W = Number(results[key].costproPlateW) || 0;
+        results[key].usageLedger = buildLedger(sent, netUsageOfRows(sent as never, { sheetSpec: L > 0 && W > 0 ? { lengthMm: L, widthMm: W } : undefined }));
+    }
+    return g;
+}
+
+/* 动态 import：引擎服务用 createRequire 加载 dist-engine，静态 import 会被提升到 __dirname 之前 */
+const { netUsageOfRows } = await import("../../CostPro-Backend-V2/src/services/engineNetUsageService.js");
+for (const k of Object.keys(FIX)) withLedger(FIX[k], netUsageOfRows);
+
 const payloads = (g: Graph) => produce(g).map((s) => s.payload as LayoutUtilPayload);
 const firstResult = (g: Graph) => Object.values<any>(layoutOf(g).params.business.layout.results)[0];
 
