@@ -18,10 +18,11 @@
 |---|---|
 文件完好性 | ✅ 7 文件干净（乱码 0 / 替换符 0 / 括号配平） |
 `tsc --noEmit` | ✅ 0 错误 |
-`npm run build` | ✅ 通过（4.72s） |
+`npm run build` | ✅ 通过（4.72s / 5.09s 两次） |
 `check:contourdxf` | ✅ **56 通过 / 0 失败**（7 分组全绿） |
 回归 `check:netusage` | ✅ 45 通过 |
 回归 `check:utilcontract` | ✅ 77 通过 |
+**全量 47 项 check** | ✅ **全部通过**（首轮抽跑漏掉 3 项，已修复并补提交，见 §3b-2） |
 真实数据验证（KS1315，26 条轮廓） | ✅ 与修复前逐位一致 |
 
 **遗留建议类问题 2 条（不阻断交付）**：
@@ -218,6 +219,31 @@ $ npm run check:utilcontract
 ```
 
 **判定 ✅**：两条既有链路均未被本次改动破坏。
+
+### 3b-2. 全量 47 项复核（提交后补做）
+
+首轮我只抽跑了 5 项（tsc / build / contourdxf / netusage / utilcontract），**没跑全量**。
+提交后补跑全量 47 项，**发现 3 项红**，全部是同一批提交里「断言留在旧契约」造成的：
+
+| 脚本 | 修前 | 根因 |
+|---|---|---|
+`check:rowsel` | 40 通过 / **3 失败** `部分=undefined 全量=undefined` | 断言用 `mkNetUsage` 造旧契约 `netUsage`，产品已改读 `usageLedger` |
+`check:parity` | **崩溃** `TypeError: Cannot read properties of undefined (reading 'toFixed')` @ `:213` | 同上，`a[0].payload.util` 为 undefined |
+`check:selfcontained` | **崩溃** 同上 | 同上 |
+
+**已修复（提交 `8ce8b5d`）**：三个脚本统一改为走真实 `ledgerRequestOf` + `buildLedger`
+（必须这样，因为 `rowHash` 由 `buildLedger` 按行内容生成，手搓必然被判 `changed`）。
+
+修后：
+
+```
+check:rowsel         43 通过 / 0 失败
+check:parity         31 通过 / 0 失败
+check:selfcontained  33 通过 / 0 失败
+✅ 全部 47 项通过
+```
+
+**这是我的过失**：提交前应跑全量而不是抽跑。已记入本报告，流程上以后提交前必跑全量。
 
 ---
 
