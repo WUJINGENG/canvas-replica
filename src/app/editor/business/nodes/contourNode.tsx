@@ -40,7 +40,7 @@ import { extractContoursIntoNode } from "../contour/extract";
 import { allContours, frameIdOf, frameLabelOf, frameOfContour, framesKeyOf, framesOf, summarizeFrames, withFrameContours , hasImageUnderlay } from "../contour/frames";
 import { alignContourAtPoint } from "../contour/align";
 import { contourMismatchOf, rowsGroupsOf, sourcesOfNode } from "../flow/queries";
-import { bindingStateOf, bindTotalOf, manualBindPatch } from "../contour/row-binding";
+import { bindingStateOf, manualBindPatch } from "../contour/row-binding";
 import { findPart, mergePartRows, partBreakdownText, type MergedPart } from "../rowParts";
 import { C_NAME, C_QTY, C_SIZE } from "../contour/algo/aiRead";
 import { contourPathD, contourThumbViewBox } from "../contour/render";
@@ -51,6 +51,10 @@ import type { ConnectionModel } from "../../nodes/demoConnections";
 import type { ContourData } from "../contour/algo/contourPipeline";
 import type { BusinessContourFrame, BusinessContourSource } from "../types";
 import { buildSynthContours, planSynthFrames } from "../contour/synthFromRows";
+/* ★ 2026-11-25 导出 DXF（只读旁路：不写节点、不影响排版）—— 设计见 docs/轮廓卡导出DXF-设计方案.md */
+import { exportContourDxf, planSummary, STRETCH_WARN } from "../contour/export/exportContourDxf";
+/* ★ 2026-11-25 外接矩形行加比例对比（与导出拉伸提示同一套几何与阈值）*/
+import { aspectCheckOf } from "../contour/export/geometry";
 
 /**
  * 描边/填充色板已改为**令牌色**（见 render.ts 的 CONTOUR_COLOR_TOKENS）。
@@ -105,6 +109,8 @@ function bindText(contour: ContourData, rows: Parameters<typeof bindingStateOf>[
     const stored = Number(contour.copyCount ?? 1) || 1;
     if (state.state === "unbound") return { text: "未配对", tone: "muted", qty: stored };
     if (state.state === "stale") return { text: "行已失效", tone: "warn", qty: stored };
+    /* ★ 2026-11-24 隐藏的轮廓不进排样（contourParts.ts：visible=false 直接丢弃）→ 不能显示成普通「已绑」 */
+    if (contour.visible === false) return { text: "已绑·隐藏", tone: "warn", qty: state.part?.total ?? stored };
     return { text: state.part && state.part.rows.length > 1 ? `已绑 ${state.part.rows.length} 行` : "已绑", tone: "ok", qty: state.part?.total ?? stored };
 }
 
@@ -149,6 +155,31 @@ export function ContourNode({ node }: NodeBodyProps) {
     const [aspectLocked, setAspectLocked] = useState(true);
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState("");
+    const [exporting, setExporting] = useState(false);
+
+    /**
+     * 导出 DXF：**全部帧**的轮廓一起导（用户 2026-11-25 定）。
+     *   · 只读动作 → 不看 editable（与 BOM 导出一致：只读画布也能导）
+     *   · 型号取画布级身份（BOM 同源 doc.canvasIdentity），只用于 ZIP 名
+     *   · 取消另存为 = 正常操作，不提示失败
+     */
+    const onExportDxf = async () => {
+        if (exporting) return;
+        setExporting(true);
+        try {
+            const res = await exportContourDxf(contours, { modelNumber: doc.canvasIdentity?.modelNumber ?? "", areaUnit: "m2" });
+            if (res.canceled) return;
+            if (res.error) setNotice(`导出失败：${res.error}`);
+            else setNotice(planSummary(res.plan));
+        } catch (e) {
+            setNotice(`导出失败：${(e as Error)?.message || e}`);
+        } finally {
+            setExporting(false);
+        }
+    };
+    const exportableCount = contours.filter(
+        (c) => c.visible !== false && (Number(c.physicalWidth) || 0) > 0 && (Number(c.physicalHeight) || 0) > 0,
+    ).length;
 
     const port = useMemo(() => ({ updateNode: doc.updateNode }), [doc]);
 
@@ -185,6 +216,16 @@ export function ContourNode({ node }: NodeBodyProps) {
     const staleCount = useMemo(
         () => contours.filter((c) => bindingStateOf(c, rows as never).state === "stale").length,
         [contours, rows],
+    );
+    /**
+     * ★ 2026-11-24 标题「已绑 x/N」实时算（与列表每条的「已绑」同一判据 bindingStateOf）。
+     *   原来读 activeFrame.bindSummary —— 只在提取后自动配对时写一次，手动绑定不更新，
+     *   于是列表全「已绑」、标题还停在 3/7。分母 = 本帧轮廓条数（用户定稿）。
+     */
+    const boundInFrame = useMemo(
+        /* 隐藏的不算（它不进排样，算进去会再次出现"标题全绑、排版缺几何"）*/
+        () => frameContours.filter((c) => c.visible !== false && bindingStateOf(c, rows as never).state === "ok").length,
+        [frameContours, rows],
     );
 
     /* ── 写节点（都走 doc.updateNode 单入口；按帧定位，不跨帧写）── */
@@ -736,7 +777,7 @@ export function ContourNode({ node }: NodeBodyProps) {
                         <Block
                             icon={CONTOUR_ICONS.LAYERS}
                             title="轮廓"
-                            extra={`${frameContours.length} 条${frames.length > 1 ? ` · 共 ${stats.contours}` : ""}${activeFrame?.bindSummary ? ` · 已绑 ${activeFrame.bindSummary.paired}/${bindTotalOf(activeFrame.bindSummary)}` : ""}`}
+                            extra={`${frameContours.length} 条${frames.length > 1 ? ` · 共 ${stats.contours}` : ""}${rows.length && frameContours.length ? ` · 已绑 ${boundInFrame}/${frameContours.length}` : ""}`}
                             open={openLayers}
                             onToggle={() => setOpenLayers((v) => !v)}
                         >
@@ -829,7 +870,28 @@ export function ContourNode({ node }: NodeBodyProps) {
                                         <span {...V}>核对表尺寸</span>
                                         <b {...V}>{String((active as { sizeText?: string }).sizeText ?? "").trim() || "—"}</b>
                                         <span {...V}>外接矩形</span>
-                                        <b {...V}>{contourRectText(active)}</b>
+                                        {(() => {
+                                            /*
+                                             * 用户 2026-11-25：px 保留（rect 是底图像素，没有独立的 px→mm 比例可换算），
+                                             * 旁边给「图形长短比 vs 卡上长短比」，偏差 > 2% 标 ⚠ —— 与导出拉伸提示同口径。
+                                             */
+                                            const chk = aspectCheckOf(active);
+                                            if (!chk) return <b {...V}>{contourRectText(active)}</b>;
+                                            const px = `${Math.round(chk.pxW * 10) / 10} × ${Math.round(chk.pxH * 10) / 10} px`;
+                                            const shape = chk.shapeRatio.toFixed(2);
+                                            if (chk.cardRatio == null) return <b {...V}>{`${px} · 比例 ${shape}（卡上未填宽/高）`}</b>;
+                                            const card = chk.cardRatio.toFixed(2);
+                                            const bad = (chk.stretch ?? 0) > STRETCH_WARN;
+                                            return (
+                                                <b
+                                                    className={bad ? "warn" : undefined}
+                                                    title={bad ? "卡上宽/高的长短比与图形本身不一致：导出时外框按卡上宽×高，形状会被拉伸。请核对宽/高 mm" : "卡上宽/高与图形比例一致"}
+                                                    {...V}
+                                                >
+                                                    {`${px} · 比例 ${shape}（卡上 ${card} ${bad ? `⚠ 差 ${((chk.stretch ?? 0) * 100).toFixed(1)}%` : "✓"}）`}
+                                                </b>
+                                            );
+                                        })()}
                                         {String((active as { sizeHint?: string }).sizeHint ?? "").trim() ? (
                                             <em className="warn" {...V}>{String((active as { sizeHint?: string }).sizeHint)}</em>
                                         ) : null}
@@ -924,6 +986,23 @@ export function ContourNode({ node }: NodeBodyProps) {
                     >
                         <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.RUN }} {...V} />
                         <b {...V}>{alignMode === "auto" ? "自动" : "手动"}</b>
+                    </button>
+                    <button
+                        type="button"
+                        className="generation-card-run"
+                        disabled={busy || exporting || exportableCount === 0}
+                        title={
+                            exportableCount === 0
+                                ? contours.length
+                                    ? "没有可导出的轮廓：轮廓被隐藏，或没填「宽/高 mm」"
+                                    : "还没有轮廓：先提取或生成"
+                                : `导出 DXF（${exportableCount} 条，全部图）：按物料名称分文件，外框 = 卡上的宽×高 mm；多个文件打包成 型号.zip`
+                        }
+                        onClick={() => void onExportDxf()}
+                        {...V}
+                    >
+                        <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.RUN }} {...V} />
+                        <b {...V}>{exporting ? "导出中…" : "导出 DXF"}</b>
                     </button>
                 </span>
             }
