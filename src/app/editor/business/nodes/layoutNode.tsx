@@ -457,7 +457,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
      * 位置改动是安全的：它只表达"我想把这个件挪一点"，账上的面积/利用率不变。
      */
     const movePlacements = useCallback(
-        (moves: { key: string; xMm: number; yMm: number }[]) => {
+        (moves: { key: string; xMm: number; yMm: number; angleDeg?: number }[]) => {
             if (!group || !moves.length) return;
             const resKey = group.key;
             doc.updateNode(node.id, (cur) => {
@@ -469,9 +469,10 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 const placements = res.placements.map((p) => {
                     const mv = byKey.get(`${p.rid}-${p.copyIndex}-${p.bin}`);
                     if (!mv) return p;
-                    if (mv.xMm === p.xMm && mv.yMm === p.yMm) return p;
+                    const angleDeg = mv.angleDeg ?? p.angleDeg;
+                    if (mv.xMm === p.xMm && mv.yMm === p.yMm && angleDeg === p.angleDeg) return p;
                     touched = true;
-                    return { ...p, xMm: mv.xMm, yMm: mv.yMm };
+                    return { ...p, xMm: mv.xMm, yMm: mv.yMm, angleDeg };
                 });
                 if (!touched) return cur;
                 return withBusiness(cur, {
@@ -481,7 +482,28 @@ export function LayoutNode({ node }: NodeBodyProps) {
         },
         [doc, group, node.id],
     );
-    /** 运行中的中间解（后端边算边推，画布据此"边排边看"）*/
+    const orientationOf = useCallback(
+        (rid: string) => {
+            for (const g of model.pickerGroups) {
+                const part = g.parts.find((item) => item.rid === rid);
+                if (part?.orientation) return part.orientation;
+            }
+            return group?.parts.find((item) => item.rid === rid)?.orientation ?? null;
+        },
+        [model.pickerGroups, group],
+    );
+    const locatePart = useCallback(
+        (rid: string) => {
+            setOpenParts(true);
+            pickPart(rid);
+            requestAnimationFrame(() => {
+                const el = document.querySelector(`[data-part-rid="${CSS.escape(rid)}"]`);
+                (el as HTMLElement | null)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+            });
+        },
+        [pickPart],
+    );
+    /** 运行中的中间解（后端边算边推，画布据此“边排边看”）*/
     /**
      * 下传给画布的 live 帧。
      * ★ frozen=true（用户点了「最佳效果」）时**不下传** —— LayoutStage 的取数优先级是
@@ -633,6 +655,12 @@ export function LayoutNode({ node }: NodeBodyProps) {
                     onMovePlacements={movePlacements}
                     linkedRids={linkedRids}
                     onPickPart={pickPart}
+                    partActions={{
+                        orientationOf,
+                        onSetOrientation: setPartOverride,
+                        onLocatePart: locatePart,
+                    }}
+                    editable={editable}
                     group={group}
                     params={params}
                     result={savedResult}
@@ -861,7 +889,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                                             {g.parts.map((part) => {
                                                                 const picked = isRowPicked(rowSel, g.key, part.rid);
                                                                 return (
-                                                                    <div key={part.rid} className={`layout-part-row${picked ? "" : " is-off"}`} {...V}>
+                                                                    <div key={part.rid} data-part-rid={part.rid} className={`layout-part-row${picked ? "" : " is-off"}`} {...V}>
                                                                         <input
                                                                             type="checkbox"
                                                                             className="layout-part-check"
@@ -1353,6 +1381,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             return (
                                             <div
                                                 key={part.rid}
+                                                data-part-rid={part.rid}
                                                 className={`layout-part-row${part.points ? "" : " is-missing"}${part.conflict ? " is-conflict" : ""}${sizeWarn ? " is-size-warn" : ""}${picked ? "" : " is-off"}${linkedRids.has(part.rid) ? " is-linked" : ""}`}
                                                 /* 点行（不是点勾选框 / 下拉）= 联动高亮这个零件 */
                                                 onClick={(e) => {

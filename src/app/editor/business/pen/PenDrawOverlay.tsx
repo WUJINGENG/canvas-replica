@@ -690,6 +690,30 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                     ) : null
                 }
                 shortcuts={shortcutText}
+                hint={confirmCleanup ? undefined : shortHintWithAnomaly}
+                banner={
+                    confirmCleanup ? (
+                        <StageConfirmBar
+                            text={`将删除本图 ${anomalies.length} 条异常轮廓（过小/尖角或空大框），可撤销`}
+                            confirmLabel={`删除 ${anomalies.length} 条`}
+                            onCancel={() => setConfirmCleanup(false)}
+                            onConfirm={() => {
+                                actions?.onCleanup(anomalies.map((item) => item.id));
+                                setConfirmCleanup(false);
+                                setActionNotice(`已清理 ${anomalies.length} 条异常`);
+                            }}
+                        />
+                    ) : anomalies.length ? (
+                        <>
+                            <span className="stage-chrome-hint" {...V}>
+                                {shortHintWithAnomaly}
+                            </span>
+                            <button type="button" className="node-label-btn" onClick={() => setConfirmCleanup(true)} {...V}>
+                                清理 {anomalies.length} 条异常
+                            </button>
+                        </>
+                    ) : undefined
+                }
                 zoom={{
                     onFit: fitView,
                     onZoomIn: () => zoomBy(0.8),
@@ -702,7 +726,7 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                         onClose();
                     },
                 }}
-            />
+            >
 
             {/* ── 画布区：吃掉剩余高度（minHeight:0 必须写，否则 flex 子项撑破容器）── */}
             <div
@@ -740,29 +764,7 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                     frameHeight={size.h > 0 ? size.h - 18 : 480}
                 />
             </div>
-            <div className="layout-stage-hint is-interactive" {...V}>
-                {confirmCleanup ? (
-                    <StageConfirmBar
-                        text={`将删除本图 ${anomalies.length} 条异常轮廓（过小/尖角或空大框），可撤销`}
-                        confirmLabel={`删除 ${anomalies.length} 条`}
-                        onCancel={() => setConfirmCleanup(false)}
-                        onConfirm={() => {
-                            actions?.onCleanup(anomalies.map((item) => item.id));
-                            setConfirmCleanup(false);
-                            setActionNotice(`已清理 ${anomalies.length} 条异常`);
-                        }}
-                    />
-                ) : (
-                    <>
-                        <span {...V}>{shortHintWithAnomaly}</span>
-                        {anomalies.length ? (
-                            <button type="button" className="node-label-btn" onClick={() => setConfirmCleanup(true)} {...V}>
-                                清理 {anomalies.length} 条异常
-                            </button>
-                        ) : null}
-                    </>
-                )}
-            </div>
+            </StageToolbar>
         </div>,
         document.body,
     );

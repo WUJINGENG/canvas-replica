@@ -116,13 +116,25 @@ export function Wood1DStage({ plan, emptyText }: { plan: OneDPlan | null; emptyT
         `${groups.length}|${totalStocks}|${plan?.sets ?? 0}|${plan?.kerfMm ?? 0}`,
     );
 
+    const woodHint = !groups.length
+        ? (emptyText ?? "没有可排的木方 · 上游用料表要有一行「类别 = 木方」")
+        : `${plan?.sets ?? 1} 套 · ${groups.length} 种规格 · 共 ${totalStocks} 根${plan?.sectionMissingCount ? ` · ⚠ ${plan.sectionMissingCount} 种截面解析不出` : ""}`;
+    const woodBar = {
+        title: "木方",
+        shortcuts: "滚轮平移 · Ctrl 或 ⌘ 加滚轮缩放 · 适应窗口铺满",
+        zoom: zoomHandlersFromCamera(camera, zoomAt, fitView),
+        hint: woodHint,
+    } as const;
+
     if (!groups.length) {
-        /* 空态与二维共用同一个类 */
+        /* 空态与二维共用同一个类，底栏仍走 StageToolbar */
         return (
             <div className="layout-stage" {...V}>
-                <div className="layout-canvas-empty" {...V}>
-                    {emptyText ?? "没有可排的木方 · 上游用料表要有一行「类别 = 木方」"}
-                </div>
+                <StageToolbar {...woodBar}>
+                    <div className="layout-canvas-empty" {...V}>
+                        {emptyText ?? "没有可排的木方 · 上游用料表要有一行「类别 = 木方」"}
+                    </div>
+                </StageToolbar>
             </div>
         );
     }
@@ -130,10 +142,11 @@ export function Wood1DStage({ plan, emptyText }: { plan: OneDPlan | null; emptyT
     return (
         <div className="layout-stage wood1d-stage" {...V}>
             <StageToolbar
-                title="木方"
-                shortcuts="滚轮平移 · Ctrl 或 ⌘ 加滚轮缩放 · 适应窗口铺满"
-                zoom={zoomHandlersFromCamera(camera, zoomAt, fitView)}
-            />
+                title={woodBar.title}
+                hint={woodBar.hint}
+                shortcuts={woodBar.shortcuts}
+                zoom={woodBar.zoom}
+            >
             <svg
                 ref={svgRef}
                 className="layout-stage-svg"
@@ -216,10 +229,7 @@ export function Wood1DStage({ plan, emptyText }: { plan: OneDPlan | null; emptyT
                     </g>
                 ))}
             </svg>
-
-            <div className="layout-stage-hint" {...V}>
-                {`${plan?.sets ?? 1} 套 · ${groups.length} 种规格 · 共 ${totalStocks} 根${plan?.sectionMissingCount ? ` · ⚠ ${plan.sectionMissingCount} 种截面解析不出` : ""}`}
-            </div>
+            </StageToolbar>
         </div>
     );
 }

@@ -92,6 +92,7 @@ export function commitPenContour(
     const contour: ContourData = {
         id: opts.contourId ?? Math.random().toString(36).substring(7),
         label: opts.label ?? "钢笔轮廓",
+        origin: "pen",
         points,
         holes: [],
         _pathContent: pathContent,

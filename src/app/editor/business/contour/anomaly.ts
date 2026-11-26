@@ -1,10 +1,12 @@
 /**
  * anomaly.ts —— 异常轮廓判定（纯函数）。
  *
- * 提取或手绘时会留下小尖角、几乎铺满底图的空大框。它们和真正的零件
+ * 自动提取时会留下小尖角、几乎铺满底图的空大框。它们和真正的零件
  * 画在一起，所以要标出来，由用户确认后再删（可撤销），不自动删除。
+ * 钢笔 / 形状工具画出来的轮廓一律不标（那是用户自己画的）。
  *
  * 规则：
+ *   · 只检查自动提取的轮廓（origin = extract；旧数据按默认名推断）。
  *   · 空大框：外接框宽、高都达到画幅的 85%，且锚点很少（≤8）。大张皮形
  *     即使铺得很大，通常锚点远多于此，不会被误伤。
  *   · 小尖角 / 过小件：面积小于提取下限 DEFAULT_MIN_AREA，或远小于本图
@@ -13,8 +15,27 @@
 import { DEFAULT_MIN_AREA } from "./algo/contourPipeline";
 import { contourBounds, flattenContour, type ContourPick } from "../pen/hitTest";
 
+export type ContourOrigin = "pen" | "extract";
+
 /** 判定输入：只要有 id 和点；closed 缺省按闭合（提取件都是环）。 */
-export type AnomalyInput = { id: string; points: ContourPick["points"]; closed?: boolean };
+export type AnomalyInput = {
+    id: string;
+    points: ContourPick["points"];
+    closed?: boolean;
+    origin?: ContourOrigin;
+    label?: string;
+};
+
+/**
+ * 这条轮廓是手绘还是提取出来的。
+ * 旧数据可能没写 origin：钢笔提交默认名叫「钢笔轮廓」，复制是「钢笔轮廓 副本」。
+ */
+export function contourOriginOf(contour: { origin?: ContourOrigin; label?: string }): ContourOrigin {
+    if (contour.origin === "pen" || contour.origin === "extract") return contour.origin;
+    const label = contour.label ?? "";
+    if (label === "钢笔轮廓" || label.startsWith("钢笔轮廓 ")) return "pen";
+    return "extract";
+}
 
 export type ContourAnomalyKind = "tiny" | "empty-frame";
 export type ContourAnomaly = { id: string; kind: ContourAnomalyKind };
@@ -39,7 +60,8 @@ export function anomaliesOf(contours: readonly AnomalyInput[], image: { width: n
     if (!(width > 0 && height > 0)) return [];
 
     const emptyIds = new Set<string>();
-    for (const contour of contours) {
+    const extracted = contours.filter((contour) => contourOriginOf(contour) === "extract");
+    for (const contour of extracted) {
         if (!contour.id || contour.points.length < 2) continue;
         const box = contourBounds(contour.points, (contour.closed !== false));
         if (!box) continue;
@@ -48,7 +70,7 @@ export function anomaliesOf(contours: readonly AnomalyInput[], image: { width: n
         }
     }
 
-    const areas = contours
+    const areas = extracted
         .filter((contour) => contour.id && !emptyIds.has(contour.id))
         .map((contour) => contourPixelArea(contour.points, (contour.closed !== false)))
         .filter((area) => area > 0)
@@ -57,7 +79,7 @@ export function anomaliesOf(contours: readonly AnomalyInput[], image: { width: n
     const tinyLimit = Math.max(DEFAULT_MIN_AREA, typical * 0.05);
 
     const out: ContourAnomaly[] = [];
-    for (const contour of contours) {
+    for (const contour of extracted) {
         if (!contour.id || contour.points.length < 2) continue;
         if (emptyIds.has(contour.id)) {
             out.push({ id: contour.id, kind: "empty-frame" });

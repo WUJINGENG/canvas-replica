@@ -1,14 +1,15 @@
 /**
- * StageToolbar —— 轮廓全屏画布与排版画布共用的顶栏（GB-18 P1）。
+ * StageToolbar —— 轮廓全屏、排版图、一维木料共用的画布底栏（GB-18 P4）。
  *
- * 视觉对齐项目已有控件令牌，不新造一套皮肤：
- *   · 工具分段复用 .biz-panel-seg
- *   · 完成按钮复用 .node-label-btn.primary
- *   · 缩放键视觉与原 .layout-stage-tools > button 同一套（高 26 / 圆角 8 / --line / --solid）
- * 快捷键全文放在「？」气泡里，不占顶栏一行。
+ * 工具条只在这一处排版：外壳把画布置上、底栏置下，并和短提示并成一条，
+ * 调用方不要再单独写顶栏或底栏提示。
  *
- * 不持有工具或相机状态：调用方传入当前值和回调。钢笔和排版的相机模型不同，
- * 所以缩放只收 onFit / onZoomIn / onZoomOut，不依赖某一种 Camera 类型。
+ *   左：工具分段（选择 / 绘制 / 编辑锚点）+ 形状 / 自动闭合等附加控件
+ *   中：标题、短状态、一行提示（超出省略）
+ *   右：「？」、适应窗口 / − / ＋、完成
+ *
+ * 控件高度对齐 .biz-panel-seg（25 / 圆角 7），不新造颜色令牌。
+ * 「？」气泡从底栏向上打开。
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { V } from "@/shared/scopes";
@@ -22,7 +23,7 @@ export type StageZoomHandlers = {
     onZoomOut: () => void;
 };
 
-/** 把排版画布那套 viewBox 相机转成顶栏缩放回调（以视口中心为锚，与原先 StageTools 一致）*/
+/** 把排版画布那套 viewBox 相机转成底栏缩放回调（以视口中心为锚，与原先 StageTools 一致）*/
 export function zoomHandlersFromCamera(
     camera: StageCamera,
     zoomAt: (factor: number, at: [number, number]) => void,
@@ -39,6 +40,10 @@ export function zoomHandlersFromCamera(
 export type StageToolbarProps = {
     title?: string;
     status?: string;
+    /** 底栏中间的一行短提示；确认条等需要换行的内容走 banner */
+    hint?: ReactNode;
+    /** 需要占满中间、不可省略的条（例如确认删除） */
+    banner?: ReactNode;
     tools?: {
         value: string;
         options: readonly StageToolOption[];
@@ -50,54 +55,85 @@ export type StageToolbarProps = {
     shortcuts?: ReactNode;
     zoom?: StageZoomHandlers;
     primary?: { label: string; onClick: () => void };
+    /** 画布本体；由本组件排在底栏之上 */
+    children?: ReactNode;
+    className?: string;
 };
 
-export function StageToolbar({ title, status, tools, extras, shortcuts, zoom, primary }: StageToolbarProps) {
+export function StageToolbar({
+    title,
+    status,
+    hint,
+    banner,
+    tools,
+    extras,
+    shortcuts,
+    zoom,
+    primary,
+    children,
+    className,
+}: StageToolbarProps) {
     return (
-        <div className="stage-chrome" {...V}>
-            {title || status ? (
-                <div className="stage-chrome-left" {...V}>
-                    {title ? (
-                        <strong className="stage-chrome-title" {...V}>
-                            {title}
-                        </strong>
-                    ) : null}
-                    {status ? (
-                        <small className="stage-chrome-status" {...V}>
-                            {status}
-                        </small>
-                    ) : null}
+        <div className={["stage-shell", className].filter(Boolean).join(" ")} {...V}>
+            {children != null ? (
+                <div className="stage-shell-body" {...V}>
+                    {children}
                 </div>
             ) : null}
+            <div className="stage-chrome" {...V}>
+                <div className="stage-chrome-left" {...V}>
+                    {tools ? (
+                        <div className="biz-panel-seg" role="group" aria-label="工具" {...V}>
+                            {tools.options.map((opt) => (
+                                <button
+                                    key={opt.id}
+                                    type="button"
+                                    title={opt.title}
+                                    className={tools.value === opt.id ? "on" : undefined}
+                                    onClick={() => tools.onChange(opt.id)}
+                                    {...V}
+                                >
+                                    <em {...V}>{opt.label}</em>
+                                </button>
+                            ))}
+                        </div>
+                    ) : null}
+                    {extras}
+                </div>
 
-            <div className="stage-chrome-mid" {...V}>
-                {tools ? (
-                    <div className="biz-panel-seg" role="group" aria-label="工具" {...V}>
-                        {tools.options.map((opt) => (
-                            <button
-                                key={opt.id}
-                                type="button"
-                                title={opt.title}
-                                className={tools.value === opt.id ? "on" : undefined}
-                                onClick={() => tools.onChange(opt.id)}
-                                {...V}
-                            >
-                                <em {...V}>{opt.label}</em>
-                            </button>
-                        ))}
+                {banner ? (
+                    <div className="stage-chrome-mid is-banner" {...V}>
+                        {banner}
                     </div>
-                ) : null}
-                {extras}
-            </div>
+                ) : (
+                    <div className="stage-chrome-mid" {...V}>
+                        {title ? (
+                            <strong className="stage-chrome-title" {...V}>
+                                {title}
+                            </strong>
+                        ) : null}
+                        {status ? (
+                            <small className="stage-chrome-status" {...V}>
+                                {status}
+                            </small>
+                        ) : null}
+                        {hint ? (
+                            <span className="stage-chrome-hint" title={typeof hint === "string" ? hint : undefined} {...V}>
+                                {hint}
+                            </span>
+                        ) : null}
+                    </div>
+                )}
 
-            <div className="stage-chrome-right" {...V}>
-                {shortcuts ? <StageShortcuts>{shortcuts}</StageShortcuts> : null}
-                {zoom ? <StageZoomButtons zoom={zoom} /> : null}
-                {primary ? (
-                    <button type="button" className="node-label-btn primary" onClick={primary.onClick} {...V}>
-                        {primary.label}
-                    </button>
-                ) : null}
+                <div className="stage-chrome-right" {...V}>
+                    {shortcuts ? <StageShortcuts>{shortcuts}</StageShortcuts> : null}
+                    {zoom ? <StageZoomButtons zoom={zoom} /> : null}
+                    {primary ? (
+                        <button type="button" className="node-label-btn primary" onClick={primary.onClick} {...V}>
+                            {primary.label}
+                        </button>
+                    ) : null}
+                </div>
             </div>
         </div>
     );

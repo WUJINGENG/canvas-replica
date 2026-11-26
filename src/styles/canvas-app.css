@@ -4959,3 +4959,124 @@ button.bom-alert:disabled {
     /* 颜色走 style.stroke / fill（SVG 属性不吃 var()）；这里只占类名 */
 }
 
+/* GB-18 P4：共用工具条改到画布底部，与短提示合成一条；缩放键对齐分段高度；「？」向上打开 */
+.stage-shell {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    width: 100%;
+    height: 100%;
+    gap: 6px;
+}
+.stage-shell-body {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+.stage-shell-body > .layout-stage-svg,
+.stage-shell-body > .contour-preview,
+.stage-shell-body > .contour-preview-frames,
+.stage-shell-body > .pen-draw-body {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+.layout-stage {
+    /* flex 列：画布占满剩余 + 底部一条工具栏（GB-18 P4，不再分顶栏和底栏提示）*/
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    border-radius: 8px;
+    position: relative;
+}
+.stage-chrome-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    min-width: 0;
+}
+.stage-chrome-mid {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+}
+.stage-chrome-hint,
+.stage-chrome-status {
+    color: var(--ink-faint);
+    font: 500 9.5px/1.3 var(--font);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+.stage-chrome-hint {
+    flex: 1 1 auto;
+}
+.stage-chrome-status {
+    flex: 0 1 auto;
+    max-width: 28vw;
+}
+.stage-chrome-mid.is-banner {
+    overflow: visible;
+    flex-wrap: wrap;
+}
+.stage-chrome-zoom > button,
+.stage-chrome-help-btn {
+    min-width: 0;
+    width: auto;
+    height: 25px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--solid);
+    color: var(--ink);
+    font: 500 9.5px/1 var(--font);
+    cursor: pointer;
+    white-space: nowrap;
+}
+.stage-chrome-help-btn {
+    width: 25px;
+    padding: 0;
+    color: var(--ink-soft);
+    font: 600 11px/1 var(--font);
+}
+.stage-chrome-zoom > button:hover:enabled,
+.stage-chrome-help-btn:hover,
+.stage-chrome-help-btn[aria-expanded="true"] {
+    background: var(--canvas-param-hover);
+    border-color: color-mix(in srgb, var(--ink) 22%, transparent);
+    color: var(--ink);
+}
+.stage-chrome-help-pop {
+    /* 底栏：向上打开，避免落到视口外 */
+    top: auto;
+    bottom: calc(100% + 6px);
+}
+.stage-chrome .pen-draw-shape > button:first-child,
+.stage-chrome .pen-draw-caret {
+    height: 25px;
+    border-radius: 7px;
+}
+.stage-chrome .pen-draw-shape > button:first-child {
+    width: 25px;
+}
+.stage-chrome .pen-shape-menu {
+    top: auto;
+    bottom: calc(100% + 4px);
+}
+.nest-part.is-hover:not(.is-selected) {
+    stroke-width: 1.35;
+}
+

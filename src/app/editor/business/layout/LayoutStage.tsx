@@ -22,14 +22,16 @@
  *   板材：  ① 单板尺寸 + used 串 ② 逐张 Nest 标注
  *   条带：  已排长度 × 材料宽
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { StageToolbar, zoomHandlersFromCamera } from "../stageChrome/StageToolbar";
 import { useStageSelection } from "../stageChrome/useStageSelection";
 import { normalizeRect, rectContainsRect } from "../stageChrome/stageSelection";
+import { StageContextBar } from "../stageChrome/StageContextBar";
 import { useLiveOverlaps } from "./useLiveOverlaps";
+import { canvasAabbOf, overlapInputOf, rotatePlacementAngle } from "./stagePose";
 import { platesOfResult } from "./resultPlates";
 import { V } from "@/shared/scopes";
-import type { BusinessLayoutParams, BusinessLayoutResult, BusinessLayoutContainer } from "../types";
+import type { BusinessLayoutParams, BusinessLayoutResult, BusinessLayoutContainer, BusinessLayoutPartOverride, BusinessLayoutRotation } from "../types";
 import type { LayoutGroup, LayoutPart } from "./model";
 import type { NestingPlacementOut, NestingPlateBox, NestingPreview } from "./types";
 import {
@@ -46,7 +48,7 @@ const PAD_MM = 12;
 /** 未排态零件铺开间距（mm）*/
 const LOOSE_GAP_MM = 30;
 
-type LocalShape = { d: string; w: number; h: number };
+type LocalShape = { d: string; w: number; h: number; points: [number, number][] };
 
 /** 一条轮廓 → 归零的 SVG 路径（后端排样时把轮廓归一化到原点，画的时候也要同口径）*/
 function localShapeOf(points: ReadonlyArray<readonly [number, number]>): LocalShape | null {
@@ -67,7 +69,12 @@ function localShapeOf(points: ReadonlyArray<readonly [number, number]>): LocalSh
     for (const [x, y] of points) {
         d += (d ? "L" : "M") + (x - minX).toFixed(2) + "," + (y - minY).toFixed(2);
     }
-    return { d: `${d}Z`, w: maxX - minX, h: maxY - minY };
+    const local: [number, number][] = [];
+    for (const [x, y] of points) {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        local.push([x - minX, y - minY]);
+    }
+    return { d: `${d}Z`, w: maxX - minX, h: maxY - minY, points: local };
 }
 
 /**
@@ -101,6 +108,12 @@ function bboxOf(points: ReadonlyArray<readonly [number, number]>): { w: number; 
     return Number.isFinite(minX) ? { w: Math.max(0, maxX - minX), h: Math.max(0, maxY - minY) } : { w: 0, h: 0 };
 }
 
+export type LayoutPartActions = {
+    orientationOf: (rid: string) => ({ key: string } & BusinessLayoutPartOverride) | null;
+    onSetOrientation: (key: string, patch: BusinessLayoutPartOverride) => void;
+    onLocatePart: (rid: string) => void;
+};
+
 export function LayoutStage({
     group,
     params,
@@ -111,6 +124,8 @@ export function LayoutStage({
     onMovePlacements,
     linkedRids,
     onPickPart,
+    partActions,
+    editable = true,
 }: {
     group: LayoutGroup | null;
     params: BusinessLayoutParams;
@@ -123,11 +138,14 @@ export function LayoutStage({
      */
     containers?: BusinessLayoutContainer[];
     /**
-     * 拖拽微调后的回写（人工移动已排零件）。
-     * 只回写**坐标**，不动角度/尺寸 —— 排样结果里只有位置是可以人工微调的，
-     * 改尺寸/角度会破坏"这版是引擎算出来的"这个前提（缩放手柄因此暂不做）。
+     * 拖拽微调 / 当前件旋转后的回写。
+     * 坐标一直可以人工微调；角度是决定 6 批准后的当前件旋转（与列表「下次排版朝向」分开）。
+     * 仍不改尺寸，也不做缩放手柄。
      */
-    onMovePlacements?: (moves: { key: string; xMm: number; yMm: number }[]) => void;
+    onMovePlacements?: (moves: { key: string; xMm: number; yMm: number; angleDeg?: number }[]) => void;
+    /** 列表朝向 / 镜像 / 定位到列表（都走卡片现成 API） */
+    partActions?: LayoutPartActions;
+    editable?: boolean;
     /**
      * ★ GB-16 P6 联动高亮：此刻被画布高亮的零件（rid 集合，由卡片按 flow/commit.linkedRidsOf 算）。
      *   画布只负责画出来，不判断身份。
@@ -158,8 +176,7 @@ export function LayoutStage({
     }, [group]);
 
     /* 当前要画的摆放与板框（排样中优先）*/
-    /* live 帧的重叠红区（Worker 里算；candidate/最终结果不带输入 → null，不画红区、文案也不谎称标红）*/
-    const overlaps = useLiveOverlaps(preview?.overlapInput ?? null);
+    /* 重叠红区改在选中/拖动姿态算出来之后再喂给 Worker（见 overlapItems）*/
     const plan = useMemo(() => {
         const placements: ReadonlyArray<NestingPlacementOut> | null =
             preview && preview.placements.length
@@ -345,23 +362,24 @@ export function LayoutStage({
     const TEXT_H = fpx * 2.4;
     const vp = viewportOf(plateW, plateH, contentW, contentH, PAD_MM, TEXT_H);
 
-    /* ══════ 交互（P1）：相机 / 选中 / 框选 / 拖拽 ══════
-       手势模型照 Workspace.tsx:233-314：
-         · 滚轮默认**平移**（不是缩放）；Ctrl/⌘/Alt + 滚轮才缩放，且以光标为锚点
-         · 空白拖 = 平移；Ctrl/⌘ + 拖 = 框选；空白**单击**（位移<3px）= 清空选中
-         · 零件单击 = 单选；Shift + 单击 = 追加/移除；拖零件 = 位移（多选一起动）
+    /* ══════ 交互（GB-18 P4）：与钢笔画布同一套选择壳 ══════
+       滚轮这一步仍照旧（默认平移，Ctrl/⌘/Alt 才缩放）—— 统一滚轮是 P5。
+         · 选择工具下，拖空白 = 框选（不必按 Ctrl）；平移改用空格 / 中键
+         · 空白单击（位移<3px）= 清空选中
+         · 零件单击 = 单选；Shift = 加选；拖零件 = 位移（多选一起动）
+         · R 旋转当前件 90°（Shift+R 反向），回写角度；列表朝向仍只管下次排
        ⚠ 相机用**世界坐标 viewBox**（不是 scale），与标的一致：缩放=改 w/h，平移=改 x/y。*/
     const svgRef = useRef<SVGSVGElement | null>(null);
     const [camera, setCamera] = useState(vp);
     const selection = useStageSelection();
-    const { selected, setSelected, marquee, clickItem, clickBlank, beginMarquee, moveMarquee, commitMarquee, cancelMarquee } = selection;
+    const { selected, setSelected, hoverId, setHoverId, marquee, clickItem, clickBlank, beginMarquee, moveMarquee, commitMarquee, cancelMarquee } = selection;
     const [drag, setDrag] = useState<{ keys: string[]; dx: number; dy: number } | null>(null);
     /* 平移中光标：必须是 state —— 原先读 gesture.current（ref）不会触发重渲染，
        "grabbing" 光标永远不出现（自查发现的第二处假生效）。*/
     const [panning, setPanning] = useState(false);
     const gesture = useRef<
         | { kind: "pan"; pointer: number; sx: number; sy: number; cx: number; cy: number; moved: number }
-        | { kind: "marquee"; pointer: number; sx: number; sy: number; moved: number }
+        | { kind: "marquee"; pointer: number; sx: number; sy: number; moved: number; additive: boolean }
         | { kind: "drag"; pointer: number; sx: number; sy: number; moved: number; keys: string[]; rid: string; additive: boolean }
         | null
     >(null);
@@ -382,7 +400,48 @@ export function LayoutStage({
         cancelMarquee();
         setDrag(null);
         gesture.current = null;
-    }, [resultStamp, setSelected, cancelMarquee]);
+        setHoverId(null);
+    }, [resultStamp, setSelected, cancelMarquee, setHoverId]);
+
+    const spaceHeldRef = useRef(false);
+    const stageRef = useRef<HTMLDivElement | null>(null);
+    const [stageHot, setStageHot] = useState(false);
+    const [chromeStyle, setChromeStyle] = useState<CSSProperties | undefined>(undefined);
+
+    const overlapItems = useMemo(() => {
+        const placements = plan?.placements;
+        if (!placements?.length) return preview?.overlapInput ?? null;
+        return overlapInputOf(
+            placements.flatMap((part) => {
+                const shape = shapes.get(part.rid);
+                if (!shape) return [];
+                const key = `${part.rid}-${part.copyIndex}-${part.bin}`;
+                const ix = drag && drag.keys.includes(key) ? drag.dx : 0;
+                const iy = drag && drag.keys.includes(key) ? drag.dy : 0;
+                return [{ key, points: shape.points, xMm: part.xMm + ix, yMm: part.yMm + iy, angleDeg: part.angleDeg }];
+            }),
+        );
+    }, [plan, shapes, drag, preview?.overlapInput]);
+    const overlaps = useLiveOverlaps(overlapItems);
+
+    const selectedPlacements = useMemo(
+        () => (plan?.placements ?? []).filter((part) => selected.has(`${part.rid}-${part.copyIndex}-${part.bin}`)),
+        [plan, selected],
+    );
+
+    const rotateSelected = useCallback(
+        (deltaDeg: number) => {
+            if (!editable || !onMovePlacements || !selectedPlacements.length) return;
+            const moves = selectedPlacements.map((part) => ({
+                key: `${part.rid}-${part.copyIndex}-${part.bin}`,
+                xMm: part.xMm,
+                yMm: part.yMm,
+                angleDeg: rotatePlacementAngle(part.angleDeg, deltaDeg),
+            }));
+            onMovePlacements(moves);
+        },
+        [editable, onMovePlacements, selectedPlacements],
+    );
 
     /** 屏幕坐标 → 世界坐标（走 CTM，自动吃掉 preserveAspectRatio 的留白 —— 标的同法）*/
     const toWorld = useCallback((clientX: number, clientY: number): [number, number] => {
@@ -449,9 +508,10 @@ export function LayoutStage({
         const hitKey = hitEl?.getAttribute("data-placement-key") ?? null;
         const hitRid = hitEl?.getAttribute("data-rid") ?? "";
         const additive = event.shiftKey;
+        const wantsPan = event.button === 1 || (event.button === 0 && spaceHeldRef.current);
 
-        /* 中键 / 空白 → 平移；Ctrl/⌘ + 空白 → 框选 */
-        if (event.button === 1 || (!hitKey && !(event.metaKey || event.ctrlKey))) {
+        /* 中键 / 空格+左键 → 平移；拖空白 → 框选（不必按 Ctrl）*/
+        if (wantsPan) {
             gesture.current = {
                 kind: "pan",
                 pointer: event.pointerId,
@@ -465,13 +525,12 @@ export function LayoutStage({
             el.setPointerCapture(event.pointerId);
             return;
         }
-        if (!hitKey && (event.metaKey || event.ctrlKey)) {
-            gesture.current = { kind: "marquee", pointer: event.pointerId, sx: world[0], sy: world[1], moved: 0 };
+        if (!hitKey) {
+            gesture.current = { kind: "marquee", pointer: event.pointerId, sx: world[0], sy: world[1], moved: 0, additive };
             beginMarquee(world[0], world[1]);
             el.setPointerCapture(event.pointerId);
             return;
         }
-        if (!hitKey) return;
 
         /* 点零件：Shift 追加/移除；否则若不在选中集合里就单选（已在集合里则保持，好一起拖） */
         clickItem(hitKey, additive, true);
@@ -498,7 +557,12 @@ export function LayoutStage({
 
     const onPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
         const g = gesture.current;
-        if (!g || g.pointer !== event.pointerId) return;
+        if (!g) {
+            const hitEl = (event.target as Element).closest("[data-placement-key]");
+            setHoverId(hitEl?.getAttribute("data-placement-key") ?? null);
+            return;
+        }
+        if (g.pointer !== event.pointerId) return;
         const world = toWorld(event.clientX, event.clientY);
         if (g.kind === "pan") {
             const el = svgRef.current;
@@ -539,7 +603,7 @@ export function LayoutStage({
                 cancelMarquee();
                 return;
             }
-            /* 完全落在框内的零件 → 加入选中（Workspace.tsx:298 的包含判据）*/
+            /* 包围盒完全落在框内的零件（转过的件按当前角度算）*/
             const world = toWorld(event.clientX, event.clientY);
             const origin = selection.marqueeStart() ?? { x: g.sx, y: g.sy };
             const box = normalizeRect({ x0: origin.x, y0: origin.y, x1: world[0], y1: world[1] });
@@ -547,11 +611,11 @@ export function LayoutStage({
             for (const part of plan?.placements ?? []) {
                 const shape = shapes.get(part.rid);
                 if (!shape) continue;
-                const inner = { x: part.xMm, y: -part.yMm - shape.h, w: shape.w, h: shape.h };
-                if (rectContainsRect(box, inner)) hits.push(placementKeyOf(part.rid, part.copyIndex, part.bin));
+                const inner = canvasAabbOf(shape.points, part.xMm, part.yMm, part.angleDeg);
+                if (inner && rectContainsRect(box, inner)) hits.push(placementKeyOf(part.rid, part.copyIndex, part.bin));
             }
-            /* threshold=0：位移已按手势判定通过，这里只把命中写进集合（Ctrl 框选原本是追加到当前选中）*/
-            commitMarquee(hits, true, 0);
+            /* threshold=0：位移已按手势判定通过；Shift 才追加，否则替换 */
+            commitMarquee(hits, g.additive, 0);
             return;
         }
         /* 单击零件（没拖、没按 Shift）→ 联动高亮：核对表那一行、轮廓卡那条轮廓一起亮 */
@@ -614,6 +678,193 @@ export function LayoutStage({
               .join(" · ")
         : "";
 
+
+    useEffect(() => {
+        const isTyping = (target: EventTarget | null) =>
+            !!(target as Element | null)?.closest?.('textarea, select, [contenteditable="true"], input:not([type="checkbox"]):not([type="button"])');
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (isTyping(event.target)) return;
+            const inside = !!stageRef.current?.contains(event.target as Node);
+            if (!stageHot && !inside) return;
+            if (event.code === "Space") {
+                event.preventDefault();
+                spaceHeldRef.current = true;
+                return;
+            }
+            if (event.key === "Escape") {
+                event.preventDefault();
+                if (selected.size) {
+                    setSelected(new Set());
+                    setHoverId(null);
+                }
+                return;
+            }
+            if (event.key === "Delete" || event.key === "Backspace") {
+                event.preventDefault();
+                if (selected.size) setSelected(new Set());
+                return;
+            }
+            if (!event.ctrlKey && !event.metaKey && !event.altKey && (event.key === "r" || event.key === "R")) {
+                event.preventDefault();
+                rotateSelected(event.shiftKey ? -90 : 90);
+            }
+        };
+        const onKeyUp = (event: KeyboardEvent) => {
+            if (event.code === "Space") spaceHeldRef.current = false;
+        };
+        window.addEventListener("keydown", onKeyDown);
+        window.addEventListener("keyup", onKeyUp);
+        window.addEventListener("blur", () => {
+            spaceHeldRef.current = false;
+        });
+        return () => {
+            window.removeEventListener("keydown", onKeyDown);
+            window.removeEventListener("keyup", onKeyUp);
+        };
+    }, [stageHot, selected, rotateSelected, setSelected, setHoverId]);
+
+    useLayoutEffect(() => {
+        const svg = svgRef.current;
+        if (!svg || !selectedPlacements.length) {
+            setChromeStyle(undefined);
+            return;
+        }
+        const ctm = svg.getScreenCTM();
+        const wrap = svg.parentElement;
+        if (!ctm || !wrap) {
+            setChromeStyle(undefined);
+            return;
+        }
+        const origin = wrap.getBoundingClientRect();
+        const mapPt = (x: number, y: number) => {
+            const pt = svg.createSVGPoint();
+            pt.x = x;
+            pt.y = y;
+            const out = pt.matrixTransform(ctm);
+            return { x: out.x - origin.left, y: out.y - origin.top };
+        };
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const part of selectedPlacements) {
+            const shape = shapes.get(part.rid);
+            if (!shape) continue;
+            const key = `${part.rid}-${part.copyIndex}-${part.bin}`;
+            const ix = drag && drag.keys.includes(key) ? drag.dx : 0;
+            const iy = drag && drag.keys.includes(key) ? drag.dy : 0;
+            const box = canvasAabbOf(shape.points, part.xMm + ix, part.yMm + iy, part.angleDeg);
+            if (!box) continue;
+            for (const [x, y] of [
+                [box.x, box.y],
+                [box.x + box.w, box.y],
+                [box.x + box.w, box.y + box.h],
+                [box.x, box.y + box.h],
+            ] as const) {
+                const mapped = mapPt(x, y);
+                minX = Math.min(minX, mapped.x);
+                minY = Math.min(minY, mapped.y);
+                maxX = Math.max(maxX, mapped.x);
+                maxY = Math.max(maxY, mapped.y);
+            }
+        }
+        if (!Number.isFinite(minX)) {
+            setChromeStyle(undefined);
+            return;
+        }
+        const mid = (minX + maxX) / 2;
+        const above = minY >= 36;
+        setChromeStyle({
+            left: mid,
+            top: above ? minY : maxY,
+            transform: above ? "translate(-50%, calc(-100% - 8px))" : "translate(-50%, 8px)",
+        });
+    }, [selectedPlacements, shapes, drag, camera]);
+
+    const stageHint = plan?.isLive
+        ? overlaps?.length
+            ? "实时搜索中 · 重叠区域已标红"
+            : "实时搜索中 · 过程快照（暂无重叠）"
+        : result
+          ? overlaps?.length
+              ? selected.size
+                  ? `已选 ${selected.size} 件 · 重叠已标红 · R 旋转`
+                  : "重叠区域已标红 · 拖空白框选"
+              : selected.size
+                ? `已选 ${selected.size} 件 · 拖动微调 · R 旋转当前件`
+                : "单击选中 · 拖空白框选 · 空格或中键平移"
+          : "准备排样…";
+
+    const contextChrome = (() => {
+        if (!selectedPlacements.length || !chromeStyle) return null;
+        const orients = selectedPlacements
+            .map((part) => partActions?.orientationOf(part.rid) ?? null)
+            .filter((item): item is { key: string } & BusinessLayoutPartOverride => !!item);
+        const keys = [...new Set(orients.map((item) => item.key))];
+        const rotValues = new Set(orients.map((item) => item.rotations ?? ""));
+        const rotValue = rotValues.size === 1 ? ([...rotValues][0] ?? "") : "";
+        const allMirror = orients.length > 0 && orients.every((item) => !!item.mirror);
+        const mixedRot = rotValues.size > 1;
+        const primaryRid = selectedPlacements[0]?.rid;
+        return (
+            <div className="contour-preview-chrome" style={chromeStyle}>
+                <StageContextBar
+                    extras={
+                        keys.length ? (
+                            <>
+                                <select
+                                    className={`layout-part-orient${rotValue ? " is-set" : ""}`}
+                                    value={rotValue}
+                                    disabled={!editable || !partActions}
+                                    title="下次排版时这件允许怎么转（空 = 跟卡片；改了会标已过期）。与按 R 转当前件不是同一件事。"
+                                    onPointerDown={(event) => event.stopPropagation()}
+                                    onChange={(event) => {
+                                        const rotations = (event.target.value || undefined) as BusinessLayoutRotation | undefined;
+                                        for (const key of keys) partActions?.onSetOrientation(key, { rotations });
+                                    }}
+                                    {...V}
+                                >
+                                    <option value="">{mixedRot ? "朝向不同（选一档统一）" : "转·跟卡片"}</option>
+                                    <option value="free">自由</option>
+                                    <option value="quarter">90°</option>
+                                    <option value="half">180°</option>
+                                    <option value="none">不转</option>
+                                </select>
+                                <button
+                                    type="button"
+                                    className={`layout-part-mirror${allMirror ? " on" : ""}`}
+                                    aria-pressed={allMirror}
+                                    disabled={!editable || !partActions}
+                                    title={allMirror ? "已镜像排（再点取消，下次排才生效）" : "镜像后再排（左右翻，下次排才生效）"}
+                                    onPointerDown={(event) => event.stopPropagation()}
+                                    onClick={() => {
+                                        for (const key of keys) partActions?.onSetOrientation(key, { mirror: !allMirror });
+                                    }}
+                                    {...V}
+                                >
+                                    ⇋
+                                </button>
+                            </>
+                        ) : null
+                    }
+                    actions={[
+                        {
+                            id: "locate",
+                            label: "定位",
+                            title: "定位到列表这一行",
+                            disabled: !primaryRid || !partActions,
+                            onClick: () => primaryRid && partActions?.onLocatePart(primaryRid),
+                        },
+                        {
+                            id: "rotate",
+                            label: "旋转90°",
+                            title: "旋转当前件 90°（R）。只改这一版的角度，不影响列表里的下次排版朝向。",
+                            disabled: !editable,
+                            onClick: () => rotateSelected(90),
+                        },
+                    ]}
+                />
+            </div>
+        );
+    })();
+
     /*
      * ★空态在这里早退（位置必须在**所有 hooks 之后**）。
      *   原来这个 return 写在 L276（8 个 hooks 之前），于是"有数据跑 16 个 hooks、
@@ -624,22 +875,35 @@ export function LayoutStage({
     if (!plan && !loose) {
         return (
             <div className="layout-stage" {...V}>
-                <div className="layout-canvas-empty" {...V}>
-                    {emptyText}
-                </div>
+                <StageToolbar title="排版" hint={emptyText} zoom={zoomHandlersFromCamera(camera, zoomAt, fitView)}>
+                    <div className="layout-canvas-empty" {...V}>
+                        {emptyText}
+                    </div>
+                </StageToolbar>
             </div>
         );
     }
 
     return (
-        <div className="layout-stage" {...V}>
+        <div
+            className="layout-stage"
+            ref={stageRef}
+            tabIndex={0}
+            onPointerEnter={() => setStageHot(true)}
+            onPointerLeave={() => {
+                setStageHot(false);
+                setHoverId(null);
+            }}
+            {...V}
+        >
             <StageToolbar
                 title="排版"
+                hint={stageHint}
                 shortcuts={
-                    "单击零件选中 · Shift 加选或取消 · Ctrl 或 ⌘ 拖空白框选 · 拖动零件微调位置 · 空白拖或滚轮平移 · Ctrl 加滚轮缩放"
+                    "单击零件选中 · Shift 加选或取消 · 拖空白框选 · 拖动零件微调位置 · R 旋转当前件 90°（Shift+R 反向） · 空格或中键平移 · 滚轮平移 · Ctrl 或 ⌘ 加滚轮缩放 · Esc 取消选中"
                 }
                 zoom={zoomHandlersFromCamera(camera, zoomAt, fitView)}
-            />
+            >
             <svg
                 ref={svgRef}
                 className="layout-stage-svg"
@@ -856,7 +1120,7 @@ export function LayoutStage({
                             transform={`translate(${p.xMm + ix} ${-(p.yMm + iy)}) rotate(${-p.angleDeg}) scale(1 -1)`}
                         >
                             <path
-                                className={["nest-part", active ? "is-selected" : "", linked ? "is-linked" : ""].filter(Boolean).join(" ")}
+                                className={["nest-part", active ? "is-selected" : "", !active && hoverId === key ? "is-hover" : "", linked ? "is-linked" : ""].filter(Boolean).join(" ")}
                                 d={shape.d}
                                 vectorEffect="non-scaling-stroke"
                                 pointerEvents="all"
@@ -928,20 +1192,8 @@ export function LayoutStage({
                     </g>
                 ))}
             </svg>
-
-            {/*
-             * 顶栏 + 底栏短状态：二维一维共用 StageToolbar（GB-18 P1）。
-             * 三态照 Workspace.tsx:540；「已标红」只在红区真的算出来时说（useLiveOverlaps，Worker 两两求交）。
-             */}
-            <div className="layout-stage-hint" {...V}>
-                {plan?.isLive
-                    ? overlaps?.length
-                        ? "实时搜索中 · 重叠区域已标红"
-                        : "实时搜索中 · 过程快照（暂无重叠）"
-                    : result
-                      ? "几何已校验"
-                      : "准备排样…"}
-            </div>
+            {contextChrome}
+            </StageToolbar>
         </div>
     );
 }

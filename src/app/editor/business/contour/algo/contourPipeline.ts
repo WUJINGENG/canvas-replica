@@ -110,7 +110,13 @@ export type ContourData = {
   sizeText?: string;
   /** 轻量提示（未配对/被抢/轮廓与尺寸比例不符/图上没读到名称）—— 显示在"尺寸"字段旁，空 = 正常 */
   sizeHint?: string;
+  /**
+   * 这条轮廓怎么来的：pen = 钢笔/形状工具（含用料表矩形），extract = 自动提取。
+   * 异常清理只针对提取件。旧数据缺字段时按默认名推断。
+   */
+  origin?: "pen" | "extract";
 };
+
 
 export type JobState = {
   id: string;
@@ -348,6 +354,7 @@ export function buildContoursFromMask(job: JobState): ContourData[] {
     return {
       id: Math.random().toString(36).substring(7),
       label: `轮廓 ${idx + 1}`,
+      origin: "extract",
       points: bezierPts,
       holes: bezierHoles,
       // ★ 主数据源（源码 fyt L211340）：提取出来的环天然闭合，故 closed=true
