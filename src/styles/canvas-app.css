@@ -3110,10 +3110,11 @@ button.bom-alert:disabled {
 /* ══════ 排版图配色（GB-17）+ 画布顶栏（GB-18 P1）══════
    容器中性、零件强调蓝；状态色只用已有令牌。顶栏控件复用
    .biz-panel-seg / .node-label-btn.primary，缩放键与原 layout-stage-tools 按钮同规格。 */
+/* 板框：浅强调蓝底 + --folder 描边（不再用灰） */
 .nest-sheet,
 .nest-hide {
-    fill: var(--surface-subtle);
-    stroke: var(--ink-soft);
+    fill: color-mix(in srgb, var(--accent) 6%, transparent);
+    stroke: var(--folder);
     stroke-width: 1.25;
 }
 .nest-margin {
@@ -3139,20 +3140,23 @@ button.bom-alert:disabled {
     stroke: var(--accent);
     stroke-width: 2.2;
 }
-.nest-part.is-selected {
-    stroke: var(--ink);
-    stroke-width: 2;
-}
+/* 选中：与卡片选区同一支 --review-selection，不用近黑描边、不加角点 */
+.nest-part.is-selected,
 .nest-part.is-linked.is-selected {
-    fill: color-mix(in srgb, var(--accent) 34%, transparent);
-    stroke: var(--ink);
-    stroke-width: 2;
+    fill: color-mix(in srgb, var(--review-selection) 22%, transparent);
+    stroke: var(--review-selection);
+    stroke-width: 2.2;
 }
 .nest-selection {
     fill: none;
-    stroke: var(--ink-soft);
+    stroke: var(--review-selection);
     stroke-width: 1;
     stroke-dasharray: 4 3;
+}
+/* 板材总览 / 逐张标注小字：只在样式层覆盖 LayoutStage.tsx 的 --ink-faint 与 0.85 透明度 */
+.layout-stage-svg > text {
+    fill: var(--ink-soft);
+    opacity: 1;
 }
 .nest-marquee,
 .stage-marquee {
@@ -5069,7 +5073,10 @@ button.bom-alert:disabled {
     bottom: calc(100% + 4px);
 }
 .nest-part.is-hover:not(.is-selected) {
-    stroke-width: 1.35;
+    /* 悬停：同色加亮 */
+    fill: color-mix(in srgb, var(--review-selection) 22%, transparent);
+    stroke: var(--accent);
+    stroke-width: 1.6;
 }
 
 /* GB-18 P6：形状宽高输入，高度对齐分段控件 */
