@@ -4889,3 +4889,73 @@ button.bom-alert:disabled {
     color: #fff;
     user-select: none;
 }
+
+/* GB-18 P3：跟着选区走的操作条、异常标黄、清理确认（只用已有令牌） */
+.contour-preview-stage {
+    position: relative;
+    width: 100%;
+    height: 100%;
+}
+.contour-preview-chrome {
+    position: absolute;
+    z-index: 3;
+    pointer-events: auto;
+}
+.stage-context-bar {
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--canvas-composer-surface, var(--solid));
+}
+.stage-context-bar select {
+    height: 26px;
+    max-width: 160px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--solid);
+    color: var(--ink);
+    font: 600 10px/1 var(--font);
+}
+.stage-context-bar .contour-icon-btn:disabled,
+.layout-stage-tools .contour-icon-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+.stage-confirm-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 6px 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--canvas-composer-surface, var(--solid));
+    box-shadow: var(--shadow-sm);
+    color: var(--ink);
+    font: 500 11px/1.3 var(--font);
+}
+.stage-confirm-bar.is-inline {
+    margin: 0 0 6px;
+    box-shadow: none;
+}
+.stage-confirm-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: var(--ink-soft);
+}
+.layout-stage-hint.is-interactive {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    pointer-events: auto;
+    white-space: normal;
+}
+.contour-layer-row.is-anomaly {
+    box-shadow: inset 2px 0 0 var(--warn);
+}
+.contour-preview-svg path.is-anomaly {
+    /* 颜色走 style.stroke / fill（SVG 属性不吃 var()）；这里只占类名 */
+}
+

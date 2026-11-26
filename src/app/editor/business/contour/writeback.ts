@@ -1,5 +1,5 @@
 /**
- * writeback.ts —— 轮廓几何的**唯一写回入口**（改点 / 改孔 / 复制）
+ * writeback.ts —— 轮廓几何的**唯一写回入口**（改点 / 改孔 / 复制 / 整条平移）
  *
  * 【为什么必须有它】（源项目 contour-writeback.ts 同口径，逐条落实）
  *   一条 ContourData 同时存着**四份互相依赖的数据**：
@@ -134,4 +134,37 @@ export function createCopiedContour(
         // 复制出来的轮廓同样用令牌默认色（不按序号分彩虹色，同 ① 的理由）
         color: "",
     } as ContourData);
+}
+
+
+/**
+ * 把指定轮廓整体平移 dx/dy（图像像素）。孔一起动。
+ * 派生数据走 withSyncedGeometry，不另开写入通道。
+ * 一次处理多条，方便调用方只写一次节点（画布撤销栈只记一步）。
+ * 找不到 id 或位移为 0 时原样返回（引用不变）。
+ */
+export function translateContourGeometry(
+    contours: readonly ContourData[],
+    ids: readonly string[],
+    dx: number,
+    dy: number,
+): ContourData[] {
+    if (!ids.length || (!dx && !dy)) return contours as ContourData[];
+    const want = new Set(ids);
+    let changed = false;
+    const shift = (p: BezierPoint): BezierPoint => ({
+        ...p,
+        x: p.x + dx,
+        y: p.y + dy,
+        ...(p.cpIn ? { cpIn: { ...p.cpIn } } : {}),
+        ...(p.cpOut ? { cpOut: { ...p.cpOut } } : {}),
+    });
+    const next = contours.map((contour) => {
+        if (!want.has(contour.id)) return contour;
+        changed = true;
+        const points = ((contour as { points?: BezierPoint[] }).points ?? []).map(shift);
+        const holes = ((contour as { holes?: BezierPoint[][] }).holes ?? []).map((hole) => hole.map(shift));
+        return withSyncedGeometry(contour, { ...contour, points, holes } as ContourData);
+    });
+    return changed ? next : (contours as ContourData[]);
 }

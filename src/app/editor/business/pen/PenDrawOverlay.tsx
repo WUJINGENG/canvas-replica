@@ -23,6 +23,9 @@ import { contourVisible } from "../contour/render";
 import { contourIsClosed } from "../contour/writeback";
 import type { ContourData } from "../contour/algo/contourPipeline";
 import type { PenController } from "./usePenTool";
+import { StageConfirmBar, StageContextBar } from "../stageChrome/StageContextBar";
+import { anomaliesOf } from "../contour/anomaly";
+import { CONTOUR_ICONS } from "../nodes/contourIcons";
 import { StageToolbar } from "../stageChrome/StageToolbar";
 import { useStageSelection } from "../stageChrome/useStageSelection";
 import { applyItemClick, applyMarquee, primaryIdOf } from "../stageChrome/stageSelection";
@@ -31,6 +34,20 @@ import { penAnchorsOf } from "./commitContour";
 import { SHAPE_OPTIONS } from "./shapeAnchors";
 import { PEN_NIB_PATH } from "@/shared/penIcon";
 import { penShapeIconSvg } from "@/shared/penShapeIcons";
+
+export type ContourBindOption = { value: string; label: string };
+
+export type ContourStageActions = {
+    bindOptions: readonly ContourBindOption[];
+    bindValueOf: (id: string) => string;
+    onBind: (ids: readonly string[], rid: string) => void;
+    onHide: (ids: readonly string[], visible: boolean) => void;
+    onLock: (ids: readonly string[], locked: boolean) => void;
+    onCopy: (ids: readonly string[]) => void;
+    onDelete: (ids: readonly string[]) => void;
+    onTranslate: (ids: readonly string[], dx: number, dy: number) => void;
+    onCleanup: (ids: readonly string[]) => void;
+};
 
 type Props = {
     open: boolean;
@@ -45,6 +62,10 @@ type Props = {
     linkedIds?: ReadonlySet<string>;
     /** 画布点选 → 列表同步 + 联动高亮。面板内切到选择档时不要改 doc.tool，否则面板会关。 */
     onSelect?: (id: string) => void;
+    /** 画布上直接操作选中轮廓（写回走卡片里的单一路径，可撤销） */
+    actions?: ContourStageActions;
+    /** 不可编辑时操作条按钮禁用 */
+    editable?: boolean;
 };
 
 /** 缩放范围（相对"整图铺满"的倍数）*/
@@ -61,7 +82,7 @@ const WHEEL_RATE = 0.0015;
  */
 type Camera = { cx: number; cy: number; scale: number };
 
-export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose, activeId = null, linkedIds, onSelect }: Props) {
+export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose, activeId = null, linkedIds, onSelect, actions, editable = true }: Props) {
     /* 形状弹出菜单（源码 shapeMenuOpen）。hook 必须在下面的 early return 之前 */
     const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
 
@@ -78,7 +99,15 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
 
     const frame = frames.find((f) => f.id === activeFrameId) ?? frames[0] ?? null;
     const selection = useStageSelection({ resetKey: open ? (activeFrameId ?? "none") : "closed" });
-    const selectDragRef = useRef<"marquee" | null>(null);
+    const selectDragRef = useRef<"marquee" | "move" | null>(null);
+    const moveStartRef = useRef<{ x: number; y: number; ids: string[]; threshold: number } | null>(null);
+    const [dragOffset, setDragOffset] = useState<{ dx: number; dy: number } | null>(null);
+    const [confirmCleanup, setConfirmCleanup] = useState(false);
+    const [actionNotice, setActionNotice] = useState<string | null>(null);
+    const actionsRef = useRef(actions);
+    actionsRef.current = actions;
+    const confirmCleanupRef = useRef(false);
+    confirmCleanupRef.current = confirmCleanup;
     const selectAdditiveRef = useRef(false);
     const onSelectRef = useRef(onSelect);
     onSelectRef.current = onSelect;
@@ -100,6 +129,25 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
 
     const W = Number(frame?.imageWidth) || 0;
     const H = Number(frame?.imageHeight) || 0;
+
+
+    const anomalies = useMemo(
+        () => anomaliesOf((frame?.contours ?? []) as ContourData[], { width: W, height: H }),
+        [frame, W, H],
+    );
+    const anomalyIds = useMemo(() => new Set(anomalies.map((item) => item.id)), [anomalies]);
+
+    useEffect(() => {
+        const live = new Set(candidates.map((item) => item.id));
+        const next = new Set([...selection.selected].filter((id) => live.has(id)));
+        if (next.size !== selection.selected.size) selection.setSelected(next);
+    }, [candidates, selection.selected, selection.setSelected]);
+
+    useEffect(() => {
+        setConfirmCleanup(false);
+        setDragOffset(null);
+        moveStartRef.current = null;
+    }, [activeFrameId]);
 
     /** 量容器尺寸（布局变化要重测，否则相机算错）*/
     useEffect(() => {
@@ -225,8 +273,12 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
         const MODIFIER_KEYS = new Set(["Shift", "Alt", "Control", "Meta"]);
         const onKeyDown = (e: KeyboardEvent) => {
             if (isTyping(e.target)) return;
-            e.stopPropagation();
             const p = penRef.current;
+            const mod = e.ctrlKey || e.metaKey;
+            const undoKey = e.key === "z" || e.key === "Z" || e.key === "y" || e.key === "Y";
+            /* 选择档下的几何/属性写入走 doc.updateNode，要把 Ctrl+Z/Y 放给画布撤销栈。 */
+            if (p.tool === "select" && mod && !e.altKey && undoKey) return;
+            e.stopPropagation();
             if (e.code === "Space") {
                 e.preventDefault();
                 if (!spaceHeldRef.current) {
@@ -240,7 +292,6 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                 p.onModsChange(modsOf(e));
                 return;
             }
-            const mod = e.ctrlKey || e.metaKey;
             /* V = 选择、P = 绘制、M = 编辑锚点。切工具不改 doc.tool，免得面板因 penActive 关掉。 */
             if (!mod && !e.altKey && (e.key === "v" || e.key === "V")) {
                 e.preventDefault();
@@ -257,12 +308,17 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                 p.setTool("draw");
                 return;
             }
-            /* 选择档：第一次 Esc 取消选中，再按一次关面板；Delete 留给 P3，不要交给绘制状态机。 */
+            /* 选择档：第一次 Esc 取消选中，再按一次关面板；Delete 删选中（锁定的留下）。 */
             if (p.tool === "select") {
                 if (e.key === "Escape") {
                     e.preventDefault();
-                    if (selection.selectedRef.current.size) selection.clear();
+                    if (confirmCleanupRef.current) setConfirmCleanup(false);
+                    else if (selection.selectedRef.current.size) selection.clear();
                     else onCloseRef.current();
+                } else if (e.key === "Delete" || e.key === "Backspace") {
+                    e.preventDefault();
+                    const ids = [...selection.selectedRef.current];
+                    if (ids.length) actionsRef.current?.onDelete(ids);
                 }
                 return;
             }
@@ -273,6 +329,8 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
         };
         const onKeyUp = (e: KeyboardEvent) => {
             if (isTyping(e.target)) return;
+            const undoKey = e.key === "z" || e.key === "Z" || e.key === "y" || e.key === "Y";
+            if (penRef.current.tool === "select" && (e.ctrlKey || e.metaKey) && !e.altKey && undoKey) return;
             e.stopPropagation();
             if (e.code === "Space") spaceHeldRef.current = false;
             if (e.code === "Space" || MODIFIER_KEYS.has(e.key)) penRef.current.onModsChange(modsOf(e));
@@ -305,23 +363,129 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
         });
     };
 
+    const selectedContours = ((frame?.contours ?? []) as ContourData[]).filter((contour) => selection.selected.has(contour.id));
+    const contextChrome = (() => {
+        if (pen.tool !== "select" || !selectedContours.length) return null;
+        const ids = selectedContours.map((contour) => contour.id);
+        const allLocked = selectedContours.every((contour) => !!contour.locked);
+        const allHidden = selectedContours.every((contour) => contour.visible === false);
+        const bindValues = new Set(ids.map((id) => actions?.bindValueOf(id) ?? ""));
+        const bindValue = bindValues.size === 1 ? ([...bindValues][0] ?? "") : "";
+        const canEditAnchors = ids.length === 1;
+        return (
+            <StageContextBar
+                extras={
+                    <select
+                        value={bindValue}
+                        title={ids.length > 1 && bindValues.size > 1 ? "选中的轮廓绑了不同的行" : "绑定行"}
+                        disabled={!editable || !actions}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onChange={(event) => actions?.onBind(ids, event.target.value)}
+                        {...V}
+                    >
+                        <option value="">{actions?.bindOptions.length ? (ids.length > 1 && bindValues.size > 1 ? "绑定不同（选一行统一）" : "未绑定（选一行绑上）") : "没有可绑的行"}</option>
+                        {(actions?.bindOptions ?? []).map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                            </option>
+                        ))}
+                    </select>
+                }
+                actions={[
+                    {
+                        id: "hide",
+                        label: allHidden ? "显示" : "隐藏",
+                        title: allHidden ? "显示选中轮廓" : "隐藏选中轮廓",
+                        icon: allHidden ? CONTOUR_ICONS.EYE_OFF : CONTOUR_ICONS.EYE,
+                        disabled: !editable,
+                        onClick: () => actions?.onHide(ids, allHidden),
+                    },
+                    {
+                        id: "lock",
+                        label: allLocked ? "解锁" : "锁定",
+                        title: allLocked ? "解锁选中轮廓" : "锁定选中轮廓",
+                        icon: CONTOUR_ICONS.LOCK,
+                        on: allLocked,
+                        disabled: !editable,
+                        onClick: () => actions?.onLock(ids, !allLocked),
+                    },
+                    {
+                        id: "copy",
+                        label: "复制",
+                        title: "复制选中轮廓",
+                        icon: CONTOUR_ICONS.COPY,
+                        disabled: !editable,
+                        onClick: () => actions?.onCopy(ids),
+                    },
+                    {
+                        id: "delete",
+                        label: "删除",
+                        title: allLocked ? "已锁定，不能删除" : "删除选中轮廓",
+                        icon: CONTOUR_ICONS.TRASH,
+                        danger: true,
+                        disabled: !editable || allLocked,
+                        onClick: () => actions?.onDelete(ids),
+                    },
+                    {
+                        id: "edit",
+                        label: "锚点",
+                        title: canEditAnchors ? "编辑锚点" : "一次只能编辑一条轮廓的锚点",
+                        disabled: !canEditAnchors,
+                        onClick: () => {
+                            const id = ids[0];
+                            if (!id) return;
+                            selection.clickItem(id, false);
+                            emitPrimary(new Set([id]));
+                            pen.setTool("edit", { targetId: id, stayOnBlock: true });
+                        },
+                    },
+                ]}
+            />
+        );
+    })();
+
     const selectInteract: ContourSelectInteraction = {
         selectedIds: selection.selected,
         hoverId: selection.hoverId,
         marquee: selection.marquee,
+        dragOffset,
+        anomalyIds,
+        chrome: contextChrome,
         onDown: (pt, mods, unitPerScreenPx) => {
             const id = pickContourObjectAt(candidatesRef.current, pt, hitRadius(1 / Math.max(unitPerScreenPx, 1e-6)));
             if (id) {
-                selectDragRef.current = null;
-                selection.clickItem(id, mods.shift);
-                emitPrimary(applyItemClick(selection.selectedRef.current, id, mods.shift));
+                const additive = mods.shift;
+                const keep = !additive && selection.selectedRef.current.has(id);
+                const next = applyItemClick(selection.selectedRef.current, id, additive, keep);
+                selection.clickItem(id, additive, keep);
+                emitPrimary(next);
+                if (next.has(id)) {
+                    selectDragRef.current = "move";
+                    moveStartRef.current = { x: pt.x, y: pt.y, ids: [...next], threshold: 3 * Math.max(unitPerScreenPx, 1e-6) };
+                    setDragOffset(null);
+                } else {
+                    selectDragRef.current = null;
+                    moveStartRef.current = null;
+                    setDragOffset(null);
+                }
                 return;
             }
             selectAdditiveRef.current = mods.shift;
             selectDragRef.current = "marquee";
+            moveStartRef.current = null;
+            setDragOffset(null);
             selection.beginMarquee(pt.x, pt.y);
         },
         onMove: (pt, _mods, unitPerScreenPx) => {
+            if (selectDragRef.current === "move") {
+                const start = moveStartRef.current;
+                if (!start) return;
+                const dx = pt.x - start.x;
+                const dy = pt.y - start.y;
+                if (Math.hypot(dx, dy) >= start.threshold) setDragOffset({ dx, dy });
+                else setDragOffset(null);
+                return;
+            }
             if (selectDragRef.current === "marquee") {
                 selection.moveMarquee(pt.x, pt.y);
                 return;
@@ -330,6 +494,17 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
             selection.setHoverId(id);
         },
         onUp: (pt, _mods, unitPerScreenPx) => {
+            if (selectDragRef.current === "move") {
+                const start = moveStartRef.current;
+                selectDragRef.current = null;
+                moveStartRef.current = null;
+                const dx = start ? pt.x - start.x : 0;
+                const dy = start ? pt.y - start.y : 0;
+                const moved = start && Math.hypot(dx, dy) >= start.threshold;
+                setDragOffset(null);
+                if (moved && start) actionsRef.current?.onTranslate(start.ids, dx, dy);
+                return;
+            }
             if (selectDragRef.current !== "marquee") return;
             selectDragRef.current = null;
             const start = selection.marqueeStart();
@@ -344,13 +519,16 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
             if (!id) return;
             selection.clickItem(id, false);
             emitPrimary(new Set([id]));
+            setDragOffset(null);
+            moveStartRef.current = null;
+            selectDragRef.current = null;
             penRef.current.setTool("edit", { targetId: id, stayOnBlock: true });
         },
     };
 
     const shortcutText = (
         (pen.tool === "select"
-            ? "单击选中 · Shift 加选 · 拖空白框选 · 双击进入编辑锚点 · V 选择 / P 绘制 / M 编辑锚点 · Esc = 取消选中，再按关面板"
+            ? "单击选中 · Shift 加选 · 拖空白框选 · 拖动移动 · Delete 删除 · 双击进入编辑锚点 · V 选择 / P 绘制 / M 编辑锚点 · Esc = 取消选中，再按关面板 · Ctrl+Z 撤销"
             : pen.mode === "edit"
               ? pen.draft.targetId
                   ? "点锚点 = 选中（Shift 多选）· 拖空白 = 框选 · 点线段 = 加点 · 双击锚点 = 尖角/平滑 · Alt 拖柄 = 断开 · Delete = 删点 · 方向键 = 微调 · Ctrl+Z 撤销 / Ctrl+Shift+Z 重做 · Esc = 结束并保留"
@@ -360,12 +538,14 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                 : "拖动 = 画形状（松手完成）· 原地单击 = 默认尺寸 · Esc = 放弃")
         + " · 滚轮 = 缩放 · 中键/空格拖 = 平移 · 适应窗口 / ± 在顶栏"
     );
-    const shortHint = pen.draft.notice
+    const shortHint = actionNotice
+        ? actionNotice
+        : pen.draft.notice
         ? pen.draft.notice
         : pen.tool === "select"
           ? (selection.selected.size
-                ? `已选 ${selection.selected.size} 条 · 拖空白框选 · 双击改锚点`
-                : "单击选中 · 拖空白框选 · 双击改锚点")
+                ? `已选 ${selection.selected.size} 条 · 拖动可移动 · Delete 删除`
+                : "单击选中 · 拖空白框选 · 拖动可移动")
           : pen.mode === "edit"
             ? pen.draft.targetId
                 ? "点锚点编辑 · Esc 结束并保留"
@@ -373,6 +553,9 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
             : pen.shapeType === null
               ? "点击加锚点 · 拖出曲线 · Esc 结束并保留"
               : "拖动画形状 · Esc 放弃";
+    const shortHintWithAnomaly = anomalies.length && !actionNotice && !pen.draft.notice
+        ? `${shortHint} · ${anomalies.length} 条异常`
+        : shortHint;
 
     if (!open) return null;
 
@@ -557,8 +740,28 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                     frameHeight={size.h > 0 ? size.h - 18 : 480}
                 />
             </div>
-            <div className="layout-stage-hint" {...V}>
-                {shortHint}
+            <div className="layout-stage-hint is-interactive" {...V}>
+                {confirmCleanup ? (
+                    <StageConfirmBar
+                        text={`将删除本图 ${anomalies.length} 条异常轮廓（过小/尖角或空大框），可撤销`}
+                        confirmLabel={`删除 ${anomalies.length} 条`}
+                        onCancel={() => setConfirmCleanup(false)}
+                        onConfirm={() => {
+                            actions?.onCleanup(anomalies.map((item) => item.id));
+                            setConfirmCleanup(false);
+                            setActionNotice(`已清理 ${anomalies.length} 条异常`);
+                        }}
+                    />
+                ) : (
+                    <>
+                        <span {...V}>{shortHintWithAnomaly}</span>
+                        {anomalies.length ? (
+                            <button type="button" className="node-label-btn" onClick={() => setConfirmCleanup(true)} {...V}>
+                                清理 {anomalies.length} 条异常
+                            </button>
+                        ) : null}
+                    </>
+                )}
             </div>
         </div>,
         document.body,

@@ -35,6 +35,7 @@ import { ContourPreview, type ContourPreviewFrame } from "../contour/ContourPrev
 import { usePenTool } from "../pen/usePenTool";
 import { anchorsToContourPoints, commitPenContour, editBlockReason, penAnchorsOf } from "../pen/commitContour";
 import { PenDrawOverlay } from "../pen/PenDrawOverlay";
+import { StageConfirmBar } from "../stageChrome/StageContextBar";
 import { CONTOUR_PARAM_SPECS, clampContourParam, contourParamsOf, type ContourParams } from "../contour/params";
 import { extractContoursIntoNode } from "../contour/extract";
 import { allContours, frameIdOf, frameLabelOf, frameOfContour, framesKeyOf, framesOf, summarizeFrames, withFrameContours, withFramePatch, hasImageUnderlay } from "../contour/frames";
@@ -44,8 +45,9 @@ import { bindingStateOf, contourPartInputOf, manualBindPatch } from "../contour/
 import { findPart, mergePartRows, partBreakdownText, type MergedPart } from "../rowParts";
 import { C_NAME, C_QTY, C_SIZE } from "../contour/algo/aiRead";
 import { contourPathD, contourThumbViewBox, contourVisible } from "../contour/render";
-import { contourSizeText, removeContour, resizeContourMm, type ContourPropPatch } from "../contour/patch";
-import { applyContourGeometry, contourIsClosed, createCopiedContour } from "../contour/writeback";
+import { contourSizeText, patchContour, patchContours, removeContour, removeContours, resizeContourMm, type ContourPropPatch } from "../contour/patch";
+import { applyContourGeometry, contourIsClosed, createCopiedContour, translateContourGeometry } from "../contour/writeback";
+import { anomaliesOf, anomalyLabel } from "../contour/anomaly";
 import { nearestOnContour } from "../contour/algo/edge";
 import type { ConnectionModel } from "../../nodes/demoConnections";
 import type { ContourData } from "../contour/algo/contourPipeline";
@@ -91,20 +93,23 @@ function contourName(contour: ContourData, index: number): string {
  * ★ 2026-11-24 选项是**零件**（拆分行合成一个）：value = 零件身份；
  *   拆过的显示「×6（4+2，共 2 行）」，老数据推断出来的加「推断」。没拆过的与以前逐字一样。
  */
-function partOption(p: MergedPart) {
+function partOptionLabel(p: MergedPart): string {
     const r = p.row;
     const nm = String(r.c[C_NAME] ?? "").trim() || "(未命名)";
     const sz = String(r.c[C_SIZE] ?? "").trim();
     const q = String(r.c[C_QTY] ?? "").trim();
     const qty = partBreakdownText(p) || (q ? `×${q}` : "");
+    return `${nm}${sz ? ` · ${sz}` : ""}${qty ? ` ${qty}` : ""}${p.inferred ? " · 推断" : ""}`;
+}
+
+function partOption(p: MergedPart) {
     return (
         <option key={p.partKey} value={p.partKey}>
-            {`${nm}${sz ? ` · ${sz}` : ""}${qty ? ` ${qty}` : ""}${p.inferred ? " · 推断" : ""}`}
+            {partOptionLabel(p)}
         </option>
     );
 }
 
-/** 绑定状态的短文案 + 实时件数（列表里用；件数按上游行实时合计，表里改数量立刻跟着变）*/
 function bindText(contour: ContourData, rows: Parameters<typeof bindingStateOf>[1]): { text: string; tone: "ok" | "warn" | "muted"; qty: number } {
     const state = bindingStateOf(contour, rows);
     const stored = Number(contour.copyCount ?? 1) || 1;
@@ -169,6 +174,7 @@ export function ContourNode({ node }: NodeBodyProps) {
     const [aspectLocked, setAspectLocked] = useState(true);
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState("");
+    const [confirmCleanup, setConfirmCleanup] = useState(false);
     const [exporting, setExporting] = useState(false);
     /** ★ GB-16 本图校准输入框（选中轮廓摆正后长边的实际 mm；只是输入草稿，不落库）*/
     const [calibDraft, setCalibDraft] = useState("");
@@ -266,6 +272,17 @@ export function ContourNode({ node }: NodeBodyProps) {
         [frameContours, rows],
     );
 
+    const frameAnomalies = useMemo(
+        () =>
+            anomaliesOf(frameContours, {
+                width: Number(activeFrame?.imageWidth) || 0,
+                height: Number(activeFrame?.imageHeight) || 0,
+            }),
+        [frameContours, activeFrame],
+    );
+    const frameAnomalyIds = useMemo(() => new Set(frameAnomalies.map((item) => item.id)), [frameAnomalies]);
+    const bindOptions = useMemo(() => parts.map((item) => ({ value: item.partKey, label: partOptionLabel(item) })), [parts]);
+
     /* ── 写节点（都走 doc.updateNode 单入口；按帧定位，不跨帧写）── */
     const writeFrameContours = (frameId: string, next: ContourData[], extra?: { activeId?: string | null }) => {
         doc.updateNode(node.id, (cur) => {
@@ -328,8 +345,25 @@ export function ContourNode({ node }: NodeBodyProps) {
     const patchOne = (id: string, patch: ContourPropPatch) => {
         const frame = frameOfContour(frames, id);
         if (!frame) return;
-        const next = ((frame.contours ?? []) as ContourData[]).map((c) => (c.id === id ? ({ ...c, ...patch } as ContourData) : c));
-        writeFrameContours(frame.id, next);
+        const next = patchContour((frame.contours ?? []) as ContourData[], id, patch);
+        if (next !== (frame.contours ?? [])) writeFrameContours(frame.id, next);
+    };
+    const patchMany = (ids: readonly string[], patch: ContourPropPatch) => {
+        if (!ids.length) return;
+        const byFrame = new Map<string, string[]>();
+        for (const id of ids) {
+            const frame = frameOfContour(frames, id);
+            if (!frame) continue;
+            const list = byFrame.get(frame.id) ?? [];
+            list.push(id);
+            byFrame.set(frame.id, list);
+        }
+        for (const [frameId, frameIds] of byFrame) {
+            const frame = frames.find((item) => item.id === frameId);
+            if (!frame) continue;
+            const next = patchContours((frame.contours ?? []) as ContourData[], frameIds, patch);
+            if (next !== (frame.contours ?? [])) writeFrameContours(frame.id, next);
+        }
     };
     /**
      * ★ 2026-11-16 手动绑定：把用户选中的那一行灌给当前轮廓。
@@ -408,6 +442,103 @@ export function ContourNode({ node }: NodeBodyProps) {
         const res = removeContour(list, id, activeId);
         writeFrameContours(frame.id, res.contours, { activeId: res.activeContourId });
         setNotice("已删除该条轮廓");
+    };
+
+    const deleteContours = (ids: readonly string[]) => {
+        if (!ids.length) return;
+        const byFrame = new Map<string, string[]>();
+        const lockedNames: string[] = [];
+        for (const id of ids) {
+            const frame = frameOfContour(frames, id);
+            if (!frame) continue;
+            const contour = ((frame.contours ?? []) as ContourData[]).find((item) => item.id === id);
+            if (!contour) continue;
+            if (contour.locked) {
+                lockedNames.push(contour.label || id);
+                continue;
+            }
+            const list = byFrame.get(frame.id) ?? [];
+            list.push(id);
+            byFrame.set(frame.id, list);
+        }
+        let removed = 0;
+        for (const [frameId, frameIds] of byFrame) {
+            const frame = frames.find((item) => item.id === frameId);
+            if (!frame) continue;
+            const res = removeContours((frame.contours ?? []) as ContourData[], frameIds, activeId);
+            writeFrameContours(frame.id, res.contours, { activeId: res.activeContourId });
+            removed += frameIds.length;
+        }
+        if (!removed && lockedNames.length) setNotice("已锁定，不能删除");
+        else if (removed && lockedNames.length) setNotice(`已删除 ${removed} 条 · ${lockedNames.length} 条已锁定，未删`);
+        else if (removed) setNotice(`已删除 ${removed} 条轮廓`);
+    };
+    const copyContours = (ids: readonly string[]) => {
+        if (!ids.length) return;
+        const byFrame = new Map<string, ContourData[]>();
+        for (const id of ids) {
+            const frame = frameOfContour(frames, id);
+            if (!frame) continue;
+            const source = ((frame.contours ?? []) as ContourData[]).find((item) => item.id === id);
+            if (!source) continue;
+            const list = byFrame.get(frame.id) ?? [];
+            list.push(source);
+            byFrame.set(frame.id, list);
+        }
+        let lastId: string | null = null;
+        let count = 0;
+        for (const [frameId, sources] of byFrame) {
+            const frame = frames.find((item) => item.id === frameId);
+            if (!frame) continue;
+            const copies = sources.map((source) => createCopiedContour(source));
+            const list = (frame.contours ?? []) as ContourData[];
+            lastId = copies[copies.length - 1]?.id ?? lastId;
+            writeFrameContours(frame.id, [...list, ...copies], { activeId: lastId });
+            count += copies.length;
+        }
+        if (count) setNotice(`已复制 ${count} 条轮廓（继承零件信息，位置偏移 12px）`);
+    };
+    const translateContours = (ids: readonly string[], dx: number, dy: number) => {
+        if (!ids.length || (!dx && !dy)) return;
+        const byFrame = new Map<string, string[]>();
+        for (const id of ids) {
+            const frame = frameOfContour(frames, id);
+            if (!frame) continue;
+            const list = byFrame.get(frame.id) ?? [];
+            list.push(id);
+            byFrame.set(frame.id, list);
+        }
+        for (const [frameId, frameIds] of byFrame) {
+            const frame = frames.find((item) => item.id === frameId);
+            if (!frame) continue;
+            const next = translateContourGeometry((frame.contours ?? []) as ContourData[], frameIds, dx, dy);
+            if (next !== (frame.contours ?? [])) writeFrameContours(frame.id, next);
+        }
+    };
+    const bindRows = (ids: readonly string[], rid: string) => {
+        if (!editable || !ids.length) return;
+        if (!rid) {
+            patchMany(ids, { partRowId: "" } as never);
+            setNotice("已解除与该行的绑定 · 名称与尺寸保留");
+            return;
+        }
+        const part = findPart(parts, rid);
+        if (!part) {
+            setNotice("这一行已不在上游表里（可能被删或断线）");
+            return;
+        }
+        patchMany(ids, manualBindPatch(part.row) as never);
+        setNotice(
+            ids.length > 1
+                ? `已把 ${ids.length} 条轮廓绑到该零件`
+                : part.rows.length > 1
+                  ? `已绑定该零件 · 共 ${part.rows.length} 行，合计 ${part.total}（${part.qtys.join("+")}）`
+                  : "已绑定该行 · 名称/尺寸/数量按行生成（几何未改动）",
+        );
+    };
+    const cleanupAnomalies = (ids: readonly string[]) => {
+        if (!ids.length) return;
+        deleteContours(ids);
     };
     /**
      * 按用料表「环保板材 / 海绵」的人工行**生成矩形轮廓**（S13，用户 2026-11-13）。
@@ -737,6 +868,28 @@ export function ContourNode({ node }: NodeBodyProps) {
                         {frameLabelOf(frame.source) || "未命名图"} · {list.length} 条
                     </div>
                 ) : null}
+                {frame.id === activeFrame?.id && frameAnomalies.length ? (
+                    confirmCleanup ? (
+                        <StageConfirmBar
+                            text={`将删除本图 ${frameAnomalies.length} 条异常轮廓（过小/尖角或空大框），可撤销`}
+                            confirmLabel={`删除 ${frameAnomalies.length} 条`}
+                            onCancel={() => setConfirmCleanup(false)}
+                            onConfirm={() => {
+                                cleanupAnomalies(frameAnomalies.map((item) => item.id));
+                                setConfirmCleanup(false);
+                            }}
+                        />
+                    ) : (
+                        <div className="stage-confirm-bar is-inline" {...V}>
+                            <span className="stage-confirm-text" {...V}>
+                                {frameAnomalies.length} 条异常（过小/尖角或空大框）
+                            </span>
+                            <button type="button" className="node-label-btn" onClick={() => setConfirmCleanup(true)} {...V}>
+                                清理 {frameAnomalies.length} 条异常
+                            </button>
+                        </div>
+                    )
+                ) : null}
                 {list.length === 0 ? (
                     <div className="contour-block-empty" {...V}>
                         {frame.status === "failed" ? "这张图提取失败" : "这张图还没提出轮廓"}
@@ -749,9 +902,9 @@ export function ContourNode({ node }: NodeBodyProps) {
                         return (
                             <div
                                 key={c.id}
-                                className={`contour-layer-row${c.id === activeId ? " on" : ""}${linkedContourIds.has(c.id) ? " is-linked" : ""}`}
+                                className={`contour-layer-row${c.id === activeId ? " on" : ""}${linkedContourIds.has(c.id) ? " is-linked" : ""}${frameAnomalyIds.has(c.id) ? " is-anomaly" : ""}`}
                                 onClick={() => selectContour(c.id)}
-                                title={`${contourName(c, i)} · ${contourSizeText(c)}`}
+                                title={`${contourName(c, i)} · ${contourSizeText(c)}${frameAnomalyIds.has(c.id) ? ` · 异常：${anomalyLabel(frameAnomalies.find((item) => item.id === c.id)!.kind)}` : ""}`}
                                 {...V}
                             >
                                 <span className="contour-thumb" {...V}>
@@ -1260,6 +1413,22 @@ export function ContourNode({ node }: NodeBodyProps) {
             onSelect={editable ? selectContour : undefined}
             pen={pen}
             note={frames.length > 1 ? `共 ${frames.length} 帧 · 正在画当前帧` : undefined}
+            editable={editable}
+            actions={{
+                bindOptions,
+                bindValueOf: (id) => {
+                    const contour = frameContours.find((item) => item.id === id) ?? allContours(frames).find((item) => item.id === id);
+                    const state = contour ? bindingStateOf(contour, rows) : null;
+                    return state?.part?.partKey ?? String((contour as { partRowId?: string } | undefined)?.partRowId ?? "");
+                },
+                onBind: bindRows,
+                onHide: (ids, visible) => patchMany(ids, { visible }),
+                onLock: (ids, locked) => patchMany(ids, { locked }),
+                onCopy: copyContours,
+                onDelete: deleteContours,
+                onTranslate: translateContours,
+                onCleanup: cleanupAnomalies,
+            }}
             onClose={() => doc.changeTool("select")}
         />
         </>

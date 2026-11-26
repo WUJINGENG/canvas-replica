@@ -104,3 +104,35 @@ export function removeContour(
     const fallback = next[Math.min(index, next.length - 1)] ?? null;
     return { contours: next, activeContourId: fallback ? fallback.id : null };
 }
+
+
+/** 一次改多条的标量字段（隐藏 / 锁定）；仍只走标量白名单，几何不在这里改。 */
+export function patchContours(contours: readonly ContourData[], ids: readonly string[], patch: ContourPropPatch): ContourData[] {
+    let next = contours as ContourData[];
+    for (const id of ids) {
+        const after = patchContour(next, id, patch);
+        next = after;
+    }
+    return next;
+}
+
+/**
+ * 一次删多条，并算出删完之后该选中谁。
+ * 规则与 removeContour 相同：当前选中还在就保留；否则落到被删段的原位置。
+ */
+export function removeContours(
+    contours: readonly ContourData[],
+    ids: readonly string[],
+    activeContourId: string | null,
+): { contours: ContourData[]; activeContourId: string | null } {
+    const drop = new Set(ids);
+    if (!drop.size) return { contours: contours as ContourData[], activeContourId };
+    const first = contours.findIndex((contour) => drop.has(contour.id));
+    const next = contours.filter((contour) => !drop.has(contour.id));
+    if (next.length === contours.length) return { contours: contours as ContourData[], activeContourId };
+    if (activeContourId && next.some((contour) => contour.id === activeContourId)) {
+        return { contours: next, activeContourId };
+    }
+    const fallback = next[Math.min(Math.max(first, 0), next.length - 1)] ?? null;
+    return { contours: next, activeContourId: fallback ? fallback.id : null };
+}

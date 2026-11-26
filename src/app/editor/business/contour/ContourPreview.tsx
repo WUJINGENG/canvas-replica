@@ -12,13 +12,14 @@
  *   文字位置：远离画布中线（cy > H/2 就往上偏 20，否则往下 20）
  *   baseW = max(2, 图像宽/500)（源项目 contourBaseWidth）
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { attachmentPreviewUrl } from "../upload";
 import type { ContourData } from "./algo/contourPipeline";
 import { PenOverlay } from "../pen/PenOverlay";
 import type { PenController, PointerMods } from "../pen/usePenTool";
 import type { StageRect } from "../stageChrome/stageSelection";
+import { contourBounds } from "../pen/hitTest";
 import { penCssCursor } from "../pen/penCursor";
 import {
     BOUNDING_BOX_LINE,
@@ -99,6 +100,12 @@ export type ContourSelectInteraction = {
     selectedIds: ReadonlySet<string>;
     hoverId: string | null;
     marquee: StageRect | null;
+    /** 正在拖着选中轮廓平移：预览用 SVG translate，抬手再写回 */
+    dragOffset?: { dx: number; dy: number } | null;
+    /** 本帧被标成异常的轮廓（黄标，不自动删） */
+    anomalyIds?: ReadonlySet<string>;
+    /** 跟着选区走的操作条（HTML，叠在 SVG 上面） */
+    chrome?: ReactNode;
     onDown: (p: { x: number; y: number }, mods: PointerMods, unitPerScreenPx: number) => void;
     onMove: (p: { x: number; y: number }, mods: PointerMods, unitPerScreenPx: number) => void;
     onUp: (p: { x: number; y: number }, mods: PointerMods, unitPerScreenPx: number) => void;
@@ -276,6 +283,63 @@ function FrameView({
     const activeContour = (frame.contours || []).find((c) => String((c as { id?: unknown }).id ?? "") === activeId) ?? null;
     const bbox = activeContour ? contourBoundingBox(activeContour, H) : null;
     const baseW = contourBaseWidth(W);
+    const [chromeStyle, setChromeStyle] = useState<CSSProperties | undefined>(undefined);
+    const drag = select?.dragOffset ?? null;
+
+    useLayoutEffect(() => {
+        const svg = svgRef.current;
+        if (!svg || !select?.chrome || !select.selectedIds.size) {
+            setChromeStyle(undefined);
+            return;
+        }
+        const ctm = svg.getScreenCTM();
+        const wrap = svg.parentElement;
+        if (!ctm || !wrap) {
+            setChromeStyle(undefined);
+            return;
+        }
+        const origin = wrap.getBoundingClientRect();
+        const mapPt = (x: number, y: number) => {
+            const pt = svg.createSVGPoint();
+            pt.x = x;
+            pt.y = y;
+            const out = pt.matrixTransform(ctm);
+            return { x: out.x - origin.left, y: out.y - origin.top };
+        };
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        const ox = drag?.dx ?? 0;
+        const oy = drag?.dy ?? 0;
+        for (const contour of frame.contours || []) {
+            const id = String((contour as { id?: unknown }).id ?? "");
+            if (!id || !select.selectedIds.has(id)) continue;
+            const points = ((contour as { points?: { x: number; y: number }[] }).points ?? []);
+            const box = contourBounds(points, true);
+            if (!box) continue;
+            for (const [x, y] of [
+                [box.x + ox, box.y + oy],
+                [box.x + box.w + ox, box.y + oy],
+                [box.x + box.w + ox, box.y + box.h + oy],
+                [box.x + ox, box.y + box.h + oy],
+            ] as const) {
+                const mapped = mapPt(x, y);
+                minX = Math.min(minX, mapped.x);
+                minY = Math.min(minY, mapped.y);
+                maxX = Math.max(maxX, mapped.x);
+                maxY = Math.max(maxY, mapped.y);
+            }
+        }
+        if (!Number.isFinite(minX)) {
+            setChromeStyle(undefined);
+            return;
+        }
+        const mid = (minX + maxX) / 2;
+        const above = minY >= 36;
+        setChromeStyle({
+            left: mid,
+            top: above ? minY : maxY,
+            transform: above ? "translate(-50%, calc(-100% - 8px))" : "translate(-50%, 8px)",
+        });
+    }, [select, frame.contours, view, drag, height, W]);
 
     return (
         <div className="contour-preview-frame single" style={{ height }}>
@@ -284,6 +348,7 @@ function FrameView({
                     {frame.note ?? emptyText ?? (frame.imagePath ? "等待提取…" : "这一帧还没有底图")}
                 </div>
             ) : (
+                <div className="contour-preview-stage">
                 <svg
                     ref={svgRef}
                     className="contour-preview-svg"
@@ -296,7 +361,7 @@ function FrameView({
                      */
                     style={
                         select
-                            ? { cursor: select.marquee ? "crosshair" : select.hoverId ? "pointer" : "default" }
+                            ? { cursor: select.dragOffset ? "grabbing" : select.marquee ? "crosshair" : select.hoverId ? "pointer" : "default" }
                             : pen
                               ? { cursor: penCssCursor(pen.cursor) }
                               : onPickPoint
@@ -407,13 +472,16 @@ function FrameView({
                         const hovered = !!select?.hoverId && select.hoverId === id && !selected;
                         /* 联动高亮：按「选中」的填充 + 描边加粗画（不另造一套颜色）*/
                         const linked = !!linkedIds?.has(id);
+                        const anomalous = !!select?.anomalyIds?.has(id);
                         return (
                             <path
                                 key={id}
                                 data-linked={linked ? "" : undefined}
+                                data-anomaly={anomalous ? "" : undefined}
                                 d={contourPathD(contour)}
-                                className={[selected ? "is-selected" : "", hovered ? "is-hover" : "", linked ? "is-linked" : ""].filter(Boolean).join(" ") || undefined}
-                                fill={contourFill(contour, selected || linked)}
+                                className={[selected ? "is-selected" : "", hovered ? "is-hover" : "", linked ? "is-linked" : "", anomalous ? "is-anomaly" : ""].filter(Boolean).join(" ") || undefined}
+                                fill={anomalous ? (selected || linked ? "color-mix(in srgb, var(--warn) 28%, transparent)" : "color-mix(in srgb, var(--warn) 16%, transparent)") : contourFill(contour, selected || linked)}
+                                transform={selected && drag && (drag.dx || drag.dy) ? `translate(${drag.dx} ${drag.dy})` : undefined}
                                 fillRule="evenodd"
                                 /**
                                  * 线宽 = 图像单位（与矩形同一基准：baseW×0.75，比矩形略细）。
@@ -429,7 +497,7 @@ function FrameView({
                                  * `all` 让整个填充区域可命中（fill="none" 时否则只有 1px 描边能点中）
                                  */
                                 style={{
-                                    stroke: contourStroke(contour) || CONTOUR_DEFAULT_STROKE,
+                                    stroke: anomalous ? "var(--warn)" : (contourStroke(contour) || CONTOUR_DEFAULT_STROKE),
                                     /* ★钢笔态下轮廓不能让位给自己：否则点击线条会被当成"选轮廓"，
                                        画笔就落不下去（源项目同口径：钢笔优先级最高）*/
                                     pointerEvents: onSelect && !pen ? "all" : "none",
@@ -508,6 +576,12 @@ function FrameView({
                         />
                     ) : null}
                 </svg>
+                {select?.chrome && chromeStyle ? (
+                    <div className="contour-preview-chrome" style={chromeStyle}>
+                        {select.chrome}
+                    </div>
+                ) : null}
+                </div>
             )}
         </div>
     );
