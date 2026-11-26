@@ -2447,24 +2447,6 @@
 }
 
 /* 提示行：一行细条，左边说明、右边固定键 */
-.node-params .layout-stage-bar {
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    height: 20px;
-    padding: 0 6px;
-    font: 500 9.5px/1 var(--font);
-    color: var(--ink-faint);
-    user-select: none;
-    white-space: nowrap;
-}
-.node-params .layout-stage-bar > span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
 .node-params .layout-stage-pin {
     flex: 0 0 auto;
     height: 16px;

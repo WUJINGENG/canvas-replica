@@ -310,7 +310,7 @@ export function ContourNode({ node }: NodeBodyProps) {
      *   onCommit/onPersist 读的是**本次渲染的闭包值**（activeFrame）；
      *   usePenTool 每次渲染都会把它们更新进 ref，所以不会拿到过期帧。
      * 编辑候选：当前帧画面上看得见的轮廓（用户 2026-11-26：钢笔画的与自动提取的都能编辑）；
-     *   不能编辑的（锁定/带孔/布尔组/旋转翻转）也列进来，点到时提示 editBlockReason 给的原因。
+     *   不能编辑的（锁定/带孔/布尔组）也列进来，点到时提示 editBlockReason 给的原因。
      */
     const penEditables = useMemo(
         () =>

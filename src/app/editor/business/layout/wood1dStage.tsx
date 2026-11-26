@@ -3,7 +3,7 @@
  *
  * ══════════ 与二维共用同一套东西（用户 2026-11-11）══════════
  *   · 外壳 className = .layout-stage（同一份 CSS：底、圆角、hint 位置）
- *   · 相机 = useStageCamera（滚轮平移 / Ctrl+滚轮缩放 / 适应窗口）—— 一份实现
+ *   · 相机 = useStageCamera（滚轮绕光标缩放 / 空格或中键平移 / 适应窗口）—— 一份实现
  *   · 顶栏 = StageToolbar（适应窗口 / − / ＋，与二维、钢笔面板共用）—— 一份实现
  *   ⚠ 上一版我为了"图别太长"改成纯 DOM 网格，顺手把适应窗口和缩放弄没了 ——
  *     那是把两件事混成一件：**图太长靠排成多列解决，不是靠砍掉相机**。
@@ -121,7 +121,7 @@ export function Wood1DStage({ plan, emptyText }: { plan: OneDPlan | null; emptyT
         : `${plan?.sets ?? 1} 套 · ${groups.length} 种规格 · 共 ${totalStocks} 根${plan?.sectionMissingCount ? ` · ⚠ ${plan.sectionMissingCount} 种截面解析不出` : ""}`;
     const woodBar = {
         title: "木方",
-        shortcuts: "滚轮平移 · Ctrl 或 ⌘ 加滚轮缩放 · 适应窗口铺满",
+        shortcuts: "滚轮绕光标缩放 · 中键拖动画布平移 · 适应窗口铺满",
         zoom: zoomHandlersFromCamera(camera, zoomAt, fitView),
         hint: woodHint,
     } as const;

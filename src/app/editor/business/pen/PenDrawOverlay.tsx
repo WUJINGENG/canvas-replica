@@ -536,7 +536,7 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
               : pen.shapeType === null
                 ? "点 = 尖角点 · 拖 = 曲线（Alt 断开手柄 · 空格移点）· 点回起点 = 闭合 · 双击/回车/Esc = 完成并保留 · Backspace = 撤一个点 · Ctrl 拖 = 移已放的点 · V = 选择 · M = 编辑锚点"
                 : "拖动 = 画形状（松手完成）· 原地单击 = 默认尺寸 · Esc = 放弃")
-        + " · 滚轮 = 缩放 · 中键/空格拖 = 平移 · 适应窗口 / ± 在顶栏"
+        + " · 滚轮 = 缩放 · 中键/空格拖 = 平移 · 适应窗口 / ± 在底栏"
     );
     const shortHint = actionNotice
         ? actionNotice

@@ -3,7 +3,7 @@
  *
  * ══════════ 为什么抽出来 ══════════
  *   排版卡下面那块预览区，二维（LayoutStage）和一维（Wood1DStage）必须**同一套观感与手感**：
- *   滚轮平移、Ctrl/⌘/Alt+滚轮以光标为锚点缩放、适应窗口。
+ *   滚轮绕光标缩放、空格/中键平移、适应窗口。
  *   各写一份必然漂移（一维当初就没写工具条，两边手感不一样 —— 用户 2026-11-11 指出）。
  *
  * ══════════ 只抽相机，不抽手势 ══════════
@@ -15,7 +15,7 @@
  *     · 输入：滚轮监听（React onWheel 是 passive，preventDefault 会告警 → 用原生监听）
  *
  * ══════════ 手势模型（照标的 Workspace.tsx:233-314）══════════
- *   · 滚轮默认**平移**；Ctrl/⌘/Alt + 滚轮才缩放，且以光标为锚点
+ *   · 滚轮绕光标缩放（与钢笔全屏一致）；平移用空格 / 中键
  *   · 相机用**世界坐标 viewBox**（不是 transform scale）：缩放=改 w/h，平移=改 x/y
  *
  * ══════════ 复位判据为什么是调用方给的 resetKey ══════════
@@ -47,6 +47,15 @@ export type StageCameraApi = {
  * @param vp       内容全景（适应窗口要回到的位置）
  * @param resetKey 变了就复位相机 —— 传"结果身份"（如 result.at），**不要传 vp**（理由见文件头）
  */
+
+/** 把滚轮 delta 转成 zoomAt 的倍率：大于 1 缩小（viewBox 变大），小于 1 放大。 */
+export function wheelZoomFactor(dx: number, dy: number): number {
+    const total = dy + dx;
+    if (!total) return 1;
+    const raw = Math.min(2.5, 1 + Math.abs(-0.0057 * total));
+    return total > 0 ? raw : 1 / raw;
+}
+
 export function useStageCamera(vp: StageCamera, resetKey?: number | string): StageCameraApi {
     const svgRef = useRef<SVGSVGElement | null>(null);
     const [camera, setCameraState] = useState<StageCamera>(vp);
@@ -95,7 +104,7 @@ export function useStageCamera(vp: StageCamera, resetKey?: number | string): Sta
 
     const fitView = useCallback(() => setCameraState(vpRef.current), []);
 
-    /* 滚轮：默认平移，Ctrl/⌘/Alt + 滚轮缩放（以光标为锚）*/
+    /* 滚轮：一律绕光标缩放（与钢笔全屏一致）；平移走空格 / 中键 */
     useEffect(() => {
         const el = svgRef.current;
         if (!el) return;
@@ -105,24 +114,14 @@ export function useStageCamera(vp: StageCamera, resetKey?: number | string): Sta
             let dy = event.deltaY;
             if (event.deltaMode === 1) { dx *= 40; dy *= 40; }
             else if (event.deltaMode === 2) { dx *= 800; dy *= 800; }
-            const mod = event.metaKey || event.ctrlKey || event.altKey;
-            const at = toWorld(event.clientX, event.clientY);
-            if (mod) {
-                /* 标的系数：raw = min(2.5, 1 + |−0.0057 × (dy+dx)|)；delta>0 缩小 */
-                const total = dy + dx;
-                const raw = Math.min(2.5, 1 + Math.abs(-0.0057 * total));
-                zoomAt(total > 0 ? raw : 1 / raw, at);
-                return;
-            }
-            if (/Win/i.test(navigator.platform) && event.shiftKey) { dx = dy; dy = 0; }
             if (!dx && !dy) return;
-            const from = toWorld(0, 0);
-            const to = toWorld(dx, dy);
-            panBy(to[0] - from[0], to[1] - from[1]);
+            const factor = wheelZoomFactor(dx, dy);
+            if (factor === 1) return;
+            zoomAt(factor, toWorld(event.clientX, event.clientY));
         };
         el.addEventListener("wheel", onWheel, { passive: false });
         return () => el.removeEventListener("wheel", onWheel);
-    }, [toWorld, zoomAt, panBy]);
+    }, [toWorld, zoomAt]);
 
     return { svgRef, camera, setCamera, toWorld, zoomAt, panBy, fitView };
 }

@@ -29,6 +29,7 @@ import { normalizeRect, rectContainsRect } from "../stageChrome/stageSelection";
 import { StageContextBar } from "../stageChrome/StageContextBar";
 import { useLiveOverlaps } from "./useLiveOverlaps";
 import { canvasAabbOf, overlapInputOf, rotatePlacementAngle } from "./stagePose";
+import { useStageCamera } from "./stageCamera";
 import { platesOfResult } from "./resultPlates";
 import { V } from "@/shared/scopes";
 import type { BusinessLayoutParams, BusinessLayoutResult, BusinessLayoutContainer, BusinessLayoutPartOverride, BusinessLayoutRotation } from "../types";
@@ -362,15 +363,15 @@ export function LayoutStage({
     const TEXT_H = fpx * 2.4;
     const vp = viewportOf(plateW, plateH, contentW, contentH, PAD_MM, TEXT_H);
 
-    /* ══════ 交互（GB-18 P4）：与钢笔画布同一套选择壳 ══════
-       滚轮这一步仍照旧（默认平移，Ctrl/⌘/Alt 才缩放）—— 统一滚轮是 P5。
-         · 选择工具下，拖空白 = 框选（不必按 Ctrl）；平移改用空格 / 中键
+    /* ══════ 交互（GB-18 P4/P5）：与钢笔画布同一套选择壳 ══════
+         · 滚轮绕光标缩放（与钢笔全屏一致）；平移用空格 / 中键
+         · 选择工具下，拖空白 = 框选（不必按 Ctrl）
          · 空白单击（位移<3px）= 清空选中
          · 零件单击 = 单选；Shift = 加选；拖零件 = 位移（多选一起动）
          · R 旋转当前件 90°（Shift+R 反向），回写角度；列表朝向仍只管下次排
-       ⚠ 相机用**世界坐标 viewBox**（不是 scale），与标的一致：缩放=改 w/h，平移=改 x/y。*/
-    const svgRef = useRef<SVGSVGElement | null>(null);
-    const [camera, setCamera] = useState(vp);
+       ⚠ 相机走 useStageCamera（世界坐标 viewBox），与一维木料同一份实现。*/
+    const resultStamp = result?.at ?? 0;
+    const { svgRef, camera, setCamera, toWorld, zoomAt, fitView } = useStageCamera(vp, resultStamp);
     const selection = useStageSelection();
     const { selected, setSelected, hoverId, setHoverId, marquee, clickItem, clickBlank, beginMarquee, moveMarquee, commitMarquee, cancelMarquee } = selection;
     const [drag, setDrag] = useState<{ keys: string[]; dx: number; dy: number } | null>(null);
@@ -391,11 +392,7 @@ export function LayoutStage({
      *   表现就是"一拖就跳回原位"（自查发现，2026-11-10）。
      * live 帧同样不自动复位：用户可能正放大盯着过程，内容长出来交给「适应窗口」按钮。
      */
-    const resultStamp = result?.at ?? 0;
-    const vpRef = useRef(vp);
-    vpRef.current = vp;
     useEffect(() => {
-        setCamera(vpRef.current);
         setSelected(new Set());
         cancelMarquee();
         setDrag(null);
@@ -442,60 +439,6 @@ export function LayoutStage({
         },
         [editable, onMovePlacements, selectedPlacements],
     );
-
-    /** 屏幕坐标 → 世界坐标（走 CTM，自动吃掉 preserveAspectRatio 的留白 —— 标的同法）*/
-    const toWorld = useCallback((clientX: number, clientY: number): [number, number] => {
-        const el = svgRef.current;
-        const ctm = el?.getScreenCTM();
-        if (!el || !ctm) return [0, 0];
-        const p = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
-        return [p.x, p.y];
-    }, []);
-
-    /** 缩放（锚点 = 光标）：只改 w/h + 反向平移，保持锚点不动 */
-    const zoomAt = useCallback((factor: number, at: [number, number]) => {
-        setCamera((prev) => {
-            const next = { ...prev, w: prev.w * factor, h: prev.h * factor };
-            if (next.w < 1 || next.w > 1e8) return prev;
-            const fx = (at[0] - prev.x) / prev.w;
-            const fy = (at[1] - prev.y) / prev.h;
-            next.x = prev.x + fx * prev.w * (1 - factor);
-            next.y = prev.y + fy * prev.h * (1 - factor);
-            return next;
-        });
-    }, []);
-
-    /* 滚轮：React 的 onWheel 是 passive，preventDefault 会告警 → 用原生监听（标的一致）*/
-    useEffect(() => {
-        const el = svgRef.current;
-        if (!el) return;
-        const onWheel = (event: WheelEvent) => {
-            event.preventDefault();
-            let dx = event.deltaX;
-            let dy = event.deltaY;
-            if (event.deltaMode === 1) { dx *= 40; dy *= 40; }
-            else if (event.deltaMode === 2) { dx *= 800; dy *= 800; }
-            const mod = event.metaKey || event.ctrlKey || event.altKey;
-            const at = toWorld(event.clientX, event.clientY);
-            if (mod) {
-                /* 目标站系数：raw = min(2.5, 1 + |−0.0057 × (dy+dx)|)；delta>0 缩小 */
-                const total = dy + dx;
-                const raw = Math.min(2.5, 1 + Math.abs(-0.0057 * total));
-                zoomAt(total > 0 ? raw : 1 / raw, at);
-                return;
-            }
-            if (/Win/i.test(navigator.platform) && event.shiftKey) { dx = dy; dy = 0; }
-            if (!dx && !dy) return;
-            /* 屏幕像素 → 世界单位（CTM 差值，标的一致）*/
-            const from = toWorld(0, 0);
-            const to = toWorld(dx, dy);
-            const wx = to[0] - from[0];
-            const wy = to[1] - from[1];
-            setCamera((prev) => ({ ...prev, x: prev.x - wx, y: prev.y - wy }));
-        };
-        el.addEventListener("wheel", onWheel, { passive: false });
-        return () => el.removeEventListener("wheel", onWheel);
-    }, [toWorld, zoomAt]);
 
     /** 零件键：与 out 渲染时用的 key 一致（rid + copyIndex + bin）*/
     const placementKeyOf = useCallback((rid: string, copyIndex: number, bin: number) => `${rid}-${copyIndex}-${bin}`, []);
@@ -641,8 +584,6 @@ export function LayoutStage({
         setDrag(null);
     };
 
-    /** 适应窗口：回到 viewportOf 的结果 */
-    const fitView = useCallback(() => setCamera(vp), [vp]);
 
     /* ── 容器总览行要报的数（照 Workspace.tsx:433-451）── */
     const placed = plan?.placements.length ?? 0;
@@ -900,7 +841,7 @@ export function LayoutStage({
                 title="排版"
                 hint={stageHint}
                 shortcuts={
-                    "单击零件选中 · Shift 加选或取消 · 拖空白框选 · 拖动零件微调位置 · R 旋转当前件 90°（Shift+R 反向） · 空格或中键平移 · 滚轮平移 · Ctrl 或 ⌘ 加滚轮缩放 · Esc 取消选中"
+                    "单击零件选中 · Shift 加选或取消 · 拖空白框选 · 拖动零件微调位置 · R 旋转当前件 90°（Shift+R 反向） · 空格或中键平移 · 滚轮绕光标缩放 · Esc 取消选中"
                 }
                 zoom={zoomHandlersFromCamera(camera, zoomAt, fitView)}
             >
