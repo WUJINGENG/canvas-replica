@@ -3300,14 +3300,15 @@ button.bom-alert:disabled {
     flex: none;
 }
 .stage-chrome .pen-draw-shape > button:first-child {
+    /* 对齐底栏小控件配方：26×26 · --r-sm · 1px --line · --solid 底 */
     width: 26px;
     height: 26px;
     display: grid;
     place-items: center;
     padding: 0;
     border: 1px solid var(--line);
-    border-radius: 8px;
-    background: transparent;
+    border-radius: var(--r-sm);
+    background: var(--solid);
     color: var(--ink);
     cursor: pointer;
 }
@@ -3326,20 +3327,37 @@ button.bom-alert:disabled {
     display: block;
 }
 .stage-chrome .pen-draw-caret {
+    /* 角标：独立 12×12 小块，右下角，内画向下小三角 */
     position: absolute;
     right: -3px;
     bottom: -3px;
-    width: 13px;
-    height: 13px;
+    width: 12px;
+    height: 12px;
     display: flex;
     align-items: center;
     justify-content: center;
     padding: 0;
     border: 1px solid var(--line);
-    border-radius: 4px;
+    border-radius: 3px;
     background: var(--canvas-composer-surface, var(--solid));
     cursor: pointer;
     color: var(--ink-soft);
+}
+/* 组件里的 svg 是矩形图形，看着像开关；只在样式层隐藏，改画向下小三角 */
+.stage-chrome .pen-draw-caret > svg {
+    display: none;
+}
+.stage-chrome .pen-draw-caret::before {
+    content: "";
+    width: 0;
+    height: 0;
+    border-left: 3px solid transparent;
+    border-right: 3px solid transparent;
+    border-top: 4px solid currentColor;
+}
+.stage-chrome .pen-draw-caret:hover {
+    background: var(--canvas-param-hover);
+    color: var(--ink);
 }
 .stage-chrome .pen-shape-menu {
     position: absolute;
@@ -5045,14 +5063,6 @@ button.bom-alert:disabled {
     /* 底栏：向上打开，避免落到视口外 */
     top: auto;
     bottom: calc(100% + 6px);
-}
-.stage-chrome .pen-draw-shape > button:first-child,
-.stage-chrome .pen-draw-caret {
-    height: 25px;
-    border-radius: 7px;
-}
-.stage-chrome .pen-draw-shape > button:first-child {
-    width: 25px;
 }
 .stage-chrome .pen-shape-menu {
     top: auto;
