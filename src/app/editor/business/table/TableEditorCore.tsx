@@ -108,8 +108,14 @@ export function TableEditorCore({
     onRowClick,
     onAfterCommit,
     onCommitRows,
+    linkedRowIds,
 }: {
     node: NodeModel;
+    /**
+     * ★ GB-16 P6 联动高亮：本表里「真身 = 画布高亮身份」的行（卡片层按 flow/commit.linkedRidsOf 算好传进来）。
+     *   **只是视觉**（加 review-row-linked 类 + 滚到可见），不碰选区 —— 动选区会反过来上报 onRowClick 把高亮清掉。
+     */
+    linkedRowIds?: ReadonlySet<string>;
     /** 数据源（读行/写行/角色/候选词源）。不传则按节点类型自动选（tableRowSourceOf） */
     source?: TableRowSource;
     variant?: "card" | "fullscreen";
@@ -205,6 +211,22 @@ export function TableEditorCore({
     const selectingRef = useRef(false);
     const downPosRef = useRef<{ x: number; y: number } | null>(null);
     const tableWrapRef = useRef<HTMLDivElement | null>(null);
+    /* 联动高亮的行滚进可见区（只滚本表自己的滚动容器，不动画布；按容器的缩放比换算，画布缩放下也准）*/
+    useEffect(() => {
+        const wrap = tableWrapRef.current;
+        if (!wrap || !linkedRowIds?.size) return;
+        const tr = wrap.querySelector<HTMLElement>("tr.review-row-linked");
+        if (!tr) return;
+        const box = wrap.getBoundingClientRect();
+        const scale = wrap.offsetHeight > 0 ? box.height / wrap.offsetHeight : 1;
+        if (!(scale > 0)) return;
+        const head = wrap.querySelector<HTMLElement>("thead")?.offsetHeight ?? 0;
+        const r = tr.getBoundingClientRect();
+        const top = (r.top - box.top) / scale;
+        const bottom = (r.bottom - box.top) / scale;
+        if (top < head) wrap.scrollTop += top - head;
+        else if (bottom > wrap.clientHeight) wrap.scrollTop += bottom - wrap.clientHeight;
+    }, [linkedRowIds]);
     /**
      * ★ 2026-11-20：填充柄重算的两个触发器（原来完全没有 —— 漂移主因②）
      *   · scrollTick：表格内部滚动 → 柄要跟着单元格走
@@ -1437,7 +1459,7 @@ export function TableEditorCore({
                                 <tr
                                     key={row.rid}
                                     data-rid={row.rid}
-                                    className={selectedRows.has(row.rid) ? "review-row-selected" : ""}
+                                    className={selectedRows.has(row.rid) ? "review-row-selected" : linkedRowIds?.has(row.rid) ? "review-row-linked" : ""}
                                     style={{ height: `${rowHOf(row.c, rowIndex)}px` }}
                                     onClick={(event) => {
                                         // 点行=焦点换行不换列；但 Shift/Ctrl 点选是「扩选/多选」语义，不许动锚点

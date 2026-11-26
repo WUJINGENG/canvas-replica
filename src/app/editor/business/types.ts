@@ -412,6 +412,13 @@ export function isBusinessNode(node: NodeModel): boolean {
  * 【单位】统一 mm（与后端排样接口一致）。
  */
 export type BusinessLayoutRotation = "free" | "quarter" | "half" | "none";
+/**
+ * ★ GB-16 P6 D6 单件朝向覆盖。
+ *   rotations：这件允许怎么转（缺省 = 跟卡片的旋转档）；
+ *   mirror   ：这件**镜像后**再排（几何在模型层翻好，求解 / 画图 / 导出 / 指纹吃同一份点；
+ *              用户口径「正反件不另区分，靠旋转控制」→ 镜像只是单件的显式选择，不做成求解器自由度）。
+ */
+export type BusinessLayoutPartOverride = { rotations?: BusinessLayoutRotation; mirror?: boolean };
 export type BusinessLayoutEngine = "sparrow" | "nestfab";
 export type BusinessLayoutContainerKind = "sheet" | "strip" | "outline";
 
@@ -630,6 +637,13 @@ export type BusinessLayout = {
      *   唯一 owner：flow/queries.layoutModelOf 读；排版卡零件列表写。选中项不在候选里 = 视同没选。
      */
     geometryPick?: Record<string, string>;
+    /**
+     * ★ GB-16 P6（用户 D6：逐零件旋转 / 镜像）这件零件自己的朝向，覆盖卡片的旋转档。
+     *   键 = 零件身份（partKey，没拆过 = 行 rid；与 geometryPick 同键 → 拆分行改一次一起生效）。
+     *   唯一 owner：flow/queries.layoutModelOf 读成 LayoutPart.orientation；排版卡零件列表写。
+     *   参与求解（进输入指纹）—— 改了，已有结果标「已过期」（D1），不删结果。
+     */
+    partOverrides?: Record<string, BusinessLayoutPartOverride>;
     /** 手导容器轮廓（可多张） */
     containers?: BusinessLayoutContainer[];
     /**

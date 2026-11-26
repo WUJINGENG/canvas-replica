@@ -8,7 +8,7 @@
  * 从 client.ts **等价抽出**（整段搬运，逻辑未改）。
  */
 import { buildVirtualStrip, normalizePolygonToOrigin } from "./virtualStrip";
-import { computeOverlaps, toWorldRing } from "./overlaps";
+import { toWorldRing } from "./overlaps";
 import { collectRaw, assignCopyIndex, plateStatOf, toPlateStats, rightEdgeOf } from "./parse";
 import type { RawEventRecord } from "./parse";
 import type {
@@ -257,14 +257,15 @@ export function normalizePreview(
             { ridByIndex, partPoints: ctx.partPoints },
         ),
         /*
-         * ★ live 帧才算重叠区域（照 geometry/live.ts + Workspace.tsx:536）：
+         * ★ live 帧带**重叠计算的输入**（每个实例的世界多边形），照 geometry/live.ts + Workspace.tsx:536：
          *   live = 过程快照、非可行解，零件可能互相压着（sparrowNativeService.js:13-14）；
-         *   candidate / 最终结果是可行解，不重叠 → 不算也不带这个字段。
+         *   candidate / 最终结果是可行解，不重叠 → 不带这个字段。
+         *   ★ GB-16 P6：两两求交 O(n²) 不在这里（流解析在主线程、且被节流丢掉的帧也会解析）——
+         *     由呈现层 useLiveOverlaps 放进 Worker、只算真正显示的最新一帧。
          */
         ...(record.type === "live" && ctx.partPoints
             ? {
-                  overlaps: computeOverlaps(
-                      strip.placements.flatMap((pl) => {
+                  overlapInput: strip.placements.flatMap((pl) => {
                           const idx = ridByIndex.indexOf(pl.rid);
                           const pts = idx >= 0 ? ctx.partPoints![idx] : undefined;
                           if (!pts || pts.length < 3) return [];
@@ -275,7 +276,6 @@ export function normalizePreview(
                               },
                           ];
                       }),
-                  ).overlaps,
               }
             : {}),
     };

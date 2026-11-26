@@ -153,8 +153,8 @@ setGroup("三、commitContour");
     ok(/孔/.test(C.editBlockReason({ ...drawn, holes: [[{ x: 1, y: 1 }]] })), "★带孔 → 拒绝并说原因");
     ok(/布尔/.test(C.editBlockReason({ ...drawn, isBoolGroup: true })), "布尔组 → 拒绝");
     ok(/布尔/.test(C.editBlockReason({ ...drawn, parentGroupId: "g1" })), "布尔组内子轮廓 → 拒绝");
-    ok(/旋转|翻转/.test(C.editBlockReason({ ...drawn, rotation: 30 })), "★旋转过 → 拒绝（不猜坐标）");
-    ok(/旋转|翻转/.test(C.editBlockReason({ ...drawn, flipX: true })), "翻转过 → 拒绝");
+    /* ★ GB-16 P6：轮廓的 rotation / flip 死字段已删（从来没人写），零件朝向归排版卡（D6 partOverrides）→ 不再据此拦编辑 */
+    eq(C.editBlockReason({ ...drawn, rotation: 30, flipX: true }), null, "★P6 旋转 / 翻转不是轮廓字段 → 不拦编辑");
     ok(!!C.editBlockReason({ id: "p", points: [{ x: 0, y: 0 }], holes: [] }), "少于 2 点 → 拒绝");
     const anchors = [{ x: 0, y: 0, cpOut: { x: 10, y: 0 } }, { x: 50, y: 0, cpIn: { x: -10, y: 0 }, cpOut: { x: 10, y: 0 } }, { x: 100, y: 0 }];
     const pts = C.anchorsToContourPoints(anchors);

@@ -238,7 +238,7 @@ export function EditorStage({
     /** 连线集合来自文档层 doc（源码 C.value.connections）—— 不再在视图层自持一份 */
 
     /**
-     * 撤销 / 重做栈 —— 源码 LA L50329 / EA L50344 / Fy L50263 / TA L50287（上限 10，拖尾 280ms）。
+     * 撤销 / 重做栈 —— 源码 LA L50329 / EA L50344 / Fy L50263 / TA L50287（上限 50 = 用户 D8，源码 10；拖尾 280ms）。
      * 每次 nodes / connections 变化后自动落一张快照（等价 ke() 里调 TA()）。
      */
     const historyRef = useRef<CanvasHistory | null>(null);

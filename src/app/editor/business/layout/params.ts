@@ -229,7 +229,7 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
             const box = boundsOf(part.points!);
             const fits =
                 (box.w <= limitW + 1e-6 && box.h <= limitL + 1e-6) ||
-                (params.rotations !== "none" && box.h <= limitW + 1e-6 && box.w <= limitL + 1e-6);
+                ((part.orientation?.rotations ?? params.rotations) !== "none" && box.h <= limitW + 1e-6 && box.w <= limitL + 1e-6);
             if (!fits) {
                 return {
                     ok: false,
@@ -257,6 +257,8 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
         name: p.rid, /* nestfab 会生成 `${rid}#${copyIndex}`，回来能 split('#') 反查 */
         points: normalizePolygonToOrigin(p.points ?? []),
         qty: Math.max(1, Math.round(p.qty)) * sets,
+        /* ★ GB-16 P6 D6 单件旋转覆盖（跟卡片走就不带，请求与以前逐字节相同）*/
+        ...(p.orientation?.rotations ? { rotations: rotationsOf(p.orientation.rotations) } : {}),
     }));
 
     const request: NestingRequest = {

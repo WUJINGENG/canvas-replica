@@ -19,13 +19,13 @@
  *     nestfab 结果 CSV 的 name 形如 `<name>#<copyIndex>`
  *
  * ══════════ 为什么运行态类型放这里、不放进文档 ══════════
- *   state/canvasHistory.ts:19-30 —— 撤销快照只含 {cards, connections}、栈上限 10、280ms 合并。
+ *   state/canvasHistory.ts:19-30 —— 撤销快照只含 {cards, connections}、栈上限 50、280ms 合并。
  *   排样中间解每秒几十条，写进文档 = 撤销栈 2 秒爆满，还会挤掉用户之前的撤销。
  *   所以中间态只存在于界面内存（NestingUiState），由 EditorStage 按 nodeId 持有
  *   （先例：BodyContext 的 recognizeState）。
  */
 
-import type { Ring } from "./overlaps";
+import type { WorldItem } from "./overlaps";
 
 /* ═══════════════════ ⓪ 坐标口径 ═══════════════════ */
 
@@ -50,6 +50,12 @@ export type NestingPartInput = {
     points: number[][];
     /** 该种类总件数 */
     qty: number;
+    /**
+     * ★ GB-16 P6 D6 这件自己的旋转规则（缺省 = 请求级 rotations）。
+     *   后端：sparrow 写进该 item 的 orientation；NestFab 写进 parts.csv 该件各行的 Rotation 列。
+     *   镜像不在这里 —— 点集已是镜像后的（model 层翻好）。
+     */
+    rotations?: NestingRotations;
 };
 
 /**
@@ -160,11 +166,11 @@ export type NestingPreview = {
     /** 每件摆放（rid 已反查回来）*/
     placements: NestingPlacementOut[];
     /**
-     * live 帧的重叠区域（每个区域 = 若干环）。
-     * 照 geometry/live.ts:8-20：两两 polygonClipping.intersection 算出来。
+     * live 帧的重叠计算输入（每个已排实例的世界多边形，y-up mm）。
+     * 红区本身由 useLiveOverlaps 在 Worker 里两两求交（geometry/live.ts:8-20 同法）。
      * ⚠ 只有 live 帧带这个字段 —— candidate / 最终结果是可行解，不重叠。
      */
-    overlaps?: Ring[][];
+    overlapInput?: WorldItem[];
     /** 已用张数 */
     sheets: number;
     /** 条带总长 / 板材总宽（mm）*/

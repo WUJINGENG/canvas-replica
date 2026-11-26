@@ -71,6 +71,26 @@ export function resolveTrueOwner(
     return cur;
 }
 
+/**
+ * 任意一个行身份 → 它的**真身行 id**（★ GB-16 P6 联动高亮的唯一比对口径）。
+ *   画布的高亮身份 highlightedRid 是真身行 id（表格点行时经 resolveTrueOwner 溯源后上报）；
+ *   排版零件 / 轮廓绑定记的是核对表的行 id —— 先找到持有这一行的表，再顺 src 溯源，两边才可比。
+ *   没有表持有它（人工行 / 已删）→ 原样返回（不猜）。
+ */
+export function trueRidOf(nodes: readonly NodeModel[], rid: string): string {
+    if (!rid) return "";
+    const holder = nodes.find((n) => rowSourceOfNode(n) && tableConfigOf(n).rowCards.some((r) => r.rid === rid));
+    return holder ? resolveTrueOwner(nodes, { nodeId: holder.id, rowId: rid }).rowId : rid;
+}
+
+/** 这些行身份里，哪些此刻被高亮（与画布高亮身份同真身）—— 排版卡 / 轮廓卡点亮用 */
+export function linkedRidsOf(nodes: readonly NodeModel[], highlightedRid: string | null | undefined, rids: Iterable<string>): Set<string> {
+    const out = new Set<string>();
+    if (!highlightedRid) return out;
+    for (const rid of rids) if (rid && (rid === highlightedRid || trueRidOf(nodes, rid) === highlightedRid)) out.add(rid);
+    return out;
+}
+
 /** 把内容写到"真身那一行"（新节点对象；不改入参）*/
 function withCellsInOwner(node: NodeModel, rowId: string, cells: readonly string[]): NodeModel {
     const source = rowSourceOfNode(node);

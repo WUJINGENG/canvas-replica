@@ -28,6 +28,8 @@ import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 // 编辑内核：核对表专属（源项目 table-editor-view 全量移植）—— 不再套多维表格 TableGrid
 import { TableEditorCore } from "../table/TableEditorCore";
 import { commitTableRows, resolveTrueOwner } from "../flow/commit";
+import { useLinkedRowIds } from "../table/useLinkedRowIds";
+import { reviewRowSource } from "../table/reviewRowSource";
 import { upstreamImageIdOf } from "../flow/queries";
 import { TableStaticPreview } from "../../nodes/table/TableStaticPreview";
 import { tableConfigOf } from "../../nodes/table/tableModel";
@@ -41,6 +43,7 @@ export function ReviewNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
     const editable = doc.editable(node.id);
     const cfg = tableConfigOf(node);
+    const linkedRowIds = useLinkedRowIds(doc, node, reviewRowSource);
     const summary = reviewSummaryOf(cfg.rows.length, REVIEW_HEADERS.length);
     /**
      * 运行态（标的原生 run.status）：运行中/失败但**还没有行**时铺蒙层，
@@ -119,6 +122,7 @@ export function ReviewNode({ node }: NodeBodyProps) {
                 <TableEditorCore
                 node={node}
                 variant="card"
+                linkedRowIds={linkedRowIds}
                 /**
                  * 提交（方案 C）：内核把编辑后的整表行上报，这里用**纯函数**一次算出整张画布
                  * （本节点 + 上游真身），再 setNodes 一次 —— 没有"先写本地再补真身"的中间态。

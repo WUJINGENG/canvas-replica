@@ -2266,6 +2266,17 @@
   opacity: 1;
 }
 
+/* ★ GB-16 P6 联动高亮（画布高亮身份 = 这一行的真身）：排版零件行 / 轮廓图层行 / 表格行同一套样式 */
+.layout-part-row.is-linked,
+.contour-layer-row.is-linked,
+.review-table-editor tr.review-row-linked,
+.review-table-editor tr.review-row-linked .review-cell,
+.review-table-editor tr.review-row-linked .review-row-head {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.layout-part-row.is-linked { color: var(--ink); }
+
 /* 缩略图：18×18，**无底板**（用户口径 2026-11-09：轮廓直接平铺；与 .contour-thumb 同款）*/
 .layout-part-row > .layout-part-thumb {
   flex: 0 0 18px;
@@ -2377,6 +2388,38 @@
 }
 .layout-part-row.is-conflict:not(.is-missing) > .layout-part-pick {
   color: var(--warn);
+}
+/* ★ GB-16 P6 D6 单件朝向：旋转档下拉 + 镜像开关（跟卡片走时淡显，改过才亮）*/
+.layout-part-row > .layout-part-orient {
+  max-width: 6.5em;
+  font-size: 10px;
+  color: var(--ink-faint);
+}
+.layout-part-row > .layout-part-orient.is-set {
+  color: var(--accent);
+}
+.layout-part-row > .layout-part-mirror {
+  flex: 0 0 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-faint);
+  font: 500 11px/1 var(--font);
+  cursor: pointer;
+}
+.layout-part-row > .layout-part-mirror:hover:enabled {
+  background: var(--canvas-param-fill);
+  color: var(--ink);
+}
+.layout-part-row > .layout-part-mirror.on {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.layout-part-row > .layout-part-mirror:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 /* ══════════ 排版画布（business/layout/LayoutStage.tsx）══════════

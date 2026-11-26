@@ -49,6 +49,7 @@ import { applyContourGeometry, contourIsClosed, createCopiedContour } from "../c
 import { nearestOnContour } from "../contour/algo/edge";
 import type { ConnectionModel } from "../../nodes/demoConnections";
 import type { ContourData } from "../contour/algo/contourPipeline";
+import { linkedRidsOf, trueRidOf } from "../flow/commit";
 import type { BusinessContourFrame, BusinessContourSource } from "../types";
 import { buildSynthContours, planSynthFrames } from "../contour/synthFromRows";
 /* ★ 2026-11-25 导出 DXF（只读旁路：不写节点、不影响排版）—— 设计见 docs/轮廓卡导出DXF-设计方案.md */
@@ -124,6 +125,18 @@ export function ContourNode({ node }: NodeBodyProps) {
     const frames = framesOf(data);
     const contours = allContours(frames);
     const activeId = data?.activeId ?? null;
+    /**
+     * ★ GB-16 P6 联动高亮：绑的行此刻被画布高亮的轮廓（核对表点行 / 排版卡点零件 → 这里亮）。
+     *   比对口径唯一：flow/commit.linkedRidsOf（绑定行先溯源到真身再比）。
+     */
+    const highlightedRid = doc.highlightedRid ?? null;
+    const linkedContourIds = useMemo(() => {
+        if (!highlightedRid) return new Set<string>();
+        const all = contours as ContourData[];
+        const lit = linkedRidsOf(doc.allNodes(), highlightedRid, all.map((c) => c.partRowId ?? ""));
+        return new Set(all.filter((c) => c.partRowId && lit.has(c.partRowId)).map((c) => c.id));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [highlightedRid, data]);
     const stats = summarizeFrames(frames);
     /** 当前显示哪一帧（多图时由分段控件切换；未设则第一帧） */
     const activeFrame = frames.find((f) => f.id === data?.activeFrameId) ?? frames[0] ?? null;
@@ -373,6 +386,9 @@ export function ContourNode({ node }: NodeBodyProps) {
             const prev = businessOf(cur)?.contour;
             return withBusiness(cur, { contour: { ...(prev ?? {}), activeId: id, activeFrameId: frame?.id ?? prev?.activeFrameId ?? null } as never });
         });
+        /* ★ GB-16 P6 联动：选中一条绑了行的轮廓 = 设画布高亮身份（核对表那行、排版卡那个零件一起亮）*/
+        const rid = ((frame?.contours ?? []) as ContourData[]).find((c) => c.id === id)?.partRowId;
+        if (rid) doc.highlightRid?.(trueRidOf(doc.allNodes(), rid));
     };
     const copyContour = (source: ContourData) => {
         const frame = frameOfContour(frames, source.id);
@@ -730,7 +746,7 @@ export function ContourNode({ node }: NodeBodyProps) {
                         return (
                             <div
                                 key={c.id}
-                                className={`contour-layer-row${c.id === activeId ? " on" : ""}`}
+                                className={`contour-layer-row${c.id === activeId ? " on" : ""}${linkedContourIds.has(c.id) ? " is-linked" : ""}`}
                                 onClick={() => selectContour(c.id)}
                                 title={`${contourName(c, i)} · ${contourSizeText(c)}`}
                                 {...V}
@@ -856,6 +872,7 @@ export function ContourNode({ node }: NodeBodyProps) {
                             frames={previewFrames}
                             activeFrameId={activeFrame?.id ?? null}
                             activeId={activeId}
+                            linkedIds={linkedContourIds}
                             onSelect={editable ? selectContour : undefined}
                             onPickPoint={editable && alignMode === "manual" ? onPickEdge : undefined}
                             /* ★卡内预览**不再**挂绘制表面（用户 2026-11-13 反馈

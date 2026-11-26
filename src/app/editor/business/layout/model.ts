@@ -7,7 +7,7 @@
  *   所以模型本体放这里，两边各自按口取好来源再调用 —— 同一份上游、同一个算法。
  */
 import { COL } from "../reviewRows";
-import type { BusinessLayout } from "../types";
+import type { BusinessLayout, BusinessLayoutPartOverride } from "../types";
 import { participatingOf } from "./buckets";
 import { bucketRowsOf, rowEntriesOf, woodBucketsOf, type Bucket, type WoodBucket } from "./bucketing";
 import type { BucketSpec, MaterialKind, NestMethod } from "./materialRules";
@@ -49,6 +49,11 @@ export type LayoutPart = {
      *   选择存在排版卡自己的 business.layout.geometryPick[key]。
      */
     conflict?: { key: string; options: Array<{ id: string; label: string }>; picked?: string };
+    /**
+     * ★ GB-16 P6 D6 这件的朝向（键 = 零件身份，写回 business.layout.partOverrides[key]）。
+     *   rotations 缺省 = 跟卡片旋转档；mirror = points **已经**是镜像后的（下游不再处理镜像）。
+     */
+    orientation: { key: string } & BusinessLayoutPartOverride;
 };
 
 /**
@@ -259,6 +264,7 @@ export function layoutModelFromSources(
      */
     /* 本卡自己的用户设定（排除桶 / 行勾选 / ★ GB-16 P2 冲突时选用哪份几何）*/
     const geometryPick = selfBiz?.geometryPick ?? {};
+    const partOverrides = selfBiz?.partOverrides ?? {};
     /** 本卡收到的行身份（rid ∪ partKey）—— 数「绑的是别的表的行」的轮廓用 */
     const rowKeys = new Set<string>();
     /*
@@ -312,11 +318,14 @@ export function layoutModelFromSources(
         const byName = dxfCands.find((g) => g.id === pickedId);
         /* 轮廓 → 真实形状：本图校准优先，否则按**这一行**的尺寸长边定比例，再核对短边 */
         const shaped = byRid ? partShapeOf(byRid.contour, { mmPerPx: byRid.mmPerPx, ref: rowSizeRefOf(cells) }) : null;
-        const hit: { points: Array<[number, number]> } | undefined = shaped
+        const found: { points: Array<[number, number]> } | undefined = shaped
             ? shaped.ok
                 ? { points: shaped.shape.outer.map((p) => [p.x, p.y] as [number, number]) }
                 : undefined
             : byName;
+        /* ★ GB-16 P6 D6 单件朝向：镜像在这里一次翻好（左右翻），之后求解 / 画图 / 导出 / 指纹全吃这份点 */
+        const override: BusinessLayoutPartOverride = partOverrides[pickKey] ?? {};
+        const hit = found && override.mirror ? { points: found.points.map(([x, y]) => [-x, y] as [number, number]) } : found;
 
         let group = groups.get(key);
         if (!group) {
@@ -333,6 +342,11 @@ export function layoutModelFromSources(
             points: hit ? hit.points : null,
             ...(shaped?.ok ? { sizeCheck: shaped.shape.check } : {}),
             ...(conflict ? { conflict } : {}),
+            orientation: {
+                key: pickKey,
+                ...(override.rotations ? { rotations: override.rotations } : {}),
+                ...(override.mirror ? { mirror: true } : {}),
+            },
             ...(hit
                 ? {}
                 : {

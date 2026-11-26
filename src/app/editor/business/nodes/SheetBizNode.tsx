@@ -18,6 +18,7 @@ import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { TableEditorCore } from "../table/TableEditorCore";
 import { sheetRowSource } from "../table/sheetRowSource";
 import { commitTableRows, resolveTrueOwner } from "../flow/commit";
+import { useLinkedRowIds } from "../table/useLinkedRowIds";
 import { importRowsFromFile, parseTableText } from "../sheet/importRows";
 import { sortSheetRows, type CategorySystemMap } from "../sheet/sortRows";
 import { pickFiles } from "../upload";
@@ -40,6 +41,7 @@ export function SheetBizNode({ node }: NodeBodyProps) {
     const editable = doc.editable(node.id);
     const canOperate = doc.canEdit;
     const rows = sheetRowSource.rowsOf(node);
+    const linkedRowIds = useLinkedRowIds(doc, node, sheetRowSource);
     const cfg = tableConfigOf(node);
 
     /**
@@ -291,7 +293,7 @@ export function SheetBizNode({ node }: NodeBodyProps) {
 
             {/* 内核直接挂在 .table-node 下（它是 position:relative 的现成定位父级），
                 不再套中间层 —— 与核对表卡同一结构。 */}
-            <TableEditorCore node={node} source={sheetRowSource} variant="card" onRowClick={onRowClick} onCommitRows={onCommitRows} />
+            <TableEditorCore node={node} source={sheetRowSource} variant="card" onRowClick={onRowClick} onCommitRows={onCommitRows} linkedRowIds={linkedRowIds} />
         </div>
     );
 }

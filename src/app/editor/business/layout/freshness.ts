@@ -36,8 +36,13 @@ export type NestInputFingerprint = {
     params: FingerprintParams;
     /** 皮张几何 hash（没有容器 = 空串）*/
     containers: string;
-    /** 送排零件：rid → 几何 hash（含冲突选用项）*/
+    /** 送排零件：rid → 几何 hash（含冲突选用项；按**镜像前**的形状算，镜像归 orient）*/
     parts: Record<string, string>;
+    /**
+     * ★ GB-16 P6 D6 送排零件里**改过朝向**的：rid → 「旋转档|镜像」。没有键 = 跟卡片走。
+     *   P6 之前的结果没有这个字段 = 那时还不能改朝向，全部视同跟卡片走（判定照常成立）。
+     */
+    orient?: Record<string, string>;
 };
 
 export type Freshness = { state: "fresh" } | { state: "stale"; reasons: string[] };
@@ -83,7 +88,15 @@ function paramsSnapshotOf(params: BusinessLayoutParams, containers: readonly Bus
 }
 
 function partHashOf(part: LayoutPart): string {
-    return hash32(`${part.points ? pointsHash(part.points) : "-"}|${part.conflict?.picked ?? ""}`);
+    /* 镜像件的 points 是翻过的（model 层翻）→ 翻回去再算形状，镜像只记在 orient（过期原因分得清） */
+    const pts = part.points && part.orientation?.mirror ? part.points.map(([x, y]) => [-x, y] as [number, number]) : part.points;
+    return hash32(`${pts ? pointsHash(pts) : "-"}|${part.conflict?.picked ?? ""}`);
+}
+
+/** 单件朝向（跟卡片走 = 空串，不进指纹）*/
+function orientOf(part: LayoutPart): string {
+    const o = part.orientation;
+    return o && (o.rotations || o.mirror) ? `${o.rotations ?? ""}|${o.mirror ? "mirror" : ""}` : "";
 }
 
 function containersHashOf(containers: readonly BusinessLayoutContainer[]): string {
@@ -102,8 +115,20 @@ export function nestFingerprintOf(input: {
 }): NestInputFingerprint {
     const sent = new Set(input.sentRids);
     const parts: Record<string, string> = {};
-    for (const p of input.group.parts) if (sent.has(p.rid)) parts[p.rid] = partHashOf(p);
-    return { v: 1, params: paramsSnapshotOf(input.params, input.containers), containers: containersHashOf(input.containers), parts };
+    const orient: Record<string, string> = {};
+    for (const p of input.group.parts) {
+        if (!sent.has(p.rid)) continue;
+        parts[p.rid] = partHashOf(p);
+        const o = orientOf(p);
+        if (o) orient[p.rid] = o;
+    }
+    return {
+        v: 1,
+        params: paramsSnapshotOf(input.params, input.containers),
+        containers: containersHashOf(input.containers),
+        parts,
+        ...(Object.keys(orient).length ? { orient } : {}),
+    };
 }
 
 /**
@@ -141,14 +166,19 @@ export function resultFreshnessOf(
     let shapeChanged = 0;
     let gone = 0;
     let noGeo = 0;
+    let orientChanged = 0;
     for (const [rid, h] of Object.entries(fp.parts)) {
         const p = partByRid.get(rid);
         if (!p) gone += 1;
         else if (!p.points) noGeo += 1;
-        else if (partHashOf(p) !== h) shapeChanged += 1;
+        else {
+            if (partHashOf(p) !== h) shapeChanged += 1;
+            if (orientOf(p) !== (fp.orient?.[rid] ?? "")) orientChanged += 1;
+        }
     }
     const added = current.group.parts.filter((p) => p.points && !(p.rid in fp.parts)).length;
     if (shapeChanged) reasons.push(`零件形状改了 ${shapeChanged} 个`);
+    if (orientChanged) reasons.push(`零件朝向（旋转 / 镜像）改了 ${orientChanged} 个`);
     if (noGeo) reasons.push(`${noGeo} 个零件现在缺几何`);
     if (gone) reasons.push(`${gone} 个零件已不在本桶`);
     if (added) reasons.push(`新增 ${added} 个零件没排`);

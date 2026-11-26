@@ -131,7 +131,6 @@ export function anchorsToContourPoints(anchors: Anchor[]): BezierPoint[] {
  *   · 已锁定（锁定的语义就是"别动它"）
  *   · 带孔（孔的锚点第一期不编辑；只改外轮廓会让孔和外轮廓对不上）
  *   · 布尔组 / 组内子轮廓（几何由布尔运算派生，改子路径要走布尔重算）
- *   · 旋转 / 翻转过（points 与画面之间隔着一层变换，直接改 points 位置会错）
  *   · 少于 2 个点（不成路径）
  * 隐藏的轮廓画面上不出现，调用方直接不把它列为候选。
  */
@@ -140,7 +139,6 @@ export function editBlockReason(c: Partial<ContourData> | null | undefined): str
     if (c.locked) return "这条轮廓已锁定，解锁后才能编辑锚点";
     if ((c.holes?.length ?? 0) > 0) return "带孔的轮廓暂不能编辑锚点";
     if (c.isBoolGroup || c.parentGroupId) return "布尔组里的轮廓暂不能编辑锚点";
-    if (c.rotation || c.flipX || c.flipY) return "旋转或翻转过的轮廓暂不能编辑锚点";
     if ((c.points?.length ?? 0) < 2) return "这条轮廓点数不足，不能编辑";
     return null;
 }

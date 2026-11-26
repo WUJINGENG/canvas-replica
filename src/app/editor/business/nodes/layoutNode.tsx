@@ -40,16 +40,18 @@ import { useStageMetrics } from "../panel/useStageMetrics";
 import { fmtClock } from "../layout/metrics";
 import { BizBlock as Block } from "./BizBlock";
 import { CONTOUR_ICONS } from "./contourIcons";
-import { businessOf, withBusiness, type BusinessLayoutParams, type BusinessLayoutContainer } from "../types";
-import { layoutModelOf } from "../flow/queries";
+import { businessOf, withBusiness, type BusinessLayoutParams, type BusinessLayoutContainer, type BusinessLayoutPartOverride, type BusinessLayoutRotation } from "../types";
 import { sizeCheckText } from "../contour/export/geometry";
 import { BOARD_PRESETS, bucketParamsOf, layoutTimeLimitSec, paramSourceText, timePresetForKey, timePresetsOf } from "../layout/params";
 import { ASSIGNABLE_KINDS, bucketSpecText, materialLabelOf, type MaterialKind } from "../layout/materialRules";
 import { isExcluded, toggleExcluded, isRowPicked, toggleRowPicked, setBucketRows, invertBucketRows, pickedRowCount, isBucketFiltered, type RowSelection } from "../layout/buckets";
 import { LayoutStage } from "../layout/LayoutStage";
 import { resultFreshnessOf, staleText, type Freshness } from "../layout/freshness";
+import { exportNesting } from "../layout/exportNesting";
 import { normalizePolygonToOrigin } from "../layout/virtualStrip";
 import { runKeyOf, type NestingUiState } from "../layout/types";
+import { useLayoutModel } from "../layout/useLayoutModel";
+import { linkedRidsOf, trueRidOf } from "../flow/commit";
 
 /** 桶切换条上的运行态小标（排队中 / 排样中 / 失败带原因）；空闲与提示不标 */
 function bucketRunChip(st: NestingUiState | undefined): React.ReactNode {
@@ -79,21 +81,25 @@ export function LayoutNode({ node }: NodeBodyProps) {
     /* ★ 2026-11-20 判据分工：排版卡的参数/开始排版全是操作 → 权限 canEdit，不看缩放。 */
     const editable = doc.canEdit;
 
-    /** BodyDoc 给的是精简连接 → 补成 ConnectionModel（缺端口填空串，不猜） */
-    const conns = useMemo(
-        () =>
-            doc.connections().map((c, i) => ({
-                id: `c-${i}`,
-                from: c.from,
-                to: c.to,
-                fromPort: "",
-                toPort: c.toPort ?? "",
-                kind: (c.kind === "ref" ? "ref" : "flow") as "ref" | "flow",
-            })),
-        [doc],
-    );
+    /* ★ GB-16 P6 模型只随「影响它的输入」重算（不挂 doc：排样运行态 / 选中 / 高亮变化不重算），见 layout/useLayoutModel */
+    const allNodes = doc.allNodes();
+    const { model } = useLayoutModel(allNodes, doc.connections(), node.id);
 
-    const model = useMemo(() => layoutModelOf(doc.allNodes(), conns, node.id), [doc, conns, node.id]);
+    /**
+     * ★ GB-16 P6 联动高亮：画布的高亮身份（真身行 id）→ 本卡哪些零件亮。
+     *   点零件（列表行 / 排版图）= 设高亮身份；核对表那一行、轮廓卡那条轮廓读同一个身份一起亮。
+     *   比对口径唯一：flow/commit.linkedRidsOf（零件 rid 先溯源到真身再比）。
+     */
+    const highlightedRid = doc.highlightedRid ?? null;
+    const linkedRids = useMemo(
+        () => linkedRidsOf(allNodes, highlightedRid, model.pickerGroups.flatMap((g) => g.parts.map((p) => p.rid))),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [highlightedRid, model],
+    );
+    const pickPart = useCallback(
+        (rid: string) => doc.highlightRid?.(linkedRids.has(rid) ? "" : trueRidOf(doc.allNodes(), rid)),
+        [doc, linkedRids],
+    );
 
     const data = businessOf(node)?.layout;
 
@@ -271,6 +277,27 @@ export function LayoutNode({ node }: NodeBodyProps) {
             return withBusiness(n, {
                 layout: { ...prev, geometryPick: { ...(prev.geometryPick ?? {}), [key]: candidateId }, results: nextResults },
             });
+        });
+    };
+
+    /**
+     * ★ GB-16 P6 D6 单件朝向（旋转档覆盖 / 镜像）。键 = 零件身份（同零件的拆分行一起生效）。
+     *   与改参数同一条规矩（D1）：**不删结果** —— 输入指纹带着朝向，旧结果自动标「已过期」、不再反写。
+     *   回到「跟卡片」就删掉这个键（不存默认值，免得卡片旋转档改了它还卡在旧值上）。
+     */
+    const setPartOverride = (key: string, p: BusinessLayoutPartOverride) => {
+        if (!editable) return;
+        doc.updateNode(node.id, (n) => {
+            const prev = businessOf(n)?.layout ?? {};
+            const all = { ...(prev.partOverrides ?? {}) };
+            const merged: BusinessLayoutPartOverride = { ...(all[key] ?? {}), ...p };
+            const next: BusinessLayoutPartOverride = {
+                ...(merged.rotations ? { rotations: merged.rotations } : {}),
+                ...(merged.mirror ? { mirror: true } : {}),
+            };
+            if (next.rotations || next.mirror) all[key] = next;
+            else delete all[key];
+            return withBusiness(n, { layout: { ...prev, partOverrides: all } });
         });
     };
 
@@ -604,6 +631,8 @@ export function LayoutNode({ node }: NodeBodyProps) {
             ) : (
                 <LayoutStage
                     onMovePlacements={movePlacements}
+                    linkedRids={linkedRids}
+                    onPickPart={pickPart}
                     group={group}
                     params={params}
                     result={savedResult}
@@ -1324,7 +1353,12 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             return (
                                             <div
                                                 key={part.rid}
-                                                className={`layout-part-row${part.points ? "" : " is-missing"}${part.conflict ? " is-conflict" : ""}${sizeWarn ? " is-size-warn" : ""}${picked ? "" : " is-off"}`}
+                                                className={`layout-part-row${part.points ? "" : " is-missing"}${part.conflict ? " is-conflict" : ""}${sizeWarn ? " is-size-warn" : ""}${picked ? "" : " is-off"}${linkedRids.has(part.rid) ? " is-linked" : ""}`}
+                                                /* 点行（不是点勾选框 / 下拉）= 联动高亮这个零件 */
+                                                onClick={(e) => {
+                                                    if ((e.target as HTMLElement).closest("input,select,button,label")) return;
+                                                    pickPart(part.rid);
+                                                }}
                                                 title={
                                                     picked
                                                         ? part.points
@@ -1398,6 +1432,40 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                                             </option>
                                                         ))}
                                                     </select>
+                                                ) : null}
+                                                {/* ★ GB-16 P6 D6 单件朝向：旋转档（空 = 跟卡片）+ 镜像开关；改了旧结果标已过期 */}
+                                                {part.points ? (
+                                                    <>
+                                                        <select
+                                                            className={`layout-part-orient${part.orientation.rotations ? " is-set" : ""}`}
+                                                            value={part.orientation.rotations ?? ""}
+                                                            disabled={!editable}
+                                                            title="这件允许怎么转（空 = 跟卡片的旋转设置；同零件的拆分行一起生效）"
+                                                            onChange={(e) =>
+                                                                setPartOverride(part.orientation.key, {
+                                                                    rotations: (e.target.value || undefined) as BusinessLayoutRotation | undefined,
+                                                                })
+                                                            }
+                                                            {...V}
+                                                        >
+                                                            <option value="">转·跟卡片</option>
+                                                            <option value="free">自由</option>
+                                                            <option value="quarter">90°</option>
+                                                            <option value="half">180°</option>
+                                                            <option value="none">不转</option>
+                                                        </select>
+                                                        <button
+                                                            type="button"
+                                                            className={`layout-part-mirror${part.orientation.mirror ? " on" : ""}`}
+                                                            aria-pressed={!!part.orientation.mirror}
+                                                            disabled={!editable}
+                                                            title={part.orientation.mirror ? "已镜像排（再点取消）" : "镜像后再排（左右翻）"}
+                                                            onClick={() => setPartOverride(part.orientation.key, { mirror: !part.orientation.mirror })}
+                                                            {...V}
+                                                        >
+                                                            ⇋
+                                                        </button>
+                                                    </>
                                                 ) : null}
                                             </div>
                                             );
@@ -1559,6 +1627,30 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                 {...V}
                             >
                                 <b {...V}>知道了</b>
+                            </button>
+                        ) : null}
+                        {savedResult && group ? (
+                            /* ★ GB-16 P6 D7 导出：每张板一份切割 DXF + 排版报告（ZIP）；过期结果也能导，报告里写明 */
+                            <button
+                                type="button"
+                                className="generation-card-run"
+                                title={`导出这个分类的排版：每张板一份切割 DXF（板内坐标，图层 = 零件名）+ 排版报告 CSV${staleNow ? `\n⚠ ${staleText(staleNow)}` : ""}`}
+                                onClick={() => {
+                                    if (staleNow && !window.confirm(`${staleText(staleNow)}\n\n仍按这份旧结果导出？（报告第一行会写明已过期）`)) return;
+                                    void exportNesting({
+                                        result: savedResult,
+                                        params,
+                                        group,
+                                        containers: bucketContainers,
+                                        staleText: staleNow ? staleText(staleNow) : "",
+                                    }).then((r) => {
+                                        if (!r.ok && !("canceled" in r && r.canceled)) window.alert(`导出失败：${"error" in r ? r.error : ""}`);
+                                        else if (r.ok && r.missing > 0) window.alert(`已导出 ${r.sheets} 张板；有 ${r.missing} 件现在缺几何，没导出（见报告）`);
+                                    });
+                                }}
+                                {...V}
+                            >
+                                <b {...V}>导出</b>
                             </button>
                         ) : null}
                         {model.groups.length > 1 ? (

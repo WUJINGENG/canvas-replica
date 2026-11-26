@@ -94,6 +94,7 @@ export function ContourPreview({
     frames,
     activeFrameId,
     activeId,
+    linkedIds,
     onSelect,
     onPickPoint,
     pen,
@@ -106,6 +107,8 @@ export function ContourPreview({
     /** 当前显示哪一帧（多图时由分段控件决定；为空则第一帧） */
     activeFrameId?: string | null;
     activeId?: string | null;
+    /** ★ GB-16 P6 联动高亮：绑的行此刻被画布高亮的轮廓 id（卡片按 flow/commit.linkedRidsOf 算）*/
+    linkedIds?: ReadonlySet<string>;
     /** 点一条轮廓 → 上报 id */
     onSelect?: (id: string) => void;
     /** 点画布任意位置 → 上报**哪一帧 + 该帧底图像素坐标**（手动拉直用） */
@@ -146,6 +149,7 @@ export function ContourPreview({
             <FrameView
                 frame={frame}
                 activeId={activeId}
+                linkedIds={linkedIds}
                 onSelect={onSelect}
                 onPickPoint={onPickPoint}
                 pen={pen}
@@ -161,6 +165,7 @@ export function ContourPreview({
 function FrameView({
     frame,
     activeId,
+    linkedIds,
     onSelect,
     onPickPoint,
     pen,
@@ -170,6 +175,7 @@ function FrameView({
 }: {
     frame: ContourPreviewFrame;
     activeId?: string | null;
+    linkedIds?: ReadonlySet<string>;
     onSelect?: (id: string) => void;
     onPickPoint?: (frameId: string, point: { x: number; y: number }) => void;
     pen?: PenController | null;
@@ -355,18 +361,21 @@ function FrameView({
                         /* 正在编辑的那条由钢笔图层画实时形状，这里不再画旧形状（否则拖动时出现重影）*/
                         if (pen && pen.draft.mode === "edit" && pen.draft.targetId === id) return null;
                         const selected = !!activeId && activeId === id;
+                        /* 联动高亮：按「选中」的填充 + 描边加粗画（不另造一套颜色）*/
+                        const linked = !!linkedIds?.has(id);
                         return (
                             <path
                                 key={id}
+                                data-linked={linked ? "" : undefined}
                                 d={contourPathD(contour)}
-                                fill={contourFill(contour, selected)}
+                                fill={contourFill(contour, selected || linked)}
                                 fillRule="evenodd"
                                 /**
                                  * 线宽 = 图像单位（与矩形同一基准：baseW×0.75，比矩形略细）。
                                  * **不能再用 non-scaling-stroke** —— 那会把线宽当屏幕像素，
                                  * 与外接矩形（图像单位）的粗细比例就脱节了。
                                  */
-                                strokeWidth={contourStrokeWidth(contour, selected, W)}
+                                strokeWidth={contourStrokeWidth(contour, selected || linked, W) * (linked ? 1.6 : 1)}
                                 strokeLinejoin="round"
                                 /**
                                  * 描边走 style 而不是属性：**SVG 的 stroke 属性不支持 var()**，

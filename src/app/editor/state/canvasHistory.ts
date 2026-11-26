@@ -11,7 +11,7 @@
  *   Y6()  L50304  应用快照：cards/connections/assetLibrarySources 覆盖 + 选中集过滤 + 重渲染
  *                 （还会把"快照里有、当前没有"的媒体从回收站恢复 —— 需要后端，本版跳过）
  *   Uy()  L50254  清空两个栈（切画布/关画布时）
- *   栈上限：**10 条**（`if (pu.length > 10) pu.shift()`）
+ *   栈上限：源码 **10 条**（`if (pu.length > 10) pu.shift()`）；本项目 50（见 LIMIT，用户 D8）
  *
  * 【触发】CC L65626：`(meta||ctrl) && key==="z"` → shift ? EA() : LA()；先 preventDefault
  *   前置：`Z.value === "editor"`（在编辑器）、`je.value`（可编辑）、输入框内不触发（L65612）
@@ -44,8 +44,12 @@ function signature(snapshot: HistorySnapshot | null): string {
     return snapshot ? JSON.stringify(snapshot) : "";
 }
 
-/** 源码栈上限（L50279 / L50338 / L50353 三处都是 10） */
-const LIMIT = 10;
+/**
+ * 撤销栈上限。源码是 10（L50279 / L50338 / L50353）；★ GB-16 P6 用户 D8 提到 50 ——
+ *   绑定行、排版这类操作一下午能做几十步，10 步误断一次线就回不去了。
+ *   快照只含 {cards, connections}（排样中间帧不进栈，见 layout/service），50 份内存可接受。
+ */
+const LIMIT = 50;
 
 export class CanvasHistory {
     /** 源码 `pu` L41105：撤销栈 */

@@ -23,6 +23,9 @@
  *   条带：  已排长度 × 材料宽
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { StageTools } from "./StageTools";
+import { useLiveOverlaps } from "./useLiveOverlaps";
+import { platesOfResult } from "./resultPlates";
 import { V } from "@/shared/scopes";
 import type { BusinessLayoutParams, BusinessLayoutResult, BusinessLayoutContainer } from "../types";
 import type { LayoutGroup, LayoutPart } from "./model";
@@ -96,40 +99,6 @@ function bboxOf(points: ReadonlyArray<readonly [number, number]>): { w: number; 
     return Number.isFinite(minX) ? { w: Math.max(0, maxX - minX), h: Math.max(0, maxY - minY) } : { w: 0, h: 0 };
 }
 
-/** 从落库结果还原板框（板材 N 个 / 条带 1 个 / 容器 N 个）*/
-function platesOfResult(result: BusinessLayoutResult, params: BusinessLayoutParams): NestingPlateBox[] {
-    const L = Number(result.costproPlateL) || Number(params.binLength) || 1;
-    const H = Number(result.costproPlateW) || Number(params.binWidth) || 1;
-    const gap = Number(result.costproGap) || 0;
-    const n = Math.max(1, Number(result.costproSheets) || 1);
-    /* 条带模式：costproGap=0 且给了 stripLength → 只 1 个框，宽 = 材料长度 */
-    if (gap <= 0 && result.costproStripLength) {
-        return [{ index: 0, x: 0, w: Math.max(1, result.costproStripLength), h: H }];
-    }
-    /*
-     * 不规则容器：每张皮**自己的**外接框 + **官方 X 起点**（costproSheetOffsets）。
-     * 这与 worker 的 buildVirtualStrip 用同一套 offsets，所以轮廓/零件永远对齐
-     * （Workspace.tsx:342-347 原文警告：用不同 offsets 会"零件画在 A 皮、统计写 B 皮"）。
-     * 拿不到 → 退回统一板尺寸（单容器时等价）。
-     */
-    const cs = result.costproContainers;
-    if (cs && cs.length) {
-        const offs = result.costproSheetOffsets;
-        let cursor = 0;
-        return cs.map((box, i) => {
-            const w = Math.max(1, Number(box?.w) || L);
-            const h = Math.max(1, Number(box?.h) || H);
-            const x = Array.isArray(offs) && Number.isFinite(Number(offs[i])) ? Number(offs[i]) : cursor;
-            cursor += w + gap;
-            return { index: i, x, w, h };
-        });
-    }
-    /* 矩形板：同样以落库的 X 起点为准（与零件同一套）；旧结果没有 → 等宽并排 */
-    const offs = result.costproSheetOffsets;
-    const useOffs = Array.isArray(offs) && offs.length === n && offs.every((v) => Number.isFinite(Number(v)));
-    return Array.from({ length: n }, (_, i) => ({ index: i, x: useOffs ? Number(offs![i]) : i * (L + gap), w: L, h: H }));
-}
-
 export function LayoutStage({
     group,
     params,
@@ -138,6 +107,8 @@ export function LayoutStage({
     emptyText,
     containers,
     onMovePlacements,
+    linkedRids,
+    onPickPart,
 }: {
     group: LayoutGroup | null;
     params: BusinessLayoutParams;
@@ -155,6 +126,13 @@ export function LayoutStage({
      * 改尺寸/角度会破坏"这版是引擎算出来的"这个前提（缩放手柄因此暂不做）。
      */
     onMovePlacements?: (moves: { key: string; xMm: number; yMm: number }[]) => void;
+    /**
+     * ★ GB-16 P6 联动高亮：此刻被画布高亮的零件（rid 集合，由卡片按 flow/commit.linkedRidsOf 算）。
+     *   画布只负责画出来，不判断身份。
+     */
+    linkedRids?: ReadonlySet<string>;
+    /** 单击零件（没拖动、没按 Shift）→ 交给卡片去设画布高亮身份 */
+    onPickPart?: (rid: string) => void;
 }) {
     /** 零件几何索引：rid → 归零轮廓 */
     const shapes = useMemo(() => {
@@ -178,6 +156,8 @@ export function LayoutStage({
     }, [group]);
 
     /* 当前要画的摆放与板框（排样中优先）*/
+    /* live 帧的重叠红区（Worker 里算；candidate/最终结果不带输入 → null，不画红区、文案也不谎称标红）*/
+    const overlaps = useLiveOverlaps(preview?.overlapInput ?? null);
     const plan = useMemo(() => {
         const placements: ReadonlyArray<NestingPlacementOut> | null =
             preview && preview.placements.length
@@ -232,7 +212,6 @@ export function LayoutStage({
             return official > 0 ? official : (fallbackUsed[i] ?? 0);
         });
 
-        /* live 帧的重叠区域（candidate/最终结果不带 → null，呈现层据此不画红区、文案也不谎称标红）*/
         /*
          * 模式由**数据层带过来**（`place.ts:126/354` 都会写 mode），渲染层只消费、不自行判定。
          * ★ 2026-11-14：plan 原来没带 mode，于是条带/板材只能靠"板数==1"猜（错的）。
@@ -242,7 +221,7 @@ export function LayoutStage({
             | "sheets"
             | "strip";
 
-        return { mode: planMode, placements, plates, used, stats, isLive: !!preview, overlaps: preview?.overlaps ?? null };
+        return { mode: planMode, placements, plates, used, stats, isLive: !!preview };
     }, [preview, result, params]);
 
     /* 未排：把零件铺开（世界坐标，y 取负后由外层 viewBox 处理）*/
@@ -381,7 +360,7 @@ export function LayoutStage({
     const gesture = useRef<
         | { kind: "pan"; pointer: number; sx: number; sy: number; cx: number; cy: number; moved: number }
         | { kind: "marquee"; pointer: number; sx: number; sy: number; moved: number }
-        | { kind: "drag"; pointer: number; sx: number; sy: number; moved: number; keys: string[] }
+        | { kind: "drag"; pointer: number; sx: number; sy: number; moved: number; keys: string[]; rid: string; additive: boolean }
         | null
     >(null);
 
@@ -466,6 +445,7 @@ export function LayoutStage({
         const world = toWorld(event.clientX, event.clientY);
         const hitEl = (event.target as Element).closest("[data-placement-key]");
         const hitKey = hitEl?.getAttribute("data-placement-key") ?? null;
+        const hitRid = hitEl?.getAttribute("data-rid") ?? "";
         const additive = event.shiftKey;
 
         /* 中键 / 空白 → 平移；Ctrl/⌘ + 空白 → 框选 */
@@ -509,6 +489,8 @@ export function LayoutStage({
             sy: world[1],
             moved: 0,
             keys: [...keys],
+            rid: hitRid,
+            additive,
         };
         el.setPointerCapture(event.pointerId);
     };
@@ -573,6 +555,8 @@ export function LayoutStage({
             setSelected(next);
             return;
         }
+        /* 单击零件（没拖、没按 Shift）→ 联动高亮：核对表那一行、轮廓卡那条轮廓一起亮 */
+        if (g.moved < 3 && !g.additive && g.rid) onPickPart?.(g.rid);
         /* drag：位移非零 → 回写坐标 */
         const d = drag;
         setDrag(null);
@@ -844,18 +828,20 @@ export function LayoutStage({
                     const iy = drag && drag.keys.includes(key) ? drag.dy : 0;
                     /* 有选中时其余零件淡化（Workspace.tsx:204 opacity），一眼看出改动对象 */
                     const faded = selected.size > 0 && !active;
+                    const linked = !!linkedRids?.has(p.rid);
                     return (
                         <g
                             key={key}
                             data-placement-key={key}
+                            data-rid={p.rid}
                             opacity={faded ? 0.5 : 1}
                             transform={`translate(${p.xMm + ix} ${-(p.yMm + iy)}) rotate(${-p.angleDeg}) scale(1 -1)`}
                         >
                             <path
                                 d={shape.d}
-                                fill="var(--canvas-param-fill)"
+                                fill={linked ? "color-mix(in srgb, var(--accent) 22%, var(--canvas-param-fill))" : "var(--canvas-param-fill)"}
                                 stroke={active ? "var(--ink)" : "var(--accent)"}
-                                strokeWidth={active ? 2 : 1}
+                                strokeWidth={active || linked ? 2 : 1}
                                 vectorEffect="non-scaling-stroke"
                                 pointerEvents="all"
                                 {...V}
@@ -904,9 +890,9 @@ export function LayoutStage({
                  *   画布是 y 向下，所以整组翻转；不套 translate，坐标本身已是画布世界值。
                  *   pointerEvents=none：红区不吃鼠标，别挡住点选零件。
                  */}
-                {plan?.overlaps?.length ? (
+                {overlaps?.length ? (
                     <g transform="scale(1 -1)" pointerEvents="none" aria-label="重叠区域" {...V}>
-                        {plan.overlaps.map((rings, i) => (
+                        {overlaps.map((rings, i) => (
                             <path
                                 key={`ov-${i}`}
                                 data-overlap="true"
@@ -938,38 +924,21 @@ export function LayoutStage({
             </svg>
 
             {/*
-             * 画布底部状态提示 —— 三态照 Workspace.tsx:540，但**文案必须说我们能做到的事**：
-             *   标的原文 "Live search · overlapping areas shown in red." 背后是
-             *     geometry/live.ts:13 用 polygon-clipping **两两求交**算出 overlaps 再画红区。
-             *   我们**没有这个依赖、也没算重叠** → 原先照抄"重叠区域标红"是句假话（用户看不见红区）。
-             *   现在改成如实描述 live 帧的语义（依据 sparrowNativeService.js:13-14：
-             *   live = 过程快照、非可行解，可能重叠）。真要红区，得单独决策引依赖。
+             * 工具条 + 状态提示：二维一维同一份 StageTools（★ GB-16 P6 删掉这里手抄的那份）。
+             * 三态照 Workspace.tsx:540；「已标红」只在红区真的算出来时说（useLiveOverlaps，Worker 两两求交）。
              */}
-            {/* 工具条（照 Workspace.tsx:229）：适应窗口 / 放大 / 缩小。
-                放在提示行上方右侧，不遮零件。*/}
-            <div className="layout-stage-tools" {...V}>
-                <button type="button" title="适应窗口" onClick={fitView} {...V}>
-                    适应窗口
-                </button>
-                <button type="button" title="缩小" aria-label="缩小" onClick={() => zoomAt(1.25, [camera.x + camera.w / 2, camera.y + camera.h / 2])} {...V}>
-                    −
-                </button>
-                <button type="button" title="放大" aria-label="放大" onClick={() => zoomAt(0.8, [camera.x + camera.w / 2, camera.y + camera.h / 2])} {...V}>
-                    ＋
-                </button>
-            </div>
-
-            <div className="layout-stage-hint" {...V}>
-                {plan?.isLive
-                    ? /* 现在真的画了红区（polygon-clipping 两两求交，照 geometry/live.ts），
-                         所以这句是实话；万一某帧没算出 overlaps，退回诚实描述。 */
-                      plan.overlaps?.length
+            <StageTools
+                camera={camera}
+                zoomAt={zoomAt}
+                fitView={fitView}
+                hint={plan?.isLive
+                    ? overlaps?.length
                         ? "实时搜索中 · 重叠区域已标红"
                         : "实时搜索中 · 过程快照（暂无重叠）"
                     : result
                       ? "几何已校验"
                       : "准备排样…"}
-            </div>
+            />
         </div>
     );
 }
