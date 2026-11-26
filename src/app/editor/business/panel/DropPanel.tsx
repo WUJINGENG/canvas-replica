@@ -16,7 +16,6 @@
  *       ⚠ 不要改用编辑态判据（含缩放门槛 EDITABLE_SCALE_THRESHOLD）→ 缩小画布面板会消失。
  */
 import type { ReactNode } from "react";
-import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 
 import { V } from "@/shared/scopes";
@@ -61,51 +60,23 @@ export function DropPanel({
     metrics,
     children,
 }: DropPanelProps) {
-    /* 根元素 ref（两个分支共用）；原生监听挂在它上面，见下方 useEffect */
-    const rootRef = useRef<HTMLDivElement | null>(null);
-
     /**
-     * ★ 事件边界：**必须用原生监听**，React 的 onPointerDown 拦不住舞台。
+     * ★ 事件边界：面板**不在原生层截停**指针事件，由舞台按事件边界表让位。
      *
-     * 【为什么】（已核代码，不是推测）
-     *   `useViewportInteraction.ts:540-542` 用原生 addEventListener（无 capture，冒泡阶段）绑定：
-     *       el.addEventListener("pointerdown", onPointerDown)
-     *   冒泡顺序：面板内元素 → 面板 → … → .stage（原生监听在此触发）→ … → React root（合成事件最后）
-     *   ⇒ 面板上的 React `stopPropagation` **晚于**舞台的原生监听，舞台永远抢得到。
+     * 【为什么不能原生 stopPropagation】
+     *   React 18+ 把 pointerdown/move/up 委托在 root 容器上。在面板根上做原生
+     *   stopPropagation，事件到不了 root → 面板内**所有** React 指针处理全部失效：
+     *   排版画布 LayoutStage 的 onPointerDown/Move/Up（点选零件 / 拖动 / 框选 / 平移）
+     *   一个都收不到，只剩绑在 SVG 上的原生滚轮缩放能用（2026-11-26 实测的 bug）。
+     *   click 早就因同一原因放行了（887c429），pointer 三件套是同一个坑。
      *
-     * 【被抢走之后会发生什么】（这就是用户报的三个 bug 的同一根因）
-     *   舞台进入拖卡/平移/框选分支并 `e.preventDefault()`（L286 / L264 / L237）
-     *   → 浏览器不再派发 click → 遮罩上的 onClick（关闭展开）永远不触发
-     *   → 展开态残留 → 再点卡片直接进全屏；同时拖动面板会把整张卡拖走。
-     *
-     * 【标的的写法】`.node-params` 上 `onPointerdown/onClick/onWheel` 全带 `["stop"]`
-     *   （L16527，Vue 编译成**元素级原生监听**）—— 与本处等价。
-     *
-     * 【比标的多拦了两条】pointermove / pointerup：
-     *   我们舞台的 pointermove 里还有端口磁吸刷新（L371-378 applyPortMagnets），
-     *   鼠标在面板上移动时不该去改动卡片端口；一并不让它冒泡。
+     * 【现在怎么挡住舞台】
+     *   · 舞台原生 pointerdown / wheel：`.generation-params-anchor` 已登记在
+     *     interaction/eventBoundary.ts 的 POINTER_OWNERS / WHEEL_OWNERS → 舞台让位，
+     *     不拖卡、不框选、不 preventDefault；hover 端口磁吸也按同一张表让位。
+     *   · 卡片的 React onCardPointerDown（把原生事件转发给舞台）：下面面板上的
+     *     React `onPointerDown={stop}` 截停合成冒泡，到不了卡片。
      */
-    useEffect(() => {
-        const el = rootRef.current;
-        if (!el) return;
-        const stop = (e: Event) => e.stopPropagation();
-        const opts: AddEventListenerOptions = { passive: true };
-        /* ⚠ 这里**不能拦 click**（踩过：拦了以后放大键与遮罩都点不动）。
-           React 18+ 的事件委托挂在 root 容器，中途 stopPropagation 会把整棵子树的
-           React onClick 全部掐断；标的用 Vue 元素级监听才允许拦 click。
-           好消息：舞台只绑了 pointerdown/move/up，没有 click 监听，click 放行无害。*/
-        el.addEventListener("pointerdown", stop, opts);
-        el.addEventListener("pointermove", stop, opts);
-        el.addEventListener("pointerup", stop, opts);
-        el.addEventListener("wheel", stop, opts);
-        return () => {
-            el.removeEventListener("pointerdown", stop, opts);
-            el.removeEventListener("pointermove", stop, opts);
-            el.removeEventListener("pointerup", stop, opts);
-            el.removeEventListener("wheel", stop, opts);
-        };
-        /* 分支切换（expanded 变化）会换根元素，必须重新挂 */
-    }, [expanded, active]);
 
     if (!active) return null;
 
@@ -115,7 +86,7 @@ export function DropPanel({
     /* ── 展开态：portal 到舞台 + 遮罩（点遮罩 = 还原）── */
     if (expanded && stageEl) {
         return createPortal(
-            <div ref={rootRef} className="generation-params-anchor expanded" style={{ left: "0px", top: "0px" }} {...V}>
+            <div className="generation-params-anchor expanded" style={{ left: "0px", top: "0px" }} {...V}>
                 <div
                     className="fullscreen-composer-backdrop"
                     onPointerDown={stop}
@@ -152,7 +123,6 @@ export function DropPanel({
     /* ── 默认态：就地渲染，贴卡片下方 ── */
     return (
         <div
-            ref={rootRef}
             className="generation-params-anchor"
             style={{
                 position: "absolute",

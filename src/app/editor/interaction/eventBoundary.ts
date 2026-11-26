@@ -74,6 +74,16 @@ export const POINTER_OWNERS = [
      */
     ".layout-stage",
     /**
+     * 卡片下方下拉面板外壳（panel/DropPanel.tsx）。
+     * 覆盖排版/BOM 面板、放大键、展开态遮罩。
+     * 不能在面板根上对 pointerdown/move/up 做原生 stopPropagation：
+     * React 17+ 把指针事件委托在根节点，中途截停后 LayoutStage 的
+     * onPointerDown（点选 / 框选 / 拖零件）永远收不到，表现就是
+     * 「只有滚轮缩放生效」（滚轮绑在 SVG 上的原生监听，截停之前就处理了）。
+     * 舞台在本表让位即可，不必截停冒泡。
+     */
+    ".generation-params-anchor",
+    /**
      * 轮廓预览画布（business/contour/ContourPreview.tsx:163 `.contour-preview-svg`）。
      *
      * 【为什么登记（2026-11-13，接钢笔 S10-1 时发现）】
@@ -123,6 +133,19 @@ export function isInteractivePointerTarget(target: EventTarget | null): boolean 
     return !!(target as Element | null)?.closest?.(INTERACTIVE_POINTER_SELECTOR);
 }
 
+/**
+ * 指针是否归元素自己（舞台必须让位）——**唯一判据**。
+ *   ① 控件标签豁免（INTERACTIVE_POINTER_SELECTOR）
+ *   ② 类名名单（POINTER_OWNERS）
+ * 舞台的 pointerdown（不启动手势）与 hover 端口磁吸都走这里。
+ * 元素一侧**不要**在原生层 stopPropagation 来"挡舞台"：那会连 React 委托一起掐断（见 DropPanel.tsx）。
+ */
+export function isPointerOwnedTarget(target: EventTarget | null): boolean {
+    const el = target as Element | null;
+    if (!el?.closest) return false;
+    return isInteractivePointerTarget(el) || POINTER_OWNERS.some((sel: string) => !!el.closest(sel));
+}
+
 /** wheel 由元素自己拥有 */
 export const WHEEL_OWNERS = [
     /** 全屏面板是模态层：滚表格滚内容，不缩放画布（同 POINTER_OWNERS 注） */
@@ -137,6 +160,8 @@ export const WHEEL_OWNERS = [
      * 不登记的话会落到外层画布 → 越滚越远，预览图完全不受控。
      */
     ".layout-stage",
+    /** 与 POINTER_OWNERS 同一外壳：面板内滚轮不缩放外层画布 */
+    ".generation-params-anchor",
     /** 标签面板：列表多了要能滚，不能滚成画布缩放 */
     ".node-label-action",
     ".node-label-panel",

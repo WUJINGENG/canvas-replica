@@ -16,7 +16,7 @@ import { panTo, zoomAtPoint, type Viewport , relativeViewport } from "./viewport
 import { intersectCards, marqueeFrom, mergeSelection, toWorldRect, type CardBox, type MarqueeRect } from "./marquee";
 import { dragDelta, dragMoved, dragOrigin, type DragOrigin } from "./dragMath";
 import { applySnap, buildSnapPlan, type SnapPlan } from "./snap";
-import { POINTER_OWNERS, WHEEL_OWNERS, isInteractivePointerTarget } from "./interaction/eventBoundary";
+import { WHEEL_OWNERS, isPointerOwnedTarget } from "./interaction/eventBoundary";
 import { applyPortMagnets, resetPortMagnets } from "./interaction/portMagnet";
 import { isPlacementTool } from "./placement";
 import { makeResizeStart, resizeTo, type Corner, type ResizeNodeGeom, type ResizeStart } from "./resize";
@@ -254,7 +254,6 @@ export function useViewportInteraction(
              * React 合成事件在原生冒泡之后才跑，所以这里必须主动让位，
              * 否则会误启动框选/拖卡，并且 preventDefault 会抑制元素自己的 click。
              */
-            const tgt = e.target as Element | null;
             /**
              * 事件边界：命中"元素自己拥有指针"的名单 → 让位。
              * ★ 两个来源合成一条路（顺序无关，命中即让位）：
@@ -265,7 +264,7 @@ export function useViewportInteraction(
              * 表格卡（2026-11-07）和轮廓卡（2026-11-08）都栽在这一点上，
              * 所以这次按标的的口径改成**标签级**，以后任何新卡片都不用再登记。
              */
-            if (tgt && (isInteractivePointerTarget(tgt) || POINTER_OWNERS.some((sel: string) => tgt.closest?.(sel)))) return;
+            if (isPointerOwnedTarget(e.target)) return;
             /**
              * 端口：源码由端口自己的 handler（mx/Hf）处理并 stopPropagation。
              * 这里只让位（不 preventDefault、不 stopPropagation），
@@ -490,7 +489,8 @@ export function useViewportInteraction(
              * 不需要按下、也不需要拖线。这是"靠近端口 → 端口滑过来并变蓝"的效果来源。
              * 用 rAF 合并（源码同样用 requestAnimationFrame）。
              */
-            if (!magnetFrame && !pan && !marquee && !drag && !resize && !multi) {
+            /* 指针归元素自己（如卡片下方面板 / 排版画布）时不刷新磁吸：同 pointerdown 的让位判据 */
+            if (!magnetFrame && !pan && !marquee && !drag && !resize && !multi && !isPointerOwnedTarget(e.target)) {
                 const px = e.clientX;
                 const py = e.clientY;
                 magnetFrame = window.requestAnimationFrame(() => {
