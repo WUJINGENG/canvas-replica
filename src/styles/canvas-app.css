@@ -5062,3 +5062,37 @@ button.bom-alert:disabled {
     stroke-width: 1.35;
 }
 
+/* GB-18 P6：形状宽高输入，高度对齐分段控件 */
+.stage-chrome-size {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+}
+.stage-chrome-size > label {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    color: var(--ink-soft);
+    font: 500 9.5px/1 var(--font);
+    white-space: nowrap;
+}
+.stage-chrome-size input {
+    width: 58px;
+    height: 25px;
+    padding: 0 6px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--solid);
+    color: var(--ink);
+    font: 500 9.5px/1 var(--font);
+}
+.stage-chrome-size input:focus {
+    outline: none;
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+.stage-chrome-size input:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+

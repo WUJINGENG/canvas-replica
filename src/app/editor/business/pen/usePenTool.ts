@@ -81,6 +81,7 @@ export type PenController = {
     setShapeType: (type: ShapeAnchorType | null) => void;
     autoClose: boolean;
     setAutoClose: (on: boolean) => void;
+    setShapeSizePx: (size: { width: number; height: number } | null) => void;
 };
 
 const zoomOf = (unitPerScreenPx: number) => 1 / Math.max(unitPerScreenPx, 1e-6);
@@ -115,6 +116,7 @@ export function usePenTool({ onCommit, onPersist, editables, preferredEditId }: 
     /* 形状模式（S11）的瞬时拖拽状态 */
     const [shapeType, setShapeTypeState] = useState<ShapeAnchorType | null>(null);
     const shapeTypeRef = useRef<ShapeAnchorType | null>(null);
+    const shapeSizePxRef = useRef<{ width: number; height: number } | null>(null);
     const shapeStartRef = useRef<Vec2 | null>(null);
     const lastPointRef = useRef<Vec2 | null>(null);
 
@@ -254,7 +256,7 @@ export function usePenTool({ onCommit, onPersist, editables, preferredEditId }: 
             const start = shapeStartRef.current;
             if (shape && start) {
                 const end = lastPointRef.current ?? start;
-                const anchors = shapeAnchors(shape, resolveDragRect(shape, start, end, 1 / zoomRef.current));
+                const anchors = shapeAnchors(shape, resolveDragRect(shape, start, end, 1 / zoomRef.current, shapeSizePxRef.current));
                 shapeStartRef.current = null;
                 lastPointRef.current = null;
                 draftRef.current = emptyDraft();
@@ -309,6 +311,9 @@ export function usePenTool({ onCommit, onPersist, editables, preferredEditId }: 
         setAutoClose: (on) => {
             autoCloseRef.current = on;
             setAutoCloseState(on);
+        },
+        setShapeSizePx: (size) => {
+            shapeSizePxRef.current = size && size.width > 0 && size.height >= 0 ? size : null;
         },
     };
 }

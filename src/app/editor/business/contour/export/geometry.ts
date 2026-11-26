@@ -213,6 +213,31 @@ export type PartShapeOptions = {
  * 一条轮廓 → 零件真实形状（口径见文件头）。
  * 失败原因：noGeometry（点 <3）/ uncalibrated（既没校准也没有参考尺寸）/ degenerate（外接框退化）。
  */
+/** 本图 mm/px：校准优先；否则参考尺寸长边除以几何长边（pxLong）。 */
+export function scaleMmPerPxOf(
+    opts: { mmPerPx?: number | null; ref?: SizeRef | null },
+    pxLong?: number,
+): { k: number; from: ScaleFrom } | null {
+    const mmPerPx = finite(opts.mmPerPx);
+    if (mmPerPx > 0) return { k: mmPerPx, from: "calibration" };
+    const ref = opts.ref ?? null;
+    if (!ref || !(typeof pxLong === "number" && pxLong > 0)) return null;
+    const k = Math.max(ref.wMm, ref.hMm) / pxLong;
+    return k > 0 ? { k, from: ref.from } : null;
+}
+
+/** 从一条已有轮廓推断本图比例（给画形状输入 mm 用）。 */
+export function inferMmPerPx(c: ContourData, opts: PartShapeOptions = {}): number | null {
+    if (finite(opts.mmPerPx) > 0) return finite(opts.mmPerPx);
+    const outerPx = outlinePixelsOf(c, opts.samplesPerCurve ?? EXPORT_SAMPLES_PER_CURVE);
+    if (outerPx.length < 3) return null;
+    const rectified = rectifyPixels(outerPx);
+    if (!rectified) return null;
+    const pxLong = Math.max(rectified.box.w, rectified.box.h);
+    const ref = opts.ref === undefined ? cardSizeRefOf(c) : opts.ref;
+    return scaleMmPerPxOf({ mmPerPx: opts.mmPerPx, ref }, pxLong)?.k ?? null;
+}
+
 export function partShapeOf(
     c: ContourData,
     opts: PartShapeOptions = {},
@@ -222,8 +247,7 @@ export function partShapeOf(
     if (outerPx.length < 3) return { ok: false, reason: "noGeometry" };
 
     const ref = opts.ref === undefined ? cardSizeRefOf(c) : opts.ref;
-    const mmPerPx = finite(opts.mmPerPx);
-    if (!(mmPerPx > 0) && !ref) return { ok: false, reason: "uncalibrated" };
+    if (!(finite(opts.mmPerPx) > 0) && !ref) return { ok: false, reason: "uncalibrated" };
 
     /* ① 摆正 + 量摆正后外接框 */
     const rectified = rectifyPixels(outerPx);
@@ -231,9 +255,9 @@ export function partShapeOf(
     const { rotate, box: rb } = rectified;
 
     /* ② 等比比例：校准优先，否则参考尺寸长边 ÷ 几何长边 */
-    const pxLong = Math.max(rb.w, rb.h);
-    const k = mmPerPx > 0 ? mmPerPx : Math.max(ref!.wMm, ref!.hMm) / pxLong;
-    const scaleFrom: ScaleFrom = mmPerPx > 0 ? "calibration" : ref!.from;
+    const scaled = scaleMmPerPxOf({ mmPerPx: opts.mmPerPx, ref }, Math.max(rb.w, rb.h));
+    if (!scaled) return { ok: false, reason: "uncalibrated" };
+    const { k, from: scaleFrom } = scaled;
 
     /* ③ 朝向：长边沿 x；参考竖放（高 > 宽）则长边沿 y —— 只旋转 90°，不镜像 */
     const longAlongX = !(ref && ref.hMm > ref.wMm);

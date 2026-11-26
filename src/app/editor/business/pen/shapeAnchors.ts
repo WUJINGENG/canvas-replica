@@ -177,13 +177,14 @@ export function resolveDragRect(
     start: { x: number; y: number },
     end: { x: number; y: number },
     unitPerScreenPx = 1,
+    sizePx?: { width: number; height: number } | null,
 ): ShapeRect {
     const min = MIN_DRAG_PX * unitPerScreenPx;
     const w = Math.abs(end.x - start.x);
     const h = Math.abs(end.y - start.y);
     if (w < min && h < min) {
         /* 点一下：以点击点为中心展开默认尺寸 */
-        const d = defaultShapeSize(type);
+        const d = sizePx && sizePx.width > 0 && sizePx.height >= 0 ? sizePx : defaultShapeSize(type);
         return { x: start.x - d.width / 2, y: start.y - d.height / 2, width: d.width, height: d.height };
     }
     return rectFromDrag(start, end);

@@ -108,6 +108,64 @@ export function applyContourGeometry(
  *
  * label 加"副本"而不是"轮廓 N"：用户要一眼看出哪条是复制来的。
  */
+
+/** 把轮廓的像素轴对齐包围盒缩放到目标宽高，中心不动；柄是相对坐标，按同样比例缩放。 */
+export function scaleContourAabb(contour: ContourData, widthPx: number, heightPx: number): ContourData | null {
+    const points = (contour.points ?? []) as BezierPoint[];
+    if (points.length < 2 || !(widthPx > 0) || !(heightPx >= 0)) return null;
+    const holes = ((contour.holes ?? []) as BezierPoint[][]);
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const visit = (list: readonly BezierPoint[]) => {
+        for (const p of list) {
+            if (p.x < minX) minX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y > maxY) maxY = p.y;
+        }
+    };
+    visit(points);
+    for (const hole of holes) visit(hole);
+    const boxW = maxX - minX;
+    const boxH = maxY - minY;
+    if (!(boxW > 0) || boxH < 0 || !Number.isFinite(boxW)) return null;
+    const sx = widthPx / boxW;
+    const sy = boxH > 0 ? heightPx / boxH : 1;
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const map = (p: BezierPoint): BezierPoint => ({
+        ...p,
+        x: cx + (p.x - cx) * sx,
+        y: cy + (p.y - cy) * sy,
+        ...(p.cpIn ? { cpIn: { x: p.cpIn.x * sx, y: p.cpIn.y * sy } } : {}),
+        ...(p.cpOut ? { cpOut: { x: p.cpOut.x * sx, y: p.cpOut.y * sy } } : {}),
+    });
+    return withSyncedGeometry(contour, {
+        ...contour,
+        points: points.map(map),
+        holes: holes.map((hole) => hole.map(map)),
+    });
+}
+
+/** 按本图 mm/px 把指定轮廓改到目标毫米宽高。走 withSyncedGeometry，可撤销。 */
+export function resizeContourGeometry(
+    contours: readonly ContourData[],
+    id: string,
+    wMm: number,
+    hMm: number,
+    mmPerPx: number,
+): ContourData[] {
+    if (!(mmPerPx > 0) || !(wMm > 0) || !(hMm >= 0)) return contours as ContourData[];
+    let changed = false;
+    const next = contours.map((contour) => {
+        if (contour.id !== id) return contour;
+        const resized = scaleContourAabb(contour, wMm / mmPerPx, hMm / mmPerPx);
+        if (!resized) return contour;
+        changed = true;
+        return resized;
+    });
+    return changed ? next : (contours as ContourData[]);
+}
+
 export function createCopiedContour(
     source: ContourData,
     offsetPx: number = COPY_OFFSET_PX,

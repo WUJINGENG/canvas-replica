@@ -29,9 +29,10 @@ import { CONTOUR_ICONS } from "../nodes/contourIcons";
 import { StageToolbar } from "../stageChrome/StageToolbar";
 import { useStageSelection } from "../stageChrome/useStageSelection";
 import { applyItemClick, applyMarquee, primaryIdOf } from "../stageChrome/stageSelection";
-import { contoursInRect, hitRadius, pickContourObjectAt, type ContourPick } from "./hitTest";
+import { contourBounds, contoursInRect, hitRadius, pickContourObjectAt, type ContourPick } from "./hitTest";
 import { penAnchorsOf } from "./commitContour";
 import { SHAPE_OPTIONS } from "./shapeAnchors";
+import { ShapeSizeFields, parseSizeMm } from "./ShapeSizeFields";
 import { PEN_NIB_PATH } from "@/shared/penIcon";
 import { penShapeIconSvg } from "@/shared/penShapeIcons";
 
@@ -47,6 +48,7 @@ export type ContourStageActions = {
     onDelete: (ids: readonly string[]) => void;
     onTranslate: (ids: readonly string[], dx: number, dy: number) => void;
     onCleanup: (ids: readonly string[]) => void;
+    onResize?: (id: string, wMm: number, hMm: number) => void;
 };
 
 type Props = {
@@ -66,6 +68,8 @@ type Props = {
     actions?: ContourStageActions;
     /** 不可编辑时操作条按钮禁用 */
     editable?: boolean;
+    /** 本图 mm/px（校准优先，否则由卡片按已有轮廓推断）*/
+    mmPerPx?: number | null;
 };
 
 /** 缩放范围（相对"整图铺满"的倍数）*/
@@ -82,7 +86,7 @@ const WHEEL_RATE = 0.0015;
  */
 type Camera = { cx: number; cy: number; scale: number };
 
-export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose, activeId = null, linkedIds, onSelect, actions, editable = true }: Props) {
+export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose, activeId = null, linkedIds, onSelect, actions, editable = true, mmPerPx = null }: Props) {
     /* 形状弹出菜单（源码 shapeMenuOpen）。hook 必须在下面的 early return 之前 */
     const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
 
@@ -103,6 +107,16 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
     const moveStartRef = useRef<{ x: number; y: number; ids: string[]; threshold: number } | null>(null);
     const [dragOffset, setDragOffset] = useState<{ dx: number; dy: number } | null>(null);
     const [confirmCleanup, setConfirmCleanup] = useState(false);
+    const [sizeDraft, setSizeDraft] = useState({ widthMm: "", heightMm: "" });
+    const scale = Number(mmPerPx) || 0;
+    const sizeHint = scale > 0
+        ? "宽高单位 mm；点一下画布按这个尺寸放置，拖拽仍按拖出的大小"
+        : "先校准本图，或给已有轮廓参考尺寸，才能按毫米输入";
+    useEffect(() => {
+        const parsed = parseSizeMm(sizeDraft.widthMm, sizeDraft.heightMm);
+        if (scale > 0 && parsed) pen.setShapeSizePx({ width: parsed.width / scale, height: parsed.height / scale });
+        else pen.setShapeSizePx(null);
+    }, [pen, scale, sizeDraft]);
     const [actionNotice, setActionNotice] = useState<string | null>(null);
     const actionsRef = useRef(actions);
     actionsRef.current = actions;
@@ -364,6 +378,20 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
     };
 
     const selectedContours = ((frame?.contours ?? []) as ContourData[]).filter((contour) => selection.selected.has(contour.id));
+
+        const resizeSelected = (next: { widthMm: string; heightMm: string }) => {
+            setSizeDraft(next);
+            const parsed = parseSizeMm(next.widthMm, next.heightMm);
+            const id = selectedContours.length === 1 ? selectedContours[0]?.id : "";
+            if (!id || !parsed || !(scale > 0) || !editable) return;
+            actions?.onResize?.(id, parsed.width, parsed.height);
+        };
+        const selectedSize = (() => {
+            if (selectedContours.length !== 1 || !(scale > 0)) return null;
+            const box = contourBounds(penAnchorsOf(selectedContours[0]!), true);
+            if (!box) return null;
+            return { widthMm: (box.w * scale).toFixed(1), heightMm: (box.h * scale).toFixed(1) };
+        })();
     const contextChrome = (() => {
         if (pen.tool !== "select" || !selectedContours.length) return null;
         const ids = selectedContours.map((contour) => contour.id);
@@ -375,6 +403,7 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
         return (
             <StageContextBar
                 extras={
+                    <>
                     <select
                         value={bindValue}
                         title={ids.length > 1 && bindValues.size > 1 ? "选中的轮廓绑了不同的行" : "绑定行"}
@@ -390,6 +419,17 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                             </option>
                         ))}
                     </select>
+                        {selectedSize ? (
+                            <ShapeSizeFields
+                                widthMm={selectedSize.widthMm}
+                                heightMm={selectedSize.heightMm}
+                                disabled={!editable || !(scale > 0) || !actions?.onResize}
+                                title={sizeHint}
+                                onChange={() => {}}
+                                onCommit={resizeSelected}
+                            />
+                        ) : null}
+                    </>
                 }
                 actions={[
                     {
@@ -685,6 +725,15 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                                 />
                                 自动闭合路径
                             </label>
+                        ) : null}
+                        {pen.shapeType ? (
+                            <ShapeSizeFields
+                                widthMm={sizeDraft.widthMm}
+                                heightMm={sizeDraft.heightMm}
+                                disabled={!editable || !(scale > 0)}
+                                title={sizeHint}
+                                onChange={setSizeDraft}
+                            />
                         ) : null}
                     </>
                     ) : null

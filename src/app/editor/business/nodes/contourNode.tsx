@@ -46,7 +46,7 @@ import { findPart, mergePartRows, partBreakdownText, type MergedPart } from "../
 import { C_NAME, C_QTY, C_SIZE } from "../contour/algo/aiRead";
 import { contourPathD, contourThumbViewBox, contourVisible } from "../contour/render";
 import { contourSizeText, patchContour, patchContours, removeContour, removeContours, resizeContourMm, type ContourPropPatch } from "../contour/patch";
-import { applyContourGeometry, contourIsClosed, createCopiedContour, translateContourGeometry } from "../contour/writeback";
+import { applyContourGeometry, contourIsClosed, createCopiedContour, resizeContourGeometry, translateContourGeometry } from "../contour/writeback";
 import { anomaliesOf, anomalyLabel } from "../contour/anomaly";
 import { nearestOnContour } from "../contour/algo/edge";
 import type { ConnectionModel } from "../../nodes/demoConnections";
@@ -57,7 +57,7 @@ import { buildSynthContours, planSynthFrames } from "../contour/synthFromRows";
 /* ★ 2026-11-25 导出 DXF（只读旁路：不写节点、不影响排版）—— 设计见 docs/轮廓卡导出DXF-设计方案.md */
 import { exportContourDxf, planSummary } from "../contour/export/exportContourDxf";
 /* ★ GB-16 零件真实尺寸 + 与行尺寸核对 + 本图校准（导出 / 排版 / 卡片同一个几何实现）*/
-import { calibrationOf, partShapeOf, sizeCheckText } from "../contour/export/geometry";
+import { calibrationOf, inferMmPerPx, partShapeOf, sizeCheckText } from "../contour/export/geometry";
 
 /**
  * 描边/填充色板已改为**令牌色**（见 render.ts 的 CONTOUR_COLOR_TOKENS）。
@@ -497,6 +497,20 @@ export function ContourNode({ node }: NodeBodyProps) {
             count += copies.length;
         }
         if (count) setNotice(`已复制 ${count} 条轮廓（继承零件信息，位置偏移 12px）`);
+    };
+    const resizeContours = (id: string, wMm: number, hMm: number) => {
+        if (!id || !(wMm > 0) || !(hMm >= 0)) return;
+        const frame = frameOfContour(frames, id) ?? activeFrame;
+        if (!frame) return;
+        const cal = Number(frame.calibration?.mmPerPx) || 0;
+        const contour = ((frame.contours ?? []) as ContourData[]).find((item) => item.id === id);
+        const mmPerPx = cal > 0 ? cal : (contour ? inferMmPerPx(contour, { mmPerPx: frame.calibration?.mmPerPx, ref: partInputOf(contour).opts.ref ?? null }) : null);
+        if (!(Number(mmPerPx) > 0)) {
+            setNotice("还不能按毫米改尺寸：先校准本图，或给这条轮廓参考尺寸");
+            return;
+        }
+        const next = resizeContourGeometry((frame.contours ?? []) as ContourData[], id, wMm, hMm, Number(mmPerPx));
+        if (next !== (frame.contours ?? [])) writeFrameContours(frame.id, next, { activeId: id });
     };
     const translateContours = (ids: readonly string[], dx: number, dy: number) => {
         if (!ids.length || (!dx && !dy)) return;
@@ -1428,7 +1442,17 @@ export function ContourNode({ node }: NodeBodyProps) {
                 onDelete: deleteContours,
                 onTranslate: translateContours,
                 onCleanup: cleanupAnomalies,
+                onResize: resizeContours,
             }}
+            mmPerPx={(() => {
+                const cal = Number(activeFrame?.calibration?.mmPerPx) || 0;
+                if (cal > 0) return cal;
+                for (const contour of frameContours) {
+                    const k = inferMmPerPx(contour, { ref: partInputOf(contour).opts.ref ?? null });
+                    if (k && k > 0) return k;
+                }
+                return null;
+            })()}
             onClose={() => doc.changeTool("select")}
         />
         </>
