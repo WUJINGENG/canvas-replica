@@ -2390,32 +2390,52 @@
   color: var(--warn);
 }
 /* ★ GB-16 P6 D6 单件朝向：旋转档下拉 + 镜像开关（跟卡片走时淡显，改过才亮）*/
+/* 第 4 项：下拉与镜像键对齐小控件配方（26px · --r-sm · 1px --line · --solid 底 · --ink 字），
+   列表列与操作条 .stage-context-bar 用同一套；.is-set / .on 仍用 --accent */
 .layout-part-row > .layout-part-orient {
-  max-width: 6.5em;
-  font-size: 10px;
-  color: var(--ink-faint);
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--solid);
+  color: var(--ink);
+  font: 600 10px/1 var(--font);
 }
-.layout-part-row > .layout-part-orient.is-set {
+.layout-part-row > .layout-part-orient.is-set,
+.stage-context-bar > select.layout-part-orient.is-set {
   color: var(--accent);
 }
-.layout-part-row > .layout-part-mirror {
-  flex: 0 0 20px;
-  height: 20px;
+.layout-part-row > .layout-part-mirror,
+.stage-context-bar > .layout-part-mirror {
+  flex: 0 0 26px;
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
   padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--ink-faint);
-  font: 500 11px/1 var(--font);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--solid);
+  color: var(--ink);
+  font: 500 12px/1 var(--font);
   cursor: pointer;
 }
-.layout-part-row > .layout-part-mirror:hover:enabled {
-  background: var(--canvas-param-fill);
+/* 行里 gap 是 7px，下拉与镜像键之间收成 4px */
+.layout-part-row > .layout-part-orient + .layout-part-mirror {
+  margin-left: -3px;
+}
+.layout-part-row > .layout-part-mirror:hover:enabled,
+.stage-context-bar > .layout-part-mirror:hover:enabled {
+  background: var(--canvas-param-hover);
   color: var(--ink);
 }
-.layout-part-row > .layout-part-mirror.on {
+.layout-part-row > .layout-part-mirror.on,
+.stage-context-bar > .layout-part-mirror.on {
+  border-color: var(--accent);
   color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--solid));
 }
 .layout-part-row > .layout-part-mirror:disabled {
   opacity: 0.4;
@@ -4916,10 +4936,21 @@ button.bom-alert:disabled {
     max-width: 160px;
     padding: 0 8px;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--r-sm);
     background: var(--solid);
     color: var(--ink);
     font: 600 10px/1 var(--font);
+}
+/* 第 4 项：操作条按钮按文字自适应宽度。旧类 .layout-stage-tools 只给 min-width:36px，
+   而 .contour-icon-btn 的 width:18px 还在，合起来把「定位」「旋转90°」钉成 36×26、文字溢出。
+   这里只在 .stage-context-bar 下覆盖，不改 StageContextBar.tsx。 */
+.stage-context-bar > button.contour-icon-btn {
+    width: auto;
+    height: 26px;
+    border-radius: var(--r-sm);
+}
+.stage-context-bar > button.contour-icon-btn:not(:has(svg)) {
+    padding: 0 12px;
 }
 .stage-context-bar .contour-icon-btn:disabled,
 .layout-stage-tools .contour-icon-btn:disabled {
