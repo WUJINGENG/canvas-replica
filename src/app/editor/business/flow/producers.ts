@@ -27,7 +27,7 @@ import { LAYOUT_ROW_PORTS, sourcesAtPorts } from "./source";
 import { buildWoodGroups, layoutWood, DEFAULT_KERF_MM } from "../layout/wood1d";
 import { solveFromLedger, type UsageLedger } from "../layout/usageLedger";
 import { woodPlanRowsOf } from "../layout/bucketing";
-import { layoutModelFromSources } from "../layout/model";
+import { layoutModelFromSources, type DxfLayoutPart } from "../layout/model";
 import { bucketParamsOf } from "../layout/params";
 import { resultFreshnessOf, staleText } from "../layout/freshness";
 import { layoutUsageOf } from "../layout/usage";
@@ -35,6 +35,8 @@ import { rowPartsOf, type RowPartInfo } from "../rowParts";
 
 import { transformProducer } from "./transformProducer";
 import { cachedDxfParts } from "../dxf/use-dxf-parts";
+import { dxfPieceLabelOf, partIdAtIndex } from "../dxf/part-link";
+import type { DxfPart } from "../dxf/parts.js";
 
 /**
  * 图片（产品主图 / 模板图片）：产出**两种**原始数据。
@@ -155,10 +157,46 @@ const dxfProducer: SourceProducer = (node) => {
         fromPort: "parts",
         sourceKind: "dxf",
         identity: sha,
-        payload: { sha256: sha, path, parts: path ? (cachedDxfParts(path) ?? []) : [] },
+        /* ★ 2026-11-26 几何随行身份走（见 dxfPartsByRowOf）；此刻 out 里只有 ① 的行源 */
+        payload: { sha256: sha, path, parts: dxfPartsByRowOf(node, out, path ? (cachedDxfParts(path) ?? []) : []) },
     });
     return out;
 };
+
+/**
+ * ★ 2026-11-26 DXF 几何**随行身份**下发：每片带上它那一行的 rid，排版按 rid 配几何（layout/model.ts），不再按片名。
+ *
+ * 为什么：实际业务里 DXF 不一定有片名。按「子部件名称 = pieceName」配对时，无片名的片在排版里被直接丢掉、
+ *   同名片（左右对称件）互相冲突、核对表里改个名也会断 → 排版报「缺几何 / 名称对不上 DXF」。
+ *   而 DXF 的行本来就是一片一行解析出来的 —— 行身份就是这片几何的身份。
+ *
+ * · 行 ↔ 裁片：dxf/part-link.partIdAtIndex（与 DXF 卡选中联动同一个映射，不另写）
+ * · rid：取 ① 已发出的行源（rowSources[i].identity），与行数据同一个值，不另算
+ * · label：只给显示（dxfPieceLabelOf：无片名 = 卡名 #行号，卡名口径同 dxfNode 标题）
+ * 对不上裁片的行（复制/插入出来的）不发几何；拆分行在排版侧靠零件身份 partKey 共用原行几何。
+ */
+function dxfPartsByRowOf(node: NodeModel, rowSources: readonly FlowSource[], parts: readonly DxfPart[]): DxfLayoutPart[] {
+    if (!parts.length) return [];
+    const index = (businessOf(node) as { dxf?: { partIds?: number[]; pieceKeys?: string[] } } | undefined)?.dxf;
+    const cardName = String(node.title ?? "").trim() || "DXF 图纸";
+    const rids = rowSources.map((row) => row.identity);
+    /* 输入没变就返回同一个数组（以前这里直接是缓存里的 parts，引用稳定；下游 memo 不因此白算）*/
+    const key = JSON.stringify([cardName, rids, index?.partIds ?? [], index?.pieceKeys ?? []]);
+    const hit = dxfLinkCache.get(parts);
+    if (hit?.key === key) return hit.value;
+    const byId = new Map(parts.map((p) => [p.id, p]));
+    const value: DxfLayoutPart[] = [];
+    rids.forEach((rid, i) => {
+        const id = partIdAtIndex(index, parts, i);
+        const part = id === null ? undefined : byId.get(id);
+        if (!part) return;
+        value.push({ rid, pieceName: part.pieceName, label: dxfPieceLabelOf(part.pieceName, cardName, i), points: part.points });
+    });
+    dxfLinkCache.set(parts, { key, value });
+    return value;
+}
+/** dxfPartsByRowOf 的结果缓存（按解析缓存里那份 parts 数组；重新解析 = 新数组，自然失效）*/
+const dxfLinkCache = new WeakMap<readonly DxfPart[], { key: string; value: DxfLayoutPart[] }>();
 
 /**
  * 轮廓：**每一帧 = 一份几何原始数据**（像素坐标 + 该帧底图尺寸）。

@@ -23,6 +23,21 @@ export function partIdForRow(
     const rows = Array.isArray(meta.rows) ? meta.rows : [];
     const index = rows.findIndex((row) => row.rid === rid);
     if (index < 0) return null;
+    return partIdAtIndex(meta, parts, index);
+}
+
+/**
+ * 第 index 行 → 本轮解析的裁片 id —— DXF「行 ↔ 裁片」的**唯一**映射（★ 2026-11-26 从 partIdForRow 拆出）。
+ *   · partIdForRow（核对表选中行 → DXF 卡高亮）：按 rid 找到下标后走它
+ *   · flow/producers.ts dxfPartsByRowOf（几何随行身份发给排版）：逐行走它
+ * 规则不变：先认几何身份 pieceKeys（解析器升级/顺序变化都不变），再回退本轮序号 partIds；认不回 = null，不猜。
+ */
+export function partIdAtIndex(
+    meta: { partIds?: readonly number[]; pieceKeys?: readonly string[] } | undefined,
+    parts: readonly DxfPart[],
+    index: number,
+): number | null {
+    if (!meta || index < 0) return null;
 
     // ① 几何身份（首选）：pieceId 或 pieceId#出现序号
     const key = meta.pieceKeys?.[index];
@@ -39,4 +54,14 @@ export function partIdForRow(
     // ② 回退：本轮解析的轮廓序号（同一次解析内一定对得上）
     const fallback = meta.partIds?.[index];
     return typeof fallback === "number" && parts.some((part) => part.id === fallback) ? fallback : null;
+}
+
+/**
+ * 裁片的显示名（★ 2026-11-26：实际业务里 DXF 不一定有片名）。
+ * 有片名用片名；没有 = 「DXF 卡名 #行号」（行号从 1 起，与这份 DXF 解析出的行序一致）。
+ * **只给显示**：配对一律按行身份，不按它。
+ */
+export function dxfPieceLabelOf(pieceName: string | undefined, cardName: string, index: number): string {
+    const name = String(pieceName ?? "").trim();
+    return name || `${cardName} #${index + 1}`;
 }

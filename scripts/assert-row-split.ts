@@ -218,8 +218,9 @@ const proj = (up: string, r: { rid: string; c: string[]; box?: unknown; splitOf?
     const core = strip(read("src/app/editor/business/table/TableEditorCore.tsx"));
     const binding = strip(read("src/app/editor/business/contour/row-binding.ts"));
     /* GB-16：轮廓命中（rid → partKey）后按行出真实形状；没命中轮廓才按名称找 DXF —— 顺序不变 */
-    /* GB-16 P2：候选几何 = rid ∪ partKey 的轮廓（去重），没有轮廓才按名称找 DXF —— 顺序不变，多份 = 冲突 */
-    ok("G1 ★排版：rid → partKey → 名称", /geoByRid\.get\(rid\) \?\? \[\]\), \.\.\.\(partKey && partKey !== rid \? geoByRid\.get\(partKey\)/.test(queries) && /contourCands\.length \? \[\] : partName \? geoByName\.get\(partName\)/.test(queries));
+    /* GB-16 P2：候选几何 = rid ∪ partKey 的轮廓（去重），没有轮廓才找 DXF —— 顺序不变，多份 = 冲突
+       ★ 2026-11-26 DXF 也按 rid ∪ partKey（不再按名称；拆分行同样共用原行那片 DXF 几何）*/
+    ok("G1 ★排版：rid → partKey（轮廓 → DXF，都不按名称）", /candidatesOf\(geoByRid, rid, partKey,/.test(queries) && /contourCands\.length \? \[\] : candidatesOf\(dxfByRid, rid, partKey,/.test(queries) && !/geoByName/.test(queries));
     /* GB-16 P2：绑定是用户数据，派生器不再按"活身份"清 partRowId（以前 G2 断言的 aliveRowIds 已删）*/
     ok("G2 ★轮廓派生器不清绑定", !/aliveRowIds|partRowId/.test(contourDer));
     ok("G3 ★按行生成按零件", /planSynthFrames\(parts\.map\(\(p\) => \(\{ rid: p\.partKey, cells: p\.row\.c \}\)\)\)/.test(node));

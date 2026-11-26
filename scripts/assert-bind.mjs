@@ -11,7 +11,7 @@
  *     字段规则复用 rowsToParts + buildApplyPatch（不许有第二个构造器）；几何 points 不动。
  *  ⑤ **未绑定不进排样**（用户选「严」）：删掉轮廓的名称回退索引。
  *     留着它 = 手填「物料」文本就能撞名称混进排样 → "看起来排了、其实身份没绑"的假成功。
- *  ⑥ **改物料文本 ≠ 绑定**：排版只认 partRowId（DXF 才按 pieceName，那是合法同源）。
+ *  ⑥ **改物料文本 ≠ 绑定**：排版只认 partRowId（★ 2026-11-26 DXF 也只认行身份，不按 pieceName）。
  */
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -90,7 +90,7 @@ console.log("\n── 五、未绑定不进排样（删名称回退）──");
     const contourSeg = model.slice(segStart, segStart + 2400);
     eq("轮廓来源不再写 geoByName（无名称回退）", /geoByName\.set/.test(contourSeg), false, "layout/model.ts 轮廓段");
     eq("仍写 geoByRid（行身份）", /geoByRid\.set\(rid/.test(contourSeg), true, "");
-    eq("DXF 仍按 pieceName（合法同源，同名多份全收→冲突）", /geoByName\.set\(name, list\)/.test(model), true, "");
+    eq("DXF 也按行身份（2026-11-26：无片名的 DXF 也要能排）", /dxfByRid\.set\(rid, list\)/.test(model) && !/geoByName/.test(model), true, "layout/model.ts");
     eq("统计未绑定条数", /unboundContours \+= unboundHere;/.test(model), true, "");
     eq("LayoutModel 暴露 unboundContours", /unboundContours: number;/.test(model), true, "");
     eq("排版卡显示未绑定提示", /model\.unboundContours > 0/.test(layout), true, "不静默少零件");

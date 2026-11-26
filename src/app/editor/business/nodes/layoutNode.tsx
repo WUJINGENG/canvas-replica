@@ -72,10 +72,26 @@ function bucketRunChip(st: NestingUiState | undefined): React.ReactNode {
 /* 一维排版（木方）面板：算法移植自源码 wood-layout/layout.js */
 import { Wood1DPanel } from "../layout/wood1dPanel";
 import { Wood1DStage } from "../layout/wood1dStage";
+import type { LayoutPart } from "../layout/model";
 import { useWood1D } from "../layout/useWood1D";
 /* 容器轮廓导入：复用 DXF 节点同一个解析器（不新增第二套解析）*/
 import { parseDxfBytes, sha256OfBytes } from "../dxf/parse-dxf";
 
+
+/** 缺几何的原因（判定在 layout/model.ts，这里只管怎么说）*/
+type MissingReason = NonNullable<LayoutPart["missingReason"]>;
+/**
+ * ★ 2026-11-26 缺几何原因 → 说明：零件行悬停、底部提示、开排确认共用这一份。
+ *   几何按行身份配对，不再有「名称未填 / 名称对不上 DXF」这类说法。
+ */
+const MISSING_TEXT: Record<MissingReason, string> = {
+    noMatch: "连着的 DXF 里没有这一行的裁片（这行不是这份 DXF 解析出来的，或 DXF 还没解析完）",
+    unbound: "没有轮廓绑定这一行，去轮廓卡「绑定行」里选上",
+    hidden: "绑定的轮廓被隐藏，在轮廓卡里取消隐藏即可",
+    uncalibrated: "本图没校准、这行也没有尺寸，不知道多大；在轮廓卡校准或给这行填尺寸",
+    conflict: "对上多份几何，在零件列表里选用哪一份",
+};
+const MISSING_ORDER: readonly MissingReason[] = ["noMatch", "unbound", "hidden", "uncalibrated", "conflict"];
 
 export function LayoutNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
@@ -575,16 +591,19 @@ export function LayoutNode({ node }: NodeBodyProps) {
     /**
      * 缺几何的零件（名称 + rid）。
      * 用处：① 点排版前弹确认时列出名字 ② 底部提示点名 ③ 列表行标红。
-     * 判定口径见 flow/queries.ts:321 —— 按「子部件名称」去 DXF 的 pieceName 里找，
-     * 找不到就是缺（常见原因：名称有空格/全角/后缀差异，或 DXF 里确实没这个件）。
+     * ★ 2026-11-26 按**原因**分（layout/model.ts missingReason）。以前按 part.name 分「未填名称 / 名称对不上」，
+     *   而 part.name 那时其实是物料名 → 无片名的 DXF 片被报成「名称对不上 DXF」，指错了方向。
      */
     const missingParts = (group?.parts ?? []).filter((p) => !p.points);
-    /** ★ GB-16 P2 几何冲突、还没选用哪一份的（单独说，别报成"名称对不上"）*/
+    /** ★ GB-16 P2 几何冲突、还没选用哪一份的（底部提示单独说）*/
     const missingConflict = missingParts.filter((p) => p.missingReason === "conflict");
-    /** ① 名称为空的（核对表第 3 列没填）→ 永远匹配不到几何 */
-    const missingNoName = missingParts.filter((p) => !p.name && p.missingReason !== "conflict");
-    /** ② 有名称但在 DXF 里找不到同名件的 */
-    const missingNoMatch = missingParts.filter((p) => !!p.name && p.missingReason !== "conflict");
+    /** 按原因分组的一句句说明（底部提示与开排确认共用）*/
+    const missingLines = MISSING_ORDER.flatMap((reason) => {
+        const list = missingParts.filter((p) => (p.missingReason ?? "noMatch") === reason);
+        if (!list.length) return [];
+        const names = list.slice(0, 3).map((p) => p.name || "(未命名)").join("、") + (list.length > 3 ? " 等" : "");
+        return [`${list.length} 种（${names}）：${MISSING_TEXT[reason]}`];
+    });
     /** 有几何、真能排的零件数 */
     const usableCount = (group?.parts.length ?? 0) - missingParts.length;
 
@@ -1399,13 +1418,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                                             : `${part.name || "(未命名)"} · 缺几何（${
                                                                   part.missingReason === "conflict"
                                                                     ? `对上 ${part.conflict?.options.length ?? 0} 份几何，在右侧选用哪一份`
-                                                                    : part.missingReason === "hidden"
-                                                                      ? "绑定的轮廓被隐藏，在轮廓卡里取消隐藏即可"
-                                                                      : part.missingReason === "unbound"
-                                                                        ? "没有轮廓绑定这一行，去轮廓卡「绑定行」里选上"
-                                                                        : part.missingReason === "uncalibrated"
-                                                                          ? "本图没校准、这行也没有尺寸，不知道多大；在轮廓卡校准或给这行填尺寸"
-                                                                        : "名称没对上 DXF"
+                                                                    : MISSING_TEXT[part.missingReason ?? "noMatch"]
                                                               }）`
                                                         : `${part.name || "(未命名)"} · 未勾选 → 本次不排、不反写`
                                                 }
@@ -1540,14 +1553,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             : missing > 0
                               ? missingConflict.length
                                   ? `${missingConflict.length} 种几何冲突：同一零件对上多份几何，去零件列表里选用哪一份`
-                                  : missingNoName.length && !missingNoMatch.length
-                                  ? `${missing} 种缺几何：核对表「子部件名称」列（第 3 列）未填`
-                                  : missingNoMatch.length && !missingNoName.length
-                                    ? `${missing} 种缺几何：${missingNoMatch
-                                          .slice(0, 3)
-                                          .map((p) => p.name)
-                                          .join("、")}${missingNoMatch.length > 3 ? "…" : ""} 在 DXF 里找不到同名件`
-                                    : `${missing} 种缺几何：${missingNoName.length} 种未填名称、${missingNoMatch.length} 种名称对不上 DXF`
+                                  : `${missing} 种缺几何 · ${missingLines.join("；")}`
                               : savedResult && staleNow
                                 ? `${staleText(staleNow)} · 下方仍是旧排版图，点「重排」更新（过期期间不反写利用率）`
                               : savedResult
@@ -1725,24 +1731,10 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             onClick={() => {
                                 /* 方案 C：缺几何时先确认（照项目惯例用 window.confirm，无 Modal 组件）*/
                                 if (missingParts.length > 0) {
-                                    const lines: string[] = [];
-                                    if (missingNoName.length) {
-                                        lines.push(
-                                            `· 名称未填 ${missingNoName.length} 种：核对表「子部件名称」列（第 3 列）是空的`,
-                                        );
-                                    }
-                                    if (missingNoMatch.length) {
-                                        const shown = missingNoMatch
-                                            .slice(0, 6)
-                                            .map((p) => p.name)
-                                            .join("、");
-                                        const more = missingNoMatch.length > 6 ? " 等" : "";
-                                        lines.push(`· 名称对不上 ${missingNoMatch.length} 种：${shown}${more}`);
-                                    }
                                     const ok = window.confirm(
                                         `有 ${missingParts.length} 种零件缺几何，只排其余 ${usableCount} 种？\n\n` +
-                                            lines.join("\n") +
-                                            "\n\n（几何按「子部件名称」匹配 DXF 的件名）",
+                                            missingLines.map((l) => `· ${l}`).join("\n") +
+                                            "\n\n（几何按行身份配对：DXF 裁片跟着它解析出的那一行，轮廓跟着「绑定行」）",
                                     );
                                     if (!ok) return;
                                 }
