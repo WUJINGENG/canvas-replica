@@ -6,7 +6,8 @@
  *   反写利用率也只针对这几行。
  *
  * 【必须钉死的五条规矩（少一条就是边界 bug）】
- *   ① 过滤只有一处 owner：二维在 layoutModelOf，一维在 useWood1D —— 两处都调同一个纯函数
+ *   ① 过滤只有一处 owner：buckets.participatingOf（GB-16 P3 起二维、一维同一次分桶、同一个判据；
+ *      一维是现算的、没有落库结果，所以 producer 反写一维也调它 —— 与卡上显示的同一份）
  *   ② 语义唯一：`selection[桶键]` 不存在 = 全参与；存在 = 严格按名单（空 = 一件不排）
  *   ③ 反写分子按**落库的** result.selectedRids 过滤，**绝不**按界面当前选择
  *      （否则又回到"改了没重排、数据跟着飘"那个刚修掉的病根）
@@ -84,17 +85,19 @@ console.log("\n── 二、从「全参与」取消一行，必须剩其余行�
     eq("已选 {r1,r3} 反选 → {r2,r4}", inv2.k, ["r2", "r4"], "");
 }
 
-console.log("\n── 三、一维行过滤走同一判据 ──");
+console.log("\n── 三、一维桶走同一判据（participatingOf）──");
 {
-    const rows = [
-        { rid: "w1", c: ["木方", "落叶松", "150×3.7×3.7"] },
-        { rid: "w2", c: ["木方", "落叶松", "120×3.7×3.7"] },
-        { rid: "w3", c: ["木方", "落叶松", "90×3.7×3.7"] },
+    const wood = [
+        { key: "木方|落叶松|2000*37*37", parts: [{ rid: "w1" }, { rid: "w2" }, { rid: "w3" }] },
+        { key: "木方|松木|2000*30*30", parts: [{ rid: "w4" }] },
     ];
-    const keyOf = () => "木方|落叶松|2000*37*37";
-    eq("未设置 → 全留", BK.filterRowsBySelection(rows, undefined, keyOf).length, 3, "");
-    eq("名单含 w1/w3 → 只留这两行", BK.filterRowsBySelection(rows, { "木方|落叶松|2000*37*37": ["w1", "w3"] }, keyOf).map((r) => r.rid), ["w1", "w3"], "与 pickRows 同一套语义");
-    eq("空名单 → 一行不剩", BK.filterRowsBySelection(rows, { "木方|落叶松|2000*37*37": [] }, keyOf).length, 0, "");
+    const all = BK.participatingOf(wood, undefined);
+    eq("未设置 → 全参与", all.picked.flatMap((g) => g.parts.map((p) => p.rid)), ["w1", "w2", "w3", "w4"], "");
+    const cut = BK.participatingOf(wood, { rowSelection: { "木方|落叶松|2000*37*37": ["w1", "w3"] } });
+    eq("名单含 w1/w3 → 只留这两行", cut.picked[0].parts.map((p) => p.rid), ["w1", "w3"], "与 pickRows 同一套语义");
+    eq("勾选器（visible）行不裁", cut.visible[0].parts.length, 3, "");
+    const ex = BK.participatingOf(wood, { excludedBuckets: ["木方|松木|2000*30*30"] });
+    eq("排除桶 → 不参与、进 excluded", [ex.picked.length, ex.excluded.map((g) => g.key)], [1, ["木方|松木|2000*30*30"]], "");
 }
 
 console.log("\n── 四、端到端：反写只按落库 selectedRids，不看界面选择 ──");
@@ -221,10 +224,11 @@ console.log("\n── 五、源码级：过滤 owner 唯一 + 计算不读 picke
     const pr = readFileSync(join(ROOT, "src/app/editor/business/flow/producers.ts"), "utf8");
     const ln = readFileSync(join(ROOT, "src/app/editor/business/nodes/layoutNode.tsx"), "utf8");
 
-    eq("二维过滤只有一处（pickRows 调用）", (q.match(/pickRows\(/g) ?? []).length, 1, "queries.ts");
-    eq("一维走同一个判据函数", /filterRowsBySelection\(/.test(w), true, "useWood1D.ts");
-    eq("一维计算吃的是 planRows（过滤后）", /buildOneDPlan\(planRows/.test(w) && /buildWoodGroups\(planRows\)/.test(w), true, "");
-    eq("一维面板判「有没有木方」用未过滤行（全取消也不隐藏）", /hasWoodRow\(rows\)/.test(w), true, "");
+    eq("排样模型不自己裁行（只调 participatingOf）", /pickRows\(/.test(q) === false && (q.match(/participatingOf\(/g) ?? []).length, 2, "queries.ts：二维 + 一维各一次");
+    eq("一维 hook 不再自己读上游 / 自己判参与", /sourcesAtPortsOf|isRowPicked|rowSelection/.test(w), false, "useWood1D.ts 只吃 model.woodGroups");
+    eq("一维计算吃的是 planRows（woodPlanRowsOf 裁过）", /woodPlanRowsOf\(groups\)/.test(w) && /buildOneDPlan\(planRows/.test(w) && /buildWoodGroups\(planRows\)/.test(w), true, "");
+    eq("一维面板判「有没有木方」看桶（含被排除的，全取消也不隐藏）", /model\.woodPickerGroups\.length \+ model\.woodExcludedGroups\.length > 0/.test(ln), true, "layoutNode.tsx");
+    eq("producer 一维与卡同一判据", /participatingOf\(woodBucketsOf\(bucketing\.wood\), layout\)\.picked/.test(pr), true, "producers.ts");
     /*
      * ★ 2026-11-25：上游把「声明 + 内联」重构成了「先声明变量，再简写传对象」。
      *   新写法还多一个好处：同一个 selectedRids 也用来构造账本（ledgerRequestOf），
@@ -240,7 +244,7 @@ console.log("\n── 五、源码级：过滤 owner 唯一 + 计算不读 picke
         "不是界面值；且与账本同源",
     );
     eq("results 写入 selectedRids", /selectedRids: meta\.selectedRids,/.test(st), true, "");
-    eq("反写按 result.selectedRids 过滤", /new Set\(\(result\.selectedRids as readonly string\[\]\)\.map\(String\)\)/.test(pr), true, "producers.ts");
+    eq("反写按 result.selectedRids 过滤", /\(result\.selectedRids as readonly string\[\]\)\.map\(\(rid\) => rowByRid\.get\(String\(rid\)\)\)/.test(pr), true, "producers.ts");
     eq("反写不回读界面 rowSelection", /rowSelection/.test(pr), false, "有就是第二处判定");
     eq("勾选器读 pickerGroups", /model\.pickerGroups\.find/.test(ln), true, "layoutNode.tsx");
     eq("改选择连带清该桶 results", /if \(nextResults\[key\]\) delete nextResults\[key\];/.test(ln), true, "同排除的规矩");

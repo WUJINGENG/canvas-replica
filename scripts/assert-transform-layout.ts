@@ -42,7 +42,8 @@ ok("A2 payload 注释含 名称/描述（三段契约）", /"layoutUtil" → \{[
 ok("A3 producers 注册了 nesting", /\["nesting", nestingProducer\]/.test(PRO));
 /* 三段身份：二维产出用 bDesc、一维产出用 r.desc */
 ok("A4 二维身份带描述（utilIdentityKey(..., bDesc)）", /utilIdentityKey\(category, bName, bDesc\)/.test(PRO));
-ok("A5 一维身份带描述", /utilIdentityKey\(WOOD_CATEGORY, name, String\(r\.desc/.test(PRO));
+/* GB-16 P3：一维按桶自己的类别（指定为木方的类别也走一维），不再写死「木方」*/
+ok("A5 一维身份带描述", /utilIdentityKey\(woodCategory, name, String\(r\.desc/.test(PRO));
 /* 只查"函数定义/导出"，不把注释里"旧版已删除"的字样算进来 */
 ok(
     "A6 自动合并函数已删除（模块里没有定义 mergeLayoutUtils/sameLayoutUtils/layoutUtilOpsOf）",

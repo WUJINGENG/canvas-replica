@@ -99,7 +99,7 @@ setGroup("四、类别路由判据（二维排掉木方）");
     /*
      * 端口合并后，一维/二维不再靠端口区分，改由**类别**路由：
      *   · layoutModelOf（二维分桶）里 isNestable2D(kind) 为假 → 跳过并计入 skippedRows
-     *   · useWood1D / buildWoodGroups 只吃木方
+     *   · 一维/二维/未识别的路由只在 layout/bucketing 做一次（GB-16 P3）
      * 所以这条判据是路由的唯一依据，必须钉住（判错 = 木方进二维变假桶，或缺几何）。
      */
     eq(R.materialKindOf("木方"), "wood", "★木方判为 wood（二维跳过它，走一维）", "materialRules.ts:95");
@@ -107,7 +107,7 @@ setGroup("四、类别路由判据（二维排掉木方）");
     ok(R.materialKindOf("海绵") !== "wood", "海绵不是 wood（正常进二维）", "");
 }
 
-/* ══════════════ 四之二、二维白名单（7 条）══════════════ */
+/* ══════════════ 四之二、二维白名单（8 条）══════════════ */
 setGroup("四之二、二维排样白名单 isNestable2D");
 {
     /*
@@ -126,8 +126,10 @@ setGroup("四之二、二维排样白名单 isNestable2D");
         "★木方与五金/杂项不进二维",
         "wood 走一维；generic 压根不排",
     );
-    eq(R.isNestableAny("wood"), true, "木方需要排样（走一维）→ isNestableAny 为真", "");
-    eq(R.isNestableAny("generic"), false, "★五金/杂项不需要任何排样 → isNestableAny 为假", "");
+    /* GB-16 P3：排样方式由注册表给（nestMethodOf），isNestableAny 已删 */
+    eq(R.nestMethodOf("wood"), "1d", "木方走一维（注册表 method = 1d）", "materialRules.nestMethodOf");
+    eq(R.nestMethodOf("generic"), "none", "★五金/杂项不需要任何排样（method = none）", "materialRules.nestMethodOf");
+    eq(R.materialKindOf("某新料"), "unknown", "★D10 不认识的类别 = unknown（单独成桶标红，不再算五金）", "materialRules.materialKindOf");
     eq(
         ["打孔枪钉", "螺丝", "拉手", "脚", "五金件"].map((c) => R.isNestable2D(R.materialKindOf(c))),
         [false, false, false, false, false],

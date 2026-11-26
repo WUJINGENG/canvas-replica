@@ -22,6 +22,7 @@ import type { ReviewSync } from "./sync";
 import type { ContourParams } from "./contour/params";
 import type { ReviewRow } from "./reviewRows";
 import type { UsageLedger } from "./layout/usageLedger";
+import type { MaterialKind } from "./layout/materialRules";
 
 /**
  * 业务角色 —— 这张卡在业务线里是干什么的。
@@ -545,6 +546,11 @@ export type BusinessLayoutResult = {
      */
     selectedRids?: string[];
     /**
+     * ★ GB-16 P3 本次排版实际用的规格（请求里的板 / 门幅）。反写时与备注规格比，不一致就提示
+     *   「BOM 会偏 X%」（板材 + 卷材）。不规则皮张不记（皮张就是容器本身）。
+     */
+    nestSpec?: { mode: "sheets" | "strip"; widthMm: number; lengthMm: number };
+    /**
      * ★ 2026-11-24：本次排版的**用量账本**（反推利用率的唯一分子来源，见 layout/usageLedger.ts）。
      *   排版前由后端引擎为「本次送排的行」算好，按 rid 存 base（不含利用率）+ 行内容 hash。
      *   缺字段 / 老版本 = 改造前排的结果 → producer 明确要求重排，不回退任何本地公式。
@@ -562,8 +568,23 @@ export type BusinessLayoutContainer = {
 };
 
 export type BusinessLayout = {
-    /** 参数（用户设定；未设则用默认值） */
+    /**
+     * 卡片级参数（老数据）。★ GB-16 P3 起**不再写入**，只作为按桶参数的一层底：
+     *   引擎 / 间隙 / 边距 / 时档 / 套数 沿用它；容器形态 / 板长宽 / 旋转一律按料种与备注给默认
+     *   （以前一套参数管全部桶 → 皮容器套到板材上、板规格与备注两个来源）。见 layout/params.bucketParamsOf。
+     */
     params?: BusinessLayoutParams;
+    /**
+     * ★ GB-16 P3 **按桶参数**：桶键 → 用户手改过的字段（只存改过的）。
+     *   有效参数 = 默认 → 卡片级老参数（通用字段）→ 料种/备注默认（规格字段）→ 这里。
+     *   唯一读口：layout/params.bucketParamsOf（排样请求、卡片参数区、画布都吃它）。
+     */
+    paramsByBucket?: Record<string, Partial<BusinessLayoutParams>>;
+    /**
+     * ★ GB-16 P3 用户给**未识别料种**指定的料种（D10）：类别 → 料种。指定一次，本卡一直记住。
+     *   只对注册表不认识的类别生效（materialRules.resolveKindOf），已知料种不许改口径。
+     */
+    materialKinds?: Record<string, MaterialKind>;
     /** 分类 → 结果（只保留算过的组） */
     results?: Record<string, BusinessLayoutResult>;
     /**

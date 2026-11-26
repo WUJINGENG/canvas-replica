@@ -2037,6 +2037,52 @@
     line-height: 1.5;
 }
 
+/* GB-16 P3 参数来源标记（默认 / 卡片 / 备注 / 手改）*/
+.layout-param-src {
+    margin-left: 4px;
+    font-style: normal;
+    font-size: 7.5px;
+    color: var(--ink-faint);
+}
+.layout-param-src.is-manual {
+    color: var(--warn);
+}
+.layout-param-reset {
+    margin-left: 6px;
+    font-size: 8.5px;
+}
+
+/* GB-16 P3（D10）未识别料种：单独成桶、标红，按类别指定一次 */
+.layout-unknown {
+    display: grid;
+    gap: 4px;
+    margin: 4px 0 6px;
+}
+.layout-unknown-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 7px;
+    border-radius: 7px;
+    font-size: 8.5px;
+    color: var(--ink-faint);
+}
+.layout-unknown-row.is-unknown {
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+    color: var(--danger);
+}
+.layout-unknown-row b {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+}
+.layout-wood-bucket + .layout-wood-bucket {
+    margin-top: 6px;
+}
+
 /* 容器轮廓区（导入 / 清空 / 列表 / 提示）*/
 /* 有容器轮廓时「容器」格子显示的锁定文本（形状即模式，不可改）*/
 .layout-locked-note {

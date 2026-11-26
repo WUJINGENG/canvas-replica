@@ -13,7 +13,7 @@
  *   C 容器面积按桶取（不共用全局）
  *   D 产出身份互不覆盖
  */
-import { bucketKeyOf, materialDescOf, materialKindOf, parseRemarkParams } from "@/app/editor/business/layout/materialRules";
+import { bucketRowsOf } from "@/app/editor/business/layout/bucketing";
 
 let pass = 0;
 let fail = 0;
@@ -32,14 +32,11 @@ const mkRow = (o: { cat: string; name: string; sub?: string; size: string; qty: 
     return c;
 };
 
-/** 复刻 queries.ts 的桶身份算法（保持同源：都用 materialRules 的三个函数）*/
+/** 桶身份 = 排版卡 / producer 共用的唯一实现（layout/bucketing.bucketRowsOf），不再复刻 */
 const bucketOf = (r: string[]) => {
-    const category = String(r[0] ?? "").trim();
-    const name = String(r[1] ?? "").trim();
-    const kind = materialKindOf(category);
-    const rp = parseRemarkParams(String(r[7] ?? ""), category);
-    const desc = materialDescOf(kind, r, rp);
-    return { category, name, desc, key: bucketKeyOf(category, name, desc) };
+    const b = bucketRowsOf([{ rid: "x", c: r }]);
+    const g = [...b.nest2d, ...b.wood, ...b.unknown][0];
+    return { category: g.category, name: g.name, desc: g.desc, key: g.key };
 };
 
 /* ══════ A 分桶键把不同料分开 ══════ */

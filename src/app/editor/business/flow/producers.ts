@@ -26,13 +26,13 @@ import { utilIdentityKey } from "../layout/metrics";
 import { LAYOUT_ROW_PORTS, sourcesAtPorts } from "./source";
 import { buildWoodGroups, layoutWood, DEFAULT_KERF_MM } from "../layout/wood1d";
 import { solveFromLedger, type UsageLedger } from "../layout/usageLedger";
-import { materialDescOf, materialKindOf, parseRemarkParams } from "../layout/materialRules";
+import { bucketSpecOf, parseRemarkParams, resolveKindOf } from "../layout/materialRules";
+import { bucketRowsOf, rowEntriesOf, woodBucketsOf, woodPlanRowsOf } from "../layout/bucketing";
+import { participatingOf } from "../layout/buckets";
 import { layoutUsageOf } from "../layout/usage";
 import { COL } from "../reviewRows";
 import { rowPartsOf, type RowPartInfo } from "../rowParts";
 
-/** 一维排版只处理木方（源码 buildWoodGroups 同口径）*/
-const WOOD_CATEGORY = "木方";
 import { transformProducer } from "./transformProducer";
 import { cachedDxfParts } from "../dxf/use-dxf-parts";
 
@@ -329,8 +329,8 @@ const nestingProducer: SourceProducer = (node, ctx) => {
 
     /* ══════ 一维（木方）══════
      * 行数据取「排样数据」口（rows + 旧 sheet 并集）。
-     * 2026-11-14：一维/二维由**类别**路由（buildWoodGroups 内部只吃"木方"，
-     * 与本文件 L32-33 的 WOOD_CATEGORY 同口径），不由端口路由 ——
+     * 2026-11-14：一维/二维由**类别**路由（GB-16 P3 起只在 layout/bucketing 判一次，
+     * 用户给未识别料种指定成木方的也走这里），不由端口路由 ——
      * 所以表连哪个口都能出数据，口名不再要求用户理解内部规则。
      */
     /*
@@ -355,15 +355,24 @@ const nestingProducer: SourceProducer = (node, ctx) => {
     const wood = layout?.wood;
     const sets = Math.max(1, Math.round(Number(wood?.sets) || 1));
     const kerfMm = Number(wood?.kerfMm) > 0 ? Number(wood?.kerfMm) : DEFAULT_KERF_MM;
-    const woodRows = sourcesAtPorts(ctx.nodes, ctx.connections, node.id, ctx.producers, LAYOUT_ROW_PORTS)
-        .filter((s) => s.sourceKind === "rows")
-        .map((s) => ((s.payload as { c?: string[] }).c ?? []).slice());
-    if (woodRows.length) {
+    /*
+     * ★ GB-16 P3 行 → 桶与排版卡同一个实现（layout/bucketing），参与范围同一个判据（participatingOf）：
+     *   以前这里拿口上**全部行**算一维、不吃行勾选和排除 → 卡上显示的利用率与交给变换卡的不是同一批行。
+     */
+    const bucketing = bucketRowsOf(
+        rowEntriesOf(sourcesAtPorts(ctx.nodes, ctx.connections, node.id, ctx.producers, LAYOUT_ROW_PORTS)),
+        layout?.materialKinds,
+    );
+    const woodPicked = participatingOf(woodBucketsOf(bucketing.wood), layout).picked;
+    /* 一维按类别分开算（用户给未识别料种指定成木方的，身份用它自己的类别，不并进「木方」）*/
+    for (const woodCategory of [...new Set(woodPicked.map((g) => g.category))]) {
+        const woodRows = woodPlanRowsOf(woodPicked.filter((g) => g.category === woodCategory));
+        if (!woodRows.length) continue;
         for (const r of layoutWood(buildWoodGroups(woodRows), sets, kerfMm)) {
             const name = String(r.name ?? "").trim();
             /* 反推不出（净用量 0 / 排版用量 0）→ 报原因，绝不拿 0 顶替（0% 会把用量算成 0）*/
             if (!(r.utilization > 0)) {
-                pushIssue(WOOD_CATEGORY, name, String(r.desc ?? "").trim(), "notComputable", "净用量或排版用量为 0（尺寸缺长、数量为 0 或没排出料），算不出利用率");
+                pushIssue(woodCategory, name, String(r.desc ?? "").trim(), "notComputable", "净用量或排版用量为 0（尺寸缺长、数量为 0 或没排出料），算不出利用率");
                 continue;
             }
             out.push({
@@ -372,9 +381,9 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                 sourceKind: "layoutUtil",
                 /* 身份 = 类别+名称+描述（用户 2026-11-12 定稿，与分桶键同一把尺子）。
                    一维的 desc = 组键 = 备注解析出的物料描述（woodGroupKey 同源）。 */
-                identity: utilIdentityKey(WOOD_CATEGORY, name, String(r.desc ?? "")),
+                identity: utilIdentityKey(woodCategory, name, String(r.desc ?? "")),
                 payload: {
-                    category: WOOD_CATEGORY,
+                    category: woodCategory,
                     ...(name ? { name } : {}),
                     ...(String(r.desc ?? "").trim() ? { desc: String(r.desc).trim() } : {}),
                     util: r.utilization,
@@ -419,85 +428,43 @@ const nestingProducer: SourceProducer = (node, ctx) => {
          *   否则排了 3 件却按全桶 20 件算用量 → 利用率虚高。
          *   与 useWood1D 同一个坑，这次一起补上。
          */
-        const tableRows = sourcesAtPorts(ctx.nodes, ctx.connections, node.id, ctx.producers, LAYOUT_ROW_PORTS)
-            .filter((s) => s.sourceKind === "rows")
-            .map((s) => {
-                const p = s.payload as { rid?: string; c?: string[] };
-                return { rid: String(p.rid ?? ""), c: (p.c ?? []).slice() };
-            });
-        /* ⚠ 不再需要材料宽：布类/革类的门幅已含在 fabricCoeff 里，板材看板长板宽（layout/usage.ts 内部取）*/
-        /*
-         * ★ 2026-11-15：**删掉** `const materialLengthMm = Number(layout?.params?.binLength)`。
-         *   它是"用当前界面参数解释历史结果"的源头之一 —— 排版用的板长已经在结果里
-         *   （costproPlateL），producer 只该读它；留着这行等于给界面值开后门。
-         */
-        /*
-         * ★ 2026-11-24：**不再读 costproContainers**。
-         *   它只有 sparrow 的最终结果带（nestfab 与中间帧都没有），牛皮皮面积一缺就静默落回
-         *   "按张"算 → 单位错配（KS1315 反推出 31.35）。皮的真实面积两个引擎、两种帧都在
-         *   逐张数据 costproPlates[].sheetAreaMm2 里（后端 nestStats 算，前端 buildPlateMetas 透传），
-         *   layoutUsageOf 直接读它。costproContainers 仍供画布画皮框（LayoutStage），与计算无关。
-         */
+        /* 口上全部行（按 rid）：结果覆盖哪些行由落库的 selectedRids 定，按 rid 直接取 —— 不再按类别/名称/描述重新匹配 */
+        const rowByRid = new Map<string, { rid: string; c: string[] }>();
+        for (const b of bucketing.nest2d) for (const r of b.rows) if (!rowByRid.has(r.rid)) rowByRid.set(r.rid, r);
         for (const rawKey of bucketKeys) {
             const result = results[rawKey] as Record<string, unknown> | undefined;
             if (!result) continue;
-            /*
-             * ★ 2026-11-11：结果键 = **桶 key（类别|名称|描述）**。
-             *   反推利用率必须取**这个桶自己的行** —— 同类别下不同名称/板规格是不同种料，
-             *   混在一起算会和排样结果对不上。
-             *   桶身份优先读结果里存的 name/desc（persistOutcome 写进去的）；
-             *   老数据（只按类别存的）没有 name/desc → 退化为按类别匹配，保持兼容。
-             */
-            const bCategory = String((result.category as string | undefined) ?? rawKey).trim();
+            /* 桶身份 = 结果键（类别|名称|描述）；name/desc 由 persistOutcome 一并存下 */
+            const category = String((result.category as string | undefined) ?? rawKey).trim();
             const bName = String((result.name as string | undefined) ?? "").trim();
             const bDesc = String((result.desc as string | undefined) ?? "").trim();
-            const category = bCategory;
-
-            const bucketRows = tableRows.filter((r) => {
-                const c = r.c;
-                if (String(c[COL.category] ?? "").trim() !== bCategory) return false;
-                if (!bName && !bDesc) return true; // 老数据：整类别都算（兼容）
-                if (bName && String(c[COL.name] ?? "").trim() !== bName) return false;
-                if (bDesc) {
-                    const rp = parseRemarkParams(String(c[COL.remark] ?? ""), bCategory);
-                    const rowDesc = materialDescOf(materialKindOf(bCategory), c, rp);
-                    if (rowDesc !== bDesc) return false;
-                }
-                return true;
-            });
-            /* 该桶在核对表里没有行 → 算不出实际用量（不猜），报原因 */
-            if (!bucketRows.length) {
-                pushIssue(category, bName, bDesc, "noRows", "排版卡「排样数据」口上找不到这个桶的行（核对表没连，或行的类别/名称/备注改过），算不出实际用量");
-                continue;
-            }
+            const bucket = bucketing.nest2d.find((b) => b.key === rawKey);
 
             /*
-             * ★ 2026-11-15 行级参与选择：**分子只算这份结果覆盖的行**。
-             *
-             *   判据来自落库的 `result.selectedRids`（= 那次请求实际送排的行），
-             *   **不是**界面上的当前选择 ——
-             *   用当前选择就等于"改了勾选没重排、反写数字跟着飘"，
-             *   正是我们刚修掉的那个病根（见 check:selfcontained）。
-             *
-             *   老结果没有这个字段 → 当时整桶都排了 → 全量参与（如实，不是兜底猜值）。
-             *   过滤后一行不剩 → 这个桶不产出（宁缺勿假），下游变换卡自然没有这条建议。
+             * ★ 2026-11-15 行级参与选择：**分子只算这份结果覆盖的行** —— 判据是落库的 `result.selectedRids`
+             *   （= 那次请求实际送排的行），不是界面上的当前选择（改了勾选没重排、反写不该跟着飘）。
+             * ★ GB-16 P3：按 rid 直接取行，分桶不再算第二遍。老结果没有 selectedRids = 当时整桶都排了 →
+             *   取这个桶现在的行（桶由同一个 bucketRowsOf 给出）；桶已不在 → 报原因。
              */
-            const covered = Array.isArray(result.selectedRids)
-                ? new Set((result.selectedRids as readonly string[]).map(String))
-                : null;
-            const rowsOfBucket = covered
-                ? bucketRows.filter((r) => r.rid && covered.has(r.rid))
-                : bucketRows;
+            const rowsOfBucket = Array.isArray(result.selectedRids)
+                ? (result.selectedRids as readonly string[]).map((rid) => rowByRid.get(String(rid))).filter((r): r is { rid: string; c: string[] } => !!r)
+                : bucket?.rows ?? [];
             if (!rowsOfBucket.length) {
-                pushIssue(category, bName, bDesc, "noRows", "这次排版送排的行在表里都找不到了（行被删或重新识别过），请重排");
+                pushIssue(
+                    category,
+                    bName,
+                    bDesc,
+                    "noRows",
+                    Array.isArray(result.selectedRids)
+                        ? "这次排版送排的行在表里都找不到了（行被删或重新识别过），请重排"
+                        : "排版卡「排样数据」口上找不到这个桶的行（核对表没连，或行的类别/名称/备注改过），算不出实际用量",
+                );
                 continue;
             }
-
-            /* 牛皮版本数 = 该桶各行备注括号第一个数的平均（源项目 usageRidIndex.js:104）*/
-            const vers = rowsOfBucket
-                .map((r) => parseRemarkParams(String(r.c[COL.remark] ?? ""), category).v1)
-                .filter((v) => v > 0);
-            const hideVersion = vers.length ? vers.reduce((a, b) => a + b, 0) / vers.length : 0;
+            /* 料种：注册表口径 + 本卡对未识别料种的指定（D10）；规格（版数 / 板规格 / 门幅）同桶唯一，取首行 */
+            const kind = resolveKindOf(category, layout?.materialKinds);
+            const spec = bucketSpecOf(kind, parseRemarkParams(String(rowsOfBucket[0].c[COL.remark] ?? ""), category, kind));
+            const hideVersion = spec.method === "hide" ? spec.version : 0;
 
             /* 逐板元数据（排版用量的"末张只算已用部分"靠它）*/
             const bucketPlates = Array.isArray(result.costproPlates)
@@ -507,6 +474,7 @@ const nestingProducer: SourceProducer = (node, ctx) => {
             /* 排版用量（采购单位）—— 唯一实现，不在这里另算 */
             const usage = layoutUsageOf({
                 category,
+                kind,
                 mode: result.mode === "strip" ? "strip" : "sheets",
                 stripUsedMm: Number(result.stripWidth) || 0,
                 /*
@@ -560,34 +528,36 @@ const nestingProducer: SourceProducer = (node, ctx) => {
                 continue;
             }
             /*
-             * 板规格一致性（只提示，不改数）：板材反推用的是**本次排版板**（账本 sheetSpec），
-             *   核算/BOM 用的是**备注里写的板规格**。两者不同 → 采用后 BOM 与排版用量会差这个面积比。
-             *   比较不分长宽顺序（2440*1220 与 1220*2440 是同一块板）。
+             * 规格一致性（只提示，不改数）：反推用的是**本次排版**的板 / 门幅（结果落库的 nestSpec），
+             *   核算 / BOM 用的是**备注里写的**规格（桶规格）。不同 → 采用后 BOM 与排版用量差这个比例。
+             *   ★ GB-16 P3 从板材扩到卷材（门幅）；同桶规格唯一，所以整桶的行一起报。
              */
+            /* 老结果没有 nestSpec：板材的排版板记在用量账本 sheetSpec 里（同一次请求写下的，不是界面值）*/
             const ledgerSpec = (result.usageLedger as UsageLedger | undefined)?.sheetSpec ?? null;
+            const nestSpec =
+                (result.nestSpec as { mode?: string; widthMm?: number; lengthMm?: number } | undefined) ??
+                (ledgerSpec ? { mode: "sheets", widthMm: ledgerSpec.widthMm, lengthMm: ledgerSpec.lengthMm } : undefined);
             const specMismatch = (() => {
-                if (!ledgerSpec || materialKindOf(category) !== "board") return undefined;
-                const sheet = [ledgerSpec.lengthMm, ledgerSpec.widthMm].sort((a, b) => a - b);
-                const bad: number[] = [];
-                let remarkSpec: [number, number] | null = null;
-                rowsOfBucket.forEach((r, i) => {
-                    const rp = parseRemarkParams(String(r.c[COL.remark] ?? ""), category);
-                    const spec = [Number(rp.v1) || 0, Number(rp.v2) || 0].sort((a, b) => a - b) as [number, number];
-                    if (!(spec[0] > 0 && spec[1] > 0)) return;
-                    if (Math.abs(spec[0] - sheet[0]) > 0.5 || Math.abs(spec[1] - sheet[1]) > 0.5) {
-                        bad.push(i + 1);
-                        remarkSpec ??= [Number(rp.v1), Number(rp.v2)];
-                    }
-                });
-                if (!bad.length || !remarkSpec) return undefined;
-                const ratio = (sheet[0] * sheet[1]) / (remarkSpec[0] * remarkSpec[1]);
-                return {
-                    rows: bad,
-                    remark: `${remarkSpec[0]}×${remarkSpec[1]}`,
-                    sheet: `${ledgerSpec.lengthMm}×${ledgerSpec.widthMm}`,
-                    /* 采用后 BOM 用量 ÷ 排版用量（>1 = BOM 偏多）*/
-                    bomRatio: ratio,
-                };
+                if (!nestSpec) return undefined;
+                const rows = rowsOfBucket.map((_, i) => i + 1);
+                if (spec.method === "sheet" && nestSpec.mode === "sheets") {
+                    const sheet = [Number(nestSpec.widthMm) || 0, Number(nestSpec.lengthMm) || 0].sort((x, y) => x - y);
+                    const remark = [spec.widthMm, spec.lengthMm].sort((x, y) => x - y);
+                    if (!(sheet[0] > 0 && remark[0] > 0)) return undefined;
+                    if (Math.abs(sheet[0] - remark[0]) <= 0.5 && Math.abs(sheet[1] - remark[1]) <= 0.5) return undefined;
+                    return {
+                        rows,
+                        remark: `${spec.lengthMm}×${spec.widthMm}`,
+                        sheet: `${nestSpec.lengthMm}×${nestSpec.widthMm}`,
+                        bomRatio: (sheet[0] * sheet[1]) / (remark[0] * remark[1]),
+                    };
+                }
+                if (spec.method === "roll" && nestSpec.mode === "strip") {
+                    const w = Number(nestSpec.widthMm) || 0;
+                    if (!(w > 0 && spec.widthMm > 0) || Math.abs(w - spec.widthMm) <= 0.5) return undefined;
+                    return { rows, remark: `门幅 ${spec.widthMm}`, sheet: `门幅 ${w}`, bomRatio: w / spec.widthMm };
+                }
+                return undefined;
             })();
             out.push({
                 fromNodeId: node.id,

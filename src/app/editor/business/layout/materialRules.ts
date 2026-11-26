@@ -24,28 +24,129 @@
  */
 import { COL } from "../reviewRows";
 
-/* ══════════ 备注默认值 ══════════
- * engine.cjs 有两处来源，都要抄齐（只抄一处会算出 0）：
- *   ① 全局 `remarkDefaults`（@6901）—— 按 remarkDefaultsKey 查
- *   ② materials[] 里的**内联** `remarkDefaults`（如 海绵/乳胶/记忆棉 = v1:1500）
- *   夹板的 key 指向「封板」（1920/920），照引擎抄，不自己改。 */
-const REMARK_DEFAULTS: Record<string, { v1?: number; v2?: number }> = {
-    环保板材: { v1: 1220, v2: 2440 },
+/* ══════════ ★ GB-16 P3 料种注册表（唯一一处）══════════
+ *
+ * 以前三处各写一套：materialKindOf（正则）、REMARK_DEFAULTS（备注默认值）、isNestable2D（白名单），
+ * 不在正则里的类别一律算 generic → 「超纤皮」这类新料被当成五金**悄悄跳过**。
+ * 现在一张表写明每个料种：认哪些类别、怎么排、备注默认规格、默认旋转；
+ * 不在表里的类别 = **unknown**（未识别料种）：单独成桶、标红、由用户在排版卡上指定一次（D10）。
+ *
+ * 类别清单照后端 material-rules.json `materials[].category`（2026-11-26 读 PC 上
+ *   CostPro-Backend-V2/src/engine/config/material-rules.json，共 83 类）：
+ *   板材/海绵/牛皮/革布/木方五类之外的全部是「已知、不排样」（五金、辅料、工费、包装…）。
+ */
+
+export type MaterialKind = "board" | "sponge" | "leather" | "fabric" | "wood" | "generic" | "unknown";
+
+/**
+ * 排法（容器形态）：
+ *   sheet = 定尺板（板材 1220×2440、海绵 2000×1500）
+ *   roll  = 卷材（革布按门幅排成一条，用量 = 长度）
+ *   hide  = 皮张（不规则容器，只有皮料桶用导入的皮张轮廓）
+ *   1d    = 一维（木方按长度切）
+ *   none  = 不排（五金/辅料/工费…）
+ */
+export type NestMethod = "sheet" | "roll" | "hide" | "1d" | "none";
+
+type MaterialEntry = {
+    kind: MaterialKind;
+    /** 界面名 */
+    label: string;
+    method: NestMethod;
+    /** 认哪些类别（类别列原文包含其中之一即命中，与旧正则同口径）*/
+    match: readonly string[];
+    /** 备注括号里没写数字时的默认 v1/v2（engine.cjs remarkDefaults，照抄）*/
+    remarkDefaults?: { v1?: number; v2?: number };
+    /** 默认旋转（按桶参数的料种默认值；用户可按桶改）*/
+    rotations?: "free" | "quarter" | "half" | "none";
+};
+
+const ENTRIES: readonly MaterialEntry[] = [
+    /* 板材：定尺板 90° 转（板有长宽方向，常规开料只转 90°）*/
+    { kind: "board", label: "板材", method: "sheet", match: ["板材", "封板", "夹板"], remarkDefaults: { v1: 1220, v2: 2440 }, rotations: "quarter" },
+    /* 海绵：2000×v1 的块 */
+    { kind: "sponge", label: "海绵", method: "sheet", match: ["海绵", "乳胶", "记忆棉"], remarkDefaults: { v1: 1500 }, rotations: "quarter" },
+    /* 牛皮：皮张（不规则），自由旋转 —— 正反件也靠旋转控制（用户 2026-11-26）*/
+    { kind: "leather", label: "牛皮", method: "hide", match: ["头层牛皮"], remarkDefaults: { v1: 95 }, rotations: "free" },
+    /* 革布：卷材按门幅（v1 米）排，0/180°（顺毛/纹路）*/
+    { kind: "fabric", label: "革布", method: "roll", match: ["人造革", "布类", "辅布"], remarkDefaults: { v1: 1.4 }, rotations: "half" },
+    { kind: "wood", label: "木方", method: "1d", match: ["木方"], remarkDefaults: { v1: 2000 } },
+];
+
+/** 已知、不排样的类别（后端 materials[] 里除上面五类外的全部）*/
+const GENERIC_CATEGORIES: ReadonlySet<string> = new Set([
+    "记号笔", "车缝线", "商标", "车缝辅料", "拉链头", "耗材", "钉架枪钉", "打底枪钉", "扪工枪钉", "胶水",
+    "弹簧", "弹簧配料", "打底辅料", "盖钉条", "底布", "螺丝", "脚", "功能件", "连接扣", "棉袋", "编织袋",
+    "气泡袋", "无尘袋", "内袋", "平口箱", "搭口箱", "一页箱", "天地箱", "纸板", "护板", "护角", "包装辅料",
+    "车工丝棉", "车工纺布", "车工酷布", "扪工丝棉", "开弯料", "开直料", "钉架", "开绵", "贴绵", "裁真皮",
+    "裁辅料", "裁工", "车工", "车辅料", "扪工", "包装", "充包", "分摊费用", "固定费用", "护条", "利润",
+    "卷绵", "卷棉", "填充绵", "棉毡", "床网", "包装纸", "丝绵", "丝棉", "裁剪", "车缝", "锁边", "床垫打底", "打底",
+    "扣布", "围边", "充包棉", "费用", "运输费", "报价系统", "车工海绵", "剪绵", "车内袋",
+    /* 前端历史上按五金跳过、用户数据里见过的写法 */
+    "打孔枪钉", "拉手", "五金", "五金件",
+    /* 真实核对表（KS1075/1076/1077/1271 每张都有）：外购白胚、人工工序 —— 不是料，不排样 */
+    "白胚", "其他人工",
+]);
+
+/** 不排样类别里带备注默认值的（照 engine.cjs 全局 remarkDefaults；只影响物料描述，不影响排法）*/
+const GENERIC_REMARK_DEFAULTS: Record<string, { v1?: number; v2?: number }> = {
+    卷棉: { v1: 2.16 }, 卷绵: { v1: 2.16 }, 包装纸: { v1: 2.16 }, 丝棉: { v1: 2.16 }, 丝绵: { v1: 2.16 },
+};
+
+/** 夹板的备注默认值照引擎指向「封板」（1920×920），不自己改 —— 类别级例外 */
+const CATEGORY_REMARK_DEFAULTS: Record<string, { v1?: number; v2?: number }> = {
     封板: { v1: 1920, v2: 920 },
     夹板: { v1: 1920, v2: 920 },
-    木方: { v1: 2000 },
-    头层牛皮: { v1: 95 },
     人造革: { v1: 1.4 },
     布类: { v1: 1.42 },
     辅布: { v1: 1.55 },
-    卷棉: { v1: 2.16 },
-    包装纸: { v1: 2.16 },
-    丝棉: { v1: 2.16 },
-    /* ② 内联默认值（materials[] 块内，不是全局表）*/
-    海绵: { v1: 1500 },
-    乳胶: { v1: 1500 },
-    记忆棉: { v1: 1500 },
 };
+
+const entryOfKind = (kind: MaterialKind): MaterialEntry | undefined => ENTRIES.find((e) => e.kind === kind);
+
+/** 用户能给「未识别料种」指定的料种（D10）*/
+export const ASSIGNABLE_KINDS: ReadonlyArray<{ kind: MaterialKind; label: string }> = [
+    ...ENTRIES.map((e) => ({ kind: e.kind, label: e.label })),
+    { kind: "generic", label: "不排样（五金/辅料）" },
+];
+
+export function materialLabelOf(kind: MaterialKind): string {
+    if (kind === "generic") return "不排样";
+    if (kind === "unknown") return "未识别料种";
+    return entryOfKind(kind)?.label ?? kind;
+}
+
+/** 料种 → 排法 */
+export function nestMethodOf(kind: MaterialKind): NestMethod {
+    return entryOfKind(kind)?.method ?? "none";
+}
+
+/** 料种默认旋转（没有 = 交给全局默认）*/
+export function defaultRotationOf(kind: MaterialKind): MaterialEntry["rotations"] {
+    return entryOfKind(kind)?.rotations;
+}
+
+/**
+ * 类别 → 料种（**注册表口径**，不含用户指定）。
+ * 物料描述与桶键只用这个口径 —— 用户给未识别料种指定料种后，桶身份不变（行勾选、结果键都不漂）。
+ */
+export function materialKindOf(category: string): MaterialKind {
+    const c = String(category ?? "").trim();
+    if (!c) return "unknown";
+    for (const e of ENTRIES) if (e.match.some((m) => (m === "木方" ? c === m : c.includes(m)))) return e.kind;
+    return GENERIC_CATEGORIES.has(c) ? "generic" : "unknown";
+}
+
+/**
+ * ★ GB-16 P3 实际排法用的料种 = 注册表口径；未识别的看用户指定（D10，存在排版卡 business.layout.materialKinds）。
+ *   只有 unknown 才认用户指定：已知料种不许被改口径（否则同一类别在不同卡上算法不同）。
+ */
+export function resolveKindOf(category: string, assigned?: Readonly<Record<string, MaterialKind>>): MaterialKind {
+    const base = materialKindOf(category);
+    if (base !== "unknown") return base;
+    const pick = assigned?.[String(category ?? "").trim() || "未分类"];
+    return pick && pick !== "unknown" ? pick : "unknown";
+}
 
 const num = (v: unknown): number => {
     const n = parseFloat(String(v ?? ""));
@@ -59,17 +160,32 @@ export function parenthesisContent(remark: string): string {
     return m ? m[1] : "";
 }
 
+/** 一个类别（按料种）的备注默认值：类别级例外 → 料种级 → 不排样类别的 → 无 */
+function remarkDefaultsOf(category: string, kind: MaterialKind): { v1?: number; v2?: number } {
+    const c = String(category ?? "").trim();
+    return CATEGORY_REMARK_DEFAULTS[c] ?? entryOfKind(kind)?.remarkDefaults ?? GENERIC_REMARK_DEFAULTS[c] ?? {};
+}
+
 /**
- * 备注参数解析（源项目 parseRemarkParams：括号里的数字依次为 v1、v2，缺则取类别默认）。
+ * 备注参数解析（源项目 parseRemarkParams：括号里的数字依次为 v1、v2，缺则取默认）。
  * ⚠ 系数就是从这里来的 —— 备注写 `(1920*920)` 和写 `(1220*2440)` 算出的用量完全不同。
+ *
+ * @param kind ★ GB-16 P3 默认值按哪个料种取（缺省 = 注册表口径）。
+ *   给未识别料种指定了料种后，默认值跟着指定的料种走（不然「超纤皮」指定成牛皮后版数是 0）。
+ * @returns fromDefault —— v1/v2 有没有用到默认值（界面要说「规格用了默认 95 版（备注里没写）」）
  */
-export function parseRemarkParams(remark: string, category: string): { v1: number; v2: number; text: string } {
+export function parseRemarkParams(
+    remark: string,
+    category: string,
+    kind: MaterialKind = materialKindOf(category),
+): { v1: number; v2: number; text: string; fromDefault: boolean } {
     const text = parenthesisContent(remark);
     const nums = text.match(/\d+(\.\d+)?/g) ?? [];
-    const d = REMARK_DEFAULTS[String(category ?? "").trim()] ?? {};
+    const d = remarkDefaultsOf(category, kind);
     const v1 = nums.length > 0 ? parseFloat(nums[0] ?? "") : 0;
     const v2 = nums.length > 1 ? parseFloat(nums[1] ?? "") : 0;
-    return { v1: v1 || d.v1 || 0, v2: v2 || d.v2 || 0, text };
+    const fromDefault = (!v1 && !!d.v1) || (!v2 && !!d.v2);
+    return { v1: v1 || d.v1 || 0, v2: v2 || d.v2 || 0, text, fromDefault };
 }
 
 /*
@@ -81,42 +197,47 @@ export function parseRemarkParams(remark: string, category: string): { v1: numbe
  * 留着就是"能跑但没用"的多余结构 —— 本项目原则：多余就删。
  */
 
-export type MaterialKind = "board" | "sponge" | "leather" | "fabric" | "wood" | "generic";
-
-/** 类别 → 口径（源项目 materials[] 的 actualUsage 公式分组）*/
-export function materialKindOf(category: string): MaterialKind {
-    const c = String(category ?? "").trim();
-    if (/板材|封板|夹板/.test(c)) return "board";
-    if (/海绵|乳胶|记忆棉/.test(c)) return "sponge";
-    if (/头层牛皮/.test(c)) return "leather";
-    if (/人造革|布类|辅布/.test(c)) return "fabric";
-    if (c === "木方") return "wood";
-    return "generic";
+/** 二维排样**能排**的料种（排法是定尺板 / 卷材 / 皮张）—— 由注册表的 method 决定，不另写白名单 */
+export function isNestable2D(kind: MaterialKind): boolean {
+    const m = nestMethodOf(kind);
+    return m === "sheet" || m === "roll" || m === "hide";
 }
 
 /**
- * 二维排样**能排**的料种白名单（2026-11-14）。
- *
- * 背景（用户实测）："连上排样数据后，用料表/核对表的数据全传过来了，
- *   但有些数据根本不用排样、或者根本排不了样。"
- *
- * 判据来源：二维排样处理的是**面上的料**（按面积算张数）——
- *   board 板材 / sponge 海绵 / leather 头层牛皮 / fabric 人造革·布类。
- *   · wood（木方）→ 走**一维**（按长度算条数），二维排它没意义
- *   · generic（五金件：螺丝 / 打孔枪钉 / 拉手 / 脚 …）→ **哪个都不进**，
- *     它压根没有"在一张板上排"的语义
- *
- * ★为什么写成白名单而不是"跳 wood、跳 generic"的枚举：
- *   枚举是黑名单，将来新增料种默认漏进二维；白名单是"不认识的默认不排"——
- *   对排样来说误排代价远大于漏排（误排会把它算成板材用量，账就错了）。
+ * ★ GB-16 P3 一个桶的**规格**（排版参数的料种默认值从这里来；与物料描述同源，同桶必然相同）。
+ *   sheet → 板/块的长宽 mm；roll → 门幅 mm；hide → 版数；1d → 原料长 mm。
+ *   fromDefault = 备注里没写、用了默认值（界面标注，不静默）。
  */
-export function isNestable2D(kind: MaterialKind): boolean {
-    return kind === "board" || kind === "sponge" || kind === "leather" || kind === "fabric";
+export type BucketSpec =
+    | { method: "sheet"; widthMm: number; lengthMm: number; fromDefault: boolean }
+    | { method: "roll"; widthMm: number; fromDefault: boolean }
+    | { method: "hide"; version: number; fromDefault: boolean }
+    | { method: "1d"; stockMm: number; fromDefault: boolean }
+    | { method: "none" };
+
+export function bucketSpecOf(kind: MaterialKind, ph: { v1: number; v2: number; fromDefault: boolean }): BucketSpec {
+    const method = nestMethodOf(kind);
+    const fromDefault = ph.fromDefault;
+    if (method === "sheet") {
+        /* 板材 = v1×v2（备注写 1220*2440）；海绵 = 2000×v1（与物料描述 `2000*v1*厚` 同口径）*/
+        return kind === "sponge"
+            ? { method, widthMm: ph.v1, lengthMm: 2000, fromDefault }
+            : { method, widthMm: Math.min(ph.v1, ph.v2), lengthMm: Math.max(ph.v1, ph.v2), fromDefault };
+    }
+    if (method === "roll") return { method, widthMm: Math.round(ph.v1 * 1000), fromDefault }; // 门幅 v1 米
+    if (method === "hide") return { method, version: ph.v1, fromDefault };
+    if (method === "1d") return { method, stockMm: ph.v1, fromDefault };
+    return { method: "none" };
 }
 
-/** 是否需要**任何**排样（二维或一维）；generic = 不用排（五金/杂项）*/
-export function isNestableAny(kind: MaterialKind): boolean {
-    return isNestable2D(kind) || kind === "wood";
+/** 规格说明一句话（桶条 / 参数区显示）*/
+export function bucketSpecText(spec: BucketSpec): string {
+    const tail = "fromDefault" in spec && spec.fromDefault ? "（备注里没写，用了默认值）" : "";
+    if (spec.method === "sheet") return `规格 ${spec.lengthMm}×${spec.widthMm}${tail}`;
+    if (spec.method === "roll") return `门幅 ${spec.widthMm}mm${tail}`;
+    if (spec.method === "hide") return `${spec.version} 版${tail}`;
+    if (spec.method === "1d") return `原料长 ${spec.stockMm}mm${tail}`;
+    return "";
 }
 
 /**
@@ -176,7 +297,12 @@ export function materialDescOf(
     }
     if (kind === "sponge") return `2000*${ph.v1}*${thickCm * 10}`;
     if (kind === "wood") return `${ph.v1}*${widthOrZero(widCm) * 10}*${thickCm * 10}`;
-    return String(ph.text ?? "").trim();
+    /*
+     * ★ GB-16 P3 兜底不再分桶：备注没写括号时以前描述是空串，而版数/门幅悄悄用了默认值 →
+     *   同一种皮分成「…|95」「…|」两个桶。现在描述也取兜底后的 v1（与用量用的同一个值）。
+     */
+    const text = String(ph.text ?? "").trim();
+    return text || (ph.v1 > 0 ? String(ph.v1) : "");
 }
 
 function widthOrZero(w: number): number {

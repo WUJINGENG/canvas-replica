@@ -9,9 +9,10 @@
  *
  * 不做什么：不发请求（client.ts）、不存状态（runner.ts）、不画（LayoutStage.tsx）
  */
-import type { BusinessLayoutParams, BusinessLayoutContainer } from "../types";
+import type { BusinessLayout, BusinessLayoutParams, BusinessLayoutContainer } from "../types";
 import type { LayoutGroup } from "../flow/queries";
 import { normalizePolygonToOrigin } from "./virtualStrip";
+import { defaultRotationOf, type BucketSpec } from "./materialRules";
 import type { NestingPartInput, NestingRequest, NestingRotations } from "./types";
 
 /* ══════════════ 旋转档 → 后端规则（照 sparrowNativeService.js:325-334 的形状）══════════════ */
@@ -155,6 +156,9 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
      *   「轮廓只进了画面状态，没进配置 ⇒ 后端按矩形排，而画布上画着皮张轮廓
      *     —— 现象就是**零件不聚在容器里、飘在画布中**」
      * 我方必须让「画布画轮廓」与「后端用轮廓」由**同一个判据**决定，否则就是这个现象。
+     *
+     * ★ GB-16 P3：containers 只会是**皮料桶**的皮张（调用方一律从 bucketParamsOf 取，
+     *   其余桶恒为空）—— 所以这里的"有容器即不规则"不会再把板材/海绵桶误排进皮张里。
      */
     const hasContainers = (containers?.length ?? 0) > 0;
     const wantOutline = params.containerKind === "outline";
@@ -488,4 +492,90 @@ export function timePresetForKey(params: BusinessLayoutParams): TimePresetKey {
 export function layoutTimeLimitSec(params: BusinessLayoutParams): number {
     const engine = params.engine === "nestfab" ? "nestfab" : "sparrow";
     return timeLimitSecOf(engine, timePresetForKey(params));
+}
+
+/* ══════════════ ★ GB-16 P3 按桶参数（唯一读口）══════════════ */
+
+/** 参数每一项的来源（参数区标注用）*/
+export type ParamSource = "default" | "card" | "remark" | "manual";
+
+/**
+ * 规格类字段：按料种 / 备注给默认，卡片级老参数**不**参与（它曾经一套管全部桶，板规格对皮料、卷材都是错的）。
+ * 旋转不算规格：老卡上存的旋转是用户的选择（如 KS1271 的「固定」），照旧作为全卡的底；
+ *   没存过的（P3 之后新建的卡）才用料种默认（板/海绵 90°、革布 半圈、牛皮 自由）。
+ */
+const SPEC_FIELDS = ["containerKind", "binWidth", "binLength"] as const;
+
+export type BucketParams = {
+    params: BusinessLayoutParams;
+    sources: Record<keyof BusinessLayoutParams, ParamSource>;
+    /** 这个桶能用的容器轮廓：**只有皮张桶**（method = hide）用卡上导入的皮张，其余桶一律空 */
+    containers: BusinessLayoutContainer[];
+    /** 手改的门幅 / 板规格与备注不一致（BOM 按备注算，会偏 bomRatio 倍；只提示，不改数）*/
+    specMismatch?: { remark: string; now: string; bomRatio: number };
+};
+
+/**
+ * 一个桶的有效参数：默认 → 卡片级老参数（通用字段 + 旋转）→ 料种 / 备注默认（规格字段；旋转仅卡上没存时）→ 用户按桶手改。
+ *   门幅、板规格只有一个来源：默认取备注（bucket.spec）；手改后标「与备注不一致」。
+ *   容器（皮张）只挂到皮料桶 —— 以前容器一存在就把所有桶强制成不规则（KS1315 的板材桶被排进皮里）。
+ */
+export function bucketParamsOf(
+    layout: BusinessLayout | undefined,
+    group: Pick<LayoutGroup, "key" | "kind" | "method" | "spec"> | null,
+): BucketParams {
+    const sources = {} as Record<keyof BusinessLayoutParams, ParamSource>;
+    const params = { ...DEFAULT_LAYOUT_PARAMS } as BusinessLayoutParams;
+    const set = <K extends keyof BusinessLayoutParams>(k: K, v: BusinessLayoutParams[K] | undefined, src: ParamSource) => {
+        if (v === undefined) return;
+        params[k] = v;
+        sources[k] = src;
+    };
+    for (const k of Object.keys(DEFAULT_LAYOUT_PARAMS) as Array<keyof BusinessLayoutParams>) sources[k] = "default";
+    const card = layout?.params ?? ({} as Partial<BusinessLayoutParams>);
+    for (const k of Object.keys(card) as Array<keyof BusinessLayoutParams>) {
+        if ((SPEC_FIELDS as readonly string[]).includes(k)) continue;
+        set(k, card[k] as never, "card");
+    }
+    if (group) {
+        const sp = group.spec;
+        const fromRemark: ParamSource = "fromDefault" in sp && sp.fromDefault ? "default" : "remark";
+        if (sp.method === "sheet") {
+            set("containerKind", "sheet", "default");
+            set("binWidth", sp.widthMm, fromRemark);
+            set("binLength", sp.lengthMm, fromRemark);
+        } else if (sp.method === "roll") {
+            set("containerKind", "strip", "default");
+            set("binWidth", sp.widthMm, fromRemark);
+        } else if (sp.method === "hide") {
+            set("containerKind", "outline", "default");
+        }
+        if (card.rotations === undefined) set("rotations", defaultRotationOf(group.kind), "default");
+        const manual = layout?.paramsByBucket?.[group.key] ?? {};
+        for (const k of Object.keys(manual) as Array<keyof BusinessLayoutParams>) set(k, manual[k] as never, "manual");
+    }
+    const containers = group?.method === "hide" ? layout?.containers ?? [] : [];
+    const specMismatch = group ? specMismatchOf(group.spec, params) : undefined;
+    return { params, sources, containers, ...(specMismatch ? { specMismatch } : {}) };
+}
+
+/** 手改规格 vs 备注规格（不分长宽顺序；门幅比宽度）*/
+function specMismatchOf(spec: BucketSpec, p: BusinessLayoutParams): BucketParams["specMismatch"] {
+    if (spec.method === "sheet" && p.containerKind === "sheet") {
+        const a = [spec.widthMm, spec.lengthMm].sort((x, y) => x - y);
+        const b = [p.binWidth, p.binLength].sort((x, y) => x - y);
+        if (!(a[0] > 0 && a[1] > 0) || (Math.abs(a[0] - b[0]) <= 0.5 && Math.abs(a[1] - b[1]) <= 0.5)) return undefined;
+        return { remark: `${spec.lengthMm}×${spec.widthMm}`, now: `${p.binLength}×${p.binWidth}`, bomRatio: (b[0] * b[1]) / (a[0] * a[1]) };
+    }
+    if (spec.method === "roll" && p.containerKind === "strip") {
+        if (!(spec.widthMm > 0) || Math.abs(spec.widthMm - p.binWidth) <= 0.5) return undefined;
+        /* 卷材用量 = 排版长度；门幅宽了长度就短 → BOM（按备注门幅）与排版用量差 门幅比 */
+        return { remark: `门幅 ${spec.widthMm}`, now: `门幅 ${p.binWidth}`, bomRatio: p.binWidth / spec.widthMm };
+    }
+    return undefined;
+}
+
+/** 参数来源的中文（参数区小字）*/
+export function paramSourceText(src: ParamSource): string {
+    return src === "manual" ? "手改" : src === "remark" ? "备注" : src === "card" ? "卡片" : "默认";
 }

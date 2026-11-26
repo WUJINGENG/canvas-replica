@@ -43,7 +43,8 @@ import { CONTOUR_ICONS } from "./contourIcons";
 import { businessOf, withBusiness, type BusinessLayoutParams, type BusinessLayoutContainer } from "../types";
 import { layoutModelOf } from "../flow/queries";
 import { sizeCheckText } from "../contour/export/geometry";
-import { BOARD_PRESETS, DEFAULT_LAYOUT_PARAMS, layoutTimeLimitSec, timePresetForKey, timePresetsOf } from "../layout/params";
+import { BOARD_PRESETS, bucketParamsOf, layoutTimeLimitSec, paramSourceText, timePresetForKey, timePresetsOf } from "../layout/params";
+import { ASSIGNABLE_KINDS, bucketSpecText, materialLabelOf, type MaterialKind } from "../layout/materialRules";
 import { isExcluded, toggleExcluded, isRowPicked, toggleRowPicked, setBucketRows, invertBucketRows, pickedRowCount, isBucketFiltered, type RowSelection } from "../layout/buckets";
 import { LayoutStage } from "../layout/LayoutStage";
 import { normalizePolygonToOrigin } from "../layout/virtualStrip";
@@ -77,10 +78,10 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const model = useMemo(() => layoutModelOf(doc.allNodes(), conns, node.id), [doc, conns, node.id]);
 
     const data = businessOf(node)?.layout;
-    const params: BusinessLayoutParams = { ...DEFAULT_LAYOUT_PARAMS, ...(data?.params ?? {}) };
 
     /** 三个折叠块（照轮廓卡：默认收起参数、展开列表） */
     const [openParams, setOpenParams] = useState(true);
+    const [openWoodRows, setOpenWoodRows] = useState(true);
     const [openStandard, setOpenStandard] = useState(false);
     const [openParts, setOpenParts] = useState(true);
 
@@ -99,7 +100,12 @@ export function LayoutNode({ node }: NodeBodyProps) {
      * 各自算一遍的话，上面改套数、下面图不跟着变。
      * enabled = dim === "1d"：二维模式下不白算。
      */
-    const wood1d = useWood1D(node, dim === "1d");
+    const wood1d = useWood1D(
+        node,
+        model.woodGroups,
+        model.woodPickerGroups.length + model.woodExcludedGroups.length > 0,
+        dim === "1d",
+    );
     /** 写回提示条（一次性文案；成功/失败都写这里）*/
 
     /** 面板展开态（标的 Yo）*/
@@ -139,6 +145,15 @@ export function LayoutNode({ node }: NodeBodyProps) {
         if (!group) return null;
         return model.pickerGroups.find((g) => g.key === group.key) ?? group;
     }, [model.pickerGroups, group]);
+
+    /**
+     * ★ GB-16 P3 **当前桶**的有效参数（layout/params.bucketParamsOf：排样请求、画布同一个读口）。
+     *   参数区显示的、改的都是这个桶的；每项标来源（默认 / 卡片 / 备注 / 手改）。
+     *   容器（皮张）只属于皮料桶：bucketContainers 对其余桶恒为空。
+     */
+    const bucketParams = useMemo(() => bucketParamsOf(data, group), [data, group]);
+    const params: BusinessLayoutParams = bucketParams.params;
+    const bucketContainers = bucketParams.containers;
 
     /**
      * ★ 2026-11-15：零部件列表上的勾选常用量（判据与白名单都来自纯函数，卡片不自己算）。
@@ -224,13 +239,43 @@ export function LayoutNode({ node }: NodeBodyProps) {
         });
     };
 
+    /** ★ GB-16 P3 改参数 = 改**当前桶**（只存手改过的字段，其余继续跟料种 / 备注默认走）*/
     const patch = (p: Partial<BusinessLayoutParams>) => {
+        if (!editable || !group) return;
+        const key = group.key;
+        doc.updateNode(node.id, (n) => {
+            const prev = businessOf(n)?.layout ?? {};
+            const byBucket = { ...(prev.paramsByBucket ?? {}) };
+            byBucket[key] = { ...(byBucket[key] ?? {}), ...p };
+            return withBusiness(n, { layout: { ...prev, paramsByBucket: byBucket } });
+        });
+    };
+
+    /** ★ GB-16 P3 恢复当前桶的默认参数（删掉手改）*/
+    const resetBucketParams = () => {
+        if (!editable || !group) return;
+        const key = group.key;
+        doc.updateNode(node.id, (n) => {
+            const prev = businessOf(n)?.layout ?? {};
+            const byBucket = { ...(prev.paramsByBucket ?? {}) };
+            delete byBucket[key];
+            return withBusiness(n, { layout: { ...prev, paramsByBucket: byBucket } });
+        });
+    };
+
+    /**
+     * ★ GB-16 P3（D10）给未识别料种指定料种：按**类别**记住（本卡），同类别的行都跟着走。
+     *   桶身份不变（materialRules 按注册表口径算键），所以行勾选、排除都不丢。
+     */
+    const assignMaterialKind = (category: string, kind: MaterialKind | "") => {
         if (!editable) return;
-        doc.updateNode(node.id, (n) =>
-            withBusiness(n, {
-                layout: { ...(businessOf(n)?.layout ?? {}), params: { ...params, ...p } },
-            }),
-        );
+        doc.updateNode(node.id, (n) => {
+            const prev = businessOf(n)?.layout ?? {};
+            const next = { ...(prev.materialKinds ?? {}) };
+            if (kind) next[category] = kind;
+            else delete next[category];
+            return withBusiness(n, { layout: { ...prev, materialKinds: next } });
+        });
     };
 
 
@@ -453,9 +498,17 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const canRun = editable && !!group && usableCount > 0 && !isRunningNow;
 
     /* 参数单元格（照轮廓卡 paramCell：label > span + 控件）*/
-    const cell = (label: string, control: React.ReactNode) => (
+    /** @param field ★ GB-16 P3 按桶参数的字段名：标签后标来源（默认 / 卡片 / 备注 / 手改）*/
+    const cell = (label: string, control: React.ReactNode, field?: keyof BusinessLayoutParams) => (
         <label {...V}>
-            <span {...V}>{label}</span>
+            <span {...V}>
+                {label}
+                {field ? (
+                    <em className={`layout-param-src is-${bucketParams.sources[field]}`} {...V}>
+                        {paramSourceText(bucketParams.sources[field])}
+                    </em>
+                ) : null}
+            </span>
             {control}
         </label>
     );
@@ -508,7 +561,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                     params={params}
                     result={savedResult}
                     preview={livePreview}
-                    containers={containers}
+                    containers={bucketContainers}
                     emptyText={
                         !model.hasRows
                             ? "等待接料 · 连核对表（数据）与 DXF/轮廓（几何）"
@@ -621,8 +674,130 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             ) : null}
 
 
+                            {/* ★ GB-16 P3（D10）未识别料种：单独成桶、标红，不参与排样；按类别指定一次，本卡记住 */}
+                            {model.unknownGroups.length > 0 || Object.keys(data?.materialKinds ?? {}).length > 0 ? (
+                                <div className="layout-unknown" {...V}>
+                                    {model.unknownGroups.map((u) => (
+                                        <div key={u.key} className="layout-unknown-row is-unknown" {...V}>
+                                            <b title={`${u.category || "未分类"} · ${u.name}${u.desc ? " · " + u.desc : ""}`} {...V}>
+                                                未识别料种：{u.category || "未分类"} · {u.name || "—"}（{u.rowCount} 行，不参与排样）
+                                            </b>
+                                            <select
+                                                value=""
+                                                disabled={!editable}
+                                                title="指定后同类别的行都按这个料种分桶、排样（本卡记住）"
+                                                onChange={(e) => assignMaterialKind(u.category || "未分类", e.target.value as MaterialKind)}
+                                                {...V}
+                                            >
+                                                <option value="">指定料种…</option>
+                                                {ASSIGNABLE_KINDS.map((k) => (
+                                                    <option key={k.kind} value={k.kind}>
+                                                        {k.label}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    ))}
+                                    {Object.entries(data?.materialKinds ?? {}).map(([category, kind]) => (
+                                        <div key={`assigned-${category}`} className="layout-unknown-row" {...V}>
+                                            <b {...V}>
+                                                {category} → {materialLabelOf(kind)}（手动指定）
+                                            </b>
+                                            <select
+                                                value={kind}
+                                                disabled={!editable}
+                                                onChange={(e) => assignMaterialKind(category, e.target.value as MaterialKind | "")}
+                                                {...V}
+                                            >
+                                                <option value="">取消指定</option>
+                                                {ASSIGNABLE_KINDS.map((k) => (
+                                                    <option key={k.kind} value={k.kind}>
+                                                        {k.label}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : null}
+
                             {dim === "1d" ? (
+                                <>
                                 <Wood1DPanel wood={wood1d} onSmartSets={wood1d.smartSets} />
+                                {/*
+                                 * ★ GB-16 P3 一维桶的排除 / 行勾选：与二维同一套数据（excludedBuckets / rowSelection，
+                                 *   同一组写入函数），参与判定只在 layoutModelOf 里做一次，producer 反写吃同一份。
+                                 */}
+                                {[...model.woodPickerGroups, ...model.woodExcludedGroups].length > 0 ? (
+                                    <Block
+                                        icon={CONTOUR_ICONS.PART}
+                                        title="一维料"
+                                        extra={`${model.woodGroups.reduce((n, g) => n + g.parts.length, 0)} 行参与`}
+                                        open={openWoodRows}
+                                        onToggle={() => setOpenWoodRows((v) => !v)}
+                                    >
+                                        {[...model.woodPickerGroups, ...model.woodExcludedGroups].map((g) => {
+                                            const off = isExcluded(businessOf(node)?.layout?.excludedBuckets, g.key);
+                                            const allRids = g.parts.map((p) => p.rid);
+                                            return (
+                                                <div key={g.key} className="layout-wood-bucket" {...V}>
+                                                    <div className="layout-parts-tools" {...V}>
+                                                        <b
+                                                            style={off ? { opacity: 0.45, textDecoration: "line-through" } : undefined}
+                                                            {...V}
+                                                        >
+                                                            {g.name || g.category}
+                                                            {g.desc ? ` · ${g.desc}` : ""}
+                                                            {g.assigned ? "（手动指定）" : ""}
+                                                        </b>
+                                                        <button
+                                                            type="button"
+                                                            disabled={!editable}
+                                                            title={off ? "恢复：参与一维排版与反写" : "排除：不参与一维排版与反写"}
+                                                            onClick={() => toggleBucketExcluded(g.key)}
+                                                            {...V}
+                                                        >
+                                                            {off ? "恢复" : "排除"}
+                                                        </button>
+                                                        {off ? null : (
+                                                            <>
+                                                                <button type="button" disabled={!editable} onClick={() => setRows(g.key, allRids)} {...V}>
+                                                                    全选
+                                                                </button>
+                                                                <button type="button" disabled={!editable} onClick={() => setRows(g.key, [])} {...V}>
+                                                                    清空
+                                                                </button>
+                                                            </>
+                                                        )}
+                                                    </div>
+                                                    {off ? null : (
+                                                        <div className="contour-layers layout-parts-list" {...V}>
+                                                            {g.parts.map((part) => {
+                                                                const picked = isRowPicked(rowSel, g.key, part.rid);
+                                                                return (
+                                                                    <div key={part.rid} className={`layout-part-row${picked ? "" : " is-off"}`} {...V}>
+                                                                        <input
+                                                                            type="checkbox"
+                                                                            className="layout-part-check"
+                                                                            checked={picked}
+                                                                            disabled={!editable}
+                                                                            onChange={() => toggleRow(g.key, part.rid, allRids)}
+                                                                            {...V}
+                                                                        />
+                                                                        <b {...V}>{part.name || "(未命名)"}</b>
+                                                                        <em {...V}>{part.size || "—"}</em>
+                                                                        <span {...V}>×{part.qty}</span>
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })}
+                                    </Block>
+                                ) : null}
+                                </>
                             ) : (
                             <>
                             <Block
@@ -652,17 +827,18 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             <option value="sparrow">sparrow</option>
                                             <option value="nestfab">NestFab</option>
                                         </select>,
+                                        "engine",
                                     )}
                                     {/* 容器形态（照源项目 App.tsx:1202「有轮廓时隐藏模式选择器」）：
                                         · 没轮廓 → 让用户选 板材/条带/不规则
                                         · 有轮廓 → **锁成不规则**（形状就是模式），要回矩形只能「清空」
                                         源项目靠 worker 的 isSheets = ... || useContainer 强制一致；
                                         我方在 params.ts 用同一个判据，这里同步把 UI 锁住，避免两处判据打架。*/}
-                                    {containers.length > 0
+                                    {bucketContainers.length > 0
                                         ? cell(
                                               "容器",
                                               <span className="layout-locked-note" {...V}>
-                                                  不规则 · {containers.length} 张
+                                                  不规则 · {bucketContainers.length} 张
                                               </span>,
                                           )
                                         : cell(
@@ -682,6 +858,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                                   <option value="strip">条带</option>
                                                   <option value="outline">不规则</option>
                                               </select>,
+                                              "containerKind",
                                           )}
                                     {cell(
                                         "旋转",
@@ -700,6 +877,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             <option value="half">半圈</option>
                                             <option value="none">固定</option>
                                         </select>,
+                                        "rotations",
                                     )}
                                     {cell(
                                         "规格",
@@ -721,7 +899,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             }}
                                             {...V}
                                         >
-                                            {containers.length === 0 && BOARD_PRESETS.map(([key, label]) => (
+                                            {bucketContainers.length === 0 && BOARD_PRESETS.map(([key, label]) => (
                                                 <option key={key} value={key}>
                                                     {label}
                                                 </option>
@@ -729,7 +907,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                         </select>,
                                     )}
                                     {/* 长 = X（引擎 `-s` 第一格）—— 用户 2026-11-14 定：长在前、宽在后 */}
-                                    {containers.length === 0 && cell(
+                                    {bucketContainers.length === 0 && cell(
                                         "长（mm）",
                                         <input
                                             type="number"
@@ -741,10 +919,11 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             }
                                             {...V}
                                         />,
+                                        "binLength",
                                     )}
                                     {/* 宽 = Y（引擎 `-s` 第二格）*/}
-                                    {containers.length === 0 && cell(
-                                        "宽（mm）",
+                                    {bucketContainers.length === 0 && cell(
+                                        params.containerKind === "strip" ? "门幅（mm）" : "宽（mm）",
                                         <input
                                             type="number"
                                             min={1}
@@ -755,6 +934,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             }
                                             {...V}
                                         />,
+                                        "binWidth",
                                     )}
                                     {cell(
                                         "间隙（mm）",
@@ -769,6 +949,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             }
                                             {...V}
                                         />,
+                                        "spacing",
                                     )}
                                     {/* 边缘留边（照源项目 App.tsx:1255-1261）
                                         · 沿容器边缘额外留白（夹具、边缘缺陷）
@@ -786,8 +967,29 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             }
                                             {...V}
                                         />,
+                                        "margin",
                                     )}
                                 </div>
+                                {/* ★ GB-16 P3 当前桶的料种 / 规格（备注里没写 → 明说用了默认值，不静默）+ 手改与备注不一致的提示 */}
+                                {group ? (
+                                    <div className="layout-param-hint" {...V}>
+                                        当前桶：{materialLabelOf(group.kind)}
+                                        {group.assigned ? "（手动指定）" : ""}
+                                        {bucketSpecText(group.spec) ? ` · ${bucketSpecText(group.spec)}` : ""}
+                                        {Object.values(bucketParams.sources).includes("manual") ? (
+                                            <button type="button" className="layout-param-reset" disabled={!editable} onClick={resetBucketParams} {...V}>
+                                                恢复本桶默认
+                                            </button>
+                                        ) : null}
+                                    </div>
+                                ) : null}
+                                {bucketParams.specMismatch ? (
+                                    <div className="layout-param-warn" {...V}>
+                                        与备注不一致：备注 {bucketParams.specMismatch.remark}，现在 {bucketParams.specMismatch.now} → 采用排版利用率后 BOM 会偏{" "}
+                                        {Number((Math.abs(bucketParams.specMismatch.bomRatio - 1) * 100).toFixed(2))}%（
+                                        {bucketParams.specMismatch.bomRatio > 1 ? "偏多" : "偏少"}）。要改规格请改核对表备注。
+                                    </div>
+                                ) : null}
                                 <div className="layout-param-hint" {...V}>
                                     边距 = 沿容器边缘额外留白（夹具、边缘缺陷）。它**叠加**在间隙上：边缘总内缩 =
                                     间隙 + 边距。
@@ -801,7 +1003,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                 ) : null}
 
                                 {/* ── 容器轮廓（照源项目 App.tsx:1149-1160 的导入/清空/状态）──
-                                    源项目是弹窗交给父页面选；我们直接把 DXF 读进来解析。 */}
+                                    源项目是弹窗交给父页面选；我们直接把 DXF 读进来解析。
+                                    ★ GB-16 P3：皮张只属于**皮料桶**，其余桶不显示、也不生效（params.bucketParamsOf）。 */}
+                                {group?.method === "hide" ? (
                                 <div className="layout-containers" {...V}>
                                     <div className="layout-containers-row" {...V}>
                                         <button
@@ -873,6 +1077,11 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                         </div>
                                     ) : null}
                                 </div>
+                                ) : containers.length > 0 ? (
+                                    <div className="layout-param-hint" {...V}>
+                                        卡上导入的 {containers.length} 张皮只用于皮料桶，本桶按{params.containerKind === "strip" ? "卷材" : "板材"}排。
+                                    </div>
+                                ) : null}
                             </Block>
 
                             <Block
@@ -1002,7 +1211,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                         {...V}
                                     >
                                         已跳过{" "}
-                                        {model.skippedRows.wood > 0 ? `${model.skippedRows.wood} 行木方（走一维）` : ""}
+                                        {model.skippedRows.wood > 0 ? `${model.skippedRows.wood} 行一维料（木方，走一维）` : ""}
                                         {model.skippedRows.wood > 0 && model.skippedRows.unnested > 0 ? "、" : ""}
                                         {model.skippedRows.unnested > 0
                                             ? `${model.skippedRows.unnested} 行非排样料（五金/杂项）`

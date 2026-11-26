@@ -129,6 +129,9 @@ const row = (o: { cat?: string; name?: string; size?: string; qty?: string; rema
                     results: {
                         环保板材: {
                             category: "环保板材",
+                            /* GB-16 P3：结果按落库的 selectedRids 取行（EditorStage 每次排版都写）；
+                               只按类别做键、又没有 selectedRids 的老形状不再按类别重新匹配 */
+                            selectedRids: ["r0"],
                             mode: "sheets",
                             sheets: 2,
                             stripWidth: 1220,

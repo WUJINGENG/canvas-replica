@@ -22,6 +22,7 @@ import {
     DEFAULT_STOCK_CM,
     DEFAULT_KERF_MM,
 } from "@/app/editor/business/layout/wood1d";
+import { bucketRowsOf, woodBucketsOf, woodPlanRowsOf } from "@/app/editor/business/layout/bucketing";
 
 let pass = 0;
 let fail = 0;
@@ -51,9 +52,11 @@ const HEAD = mk(["类别", "名称", "子部件名称", "尺寸", "数量", "包
         mk(["木方", "落叶松2×4", "横撑", "83×2×4", "1", "", "", "（2000）", "1", "5"]),   // 同规格同长 → 合并
         mk(["木方", "落叶松2×4", "立柱", "120×2×4", "1", "", "", "（2000）", "1", "5"]),  // 同规格不同长
         mk(["木方", "桉木3×4", "底座", "100×3×4", "1", "", "", "（2500）", "1", "5"]),    // 不同规格（原料长+截面都不同）
-        mk(["环保板材", "9MM", "侧板", "95×66", "1", "", "", "", "0.9", "10"]),           // 非木方 → 排除
+        mk(["环保板材", "9MM", "侧板", "95×66", "1", "", "", "", "0.9", "10"]),           // 非木方 → 分桶时就走二维
     ];
-    const groups = buildWoodGroups(rows);
+    /* GB-16 P3：一维/二维路由只在 layout/bucketing 做一次；buildWoodGroups 只吃路由好的一维行 */
+    const routed = bucketRowsOf(rows.slice(1).map((c, i) => ({ rid: `r${i}`, c })));
+    const groups = buildWoodGroups(woodPlanRowsOf(woodBucketsOf(routed.wood)));
     eq("A1 分成 2 组（两个原料规格）", groups.length, 2, groups.map((g) => g.key));
 
     const g1 = groups.find((g) => g.key === "2000*20*40");
@@ -66,7 +69,7 @@ const HEAD = mk(["类别", "名称", "子部件名称", "尺寸", "数量", "包
     ok("A8 截面没缺", g1?.sectionMissing === false);
 
     /* every 返回 true = 所有组的 key 都不是 9MM = 非木方行确实被排除 */
-    ok("A9 非木方行被排除", groups.every((g) => g.key !== "9MM"));
+    ok("A9 非木方行被排除（分桶路由到二维）", groups.every((g) => g.key !== "9MM") && routed.nest2d.some((b) => b.category === "环保板材"));
     ok("A9b 组里没有环保板材", !/(MM)/.test(groups.map((g) => g.key).join(",")), groups.map((g) => g.key));
 }
 

@@ -34,7 +34,7 @@ export type LayoutUtilSuggestion = {
     util: number;
     usage: number;
     formula: string;
-    /** 备注板规格与排版板不一致时的提示文案（采用后 BOM 会与排版用量对不上）；一致 = 空串 */
+    /** 备注规格（板规格 / 卷材门幅）与排版所用不一致时的提示文案（采用后 BOM 会与排版用量对不上）；一致 = 空串 */
     specWarning: string;
 };
 
@@ -121,7 +121,7 @@ export function readLayoutUtil(sources: readonly FlowSource[]): {
             usage: Number.isFinite(usage) && usage > 0 ? usage : 0,
             formula,
             specWarning: mm
-                ? `${rowsText}备注板规格 ${mm.remark} 与排版板 ${mm.sheet} 不一致，采用后 BOM 会与排版用量相差 ${Number(pct.toFixed(2))}%（${Number(mm.bomRatio) > 1 ? "偏多" : "偏少"}）。请把备注改成排版板规格后重新排版`
+                ? `${rowsText}备注规格 ${mm.remark} 与排版所用 ${mm.sheet} 不一致，采用后 BOM 会与排版用量相差 ${Number(pct.toFixed(2))}%（${Number(mm.bomRatio) > 1 ? "偏多" : "偏少"}）。请把备注改成排版所用规格后重新排版`
                 : "",
         });
     }

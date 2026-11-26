@@ -32,7 +32,7 @@
  *   革布类别 = materialKindOf 的 fabric（人造革|布类|辅布，WoodPage.jsx:117 同一份清单）
  */
 import type { NestingMode, NestingPlateMeta } from "./types";
-import { materialKindOf } from "./materialRules";
+import { materialKindOf, type MaterialKind } from "./materialRules";
 import { lastSheetOf, plateHasParts, sheetNoOf } from "./metrics";
 
 export { plateHasParts };
@@ -44,8 +44,13 @@ const HIDE_VERSION_SCALE = 10;
 const M2_TO_SF = 10.76;
 
 export type UsageInput = {
-    /** 物料类别（决定走哪条口径）*/
+    /** 物料类别（显示用；没给 kind 时按注册表口径定料种）*/
     category: string;
+    /**
+     * ★ GB-16 P3 料种（决定走哪条口径）。未识别料种由用户在排版卡指定（D10）→ 调用方用
+     *   materialRules.resolveKindOf 解析后传入；缺省 = 注册表口径 materialKindOf(category)。
+     */
+    kind?: MaterialKind;
     mode: NestingMode;
     /**
      * 条带已用长度（mm）= 后端 `strip_width` **原值**
@@ -176,7 +181,7 @@ function sheetCountUsage(input: UsageInput): UsageResult {
 /** 排版用量（三口径唯一入口）*/
 export function layoutUsageOf(input: UsageInput): UsageResult {
     const n = Number(input.sets) > 0 ? Number(input.sets) : 1;
-    const kind = materialKindOf(input.category);
+    const kind = input.kind ?? materialKindOf(input.category);
     const u =
         kind === "leather"
             ? hideUsage(input)

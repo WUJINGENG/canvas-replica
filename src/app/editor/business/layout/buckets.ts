@@ -72,9 +72,8 @@ export function isExcluded(excluded: readonly string[] | undefined, key: string)
  *   · 只存白名单。全选/清空/反选产出的都是白名单 —— 数据层不区分"模式"，
  *     避免出现"两处各按一种模式判"的第二个 owner。
  *
- * 【一维木方也要走这里】
- *   一维不走 layoutModelOf（useWood1D 自己读 rows），所以那条路必须单独调
- *   filterRowsBySelection —— 否则木方不受选择控制，就是边界 bug。
+ * 【一维木方也走这里】★ GB-16 P3：木方桶与二维桶同形（layout/bucketing.woodBucketsOf），
+ *   排除 + 勾选都由 participatingOf 一次算出，卡片、画布、反写利用率吃同一份。
  * ═══════════════════════════════════════════════════════════════════ */
 
 /** 行选择表：桶键 → 参与排样的行 rid 白名单 */
@@ -188,25 +187,19 @@ export function pickedRowCount(selection: RowSelection | undefined, bucketKey: s
 }
 
 /**
- * 一维木方那条路的过滤（行数组形态）。
- *
- * 【为什么单独一个函数】
- *   一维不消费 layoutModelOf 的 groups，它自己从上游取 12 列行
- *   （useWood1D.ts:90-95），所以拿不到"桶 + parts"结构，只有 rows。
- *   但**判据必须与 pickRows 同一套**：名单不存在=参与，存在=严格按名单。
- *   所以这里按「这一行的桶键」查名单 —— 桶键由调用方用同一个 bucketKeyOf 算出来
- *   （木方的物料描述与一维组键都是 `原料长*宽*厚`，同一把尺子）。
- *
- * @param rows        带行身份的行（rid + 12 列 + 该行的桶键）
- * @param keyOf       取桶键的小函数（调用方提供，避免本文件依赖 materialRules）
- * @param selection   行选择表
- * @returns 参与排样的行；selection 为空 → 原样返回
+ * ★ GB-16 P3 参与范围（唯一实现）：先按桶排除，再按行勾选裁零件。
+ *   visible  = 排除后的桶，**零件未裁**（勾选器用，否则没勾的行会从列表消失）
+ *   picked   = 再按行勾选裁过零件（排样 / 一维计算 / 反写只吃这份）
+ *   excluded = 被排除的桶（卡片画灰态、供恢复）
  */
-export function filterRowsBySelection<T extends { rid: string }>(
-    rows: readonly T[],
-    selection: RowSelection | undefined,
-    keyOf: (row: T) => string,
-): T[] {
-    if (!selection || Object.keys(selection).length === 0) return rows as T[];
-    return rows.filter((r) => isRowPicked(selection, keyOf(r), r.rid));
+export function participatingOf<T extends BucketWithParts>(
+    groups: readonly T[],
+    biz: { excludedBuckets?: readonly string[]; rowSelection?: RowSelection } | undefined,
+): { visible: T[]; picked: T[]; excluded: T[] } {
+    const visible = filterBuckets(groups, biz?.excludedBuckets);
+    return {
+        visible,
+        picked: pickRows(visible, biz?.rowSelection),
+        excluded: groups.filter((g) => isExcluded(biz?.excludedBuckets, g.key)),
+    };
 }

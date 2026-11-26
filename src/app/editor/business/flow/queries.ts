@@ -14,16 +14,11 @@ import type { ConnectionModel } from "../../nodes/demoConnections";
 import type { ReviewRow } from "../reviewRows";
 import type { PartRow } from "../rowParts";
 import { businessOf } from "../types";
-import { filterBuckets, isExcluded, pickRows, type RowSelection } from "../layout/buckets";
+import { participatingOf } from "../layout/buckets";
+import { bucketRowsOf, rowEntriesOf, woodBucketsOf, type Bucket, type WoodBucket } from "../layout/bucketing";
 import { framesKeyOf } from "../contour/frames";
 import type { BusinessContourSource } from "../types";
-import {
-    materialKindOf,
-    parseRemarkParams,
-    materialDescOf,
-    bucketKeyOf,
-    isNestable2D,
-} from "../layout/materialRules";
+import type { BucketSpec, MaterialKind, NestMethod } from "../layout/materialRules";
 import {
     collectInboundSources,
     nodeTypeOf,
@@ -337,6 +332,14 @@ export type LayoutGroup = {
     name: string;
     /** 物料描述（备注解析出的规格，见 materialDescOf）*/
     desc: string;
+    /** ★ GB-16 P3 实际排法用的料种（未识别料种 = 用户指定的，见 assigned）*/
+    kind: MaterialKind;
+    /** ★ GB-16 P3 料种是用户给「未识别料种」指定的（D10）*/
+    assigned: boolean;
+    /** ★ GB-16 P3 排法（定尺板 / 卷材 / 皮张）—— 按桶参数的料种默认值、容器是否生效都看它 */
+    method: NestMethod;
+    /** ★ GB-16 P3 规格（备注解析，同桶唯一；默认值时 fromDefault=true，界面标注）*/
+    spec: BucketSpec;
     parts: LayoutPart[];
     /**
      * ★ 2026-11-24：这个桶的**原始 12 列行，带行身份**（按 rid 去重；一行拆成多个 part 也只收一次）。
@@ -373,6 +376,19 @@ export type LayoutModel = {
      * 卡片必须显示它：静默丢数据比跳过滤更糟（用户只会看到"数据变少了"）。
      */
     skippedRows: { wood: number; unnested: number };
+    /**
+     * ★ GB-16 P3 一维（木方）桶 —— 与二维同一次分桶、同一个参与判据（participatingOf）。
+     *   woodGroups = 已排除 + 已按行勾选裁过（一维计算 / 反写只吃这份）
+     *   woodPickerGroups = 只排除、行未裁（勾选器用）
+     */
+    woodGroups: WoodBucket[];
+    woodPickerGroups: WoodBucket[];
+    woodExcludedGroups: WoodBucket[];
+    /**
+     * ★ GB-16 P3 未识别料种的桶（D10）：不排、标红，等用户在卡上指定料种（存 business.layout.materialKinds）。
+     *   以前它们被当成五金计入 skippedRows.unnested，悄悄跳过。
+     */
+    unknownGroups: Array<Pick<Bucket, "key" | "category" | "name" | "desc"> & { rowCount: number }>;
     /**
      * ★ 2026-11-16：上游轮廓里**未绑定核对表行**的条数。
      *   口径（用户选「严」）：没有 partRowId 的轮廓不进排样 —— 它不知道自己是哪个零件，
@@ -526,47 +542,30 @@ export function layoutModelOf(
     const geometryPick = selfBiz?.geometryPick ?? {};
     /** 本卡收到的行身份（rid ∪ partKey）—— 数「绑的是别的表的行」的轮廓用 */
     const rowKeys = new Set<string>();
-    /** 按「桶键 + 行 rid」去重用的集合（见下方 group.rows 收集）*/
-    const seenRowRids = new Set<string>();
+    /*
+     * ★ GB-16 P3 行 → 桶：唯一实现 layout/bucketing.bucketRowsOf（反写利用率的 producer 调同一个）。
+     *   未识别料种按本卡的用户指定（materialKinds）路由；指定前单独成桶、不排。
+     */
+    const entries = rowEntriesOf(rowSources);
+    const hasRows = entries.length > 0;
+    for (const e of entries) {
+        rowKeys.add(e.rid);
+        if (e.partKey) rowKeys.add(e.partKey);
+    }
+    const bucketing = bucketRowsOf(entries, selfBiz?.materialKinds);
     const groups = new Map<string, LayoutGroup>();
-    let hasRows = false;
-    /* 没进二维排样的行统计（木方走一维；其余是五金/杂项，压根不排）—— 给卡片提示用 */
-    const skipped = { wood: 0, unnested: 0 };
-    for (const s of rowSources) {
-        if (s.sourceKind !== "rows") continue;
-        hasRows = true;
-        const payload = s.payload as { rid?: string; c?: string[]; partKey?: string };
-        const cells = payload.c ?? [];
-        const rid = String(payload.rid ?? s.identity);
+    for (const bucket of bucketing.nest2d)
+    for (const entry of bucket.entries) {
+        const cells = entry.c;
+        const rid = entry.rid;
         /* ★ 2026-11-24 零件身份：拆分出来的行（4+2）共用原行那条轮廓的几何，数量各算各的 */
-        const partKey = String(payload.partKey ?? "").trim();
-        rowKeys.add(rid);
-        if (partKey) rowKeys.add(partKey);
-        const category = String(cells[COL.category] ?? "").trim() || "未分类";
-        const name = String(cells[COL.name] ?? "").trim();
+        const partKey = entry.partKey ?? "";
+        const key = bucket.key;
+        const name = bucket.name;
         /* 子部件名称：用来匹配几何（DXF 的 pieceName 写在这一列）*/
         const partName = String(cells[COL.subPart] ?? "").trim();
         const size = String(cells[COL.size] ?? "").trim();
         const qty = Math.max(1, Math.round(Number(cells[COL.qty]) || 1));
-
-        /* 物料描述：按备注解析（系数/板规格都从这条路来，必须与反推利用率同源）*/
-        const remark = String(cells[COL.remark] ?? "");
-        const kind = materialKindOf(category);
-        /*
-         * ★ 二维只用**能排的料种**（2026-11-14，白名单见 materialRules.isNestable2D）。
-         *   · 木方（wood）→ 走一维（条状料按长度算），二维里只会变永缺几何的假桶
-         *   · 五金/杂项（generic：螺丝、打孔枪钉、拉手、脚…）→ 压根不该进排样
-         * ★但**不能静默丢**：跳过的行数要统计出来给卡片显示，
-         *   否则用户只会看到"数据变少了"却不知道为什么（比不跳更糟）。
-         */
-        if (!isNestable2D(kind)) {
-            if (kind === "wood") skipped.wood += 1;
-            else skipped.unnested += 1;
-            continue;
-        }
-        const rp = parseRemarkParams(remark, category);
-        const desc = materialDescOf(kind, cells, rp);
-        const key = bucketKeyOf(category, name, desc);
 
         /*
          * 几何匹配顺序（2026-11-11）：
@@ -602,13 +601,10 @@ export function layoutModelOf(
 
         let group = groups.get(key);
         if (!group) {
-            group = { key, category, name, desc, parts: [], rows: [], totalQty: 0, missingGeo: 0 };
+            /* 原始 12 列行（按 rid 去重）由分桶给出 —— 一行因多条来源展开成多个 part 时只收一次 */
+            const { category, desc, kind, assigned, method, spec, rows } = bucket;
+            group = { key, category, name, desc, kind, assigned, method, spec, parts: [], rows, totalQty: 0, missingGeo: 0 };
             groups.set(key, group);
-        }
-        /* ★ 2026-11-24：收原始 12 列行（按 rid 去重；一行因拆分展开成多个 part 时只收一次）*/
-        if (!seenRowRids.has(`${key}\u0000${rid}`)) {
-            seenRowRids.add(`${key}\u0000${rid}`);
-            group.rows.push({ rid, c: cells.slice() });
         }
         group.parts.push({
             rid,
@@ -642,35 +638,26 @@ export function layoutModelOf(
         sawDxf && sawContour ? "mixed" : sawDxf ? "dxf" : sawContour ? "contour" : "none";
 
     /*
-     * 用户排除的桶（2026-11-14）：在**唯一 owner** 这里分两份返回。
-     *   groups         = 参与排样/反推的桶（执行方只吃这份）
-     *   excludedGroups = 只给卡片画灰态、供恢复
-     * 这样"排除"的判定只存在这一处，消费方不需要各自判名单。
-     *
-     * ★ 2026-11-15 行级参与选择（用户定稿「选甲」）：紧接着再裁一层零件。
+     * 用户排除的桶（2026-11-14）+ 行级参与选择（2026-11-15）：唯一判据 layout/buckets.participatingOf。
      *   顺序固定：先按桶排除（整桶不要）→ 再按行选择（桶里留哪几件）。
-     *   ⚠ 过滤只在这里做一次；排样请求、桶条、画布全都吃 groups → 自动一致。
-     *   ⚠ 一维木方**不经过这里**（useWood1D 自己读 rows），所以那条路单独调
-     *     filterRowsBySelection —— 同一个判据，别处不许再解释一遍。
+     *   ★ GB-16 P3 一维木方走同一个判据（以前 useWood1D 自己读行、producer 的一维不吃勾选）。
      */
-    const allGroups = [...groups.values()].sort((a, b) => a.category.localeCompare(b.category, "zh-CN"));
-    /* 排除名单存在本节点自己的 business.layout 上（用户设定，落库；见 types.BusinessLayout）*/
-    const excludedKeys = selfBiz?.excludedBuckets;
-    const rowSelection = selfBiz?.rowSelection as RowSelection | undefined;
-    /* 桶级排除后的全部桶（**行未裁剪**）：勾选器要用它列出所有候选行，
-       否则未参与的行会从列表里消失，用户没法再勾回来。 */
-    const visibleGroups = filterBuckets(allGroups, excludedKeys);
+    const twoD = participatingOf([...groups.values()], selfBiz);
+    const oneD = participatingOf(woodBucketsOf(bucketing.wood), selfBiz);
 
     return {
-        groups: pickRows(visibleGroups, rowSelection),
+        groups: twoD.picked,
         /**
          * ★ 2026-11-15：给"行勾选器"用的桶 —— 已按桶排除过滤，但**行没裁**。
-         *   与 excludedGroups 同一个道理：UI 需要看见全貌，执行只吃 groups。
          *   ⚠ 除了勾选器，任何计算都不许消费这个字段（否则行级选择形同虚设）。
          */
-        pickerGroups: visibleGroups,
-        excludedGroups: allGroups.filter((g) => isExcluded(excludedKeys, g.key)),
-        skippedRows: skipped,
+        pickerGroups: twoD.visible,
+        excludedGroups: twoD.excluded,
+        woodGroups: oneD.picked,
+        woodPickerGroups: oneD.visible,
+        woodExcludedGroups: oneD.excluded,
+        unknownGroups: bucketing.unknown.map((b) => ({ key: b.key, category: b.category, name: b.name, desc: b.desc, rowCount: b.rows.length })),
+        skippedRows: { wood: bucketing.wood.reduce((n, b) => n + b.rows.length, 0), unnested: bucketing.generic },
         unboundContours,
         foreignContours: foreignContoursOf(boundContours, rowKeys, hasRows),
         hasRows,

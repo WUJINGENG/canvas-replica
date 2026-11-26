@@ -87,7 +87,7 @@ import { evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, wo
 import { canvasAutoLayout } from "./business/canvasAutoLayout";
 import { fitViewportOf } from "./business/viewportFit";
 import {
-    DEFAULT_LAYOUT_PARAMS,
+    bucketParamsOf,
     buildNestingRequest,
 } from "./business/layout/params";
 import { mergeOutcomeStats } from "./business/layout/mergeOutcome";
@@ -633,6 +633,10 @@ export function EditorStage({
                  *   不是界面上的当前选择：后端按什么排的，结果就只属于那些行。
                  */
                 selectedRids: string[];
+                /** ★ GB-16 P3 这次用的引擎（引擎按桶设，停止时按本次的判，不读卡片）*/
+                engine: "sparrow" | "nestfab";
+                /** ★ GB-16 P3 本次请求的板 / 门幅（不规则容器不记）*/
+                nestSpec?: { mode: "sheets" | "strip"; widthMm: number; lengthMm: number };
                 /**
                  * ★ 2026-11-24：本次排版的**用量账本**（layout/usageLedger.ts），排样起流前取好。
                  *   persistOutcome 是同步的，所以账本必须在落库前已就绪；取失败时存 { error }，
@@ -735,6 +739,7 @@ export function EditorStage({
                                  *   老结果没这个字段 = 当时是全桶排的 → producer 按全桶处理（如实，不是猜）。
                                  */
                                 selectedRids: meta.selectedRids,
+                                ...(meta.nestSpec ? { nestSpec: meta.nestSpec } : {}),
                                 /* ★ 用量账本：反推利用率的唯一分子来源（见 layout/usageLedger.ts）*/
                                 usageLedger: meta.usageLedger,
                             };
@@ -752,7 +757,6 @@ export function EditorStage({
             if (!node) return;
             /* 已有的在跑 → runner 会拒绝（in-flight 锁），这里先给用户明确反馈 */
             const data = businessOf(node)?.layout;
-            const params = { ...DEFAULT_LAYOUT_PARAMS, ...(data?.params ?? {}) };
             /*
              * ★ 2026-11-11：按**选中的桶**排（用户「点哪个就排哪个」）。
              *   以前固定 groups[0] → 一个节点下有多个桶时，其余桶永远排不了。
@@ -761,7 +765,12 @@ export function EditorStage({
             const allGroups = layoutModelOf(nodes, connections, nodeId).groups;
             const group = (bucketKey ? allGroups.find((g) => g.key === bucketKey) : undefined) ?? allGroups[0] ?? null;
 
-            const built = buildNestingRequest({ params, group, containers: data?.containers });
+            /*
+             * ★ GB-16 P3 参数按桶（layout/params.bucketParamsOf，与卡片参数区、画布同一个读口）：
+             *   规格默认取备注、旋转按料种；容器（皮张）只给皮料桶 —— 以前卡上导入了皮，所有桶都被排进皮里。
+             */
+            const bucketParams = bucketParamsOf(data, group);
+            const built = buildNestingRequest({ params: bucketParams.params, group, containers: bucketParams.containers });
             if (!built.ok) {
                 patchNestingUi(nodeId, { status: "error", message: built.error });
                 return;
@@ -803,6 +812,8 @@ export function EditorStage({
                 desc: group?.desc ?? "",
                 paramsHash: built.paramsHash,
                 partsHash: built.partsHash,
+                engine: bucketParams.params.engine,
+                ...(req.containers?.length ? {} : { nestSpec: { mode: req.mode, widthMm: req.binWidth, lengthMm: req.binLength } }),
                 selectedRids,
                 usageLedger,
                 runToken,
@@ -870,8 +881,7 @@ export function EditorStage({
              *   UI 已把按钮灰掉（layoutNode.tsx），这里再拦一次：任何调用路径都停不了 CLI，
              *   并给出明确原因（不静默）。sparrow 不受影响：它 break 后用 winner 正常返回。
              */
-            const stopNode = nodes.find((n) => n.id === nodeId);
-            if (businessOf(stopNode ?? ({} as never))?.layout?.params?.engine === "nestfab") {
+            if (runMetaRef.current.get(nodeId)?.engine === "nestfab") {
                 patchNestingUi(nodeId, {
                     status: "error",
                     message: "NestFab 是一次性求解，中途停止会丢掉本次结果（官方只在排完时才写出结果）。请等它排完，时限到会自动返回。",

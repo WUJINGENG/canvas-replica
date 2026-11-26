@@ -48,7 +48,6 @@ const num = (v: unknown): number => {
 const safeString = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
 
 /* ══════ 用料表 12 列的列位（与 reviewRows 同一份定义）══════ */
-const SHEET_CATEGORY = COL.category;      // 0  类别
 const SHEET_NAME = COL.name;              // 1  名称（只做显示：落叶松3.7×3.7）
 const SHEET_SIZE = COL.size;              // 3  尺寸（长×宽×厚，cm）
 const SHEET_QTY = COL.qty;                // 4  数量
@@ -116,6 +115,7 @@ export type WoodGroup = {
 
 /**
  * 从用料表 12 列取木方零件，按「原料规格」分组。
+ * ★ GB-16 P3：入参必须**只含一维的行**（layout/bucketing 分好的木方桶，已按排除/勾选裁过）。
  *
  * 对应源码 buildWoodGroups，取列见文件头的等价替换说明。
  */
@@ -136,8 +136,10 @@ export function buildWoodGroups(rows: readonly string[][]): WoodGroup[] {
     for (let i = 0; i < rows.length; i += 1) {
         const row = rows[i];
         if (!Array.isArray(row)) continue;
-        /* 表头行 / 非木方行跳过（源码同样只认 '木方'）*/
-        if (safeString(row[SHEET_CATEGORY]) !== "木方") continue;
+        /*
+         * ★ GB-16 P3：**不再在这里按类别筛木方** —— 哪些行走一维由分桶唯一决定
+         *   （layout/bucketing：注册表的 1d 料种 + 用户给未识别料种的指定），调用方只传一维的行。
+         */
 
         const seg = splitSize(safeString(row[SHEET_SIZE]));
         const lenCm = num(seg[0]);                     // 零件长度 = 尺寸第 1 段（cm）
