@@ -56,10 +56,16 @@ export type PenToolOptions = {
 /** 指针修饰键（空格由面板键盘层提供，这里合并进来）*/
 export type PointerMods = { shift: boolean; alt: boolean; mod: boolean };
 
+/** 面板工具档。与 draft.mode 分开：选择档不进入状态机，避免改写绘制/编辑的规则。 */
+export type PenToolId = "select" | "draw" | "edit";
+
 export type PenController = {
     draft: PenDraft;
     mode: "draw" | "edit";
     setMode: (mode: "draw" | "edit") => void;
+    /** 当前面板工具（选择 / 绘制 / 编辑锚点）。从底栏点钢笔进来时仍是绘制。 */
+    tool: PenToolId;
+    setTool: (tool: PenToolId, opts?: { targetId?: string | null; stayOnBlock?: boolean }) => void;
     cursor: PenCursorKind;
     onDown: (p: Vec2, mods: PointerMods, unitPerScreenPx: number) => void;
     onMove: (p: Vec2, mods: PointerMods, unitPerScreenPx: number) => void;
@@ -101,6 +107,10 @@ export function usePenTool({ onCommit, onPersist, editables, preferredEditId }: 
 
     const [autoClose, setAutoCloseState] = useState(true);
     const autoCloseRef = useRef(true);
+
+    /* 面板工具：默认绘制（打开面板仍从钢笔进来就画）。不进 draft.mode。 */
+    const [tool, setToolState] = useState<PenToolId>("draw");
+    const toolRef = useRef<PenToolId>("draw");
 
     /* 形状模式（S11）的瞬时拖拽状态 */
     const [shapeType, setShapeTypeState] = useState<ShapeAnchorType | null>(null);
@@ -150,17 +160,52 @@ export function usePenTool({ onCommit, onPersist, editables, preferredEditId }: 
         mode: draft.mode,
         cursor: penCursorKind(draft, mods, zoomRef.current),
 
-        setMode: (mode) => {
-            if (mode === draftRef.current.mode) return;
-            if (mode === "draw") {
-                step({ type: "exitEdit" });
+        tool,
+        setTool: (next, opts) => {
+            if (next === "select") {
+                if (draftRef.current.mode === "edit") step({ type: "exitEdit" });
+                else if (draftRef.current.points.length) step({ type: "enter" });
+                shapeTypeRef.current = null;
+                setShapeTypeState(null);
+                toolRef.current = "select";
+                setToolState("select");
                 return;
             }
-            /* 进编辑态：形状模式让位；默认编辑当前选中的那条钢笔轮廓，没有就等用户点一条 */
+            if (next === "draw") {
+                if (draftRef.current.mode === "edit") step({ type: "exitEdit" });
+                toolRef.current = "draw";
+                setToolState("draw");
+                return;
+            }
+            const preferred = opts && "targetId" in opts ? opts.targetId ?? null : preferredRef.current;
+            const target = preferred ? editablesRef.current.find((e) => e.id === preferred) : undefined;
+            if (opts?.stayOnBlock && target?.blockReason) {
+                beginEdit(target);
+                return;
+            }
+            /* 进编辑态：形状模式让位；默认编辑当前选中的那条，没有就等用户点一条 */
+            shapeTypeRef.current = null;
+            setShapeTypeState(null);
+            toolRef.current = "edit";
+            setToolState("edit");
+            step({ type: "beginEdit", targetId: "", points: [], closed: false });
+            if (target) beginEdit(target);
+        },
+
+        setMode: (mode) => {
+            if (mode === "draw") {
+                if (draftRef.current.mode === "edit") step({ type: "exitEdit" });
+                toolRef.current = "draw";
+                setToolState("draw");
+                return;
+            }
+            if (mode === draftRef.current.mode && toolRef.current === "edit") return;
             shapeTypeRef.current = null;
             setShapeTypeState(null);
             const preferred = preferredRef.current;
             const target = editablesRef.current.find((e) => e.id === preferred);
+            toolRef.current = "edit";
+            setToolState("edit");
             step({ type: "beginEdit", targetId: "", points: [], closed: false });
             if (target) beginEdit(target);
         },
@@ -256,6 +301,8 @@ export function usePenTool({ onCommit, onPersist, editables, preferredEditId }: 
             lastPointRef.current = null;
             shapeTypeRef.current = type;
             setShapeTypeState(type);
+            toolRef.current = "draw";
+            setToolState("draw");
         },
 
         autoClose,

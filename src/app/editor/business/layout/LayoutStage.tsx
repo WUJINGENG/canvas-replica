@@ -24,6 +24,8 @@
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { StageToolbar, zoomHandlersFromCamera } from "../stageChrome/StageToolbar";
+import { useStageSelection } from "../stageChrome/useStageSelection";
+import { normalizeRect, rectContainsRect } from "../stageChrome/stageSelection";
 import { useLiveOverlaps } from "./useLiveOverlaps";
 import { platesOfResult } from "./resultPlates";
 import { V } from "@/shared/scopes";
@@ -351,8 +353,8 @@ export function LayoutStage({
        ⚠ 相机用**世界坐标 viewBox**（不是 scale），与标的一致：缩放=改 w/h，平移=改 x/y。*/
     const svgRef = useRef<SVGSVGElement | null>(null);
     const [camera, setCamera] = useState(vp);
-    const [selected, setSelected] = useState<Set<string>>(() => new Set());
-    const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+    const selection = useStageSelection();
+    const { selected, setSelected, marquee, clickItem, clickBlank, beginMarquee, moveMarquee, commitMarquee, cancelMarquee } = selection;
     const [drag, setDrag] = useState<{ keys: string[]; dx: number; dy: number } | null>(null);
     /* 平移中光标：必须是 state —— 原先读 gesture.current（ref）不会触发重渲染，
        "grabbing" 光标永远不出现（自查发现的第二处假生效）。*/
@@ -377,10 +379,10 @@ export function LayoutStage({
     useEffect(() => {
         setCamera(vpRef.current);
         setSelected(new Set());
-        setMarquee(null);
+        cancelMarquee();
         setDrag(null);
         gesture.current = null;
-    }, [resultStamp]);
+    }, [resultStamp, setSelected, cancelMarquee]);
 
     /** 屏幕坐标 → 世界坐标（走 CTM，自动吃掉 preserveAspectRatio 的留白 —— 标的同法）*/
     const toWorld = useCallback((clientX: number, clientY: number): [number, number] => {
@@ -465,22 +467,21 @@ export function LayoutStage({
         }
         if (!hitKey && (event.metaKey || event.ctrlKey)) {
             gesture.current = { kind: "marquee", pointer: event.pointerId, sx: world[0], sy: world[1], moved: 0 };
-            setMarquee({ x0: world[0], y0: world[1], x1: world[0], y1: world[1] });
+            beginMarquee(world[0], world[1]);
             el.setPointerCapture(event.pointerId);
             return;
         }
         if (!hitKey) return;
 
-        /* 点零件：Shift 追加/移除；否则若不在选中集合里就单选 */
+        /* 点零件：Shift 追加/移除；否则若不在选中集合里就单选（已在集合里则保持，好一起拖） */
+        clickItem(hitKey, additive, true);
         let keys = selected;
         if (additive) {
             keys = new Set(selected);
             if (keys.has(hitKey)) keys.delete(hitKey);
             else keys.add(hitKey);
-            setSelected(keys);
         } else if (!selected.has(hitKey)) {
             keys = new Set([hitKey]);
-            setSelected(keys);
         }
         gesture.current = {
             kind: "drag",
@@ -511,7 +512,7 @@ export function LayoutStage({
         }
         if (g.kind === "marquee") {
             g.moved = Math.max(g.moved, Math.hypot(world[0] - g.sx, world[1] - g.sy));
-            setMarquee({ x0: g.sx, y0: g.sy, x1: world[0], y1: world[1] });
+            moveMarquee(world[0], world[1]);
             return;
         }
         /* drag：位移按世界单位（y 取负，因为画布 y = -yMm）*/
@@ -529,30 +530,28 @@ export function LayoutStage({
         if (g.kind === "pan") {
             setPanning(false);
             /* 空白"单击"（位移 <3px）→ 清空选中（标的 Workspace.tsx:306 同判据）*/
-            if (g.moved < 3) setSelected(new Set());
+            if (g.moved < 3) clickBlank();
             return;
         }
         if (g.kind === "marquee") {
-            const m = marquee;
-            setMarquee(null);
-            if (!m) return;
-            if (g.moved < 3) { setSelected(new Set()); return; }
-            /* 完全落在框内的零件 → 加入选中（Workgspace.tsx:298 的包含判据）*/
-            const x0 = Math.min(m.x0, m.x1);
-            const x1 = Math.max(m.x0, m.x1);
-            const y0 = Math.min(m.y0, m.y1);
-            const y1 = Math.max(m.y0, m.y1);
-            const next = new Set(selected);
-            for (const p of plan?.placements ?? []) {
-                const shape = shapes.get(p.rid);
-                if (!shape) continue;
-                const px = p.xMm;
-                const py = -p.yMm - shape.h;
-                if (px >= x0 && px + shape.w <= x1 && py >= y0 && py + shape.h <= y1) {
-                    next.add(placementKeyOf(p.rid, p.copyIndex, p.bin));
-                }
+            if (g.moved < 3) {
+                clickBlank();
+                cancelMarquee();
+                return;
             }
-            setSelected(next);
+            /* 完全落在框内的零件 → 加入选中（Workspace.tsx:298 的包含判据）*/
+            const world = toWorld(event.clientX, event.clientY);
+            const origin = selection.marqueeStart() ?? { x: g.sx, y: g.sy };
+            const box = normalizeRect({ x0: origin.x, y0: origin.y, x1: world[0], y1: world[1] });
+            const hits: string[] = [];
+            for (const part of plan?.placements ?? []) {
+                const shape = shapes.get(part.rid);
+                if (!shape) continue;
+                const inner = { x: part.xMm, y: -part.yMm - shape.h, w: shape.w, h: shape.h };
+                if (rectContainsRect(box, inner)) hits.push(placementKeyOf(part.rid, part.copyIndex, part.bin));
+            }
+            /* threshold=0：位移已按手势判定通过，这里只把命中写进集合（Ctrl 框选原本是追加到当前选中）*/
+            commitMarquee(hits, true, 0);
             return;
         }
         /* 单击零件（没拖、没按 Shift）→ 联动高亮：核对表那一行、轮廓卡那条轮廓一起亮 */
@@ -574,7 +573,7 @@ export function LayoutStage({
     const onPointerCancel = () => {
         setPanning(false);
         gesture.current = null;
-        setMarquee(null);
+        cancelMarquee();
         setDrag(null);
     };
 

@@ -3172,7 +3172,8 @@ button.bom-alert:disabled {
     stroke-width: 1;
     stroke-dasharray: 4 3;
 }
-.nest-marquee {
+.nest-marquee,
+.stage-marquee {
     fill: color-mix(in srgb, var(--accent) 12%, transparent);
     stroke: var(--accent);
     stroke-dasharray: 4 3;

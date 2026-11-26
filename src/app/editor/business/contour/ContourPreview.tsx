@@ -17,7 +17,8 @@ import { useEffect, useRef, useState } from "react";
 import { attachmentPreviewUrl } from "../upload";
 import type { ContourData } from "./algo/contourPipeline";
 import { PenOverlay } from "../pen/PenOverlay";
-import type { PenController } from "../pen/usePenTool";
+import type { PenController, PointerMods } from "../pen/usePenTool";
+import type { StageRect } from "../stageChrome/stageSelection";
 import { penCssCursor } from "../pen/penCursor";
 import {
     BOUNDING_BOX_LINE,
@@ -90,6 +91,20 @@ export type ContourPreviewFrame = {
     note?: string;
 };
 
+/**
+ * 选择档的交互与反馈。传了它且 pointerMode 为 select 时，指针不再交给钢笔状态机，
+ * 绘制档仍走 pen.onDown（点空白照常下笔）。
+ */
+export type ContourSelectInteraction = {
+    selectedIds: ReadonlySet<string>;
+    hoverId: string | null;
+    marquee: StageRect | null;
+    onDown: (p: { x: number; y: number }, mods: PointerMods, unitPerScreenPx: number) => void;
+    onMove: (p: { x: number; y: number }, mods: PointerMods, unitPerScreenPx: number) => void;
+    onUp: (p: { x: number; y: number }, mods: PointerMods, unitPerScreenPx: number) => void;
+    onDblClick: (p: { x: number; y: number }, unitPerScreenPx: number) => void;
+};
+
 export function ContourPreview({
     frames,
     activeFrameId,
@@ -98,6 +113,7 @@ export function ContourPreview({
     onSelect,
     onPickPoint,
     pen,
+    select,
     view,
     emptyText,
     className,
@@ -113,6 +129,8 @@ export function ContourPreview({
     onSelect?: (id: string) => void;
     /** 点画布任意位置 → 上报**哪一帧 + 该帧底图像素坐标**（手动拉直用） */
     onPickPoint?: (frameId: string, point: { x: number; y: number }) => void;
+    /** 选择档：指针与高亮（全屏面板传入；卡片预览不传，行为不变） */
+    select?: ContourSelectInteraction | null;
     /**
      * 钢笔控制器（S10-1b）。传了它 = 本预览进入绘制态：
      *   · 预览 SVG 独占指针（事件边界表已登记 .contour-preview-svg）
@@ -153,6 +171,7 @@ export function ContourPreview({
                 onSelect={onSelect}
                 onPickPoint={onPickPoint}
                 pen={pen}
+                select={select}
                 view={view}
                 emptyText={emptyText}
                 height={frameHeight}
@@ -169,6 +188,7 @@ function FrameView({
     onSelect,
     onPickPoint,
     pen,
+    select,
     view,
     emptyText,
     height,
@@ -179,6 +199,7 @@ function FrameView({
     onSelect?: (id: string) => void;
     onPickPoint?: (frameId: string, point: { x: number; y: number }) => void;
     pen?: PenController | null;
+    select?: ContourSelectInteraction | null;
     view?: { x: number; y: number; w: number; h: number } | null;
     emptyText?: string;
     height: number;
@@ -273,21 +294,29 @@ function FrameView({
                      * 光标：钢笔态按"鼠标下面是什么"切换（加点 / 闭合 / 插点 / 转换 / 移动 / 拖柄），
                      * 语义由 draft.penCursorKind 决定，penCursor.ts 只做映射；手动拉直用十字。
                      */
-                    style={pen ? { cursor: penCssCursor(pen.cursor) } : onPickPoint ? { cursor: "crosshair" } : undefined}
+                    style={
+                        select
+                            ? { cursor: select.marquee ? "crosshair" : select.hoverId ? "pointer" : "default" }
+                            : pen
+                              ? { cursor: penCssCursor(pen.cursor) }
+                              : onPickPoint
+                                ? { cursor: "crosshair" }
+                                : undefined
+                    }
                     /**
                      * 指针处理：钢笔优先，其次手动拉直。
                      * ★两条路都用同一个 clientToImagePoint（唯一换算实现），
                      *   所以"在图上点哪"在两种模式下含义完全一致。
                      */
                     onPointerDown={
-                        pen || onPickPoint
+                        select || pen || onPickPoint
                             ? (event) => {
                                   /* ★只认左键：中键要留给"平移画布"（全屏绘制面板里中键拖拽平移），
                                      否则中键平移的同时还会落一个锚点。 */
                                   if (event.button !== 0) return;
                                   const p = clientToImagePoint(event.currentTarget, event.clientX, event.clientY);
                                   if (!p) return;
-                                  if (pen) {
+                                  if (select || pen) {
                                       event.preventDefault();
                                       /* 捕获指针：拖出预览框也继续收到 move/up，否则笔画会"断" */
                                       try {
@@ -296,7 +325,8 @@ function FrameView({
                                       } catch {
                                           /* 捕获失败不影响主流程（只是移出后收不到 move）*/
                                       }
-                                      pen.onDown(p, pointerMods(event), unitPerScreenPx);
+                                      if (select) select.onDown(p, pointerMods(event), unitPerScreenPx);
+                                      else pen?.onDown(p, pointerMods(event), unitPerScreenPx);
                                       return;
                                   }
                                   onPickPoint?.(frame.id, p);
@@ -304,18 +334,19 @@ function FrameView({
                             : undefined
                     }
                     onPointerMove={
-                        pen
+                        select || pen
                             ? (event) => {
                                   /* 没按下也要收（橡皮筋线、悬停光标）；按下时只认捕获的那根指针 */
                                   if (penPointerRef.current !== null && penPointerRef.current !== event.pointerId) return;
                                   const p = clientToImagePoint(event.currentTarget, event.clientX, event.clientY);
                                   if (!p) return;
-                                  pen.onMove(p, pointerMods(event), unitPerScreenPx);
+                                  if (select) select.onMove(p, pointerMods(event), unitPerScreenPx);
+                                  else pen?.onMove(p, pointerMods(event), unitPerScreenPx);
                               }
                             : undefined
                     }
                     onPointerUp={
-                        pen
+                        select || pen
                             ? (event) => {
                                   if (penPointerRef.current !== event.pointerId) return;
                                   try {
@@ -324,24 +355,36 @@ function FrameView({
                                       /* 已释放/未捕获，忽略 */
                                   }
                                   penPointerRef.current = null;
-                                  pen.onUp();
+                                  const p = clientToImagePoint(event.currentTarget, event.clientX, event.clientY);
+                                  if (select) {
+                                      if (p) select.onUp(p, pointerMods(event), unitPerScreenPx);
+                                  } else {
+                                      pen?.onUp();
+                                  }
                               }
                             : undefined
                     }
                     onPointerCancel={
-                        pen
+                        select || pen
                             ? (event) => {
                                   if (penPointerRef.current !== event.pointerId) return;
                                   penPointerRef.current = null;
-                                  pen.onUp();
+                                  if (select) {
+                                      const p = clientToImagePoint(event.currentTarget, event.clientX, event.clientY);
+                                      if (p) select.onUp(p, pointerMods(event), unitPerScreenPx);
+                                  } else {
+                                      pen?.onUp();
+                                  }
                               }
                             : undefined
                     }
                     onDoubleClick={
-                        pen
+                        select || pen
                             ? (event) => {
                                   const p = clientToImagePoint(event.currentTarget, event.clientX, event.clientY);
-                                  if (p) pen.onDblClick(p, unitPerScreenPx);
+                                  if (!p) return;
+                                  if (select) select.onDblClick(p, unitPerScreenPx);
+                                  else pen?.onDblClick(p, unitPerScreenPx);
                               }
                             : undefined
                     }
@@ -360,7 +403,8 @@ function FrameView({
                         if (!contourVisible(contour)) return null;
                         /* 正在编辑的那条由钢笔图层画实时形状，这里不再画旧形状（否则拖动时出现重影）*/
                         if (pen && pen.draft.mode === "edit" && pen.draft.targetId === id) return null;
-                        const selected = !!activeId && activeId === id;
+                        const selected = select ? select.selectedIds.has(id) : !!activeId && activeId === id;
+                        const hovered = !!select?.hoverId && select.hoverId === id && !selected;
                         /* 联动高亮：按「选中」的填充 + 描边加粗画（不另造一套颜色）*/
                         const linked = !!linkedIds?.has(id);
                         return (
@@ -368,6 +412,7 @@ function FrameView({
                                 key={id}
                                 data-linked={linked ? "" : undefined}
                                 d={contourPathD(contour)}
+                                className={[selected ? "is-selected" : "", hovered ? "is-hover" : "", linked ? "is-linked" : ""].filter(Boolean).join(" ") || undefined}
                                 fill={contourFill(contour, selected || linked)}
                                 fillRule="evenodd"
                                 /**
@@ -375,7 +420,7 @@ function FrameView({
                                  * **不能再用 non-scaling-stroke** —— 那会把线宽当屏幕像素，
                                  * 与外接矩形（图像单位）的粗细比例就脱节了。
                                  */
-                                strokeWidth={contourStrokeWidth(contour, selected || linked, W) * (linked ? 1.6 : 1)}
+                                strokeWidth={contourStrokeWidth(contour, selected || linked, W) * (linked ? 1.6 : hovered ? 1.35 : 1)}
                                 strokeLinejoin="round"
                                 /**
                                  * 描边走 style 而不是属性：**SVG 的 stroke 属性不支持 var()**，
@@ -451,6 +496,16 @@ function FrameView({
                         <g style={{ pointerEvents: "none" }}>
                             <PenOverlay draft={pen.draft} unitPerScreenPx={unitPerScreenPx} />
                         </g>
+                    ) : null}
+                    {select?.marquee ? (
+                        <rect
+                            className="stage-marquee"
+                            pointerEvents="none"
+                            x={Math.min(select.marquee.x0, select.marquee.x1)}
+                            y={Math.min(select.marquee.y0, select.marquee.y1)}
+                            width={Math.abs(select.marquee.x1 - select.marquee.x0)}
+                            height={Math.abs(select.marquee.y1 - select.marquee.y0)}
+                        />
                     ) : null}
                 </svg>
             )}

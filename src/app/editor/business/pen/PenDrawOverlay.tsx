@@ -16,11 +16,18 @@
  *      ★坐标换算不用改：屏幕→图像像素走 getScreenCTM()，CTM 会自动吸收 viewBox 变化。
  */
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import { V } from "@/shared/scopes";
-import { ContourPreview, type ContourPreviewFrame } from "../contour/ContourPreview";
+import { ContourPreview, type ContourPreviewFrame, type ContourSelectInteraction } from "../contour/ContourPreview";
+import { contourVisible } from "../contour/render";
+import { contourIsClosed } from "../contour/writeback";
+import type { ContourData } from "../contour/algo/contourPipeline";
 import type { PenController } from "./usePenTool";
 import { StageToolbar } from "../stageChrome/StageToolbar";
+import { useStageSelection } from "../stageChrome/useStageSelection";
+import { applyItemClick, applyMarquee, primaryIdOf } from "../stageChrome/stageSelection";
+import { contoursInRect, hitRadius, pickContourObjectAt, type ContourPick } from "./hitTest";
+import { penAnchorsOf } from "./commitContour";
 import { SHAPE_OPTIONS } from "./shapeAnchors";
 import { PEN_NIB_PATH } from "@/shared/penIcon";
 import { penShapeIconSvg } from "@/shared/penShapeIcons";
@@ -32,6 +39,12 @@ type Props = {
     pen: PenController;
     note?: string;
     onClose: () => void;
+    /** 当前选中的轮廓（列表与画布共用，走 contourNode.selectContour） */
+    activeId?: string | null;
+    /** ★ GB-16 P6 联动高亮：绑了同一行的轮廓 */
+    linkedIds?: ReadonlySet<string>;
+    /** 画布点选 → 列表同步 + 联动高亮。面板内切到选择档时不要改 doc.tool，否则面板会关。 */
+    onSelect?: (id: string) => void;
 };
 
 /** 缩放范围（相对"整图铺满"的倍数）*/
@@ -48,7 +61,7 @@ const WHEEL_RATE = 0.0015;
  */
 type Camera = { cx: number; cy: number; scale: number };
 
-export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose }: Props) {
+export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose, activeId = null, linkedIds, onSelect }: Props) {
     /* 形状弹出菜单（源码 shapeMenuOpen）。hook 必须在下面的 early return 之前 */
     const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
 
@@ -64,6 +77,27 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
     const spaceHeldRef = useRef(false);
 
     const frame = frames.find((f) => f.id === activeFrameId) ?? frames[0] ?? null;
+    const selection = useStageSelection({ resetKey: open ? (activeFrameId ?? "none") : "closed" });
+    const selectDragRef = useRef<"marquee" | null>(null);
+    const selectAdditiveRef = useRef(false);
+    const onSelectRef = useRef(onSelect);
+    onSelectRef.current = onSelect;
+    const activeIdRef = useRef(activeId);
+    activeIdRef.current = activeId;
+    const candidates: readonly ContourPick[] = useMemo(() => {
+        const list = (frame?.contours ?? []) as ContourData[];
+        return list
+            .filter((c) => contourVisible(c) && c.id)
+            .map((c) => ({ id: c.id, points: penAnchorsOf(c), closed: contourIsClosed(c) }));
+    }, [frame]);
+    const candidatesRef = useRef(candidates);
+    candidatesRef.current = candidates;
+
+    const emitPrimary = (ids: ReadonlySet<string>) => {
+        const primary = primaryIdOf(ids, activeIdRef.current);
+        if (primary) onSelectRef.current?.(primary);
+    };
+
     const W = Number(frame?.imageWidth) || 0;
     const H = Number(frame?.imageHeight) || 0;
 
@@ -123,14 +157,14 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
     );
 
     /**
-     * 中键 / 空格按住 → 平移（左键留给绘制）。
+     * 中键 / 空格按住 → 平移（左键留给当前工具：绘制或选择）。
      * ★挂在 capture 阶段并 stopPropagation：否则子层（ContourPreview 的 SVG）先收到按下，
      *   空格+左键会在平移的同时落一个锚点。
      */
     /* panning 用 state：光靠 ref 不会触发重渲染，抓手指针就不会变 */
     const [panning, setPanning] = useState(false);
     const onPointerDown = (e: ReactPointerEvent) => {
-        /* 只有中键，或"按住空格 + 左键"才平移；单纯左键一律交给钢笔/形状 */
+        /* 只有中键，或"按住空格 + 左键"才平移；单纯左键交给当前工具 */
         const isPan = e.button === 1 || (e.button === 0 && spaceHeldRef.current);
         if (!isPan) return;
         e.preventDefault();
@@ -168,6 +202,16 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
     penRef.current = pen;
     const onCloseRef = useRef(onClose);
     onCloseRef.current = onClose;
+
+    /* 每次打开面板：默认仍是绘制（决定 1）；选中跟列表当前条对齐。 */
+    useEffect(() => {
+        if (!open) return;
+        penRef.current.setTool("draw");
+        selection.setSelected(activeIdRef.current ? new Set([activeIdRef.current]) : new Set());
+        selection.setHoverId(null);
+        selectDragRef.current = null;
+    }, [open, selection.setSelected, selection.setHoverId]);
+
     useEffect(() => {
         if (!open) return;
         const isTyping = (t: EventTarget | null) =>
@@ -197,20 +241,35 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                 return;
             }
             const mod = e.ctrlKey || e.metaKey;
-            /* M = 编辑锚点、P = 绘制（用户 2026-11-26 定 M）*/
+            /* V = 选择、P = 绘制、M = 编辑锚点。切工具不改 doc.tool，免得面板因 penActive 关掉。 */
+            if (!mod && !e.altKey && (e.key === "v" || e.key === "V")) {
+                e.preventDefault();
+                p.setTool("select");
+                return;
+            }
             if (!mod && !e.altKey && (e.key === "m" || e.key === "M")) {
                 e.preventDefault();
-                p.setMode("edit");
+                p.setTool("edit");
                 return;
             }
             if (!mod && !e.altKey && (e.key === "p" || e.key === "P")) {
                 e.preventDefault();
-                p.setMode("draw");
+                p.setTool("draw");
+                return;
+            }
+            /* 选择档：第一次 Esc 取消选中，再按一次关面板；Delete 留给 P3，不要交给绘制状态机。 */
+            if (p.tool === "select") {
+                if (e.key === "Escape") {
+                    e.preventDefault();
+                    if (selection.selectedRef.current.size) selection.clear();
+                    else onCloseRef.current();
+                }
                 return;
             }
             const r = p.onKey({ key: e.key, shift: e.shiftKey, mod });
             if (r.handled) e.preventDefault();
             if (r.idleEsc) onCloseRef.current();
+            else if (e.key === "Escape" && r.handled && !p.isBusy()) p.setTool("select");
         };
         const onKeyUp = (e: KeyboardEvent) => {
             if (isTyping(e.target)) return;
@@ -246,25 +305,74 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
         });
     };
 
+    const selectInteract: ContourSelectInteraction = {
+        selectedIds: selection.selected,
+        hoverId: selection.hoverId,
+        marquee: selection.marquee,
+        onDown: (pt, mods, unitPerScreenPx) => {
+            const id = pickContourObjectAt(candidatesRef.current, pt, hitRadius(1 / Math.max(unitPerScreenPx, 1e-6)));
+            if (id) {
+                selectDragRef.current = null;
+                selection.clickItem(id, mods.shift);
+                emitPrimary(applyItemClick(selection.selectedRef.current, id, mods.shift));
+                return;
+            }
+            selectAdditiveRef.current = mods.shift;
+            selectDragRef.current = "marquee";
+            selection.beginMarquee(pt.x, pt.y);
+        },
+        onMove: (pt, _mods, unitPerScreenPx) => {
+            if (selectDragRef.current === "marquee") {
+                selection.moveMarquee(pt.x, pt.y);
+                return;
+            }
+            const id = pickContourObjectAt(candidatesRef.current, pt, hitRadius(1 / Math.max(unitPerScreenPx, 1e-6)));
+            selection.setHoverId(id);
+        },
+        onUp: (pt, _mods, unitPerScreenPx) => {
+            if (selectDragRef.current !== "marquee") return;
+            selectDragRef.current = null;
+            const start = selection.marqueeStart();
+            const hits = start ? contoursInRect(candidatesRef.current, { x: start.x, y: start.y }, pt) : [];
+            const threshold = 3 * Math.max(unitPerScreenPx, 1e-6);
+            const next = applyMarquee(selection.selectedRef.current, hits, selectAdditiveRef.current, selection.marqueeMoved(), threshold);
+            selection.commitMarquee(hits, selectAdditiveRef.current, threshold);
+            emitPrimary(next);
+        },
+        onDblClick: (pt, unitPerScreenPx) => {
+            const id = pickContourObjectAt(candidatesRef.current, pt, hitRadius(1 / Math.max(unitPerScreenPx, 1e-6)));
+            if (!id) return;
+            selection.clickItem(id, false);
+            emitPrimary(new Set([id]));
+            penRef.current.setTool("edit", { targetId: id, stayOnBlock: true });
+        },
+    };
+
     const shortcutText = (
-        (pen.mode === "edit"
-            ? pen.draft.targetId
-                ? "点锚点 = 选中（Shift 多选）· 拖空白 = 框选 · 点线段 = 加点 · 双击锚点 = 尖角/平滑 · Alt 拖柄 = 断开 · Delete = 删点 · 方向键 = 微调 · Ctrl+Z 撤销 / Ctrl+Shift+Z 重做 · Esc = 结束并保留"
-                : "点一条轮廓开始编辑（锁定 / 带孔 / 布尔组的不能编辑）· P = 回到绘制 · Esc = 退出"
-            : pen.shapeType === null
-              ? "点 = 尖角点 · 拖 = 曲线（Alt 断开手柄 · 空格移点）· 点回起点 = 闭合 · 双击/回车/Esc = 完成并保留 · Backspace = 撤一个点 · Ctrl 拖 = 移已放的点 · M = 编辑锚点"
-              : "拖动 = 画形状（松手完成）· 原地单击 = 默认尺寸 · Esc = 放弃")
+        (pen.tool === "select"
+            ? "单击选中 · Shift 加选 · 拖空白框选 · 双击进入编辑锚点 · V 选择 / P 绘制 / M 编辑锚点 · Esc = 取消选中，再按关面板"
+            : pen.mode === "edit"
+              ? pen.draft.targetId
+                  ? "点锚点 = 选中（Shift 多选）· 拖空白 = 框选 · 点线段 = 加点 · 双击锚点 = 尖角/平滑 · Alt 拖柄 = 断开 · Delete = 删点 · 方向键 = 微调 · Ctrl+Z 撤销 / Ctrl+Shift+Z 重做 · Esc = 结束并保留"
+                  : "点一条轮廓开始编辑（锁定 / 带孔 / 布尔组的不能编辑）· P = 回到绘制 · Esc = 退出"
+              : pen.shapeType === null
+                ? "点 = 尖角点 · 拖 = 曲线（Alt 断开手柄 · 空格移点）· 点回起点 = 闭合 · 双击/回车/Esc = 完成并保留 · Backspace = 撤一个点 · Ctrl 拖 = 移已放的点 · V = 选择 · M = 编辑锚点"
+                : "拖动 = 画形状（松手完成）· 原地单击 = 默认尺寸 · Esc = 放弃")
         + " · 滚轮 = 缩放 · 中键/空格拖 = 平移 · 适应窗口 / ± 在顶栏"
     );
     const shortHint = pen.draft.notice
         ? pen.draft.notice
-        : pen.mode === "edit"
-          ? pen.draft.targetId
-              ? "点锚点编辑 · Esc 结束并保留"
-              : "点一条轮廓开始编辑 · P 回到绘制"
-          : pen.shapeType === null
-            ? "点击加锚点 · 拖出曲线 · Esc 结束并保留"
-            : "拖动画形状 · Esc 放弃";
+        : pen.tool === "select"
+          ? (selection.selected.size
+                ? `已选 ${selection.selected.size} 条 · 拖空白框选 · 双击改锚点`
+                : "单击选中 · 拖空白框选 · 双击改锚点")
+          : pen.mode === "edit"
+            ? pen.draft.targetId
+                ? "点锚点编辑 · Esc 结束并保留"
+                : "点一条轮廓开始编辑 · P 回到绘制"
+            : pen.shapeType === null
+              ? "点击加锚点 · 拖出曲线 · Esc 结束并保留"
+              : "拖动画形状 · Esc 放弃";
 
     if (!open) return null;
 
@@ -314,14 +422,16 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                 title="钢笔"
                 status={note}
                 tools={{
-                    value: pen.mode,
+                    value: pen.tool,
                     options: [
+                        { id: "select", label: "选择", title: "选择工具（V）" },
                         { id: "draw", label: "绘制", title: "钢笔绘制（P）" },
                         { id: "edit", label: "编辑锚点", title: "编辑已有轮廓的锚点（M）" },
                     ],
-                    onChange: (id) => pen.setMode(id as "draw" | "edit"),
+                    onChange: (id) => pen.setTool(id as "select" | "draw" | "edit"),
                 }}
                 extras={
+                    pen.tool === "draw" ? (
                     <>
                         <div className="pen-draw-shape" {...V}>
                             <button
@@ -394,6 +504,7 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                             </label>
                         ) : null}
                     </>
+                    ) : null
                 }
                 shortcuts={shortcutText}
                 zoom={{
@@ -438,8 +549,10 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                 <ContourPreview
                     frames={frames}
                     activeFrameId={activeFrameId}
-                    activeId={null}
+                    activeId={activeId}
+                    linkedIds={linkedIds}
                     pen={pen}
+                    select={pen.tool === "select" ? selectInteract : null}
                     view={view}
                     frameHeight={size.h > 0 ? size.h - 18 : 480}
                 />

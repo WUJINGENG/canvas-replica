@@ -129,7 +129,10 @@ function StageShortcuts({ children }: { children: ReactNode }) {
             if (!boxRef.current?.contains(event.target as Node)) setOpen(false);
         };
         const onKey = (event: KeyboardEvent) => {
-            if (event.key === "Escape") setOpen(false);
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            setOpen(false);
         };
         document.addEventListener("pointerdown", onDoc);
         window.addEventListener("keydown", onKey);

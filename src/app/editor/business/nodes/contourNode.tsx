@@ -319,7 +319,10 @@ export function ContourNode({ node }: NodeBodyProps) {
         preferredEditId: activeId,
     });
     const penSelected = (doc.selectedIds ?? []).includes(node.id);
-    /** 三条件同时成立才进入绘制态：工具=钢笔、本卡被选中、可编辑且有当前帧 */
+    /**
+     * 三条件同时成立才进入绘制态：工具=钢笔、本卡被选中、可编辑且有当前帧。
+     * 面板内切到「选择」只改 pen.tool，不改 doc.tool —— 否则 penActive 变 false，面板会消失。
+     */
     const penActive = doc.tool === "pen" && penSelected && editable && !!activeFrame;
 
     const patchOne = (id: string, patch: ContourPropPatch) => {
@@ -1252,6 +1255,9 @@ export function ContourNode({ node }: NodeBodyProps) {
             open={penActive}
             frames={previewFrames}
             activeFrameId={activeFrame?.id ?? null}
+            activeId={activeId}
+            linkedIds={linkedContourIds}
+            onSelect={editable ? selectContour : undefined}
             pen={pen}
             note={frames.length > 1 ? `共 ${frames.length} 帧 · 正在画当前帧` : undefined}
             onClose={() => doc.changeTool("select")}
