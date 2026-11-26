@@ -8,11 +8,13 @@
  *
  * ══════════ 断线怎么清（不写清理代码）══════════
  *   · 底图线断 → 该来源的 identity 不在 sources 里 → 帧不在结果里 → 几何消失
- *   · 核对表线断 → 它的行 identity 不在 sources 里 → 绑定的 partRowId 不在活行集合里 → 绑定清掉
- *   · **几何提取不再自动**（2026-11-16 口径定稿）：本派生只建帧与清绑定，
+ *   · 核对表线断 / 行重新识别换号 → **绑定不动**（★ GB-16 P2）：partRowId 是用户的劳动成果，
+ *     不是派生物。行不在时由 row-binding.bindingStateOf 判成「失效」显示在卡上（并给出建议改绑），
+ *     由用户改绑或解绑 —— 本派生不再有任何删绑定的代码。
+ *   · **几何提取不再自动**（2026-11-16 口径定稿）：本派生只建帧，
  *     不声明 extract-contours 任务 —— 提取由用户在轮廓卡上点「提取轮廓」触发。
  */
-import { businessOf, withBusiness } from "../../types";
+import { businessOf } from "../../types";
 import { frameIdOf, framesOf, withSources } from "../../contour/frames";
 import type { BusinessContourSource } from "../../types";
 import { registerDeriver, type Deriver } from "../derive";
@@ -63,71 +65,27 @@ const derive: Deriver = (node, sources, _ctx) => {
      *   合成帧（没有底图、按用料表行生成矩形）不由图片派生，
      *   而 `withSources` 只按 sources 重建帧集合 → 不处理就会被整帧丢掉。
      *
-     *   规则：**只要上游还有 rows 来源，就把已存在的合成帧来源重新声明一次**。
-     *     · 用料表还在  → 帧还在（轮廓与用户手改全部保留）
-     *     · 用料表线断开 → 不再声明 → 帧按既有身份规则自动消失（不写清理代码）
+     *   规则：**已存在的合成帧来源总是重新声明一次**。
+     *   ★ GB-16 P2 改口径（绑定不丢）：以前「用料表线断开 → 帧自动消失」，拔一下线就把用户按行生成、
+     *     手改过、绑好的轮廓整帧清零 —— 合成帧是用户点按钮造的，不是底图派生物，不该随线消失。
+     *     现在线断了帧还在，绑定在卡上判「失效」（row-binding.bindingStateOf），由用户改绑/接回/删除。
+     *     （底图帧不变：换图 = 换身份 = 旧帧作废，那是坐标系决定的。）
      *   ★注意：这里只是"重新声明身份"，**不生成任何轮廓** ——
      *     矩形由卡片上的按钮生成（用户选 B：按钮触发，不自动改数据）。
      */
-    const hasRowSource = sources.some((s) => s.sourceKind === "rows");
-    if (hasRowSource) {
-        for (const frame of framesOf(businessOf(node)?.contour)) {
-            const src = frame.source;
-            if (!src?.synthetic) continue;
-            /* 已经因为图片来源而存在的就别重复加 */
-            if (!imageSources.some((s) => frameIdOf(s) === frame.id)) imageSources.push(src);
-        }
+    for (const frame of framesOf(businessOf(node)?.contour)) {
+        const src = frame.source;
+        if (!src?.synthetic) continue;
+        /* 已经因为图片来源而存在的就别重复加 */
+        if (!imageSources.some((s) => frameIdOf(s) === frame.id)) imageSources.push(src);
     }
 
     const adopted = withSources(node, imageSources);
 
-    /* ② 行来源 → 绑定：partRowId 必须来自"当前活着的来源行"，否则清掉 */
-    /**
-     * ★2026-11-14：这里原来还带 `|| s.sourceKind === "dxf"`，**已删**。
-     *
-     * 它是空转：dxf 的 identity 是整张图纸的 sha（producers.ts:106），
-     * 而轮廓绑定的 partRowId 是行级 rid（review.ts:74 用 ridOfTaskRow(sha, index) 生成），
-     * 两者永远对不上 → 加不加这句，清理结果一样。
-     *
-     * 为什么要删而不留：它害我误判过一次（以为"轮廓卡支持 DXF"，
-     * 于是给 accepts 和连线菜单补了 DXF 入口，实际那条路什么都不干）。
-     * 无用的分支就是误导源 —— 本项目原则：多余就删，不留"能跑但没用"的结构。
-     */
-    /*
-     * ★ 2026-11-24 活着的身份 = 行 rid ∪ 零件身份（partKey）。
-     *   拆分行合件后轮廓绑的是零件身份（= 原行 rid）；用户删掉原行、留下拆出来的行时，
-     *   这个零件还在 → 绑定必须保留（用户口径「删掉其中一行，剩下的照样合计」）。
-     */
-    const aliveRowIds = new Set<string>();
-    for (const s of sources) {
-        if (s.sourceKind !== "rows") continue;
-        aliveRowIds.add(s.identity);
-        const partKey = String((s.payload as { partKey?: string } | undefined)?.partKey ?? "");
-        if (partKey) aliveRowIds.add(partKey);
-    }
-    let next = adopted.node;
-    const frames = framesOf(businessOf(next)?.contour);
-    let bindingsChanged = false;
-    const framesAfter = frames.map((frame) => {
-        const contours = (frame.contours ?? []).map((c) => {
-            const partRowId = String((c as { partRowId?: string }).partRowId ?? "");
-            if (!partRowId || aliveRowIds.has(partRowId)) return c;
-            // 来源行已不在 → 这一格绑定随来源消失（几何本身不动，它来自底图那条线）
-            bindingsChanged = true;
-            const { partRowId: _drop, ...rest } = c as { partRowId?: string } & Record<string, unknown>;
-            void _drop;
-            return rest as typeof c;
-        });
-        return { ...frame, contours };
-    });
-    if (bindingsChanged) {
-        next = withBusiness(next, {
-            contour: { ...(businessOf(next)?.contour ?? {}), frames: framesAfter } as never,
-        });
-    }
+    const next = adopted.node;
 
     /*
-     * ③ ★ 2026-11-16 口径定稿（用户：「提取轮廓也改为用户手动点击，语义统一」）
+     * ② ★ 2026-11-16 口径定稿（用户：「提取轮廓也改为用户手动点击，语义统一」）
      *   原来这里会为"有底图但还没有几何"的帧声明 extract-contours 任务，
      *   引擎拿去异步解码 → 表现为"连上模板图片，轮廓自己就出来了"。
      *

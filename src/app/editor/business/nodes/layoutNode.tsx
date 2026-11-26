@@ -208,6 +208,22 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const invertRows = (bucketKey: string, allRids: readonly string[]) =>
         applyRowSelection(bucketKey, invertBucketRows(businessOf(node)?.layout?.rowSelection, bucketKey, allRids));
 
+    /**
+     * ★ GB-16 P2 几何冲突时选用哪一份（用户 D3）。键 = 零件身份，同零件的拆分行一起生效。
+     *   与改勾选同一条规矩：几何变了，该桶旧结果不再代表现在的零件 → 连带作废。
+     */
+    const pickGeometry = (bucketKey: string, key: string, candidateId: string) => {
+        if (!editable) return;
+        doc.updateNode(node.id, (n) => {
+            const prev = businessOf(n)?.layout ?? {};
+            const nextResults = { ...(prev.results ?? {}) };
+            if (nextResults[bucketKey]) delete nextResults[bucketKey];
+            return withBusiness(n, {
+                layout: { ...prev, geometryPick: { ...(prev.geometryPick ?? {}), [key]: candidateId }, results: nextResults },
+            });
+        });
+    };
+
     const patch = (p: Partial<BusinessLayoutParams>) => {
         if (!editable) return;
         doc.updateNode(node.id, (n) =>
@@ -418,10 +434,12 @@ export function LayoutNode({ node }: NodeBodyProps) {
      * 找不到就是缺（常见原因：名称有空格/全角/后缀差异，或 DXF 里确实没这个件）。
      */
     const missingParts = (group?.parts ?? []).filter((p) => !p.points);
+    /** ★ GB-16 P2 几何冲突、还没选用哪一份的（单独说，别报成"名称对不上"）*/
+    const missingConflict = missingParts.filter((p) => p.missingReason === "conflict");
     /** ① 名称为空的（核对表第 3 列没填）→ 永远匹配不到几何 */
-    const missingNoName = missingParts.filter((p) => !p.name);
+    const missingNoName = missingParts.filter((p) => !p.name && p.missingReason !== "conflict");
     /** ② 有名称但在 DXF 里找不到同名件的 */
-    const missingNoMatch = missingParts.filter((p) => !!p.name);
+    const missingNoMatch = missingParts.filter((p) => !!p.name && p.missingReason !== "conflict");
     /** 有几何、真能排的零件数 */
     const usableCount = (group?.parts.length ?? 0) - missingParts.length;
 
@@ -956,6 +974,22 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                         ⚠ {model.unboundContours} 条轮廓未绑定核对表行 → 不参与排样（去轮廓卡「部件 · 绑定行」指定）
                                     </div>
                                 ) : null}
+                                {model.foreignContours.length > 0 ? (
+                                    <div
+                                        className="layout-skip-hint"
+                                        style={{ fontSize: 12, opacity: 0.8, padding: "2px 0 6px", color: "var(--status-warn, #b45309)" }}
+                                        title={
+                                            "这些轮廓绑的行不在本卡收到的核对表/用料表里（换了表、删了行或连线断了）。\n" +
+                                            model.foreignContours
+                                                .map((f) => `· ${doc.allNodes().find((n) => n.id === f.nodeId)?.title || "轮廓卡"}：${f.count} 条`)
+                                                .join("\n") +
+                                            "\n绑定不会被自动清掉；到轮廓卡点「接回」或在「部件 · 绑定行」改绑。"
+                                        }
+                                        {...V}
+                                    >
+                                        ⚠ {model.foreignContours.reduce((a, f) => a + f.count, 0)} 条轮廓绑的行不在本表 → 不参与排样
+                                    </div>
+                                ) : null}
                                 {model.skippedRows.wood + model.skippedRows.unnested > 0 ? (
                                     <div
                                         className="layout-skip-hint"
@@ -1024,13 +1058,15 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             return (
                                             <div
                                                 key={part.rid}
-                                                className={`layout-part-row${part.points ? "" : " is-missing"}${sizeWarn ? " is-size-warn" : ""}${picked ? "" : " is-off"}`}
+                                                className={`layout-part-row${part.points ? "" : " is-missing"}${part.conflict ? " is-conflict" : ""}${sizeWarn ? " is-size-warn" : ""}${picked ? "" : " is-off"}`}
                                                 title={
                                                     picked
                                                         ? part.points
                                                             ? `${part.name || "(未命名)"} · ${part.size || "无尺寸"}${sizeWarn ? ` · ${sizeWarn}（按几何排；去轮廓卡修轮廓或改行）` : ""} · 勾上=参与本次排样与反写`
                                                             : `${part.name || "(未命名)"} · 缺几何（${
-                                                                  part.missingReason === "hidden"
+                                                                  part.missingReason === "conflict"
+                                                                    ? `对上 ${part.conflict?.options.length ?? 0} 份几何，在右侧选用哪一份`
+                                                                    : part.missingReason === "hidden"
                                                                       ? "绑定的轮廓被隐藏，在轮廓卡里取消隐藏即可"
                                                                       : part.missingReason === "unbound"
                                                                         ? "没有轮廓绑定这一行，去轮廓卡「绑定行」里选上"
@@ -1078,6 +1114,25 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                                 <b {...V}>{part.name || "(未命名)"}</b>
                                                 <em {...V}>{`${part.size || "—"}${sizeWarn ? " ⚠" : ""}`}</em>
                                                 <span {...V}>×{part.qty}</span>
+                                                {part.conflict ? (
+                                                    <select
+                                                        className="layout-part-pick"
+                                                        value={part.conflict.picked ?? ""}
+                                                        disabled={!editable}
+                                                        title="同一零件对上多份几何：选用哪一份（同零件的拆分行一起生效；改了会作废该桶已排结果）"
+                                                        onChange={(e) => pickGeometry(pickerGroup.key, part.conflict!.key, e.target.value)}
+                                                        {...V}
+                                                    >
+                                                        <option value="" disabled>
+                                                            {`冲突 ${part.conflict.options.length} 份·选一份`}
+                                                        </option>
+                                                        {part.conflict.options.map((o) => (
+                                                            <option key={o.id} value={o.id}>
+                                                                {o.label}
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                ) : null}
                                             </div>
                                             );
                                         })}
@@ -1112,7 +1167,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
                           : !model.hasRows
                             ? "连核对表与 DXF/轮廓后开始排版"
                             : missing > 0
-                              ? missingNoName.length && !missingNoMatch.length
+                              ? missingConflict.length
+                                  ? `${missingConflict.length} 种几何冲突：同一零件对上多份几何，去零件列表里选用哪一份`
+                                  : missingNoName.length && !missingNoMatch.length
                                   ? `${missing} 种缺几何：核对表「子部件名称」列（第 3 列）未填`
                                   : missingNoMatch.length && !missingNoName.length
                                     ? `${missing} 种缺几何：${missingNoMatch

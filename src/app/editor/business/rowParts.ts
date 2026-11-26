@@ -58,7 +58,7 @@ const cell = (row: PartSourceRow, col: number) => String(row.c?.[col] ?? "").tri
 /** 判"同一个零件"的三列：名称 + 子部件名称 + 尺寸 */
 const sameIdentityCells = (a: PartSourceRow, b: PartSourceRow) =>
     cell(a, COL.name) === cell(b, COL.name) && cell(a, COL.subPart) === cell(b, COL.subPart) && cell(a, COL.size) === cell(b, COL.size);
-/** 老数据推断的三项：文字框 + 子部件名称 + 尺寸 */
+/** 文字框键（规则 3 老数据推断：文字框 + sameIdentityCells 三列）*/
 const boxKeyOf = (row: PartSourceRow) => {
     const box = normalizeBox(row.box);
     return box ? box.join(",") : "";
@@ -73,7 +73,9 @@ const isUserMadeRow = (row: PartSourceRow) =>
  * 规则（依次判，命中即停）：
  *   1. 有 splitOf 且原行还在：三列一致 → 归原行的零件；不一致 → 独立（自己的 rid）
  *   2. 有 splitOf 但原行已删：三列与同一 splitOf 的兄弟一致 → 沿用 splitOf；否则独立
- *   3. 没有 splitOf、是用户造的行、有文字框：与**前面**某行 文字框+子部件+尺寸 全同 → 推断归那行的零件
+ *   3. 没有 splitOf、是用户造的行、有文字框：与**前面**某行 文字框 + 三列（名称/子部件/尺寸）全同 → 推断归那行的零件
+ *      ★ GB-16 P2：以前只比 文字框+子部件+尺寸、不比物料名称 → 换了料的复制行被并进原零件（料种都不同，
+ *        进不了同一个桶）；现在与规则 1/2 同一个 sameIdentityCells 判据（check:boxborrow A7）。
  *   4. 其余：自己的 rid
  */
 export function rowPartsOf(rows: readonly PartSourceRow[]): Map<string, RowPartInfo> {
@@ -96,7 +98,7 @@ export function rowPartsOf(rows: readonly PartSourceRow[]): Map<string, RowPartI
         } else if (!splitOf && isUserMadeRow(row)) {
             const key = boxKeyOf(row);
             const twin = key
-                ? earlier.find((r) => boxKeyOf(r) === key && cell(r, COL.subPart) === cell(row, COL.subPart) && cell(r, COL.size) === cell(row, COL.size))
+                ? earlier.find((r) => boxKeyOf(r) === key && sameIdentityCells(r, row))
                 : undefined;
             if (twin) info = { partKey: out.get(twin.rid)?.partKey ?? twin.rid, inferred: true };
         }

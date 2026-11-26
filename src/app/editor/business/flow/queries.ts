@@ -303,13 +303,21 @@ export type LayoutPart = {
      *   unbound = 几何来自轮廓，但没有轮廓绑定这一行
      *   noMatch = 只有 DXF，按「子部件名称」没对上
      *   uncalibrated = ★ GB-16 绑着轮廓，但本图没校准、行里也读不出尺寸 → 不知道多大，不能排（绝不把像素当 mm）
+     *   conflict = ★ GB-16 P2 匹配到多份几何、还没选用哪一份（见 conflict）
      */
-    missingReason?: "hidden" | "unbound" | "noMatch" | "uncalibrated";
+    missingReason?: "hidden" | "unbound" | "noMatch" | "uncalibrated" | "conflict";
     /**
      * ★ GB-16 几何尺寸与行尺寸的核对（只有轮廓几何才有；DXF 本身就是 mm，不核对）。
      *   超出容差只**标出来**，照常按几何排（几何是尺寸唯一来源）。
      */
     sizeCheck?: SizeCheck | null;
+    /**
+     * ★ GB-16 P2 几何冲突（用户 D3：标冲突，我选一条）：同一个零件匹配到多份几何
+     *   （几条轮廓绑同一行 / 同零件，或 DXF 里同名裁片多于一个）。
+     *   picked 为空 = 还没选 → 这件**不排**（missingReason = conflict，不按数组顺序偷偷挑一条）；
+     *   选择存在排版卡自己的 business.layout.geometryPick[key]。
+     */
+    conflict?: { key: string; options: Array<{ id: string; label: string }>; picked?: string };
 };
 
 /**
@@ -372,6 +380,11 @@ export type LayoutModel = {
      *   卡片必须显示它：静默少零件比报错难查。
      */
     unboundContours: number;
+    /**
+     * ★ GB-16 P2 绑的是**别的表的行**的轮廓（partRowId 非空，但不在本卡收到的行里），按轮廓卡分组。
+     *   它们不参与排版；以前不计数，用户以为都进了排版。只用本卡口上收到的数据算，不穿透。
+     */
+    foreignContours: Array<{ nodeId: string; count: number }>;
     /** 有没有收到行数据（核对表）*/
     hasRows: boolean;
     /** 有没有收到几何（DXF 裁片 / 轮廓）*/
@@ -379,6 +392,21 @@ export type LayoutModel = {
     /** 几何来源类型，供卡片提示 */
     geometryFrom: "none" | "dxf" | "contour" | "mixed";
 };
+
+/**
+ * ★ GB-16 P2 绑的是别的表的行的轮廓（按轮廓卡计数）。
+ *   本卡没收到任何行时不算（那是「没接表」，卡上另有提示），避免把全部轮廓都报成外表。
+ */
+function foreignContoursOf(
+    bound: ReadonlyArray<{ nodeId: string; rid: string }>,
+    rowKeys: ReadonlySet<string>,
+    hasRows: boolean,
+): Array<{ nodeId: string; count: number }> {
+    if (!hasRows) return [];
+    const byNode = new Map<string, number>();
+    for (const b of bound) if (!rowKeys.has(b.rid)) byNode.set(b.nodeId, (byNode.get(b.nodeId) ?? 0) + 1);
+    return [...byNode].map(([nodeId, count]) => ({ nodeId, count }));
+}
 
 /**
  * 排版派生模型：**分类 → 零件列表**。
@@ -411,16 +439,22 @@ export function layoutModelOf(
     const geoSources = sourcesAtPortOf(nodes, connections, nodeId, "parts");
 
     /* ① 几何索引：片名 → 点集（DXF 优先；轮廓的像素坐标暂不换算，见下）*/
-    const geoByName = new Map<string, { points: Array<[number, number]>; pieceKey?: string }>();
+    /** ★ GB-16 P2：同名多份都收（不再第一条胜出），多于一份 = 冲突，由用户选 */
+    type DxfGeo = { id: string; label: string; points: Array<[number, number]>; pieceKey?: string };
+    const geoByName = new Map<string, DxfGeo[]>();
     /**
      * ★ 行身份 → 几何（轮廓专用，2026-11-11）。
      *
      * 为什么需要第二张索引：轮廓的 label 默认是"轮廓 1/2/…"、partName 常为空，
      *   按名称匹配 100% 对不上核对表 → 全部 missingGeo。
      *   而每条轮廓都记着它绑定的**核对表行身份**（partRowId，见 contour/row-binding.ts），
-     *   用它匹配才是可靠的（而且断线时 deriver 会清掉 partRowId，天然的失效机制）。
+     *   用它匹配才是可靠的。★ GB-16 P2：断线不再清 partRowId —— 指向本卡没有的行的轮廓记进 foreignContours。
+     *   同一行身份的轮廓**全收**（不再第一条胜出），多于一条 = 冲突，由用户选。
      */
-    const geoByRid = new Map<string, { contour: ContourData; mmPerPx: number }>();
+    type ContourGeo = { contour: ContourData; mmPerPx: number };
+    const geoByRid = new Map<string, ContourGeo[]>();
+    /** 绑了行身份的轮廓（按轮廓卡），行收齐后用来数「绑的是别的表的行」*/
+    const boundContours: Array<{ nodeId: string; rid: string }> = [];
     let sawDxf = false;
     let sawContour = false;
     /** ★ 2026-11-16：未绑定行身份的轮廓条数（它们不参与排样，必须报给界面）*/
@@ -430,12 +464,14 @@ export function layoutModelOf(
     for (const s of geoSources) {
         if (s.sourceKind === "dxf") {
             const payload = s.payload as { parts?: Array<{ pieceName?: string; points?: Array<[number, number]> }> };
-            for (const part of payload.parts ?? []) {
+            (payload.parts ?? []).forEach((part, i) => {
                 const name = String(part?.pieceName ?? "").trim();
                 const points = part?.points;
-                if (!name || !Array.isArray(points) || points.length < 3) continue;
-                if (!geoByName.has(name)) geoByName.set(name, { points });
-            }
+                if (!name || !Array.isArray(points) || points.length < 3) return;
+                const list = geoByName.get(name) ?? [];
+                list.push({ id: `dxf:${s.fromNodeId}:${s.identity}:${i}`, label: `${name}（DXF 第 ${i + 1} 片）`, points });
+                geoByName.set(name, list);
+            });
             if ((payload.parts ?? []).length) sawDxf = true;
         } else if (s.sourceKind === "parts") {
             /*
@@ -457,7 +493,12 @@ export function layoutModelOf(
                 if (!Array.isArray(c.points) || c.points.length < 3) continue;
                 seen += 1;
                 /* 行身份索引：核对表行的 rid → 这条轮廓（唯一可靠匹配）*/
-                if (rid && !geoByRid.has(rid)) geoByRid.set(rid, { contour: c, mmPerPx });
+                if (rid) {
+                    const list = geoByRid.get(rid) ?? [];
+                    list.push({ contour: c, mmPerPx });
+                    geoByRid.set(rid, list);
+                    boundContours.push({ nodeId: s.fromNodeId, rid });
+                }
                 /*
                  * ★ 2026-11-16 口径定稿（用户选「严」）：**轮廓不按名称回退进排样。**
                  *   按名称撞上会"看起来绑好了，实际没绑"（aiRead.ts:513：改名后反查就断）。
@@ -479,6 +520,12 @@ export function layoutModelOf(
      * 物料描述由 materialDescOf 产出（它按类别走不同规则：板材看板规格+厚度、
      *   海绵看 2000*v1*厚、其余取备注解析结果）—— 那是引擎的口径，搬自后端。
      */
+    /* 本卡自己的用户设定（排除桶 / 行勾选 / ★ GB-16 P2 冲突时选用哪份几何）*/
+    const self = nodes.find((n) => n.id === nodeId);
+    const selfBiz = businessOf(self ?? ({} as never))?.layout;
+    const geometryPick = selfBiz?.geometryPick ?? {};
+    /** 本卡收到的行身份（rid ∪ partKey）—— 数「绑的是别的表的行」的轮廓用 */
+    const rowKeys = new Set<string>();
     /** 按「桶键 + 行 rid」去重用的集合（见下方 group.rows 收集）*/
     const seenRowRids = new Set<string>();
     const groups = new Map<string, LayoutGroup>();
@@ -493,6 +540,8 @@ export function layoutModelOf(
         const rid = String(payload.rid ?? s.identity);
         /* ★ 2026-11-24 零件身份：拆分出来的行（4+2）共用原行那条轮廓的几何，数量各算各的 */
         const partKey = String(payload.partKey ?? "").trim();
+        rowKeys.add(rid);
+        if (partKey) rowKeys.add(partKey);
         const category = String(cells[COL.category] ?? "").trim() || "未分类";
         const name = String(cells[COL.name] ?? "").trim();
         /* 子部件名称：用来匹配几何（DXF 的 pieceName 写在这一列）*/
@@ -526,16 +575,30 @@ export function layoutModelOf(
          *   ② **子部件名称**（partName）—— DXF 的 pieceName 写在这一列
          * 都没有 → 该行算缺几何（不猜）
          */
-        const byRid = geoByRid.get(rid) ?? (partKey ? geoByRid.get(partKey) : undefined);
+        /*
+         * ★ GB-16 P2 候选几何：轮廓按 rid 与 partKey 收齐（同一条轮廓只算一次），没有轮廓才按名称找 DXF。
+         *   多于一份 = 冲突：用户选过（geometryPick[零件身份]）就用选中的，没选就**不排**（不按顺序偷偷挑）。
+         *   拆分行共用零件身份做键 → 选一次，同零件的几行一起生效。
+         */
+        const contourCands = [...(geoByRid.get(rid) ?? []), ...(partKey && partKey !== rid ? geoByRid.get(partKey) ?? [] : [])].filter(
+            (g, i, arr) => arr.findIndex((x) => x.contour.id === g.contour.id) === i,
+        );
+        const dxfCands = contourCands.length ? [] : partName ? geoByName.get(partName) ?? [] : [];
+        const options = contourCands.length
+            ? contourCands.map((g) => ({ id: `contour:${g.contour.id}`, label: String(g.contour.label || g.contour.partName || g.contour.id) }))
+            : dxfCands.map((g) => ({ id: g.id, label: g.label }));
+        const pickKey = partKey || rid;
+        const pickedId = options.length > 1 ? options.find((o) => o.id === geometryPick[pickKey])?.id : options[0]?.id;
+        const conflict = options.length > 1 ? { key: pickKey, options, ...(pickedId ? { picked: pickedId } : {}) } : undefined;
+        const byRid = contourCands.find((g) => `contour:${g.contour.id}` === pickedId);
+        const byName = dxfCands.find((g) => g.id === pickedId);
         /* 轮廓 → 真实形状：本图校准优先，否则按**这一行**的尺寸长边定比例，再核对短边 */
         const shaped = byRid ? partShapeOf(byRid.contour, { mmPerPx: byRid.mmPerPx, ref: rowSizeRefOf(cells) }) : null;
         const hit: { points: Array<[number, number]>; pieceKey?: string } | undefined = shaped
             ? shaped.ok
                 ? { points: shaped.shape.outer.map((p) => [p.x, p.y] as [number, number]) }
                 : undefined
-            : partName
-              ? geoByName.get(partName)
-              : undefined;
+            : byName;
 
         let group = groups.get(key);
         if (!group) {
@@ -555,11 +618,14 @@ export function layoutModelOf(
             points: hit ? hit.points : null,
             ...(hit?.pieceKey ? { pieceKey: hit.pieceKey } : {}),
             ...(shaped?.ok ? { sizeCheck: shaped.shape.check } : {}),
+            ...(conflict ? { conflict } : {}),
             ...(hit
                 ? {}
                 : {
                       missingReason:
-                          shaped && !shaped.ok && shaped.reason === "uncalibrated"
+                          conflict && !conflict.picked
+                            ? ("conflict" as const)
+                            : shaped && !shaped.ok && shaped.reason === "uncalibrated"
                             ? ("uncalibrated" as const)
                             : hiddenRids.has(rid) || (partKey && hiddenRids.has(partKey))
                               ? ("hidden" as const)
@@ -589,8 +655,6 @@ export function layoutModelOf(
      */
     const allGroups = [...groups.values()].sort((a, b) => a.category.localeCompare(b.category, "zh-CN"));
     /* 排除名单存在本节点自己的 business.layout 上（用户设定，落库；见 types.BusinessLayout）*/
-    const self = nodes.find((n) => n.id === nodeId);
-    const selfBiz = businessOf(self ?? ({} as never))?.layout;
     const excludedKeys = selfBiz?.excludedBuckets;
     const rowSelection = selfBiz?.rowSelection as RowSelection | undefined;
     /* 桶级排除后的全部桶（**行未裁剪**）：勾选器要用它列出所有候选行，
@@ -608,6 +672,7 @@ export function layoutModelOf(
         excludedGroups: allGroups.filter((g) => isExcluded(excludedKeys, g.key)),
         skippedRows: skipped,
         unboundContours,
+        foreignContours: foreignContoursOf(boundContours, rowKeys, hasRows),
         hasRows,
         hasGeometry: sawDxf || sawContour,
         geometryFrom,

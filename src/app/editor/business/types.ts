@@ -604,6 +604,12 @@ export type BusinessLayout = {
      *   去反写全桶 20 件 → 利用率虚高。删掉 = 下游自然消失。
      */
     rowSelection?: Record<string, readonly string[]>;
+    /**
+     * ★ GB-16 P2 几何冲突时用哪一份（用户 D3：标冲突，我选一条）。
+     *   键 = 零件身份（partKey，没拆过 = 行 rid）；值 = 候选 id（`contour:<轮廓id>` 或 `dxf:…`）。
+     *   唯一 owner：flow/queries.layoutModelOf 读；排版卡零件列表写。选中项不在候选里 = 视同没选。
+     */
+    geometryPick?: Record<string, string>;
     /** 手导容器轮廓（可多张） */
     containers?: BusinessLayoutContainer[];
     /**

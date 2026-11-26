@@ -108,7 +108,8 @@ function bindText(contour: ContourData, rows: Parameters<typeof bindingStateOf>[
     const state = bindingStateOf(contour, rows);
     const stored = Number(contour.copyCount ?? 1) || 1;
     if (state.state === "unbound") return { text: "未配对", tone: "muted", qty: stored };
-    if (state.state === "stale") return { text: "行已失效", tone: "warn", qty: stored };
+    /* ★ GB-16 P2 绑定不随断线消失：失效照实显示；能按内容找到唯一的新行时提示「可接回」*/
+    if (state.state === "stale") return { text: state.suggestion ? "行已失效·可接回" : "行已失效", tone: "warn", qty: stored };
     /* ★ 2026-11-24 隐藏的轮廓不进排样（flow/queries.layoutModelOf：visible=false 直接跳过）→ 不能显示成普通「已绑」 */
     if (contour.visible === false) return { text: "已绑·隐藏", tone: "warn", qty: state.part?.total ?? stored };
     return { text: state.part && state.part.rows.length > 1 ? `已绑 ${state.part.rows.length} 行` : "已绑", tone: "ok", qty: state.part?.total ?? stored };
@@ -227,10 +228,20 @@ export function ContourNode({ node }: NodeBodyProps) {
         [doc, node, data?.framesKey],
     );
 
-    const staleCount = useMemo(
-        () => contours.filter((c) => bindingStateOf(c, rows as never).state === "stale").length,
+    /**
+     * ★ GB-16 P2 失效的绑定（行被删 / 断线 / 重新识别换号）+ 能接回的建议。
+     *   绑定不再被派生删掉，所以这里是用户看见并处理失效的唯一入口（卡底提示 +「接回」按钮 + 部件区逐条改绑）。
+     */
+    const staleBindings = useMemo(
+        () =>
+            contours
+                .map((c) => ({ contour: c, st: bindingStateOf(c, rows as never) }))
+                .filter((x) => x.st.state === "stale")
+                .map((x) => ({ contour: x.contour, suggestion: x.st.suggestion })),
         [contours, rows],
     );
+    const staleCount = staleBindings.length;
+    const rebindable = staleBindings.filter((x) => x.suggestion);
     /**
      * ★ 2026-11-24 标题「已绑 x/N」实时算（与列表每条的「已绑」同一判据 bindingStateOf）。
      *   原来读 activeFrame.bindSummary —— 只在提取后自动配对时写一次，手动绑定不更新，
@@ -317,6 +328,23 @@ export function ContourNode({ node }: NodeBodyProps) {
      *
      * @param rid 零件身份（下拉选项的 value）；空串 = 解除绑定
      */
+    /**
+     * ★ GB-16 P2「接回」：失效绑定里**能唯一按内容找到新行**的，一次全部改绑（用户点了才写）。
+     *   字段规则与手动绑定同一份（manualBindPatch）；按帧一次写，避免同帧多条互相覆盖。
+     */
+    const rebindAll = () => {
+        if (!editable || !rebindable.length) return;
+        const patchById = new Map(rebindable.map((x) => [x.contour.id, manualBindPatch(x.suggestion!.row)]));
+        for (const frame of frames) {
+            const list = (frame.contours ?? []) as ContourData[];
+            if (!list.some((c) => patchById.has(c.id))) continue;
+            writeFrameContours(
+                frame.id,
+                list.map((c) => (patchById.has(c.id) ? ({ ...c, ...patchById.get(c.id) } as ContourData) : c)),
+            );
+        }
+        setNotice(`已按内容接回 ${rebindable.length} 条绑定${staleCount > rebindable.length ? ` · 还有 ${staleCount - rebindable.length} 条找不到唯一的行，请手动改绑` : ""}`);
+    };
     const bindRow = (rid: string) => {
         if (!editable || !active) return;
         if (!rid) {
@@ -588,7 +616,11 @@ export function ContourNode({ node }: NodeBodyProps) {
          *   改成陈述事实 + 指路（mismatch 就是"轮廓还是旧图的"，要点「提取轮廓」）。
          */
         || (mismatch ? "底图已更换 · 轮廓仍是旧图的，点「提取轮廓」更新" : "")
-        || (staleCount ? `${staleCount} 条轮廓的行已不存在（源头行被删）` : "")
+        || (staleCount
+            ? `${staleCount} 条轮廓绑的行已失效（行被删、表断线或重新识别换了号）${
+                  rebindable.length ? ` · ${rebindable.length} 条能按内容接回，点「接回」或在「部件」里逐条确认` : " · 在「部件」里改绑或解绑"
+              }`
+            : "")
         || (alignMode === "manual" ? "手动拉直：点轮廓上的某条边即转正" : "")
         || (active ? `已选中：${contourName(active, contours.indexOf(active))}` : "点预览或「轮廓」里的条目选中");
 
@@ -957,6 +989,25 @@ export function ContourNode({ node }: NodeBodyProps) {
                                         })()}
                                     </div>
 
+                                    {/* ★ GB-16 P2 当前轮廓的绑定失效：说清楚，给「改绑到建议行 / 解绑」两条路（不自动写）*/}
+                                    {(() => {
+                                        const st = bindingStateOf(active, rows);
+                                        if (st.state !== "stale") return null;
+                                        const sug = st.suggestion;
+                                        return (
+                                            <div className="contour-meta" {...V}>
+                                                <span {...V}>绑定失效</span>
+                                                <b className="warn" title="这条轮廓绑的行已不在上游表里（被删、断线或重新识别换了号）。绑定保留着，等你决定" {...V}>
+                                                    {sug ? `建议改绑到：${String(sug.row.c?.[C_NAME] ?? "").trim() || "(未命名)"} · ${String(sug.row.c?.[C_SIZE] ?? "").trim()}` : "找不到内容一致的行，请在上面「绑定行」里选，或解绑"}
+                                                </b>
+                                                {sug ? (
+                                                    <button type="button" className="contour-aspect-lock" disabled={!editable} onClick={() => bindRow(sug.partKey)} {...V}>
+                                                        改绑
+                                                    </button>
+                                                ) : null}
+                                            </div>
+                                        );
+                                    })()}
                                     {/* ★ 2026-11-24 绑的是拆分零件 → 写明几行、合计与明细（只显示，不校验）*/}
                                     {activePart && activePart.rows.length > 1 ? (
                                         <div className="contour-meta" {...V}>
@@ -1139,6 +1190,19 @@ export function ContourNode({ node }: NodeBodyProps) {
                         <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.RUN }} {...V} />
                         <b {...V}>{alignMode === "auto" ? "自动" : "手动"}</b>
                     </button>
+                    {rebindable.length ? (
+                        <button
+                            type="button"
+                            className="generation-card-run"
+                            disabled={!editable}
+                            title={`${rebindable.length} 条失效的绑定能按内容（名称 + 片名 + 尺寸）找到唯一的新行 · 点一下全部接回`}
+                            onClick={rebindAll}
+                            {...V}
+                        >
+                            <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.RUN }} {...V} />
+                            <b {...V}>{`接回 ${rebindable.length}`}</b>
+                        </button>
+                    ) : null}
                     <button
                         type="button"
                         className="generation-card-run"

@@ -32,13 +32,13 @@
  *   排除反而会让新轮廓配不上本该配的行。允许共享，才与用户的裁定自洽。
  */
 import type { ReviewRow } from "../reviewRows";
-import { REVIEW_COLUMN_COUNT } from "../reviewRows";
+import { COL, REVIEW_COLUMN_COUNT } from "../reviewRows";
 import { applyPatchItems, type ContourData } from "./algo/contourPipeline";
 import { applyItemsOf, buildFillRows, rowsToParts } from "./algo/autoFillRun";
 import { normalizeBox } from "./algo/box";
 import { buildApplyPatch, type PairHow } from "./algo/aiRead";
 import { cardSizeRefOf, type PartShapeOptions, type SizeRef } from "./export/geometry";
-import { findPart, mergePartRows, type PartRow } from "../rowParts";
+import { findPart, mergePartRows, type MergedPart, type PartRow } from "../rowParts";
 
 /** 尺寸单位：核对表「尺寸」列是 AI 识别出的**厘米**原文（如 60*40）。
  *  源项目全项目默认 cm，buildApplyPatch 内部 toMm 会 ×10。改这里等于改全项目口径，别乱动。 */
@@ -163,7 +163,7 @@ export function boundRidOf(contour: { partRowId?: unknown } | null | undefined):
  * @param contours    当前轮廓
  * @param imageWidth  底图原始像素宽（轮廓点与定位框共同的坐标系）
  * @param imageHeight 底图原始像素高
- * @param preserveBound 默认 true：**已绑定的轮廓不被自动改写**（复制继承绑定的必然要求）
+ * @param preserveBound 默认 true：**绑定仍有效的轮廓不被自动改写**（复制继承绑定的必然要求）；★ GB-16 P2 行已不在的失效绑定可被重新配对
  */
 export function bindRowsToContours(input: {
     rows: readonly PartRow[] | null | undefined;
@@ -200,11 +200,17 @@ export function bindRowsToContours(input: {
         keptRids.push(String(part.partKey || ""));
     }
 
-    /** ② 不许被自动改的轮廓 = 用户锁定的 ∪ 已绑定的（后者是"不抢占"的实现点） */
+    /**
+     * ② 不许被自动改的轮廓 = 用户锁定的 ∪ **绑定还有效**的（后者是"不抢占"的实现点）。
+     *   ★ GB-16 P2：绑定不再随断线被派生删掉，所以这里要分清 —— 指向**已不存在**的行（失效）
+     *     的轮廓不受保护：用户点「提取 / 重跑绑定」时它可以按文字框重新配上（这是用户触发的配对，不是猜）；
+     *     没配上的就保持失效原样，卡上照旧提示。
+     */
     const protectedIds = new Set<string>();
     const boundByContour = new Map<string, string>();
     for (const contour of contours) {
-        const rid = boundRidOf(contour as { partRowId?: unknown });
+        const raw = boundRidOf(contour as { partRowId?: unknown });
+        const rid = raw && findPart(rowParts, raw) ? raw : null;
         if (rid) boundByContour.set(contour.id, rid);
         if ((contour as { locked?: boolean }).locked || (preserveBound && rid)) {
             protectedIds.add(contour.id);
@@ -346,18 +352,64 @@ export function bindSummaryOf(binding: RowBindingResult): ContourBindSummary {
  * 不做"一行只能被一条轮廓绑"的校验，那是错误约束。
  */
 export function bindingStateOf(
-    contour: { partRowId?: unknown } | null | undefined,
+    contour: { partRowId?: unknown; partName?: unknown; label?: unknown; sizeText?: unknown } | null | undefined,
     rows: readonly PartRow[] | null | undefined,
-): { state: "unbound" | "ok" | "stale"; row: PartRow | null; part: ReturnType<typeof findPart> } {
+): {
+    state: "unbound" | "ok" | "stale";
+    row: PartRow | null;
+    part: ReturnType<typeof findPart>;
+    /**
+     * ★ GB-16 P2 失效时的**建议改绑**（按绑定快照找唯一内容一致的零件，rebindCandidateOf）。
+     *   只在 stale 时可能有值；由用户一键确认，不自动写。
+     */
+    suggestion: MergedPart | null;
+} {
     const rid = boundRidOf(contour);
-    if (!rid) return { state: "unbound", row: null, part: null };
+    if (!rid) return { state: "unbound", row: null, part: null, suggestion: null };
     /*
      * ★ 2026-11-24 按**零件**认：轮廓绑的是零件身份（拆分行合件后），
      *   老绑定指向零件里某一行的 rid 也算还绑着（findPart 两种都认）。
      *   返回的 row 是合件后的代表行（数量 = 合计），part 带明细给界面显示「4+2」。
      */
-    const part = findPart(mergePartRows(Array.isArray(rows) ? rows : []), rid);
-    return part ? { state: "ok", row: part.row, part } : { state: "stale", row: null, part: null };
+    const parts = mergePartRows(Array.isArray(rows) ? rows : []);
+    const part = findPart(parts, rid);
+    return part
+        ? { state: "ok", row: part.row, part, suggestion: null }
+        : { state: "stale", row: null, part: null, suggestion: rebindCandidateOf(parts, (contour ?? {}) as never) };
+}
+
+/**
+ * ★ GB-16 P2 绑定失效后「建议改绑」：按轮廓上的**绑定快照**在活着的零件里找**唯一**内容一致的那个。
+ *   场景：核对表重新识别 → 行号全换了、内容没变 → 旧绑定失效，但能按内容接回。
+ *
+ *   快照 = 绑定时写在轮廓上的字段，两条写入路径口径不同（以真实数据为准，KS1077 fixture）：
+ *     · 识别/手动绑定（aiRead.buildApplyPatch）：partName = 物料名称，label = 子部件名称（空则物料名称），
+ *       physicalWidth/Height = 行尺寸换算的 mm
+ *     · 按行生成（synthFromRows）：partName = label = 物料名称，physicalWidth/Height = 行尺寸 mm
+ *   判据（三项都要对上，与「同一个零件」名称 + 子部件 + 尺寸同一组列）：
+ *     ① 物料名称相等
+ *     ② label ≠ 物料名称时它就是子部件名称，必须相等（label = 物料名称时不约束子部件，交给 ③ 和唯一性）
+ *     ③ 卡上宽高与行尺寸（rowSizeRefOf，同一个解析口径）在 0.5mm 内相等，宽高可互换
+ *   只给建议、不自动写（不猜）：0 个或多于 1 个 → null；卡上没有宽高 / 用户改过片名或宽高 → 对不上 → null。
+ */
+export function rebindCandidateOf(
+    parts: readonly MergedPart[],
+    snap: { partName?: unknown; label?: unknown; physicalWidth?: unknown; physicalHeight?: unknown },
+): MergedPart | null {
+    const name = String(snap.partName ?? "").trim();
+    const label = String(snap.label ?? "").trim();
+    const w = Number(snap.physicalWidth) || 0;
+    const h = Number(snap.physicalHeight) || 0;
+    if (!name || !(w > 0 && h > 0)) return null;
+    const near = (a: number, b: number) => Math.abs(a - b) <= 0.5;
+    const hits = parts.filter((p) => {
+        const c = p.row.c;
+        if (String(c[COL.name] ?? "").trim() !== name) return false;
+        if (label && label !== name && String(c[COL.subPart] ?? "").trim() !== label) return false;
+        const ref = rowSizeRefOf(c);
+        return !!ref && ((near(ref.wMm, w) && near(ref.hMm, h)) || (near(ref.wMm, h) && near(ref.hMm, w)));
+    });
+    return hits.length === 1 ? hits[0] : null;
 }
 
 /** 摘要里"已绑 x / 总数"的总数：零件数（老摘要没有 parts → 行数）*/

@@ -130,7 +130,7 @@ export async function extractContoursIntoNode(args: {
                     contours,
                     imageWidth,
                     imageHeight,
-                    // 重跑不抢占：已绑定的（含复制出来的继承绑定）一律不动
+                    // 重跑不抢占：仍有效的绑定（含复制出来的继承绑定）一律不动；★ GB-16 P2 已失效的（行不在了）可重新配对
                     preserveBound: true,
                 });
                 nextContours = binding.contours;
@@ -210,49 +210,5 @@ export function contourNeedsRecovery(node: NodeModel | null | undefined): boolea
         const empty = ((frame.contours ?? []) as unknown[]).length === 0;
         const key = String(frame.source?.path ?? "");
         return !!key && empty && (status === "" || status === "idle");
-    });
-}
-
-/**
- * 只清"行绑定"，**保留几何**（断开 核对表→轮廓 那条线时用）。
- *
- * 为什么不能顺手把几何也清掉：那条线投递的是"行"，几何来自底图那条线。
- * 一起清就是"删表线误删几何"，违反"线断只消失该线投递的东西"。
- */
-export function clearBindingsOfNode(nodeId: string, port: ContourNodePort): void {
-    port.updateNode(nodeId, (n) => {
-        const contour = businessOf(n)?.contour;
-        const frames = framesOf(contour);
-        if (!frames.length) return n;
-        const nextFrames = frames.map((frame) => ({
-            ...frame,
-            contours: ((frame.contours ?? []) as Array<Record<string, unknown>>).map((c) => ({ ...c, partRowId: "" })),
-            bindSummary: null,
-        }));
-        return withBusiness(n, { contour: { ...(contour ?? {}), frames: nextFrames } as never });
-    });
-}
-
-/**
- * 清空轮廓几何（底图那条线被删时用：线断数据消失）。
- *
- * 只清"这条线带来的东西"：帧（含几何/绑定/选中/状态）；
- * **保留 params** —— 参数是用户对这一张卡的设定，不该因为拔线就被抹掉。
- */
-export function clearContoursOfNode(nodeId: string, port: ContourNodePort): void {
-    port.updateNode(nodeId, (n) => {
-        const prev = businessOf(n)?.contour;
-        return withBusiness(n, {
-            contour: {
-                frames: [],
-                framesKey: "",
-                activeId: null,
-                activeFrameId: null,
-                selection: [],
-                params: prev?.params,
-                paramsKey: prev?.paramsKey,
-                alignMode: prev?.alignMode,
-            } as never,
-        });
     });
 }

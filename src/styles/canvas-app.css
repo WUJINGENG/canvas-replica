@@ -2324,6 +2324,14 @@
 .layout-part-row.is-size-warn > em {
   color: var(--warn);
 }
+/* ★ GB-16 P2 几何冲突：行尾下拉选用哪一份；没选之前整行按缺几何标红 */
+.layout-part-row > .layout-part-pick {
+  max-width: 9em;
+  font-size: 11px;
+}
+.layout-part-row.is-conflict:not(.is-missing) > .layout-part-pick {
+  color: var(--warn);
+}
 
 /* ══════════ 排版画布（business/layout/LayoutStage.tsx）══════════
    三态：未排（零件铺开）/ 排样中（实时摆放）/ 已排（最终摆放 + 逐张 Nest 标注）

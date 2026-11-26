@@ -217,8 +217,10 @@ const proj = (up: string, r: { rid: string; c: string[]; box?: unknown; splitOf?
     const core = strip(read("src/app/editor/business/table/TableEditorCore.tsx"));
     const binding = strip(read("src/app/editor/business/contour/row-binding.ts"));
     /* GB-16：轮廓命中（rid → partKey）后按行出真实形状；没命中轮廓才按名称找 DXF —— 顺序不变 */
-    ok("G1 ★排版：rid → partKey → 名称", /geoByRid\.get\(rid\) \?\? \(partKey \? geoByRid\.get\(partKey\) : undefined\);/.test(queries) && /: partName\s*\? geoByName\.get\(partName\)/.test(queries));
-    ok("G2 ★轮廓清理：活身份含 partKey", /aliveRowIds\.add\(partKey\)/.test(contourDer));
+    /* GB-16 P2：候选几何 = rid ∪ partKey 的轮廓（去重），没有轮廓才按名称找 DXF —— 顺序不变，多份 = 冲突 */
+    ok("G1 ★排版：rid → partKey → 名称", /geoByRid\.get\(rid\) \?\? \[\]\), \.\.\.\(partKey && partKey !== rid \? geoByRid\.get\(partKey\)/.test(queries) && /contourCands\.length \? \[\] : partName \? geoByName\.get\(partName\)/.test(queries));
+    /* GB-16 P2：绑定是用户数据，派生器不再按"活身份"清 partRowId（以前 G2 断言的 aliveRowIds 已删）*/
+    ok("G2 ★轮廓派生器不清绑定", !/aliveRowIds|partRowId/.test(contourDer));
     ok("G3 ★按行生成按零件", /planSynthFrames\(parts\.map\(\(p\) => \(\{ rid: p\.partKey, cells: p\.row\.c \}\)\)\)/.test(node));
     ok("G4 ★下拉按零件（partOption），value = 零件身份", /value=\{p\.partKey\}/.test(node) && /activePart\?\.partKey/.test(node) && /parts\.map\(partOption\)/.test(node) && !/rowOption/.test(node));
     ok("G5 手动绑定绑合件代表行", /manualBindPatch\(part\.row\)/.test(node));

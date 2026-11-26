@@ -88,7 +88,7 @@ console.log("\n── 五、未绑定不进排样（删名称回退）──");
     const contourSeg = queries.slice(segStart, segStart + 2400);
     eq("轮廓来源不再写 geoByName（无名称回退）", /geoByName\.set/.test(contourSeg), false, "queries.ts 轮廓段");
     eq("仍写 geoByRid（行身份）", /geoByRid\.set\(rid/.test(contourSeg), true, "");
-    eq("DXF 仍按 pieceName（合法同源）", /geoByName\.set\(name, \{ points \}\)/.test(queries), true, "");
+    eq("DXF 仍按 pieceName（合法同源，同名多份全收→冲突）", /geoByName\.set\(name, list\)/.test(queries), true, "");
     eq("统计未绑定条数", /unboundContours \+= unboundHere;/.test(queries), true, "");
     eq("LayoutModel 暴露 unboundContours", /unboundContours: number;/.test(queries), true, "");
     eq("排版卡显示未绑定提示", /model\.unboundContours > 0/.test(layout), true, "不静默少零件");
