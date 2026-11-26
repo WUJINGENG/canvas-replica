@@ -9,7 +9,7 @@
  *
  * 【默认值的来源】（第 6 问：有没有用框架默认值代替真实值）
  *   这里的 default **不写死数字**，而是引用算法层导出的常量
- *   （DEFAULT_THRESHOLD / DEFAULT_MIN_AREA / DEFAULT_SMOOTHING_ITERATIONS / DEFAULT_CORNER_DEG）。
+ *   （DEFAULT_THRESHOLD / DEFAULT_MIN_AREA / DEFAULT_SIMPLIFY_PX）。
  *   这样"面板显示的默认"与"算法兜底的默认"永远是同一个数，不可能漂移。
  *
  * 【与源项目的偏离（用户 2026-11-08 选 B）】
@@ -17,21 +17,19 @@
  *     · threshold 形参从未被引用（等值线硬编码 0.5）
  *     · invertMask 与蒙版无关（蒙版只读 alpha）
  *     · smoothingIterations 因"像素化轮廓 100% 被判角点"而实际不起作用
- *   本表只收录**接上线后真正起作用**的三个旋钮；
- *   `invertMask` 明确**不做旋钮**（它确实无效，给用户假控件比不给更糟）。
- *   三个旋钮的 default 都等于源项目硬编码值 → **不调参数时，提取结果与源项目逐值一致**。
+ *   本表只收录**真正起作用**的旋钮；`invertMask` 明确**不做旋钮**（给用户假控件比不给更糟）。
+ *
+ * 【GB-19（用户 2026-11-26 选 2a）】「平滑次数 + 角点严格度」两个旋钮删掉，换成一个「锚点精简度」：
+ *   前两者默认是空转（像素台阶 100% 被判角点），调高又会把直边磨圆、面积缩水；
+ *   锚点精简度直接决定"轮廓离像素边界最多偏多少"，面积由 simplify.ts 回正。
+ *   老存档里残留的 smoothingIterations / cornerDeg 键：contourParamsOf 只读本表的键，自然忽略。
  */
-import {
-    DEFAULT_CORNER_DEG,
-    DEFAULT_MIN_AREA,
-    DEFAULT_SMOOTHING_ITERATIONS,
-    DEFAULT_THRESHOLD,
-} from "./algo/contourPipeline";
+import { DEFAULT_MIN_AREA, DEFAULT_SIMPLIFY_PX, DEFAULT_THRESHOLD } from "./algo/contourPipeline";
 
 /** 面板旋钮的规格 */
 export type ContourParamSpec = {
     /** 存进节点 metadata 的键名（唯一真相，别处不许自造键名） */
-    key: "threshold" | "minArea" | "smoothingIterations" | "cornerDeg";
+    key: "threshold" | "minArea" | "simplifyPx";
     /** 界面标题 */
     label: string;
     /** 一句大白话说明（用户是编程小白，术语必须解释） */
@@ -55,7 +53,7 @@ export type ContourParamSpec = {
  * 提取质量三旋钮。
  *
  * 顺序即面板显示顺序：先"前景判定"（决定轮廓边界在哪），
- * 再"碎片过滤"（决定哪些小东西不要），最后才是"平滑"（形状修饰）。
+ * 再"碎片过滤"（决定哪些小东西不要），最后才是"锚点精简"（形状修饰）。
  */
 export const CONTOUR_PARAM_SPECS: readonly ContourParamSpec[] = [
     {
@@ -80,26 +78,15 @@ export const CONTOUR_PARAM_SPECS: readonly ContourParamSpec[] = [
         unit: "px²",
     },
     {
-        key: "cornerDeg",
-        label: "角点严格度",
-        hint: "转角多大算“尖角”。尖角会被保护、不被平滑磨圆。默认 30° 时像素化轮廓的每个点都算尖角，所以平滑等于没做；调到 120° 以上，轮廓才会真的被磨滑。",
-        default: DEFAULT_CORNER_DEG,
-        min: 1,
-        max: 179,
-        step: 1,
-        control: "slider",
-        unit: "°",
-    },
-    {
-        key: "smoothingIterations",
-        label: "平滑次数",
-        hint: "磨几次。必须配合上面的“角点严格度”调高才有意义。",
-        default: DEFAULT_SMOOTHING_ITERATIONS,
-        min: 0,
-        max: 8,
-        step: 1,
-        control: "select",
-        options: [0, 1, 2, 3, 4, 6, 8],
+        key: "simplifyPx",
+        label: "锚点精简度",
+        hint: "轮廓最多离图片边缘偏多少像素。调大→锚点更少、边更直；调小→更贴原图、锚点更多。面积会自动保持不变。",
+        default: DEFAULT_SIMPLIFY_PX,
+        min: 0.3,
+        max: 3,
+        step: 0.1,
+        control: "number",
+        unit: "px",
     },
 ];
 
@@ -107,8 +94,7 @@ export const CONTOUR_PARAM_SPECS: readonly ContourParamSpec[] = [
 export type ContourParams = {
     threshold: number;
     minArea: number;
-    cornerDeg: number;
-    smoothingIterations: number;
+    simplifyPx: number;
 };
 
 /** 默认参数（全部取算法层常量 → 与源项目逐值等价） */
@@ -125,7 +111,9 @@ export function defaultContourParams(): ContourParams {
 export function clampContourParam(spec: ContourParamSpec, raw: unknown): number {
     const n = typeof raw === "number" ? raw : Number(raw);
     if (!Number.isFinite(n)) return spec.default;
-    const stepped = Math.round(n / spec.step) * spec.step;
+    /* 按步长取整后再按步长的小数位收尾：0.1 步长时 3×0.1 = 0.30000000000000004 → 0.3 */
+    const decimals = (String(spec.step).split(".")[1] ?? "").length;
+    const stepped = Number((Math.round(n / spec.step) * spec.step).toFixed(decimals));
     return Math.min(spec.max, Math.max(spec.min, stepped));
 }
 

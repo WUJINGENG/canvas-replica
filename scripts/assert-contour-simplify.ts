@@ -10,6 +10,7 @@
  */
 import { readFileSync } from "node:fs";
 import { DEFAULT_SIMPLIFY_PX, signedAreaOf, simplifyPolyline, simplifyRing, type Pt } from "../src/app/editor/business/contour/algo/simplify";
+import { CONTOUR_PARAM_SPECS, clampContourParam, contourParamsFingerprint, contourParamsOf, defaultContourParams } from "../src/app/editor/business/contour/params";
 import { getMinAreaRect } from "../src/app/editor/business/contour/algo/vision";
 
 let pass = 0;
@@ -104,6 +105,15 @@ ok("2.8 开放折线首尾必留、小抖动去掉", line.length === 2 && line[0
 /* 长折线不爆栈（迭代版 RDP）*/
 const longRing: Pt[] = Array.from({ length: 200000 }, (_, i) => ({ x: Math.cos((i / 200000) * Math.PI * 2) * 5000, y: Math.sin((i / 200000) * Math.PI * 2) * 5000 }));
 ok("2.9 20 万点圆不爆栈", simplifyRing(longRing).length > 10);
+
+/* ── 3 参数（决策 2a：一个「锚点精简度」替换平滑两旋钮）── */
+const spec = CONTOUR_PARAM_SPECS.find((x) => x.key === "simplifyPx")!;
+ok("3.1 只剩 3 个旋钮且含锚点精简度", CONTOUR_PARAM_SPECS.map((x) => x.key).join(",") === "threshold,minArea,simplifyPx");
+ok("3.2 默认 1px、范围 0.3~3", defaultContourParams().simplifyPx === 1 && spec.min === 0.3 && spec.max === 3);
+ok("3.3 步长收尾无浮点尾巴", clampContourParam(spec, 0.3) === 0.3 && clampContourParam(spec, 0.7) === 0.7 && clampContourParam(spec, 9) === 3 && clampContourParam(spec, NaN) === 1);
+const legacy = contourParamsOf({ params: { threshold: 100, smoothingIterations: 4, cornerDeg: 160 } });
+ok("3.4 老存档平滑键被忽略、精简度取默认", legacy.threshold === 100 && legacy.simplifyPx === 1 && !("cornerDeg" in legacy));
+ok("3.5 指纹带上精简度", contourParamsFingerprint(defaultContourParams()).includes("simplifyPx=1"));
 
 console.log(`\n轮廓锚点精简：${pass} 通过 / ${fails.length} 失败`);
 for (const f of fails) console.log(`  ✗ ${f}`);

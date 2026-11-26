@@ -1064,8 +1064,7 @@ export function ContourNode({ node }: NodeBodyProps) {
                             <div className="contour-grid" {...V}>
                                 {paramCell("threshold")}
                                 {paramCell("minArea")}
-                                {paramCell("cornerDeg")}
-                                {paramCell("smoothingIterations")}
+                                {paramCell("simplifyPx")}
                             </div>
                         </Block>
 

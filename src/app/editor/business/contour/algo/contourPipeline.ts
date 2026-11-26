@@ -11,7 +11,7 @@
 // buildHandoffJob / applyPatches 内核 / CONTOUR_COLORS / 类型 ContourData·JobState。
 import { extractContourGroups, getMinAreaRect, type Rect } from './vision';
 import { boxBlurChannel } from './boxBlur';
-import { DEFAULT_CORNER_DEG } from './spline';
+import { DEFAULT_SIMPLIFY_PX } from './simplify';
 import { convertToBezierPoints, type BezierPoint } from './bezier-utils';
 import { anchorsFromPoints, anchorsToCommands, type PathCommand } from './pathModel';
 import { rowsToParts, buildFillRows } from './autoFillRun';
@@ -127,14 +127,13 @@ export type JobState = {
 
   threshold: number;
   invertMask: boolean;
-  smoothingIterations: number;
   /**
    * 最小面积过滤（像素²）—— 源项目把它硬编码在调用处（200），这里接成字段。
-   * 与 threshold / smoothingIterations 一起构成"提取质量"三旋钮（invertMask 是死字段，不做旋钮）。
+   * 与 threshold / simplifyPx 一起构成"提取质量"三旋钮（invertMask 是死字段，不做旋钮）。
    */
   minArea?: number;
-  /** 角点判定阈值（度）—— 源项目硬编码 30；调高才能让平滑对像素化轮廓真正生效 */
-  cornerDeg?: number;
+  /** 锚点精简度（像素，GB-19）：精简后轮廓离原始像素边界的最大偏差，默认 DEFAULT_SIMPLIFY_PX */
+  simplifyPx?: number;
   status: 'selection' | 'preview';
   areaUnit: 'm2' | 'ft2';
 
@@ -168,11 +167,6 @@ export type JobState = {
   thumb?: string;
 };
 
-// 平滑次数的**默认值**：手工 EXTRACT CONTOUR 时用户每次都调到 2，自动回填也定死同一个值
-// —— 同一份轮廓算法，参数必须一致，否则"手工对、自动不对"（用户实测口径：定死 2 效果可接受）。
-// 定义成常量而不是两处写 3 / 2：以前手工 3、自动 3 各写一份，改一处就会两边不一致。
-export const DEFAULT_SMOOTHING_ITERATIONS = 2;
-
 /**
  * 前景判定阈值（alpha，0-255 口径）。
  * 源项目把 128 存进 JobState 却从未接线（等值线硬编码 0.5）——
@@ -187,8 +181,8 @@ export const DEFAULT_THRESHOLD = 128;
  */
 export const DEFAULT_MIN_AREA = 200;
 
-/** 角点判定阈值（度）：转角大于它就算"角点"、不参与平滑。源项目硬编码 30，值由 spline 持有导出。 */
-export { DEFAULT_CORNER_DEG };
+/** 锚点精简度默认值（像素）：值由 simplify.ts 持有，这里转出给 params.ts（与另两个默认值同一出口）。 */
+export { DEFAULT_SIMPLIFY_PX };
 
 // 顶栏缩略图小图的长边像素（96 够 64px 显示框用，PNG 体积约 5~15KB/张）
 const THUMB_MAX_SIDE = 96;
@@ -325,12 +319,13 @@ export function buildContoursFromMask(job: JobState): ContourData[] {
    * 【2026-11-08 偏离说明（用户选 B）】源项目这里写死 `extractContourGroups(imgData, 0, 200)` ——
    *   那个 0 传进未接线的形参是空转；现在 vision 已接上 threshold，**必须改传 job.threshold**，
    *   否则 0 会变成"alpha≥0 全算前景"（整幅图当一个轮廓），是实打实的错。
-   *   minArea / cornerDeg 同理，缺字段时兜到源项目原值（200 / 30），漏传不会跑飞。
+   *   minArea / simplifyPx 同理，缺字段时兜到默认值（200 / 1px），漏传不会跑飞。
    */
   const groups = extractContourGroups(
     imgData,
     Number(job.threshold ?? DEFAULT_THRESHOLD),
     Number(job.minArea ?? DEFAULT_MIN_AREA),
+    Number(job.simplifyPx ?? DEFAULT_SIMPLIFY_PX),
   );
   if (groups.length === 0) return [];
 
@@ -393,9 +388,8 @@ export async function buildHandoffJob(item: any, index: number): Promise<JobStat
     maskCanvas,
     threshold: DEFAULT_THRESHOLD,
     invertMask: true,
-    smoothingIterations: DEFAULT_SMOOTHING_ITERATIONS,
     minArea: DEFAULT_MIN_AREA,
-    cornerDeg: DEFAULT_CORNER_DEG,
+    simplifyPx: DEFAULT_SIMPLIFY_PX,
     // 图片指纹（内容指纹）：判定"这张图之前提过轮廓没有" —— 图没变就不该重提（用户口径）
     srcFingerprint: itemFingerprint({ image: item?.image }),
     status: 'selection',
