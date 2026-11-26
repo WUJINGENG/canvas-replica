@@ -25,7 +25,8 @@ import {
 
     type ContourData,
 } from "./algo/contourPipeline";
-import { convertToSimplePoints, toSmoothFlags, type BezierPoint } from "./algo/bezier-utils";
+import { convertToSimplePoints, hasHandle, toSmoothFlags, type BezierPoint } from "./algo/bezier-utils";
+import { simplifyPolyline, simplifyRing } from "./algo/simplify";
 import { getMinAreaRect } from "./algo/vision";
 import { isCommandsClosed } from "./algo/pathModel";
 
@@ -225,4 +226,99 @@ export function translateContourGeometry(
         return withSyncedGeometry(contour, { ...contour, points, holes } as ContourData);
     });
     return changed ? next : (contours as ContourData[]);
+}
+
+/**
+ * 「整理锚点」（GB-19，用户 2026-11-26 选 3a）：已有轮廓按同一个 simplify 精简，**可撤销**。
+ *
+ * 规则（不动用户手工做出来的东西）：
+ *   · 锁定的轮廓跳过；
+ *   · 只精简"自由点"= 自己没有手柄、且两侧线段都是直线（前一点无 cpOut、后一点无 cpIn）的尖角点；
+ *     有手柄的点、曲线段两端一律原样保留（钢笔拉出的曲线不会被拉直）；
+ *   · 整条闭合环全是自由点（自动提取的件）→ simplifyRing（含面积回正）；
+ *     否则按"两个保留点之间的直线段"逐段 simplifyPolyline（段端点不动，曲线不受影响）；
+ *   · 原来首尾重复的闭合点（提取环的契约）原样补回。
+ * 一条都没变 → 返回原数组引用（调用方据此不写节点、不白推撤销）。
+ */
+export function simplifyContourAnchors(
+    contours: readonly ContourData[],
+    ids: readonly string[] | null,
+    epsilonPx: number,
+): { contours: ContourData[]; before: number; after: number; changed: number; skippedLocked: number } {
+    const want = ids ? new Set(ids) : null;
+    let before = 0;
+    let after = 0;
+    let changed = 0;
+    let skippedLocked = 0;
+    const next = contours.map((contour) => {
+        if (want && !want.has(contour.id)) return contour;
+        const points = ((contour as { points?: BezierPoint[] }).points ?? []) as BezierPoint[];
+        const holes = ((contour as { holes?: BezierPoint[][] }).holes ?? []) as BezierPoint[][];
+        const count = points.length + holes.reduce((n, h) => n + h.length, 0);
+        before += count;
+        if (contour.locked) {
+            skippedLocked += 1;
+            after += count;
+            return contour;
+        }
+        const closed = contourIsClosed(contour);
+        const nextPoints = simplifyAnchorList(points, closed, epsilonPx);
+        const nextHoles = holes.map((h) => simplifyAnchorList(h, true, epsilonPx));
+        const nextCount = nextPoints.length + nextHoles.reduce((n, h) => n + h.length, 0);
+        after += nextCount;
+        if (nextCount === count) return contour;
+        changed += 1;
+        return withSyncedGeometry(contour, { ...contour, points: nextPoints, holes: nextHoles } as ContourData);
+    });
+    return { contours: changed ? next : (contours as ContourData[]), before, after, changed, skippedLocked };
+}
+
+/** 一条锚点列（主环或孔）的精简 —— 规则见 simplifyContourAnchors */
+function simplifyAnchorList(list: readonly BezierPoint[], closed: boolean, epsilonPx: number): BezierPoint[] {
+    let pts = list.slice();
+    const dup = closed && pts.length > 1 && pts[0].x === pts[pts.length - 1].x && pts[0].y === pts[pts.length - 1].y;
+    if (dup) pts = pts.slice(0, -1);
+    const n = pts.length;
+    if (n < 4) return list.slice();
+    const curvedOut = (p: BezierPoint) => hasHandle(p.cpOut);
+    const curvedIn = (p: BezierPoint) => hasHandle(p.cpIn);
+    const free = pts.map((p, i) => {
+        if (curvedIn(p) || curvedOut(p)) return false;
+        if (!closed && (i === 0 || i === n - 1)) return false;
+        const prev = pts[(i - 1 + n) % n];
+        const next = pts[(i + 1) % n];
+        return !curvedOut(prev) && !curvedIn(next);
+    });
+    let out: BezierPoint[];
+    if (closed && free.every(Boolean)) {
+        /* 全是自由点：整环精简（含面积回正）→ 新点只有坐标，类型统一为尖角 */
+        out = simplifyRing(pts, { epsilon: epsilonPx }).map((p) => ({ x: p.x, y: p.y, type: "corner" }) as BezierPoint);
+    } else {
+        /* 有保留点：从一个保留点起，逐段精简两个保留点之间的直线段 */
+        const start = closed ? free.findIndex((f) => !f) : 0;
+        const order = Array.from({ length: n }, (_, k) => (start + k) % n);
+        out = [];
+        let run: BezierPoint[] = [pts[order[0]]];
+        const flush = (end: BezierPoint) => {
+            run.push(end);
+            const kept = simplifyPolyline(run, epsilonPx);
+            /* simplifyPolyline 只回坐标：按坐标找回原点对象（保留 type / 手柄）*/
+            let cursor = 0;
+            for (const q of kept.slice(0, -1)) {
+                while (cursor < run.length && (run[cursor].x !== q.x || run[cursor].y !== q.y)) cursor += 1;
+                out.push(run[Math.min(cursor, run.length - 1)]);
+            }
+            run = [end];
+        };
+        for (let k = 1; k < n; k++) {
+            const p = pts[order[k]];
+            if (free[order[k]]) run.push(p);
+            else flush(p);
+        }
+        if (closed) flush(pts[order[0]]);
+        else out.push(run[run.length - 1]);
+    }
+    if (out.length >= list.length - (dup ? 1 : 0)) return list.slice();
+    if (dup && out.length) out.push({ ...out[0] });
+    return out;
 }

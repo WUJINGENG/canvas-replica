@@ -46,7 +46,7 @@ import { findPart, mergePartRows, partBreakdownText, type MergedPart } from "../
 import { C_NAME, C_QTY, C_SIZE } from "../contour/algo/aiRead";
 import { contourPathD, contourThumbViewBox, contourVisible } from "../contour/render";
 import { contourSizeText, patchContour, patchContours, removeContour, removeContours, resizeContourMm, type ContourPropPatch } from "../contour/patch";
-import { applyContourGeometry, contourIsClosed, createCopiedContour, resizeContourGeometry, translateContourGeometry } from "../contour/writeback";
+import { applyContourGeometry, contourIsClosed, createCopiedContour, resizeContourGeometry, simplifyContourAnchors, translateContourGeometry } from "../contour/writeback";
 import { anomaliesOf, anomalyLabel } from "../contour/anomaly";
 import { nearestOnContour } from "../contour/algo/edge";
 import type { ConnectionModel } from "../../nodes/demoConnections";
@@ -555,6 +555,23 @@ export function ContourNode({ node }: NodeBodyProps) {
         deleteContours(ids);
     };
     /**
+     * 「整理锚点」（GB-19，用户 2026-11-26 选 3a）：本图已有轮廓按「锚点精简度」重新精简。
+     * 几何经 writeback.simplifyContourAnchors（内部 withSyncedGeometry）→ writeFrameContours，
+     * 与移动 / 改尺寸同一条写入通道，所以 Ctrl+Z 一步撤回。锁定、有手柄的曲线段不动。
+     */
+    const tidyAnchors = (frame: BusinessContourFrame) => {
+        if (!editable) return;
+        const list = (frame.contours ?? []) as ContourData[];
+        const res = simplifyContourAnchors(list, null, params.simplifyPx);
+        const locked = res.skippedLocked ? ` · 跳过锁定 ${res.skippedLocked} 条` : "";
+        if (!res.changed) {
+            setNotice(`锚点已经是精简的（共 ${res.before} 个），不用整理${locked}`);
+            return;
+        }
+        writeFrameContours(frame.id, res.contours);
+        setNotice(`已整理 ${res.changed} 条：锚点 ${res.before} → ${res.after} · 可撤销${locked} · 已有排版需重排`);
+    };
+    /**
      * 按用料表「环保板材 / 海绵」的人工行**生成矩形轮廓**（S13，用户 2026-11-13）。
      *
      * 什么时候跑：
@@ -903,6 +920,22 @@ export function ContourNode({ node }: NodeBodyProps) {
                             </button>
                         </div>
                     )
+                ) : null}
+                {frame.id === activeFrame?.id && list.length && editable ? (
+                    <div className="stage-confirm-bar is-inline" {...V}>
+                        <span className="stage-confirm-text" {...V}>
+                            本图 {list.reduce((n, c) => n + (c.points?.length ?? 0) + (c.holes ?? []).reduce((m, h) => m + h.length, 0), 0)} 个锚点
+                        </span>
+                        <button
+                            type="button"
+                            className="node-label-btn"
+                            title={`按「锚点精简度」${params.simplifyPx}px 去掉多余锚点、拉直锯齿，面积不变；锁定的轮廓和曲线段不动，可撤销`}
+                            onClick={() => tidyAnchors(frame)}
+                            {...V}
+                        >
+                            整理锚点
+                        </button>
+                    </div>
                 ) : null}
                 {list.length === 0 ? (
                     <div className="contour-block-empty" {...V}>

@@ -2,7 +2,7 @@
  * 轮廓锚点精简断言（GB-19 · 用户 2026-11-26 选 1a/4a/5a）
  *
  * 运行：npx esbuild scripts/assert-contour-simplify.ts --bundle --platform=node --format=esm \
- *         --outfile=scripts/assert-contour-simplify.mjs --alias:@=./src && node scripts/assert-contour-simplify.mjs
+ *         --outfile=scripts/assert-contour-simplify.mjs --alias:@=./src --external:react --external:react-dom --loader:.css=empty && node scripts/assert-contour-simplify.mjs
  *
  * 数据：scripts/fixtures/contour-rings-real.json —— 后端 uploads 里 3 张真实纸样抠图，
  *       用项目蒙版 + 等值线原样跑出的 5 条**精简前**原始环（小数点后 3 位）。
@@ -11,6 +11,8 @@
 import { readFileSync } from "node:fs";
 import { DEFAULT_SIMPLIFY_PX, signedAreaOf, simplifyPolyline, simplifyRing, type Pt } from "../src/app/editor/business/contour/algo/simplify";
 import { CONTOUR_PARAM_SPECS, clampContourParam, contourParamsFingerprint, contourParamsOf, defaultContourParams } from "../src/app/editor/business/contour/params";
+import { simplifyContourAnchors } from "../src/app/editor/business/contour/writeback";
+import type { ContourData } from "../src/app/editor/business/contour/algo/contourPipeline";
 import { getMinAreaRect } from "../src/app/editor/business/contour/algo/vision";
 
 let pass = 0;
@@ -114,6 +116,39 @@ ok("3.3 步长收尾无浮点尾巴", clampContourParam(spec, 0.3) === 0.3 && cl
 const legacy = contourParamsOf({ params: { threshold: 100, smoothingIterations: 4, cornerDeg: 160 } });
 ok("3.4 老存档平滑键被忽略、精简度取默认", legacy.threshold === 100 && legacy.simplifyPx === 1 && !("cornerDeg" in legacy));
 ok("3.5 指纹带上精简度", contourParamsFingerprint(defaultContourParams()).includes("simplifyPx=1"));
+
+/* ── 4 整理锚点（决策 3a：已有轮廓、可撤销、不动锁定与曲线）── */
+const mkContour = (id: string, pts: Array<Record<string, unknown>>, extra: Record<string, unknown> = {}) =>
+    ({ id, label: id, points: pts, holes: [], visible: true, locked: false, ...extra }) as unknown as ContourData;
+const rawPts = fixture.rings[0].ring.map(([x, y]) => ({ x, y, type: "corner" }));
+const cA = mkContour("a", rawPts);
+const cL = mkContour("l", rawPts, { locked: true });
+const r1 = simplifyContourAnchors([cA, cL], null, 1);
+const outA = r1.contours[0] as unknown as { points: Array<{ x: number; y: number }>; _pathContent?: unknown[] };
+ok("4.1 自动提取件锚点大幅减少", outA.points.length < rawPts.length * 0.25, `${rawPts.length} → ${outA.points.length}`);
+ok("4.2 首尾闭合点契约保留", outA.points[0].x === outA.points[outA.points.length - 1].x && outA.points[0].y === outA.points[outA.points.length - 1].y);
+ok("4.3 命令流随之重建（withSyncedGeometry）", Array.isArray(outA._pathContent) && outA._pathContent.length > 0);
+ok("4.4 锁定件原样（同一引用）、计数正确", r1.contours[1] === cL && r1.skippedLocked === 1 && r1.changed === 1);
+ok("4.5 面积不变", Math.abs(Math.abs(signedAreaOf(outA.points.slice(0, -1))) / Math.abs(signedAreaOf(rawPts.slice(0, -1))) - 1) <= 1e-4);
+const r2 = simplifyContourAnchors(r1.contours, null, 1);
+ok("4.6 再整理一次：无变化、返回原数组（不白推撤销）", r2.changed === 0 && r2.contours === r1.contours);
+/* 钢笔曲线：方形四角带手柄 + 一条直边上有抖动点 → 抖动点去掉，手柄点原样 */
+const h = (x: number, y: number) => ({ x, y });
+const curvePts = [
+    { x: 0, y: 0, type: "smooth", cpIn: h(0, 20), cpOut: h(20, 0) },
+    { x: 50, y: 0.3, type: "corner" },
+    { x: 100, y: -0.2, type: "corner" },
+    { x: 150, y: 0.1, type: "corner" },
+    { x: 200, y: 0, type: "corner" },
+    { x: 200, y: 100, type: "smooth", cpIn: h(0, -20), cpOut: h(-20, 0) },
+    { x: 0, y: 100, type: "corner" },
+];
+const r3 = simplifyContourAnchors([mkContour("c", curvePts)], null, 1);
+const outC = (r3.contours[0] as unknown as { points: typeof curvePts }).points;
+ok("4.7 直线段抖动点去掉", outC.length < curvePts.length && !outC.some((p) => p.x === 100), JSON.stringify(outC.map((p) => [p.x, p.y])));
+ok("4.8 带手柄的点与手柄原样", outC.filter((p) => p.cpIn || p.cpOut).length === 2 && JSON.stringify(outC.find((p) => p.x === 200 && p.y === 100)?.cpIn) === JSON.stringify(h(0, -20)));
+ok("4.9 曲线段端点（与手柄相邻的点）保留", outC.some((p) => p.x === 0 && p.y === 100) && outC.some((p) => p.x === 200 && p.y === 0));
+ok("4.10 只整理指定 id", simplifyContourAnchors([cA], ["zzz"], 1).changed === 0);
 
 console.log(`\n轮廓锚点精简：${pass} 通过 / ${fails.length} 失败`);
 for (const f of fails) console.log(`  ✗ ${f}`);
