@@ -17,6 +17,7 @@ import type { LayoutGroup, LayoutPart } from "./model";
 import { hash32, layoutTimeLimitSec } from "./params";
 import { changedRowsOf } from "./usageLedger";
 import { normalizePolygonToOrigin } from "./virtualStrip";
+import { prepareEngineRing } from "./engineGeometry";
 
 /** 参与求解的参数快照（存明文，不存 hash：过期原因要能说出「间隙 1 → 3」）*/
 export type FingerprintParams = {
@@ -176,12 +177,16 @@ export function resultFreshnessOf(
             if (orientOf(p) !== (fp.orient?.[rid] ?? "")) orientChanged += 1;
         }
     }
-    const added = current.group.parts.filter((p) => p.points && !(p.rid in fp.parts)).length;
+    /* 没进上次指纹的有几何零件：轮廓引擎收不了、也修不了的（buildNestingRequest 会跳过）不算「新增」，单独说清是哪几个 */
+    const notSent = current.group.parts.filter((p) => p.points && !(p.rid in fp.parts));
+    const unsendable = notSent.filter((p) => !prepareEngineRing(p.points!).ok);
+    const added = notSent.length - unsendable.length;
     if (shapeChanged) reasons.push(`零件形状改了 ${shapeChanged} 个`);
     if (orientChanged) reasons.push(`零件朝向（旋转 / 镜像）改了 ${orientChanged} 个`);
     if (noGeo) reasons.push(`${noGeo} 个零件现在缺几何`);
     if (gone) reasons.push(`${gone} 个零件已不在本桶`);
     if (added) reasons.push(`新增 ${added} 个零件没排`);
+    if (unsendable.length) reasons.push(`${unsendable.length} 个零件轮廓无法送排：${unsendable.map((p) => `「${p.name || p.rid}」`).join("、")}`);
 
     /* ④ 行内容（尺寸 / 数量 / 备注…；利用率列不算 —— 采用反写不会让结果过期）。
      *   账本只记了送排的行（按 rid），所以直接拿桶里现在的行比：不在账本里的行不参与 */

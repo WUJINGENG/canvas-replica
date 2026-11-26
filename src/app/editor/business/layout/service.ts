@@ -20,7 +20,7 @@ import type { NodeModel } from "../../nodes/nodeModel";
 import type { ConnectionModel } from "../../nodes/demoConnections";
 import { businessOf, withBusiness, type BusinessLayoutResult } from "../types";
 import { layoutModelOf } from "../flow/queries";
-import { bucketParamsOf, buildNestingRequest } from "./params";
+import { bucketParamsOf, buildNestingRequest, skippedPartsText, type SkippedPart } from "./params";
 import { nestFingerprintOf, type NestInputFingerprint } from "./freshness";
 import { buildLedger, ledgerRequestOf, type BucketRow, type LedgerRow, type UsageLedger } from "./usageLedger";
 import { mergeOutcomeStats } from "./mergeOutcome";
@@ -62,6 +62,8 @@ export type PreparedRun = {
     /** 送去取用量账本的行 */
     sent: BucketRow[];
     sheetSpec?: { lengthMm: number; widthMm: number };
+    /** 轮廓无法送排、这次没参与的零件（buildNestingRequest 给出；排完要告诉用户）*/
+    skipped: SkippedPart[];
 };
 
 /**
@@ -88,6 +90,7 @@ export function prepareRun(
         run: {
             request: req,
             ridByIndex: built.ridByIndex,
+            skipped: built.skipped,
             sent: ledgerRequestOf(group.rows, selectedRids),
             ...(req.mode === "sheets" && !req.containers?.length && req.binLength > 0 && req.binWidth > 0
                 ? { sheetSpec: { lengthMm: req.binLength, widthMm: req.binWidth } }
@@ -250,14 +253,17 @@ export function createLayoutService(deps: LayoutServiceDeps) {
         }
     };
 
-    /** 唯一落库入口：完整才写（否则给原因、旧结果不动）；返回结束后的运行态（null = 空闲）*/
-    const commit = (nodeId: string, bucketKey: string, meta: RunMeta, outcome: NestingOutcome): NestingUiState | null => {
+    /**
+     * 唯一落库入口：完整才写（否则给原因、旧结果不动）；返回结束后的运行态（null = 空闲）。
+     * skipped = 这次没送排的零件 → 保存成功也要留一条提示，写明是哪几个、为什么（刷新后接管拿不到这份名单，传空）。
+     */
+    const commit = (nodeId: string, bucketKey: string, meta: RunMeta, outcome: NestingOutcome, skipped: readonly SkippedPart[] = []): NestingUiState | null => {
         if (!isPersistableOutcome(outcome)) {
             return fail("这次排版只有过程解（缺逐板统计），已跳过保存；画面上仍是上一次保存的完整结果。请让它跑完或点「最佳效果」后再停止。");
         }
         const result = layoutResultOf(meta, outcome, now());
         deps.patchNodes((prev) => prev.map((n) => (n.id === nodeId ? withLayoutResult(n, bucketKey, result) : n)));
-        return null;
+        return skipped.length ? notice(`已排完；${skipped.length} 个零件轮廓无法送排，没参与本次排版：${skippedPartsText(skipped)}`) : null;
     };
 
     /* ── 队列：全局一个接一个（D2）—— 刷新前开始、正在接管的也算占着 ── */
@@ -270,6 +276,7 @@ export function createLayoutService(deps: LayoutServiceDeps) {
         runId: string;
         best: NestingOutcome | null;
         meta: RunMeta | null;
+        skipped: SkippedPart[];
     };
     let active: Active | null = null;
     let tokenSeq = 0;
@@ -297,9 +304,9 @@ export function createLayoutService(deps: LayoutServiceDeps) {
             pump();
             return;
         }
-        const { request, ridByIndex, sent, sheetSpec, meta: base } = prepared.run;
+        const { request, ridByIndex, sent, sheetSpec, skipped, meta: base } = prepared.run;
         const token = ++tokenSeq;
-        const me: Active = { ...item, token, engine: base.engine, run: null, runId: "", best: null, meta: null };
+        const me: Active = { ...item, token, engine: base.engine, run: null, runId: "", best: null, meta: null, skipped };
         active = me;
         const isMine = () => active?.token === token;
         const startedAt = now();
@@ -330,7 +337,7 @@ export function createLayoutService(deps: LayoutServiceDeps) {
             onResult: (outcome) => {
                 if (!isMine()) return;
                 /* sparrow 最终帧不带逐板统计（只有 candidate 带）→ 用最优可行解补齐缺的字段，已有的不覆盖 */
-                finishActive(item.key, commit(item.nodeId, item.bucketKey, meta, mergeOutcomeStats(outcome, me.best)));
+                finishActive(item.key, commit(item.nodeId, item.bucketKey, meta, mergeOutcomeStats(outcome, me.best), skipped));
             },
             onError: (message) => {
                 if (isMine()) finishActive(item.key, fail(message));
@@ -452,7 +459,7 @@ export function createLayoutService(deps: LayoutServiceDeps) {
                 mode === "discard"
                     ? notice("已放弃本次排样，保留上一次的结果")
                     : a.best && a.meta
-                      ? commit(a.nodeId, a.bucketKey, a.meta, a.best)
+                      ? commit(a.nodeId, a.bucketKey, a.meta, a.best, a.skipped)
                       : null;
             finishActive(key, state);
             return { ok: true };

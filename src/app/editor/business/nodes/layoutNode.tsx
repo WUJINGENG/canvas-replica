@@ -1531,6 +1531,8 @@ export function LayoutNode({ node }: NodeBodyProps) {
                         </div>
                     </>
                 }
+                /* 报错 / 跳过的零件 / 过期原因 / 缺几何清单要读全：底栏折行，不截断（BizPanelShell noteWrap）*/
+                noteWrap={dim === "2d" && !isRunningNow && (runState?.status === "error" || runState?.status === "notice" || !!staleNow || missing > 0)}
                 note={
                     dim === "2d" ? (
                     isRunningNow

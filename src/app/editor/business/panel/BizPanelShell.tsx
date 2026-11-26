@@ -21,7 +21,7 @@
  *
  * 【边界】本文件只画外壳，不持有任何业务数据、不直接改节点。
  */
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { V } from "@/shared/scopes";
 
 export type BizPanelShellProps = {
@@ -55,6 +55,12 @@ export type BizPanelShellProps = {
     /** 底部说明文字 */
     note?: string;
     /**
+     * 底部说明必须读全（报错 / 跳过了哪些零件）：允许折行、超出底栏高度就在底栏里滚动，悬停也给全文。
+     * 默认样式是单行省略（canvas-app.css `.biz-panel-footer > small` nowrap + ellipsis）——
+     * 普通状态句够用，但「排样失败：Simple poly…」这种被截掉零件名和原因的报错不行。
+     */
+    noteWrap?: boolean;
+    /**
      * 追加在 .biz-panel 上的类名。
      * 用途：不同卡的尺寸差异很大（轮廓卡 960×600，DXF/设置表卡更小），
      * 壳子的控件尺寸是按 600px 量级卡的定的，大卡要用同一套"观感"就得按比例放大 ——
@@ -76,6 +82,18 @@ export type BizPanelShellProps = {
     };
 };
 
+/** noteWrap：覆盖单行省略 → 折行、限高于底栏、超出滚动（不新增样式变量，只改排版属性）*/
+const NOTE_WRAP_STYLE: CSSProperties = {
+    flex: "1 1 auto",
+    whiteSpace: "normal",
+    overflowWrap: "anywhere",
+    textOverflow: "clip",
+    overflowY: "auto",
+    maxHeight: "100%",
+    lineHeight: 1.3,
+    userSelect: "text",
+};
+
 export function BizPanelShell({
     icon,
     title,
@@ -86,6 +104,7 @@ export function BizPanelShell({
     actions,
     media,
     note,
+    noteWrap,
     primary,
     footerLeading,
     footerActions,
@@ -129,7 +148,11 @@ export function BizPanelShell({
             {note || primary || footerLeading || footerActions ? (
                 <footer className="biz-panel-footer" onPointerDown={(e) => e.stopPropagation()} {...V}>
                     {footerLeading}
-                    {note ? <small {...V}>{note}</small> : null}
+                    {note ? (
+                        <small title={note} style={noteWrap ? NOTE_WRAP_STYLE : undefined} {...V}>
+                            {note}
+                        </small>
+                    ) : null}
                     {footerActions}
                     {primary ? (
                         <button

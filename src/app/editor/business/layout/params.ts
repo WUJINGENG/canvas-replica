@@ -12,6 +12,7 @@
 import type { BusinessLayout, BusinessLayoutParams, BusinessLayoutContainer } from "../types";
 import type { LayoutGroup } from "./model";
 import { normalizePolygonToOrigin } from "./virtualStrip";
+import { prepareEngineRing } from "./engineGeometry";
 import { defaultRotationOf, type BucketSpec } from "./materialRules";
 import type { NestingPartInput, NestingRequest, NestingRotations } from "./types";
 
@@ -69,14 +70,24 @@ export type BuildNestingInput = {
     containers?: BusinessLayoutContainer[];
 };
 
+/** 轮廓引擎收不了、自动修复也修不了 → 这次没送排的零件（engineGeometry.prepareEngineRing 给原因）*/
+export type SkippedPart = { rid: string; name: string; reason: string };
+
 export type BuildNestingResult =
     | {
           ok: true;
           request: NestingRequest;
           /** 入参下标 → rid（后端结果里是下标，靠它反查身份）*/
           ridByIndex: string[];
+          /** 没送排的零件（空 = 全送了）；其余零件照排，不整单失败 */
+          skipped: SkippedPart[];
       }
     | { ok: false; error: string };
+
+/** 「零件名」（原因）；「零件名」（原因）—— 卡片提示 / 报错共用一种写法 */
+export function skippedPartsText(skipped: readonly SkippedPart[]): string {
+    return skipped.map((s) => `「${s.name}」（${s.reason}）`).join("；");
+}
 
 /** 生产套数上限（源项目口径：总副本数不超过 500）*/
 const MAX_COPIES = 500;
@@ -105,9 +116,25 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
     }
 
     /* ── 只保留有几何的零件（缺几何的排不了）── */
-    const usable = group.parts.filter((p) => p.points && p.points.length >= 3);
-    if (usable.length === 0) {
+    const withGeo = group.parts.filter((p) => p.points && p.points.length >= 3);
+    if (withGeo.length === 0) {
         return { ok: false, error: "没有可用轮廓：零件点不足 3 个，检查 DXF/轮廓是否解析成功" };
+    }
+
+    /*
+     * ── 送引擎前的几何关口（唯一一处，见 engineGeometry.ts）──
+     *   引擎收的原样放行；不收的（如 DXF 同一条轮廓描两遍 → 点串绕两圈）合并成外圈再送，面积 / 外框不变；
+     *   修不了的单独跳过、写明零件和原因，其余照排 —— 不能让一个坏零件拖垮整单。
+     */
+    const skipped: SkippedPart[] = [];
+    const usable = withGeo.flatMap((p) => {
+        const ring = prepareEngineRing(p.points!);
+        if (ring.ok) return [{ ...p, points: ring.points }];
+        skipped.push({ rid: p.rid, name: p.name || p.rid, reason: ring.reason });
+        return [];
+    });
+    if (usable.length === 0) {
+        return { ok: false, error: `${skipped.length} 个零件的轮廓都无法送排：${skippedPartsText(skipped)}` };
     }
 
     /*
@@ -298,6 +325,7 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
         ok: true,
         request,
         ridByIndex,
+        skipped,
     };
 }
 
