@@ -5,17 +5,17 @@
  *   提取出来的轮廓沿像素走，台阶高 0.5~1px；原来 vision.ts 用 ε=0.3px 的 RDP，
  *   ε 比台阶还小 → 每个台阶都留成一个尖角锚点（一条直边几十个点上下错半像素）。
  *   这里统一做三步：
- *     ① 闭合 RDP（两最远点切环，ε 默认 1px）—— 去掉台阶；
+ *     ① 闭合 RDP（两最远点切环，ε 默认 2px）—— 去掉台阶与 1px 级边缘噪声；
  *     ② 共线合并（转角 < 4° 且删掉后偏差 ≤ ε）—— 直边只留两端；
  *     ③ 面积回正（沿顶点角平分线整体偏移 d = ΔA / 周长，迭代两次）—— RDP 会系统性削掉外凸，
  *        回正后面积与原环一致，尺寸核对 / 排版用料不受影响。
- *   实测（真实图纸 5 条，见 scripts/assert-contour-simplify.ts）：锚点 −78%，面积 0.000%，
- *   最大偏差 ≈1.3px，外接框变化 ≤0.7px（±3mm 容差内）。
+ *   实测（真实图纸 5 条，见 scripts/assert-contour-simplify.ts，默认 2px）：锚点从旧实现再降一截，面积 0.000%，
+ *   最大偏差落在 ε+0.6px 内，摆正外接框变化 ≤1px。
  *
  * 【谁调它】（全项目只有这一份精简，别处不许再写 RDP）
  *   · 自动提取：vision.extractContourGroups（外环 + 孔）
  *   · 整理锚点：writeback.simplifyContourAnchors（已有轮廓，可撤销）
- *   · 皮张导入：layoutNode 导入容器轮廓（单位 mm，ε 同一个默认值 = 1mm）
+ *   · 皮张导入：layoutNode 导入容器轮廓（单位 mm；调用处钉死 ε=1mm，不随像素默认走）
  *
  * 单位：与输入点同单位（提取 = 图片像素，皮张 = mm）。
  */
@@ -23,7 +23,7 @@
 export type Pt = { x: number; y: number };
 
 /** 默认精简阈值（像素）——「锚点精简度」旋钮默认值的唯一来源（params.ts 引用它） */
-export const DEFAULT_SIMPLIFY_PX = 1;
+export const DEFAULT_SIMPLIFY_PX = 2;
 /** 共线判定角（度）：转角小于它、且删点偏差 ≤ ε 才合并 */
 export const COLLINEAR_DEG = 4;
 

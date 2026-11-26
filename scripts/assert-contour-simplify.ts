@@ -14,6 +14,7 @@ import { CONTOUR_PARAM_SPECS, clampContourParam, contourParamsFingerprint, conto
 import { simplifyContourAnchors } from "../src/app/editor/business/contour/writeback";
 import type { ContourData } from "../src/app/editor/business/contour/algo/contourPipeline";
 import { getMinAreaRect } from "../src/app/editor/business/contour/algo/vision";
+import { partShapeOf, rectifyPixels } from "../src/app/editor/business/contour/export/geometry";
 
 let pass = 0;
 const fails: string[] = [];
@@ -26,6 +27,31 @@ const fixture = JSON.parse(readFileSync(new URL("./fixtures/contour-rings-real.j
     rings: Array<{ img: string; ring: Array<[number, number]> }>;
 };
 const OLD_TOTAL = 1767;
+/** 左右交替的小折角：相邻两转角符号相反，且都小于 25°（直边上的锯齿，不是设计拐角）。 */
+const zigzagCount = (ring: Pt[]): number => {
+    const n = ring.length;
+    let z = 0;
+    const turn = (a: Pt, b: Pt, c: Pt) => {
+        const x1 = b.x - a.x, y1 = b.y - a.y, x2 = c.x - b.x, y2 = c.y - b.y;
+        return (Math.atan2(x1 * y2 - y1 * x2, x1 * x2 + y1 * y2) * 180) / Math.PI;
+    };
+    for (let k = 0; k < n; k++) {
+        const t = turn(ring[(k - 1 + n) % n], ring[k], ring[(k + 1) % n]);
+        const t2 = turn(ring[k], ring[(k + 1) % n], ring[(k + 2) % n]);
+        if (Math.sign(t) !== Math.sign(t2) && Math.abs(t) < 25 && Math.abs(t2) < 25) z += 1;
+    }
+    return z;
+};
+/** 排版读 partShapeOf。无校准：行尺寸锁长边；有校准：固定 mm/px。
+ *  夹具是 1536² 抠图，没有随附实物尺码。0.5mm/px 相当于最长件约 0.68m，作为直角尺比例的硬门槛；
+ *  若实物更大（1mm/px），校准路径长边差会到 0.8mm，断言会打出具体差值。 */
+const LAYOUT_MM_PER_PX = 0.5;
+const shapeSides = (pts: Pt[], opts: { mmPerPx?: number; ref?: { wMm: number; hMm: number; from: "row" } }) => {
+    const c = { id: "t", label: "t", points: pts.map((p) => ({ ...p, type: "corner" })), holes: [], visible: true, locked: false } as unknown as ContourData;
+    const r = partShapeOf(c, opts);
+    if (!r.ok) throw new Error(r.reason);
+    return { long: Math.max(r.shape.wMm, r.shape.hMm), short: Math.min(r.shape.wMm, r.shape.hMm) };
+};
 
 const segDist = (p: Pt, a: Pt, b: Pt) => {
     const dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy;
@@ -65,6 +91,8 @@ const boxIn = (r: Pt[], deg: number) => {
 
 /* ── 1 真实数据 ── */
 let total = 0;
+let zig1Total = 0;
+let zig2Total = 0;
 for (const [i, { img, ring }] of fixture.rings.entries()) {
     const raw = ring.map(([x, y]) => ({ x, y }));
     const out = simplifyRing(raw);
@@ -80,9 +108,29 @@ for (const [i, { img, ring }] of fixture.rings.entries()) {
     ok(`1.${i}c ${tag} 外接框变化 ≤ 1px（远小于 ±3mm）`, Math.abs(b1.L - b0.L) <= 1 && Math.abs(b1.S - b0.S) <= 1, `ΔL=${(b1.L - b0.L).toFixed(2)} ΔS=${(b1.S - b0.S).toFixed(2)}`);
     ok(`1.${i}d ${tag} 绕向不变`, Math.sign(signedAreaOf(out)) === Math.sign(signedAreaOf(raw)));
     ok(`1.${i}e ${tag} 不含首尾重复点`, !(out[0].x === out[out.length - 1].x && out[0].y === out[out.length - 1].y));
+    const rawOpen = raw.slice(0, -1);
+    const out1 = simplifyRing(raw, { epsilon: 1 });
+    const z1 = zigzagCount(out1);
+    const z2 = zigzagCount(out);
+    zig1Total += z1;
+    zig2Total += z2;
+    ok(`1.${i}f ${tag} 交替折角明显少于 1px`, z2 <= z1 && (z1 === 0 || z2 <= Math.ceil(z1 * 0.3)), `1px:${z1} → 默认:${z2}`);
+    const box0 = rectifyPixels(rawOpen);
+    if (!box0) throw new Error(`rectify failed ${tag}`);
+    const L0 = Math.max(box0.box.w, box0.box.h);
+    const S0 = Math.min(box0.box.w, box0.box.h);
+    const ref = { wMm: L0 * LAYOUT_MM_PER_PX, hMm: S0 * LAYOUT_MM_PER_PX, from: "row" as const };
+    const row0 = shapeSides(rawOpen, { ref });
+    const row2 = shapeSides(out, { ref });
+    ok(`1.${i}g ${tag} 行尺寸路径长边不变（排版比例锁）`, Math.abs(row2.long - row0.long) <= 1e-6, `ΔL=${(row2.long - row0.long).toFixed(4)}mm`);
+    ok(`1.${i}h ${tag} 行尺寸路径短边变化 ≤ 0.5mm`, Math.abs(row2.short - row0.short) <= 0.5, `ΔS=${(row2.short - row0.short).toFixed(4)}mm`);
+    const cal0 = shapeSides(rawOpen, { mmPerPx: LAYOUT_MM_PER_PX, ref });
+    const cal2 = shapeSides(out, { mmPerPx: LAYOUT_MM_PER_PX, ref });
+    ok(`1.${i}i ${tag} 校准路径每边变化 ≤ 0.5mm（0.5mm/px）`, Math.abs(cal2.long - cal0.long) <= 0.5 && Math.abs(cal2.short - cal0.short) <= 0.5, `ΔL=${(cal2.long - cal0.long).toFixed(3)} ΔS=${(cal2.short - cal0.short).toFixed(3)}mm`);
 }
 ok("1.9 锚点合计较旧实现减少 ≥ 75%", total <= OLD_TOTAL * 0.25, `${OLD_TOTAL} → ${total}（−${((1 - total / OLD_TOTAL) * 100).toFixed(1)}%）`);
-console.log(`  真实 5 条：锚点 ${OLD_TOTAL} → ${total}（−${((1 - total / OLD_TOTAL) * 100).toFixed(1)}%）`);
+ok("1.10 五条交替折角合计比 1px 下降 ≥ 75%", zig2Total <= zig1Total * 0.25, `${zig1Total} → ${zig2Total}`);
+console.log(`  真实 5 条：锚点 ${OLD_TOTAL} → ${total}（−${((1 - total / OLD_TOTAL) * 100).toFixed(1)}%）；交替折角 1px ${zig1Total} → 默认 ${zig2Total}`);
 
 /* ── 2 边界 ── */
 const rect: Pt[] = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }, { x: 0, y: 50 }];
@@ -111,11 +159,11 @@ ok("2.9 20 万点圆不爆栈", simplifyRing(longRing).length > 10);
 /* ── 3 参数（决策 2a：一个「锚点精简度」替换平滑两旋钮）── */
 const spec = CONTOUR_PARAM_SPECS.find((x) => x.key === "simplifyPx")!;
 ok("3.1 只剩 3 个旋钮且含锚点精简度", CONTOUR_PARAM_SPECS.map((x) => x.key).join(",") === "threshold,minArea,simplifyPx");
-ok("3.2 默认 1px、范围 0.3~3", defaultContourParams().simplifyPx === 1 && spec.min === 0.3 && spec.max === 3);
-ok("3.3 步长收尾无浮点尾巴", clampContourParam(spec, 0.3) === 0.3 && clampContourParam(spec, 0.7) === 0.7 && clampContourParam(spec, 9) === 3 && clampContourParam(spec, NaN) === 1);
+ok("3.2 默认 2px、范围 0.3~3", defaultContourParams().simplifyPx === DEFAULT_SIMPLIFY_PX && DEFAULT_SIMPLIFY_PX === 2 && spec.min === 0.3 && spec.max === 3);
+ok("3.3 步长收尾无浮点尾巴", clampContourParam(spec, 0.3) === 0.3 && clampContourParam(spec, 0.7) === 0.7 && clampContourParam(spec, 9) === 3 && clampContourParam(spec, NaN) === DEFAULT_SIMPLIFY_PX);
 const legacy = contourParamsOf({ params: { threshold: 100, smoothingIterations: 4, cornerDeg: 160 } });
-ok("3.4 老存档平滑键被忽略、精简度取默认", legacy.threshold === 100 && legacy.simplifyPx === 1 && !("cornerDeg" in legacy));
-ok("3.5 指纹带上精简度", contourParamsFingerprint(defaultContourParams()).includes("simplifyPx=1"));
+ok("3.4 老存档平滑键被忽略、精简度取默认", legacy.threshold === 100 && legacy.simplifyPx === DEFAULT_SIMPLIFY_PX && !("cornerDeg" in legacy));
+ok("3.5 指纹带上精简度", contourParamsFingerprint(defaultContourParams()).includes(`simplifyPx=${DEFAULT_SIMPLIFY_PX}`));
 
 /* ── 4 整理锚点（决策 3a：已有轮廓、可撤销、不动锁定与曲线）── */
 const mkContour = (id: string, pts: Array<Record<string, unknown>>, extra: Record<string, unknown> = {}) =>

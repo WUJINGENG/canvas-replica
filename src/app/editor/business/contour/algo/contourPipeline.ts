@@ -319,7 +319,7 @@ export function buildContoursFromMask(job: JobState): ContourData[] {
    * 【2026-11-08 偏离说明（用户选 B）】源项目这里写死 `extractContourGroups(imgData, 0, 200)` ——
    *   那个 0 传进未接线的形参是空转；现在 vision 已接上 threshold，**必须改传 job.threshold**，
    *   否则 0 会变成"alpha≥0 全算前景"（整幅图当一个轮廓），是实打实的错。
-   *   minArea / simplifyPx 同理，缺字段时兜到默认值（200 / 1px），漏传不会跑飞。
+   *   minArea / simplifyPx 同理，缺字段时兜到默认值（200 / 2px），漏传不会跑飞。
    */
   const groups = extractContourGroups(
     imgData,

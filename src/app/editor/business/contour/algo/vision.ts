@@ -39,7 +39,7 @@ type ContourGroup = {
  *
  * 【锚点精简（GB-19，用户 2026-11-26 选 1a/4a）】
  *   原来这里是一份私有 RDP（ε=0.3px，比像素台阶还小 → 台阶全留成锚点，轮廓歪歪扭扭）。
- *   现在外环和孔都走 simplify.simplifyRing（全项目唯一精简实现），ε = 「锚点精简度」旋钮，默认 1px。
+ *   现在外环和孔都走 simplify.simplifyRing（全项目唯一精简实现），ε = 「锚点精简度」旋钮，默认 2px。
  *   输出契约不变：环首尾闭合（最后一点 = 第一点），下游按原样消费。
  */
 export function extractContourGroups(
