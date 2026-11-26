@@ -33,7 +33,7 @@ import { CONTOUR_COLOR_TOKENS, CONTOUR_DEFAULT_STROKE } from "../contour/render"
 import { ContourPreview, type ContourPreviewFrame } from "../contour/ContourPreview";
 /* 钢笔（S10-1b）：控制器 + 轮廓落库唯一出口 */
 import { usePenTool } from "../pen/usePenTool";
-import { commitPenContour } from "../pen/commitContour";
+import { anchorsToContourPoints, commitPenContour, editBlockReason, penAnchorsOf } from "../pen/commitContour";
 import { PenDrawOverlay } from "../pen/PenDrawOverlay";
 import { CONTOUR_PARAM_SPECS, clampContourParam, contourParamsOf, type ContourParams } from "../contour/params";
 import { extractContoursIntoNode } from "../contour/extract";
@@ -43,9 +43,9 @@ import { contourMismatchOf, rowsGroupsOf, sourcesOfNode } from "../flow/queries"
 import { bindingStateOf, manualBindPatch } from "../contour/row-binding";
 import { findPart, mergePartRows, partBreakdownText, type MergedPart } from "../rowParts";
 import { C_NAME, C_QTY, C_SIZE } from "../contour/algo/aiRead";
-import { contourPathD, contourThumbViewBox } from "../contour/render";
+import { contourPathD, contourThumbViewBox, contourVisible } from "../contour/render";
 import { contourRectText, contourSizeText, removeContour, resizeContourMm, type ContourPropPatch } from "../contour/patch";
-import { contourIsClosed, createCopiedContour } from "../contour/writeback";
+import { applyContourGeometry, contourIsClosed, createCopiedContour } from "../contour/writeback";
 import { nearestOnContour } from "../contour/algo/edge";
 import type { ConnectionModel } from "../../nodes/demoConnections";
 import type { ContourData } from "../contour/algo/contourPipeline";
@@ -247,10 +247,23 @@ export function ContourNode({ node }: NodeBodyProps) {
      * 坐标：状态机收到的是**图像像素坐标**（换算在 ContourPreview 里，那里是唯一实现），
      *       所以 result.points 可以直接进 ContourData.points（与自动提取同坐标系）。
      *
-     * 落库：commitPenContour（唯一出口）→ writeFrameContours（既有单入口）。
-     *      onCommit 里读的是**本次渲染的闭包值**（activeFrame）；
-     *      usePenTool 每次渲染都会把 onCommit 更新进 ref，所以不会拿到过期帧。
+     * 落库：
+     *   · 新建：commitPenContour（唯一构造器）→ writeFrameContours
+     *   · 编辑（GB-15）：writeback.applyContourGeometry（既有"几何写回唯一入口"，
+     *     四份派生数据 points/_pathContent/_penSmoothPoints/rect 一起重算；平滑标记随锚点的
+     *     显式 smooth 写回 point.type，未动过的点类型不变）→ writeFrameContours
+     *   onCommit/onPersist 读的是**本次渲染的闭包值**（activeFrame）；
+     *   usePenTool 每次渲染都会把它们更新进 ref，所以不会拿到过期帧。
+     * 编辑候选：当前帧画面上看得见的轮廓（用户 2026-11-26：钢笔画的与自动提取的都能编辑）；
+     *   不能编辑的（锁定/带孔/布尔组/旋转翻转）也列进来，点到时提示 editBlockReason 给的原因。
      */
+    const penEditables = useMemo(
+        () =>
+            frameContours
+                .filter((c) => contourVisible(c))
+                .map((c) => ({ id: c.id, points: penAnchorsOf(c), closed: contourIsClosed(c), blockReason: editBlockReason(c) })),
+        [frameContours],
+    );
     const pen = usePenTool({
         onCommit: (result) => {
             if (!activeFrame) return;
@@ -258,6 +271,14 @@ export function ContourNode({ node }: NodeBodyProps) {
             const prevList = (activeFrame.contours ?? []) as ContourData[];
             writeFrameContours(activeFrame.id, [...prevList, contour], { activeId: contour.id });
         },
+        onPersist: (result) => {
+            if (!activeFrame) return;
+            const prevList = (activeFrame.contours ?? []) as ContourData[];
+            const next = applyContourGeometry(prevList, result.targetId, { points: anchorsToContourPoints(result.points) });
+            if (next !== prevList) writeFrameContours(activeFrame.id, next, { activeId: result.targetId });
+        },
+        editables: penEditables,
+        preferredEditId: activeId,
     });
     const penSelected = (doc.selectedIds ?? []).includes(node.id);
     /** 三条件同时成立才进入绘制态：工具=钢笔、本卡被选中、可编辑且有当前帧 */
@@ -1022,7 +1043,6 @@ export function ContourNode({ node }: NodeBodyProps) {
             pen={pen}
             note={frames.length > 1 ? `共 ${frames.length} 帧 · 正在画当前帧` : undefined}
             onClose={() => doc.changeTool("select")}
-            onCancelDraft={pen.onEsc}
         />
         </>
     );

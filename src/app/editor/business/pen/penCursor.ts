@@ -30,6 +30,8 @@
  *   见 shared/penIcon.ts —— 它不在自动生成的 icons.ts 里）。
  */
 
+import type { PenCursorKind } from "./draft";
+
 /**
  * 光标图路径（public 下的静态资源，dev 与 build 后都在根路径可用）。
  * 用绝对路径 `/cursors/...` 与源码 `/images/cursors/...` 同一种写法。
@@ -45,3 +47,37 @@ export const PEN_CURSOR_HOTSPOT = { x: 0, y: 10 };
  * 而不是退回默认箭头（那样用户完全看不出当前是绘制态）。
  */
 export const PEN_CURSOR = `url("${PEN_CURSOR_URL}") ${PEN_CURSOR_HOTSPOT.x} ${PEN_CURSOR_HOTSPOT.y}, crosshair`;
+
+/* ══════════════ 按语义切换的光标（GB-15，2026-11-26）══════════════
+ *
+ * 行业通行做法（Illustrator / Figma）：光标随"鼠标下面是什么"变化，用户按下之前就知道会发生什么。
+ * 语义由 draft.penCursorKind 决定（只读命中结果，不在这里判）；这里只做"语义 → CSS"映射。
+ *
+ * 带角标的三张由研森 pen-jianqu-hei.svg（减号角标那张）派生：笔身路径原样、
+ * 只换角标（+ / ● / ^），所以尺寸 20×40、热点 0 10 与 PEN_CURSOR 完全一致。
+ */
+const penWith = (file: string) => `url("/cursors/${file}") ${PEN_CURSOR_HOTSPOT.x} ${PEN_CURSOR_HOTSPOT.y}, crosshair`;
+
+/** 语义 → CSS cursor */
+export const PEN_CURSORS: Record<PenCursorKind, string> = {
+    /** 绘制：加点 */
+    pen: PEN_CURSOR,
+    /** 绘制：点下去会闭合 */
+    close: penWith("pen-close-hei.svg"),
+    /** 编辑：点下去会在线段上插点 */
+    add: penWith("pen-add-hei.svg"),
+    /** Alt：转换锚点 / 单独拖柄 */
+    convert: penWith("pen-convert-hei.svg"),
+    /** 移动锚点 */
+    move: "move",
+    /** 拖手柄 */
+    handle: "pointer",
+    /** 编辑态空白处（点 = 取消选择，拖 = 框选）*/
+    select: "default",
+    /** 正在框选 */
+    marquee: "crosshair",
+};
+
+export function penCssCursor(kind: PenCursorKind): string {
+    return PEN_CURSORS[kind];
+}

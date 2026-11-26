@@ -60,6 +60,20 @@ eq(C.PEN_CURSOR, 'url("/cursors/pen-node-hei.svg") 0 10, crosshair', "光标串�
 ok(C.PEN_CURSOR.endsWith(", crosshair"), "以 crosshair 兜底（图加载失败也有可用光标）", "");
 eq(existsSync(CURSOR_ASSET), true, "★光标图文件已落盘 public/cursors/pen-node-hei.svg", "");
 
+/* ══════════════ 一b、按语义切换的光标（GB-15）══════════════ */
+setGroup("一b、语义光标");
+for (const kind of ["pen", "close", "add", "convert", "move", "handle", "select", "marquee"]) {
+    ok(typeof C.PEN_CURSORS[kind] === "string" && C.PEN_CURSORS[kind].length > 0, `语义 ${kind} 有对应 CSS 光标`);
+}
+eq(C.PEN_CURSORS.pen, C.PEN_CURSOR, "绘制默认 = 研森原件光标");
+for (const f of ["pen-add-hei.svg", "pen-close-hei.svg", "pen-convert-hei.svg"]) {
+    const path = join(ROOT, "public/cursors", f);
+    ok(existsSync(path), `★角标光标已落盘 public/cursors/${f}`);
+    const svg = existsSync(path) ? readFileSync(path, "utf8") : "";
+    ok(/viewBox="0 0 20 40"/.test(svg) && !/<script|onload=|onerror=|javascript:/i.test(svg), `${f}：20×40（与原件同尺寸，热点不变）且无脚本`);
+}
+ok(["close", "add", "convert"].every((k) => C.PEN_CURSORS[k].includes(" 0 10, crosshair")), "★带角标光标热点同为 0 10（对准笔尖）");
+
 /* ══════════════ 二、光标原件内容检查（3 条）══════════════ */
 setGroup("二、光标原件内容");
 {

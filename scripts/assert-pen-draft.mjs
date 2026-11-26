@@ -1,8 +1,9 @@
 /**
- * assert-pen-draft.mjs —— L6 状态机断言（24 条）
+ * assert-pen-draft.mjs —— L6 状态机断言（绘制态 + 编辑态）
  *
- * 做法：把源码的交互规则写成**事件序列回放**，断言最终状态/落库结果。
- * 全部对照 board.js 行号，不靠"觉得应该这样"。
+ * 做法：把交互规则写成**事件序列回放**，断言最终状态 / 落库 / 回写结果。
+ * GB-15（2026-11-26）起交互按行业习惯（Figma / Illustrator / Sketch），用户拍板，
+ * 不再照搬研森；与研森不同的条目在说明里标「行业」。
  */
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -37,301 +38,356 @@ const ok = (cond, label, src = "") => {
     results.push({ group, label, pass: !!cond, actual: cond, expected: true, src });
 };
 
-/** 便捷：跑一串事件，返回最终草稿与最后一次 outcome */
-const run = (draft, events, zoom = 1) => {
+
+const M = (o = {}) => ({ shift: false, alt: false, mod: false, space: false, ...o });
+const CTX = { zoom: 1, autoClose: false };
+/** 跑一串事件；返回最终状态 + 每步 outcome */
+const run = (draft, events, ctx = CTX) => {
     let cur = draft;
-    let last = { draft: cur };
+    const outs = [];
     for (const ev of events) {
-        last = D.reducePen(cur, ev, zoom);
-        cur = last.draft;
+        const o = D.reducePen(cur, ev, ctx);
+        outs.push(o);
+        cur = o.draft;
     }
-    return { draft: cur, last };
+    return { draft: cur, outs, last: outs[outs.length - 1] };
 };
+let T = 1000;
+const down = (x, y, mods = {}) => ({ type: "down", at: { x, y }, mods: M(mods), now: (T += 1000) });
+const move = (x, y, mods = {}) => ({ type: "move", at: { x, y }, mods: M(mods) });
+const up = () => ({ type: "up" });
+const click = (x, y, mods) => [down(x, y, mods), up()];
+const drag = (x0, y0, x1, y1, mods, upMods) => [down(x0, y0, mods), move(x1, y1, upMods ?? mods), up()];
+const commits = (outs) => outs.filter((o) => o.commit).map((o) => o.commit);
+const persists = (outs) => outs.filter((o) => o.persist).map((o) => o.persist);
 
-/* ══════════════ 一、常量（4 条）══════════════ */
-setGroup("一、常量");
-eq(D.HIT_BASE, 7, "★命中基数 7（源码 K0t）", "L93789");
+/* ══════════════ 一、常量与换算 ══════════════ */
+setGroup("一、常量（屏幕像素）");
+eq(D.HIT_PX, 7, "命中半径 7 屏幕像素", "研森 K0t");
 eq(D.DOUBLE_CLICK_MS, 400, "双击间隔 400ms", "L179128");
-eq(D.DOUBLE_CLICK_DIST, 6, "双击位移 6px", "L179130");
-eq(D.HANDLE_DRAG_DEADZONE, 20, "手柄死区 20px", "L179979");
+eq(D.DOUBLE_CLICK_PX, 6, "双击距离 6 屏幕像素", "行业");
+eq(D.DRAG_THRESHOLD_PX, 3, "拖动阈值 3 屏幕像素", "行业");
+near(D.hitRadius(2), 3.5, "zoom=2 → 命中半径 3.5 图像单位", 1e-9);
 
-/* ══════════════ 二、命中半径（2 条）══════════════ */
-setGroup("二、命中半径");
-near(D.hitRadius(1), 7, "zoom=1 → 半径 7", 1e-9, "L93790");
-near(D.hitRadius(2), 3.5, "★zoom=2 → 半径 3.5（随缩放反比）", 1e-9, "L93790");
-
-/* ══════════════ 三、单击加点（3 条）══════════════ */
-setGroup("三、单击加点");
+/* ══════════════ 二、绘制：加点与出柄 ══════════════ */
+setGroup("二、绘制：加点与出柄");
 {
-    const { draft } = run(D.emptyDraft(), [{ type: "down", at: { x: 10, y: 10 }, now: 1000 }]);
-    eq(draft.points.length, 1, "第一次单击 → 1 个点", "L179271");
-    eq([draft.points[0].x, draft.points[0].y], [10, 10], "点位置正确", "L179271");
-    ok(draft.dragging !== null && draft.dragging.index === 0, "★追加后进入拖手柄准备（index=末点）", "L179300");
+    const { draft } = run(D.emptyDraft(), [...click(10, 10)]);
+    eq(draft.points, [{ x: 10, y: 10 }], "单击 = 无柄尖角点");
 }
 {
-    const { draft } = run(D.emptyDraft(), [
-        { type: "down", at: { x: 0, y: 0 }, now: 1000 },
-        { type: "up" },
-        { type: "down", at: { x: 100, y: 0 }, now: 2000 },
-        { type: "up" },
-    ]);
-    eq(draft.points.length, 2, "两次单击 → 2 个点", "L179271");
-}
-
-/* ══════════════ 四、Shift 吸附 45°（2 条）══════════════ */
-setGroup("四、Shift 吸附");
-{
-    /* 从 (0,0) 点向 (100, 10) 方向 Shift → 应吸附到水平（y 保持 0） */
-    const snapped = D.snap45({ x: 0, y: 0 }, { x: 100, y: 10 });
-    near(snapped.y, 0, "★Shift：(100,10) 吸附到水平（y=0）", 1e-6, "L179138");
-    near(Math.hypot(snapped.x, snapped.y), Math.hypot(100, 10), "★吸附保持长度不变", 1e-6, "L179144");
+    const { draft } = run(D.emptyDraft(), drag(0, 0, 30, 10));
+    eq(draft.points[0], { x: 0, y: 0, cpOut: { x: 30, y: 10 }, cpIn: { x: -30, y: -10 } }, "★按下拖 = 对称柄（平滑点）");
 }
 {
-    /* 45° 方向：从 (0,0) 到 (100,100) 应保持 45° */
-    const snapped = D.snap45({ x: 0, y: 0 }, { x: 100, y: 100 });
-    near(snapped.x, snapped.y, "★45° 方向吸附后 x=y", 1e-6, "L179143");
-}
-
-/* ══════════════ 五、点首点闭合（2 条）══════════════ */
-setGroup("五、点首点闭合");
-{
-    let draft = D.emptyDraft();
-    /* 画三点：三角 */
-    draft = run(draft, [
-        { type: "down", at: { x: 0, y: 0 }, now: 1000 },
-        { type: "up" },
-        { type: "down", at: { x: 100, y: 0 }, now: 2000 },
-        { type: "up" },
-        { type: "down", at: { x: 100, y: 100 }, now: 3000 },
-        { type: "up" },
-    ]).draft;
-    eq(draft.points.length, 3, "先有 3 个点", "L179271");
-    /* 点回首点附近（距首点 3px < 7）→ 闭合落库 */
-    const out = D.reducePen(draft, { type: "down", at: { x: 3, y: 0 }, now: 4000 }, 1);
-    ok(!!out.commit, "★点首点 → 触发落库", "L179150");
-    eq(out.commit.closed, true, "★落库 closed = true（闭合）", "L179156");
-    eq(out.draft.points.length, 0, "★闭合后草稿清空", "L179174");
+    /* 拖动阈值随缩放：zoom 8 时拖 15 单位 = 120 屏幕像素 → 必须出柄（旧版 20 图像单位死区会吞掉）*/
+    const { draft } = run(D.emptyDraft(), drag(0, 0, 15, 0), { zoom: 8, autoClose: false });
+    ok(!!draft.points[0].cpOut, "★放大 8 倍拖 120 屏幕像素 → 出柄（阈值按屏幕像素）", "行业");
+    /* zoom 0.25 时拖 6 单位 = 1.5 屏幕像素 → 不出柄 */
+    const r2 = run(D.emptyDraft(), drag(0, 0, 6, 0), { zoom: 0.25, autoClose: false });
+    ok(!r2.draft.points[0].cpOut, "★缩小到 0.25 拖 1.5 屏幕像素 → 不出柄（不会误出曲线）", "行业");
 }
 {
-    /* 距首点 10px > 7 → 不闭合，继续加点 */
-    let draft = run(D.emptyDraft(), [
-        { type: "down", at: { x: 0, y: 0 }, now: 1000 },
-        { type: "up" },
-        { type: "down", at: { x: 100, y: 0 }, now: 2000 },
-        { type: "up" },
-        { type: "down", at: { x: 100, y: 100 }, now: 3000 },
-        { type: "up" },
-    ]).draft;
-    const out = D.reducePen(draft, { type: "down", at: { x: 10, y: 0 }, now: 4000 }, 1);
-    ok(!out.commit, "★距首点 10px > 半径 7 → 不闭合", "L179150");
+    /* Alt 拖动中途按下：入柄冻结，只动出柄 */
+    const { draft } = run(D.emptyDraft(), [down(0, 0), move(30, 0), move(30, 30, { alt: true }), up()]);
+    eq(draft.points[0].cpIn, { x: -30, y: 0 }, "★拖到一半按 Alt → 入柄冻结（断开对称）", "行业");
+    eq(draft.points[0].cpOut, { x: 30, y: 30 }, "出柄继续跟鼠标");
+}
+{
+    /* 只按下 Alt 不动鼠标也生效（mods 事件）*/
+    const { draft } = run(D.emptyDraft(), [down(0, 0), move(30, 0), { type: "mods", mods: M({ alt: true }) }, move(0, 30, { alt: true }), up()]);
+    eq(draft.points[0].cpIn, { x: -30, y: 0 }, "★修饰键事件实时生效（不必等鼠标移动）");
+}
+{
+    /* 拖动中按住空格 = 移动这个点，柄不变 */
+    const { draft } = run(D.emptyDraft(), [down(0, 0), move(20, 0), move(30, 0, { space: true }), move(50, 10, { space: true }), up()]);
+    eq({ x: draft.points[0].x, y: draft.points[0].y }, { x: 20, y: 10 }, "★空格：点跟着鼠标平移", "行业");
+    eq(draft.points[0].cpOut, { x: 20, y: 0 }, "空格期间柄不变");
+}
+{
+    const { draft } = run(D.emptyDraft(), [...click(0, 0), ...click(100, 8, { shift: true })]);
+    near(draft.points[1].y, 0, "Shift 加点 → 45° 吸附（水平）", 1e-9);
+}
+{
+    /* 点在中间已有点上 = 照常加点（不删）*/
+    const { draft } = run(D.emptyDraft(), [...click(0, 0), ...click(100, 0), ...click(100, 100), ...click(100, 0)]);
+    eq(draft.points.length, 4, "★点中间已有点 → 照常加点，不删除", "行业");
+}
+{
+    /* 末点再拖 = 只改出柄，入柄不动 */
+    const base = run(D.emptyDraft(), [...click(0, 0), ...drag(100, 0, 130, 0)]).draft;
+    const { draft } = run(base, drag(100, 0, 100, 40));
+    eq(draft.points[1].cpIn, { x: -30, y: 0 }, "★点末点再拖 → 入柄不变（上一段形状不变）", "行业");
+    eq(draft.points[1].cpOut, { x: 0, y: 40 }, "出柄 = 新拖动方向");
+    eq(draft.points.length, 2, "不新增点");
 }
 
-/* ══════════════ 六、双击结束（2 条）══════════════ */
-setGroup("六、双击结束");
+/* ══════════════ 三、绘制：闭合与结束 ══════════════ */
+setGroup("三、绘制：闭合与结束");
 {
-    let draft = run(D.emptyDraft(), [
-        { type: "down", at: { x: 0, y: 0 }, now: 1000 },
-        { type: "up" },
-        { type: "down", at: { x: 100, y: 0 }, now: 2000 },
-        { type: "up" },
-    ]).draft;
-    /* 距上次 down 300ms、位移 2px → 判双击 */
-    const out = D.reducePen(draft, { type: "down", at: { x: 102, y: 0 }, now: 2300 }, 1);
-    ok(!!out.commit, "★双击（300ms / 2px）→ 结束路径落库", "L179179");
-    eq(out.commit.closed, false, "★双击结束是**不闭合**", "L179192");
+    const r = run(D.emptyDraft(), [...click(0, 0), ...click(100, 0), ...click(100, 100), ...click(2, 1)]);
+    eq(commits(r.outs), [{ points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], closed: true }], "★点首点 → 闭合落库");
+    eq(r.draft.points.length, 0, "落库后草稿清空");
 }
 {
-    /* 距上次 down 500ms > 400ms → 不算双击 */
-    let draft = run(D.emptyDraft(), [
-        { type: "down", at: { x: 0, y: 0 }, now: 1000 },
-        { type: "up" },
-        { type: "down", at: { x: 100, y: 0 }, now: 2000 },
-        { type: "up" },
-    ]).draft;
-    const out = D.reducePen(draft, { type: "down", at: { x: 102, y: 0 }, now: 2500 }, 1);
-    ok(!out.commit, "间隔 500ms > 400ms → 不算双击", "L179128");
-}
-
-/* ══════════════ 七、点中间点删点（2 条）══════════════ */
-setGroup("七、点中间点删点");
-{
-    let draft = run(D.emptyDraft(), [
-        { type: "down", at: { x: 0, y: 0 }, now: 1000 },
-        { type: "up" },
-        { type: "down", at: { x: 50, y: 0 }, now: 2000 },
-        { type: "up" },
-        { type: "down", at: { x: 100, y: 0 }, now: 3000 },
-        { type: "up" },
-    ]).draft;
-    eq(draft.points.length, 3, "先有 3 个点", "L179271");
-    /* 点中间点 → 删掉 */
-    const out = D.reducePen(draft, { type: "down", at: { x: 51, y: 0 }, now: 4000 }, 1);
-    eq(out.deletedIndex, 1, "★删除了下标 1（中间点）", "L179238");
-    eq(out.draft.points.length, 2, "★点数从 3 减到 2", "L179243");
-    eq(out.draft.points.map((p) => p.x), [0, 100], "剩下的点保持原顺序", "L179243");
-}
-
-/* ══════════════ 八、手柄拖动（5 条）══════════════ */
-setGroup("八、手柄拖动");
-{
-    /* 死区：拖动 10px < 20 → 不写柄 */
-    let draft = run(D.emptyDraft(), [{ type: "down", at: { x: 0, y: 0 }, now: 1000 }]).draft;
-    draft = D.reducePen(draft, { type: "move", at: { x: 10, y: 0 } }, 1).draft;
-    ok(!draft.points[0].cpOut, "★死区内（10px < 20）不生成手柄", "L179979");
+    /* 按 Shift 点首点：用鼠标原始位置判，不被吸附带偏 */
+    const r = run(D.emptyDraft(), [...click(0, 0), ...click(100, 0), ...click(100, 100), ...click(3, 4, { shift: true })]);
+    ok(commits(r.outs)[0]?.closed === true, "★Shift + 点首点 → 仍能闭合", "行业");
 }
 {
-    /* 越死区：拖动 30px > 20 → 写柄 */
-    let draft = run(D.emptyDraft(), [{ type: "down", at: { x: 0, y: 0 }, now: 1000 }]).draft;
-    draft = D.reducePen(draft, { type: "move", at: { x: 30, y: 0 } }, 1).draft;
-    ok(!!draft.points[0].cpOut, "★越过死区（30px > 20）→ 生成手柄", "L179979");
-    near(draft.points[0].cpOut.x, 30, "cpOut.x = 30", 1e-6, "L180002");
-    near(draft.points[0].cpIn.x, -30, "★cpIn 与 cpOut 等长反向", 1e-6, "L180018");
+    /* 在首点上拖 = 调整闭合处的柄 */
+    const r = run(D.emptyDraft(), [...click(0, 0), ...click(100, 0), ...click(100, 100), ...drag(0, 0, 0, -20)]);
+    const c = commits(r.outs)[0];
+    eq(c.points[0].cpIn, { x: -0, y: 20 }, "★首点上拖 → 首点入柄 = 拖动反方向", "行业");
+    eq(c.closed, true, "仍是闭合");
 }
 {
-    /* Shift 拖动 → 45° 吸附 */
-    let draft = run(D.emptyDraft(), [{ type: "down", at: { x: 0, y: 0 }, now: 1000 }]).draft;
-    draft = D.reducePen(draft, { type: "move", at: { x: 50, y: 5 }, shift: true }, 1).draft;
-    near(draft.points[0].cpOut.y, 0, "★Shift 拖手柄 → 吸附到水平（cpOut.y=0）", 1e-6, "L179993");
+    const evs = [down(0, 0), up(), down(100, 0), up(), { type: "down", at: { x: 102, y: 0 }, mods: M(), now: T + 100 }, up()];
+    const r1 = run(D.emptyDraft(), evs, { zoom: 1, autoClose: false });
+    eq(commits(r1.outs)[0]?.closed, false, "双击 → 结束（对勾关 → 开放）");
+    const r2 = run(D.emptyDraft(), evs, { zoom: 1, autoClose: true });
+    eq(commits(r2.outs)[0]?.closed, true, "★双击 → 结束（对勾开 → 闭合）");
 }
 {
-    /* 保原柄长：原 cpIn 长 10，拖到距锚点 50 处 → cpIn 仍长 10 */
-    const anchor = { x: 0, y: 0, cpIn: { x: -10, y: 0 }, cpOut: { x: 10, y: 0 } };
-    const next = D.dragHandleTo(anchor, { x: 50, y: 0 }, { initialCpInLen: 10 });
-    near(Math.hypot(next.cpIn.x, next.cpIn.y), 10, "★原柄长 10 → 拖动后 cpIn 仍长 10", 1e-6, "L180011");
-    near(next.cpOut.x, 50, "cpOut.x = 50（跟随光标）", 1e-6, "L180002");
+    /* 双击距离随缩放：zoom 4 时 3 单位 = 12 屏幕像素 → 不算双击 */
+    T += 5000;
+    const evs = [down(0, 0), up(), down(100, 0), up(), { type: "down", at: { x: 103, y: 0 }, mods: M(), now: T + 100 }, up()];
+    const r = run(D.emptyDraft(), evs, { zoom: 4, autoClose: false });
+    eq(commits(r.outs).length, 0, "★放大 4 倍时相距 12 屏幕像素 → 不当双击", "行业");
 }
 {
-    /* _breakCpOut → 不写 cpOut */
-    const anchor = { x: 0, y: 0, _breakCpOut: true };
-    const next = D.dragHandleTo(anchor, { x: 50, y: 0 }, {});
-    ok(!next.cpOut, "★_breakCpOut=true → 不写 cpOut", "L180004");
+    const base = run(D.emptyDraft(), [...click(0, 0), ...click(100, 0)]).draft;
+    const e = D.reducePen(base, { type: "esc" }, CTX);
+    eq(e.commit, { points: [{ x: 0, y: 0 }, { x: 100, y: 0 }], closed: false }, "★Esc = 结束并保留（不再丢弃整条）", "用户 2026-11-26");
+    eq(D.reducePen(base, { type: "esc" }, { zoom: 1, autoClose: true }).commit.closed, true, "Esc 也遵守自动闭合对勾");
+    const en = D.reducePen(base, { type: "enter" }, CTX);
+    eq(en.commit?.points.length, 2, "回车 = 结束并保留");
+    const one = run(D.emptyDraft(), click(5, 5)).draft;
+    eq(D.reducePen(one, { type: "esc" }, CTX).commit, undefined, "只有 1 个点 → 画不成路径，丢弃");
+    eq(D.reducePen(D.emptyDraft(), { type: "esc" }, CTX).idleEsc, true, "没草稿时 Esc → 交给面板关闭");
 }
 
-/* ══════════════ 九、Alt 命中与 Esc（3 条）══════════════ */
-setGroup("九、Alt 命中 / Esc");
+/* ══════════════ 四、绘制：撤销与临时编辑 ══════════════ */
+setGroup("四、绘制：撤销与临时编辑");
 {
-    let draft = run(D.emptyDraft(), [
-        { type: "down", at: { x: 0, y: 0 }, now: 1000 },
-        { type: "up" },
-    ]).draft;
-    const out = D.reducePen(draft, { type: "down", at: { x: 2, y: 0 }, alt: true, now: 2000 }, 1);
-    ok(!!out.hit, "★Alt + 点锚点附近 → 命中", "L179104");
-    eq(out.hit.kind, "anchor", "命中类型 = anchor", "L179106");
-    eq(out.hit.index, 0, "命中下标 0", "L179104");
+    const base = run(D.emptyDraft(), [...click(0, 0), ...drag(100, 0, 130, 0), ...click(100, 100)]).draft;
+    const u1 = D.reducePen(base, { type: "undo" }, CTX).draft;
+    eq(u1.points.length, 2, "★Ctrl+Z → 撤掉最后一个点");
+    const u2 = D.reducePen(u1, { type: "delete" }, CTX).draft;
+    eq(u2.points.length, 1, "★Backspace/Delete（绘制态）→ 再撤一个（连柄一起，是同一步）");
+    eq(D.reducePen(u2, { type: "undo" }, CTX).draft.points.length, 0, "撤到空");
+    /* 重做（Ctrl+Shift+Z）：撤几步就能重做几步；有新的一步后重做栈作废 */
+    const r1 = D.reducePen(u2, { type: "redo" }, CTX).draft;
+    eq(r1.points.length, 2, "★Ctrl+Shift+Z → 重做一步（点回来了）");
+    eq(r1.points[1].cpOut, { x: 30, y: 0 }, "重做回来的点带着它的柄");
+    eq(D.reducePen(r1, { type: "redo" }, CTX).draft.points.length, 3, "再重做 → 回到 3 点");
+    const fresh = run(u2, click(50, 50)).draft;
+    eq(fresh.redo.length, 0, "★撤销后又加了点 → 重做栈清空");
+    eq(D.reducePen(fresh, { type: "redo" }, CTX).draft.points.length, 2, "重做栈空时 redo 不动");
 }
 {
-    /* Alt + 点手柄位置 → 命中 cpOut（顺序在锚点之前）*/
-    const draft = {
-        ...D.emptyDraft(),
-        points: [{ x: 0, y: 0, cpOut: { x: 50, y: 0 } }],
-    };
-    const out = D.reducePen(draft, { type: "down", at: { x: 51, y: 0 }, alt: true, now: 2000 }, 1);
-    ok(!!out.hit, "Alt + 点手柄 → 命中", "L179086");
-    if (out.hit) eq(out.hit.kind, "cpOut", "★命中 cpOut（手柄优先级高于锚点）", "L179089");
+    /* Alt + 拖入柄：动的就是入柄（旧版会把出柄拖到鼠标处、入柄翻转）*/
+    const base = run(D.emptyDraft(), [...drag(0, 0, 30, 0), ...drag(100, 0, 130, 20)]).draft;
+    const { draft } = run(base, [down(70, -20, { alt: true }), move(70, -60, { alt: true }), up()]);
+    eq(draft.points[1].cpIn, { x: -30, y: -60 }, "★Alt 拖入柄 → 入柄跟鼠标", "审计 P1-5");
+    eq(draft.points[1].cpOut, { x: 30, y: 20 }, "★出柄不动（Alt = 断开）", "审计 P1-6");
+    eq(draft.points.length, 2, "不加点");
+    eq(D.reducePen(draft, { type: "undo" }, CTX).draft.points[1].cpIn, { x: -30, y: -20 }, "撤销 → 柄复原");
 }
 {
-    let draft = run(D.emptyDraft(), [
-        { type: "down", at: { x: 0, y: 0 }, now: 1000 },
-        { type: "up" },
-    ]).draft;
-    const out = D.reducePen(draft, { type: "esc" }, 1);
-    eq(out.draft.points.length, 0, "★Esc → 清空草稿", "L100383");
+    const base = run(D.emptyDraft(), [...drag(0, 0, 30, 0), ...click(100, 0)]).draft;
+    const { draft } = run(base, click(0, 0, { alt: true }));
+    eq(draft.points[0], { x: 0, y: 0 }, "Alt + 点锚点 → 去掉柄（转尖角）");
+    eq(draft.points.length, 2, "不加点、不闭合");
+}
+{
+    const base = run(D.emptyDraft(), [...click(0, 0), ...click(100, 0), ...click(100, 100)]).draft;
+    const { draft } = run(base, [down(100, 0, { mod: true }), move(120, 10, { mod: true }), up()]);
+    eq({ x: draft.points[1].x, y: draft.points[1].y }, { x: 120, y: 10 }, "★Ctrl/⌘ 拖已放的点 → 移动它", "Illustrator");
+    eq(D.reducePen(draft, { type: "undo" }, CTX).draft.points[1].x, 100, "撤销 → 回原位");
 }
 
-/* ══════════════ 十、手柄可见性（源码 vy）（6 条）══════════════ */
-setGroup("十、手柄可见性");
+/* ══════════════ 五、编辑态：选择 ══════════════ */
+setGroup("五、编辑态：选择");
+const SQ = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }];
+const ed = () => D.editDraft("c1", SQ, true);
 {
-    /* 绘制模式 → 全部可见（源码 L93924 第一个条件）*/
+    const { draft } = run(ed(), click(100, 0));
+    eq(draft.selected, [1], "点锚点 → 单选");
+    const s2 = run(draft, click(100, 100, { shift: true })).draft;
+    eq(s2.selected, [1, 2], "Shift + 点 → 加选");
+    eq(run(s2, click(100, 0, { shift: true })).draft.selected, [2], "Shift 再点 → 减选");
+    eq(run(s2, click(100, 0)).draft.selected, [1], "★多选里单击某点（不拖）→ 只选它");
+    eq(run(s2, click(50, 50)).draft.selected, [], "点空白 → 取消选择");
+}
+{
+    const { draft } = run(ed(), drag(-10, -10, 110, 20));
+    eq(draft.selected, [0, 1], "★框选 → 选中框内点");
+    const add = run(draft, drag(-10, 90, 10, 110, { shift: true })).draft;
+    eq(add.selected, [0, 1, 3], "Shift 框选 → 追加");
+}
+
+/* ══════════════ 六、编辑态：改形 ══════════════ */
+setGroup("六、编辑态：改形");
+{
+    const sel = run(ed(), [...click(100, 0), ...click(100, 100, { shift: true })]).draft;
+    const r = run(sel, [down(100, 100), move(110, 105), up()]);
+    eq([r.draft.points[1], r.draft.points[2]], [{ x: 110, y: 5 }, { x: 110, y: 105 }], "★拖锚点 → 所有选中点一起移动");
+    eq(persists(r.outs).length, 1, "拖完回写一次");
+    eq(persists(r.outs)[0].targetId, "c1", "回写的是正在编辑的那条");
+    const u = D.reducePen(r.draft, { type: "undo" }, CTX);
+    eq(u.draft.points[1], { x: 100, y: 0 }, "★Ctrl+Z → 回到拖之前");
+    ok(!!u.persist, "撤销也回写");
+    const re = D.reducePen(u.draft, { type: "redo" }, CTX);
+    eq(re.draft.points[1], { x: 110, y: 5 }, "★Ctrl+Shift+Z → 重做这次拖动");
+    ok(!!re.persist && re.persist.targetId === "c1", "重做也回写同一条");
+}
+{
+    /* 带显式平滑标记的点（来自轮廓数据 type=smooth，两柄不等长）：联动；Alt 拖 → 转尖角 */
+    const pts = [{ x: 0, y: 0, smooth: true, cpIn: { x: -10, y: 0 }, cpOut: { x: 30, y: 0 } }, { x: 100, y: 0, smooth: false }];
+    const base = run(D.editDraft("c5", pts, false), click(0, 0)).draft;
+    const r = run(base, [down(30, 0), move(0, 30), up()]);
+    near(r.draft.points[0].cpIn.y, -10, "★type=smooth 的不等长柄 → 对侧联动、保持自己的长度 10", 1e-9);
+    const r2 = run(base, [down(30, 0), move(0, 30, { alt: true }), up()]);
+    eq([r2.draft.points[0].cpIn, r2.draft.points[0].smooth], [{ x: -10, y: 0 }, false], "★拖到一半按 Alt → 对侧不动、点转尖角");
+    eq(persists(r2.outs)[0].points[0].smooth, false, "回写载荷带着 smooth=false");
+    const conv = run(D.editDraft("c5", pts, false), [down(100, 0, { alt: true }), move(100, 30, { alt: true }), up()]).draft;
+    eq(conv.points[1].smooth, true, "Alt + 拖尖角锚点拉出对称柄 → 标记变平滑");
+    eq(run(conv, click(100, 0, { alt: true })).draft.points[1], { x: 100, y: 0, smooth: false }, "Alt + 单击 → 去柄、标记变尖角");
+}
+{
+    /* 装配层的提示（例如点到带孔的轮廓）*/
+    const n = D.reducePen(D.editDraft("", [], false), { type: "notice", text: "带孔的轮廓暂不能编辑锚点" }, CTX).draft;
+    eq(n.notice, "带孔的轮廓暂不能编辑锚点", "notice 事件 → 面板显示原因");
+}
+{
+    const r = run(ed(), [down(100, 0), move(101, 0), up()], { zoom: 1, autoClose: false });
+    eq(persists(r.outs).length, 0, "移动不到拖动阈值 → 不算编辑、不回写");
+}
+{
+    /* 点线段插点：直线段插无柄点，形状不变 */
+    const r = run(ed(), click(50, 0));
+    eq(r.draft.points.length, 5, "★点线段 → 插入一个点");
+    eq(r.draft.points[1], { x: 50, y: 0 }, "插在点击处（直线段不造柄）");
+    eq(r.draft.selected, [1], "新点被选中");
+    eq(persists(r.outs).length, 1, "插点回写");
+}
+{
+    /* 平滑点拖柄：对侧保持长度反向；Alt 断开 */
+    const smooth = [{ x: 0, y: 0, cpIn: { x: -10, y: 0 }, cpOut: { x: 20, y: 0 } }, { x: 100, y: 0 }];
+    const sm = [{ x: 0, y: 0, cpIn: { x: -20, y: 0 }, cpOut: { x: 20, y: 0 } }, { x: 100, y: 0 }];
+    const base = run(D.editDraft("c2", sm, false), click(0, 0)).draft;
+    const r = run(base, [down(20, 0), move(0, 40), up()]);
+    eq(r.draft.points[0].cpOut, { x: 0, y: 40 }, "拖出柄 → 出柄跟鼠标");
+    near(r.draft.points[0].cpIn.y, -20, "★平滑点 → 入柄反向联动、保持原长度", 1e-9, "行业");
+    const r2 = run(base, [down(20, 0, { alt: true }), move(0, 40, { alt: true }), up()]);
+    eq(r2.draft.points[0].cpIn, { x: -20, y: 0 }, "★Alt 拖柄 → 对侧不动（断开）", "行业");
+    void smooth;
+}
+{
+    const r = run(ed(), [down(100, 0, { alt: true }), move(100, 30, { alt: true }), up()]);
+    eq(r.draft.points[1].cpOut, { x: 0, y: 30 }, "Alt + 拖锚点 → 拉出出柄");
+    eq(r.draft.points[1].cpIn, { x: -0, y: -30 }, "…以及对称的入柄");
+    const back = run(r.draft, click(100, 0, { alt: true })).draft;
+    eq(back.points[1], { x: 100, y: 0 }, "Alt + 单击锚点 → 去掉柄");
+}
+{
+    const r = run(ed(), [{ type: "dblclick", at: { x: 100, y: 0 } }]);
+    ok(D.reducePen(ed(), { type: "dblclick", at: { x: 100, y: 0 } }, CTX).persist, "双击锚点 → 回写");
+    ok(!!r.draft.points[1].cpOut && !!r.draft.points[1].cpIn, "★双击尖角点 → 变平滑（生成对称柄）");
+    const back = run(r.draft, [{ type: "dblclick", at: { x: 100, y: 0 } }]).draft;
+    eq(back.points[1], { x: 100, y: 0 }, "★再双击 → 回尖角");
+}
+{
+    const sel = run(ed(), click(100, 0)).draft;
+    const r = D.reducePen(sel, { type: "delete" }, CTX);
+    eq(r.draft.points.length, 3, "★Delete → 删选中点");
+    ok(!!r.persist, "删点回写");
+    const tri = run(D.editDraft("c3", SQ.slice(0, 3), true), click(100, 0)).draft;
+    const r2 = D.reducePen(tri, { type: "delete" }, CTX);
+    eq(r2.draft.points.length, 3, "★闭合路径只剩 3 点 → 拒绝再删");
+    ok(!r2.persist && !!r2.draft.notice, "拒绝时不回写、给出提示");
+}
+{
+    const sel = run(ed(), click(100, 0)).draft;
+    const ev = D.keyToPenEvent({ key: "ArrowRight", shift: true, mod: false }, sel);
+    eq(ev, { type: "nudge", dx: 10, dy: 0 }, "Shift + → = 微调 10px");
+    const r = D.reducePen(sel, { type: "nudge", dx: 1, dy: 0 }, CTX);
+    eq(r.draft.points[1].x, 101, "★方向键微调选中点");
+    ok(!!r.persist, "微调回写");
+}
+{
+    const sel = run(ed(), click(100, 0)).draft;
+    const e1 = D.reducePen(sel, { type: "esc" }, CTX).draft;
+    eq([e1.mode, e1.selected], ["edit", []], "★Esc 第一下 → 取消选择");
+    eq(D.reducePen(e1, { type: "esc" }, CTX).draft.mode, "draw", "Esc 第二下 → 退出编辑");
+    /* 拖到一半按 Esc：取消这次拖动，回到按下前，不回写 */
+    const mid = run(sel, [down(100, 0), move(140, 30)]).draft;
+    const c = D.reducePen(mid, { type: "esc" }, CTX);
+    eq([c.draft.points[1], c.draft.drag, c.draft.mode], [{ x: 100, y: 0 }, null, "edit"], "★拖到一半 Esc → 取消拖动、留在编辑态");
+    ok(!c.persist && D.reducePen(c.draft, { type: "up" }, CTX).persist === undefined, "取消的拖动不回写（松手也不）");
+    const ins = run(ed(), [down(50, 0), move(50, 40)]).draft;
+    eq(D.reducePen(ins, { type: "esc" }, CTX).draft.points.length, 4, "点线段插点后拖到一半 Esc → 插的点也撤掉");
+}
+{
+    /* 正在画的草稿进编辑：先收尾落库，不丢点 */
+    const base = run(D.emptyDraft(), [...click(0, 0), ...click(100, 0)]).draft;
+    const r = D.reducePen(base, { type: "beginEdit", targetId: "c9", points: SQ, closed: true }, CTX);
+    eq(r.commit?.points.length, 2, "★画到一半切编辑 → 草稿先落库");
+    eq([r.draft.mode, r.draft.targetId], ["edit", "c9"], "随后进入编辑态");
+}
+
+/* ══════════════ 七、键盘映射 ══════════════ */
+setGroup("七、键盘映射");
+{
+    const dr = D.emptyDraft();
+    eq(D.keyToPenEvent({ key: "Backspace", shift: false, mod: false }, dr), { type: "delete" }, "Backspace → delete");
+    eq(D.keyToPenEvent({ key: "z", shift: false, mod: true }, dr), { type: "undo" }, "Ctrl+Z → undo");
+    eq(D.keyToPenEvent({ key: "Z", shift: true, mod: true }, dr), { type: "redo" }, "★Ctrl+Shift+Z → redo");
+    eq(D.keyToPenEvent({ key: "y", shift: false, mod: true }, dr), { type: "redo" }, "Ctrl+Y → redo");
+    eq(D.keyToPenEvent({ key: "ArrowLeft", shift: false, mod: false }, dr), null, "绘制态方向键不处理");
+    eq(D.keyToPenEvent({ key: "Escape", shift: false, mod: false }, dr), { type: "esc" }, "Esc → esc");
+}
+
+/* ══════════════ 八、光标语义 ══════════════ */
+setGroup("八、光标语义");
+{
+    const tri = run(D.emptyDraft(), [...click(0, 0), ...click(100, 0), ...click(100, 100), move(2, 2)]).draft;
+    eq(D.penCursorKind(tri, M(), 1), "close", "★靠近首点 → 闭合光标");
+    const far = run(tri, [move(50, 60)]).draft;
+    eq(D.penCursorKind(far, M(), 1), "pen", "其余 → 钢笔");
+    const e = run(ed(), [move(50, 1)]).draft;
+    eq(D.penCursorKind(e, M(), 1), "add", "★编辑态悬停线段 → 加点光标");
+    const a = run(ed(), [move(100, 1)]).draft;
+    eq(D.penCursorKind(a, M(), 1), "move", "悬停锚点 → 移动光标");
+    eq(D.penCursorKind(a, M({ alt: true }), 1), "convert", "悬停锚点 + Alt → 转换光标");
+    const n = run(ed(), [move(50, 50)]).draft;
+    eq(D.penCursorKind(n, M(), 1), "select", "空白处 → 默认箭头");
+}
+
+/* ══════════════ 九、手柄可见性（源码 vy）══════════════ */
+setGroup("九、手柄可见性");
+{
     const ctx = { editMode: "draw", pointsLength: 4, isClosed: false };
-    ok(
-        [0, 1, 2, 3].every((i) => D.handleVisible(i, ctx)),
-        "★draw 模式 → 所有锚点手柄都可见",
-        "L93924",
-    );
-}
-{
-    /* move 模式 + 无选中无悬停 → 全不可见 */
-    const ctx = { editMode: "move", pointsLength: 4, isClosed: false, selectedIndices: new Set(), hoverIndex: null };
-    ok(
-        [0, 1, 2, 3].every((i) => !D.handleVisible(i, ctx)),
-        "move 模式无选中无悬停 → 手柄全隐藏",
-        "L93923-93932",
-    );
-}
-{
-    /* move 模式 + 选中 1 → 1 可见，相邻 0/2 也可见（源码 L93927-93930）*/
-    const ctx = { editMode: "move", pointsLength: 4, isClosed: false, selectedIndices: new Set([1]) };
-    eq(
-        [0, 1, 2, 3].map((i) => D.handleVisible(i, ctx)),
-        [true, true, true, false],
-        "★move + 选中 1 → 0/1/2 可见（相邻点也显示手柄），3 不可见",
-        "L93927",
-    );
-}
-{
-    /* 闭合时首尾互为相邻（源码 L93928 的闭合分支）*/
-    const ctx = { editMode: "move", pointsLength: 4, isClosed: true, selectedIndices: new Set([0]) };
-    eq(
-        [0, 1, 2, 3].map((i) => D.handleVisible(i, ctx)),
-        [true, true, false, true],
-        "★闭合 + 选中首点 → 末点也算相邻（3 可见）",
-        "L93928",
-    );
-}
-{
-    /* 正在拖手柄的那个点必可见 */
-    const ctx = { editMode: "move", pointsLength: 4, isClosed: false, draggingIndex: 2 };
-    ok(D.handleVisible(2, ctx), "正在拖柄的点可见", "L93924");
-}
-{
-    /* ★锚点圆圈不受这个函数管（源码 L94409 无条件绘制）——
-       这里钉住"函数只返回手柄可见性"，防止以后有人拿它去门控锚点 */
-    const ctx = { editMode: "move", pointsLength: 2, isClosed: false, selectedIndices: new Set() };
-    ok(D.handleVisible(0, ctx) === false, "★无选中时返回 false（若误用它门控锚点，锚点会全消失）", "L94409 教训");
+    ok([0, 1, 2, 3].every((i) => D.handleVisible(i, ctx)), "draw 模式 → 全部可见", "L93924");
+    const c2 = { editMode: "move", pointsLength: 4, isClosed: false, selectedIndices: new Set([1]) };
+    eq([0, 1, 2, 3].map((i) => D.handleVisible(i, c2)), [true, true, true, false], "选中 1 → 0/1/2 可见", "L93927");
+    const c3 = { editMode: "move", pointsLength: 4, isClosed: true, selectedIndices: new Set([0]) };
+    eq([0, 1, 2, 3].map((i) => D.handleVisible(i, c3)), [true, true, false, true], "闭合：首尾相邻", "L93928");
+    const c4 = { editMode: "move", pointsLength: 2, isClosed: false, selectedIndices: new Set() };
+    ok(D.handleVisible(0, c4) === false, "无选中 → 不显示（只管手柄，不门控锚点）", "L94409");
 }
 
-/* ══════════════ 十一、橡皮筋线（源码 L94318-94333）（5 条）══════════════ */
-setGroup("十一、橡皮筋线");
+/* ══════════════ 十、橡皮筋线 ══════════════ */
+setGroup("十、橡皮筋线");
 {
-    const pts = [{ x: 0, y: 0 }, { x: 100, y: 0 }];
-    const d = D.rubberBandPath(pts, { x: 150, y: 50 }, { zoom: 1 });
-    ok(d && d.startsWith("M 100.0 0.0 L"), "★无柄 → 直线（L）", "L94332");
-    ok(d && d.includes("150.0"), "终点是鼠标位置", "L94332");
-}
-{
-    /* 末点有出柄 → 三次贝塞尔 */
-    const pts = [{ x: 0, y: 0 }, { x: 100, y: 0, cpOut: { x: 20, y: 0 } }];
-    const d = D.rubberBandPath(pts, { x: 150, y: 50 }, { zoom: 1 });
-    ok(d && d.includes("C"), "★末点有出柄 → 贝塞尔（C）", "L94326");
-    ok(d && d.includes("120.0"), "c1 = 末点 + cpOut = 120", "L94327");
-}
-{
-    /* ★靠近首点 → 橡皮筋吸附到首点（闭合预览，源码 L94316 的 $）*/
-    const pts = [
-        { x: 0, y: 0 },
-        { x: 100, y: 0 },
-        { x: 100, y: 100 },
-    ];
-    const d = D.rubberBandPath(pts, { x: 3, y: 2 }, { zoom: 1 });
-    ok(d && d.includes("0.0 0.0"), "★鼠标靠近首点 → 终点变首点（闭合预览）", "L94319");
-    /* 首点有入柄时走双柄分支 */
-    const withIn = [
-        { x: 0, y: 0, cpIn: { x: 10, y: 0 } },
-        { x: 100, y: 0 },
-        { x: 100, y: 100 },
-    ];
-    const d2 = D.rubberBandPath(withIn, { x: 3, y: 2 }, { zoom: 1 });
-    ok(d2 && d2.includes("C"), "★靠近首点且首点有入柄 → 贝塞尔", "L94329");
-}
-{
-    /* 鼠标远（>阈值）时不吸附 */
-    const pts = [
-        { x: 0, y: 0 },
-        { x: 100, y: 0 },
-        { x: 100, y: 100 },
-    ];
-    const d = D.rubberBandPath(pts, { x: 40, y: 40 }, { zoom: 1 });
-    ok(d && d.includes("40.0"), "鼠标远离首点 → 跟鼠标走，不吸附", "L94320");
+    const base = run(D.emptyDraft(), [...click(0, 0), ...click(100, 0), move(150, 50)]).draft;
+    const d = D.rubberBandPath(base, 1);
+    ok(d && d.startsWith("M 100.0 0.0 L") && d.includes("150.0"), "无柄 → 直线到鼠标", "L94332");
+    const tri = run(D.emptyDraft(), [...click(0, 0), ...click(100, 0), ...click(100, 100), move(3, 2)]).draft;
+    ok(D.rubberBandPath(tri, 1).includes("0.0 0.0"), "★靠近首点 → 吸附首点（闭合预览）", "L94319");
+    const dragging = run(D.emptyDraft(), [...click(0, 0), down(100, 0), move(120, 0)]).draft;
+    eq(D.rubberBandPath(dragging, 1), null, "拖柄过程中不画橡皮筋");
 }
 
 /* ══════════════ 输出 ══════════════ */

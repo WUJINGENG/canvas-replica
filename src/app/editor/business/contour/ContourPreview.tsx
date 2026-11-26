@@ -18,7 +18,7 @@ import { attachmentPreviewUrl } from "../upload";
 import type { ContourData } from "./algo/contourPipeline";
 import { PenOverlay } from "../pen/PenOverlay";
 import type { PenController } from "../pen/usePenTool";
-import { PEN_CURSOR } from "../pen/penCursor";
+import { penCssCursor } from "../pen/penCursor";
 import {
     BOUNDING_BOX_LINE,
     BOUNDING_BOX_STYLE,
@@ -66,6 +66,11 @@ export function clientToImagePoint(
  * 不能直接用 doc.scale —— 预览框把整张图缩到 ~170px 高，
  * 图像单位与屏幕像素的比例由这张 SVG 的 CTM 决定，跟画布缩放不是一回事。
  */
+/** 指针事件 → 钢笔修饰键（Ctrl 与 ⌘ 同义；空格由面板键盘层合并）*/
+function pointerMods(e: { shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean }) {
+    return { shift: e.shiftKey, alt: e.altKey, mod: e.ctrlKey || e.metaKey };
+}
+
 export function unitPerScreenPxOf(svg: SVGSVGElement): number {
     const ctm = svg.getScreenCTM();
     return ctm && ctm.a ? 1 / Math.abs(ctm.a) : 1;
@@ -259,11 +264,10 @@ function FrameView({
                     preserveAspectRatio="xMidYMid meet"
                     role="img"
                     /**
-                     * 光标：绘制态用**钢笔光标**（penCursor.ts，热点对准笔尖），
-                     * 手动拉直用十字。原先这里对两者都写 crosshair —— 用户 2026-11-13
-                     * 问"为什么鼠标不是钢笔形态"，就是因为没做这个。
+                     * 光标：钢笔态按"鼠标下面是什么"切换（加点 / 闭合 / 插点 / 转换 / 移动 / 拖柄），
+                     * 语义由 draft.penCursorKind 决定，penCursor.ts 只做映射；手动拉直用十字。
                      */
-                    style={pen ? { cursor: PEN_CURSOR } : onPickPoint ? { cursor: "crosshair" } : undefined}
+                    style={pen ? { cursor: penCssCursor(pen.cursor) } : onPickPoint ? { cursor: "crosshair" } : undefined}
                     /**
                      * 指针处理：钢笔优先，其次手动拉直。
                      * ★两条路都用同一个 clientToImagePoint（唯一换算实现），
@@ -286,7 +290,7 @@ function FrameView({
                                       } catch {
                                           /* 捕获失败不影响主流程（只是移出后收不到 move）*/
                                       }
-                                      pen.onDown(p, { shift: event.shiftKey, alt: event.altKey }, unitPerScreenPx);
+                                      pen.onDown(p, pointerMods(event), unitPerScreenPx);
                                       return;
                                   }
                                   onPickPoint?.(frame.id, p);
@@ -296,10 +300,11 @@ function FrameView({
                     onPointerMove={
                         pen
                             ? (event) => {
-                                  if (penPointerRef.current !== event.pointerId) return;
+                                  /* 没按下也要收（橡皮筋线、悬停光标）；按下时只认捕获的那根指针 */
+                                  if (penPointerRef.current !== null && penPointerRef.current !== event.pointerId) return;
                                   const p = clientToImagePoint(event.currentTarget, event.clientX, event.clientY);
                                   if (!p) return;
-                                  pen.onMove(p, event.shiftKey, unitPerScreenPx);
+                                  pen.onMove(p, pointerMods(event), unitPerScreenPx);
                               }
                             : undefined
                     }
@@ -313,7 +318,7 @@ function FrameView({
                                       /* 已释放/未捕获，忽略 */
                                   }
                                   penPointerRef.current = null;
-                                  pen.onUp(unitPerScreenPx);
+                                  pen.onUp();
                               }
                             : undefined
                     }
@@ -322,11 +327,18 @@ function FrameView({
                             ? (event) => {
                                   if (penPointerRef.current !== event.pointerId) return;
                                   penPointerRef.current = null;
-                                  pen.onUp(unitPerScreenPx);
+                                  pen.onUp();
                               }
                             : undefined
                     }
-                    onDoubleClick={pen ? () => pen.onDblClick(unitPerScreenPx) : undefined}
+                    onDoubleClick={
+                        pen
+                            ? (event) => {
+                                  const p = clientToImagePoint(event.currentTarget, event.clientX, event.clientY);
+                                  if (p) pen.onDblClick(p, unitPerScreenPx);
+                              }
+                            : undefined
+                    }
                 >
                     {src ? <image href={src} x={0} y={0} width={W} height={H} style={{ pointerEvents: "none" }} /> : null}
                     {failed ? (
@@ -340,6 +352,8 @@ function FrameView({
                         const id = String((contour as { id?: unknown }).id ?? "");
                         if (!id) return null;
                         if (!contourVisible(contour)) return null;
+                        /* 正在编辑的那条由钢笔图层画实时形状，这里不再画旧形状（否则拖动时出现重影）*/
+                        if (pen && pen.draft.mode === "edit" && pen.draft.targetId === id) return null;
                         const selected = !!activeId && activeId === id;
                         return (
                             <path
@@ -426,7 +440,7 @@ function FrameView({
                      */}
                     {pen ? (
                         <g style={{ pointerEvents: "none" }}>
-                            <PenOverlay draft={pen.draft} unitPerScreenPx={unitPerScreenPx} editMode="draw" />
+                            <PenOverlay draft={pen.draft} unitPerScreenPx={unitPerScreenPx} />
                         </g>
                     ) : null}
                 </svg>

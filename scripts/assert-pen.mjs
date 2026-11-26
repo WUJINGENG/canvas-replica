@@ -56,7 +56,7 @@ const has = (name, ext = "ts") => {
 /* ══════════ S0：骨架断言（本步只验证结构，不含算法）══════════ */
 group("S0 骨架");
 ok(has("geometry"), "geometry.ts 存在", "plan S1");
-ok(has("transform"), "transform.ts 存在", "plan S2");
+ok(!has("transform"), "transform.ts 已删除（局部坐标那套从未接线，GB-15 清理）", "GB-15");
 ok(has("land"), "land.ts 存在", "plan S3");
 ok(has("shapes"), "shapes.ts 存在", "plan S4");
 ok(has("corners"), "corners.ts 存在", "plan S5");
@@ -65,12 +65,15 @@ ok(has("commitContour"), "commitContour.ts 存在", "plan S8");
 ok(has("PenOverlay", "tsx"), "PenOverlay.tsx 存在", "plan S9");
 ok(has("usePenTool"), "usePenTool.ts 存在", "plan S10");
 
-/* 常量：S0 阶段先验证 draft.ts 里的三个阈值（它们是纯值，可以直接读源码文本比对）*/
+/* 常量：阈值全部是**屏幕像素**（GB-15 起按行业习惯，状态机内再除以 zoom）。
+   读源码文本比对，防止有人把它们改回"图像单位"的写法。*/
+ok(has("hitTest"), "hitTest.ts 存在（命中测试唯一实现）", "GB-15");
 const draftSrc = has("draft") ? readFileSync(layerFile("draft"), "utf8") : "";
-ok(/HIT_BASE\s*=\s*7\b/.test(draftSrc), "HIT_BASE = 7（源码 L93789 K0t）", "L93789");
+const hitSrc = has("hitTest") ? readFileSync(layerFile("hitTest"), "utf8") : "";
+ok(/HIT_PX\s*=\s*7\b/.test(hitSrc), "命中半径 7 屏幕像素（沿用研森 K0t）", "L93789");
 ok(/DOUBLE_CLICK_MS\s*=\s*400\b/.test(draftSrc), "双击间隔 400ms（源码 L179128）", "L179128");
-ok(/DOUBLE_CLICK_DIST\s*=\s*6\b/.test(draftSrc), "双击位移 6px（源码 L179130）", "L179130");
-ok(/HANDLE_DRAG_DEADZONE\s*=\s*20\b/.test(draftSrc), "手柄死区 20px（源码 L179979）", "L179979");
+ok(/DOUBLE_CLICK_PX\s*=\s*6\b/.test(draftSrc), "双击位移 6 屏幕像素（随缩放换算）", "GB-15");
+ok(/DRAG_THRESHOLD_PX\s*=\s*3\b/.test(draftSrc), "拖动阈值 3 屏幕像素（行业通行；替代研森图像单位 20 的死区）", "GB-15");
 
 /* ══════════ 后续层的断言在相应步骤加入 ══════════ */
 /* S1 几何层断言较多（50 条），拆到独立脚本，避免本文件过长：
@@ -79,7 +82,6 @@ ok(/HANDLE_DRAG_DEADZONE\s*=\s*20\b/.test(draftSrc), "手柄死区 20px（源码
 group("S1 几何");
 ok(existsSync(join(ROOT, "scripts/assert-pen-geometry.mjs")), "S1 子断言脚本存在（node scripts/assert-pen-geometry.mjs）");
 
-group("S2 变换");
 group("S3 落库");
 group("S4 形状");
 group("S5 圆角");

@@ -1,27 +1,31 @@
 /**
  * usePenTool.ts —— 钢笔装配层（层 L10）
  *
- * ★这一层只做三件事，别的都不许做：
- *   ① 持有绘制草稿（React state）
- *   ② 把「图像像素坐标 + 修饰键」翻译成 PenEvent 喂给 reducePen（纯函数，已有 52 条断言）
- *   ③ 状态机说"该落库"时，调 onCommit 交出去
+ * ★这一层只做搬运，规则一律在纯函数里：
+ *   ① 持有状态（React state + ref 镜像）
+ *   ② 把「图像像素坐标 + 修饰键 + 按键」翻译成 PenEvent 喂给 reducePen（draft.ts，有断言）
+ *   ③ 状态机说"新建 / 回写"时，调 onCommit / onPersist 交出去
+ *   ④ 形状模式（S11）：拖矩形/椭圆…（shapeAnchors.ts）
  *
- * ★为什么这里**不写**屏幕→图像像素的换算：
- *   那个换算的唯一实现属于轮廓预览那张 SVG —— 它的 viewBox 就是 `0 0 imageWidth imageHeight`
- *   （ContourPreview.tsx:164），换算走它自己的 `getScreenCTM().inverse()`（同文件 L172-177）。
- *   在装配层再算一遍 = 第二套坐标换算 = 本项目明令禁止的双 owner。
- *   所以本层收到的 `p` **已经是图像像素坐标**，直接进状态机。
- *
- * ★关于 zoom 这个参数：
- *   reducePen 的第三个参数是 zoom，用来把"屏幕恒定的命中半径"换算成当前坐标单位
- *   （源码 L93790 `sw(zoom) = 7 / max(zoom, 0.01)`）。
- *   在图像像素空间里，1 个屏幕像素 = unitPerScreenPx 个图像单位，
- *   所以等价 zoom = 1 / unitPerScreenPx。这里就这么传，不另发明公式。
+ * ★坐标：收到的 p **已经是图像像素坐标**（唯一换算在 ContourPreview.clientToImagePoint）。
+ * ★zoom：状态机里所有阈值是屏幕像素；图像像素空间里 1 屏幕像素 = unitPerScreenPx 个单位，
+ *   所以等价 zoom = 1 / unitPerScreenPx。
  */
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { type Anchor, type Vec2 } from "./geometry";
-import { emptyDraft, reducePen, type PenDraft } from "./draft";
-import { shouldCloseOnFinish } from "./land";
+import {
+    NO_MODS,
+    emptyDraft,
+    keyToPenEvent,
+    penCursorKind,
+    penHitAt,
+    reducePen,
+    type PenCursorKind,
+    type PenDraft,
+    type PenEvent,
+    type PenMods,
+} from "./draft";
+import { hitRadius, pickContourAt } from "./hitTest";
 import {
     type ShapeAnchorType,
     rectFromDrag,
@@ -30,203 +34,228 @@ import {
     shapeIsClosed,
 } from "./shapeAnchors";
 
-/** 落库载荷：状态机结束时交出的东西 */
-export type PenCommitResult = {
-    /** 图像像素坐标下的锚点（世界=图像像素空间，因为帧的坐标系就是底图像素）*/
-    points: Anchor[];
-    /** 是否闭合（点首点闭合=true；双击/回车结束=false）*/
-    closed: boolean;
-};
+/** 新建载荷 */
+export type PenCommitResult = { points: Anchor[]; closed: boolean };
+/** 回写载荷（编辑态改了哪条轮廓）*/
+export type PenPersistResult = { targetId: string; points: Anchor[]; closed: boolean };
+/**
+ * 本帧画面上的一条轮廓（编辑态的候选）。
+ * blockReason：commitContour.editBlockReason 的结论；null = 能编辑，否则点到它只提示原因。
+ */
+export type PenEditable = { id: string; points: Anchor[]; closed: boolean; blockReason: string | null };
 
 export type PenToolOptions = {
-    /** 落库出口。由调用方（轮廓卡）实现，本层不认识节点/帧/撤销栈 */
     onCommit: (result: PenCommitResult) => void;
+    onPersist: (result: PenPersistResult) => void;
+    /** 当前帧画面上的轮廓（含不能编辑的，用来给出原因）*/
+    editables: readonly PenEditable[];
+    /** 进入编辑态时默认编辑哪条（通常 = 当前选中的那条）*/
+    preferredEditId?: string | null;
 };
 
-/** 交给预览层用的控制器 */
+/** 指针修饰键（空格由面板键盘层提供，这里合并进来）*/
+export type PointerMods = { shift: boolean; alt: boolean; mod: boolean };
+
 export type PenController = {
     draft: PenDraft;
-    /** 按下（p 为图像像素坐标）*/
-    onDown: (p: Vec2, mods: { shift: boolean; alt: boolean }, unitPerScreenPx: number) => void;
-    /** 移动 */
-    onMove: (p: Vec2, shift: boolean, unitPerScreenPx: number) => void;
-    /** 松开 */
-    onUp: (unitPerScreenPx: number) => void;
-    /** 双击（源码里是"结束当前路径且不闭合"，L179179-179199）*/
-    onDblClick: (unitPerScreenPx: number) => void;
-    /** 回车 = 主动结束（与双击同义，但不闭合）*/
-    onEnter: () => void;
-    /** Esc = 取消整条草稿（L100383）*/
-    onEsc: () => void;
-    /** 是否正在画（有草稿点）—— 用来决定 Esc 该不该先取消草稿 */
-    isDrawing: () => boolean;
-    /**
-     * 形状模式（S11）：null = 钢笔（点击加锚点）；否则拖拽画形状。
-     * 形状也走同一份 draft/渲染/落库 —— 只是"点"换成"拖"。
-     */
+    mode: "draw" | "edit";
+    setMode: (mode: "draw" | "edit") => void;
+    cursor: PenCursorKind;
+    onDown: (p: Vec2, mods: PointerMods, unitPerScreenPx: number) => void;
+    onMove: (p: Vec2, mods: PointerMods, unitPerScreenPx: number) => void;
+    onUp: () => void;
+    onDblClick: (p: Vec2, unitPerScreenPx: number) => void;
+    /** 键盘（面板统一转进来）。返回 true = 钢笔用掉了这个键 */
+    onKey: (key: { key: string; shift: boolean; mod: boolean }) => { handled: boolean; idleEsc: boolean };
+    /** 修饰键变化（按下/松开 Shift、Alt、Ctrl、空格）——拖动中实时生效 */
+    onModsChange: (mods: PenMods) => void;
+    /** 有没有进行中的东西（草稿点 / 编辑态）*/
+    isBusy: () => boolean;
     shapeType: ShapeAnchorType | null;
     setShapeType: (type: ShapeAnchorType | null) => void;
-    /**
-     * "自动闭合路径"对勾（默认开）。
-     * 开着时用「双击 / 回车」结束路径 → 末点连回首点，形成闭合轮廓。
-     * ★源码没有这个开关（三个反编译文件搜 自动闭合/闭合/autoClose 零命中），
-     *   按用户要求新增；判定在 land.ts 的 shouldCloseOnFinish（纯函数、有断言）。
-     */
     autoClose: boolean;
     setAutoClose: (on: boolean) => void;
 };
 
-/** 屏幕像素 → 该坐标空间的等价 zoom（见文件头说明）*/
 const zoomOf = (unitPerScreenPx: number) => 1 / Math.max(unitPerScreenPx, 1e-6);
 
-export function usePenTool({ onCommit }: PenToolOptions): PenController {
+export function usePenTool({ onCommit, onPersist, editables, preferredEditId }: PenToolOptions): PenController {
     const [draft, setDraft] = useState<PenDraft>(emptyDraft);
-    /**
-     * 用 ref 同步最新草稿。
-     * 原因：一次 pointerdown 里可能连续跑两步（比如"点中间点删掉后继续"），
-     * 而 setState 是异步的 —— 只读 state 会拿到旧值。
-     * 状态机本身仍是纯函数，这里只是装配层的搬运方式。
-     */
+    /* ref 镜像：一次指针事件里可能连跑两步，setState 是异步的 */
     const draftRef = useRef(draft);
     draftRef.current = draft;
 
     const commitRef = useRef(onCommit);
     commitRef.current = onCommit;
+    const persistRef = useRef(onPersist);
+    persistRef.current = onPersist;
+    const editablesRef = useRef(editables);
+    editablesRef.current = editables;
+    const preferredRef = useRef(preferredEditId ?? null);
+    preferredRef.current = preferredEditId ?? null;
 
-    /* ── 形状模式（S11）──
-       shapeType 为 null = 钢笔点击模式；否则拖拽画形状。
-       三个 ref 是"拖拽过程中的瞬时状态"，不需要触发渲染，所以不放 state。 */
-    const [shapeType, setShapeType] = useState<ShapeAnchorType | null>(null);
+    /** 最近一次的修饰键（键盘层 + 指针层合并）与缩放 */
+    const modsRef = useRef<PenMods>(NO_MODS);
+    const [mods, setMods] = useState<PenMods>(NO_MODS);
+    const zoomRef = useRef(1);
+
+    const [autoClose, setAutoCloseState] = useState(true);
+    const autoCloseRef = useRef(true);
+
+    /* 形状模式（S11）的瞬时拖拽状态 */
+    const [shapeType, setShapeTypeState] = useState<ShapeAnchorType | null>(null);
     const shapeTypeRef = useRef<ShapeAnchorType | null>(null);
     const shapeStartRef = useRef<Vec2 | null>(null);
     const lastPointRef = useRef<Vec2 | null>(null);
 
-    /* "自动闭合路径"对勾（默认开）。用 ref 镜像一份，避免在回调里读到过期值。 */
-    const [autoClose, setAutoCloseState] = useState(true);
-    const autoCloseRef = useRef(true);
-
-    /** 跑一步状态机，并把 commit 结果转交出去 */
-    const step = useCallback((event: Parameters<typeof reducePen>[1], unitPerScreenPx: number) => {
-        const out = reducePen(draftRef.current, event, zoomOf(unitPerScreenPx));
+    /** 跑一步状态机，并把落库/回写交出去 */
+    const step = useCallback((event: PenEvent) => {
+        const out = reducePen(draftRef.current, event, { zoom: zoomRef.current, autoClose: autoCloseRef.current });
         draftRef.current = out.draft;
         setDraft(out.draft);
-        if (out.commit) {
-            commitRef.current({ points: out.commit.points, closed: out.commit.closed });
-        }
+        if (out.commit) commitRef.current({ points: out.commit.points, closed: out.commit.closed });
+        if (out.persist) persistRef.current(out.persist);
         return out;
     }, []);
 
-    /**
-     * 结束当前路径（双击 / 回车）—— 必须在 `step` 之后定义（它要用 step）。
-     *
-     * 两条路：
-     *   · 对勾打开且 ≥2 点 → **直接以 closed=true 落库**（末点连回首点）
-     *   · 否则交给状态机（状态机的 enter/dblclick 产出 closed=false）
-     * 这样"自动闭合"只是装配层的一个分支，不改状态机语义（状态机仍只有"结束"一个动作）。
-     */
-    const finishPath = useCallback(
-        (unitPerScreenPx: number) => {
-            const points = draftRef.current.points;
-            if (shouldCloseOnFinish(autoCloseRef.current, points.length)) {
-                draftRef.current = emptyDraft();
-                setDraft(emptyDraft());
-                commitRef.current({ points, closed: true });
-                return;
-            }
-            step({ type: "enter" }, unitPerScreenPx);
-        },
-        [step],
-    );
+    const updateMods = (next: PenMods) => {
+        const prev = modsRef.current;
+        if (prev.shift === next.shift && prev.alt === next.alt && prev.mod === next.mod && prev.space === next.space) return false;
+        modsRef.current = next;
+        setMods(next);
+        return true;
+    };
+    const fromPointer = (m: PointerMods): PenMods => ({ ...m, space: modsRef.current.space });
+
+    /* 编辑对象被删掉 / 换帧 / 变得不可编辑（例如被锁定）→ 退出编辑（不对着它回写）*/
+    useEffect(() => {
+        const d = draftRef.current;
+        if (d.mode !== "edit" || !d.targetId) return;
+        const t = editables.find((e) => e.id === d.targetId);
+        if (!t || t.blockReason) step({ type: "beginEdit", targetId: "", points: [], closed: false });
+    }, [editables, step]);
+
+    /** 换编辑对象：能编辑就进；不能编辑停在"空编辑态"并说原因（不猜着改）*/
+    const beginEdit = (target: PenEditable) => {
+        if (target.blockReason) {
+            if (draftRef.current.targetId) step({ type: "beginEdit", targetId: "", points: [], closed: false });
+            step({ type: "notice", text: target.blockReason });
+            return;
+        }
+        step({ type: "beginEdit", targetId: target.id, points: target.points, closed: target.closed });
+    };
 
     return {
         draft,
+        mode: draft.mode,
+        cursor: penCursorKind(draft, mods, zoomRef.current),
 
-        onDown: (p, mods, unitPerScreenPx) => {
+        setMode: (mode) => {
+            if (mode === draftRef.current.mode) return;
+            if (mode === "draw") {
+                step({ type: "exitEdit" });
+                return;
+            }
+            /* 进编辑态：形状模式让位；默认编辑当前选中的那条钢笔轮廓，没有就等用户点一条 */
+            shapeTypeRef.current = null;
+            setShapeTypeState(null);
+            const preferred = preferredRef.current;
+            const target = editablesRef.current.find((e) => e.id === preferred);
+            step({ type: "beginEdit", targetId: "", points: [], closed: false });
+            if (target) beginEdit(target);
+        },
+
+        onDown: (p, m, unitPerScreenPx) => {
+            zoomRef.current = zoomOf(unitPerScreenPx);
+            const mm = fromPointer(m);
+            updateMods(mm);
             const shape = shapeTypeRef.current;
-            /* ── 形状模式：按下只记起点，创建空形状（拖拽方向由 move 决定）── */
-            if (shape) {
+            if (shape && draftRef.current.mode === "draw") {
                 shapeStartRef.current = p;
                 lastPointRef.current = p;
-                const rect = rectFromDrag(p, p);
-                setDraft({ ...emptyDraft(), points: shapeAnchors(shape, rect), closed: shapeIsClosed(shape) });
+                setDraft({ ...emptyDraft(), points: shapeAnchors(shape, rectFromDrag(p, p)), closed: shapeIsClosed(shape) });
                 return;
             }
-            step(
-                {
-                    type: "down",
-                    at: p,
-                    shift: mods.shift,
-                    alt: mods.alt,
-                    /* 用时间戳而不是 Date.now() 传 0：判双击要靠真实间隔 */
-                    now: typeof performance !== "undefined" ? performance.now() : Date.now(),
-                },
-                unitPerScreenPx,
-            );
+            /* 编辑态点在空白处：若点中了另一条轮廓 → 换它编辑（不能编辑的给原因）*/
+            const d = draftRef.current;
+            if (d.mode === "edit" && !penHitAt(d, p, zoomRef.current)) {
+                const others = editablesRef.current.filter((e) => e.id !== d.targetId);
+                const id = pickContourAt(others, p, hitRadius(zoomRef.current));
+                const target = id ? others.find((e) => e.id === id) : undefined;
+                if (target) {
+                    beginEdit(target);
+                    return;
+                }
+            }
+            step({ type: "down", at: p, mods: mm, now: typeof performance !== "undefined" ? performance.now() : Date.now() });
         },
 
-        onMove: (p, shift, unitPerScreenPx) => {
+        onMove: (p, m, unitPerScreenPx) => {
+            zoomRef.current = zoomOf(unitPerScreenPx);
+            const mm = fromPointer(m);
+            updateMods(mm);
             const shape = shapeTypeRef.current;
             const start = shapeStartRef.current;
-            /* ── 形状模式：实时把 draft.points 换成当前形状锚点 →
-                   PenOverlay 照常渲染（不新增预览代码）── */
             if (shape && start) {
                 lastPointRef.current = p;
-                const rect = rectFromDrag(start, p);
-                setDraft({ ...emptyDraft(), points: shapeAnchors(shape, rect), closed: shapeIsClosed(shape) });
+                setDraft({ ...emptyDraft(), points: shapeAnchors(shape, rectFromDrag(start, p)), closed: shapeIsClosed(shape) });
                 return;
             }
-            step({ type: "move", at: p, shift }, unitPerScreenPx);
+            step({ type: "move", at: p, mods: mm });
         },
 
-        onUp: (unitPerScreenPx) => {
+        onUp: () => {
             const shape = shapeTypeRef.current;
             const start = shapeStartRef.current;
-            /* ── 形状模式：松手即落库（含"拖太小按点击处理"的兜底）── */
             if (shape && start) {
                 const end = lastPointRef.current ?? start;
-                const rect = resolveDragRect(shape, start, end, unitPerScreenPx);
-                const anchors = shapeAnchors(shape, rect);
+                const anchors = shapeAnchors(shape, resolveDragRect(shape, start, end, 1 / zoomRef.current));
                 shapeStartRef.current = null;
                 lastPointRef.current = null;
+                draftRef.current = emptyDraft();
                 setDraft(emptyDraft());
                 if (anchors.length >= 2) commitRef.current({ points: anchors, closed: shapeIsClosed(shape) });
                 return;
             }
-            step({ type: "up" }, unitPerScreenPx);
+            step({ type: "up" });
         },
 
-        onDblClick: (unitPerScreenPx) => {
-            /* 双击结束路径。★走 finishPath：对勾开着就自动闭合（源码没有这个开关，
-               是按用户要求新增的；判定在 land.ts 的 shouldCloseOnFinish）*/
-            finishPath(unitPerScreenPx);
+        onDblClick: (p, unitPerScreenPx) => {
+            zoomRef.current = zoomOf(unitPerScreenPx);
+            if (shapeTypeRef.current && draftRef.current.mode === "draw") return;
+            step({ type: "dblclick", at: p });
         },
 
-        onEnter: () => {
-            /* 回车结束路径，同样受"自动闭合路径"对勾控制 */
-            finishPath(1);
-        },
-
-        onEsc: () => {
-            /* 形状拖拽中按 Esc：放弃这一笔（不落库）*/
-            if (shapeTypeRef.current && shapeStartRef.current) {
+        onKey: (key) => {
+            /* 形状拖到一半按 Esc：放弃这一笔 */
+            if (key.key === "Escape" && shapeTypeRef.current && shapeStartRef.current) {
                 shapeStartRef.current = null;
                 lastPointRef.current = null;
+                draftRef.current = emptyDraft();
                 setDraft(emptyDraft());
-                return;
+                return { handled: true, idleEsc: false };
             }
-            step({ type: "esc" }, 1);
+            const ev = keyToPenEvent(key, draftRef.current);
+            if (!ev) return { handled: false, idleEsc: false };
+            const out = step(ev);
+            return { handled: true, idleEsc: !!out.idleEsc };
         },
 
-        isDrawing: () => draftRef.current.points.length > 0,
+        onModsChange: (next) => {
+            if (updateMods(next)) step({ type: "mods", mods: next });
+        },
+
+        isBusy: () => draftRef.current.points.length > 0 || draftRef.current.mode === "edit",
 
         shapeType,
         setShapeType: (type) => {
-            /* 切模式时把半截草稿清掉，避免"钢笔点了一半再去拖矩形"产生混合路径 */
+            /* 切形状前先把半截钢笔草稿按"结束"收尾（不丢点）；编辑态先退出 */
+            if (draftRef.current.mode === "edit") step({ type: "exitEdit" });
+            else if (draftRef.current.points.length) step({ type: "enter" });
             shapeStartRef.current = null;
             lastPointRef.current = null;
             shapeTypeRef.current = type;
-            setShapeType(type);
-            setDraft(emptyDraft());
+            setShapeTypeState(type);
         },
 
         autoClose,

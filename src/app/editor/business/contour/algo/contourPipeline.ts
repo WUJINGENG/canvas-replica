@@ -29,13 +29,6 @@ export type ContourData = {
    * 与 points 等长、按下标对应；缺失时回退读 point.type
    */
   _penSmoothPoints?: boolean[];
-  /**
-   * 钢笔编辑模式（目标站 penEditingMode）
-   *   'draw' = 绘制模式（P 键）：点击加点 / 拖拽出柄
-   *   'move' = 移动模式（M 键）：拖动锚点与手柄，不加新点
-   *   null   = 未进入钢笔编辑
-   */
-  penEditingMode?: 'draw' | 'move' | null;
   holes: BezierPoint[][];
   /** 孔也有各自的平滑标记（与 holes 一一对应） */
   _holeSmoothPoints?: boolean[][];
@@ -110,7 +103,7 @@ export type ContourData = {
    *   反推回锚点该在哪 —— 否则"旋转后再改锚点"一定会错位。
    *
    * 全部**可选**：老数据没有这些字段，读出来是 undefined
-   *   → 按「没旋转、没翻转、缩放 1」处理（`scaleOf` 对 <=0 返回 1），行为与加字段前完全一致。
+   *   → 按「没旋转、没翻转、缩放 1」处理，行为与加字段前完全一致。
    *
    * 对应研森 brush 图层：rotation / flipX / flipY / originalWidth / originalHeight
    *   源码 F0 L93498（局部→世界）、fx L93520（世界→局部）、ZS L93494（缩放比）
@@ -123,20 +116,12 @@ export type ContourData = {
   flipY?: boolean;
   /**
    * 原始宽度（缩放前的宽度）。缺省或 <=0 = 与实际同宽（即未缩放）。
-   * ⚠ 缩放比 = physicalWidth / originalWidth，由 `scaleOf` 现算，**不要另存 scale 字段**
+   * ⚠ 缩放比 = physicalWidth / originalWidth 现算，**不要另存 scale 字段**
    *   （两处存同一件事必然分叉，这是本项目的硬教训）
    */
   originalWidth?: number;
   /** 原始高度（同上） */
   originalHeight?: number;
-  /**
-   * 世界坐标锚点（画布绝对位置），与 `points`（局部坐标）**并存**。
-   *
-   * 用途：① 命中测试直接用它，不必每次反算；② 调试时能一眼看出两套坐标是否一致。
-   * 缺省 = 尚未由钢笔工具写过（老数据 / 自动提取的轮廓都没有）。
-   * 源码对应：`_brushPoints`（L211329），与 `_penPoints`（L211293）并存。
-   */
-  worldPoints?: BezierPoint[];
   physicalWidth: number;
   physicalHeight: number;
   copyCount: number;

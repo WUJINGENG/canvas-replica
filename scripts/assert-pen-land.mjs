@@ -1,10 +1,9 @@
 /**
- * assert-pen-land.mjs —— L3 落库层断言（28 条）
+ * assert-pen-land.mjs —— L3 落库判定断言
  *
- * 重点验证三件事（都是源码里最容易做错的地方）：
- * ① 闭合阈值：首尾 9px → 闭合；11px → 不闭合（阈值 10，不是 1e-6）
- * ② _penPoints 是局部坐标、_brushPoints 是世界坐标（两者并存）
- * ③ 平滑标记：两柄反向等长 → true
+ * ① 平滑标记：草稿点按几何判（两柄反向等长 → true）；带显式 smooth 的点以它为准（GB-15）
+ * ② 自动闭合对勾
+ * （局部坐标快照 buildBrushSnapshot / patchPathSnapshot 及其断言已随 GB-15 删除）
  */
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -39,26 +38,6 @@ const ok = (cond, label, src = "") => {
     results.push({ group, label, pass: !!cond, actual: cond, expected: true, src });
 };
 
-/* ══════════════ 一、闭合阈值（6 条，本步最关键）══════════════ */
-setGroup("一、★闭合阈值 10px");
-{
-    /* 首尾相距 9px → 应闭合 */
-    const p9 = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 9, y: 0 }];
-    ok(L.shouldAutoClose(p9) === true, "★首尾 9px → 自动闭合", "L211307");
-
-    /* 首尾相距 11px → 不闭合 */
-    const p11 = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 11, y: 0 }];
-    ok(L.shouldAutoClose(p11) === false, "★首尾 11px → 不闭合", "L211307");
-
-    /* 刚好 10px → 边界（< 10 才算，所以 10 不闭合） */
-    const p10 = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 10, y: 0 }];
-    ok(L.shouldAutoClose(p10) === false, "首尾恰好 10px → 不闭合（用 < 不是 <=）", "L211307");
-
-    eq(L.shouldAutoClose([{ x: 0, y: 0 }]), false, "单点不闭合", "L211307");
-    eq(L.shouldAutoClose(p11, true), true, "forceClosed 强制闭合", "L211307");
-    eq(L.AUTO_CLOSE_PX, 10, "阈值常量 = 10", "L211307");
-}
-
 /* ══════════════ 二、平滑标记初值（5 条）══════════════ */
 setGroup("二、平滑标记初值");
 {
@@ -77,116 +56,11 @@ setGroup("二、平滑标记初值");
     /* 反向但长度差很多（和向量 > 0.5）→ 尖角 */
     const uneven = [{ x: 0, y: 0, cpIn: { x: -2, y: 0 }, cpOut: { x: 10, y: 0 } }];
     eq(L.initialSmoothFlags(uneven), [false], "★反向但长度差大 → 尖角（和向量不接近零）", "L211339");
-}
 
-/* ══════════════ 三、绘制落库快照（9 条）══════════════ */
-setGroup("三、绘制落库快照");
-{
-    const pts = [
-        { x: 50, y: 60 },
-        { x: 150, y: 60 },
-        { x: 150, y: 160 },
-    ];
-    const snap = L.buildBrushSnapshot(pts);
-    ok(!!snap, "3 点 → 能出快照", "L211289");
-    eq(snap.x, 50, "快照 x = 包围盒 minX", "L211323");
-    eq(snap.y, 60, "快照 y = 包围盒 minY", "L211324");
-    eq(snap.width, 100, "快照 width = 包围盒宽", "L211310");
-    eq(snap.height, 100, "快照 height = 包围盒高", "L211311");
-}
-{
-    /* ★局部 vs 世界并存 */
-    const pts = [
-        { x: 50, y: 60 },
-        { x: 150, y: 60 },
-    ];
-    const snap = L.buildBrushSnapshot(pts);
-    eq(snap.penPoints[0], { x: 0, y: 0, cpIn: undefined, cpOut: undefined }, "★_penPoints 是局部坐标（首点 = 0,0）", "L211293");
-    eq(snap.brushPoints[0], { x: 50, y: 60 }, "★_brushPoints 是世界坐标（首点 = 50,60）", "L211329");
-}
-{
-    const snap = L.buildBrushSnapshot([
-        { x: 0, y: 0 },
-        { x: 10, y: 0 },
-        { x: 10, y: 10 },
-    ]);
-    eq(snap.closed, false, "首尾远 → 不闭合", "L211307");
-    ok(typeof snap.brushPath === "string" && snap.brushPath.startsWith("M"), "brushPath 以 M 开头", "L211309");
-    ok(Array.isArray(snap.pathContent) && snap.pathContent.length >= 2, "pathContent 有内容", "L211308");
-}
-{
-    eq(L.buildBrushSnapshot([{ x: 0, y: 0 }]), null, "单点 → null", "L211289");
-    eq(L.buildBrushSnapshot([]), null, "空数组 → null", "L211289");
-}
-
-/* ══════════════ 四、闭合时的快照（3 条）══════════════ */
-setGroup("四、闭合快照");
-{
-    /* 首尾重合 → 闭合 → brushPath 带 Z */
-    const pts = [
-        { x: 0, y: 0 },
-        { x: 100, y: 0 },
-        { x: 100, y: 100 },
-        { x: 0, y: 0 },
-    ];
-    const snap = L.buildBrushSnapshot(pts);
-    eq(snap.closed, true, "首尾重合 → 闭合", "L211307");
-    ok(/Z$/.test(snap.brushPath), "★闭合 → brushPath 以 Z 结尾", "L21566");
-    /* 闭合时命令流最后一条回到首点（局部 0,0） */
-    const last = snap.pathContent[snap.pathContent.length - 1];
-    near(last.params.x, 0, "闭合段回到首点 x=0", 1e-9, "L21235");
-    near(last.params.y, 0, "闭合段回到首点 y=0", 1e-9, "L21235");
-}
-
-/* ══════════════ 五、编辑后重算（5 条）══════════════ */
-setGroup("五、编辑后重算");
-{
-    const box = { x: 10, y: 20, width: 100, height: 50, originalWidth: 100, originalHeight: 50 };
-    /* 一条三角形命令流（世界坐标） */
-    const cmds = [
-        { command: "move-to", params: { x: 10, y: 20 } },
-        { command: "line-to", params: { x: 110, y: 20 } },
-        { command: "line-to", params: { x: 110, y: 70 } },
-    ];
-    const snap = L.patchPathSnapshot(box, cmds);
-    ok(!!snap, "能重算", "L99703");
-    eq(snap.penPoints.length, 3, "★平移后锚点数不变", "L99717");
-    eq(snap.penPoints[0], { x: 0, y: 0 }, "★命令流平移到原点（首点变 0,0）", "L99727");
-    eq(snap.closed, false, "不闭合", "L99739");
-    ok(snap.originalWidth > 0 && snap.originalHeight > 0, "原始尺寸有效", "L99771");
-}
-{
-    const box = { x: 0, y: 0, width: 100, height: 100, originalWidth: 100, originalHeight: 100 };
-    /* 首尾重合 → 闭合判定 */
-    const cmds = [
-        { command: "move-to", params: { x: 0, y: 0 } },
-        { command: "line-to", params: { x: 50, y: 0 } },
-        { command: "line-to", params: { x: 0, y: 0 } },
-    ];
-    const snap = L.patchPathSnapshot(box, cmds);
-    eq(snap.closed, true, "★首尾重合 → 闭合（1e-6 判定）", "L99739");
-}
-{
-    eq(L.patchPathSnapshot({ x: 0, y: 0, width: 10, height: 10, originalWidth: 10, originalHeight: 10 }, []), null, "空命令 → null", "L99704");
-}
-
-/* ══════════════ 六、命令流反推平滑（3 条）══════════════ */
-setGroup("六、命令流反推平滑");
-{
-    /* 三点，中间点两柄反向 → 中间点应平滑 */
-    const cmds = [
-        { command: "move-to", params: { x: 0, y: 0 } },
-        { command: "curve-to", params: { x: 50, y: 0, c1x: 10, c1y: 0, c2x: 40, c2y: 0 } },
-        { command: "curve-to", params: { x: 100, y: 0, c1x: 60, c1y: 0, c2x: 90, c2y: 0 } },
-    ];
-    const pts = [{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 100, y: 0 }];
-    const flags = L.smoothFlagsFromCommands(cmds, pts);
-    eq(flags.length, 3, "标记数量 = 锚点数", "L22421");
-    ok(Array.isArray(flags) && flags.every((x) => typeof x === "boolean"), "全是布尔值", "L22421");
-}
-{
-    eq(L.smoothFlagsFromCommands([], []), [], "空输入 → 空数组", "L22399");
-    eq(L.smoothFlagsFromCommands([{ command: "move-to", params: { x: 0, y: 0 } }], [{ x: 0, y: 0 }]), [false], "只有 move-to → 全 false", "L22400");
+    /* GB-15：编辑已有轮廓时锚点带显式 smooth（来自 point.type）→ 以它为准，不按几何重判 */
+    eq(L.initialSmoothFlags([{ ...uneven[0], smooth: true }]), [true], "★显式 smooth=true（共线不等长）→ 平滑，不被几何判成尖角", "GB-15");
+    eq(L.initialSmoothFlags([{ ...smooth[0], smooth: false }]), [false], "★显式 smooth=false（对称柄）→ 尖角，保留数据里的类型", "GB-15");
+    eq(L.initialSmoothFlags([{ x: 0, y: 0, cpOut: { x: 10, y: 0 }, smooth: true }]), [true], "显式 smooth 的端点（单侧柄）→ 原样写回平滑", "GB-15");
 }
 
 /* ══════════════ 七、自动闭合对勾（4 条）══════════════ */

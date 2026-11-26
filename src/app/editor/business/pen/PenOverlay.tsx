@@ -32,15 +32,13 @@
 import { memo } from "react";
 import { V } from "@/shared/scopes";
 import { anchorsToCommands, commandsToPathD, hasHandle } from "./geometry";
-import { HIT_BASE, handleVisible, rubberBandPath, type PenDraft } from "./draft";
+import { handleVisibilityOf, nearFirstPoint, rubberBandPath, type PenDraft } from "./draft";
 import { ARROW_OPACITY, directionArrowPaths } from "./arrows";
 
 /** 锚点半径（源码 L94413-94414：选中/悬停 6，否则 5）*/
 const ANCHOR_R = 5;
 const ANCHOR_R_ACTIVE = 6;
-/** 命中区半径（源码 L94415 areaR：9 / 激活 12）*/
-const ANCHOR_AREA_R = 9;
-const ANCHOR_AREA_R_ACTIVE = 12;
+/* 命中区不在渲染层：半径是 hitTest.HIT_PX（屏幕像素），渲染只画，不判 */
 const HANDLE_R = 3;
 const LINE_W = 1;
 /** 小缩放阈值（源码 eut/IL = 0.15）*/
@@ -56,19 +54,13 @@ type Props = {
      * 乘上它，所有视觉尺寸在屏幕上就恒定。
      */
     unitPerScreenPx: number;
-    /** 绘制态 / 移动态：draw 显示全部手柄（源码 vy 的第一条）*/
-    editMode?: "draw" | "move";
-    selectedIndices?: Set<number>;
-    hoverIndex?: number | null;
 };
 
-export const PenOverlay = memo(function PenOverlay({
-    draft,
-    unitPerScreenPx: H,
-    editMode = "draw",
-    selectedIndices,
-    hoverIndex,
-}: Props) {
+/**
+ * 绘制态 / 编辑态都由 draft 自己说了算（mode / selected / hoverHit / drag），
+ * 这里不再收第二份"选中/悬停"参数 —— 否则命中测试与渲染会各看一份可见性。
+ */
+export const PenOverlay = memo(function PenOverlay({ draft, unitPerScreenPx: H }: Props) {
     const points = draft.points;
     if (points.length === 0) return null;
 
@@ -78,17 +70,16 @@ export const PenOverlay = memo(function PenOverlay({
     /* 主路径：与落库用的是同一个 anchorsToCommands（同一份规则，不各算一遍）*/
     const pathD = commandsToPathD(anchorsToCommands(points, draft.closed), draft.closed);
 
+    const zoom = 1 / Math.max(H, 1e-9);
     /* 橡皮筋线（含"靠近首点吸附成闭合预览"）*/
-    const band = rubberBandPath(points, draft.hover, { zoom: 1 / Math.max(H, 1e-9) });
-
+    const band = rubberBandPath(draft, zoom);
     /* 闭合提示：鼠标靠近首点时高亮首点（源码 L94316 的 $）*/
-    const first = points[0];
-    const last = points[points.length - 1];
-    const nearFirst =
-        points.length >= 2 &&
-        !!draft.hover &&
-        Math.hypot(draft.hover.x - first.x, draft.hover.y - first.y) <= HIT_BASE * H &&
-        first !== last;
+    const nearFirst = nearFirstPoint(draft, draft.hover, zoom);
+    /* 手柄可见性：与命中测试同一个函数（看得见才点得中）*/
+    const visible = handleVisibilityOf(draft);
+    const selectedSet = new Set(draft.selected);
+    const hoverIndex = draft.hoverHit && draft.hoverHit.kind !== "segment" ? draft.hoverHit.index : null;
+    const marquee = draft.drag?.kind === "marquee" && draft.drag.active ? draft.drag : null;
 
     return (
         <g className="pen-overlay" {...V}>
@@ -122,18 +113,7 @@ export const PenOverlay = memo(function PenOverlay({
                    源项目曾把门控错加到锚点上，导致"进编辑态一个锚点都不显示"。 */}
             {!degraded
                 ? points.map((p, i) => {
-                      if (
-                          !handleVisible(i, {
-                              editMode,
-                              selectedIndices,
-                              hoverIndex,
-                              draggingIndex: draft.dragging?.index ?? null,
-                              pointsLength: points.length,
-                              isClosed: draft.closed,
-                          })
-                      ) {
-                          return null;
-                      }
+                      if (!visible(i)) return null;
                       const r = HANDLE_R * small * H;
                       const handle = (key: "cpIn" | "cpOut") => {
                           const v = p[key];
@@ -174,16 +154,14 @@ export const PenOverlay = memo(function PenOverlay({
 
             {/* ══ 锚点圆圈：无条件绘制 ══ */}
             {points.map((p, i) => {
-                const selected = selectedIndices?.has(i) ?? false;
+                const selected = selectedSet.has(i);
                 const hovered = hoverIndex === i;
                 const active = selected || hovered;
                 const r = (active ? ANCHOR_R_ACTIVE : ANCHOR_R) * small * H;
-                const areaR = (active ? ANCHOR_AREA_R_ACTIVE : ANCHOR_AREA_R) * H;
                 const isEndpoint = i === 0 || i === points.length - 1;
                 const closingHint = nearFirst && i === 0;
                 return (
                     <g key={`anchor-${i}`} {...V}>
-                        <circle cx={p.x} cy={p.y} r={areaR} fill="transparent" stroke="none" {...V} />
                         <circle
                             cx={p.x}
                             cy={p.y}
@@ -218,6 +196,23 @@ export const PenOverlay = memo(function PenOverlay({
                         </g>
                     );
                 })()
+            ) : null}
+
+            {/* ══ 框选矩形（编辑态空白处拖）══ */}
+            {marquee ? (
+                <rect
+                    x={Math.min(marquee.start.x, marquee.current.x)}
+                    y={Math.min(marquee.start.y, marquee.current.y)}
+                    width={Math.abs(marquee.current.x - marquee.start.x)}
+                    height={Math.abs(marquee.current.y - marquee.start.y)}
+                    fill="var(--accent)"
+                    fillOpacity={0.08}
+                    stroke="var(--accent)"
+                    strokeWidth={LINE_W * H}
+                    strokeDasharray={`${4 * H} ${3 * H}`}
+                    pointerEvents="none"
+                    {...V}
+                />
             ) : null}
         </g>
     );

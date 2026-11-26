@@ -31,7 +31,6 @@ type Props = {
     pen: PenController;
     note?: string;
     onClose: () => void;
-    onCancelDraft: () => void;
 };
 
 /** 缩放范围（相对"整图铺满"的倍数）*/
@@ -48,7 +47,7 @@ const WHEEL_RATE = 0.0015;
  */
 type Camera = { cx: number; cy: number; scale: number };
 
-export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose, onCancelDraft }: Props) {
+export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose }: Props) {
     /* 形状弹出菜单（源码 shapeMenuOpen）。hook 必须在下面的 early return 之前 */
     const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
 
@@ -122,7 +121,11 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
         [open, size.w, size.h, W, H],
     );
 
-    /** 中键 / 空格按住 → 平移（左键留给绘制，绝不抢）*/
+    /**
+     * 中键 / 空格按住 → 平移（左键留给绘制）。
+     * ★挂在 capture 阶段并 stopPropagation：否则子层（ContourPreview 的 SVG）先收到按下，
+     *   空格+左键会在平移的同时落一个锚点。
+     */
     /* panning 用 state：光靠 ref 不会触发重渲染，抓手指针就不会变 */
     const [panning, setPanning] = useState(false);
     const onPointerDown = (e: ReactPointerEvent) => {
@@ -130,6 +133,7 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
         const isPan = e.button === 1 || (e.button === 0 && spaceHeldRef.current);
         if (!isPan) return;
         e.preventDefault();
+        e.stopPropagation();
         panRef.current = { x: e.clientX, y: e.clientY };
         setPanning(true);
         (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
@@ -148,40 +152,85 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
     };
 
     /**
-     * 键盘：Esc 先取消草稿，没有草稿才关面板；回车结束路径。
-     * ★capture 阶段 + stopPropagation：画布层也监听 Esc（恢复导航工具），
-     *   不拦就会"既取消草稿又退工具"。源项目同样在 capture 处理（L100391）。
+     * ★键盘归面板所有（GB-15，2026-11-26）。
+     *
+     * 面板打开期间，画布层的全局快捷键（useViewportInteraction：Delete 删卡、Ctrl+Z 画布撤销、
+     * 空格切抓手、F 全览…）**一律不生效**：在 window 的 capture 阶段 stopPropagation，
+     * 画布那层（window 冒泡阶段）就收不到。原先只拦了 Esc/Enter，结果：
+     *   · Backspace/Delete 把整张轮廓卡删了（钢笔要求这张卡处于选中）
+     *   · Ctrl+Z 撤的是画布历史而不是刚放的点
+     *   · 空格让画布切成抓手 → penActive 变 false → 面板直接消失
+     * 现在：空格只给本面板平移用；其余键交给 pen.onKey（映射规则在 draft.keyToPenEvent）。
+     * 输入框里打字不拦（面板里目前只有对勾，没有文本框；留着这条是为了以后加输入时不误伤）。
      */
+    const penRef = useRef(pen);
+    penRef.current = pen;
+    const onCloseRef = useRef(onClose);
+    onCloseRef.current = onClose;
     useEffect(() => {
         if (!open) return;
+        const isTyping = (t: EventTarget | null) =>
+            !!(t as Element | null)?.closest?.('textarea, select, [contenteditable="true"], input:not([type="checkbox"]):not([type="button"])');
+        const modsOf = (e: KeyboardEvent) => ({
+            shift: e.shiftKey,
+            alt: e.altKey,
+            mod: e.ctrlKey || e.metaKey,
+            space: spaceHeldRef.current,
+        });
+        const MODIFIER_KEYS = new Set(["Shift", "Alt", "Control", "Meta"]);
         const onKeyDown = (e: KeyboardEvent) => {
-            if (e.code === "Space") spaceHeldRef.current = true;
-            if (e.key === "Escape") {
-                e.stopPropagation();
+            if (isTyping(e.target)) return;
+            e.stopPropagation();
+            const p = penRef.current;
+            if (e.code === "Space") {
                 e.preventDefault();
-                if (pen.isDrawing()) {
-                    onCancelDraft();
-                    return;
+                if (!spaceHeldRef.current) {
+                    spaceHeldRef.current = true;
+                    p.onModsChange(modsOf(e));
                 }
-                onClose();
                 return;
             }
-            if (e.key === "Enter" && pen.isDrawing()) {
-                e.stopPropagation();
-                e.preventDefault();
-                pen.onEnter();
+            if (MODIFIER_KEYS.has(e.key)) {
+                if (e.key === "Alt") e.preventDefault(); /* Windows 上 Alt 会把焦点抢到菜单栏 */
+                p.onModsChange(modsOf(e));
+                return;
             }
+            const mod = e.ctrlKey || e.metaKey;
+            /* M = 编辑锚点、P = 绘制（用户 2026-11-26 定 M）*/
+            if (!mod && !e.altKey && (e.key === "m" || e.key === "M")) {
+                e.preventDefault();
+                p.setMode("edit");
+                return;
+            }
+            if (!mod && !e.altKey && (e.key === "p" || e.key === "P")) {
+                e.preventDefault();
+                p.setMode("draw");
+                return;
+            }
+            const r = p.onKey({ key: e.key, shift: e.shiftKey, mod });
+            if (r.handled) e.preventDefault();
+            if (r.idleEsc) onCloseRef.current();
         };
         const onKeyUp = (e: KeyboardEvent) => {
+            if (isTyping(e.target)) return;
+            e.stopPropagation();
             if (e.code === "Space") spaceHeldRef.current = false;
+            if (e.code === "Space" || MODIFIER_KEYS.has(e.key)) penRef.current.onModsChange(modsOf(e));
+        };
+        /* 切走窗口时按键状态会丢（收不到 keyup）→ 全部复位，避免"空格卡住" */
+        const onBlur = () => {
+            spaceHeldRef.current = false;
+            penRef.current.onModsChange({ shift: false, alt: false, mod: false, space: false });
         };
         window.addEventListener("keydown", onKeyDown, true);
         window.addEventListener("keyup", onKeyUp, true);
+        window.addEventListener("blur", onBlur);
         return () => {
             window.removeEventListener("keydown", onKeyDown, true);
             window.removeEventListener("keyup", onKeyUp, true);
+            window.removeEventListener("blur", onBlur);
         };
-    }, [open, pen, onCancelDraft, onClose]);
+    }, [open]);
 
     if (!open) return null;
 
@@ -245,9 +294,37 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                 {...V}
             >
                 <strong style={{ fontSize: 13 }} {...V}>
-                    钢笔绘制
+                    {pen.mode === "edit" ? "编辑锚点" : "钢笔绘制"}
                 </strong>
                 {note ? <small style={{ fontSize: 12, opacity: 0.65 }} {...V}>{note}</small> : null}
+
+                {/* 绘制 / 编辑锚点（P / M）：钢笔画的与自动提取的轮廓都能编辑（用户 2026-11-26）*/}
+                <div style={{ display: "flex", border: "1px solid var(--line, rgba(0,0,0,.15))", borderRadius: 8, overflow: "hidden", flex: "none" }} {...V}>
+                    {(
+                        [
+                            ["draw", "绘制", "钢笔绘制（P）"],
+                            ["edit", "编辑锚点", "编辑已有轮廓的锚点（M）"],
+                        ] as const
+                    ).map(([mode, label, title]) => (
+                        <button
+                            key={mode}
+                            type="button"
+                            title={title}
+                            onClick={() => pen.setMode(mode)}
+                            style={{
+                                padding: "5px 10px",
+                                border: "none",
+                                background: pen.mode === mode ? "var(--accent, #3b82f6)" : "transparent",
+                                color: pen.mode === mode ? "var(--on-accent, #fff)" : "inherit",
+                                fontSize: 12,
+                                cursor: "pointer",
+                            }}
+                            {...V}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </div>
 
                 {/* 形状选择器：一个按钮显示当前形状图标 + 右下角角标 → 弹出菜单（照研森） */}
                 <div className="pen-draw-shape" style={{ position: "relative", display: "flex" }} {...V}>
@@ -405,14 +482,27 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                     }}
                     {...V}
                 >
-                    {pen.shapeType === null
-                        ? "点 = 加锚点 · 点回起点 = 闭合 · 双击/回车 = 结束 · Esc = 取消"
-                        : "拖动 = 画形状（松手完成）· 原地单击 = 默认尺寸 · Esc = 放弃"}
+                    {pen.draft.notice ? (
+                        <b style={{ color: "var(--danger, #d4380d)", marginRight: 8 }} {...V}>
+                            {pen.draft.notice}
+                        </b>
+                    ) : null}
+                    {pen.mode === "edit"
+                        ? pen.draft.targetId
+                            ? "点锚点 = 选中（Shift 多选）· 拖空白 = 框选 · 点线段 = 加点 · 双击锚点 = 尖角/平滑 · Alt 拖柄 = 断开 · Delete = 删点 · 方向键 = 微调 · Ctrl+Z 撤销 / Ctrl+Shift+Z 重做 · Esc = 退出"
+                            : "点一条轮廓开始编辑（锁定 / 带孔 / 布尔组 / 旋转翻转过的不能编辑）· P = 回到绘制 · Esc = 退出"
+                        : pen.shapeType === null
+                          ? "点 = 尖角点 · 拖 = 曲线（Alt 断开手柄 · 空格移点）· 点回起点 = 闭合 · 双击/回车/Esc = 完成 · Backspace = 撤一个点 · Ctrl 拖 = 移已放的点 · M = 编辑锚点"
+                          : "拖动 = 画形状（松手完成）· 原地单击 = 默认尺寸 · Esc = 放弃"}
                     {" · 滚轮 = 缩放 · 中键/空格拖 = 平移"}
                 </span>
                 <button
                     type="button"
-                    onClick={onClose}
+                    onClick={() => {
+                        /* 完成 = 先把手上的收尾（草稿按"结束"落库 / 退出编辑），再关面板 */
+                        if (pen.isBusy()) pen.onKey({ key: "Enter", shift: false, mod: false });
+                        onClose();
+                    }}
                     style={{
                         flex: "none",
                         padding: "5px 14px",
@@ -434,7 +524,7 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                 ref={bodyRef}
                 className="pen-draw-body"
                 onWheel={onWheel}
-                onPointerDown={onPointerDown}
+                onPointerDownCapture={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
                 onPointerCancel={onPointerUp}

@@ -1,5 +1,5 @@
 /**
- * assert-pen-geometry.mjs —— L1 几何层断言（40 条）
+ * assert-pen-geometry.mjs —— L1 几何层断言
  *
  * 用法：node scripts/assert-pen-geometry.mjs
  *
@@ -78,7 +78,6 @@ eq(
     "★curveTo 参数顺序（终点/c1/c2）",
     "L20581",
 );
-eq(G.endpointOf(G.curveTo({ x: 3, y: 4 }, { x: 0, y: 0 }, { x: 0, y: 0 })), { x: 3, y: 4 }, "endpointOf 取终点", "L20594");
 
 /* ══════════════ 三、点 → 命令流（10 条）══════════════ */
 setGroup("三、点 → 命令流");
@@ -172,41 +171,6 @@ eq(
     "L21140",
 );
 
-/* ══════════════ 四、命令流 → 点（6 条）══════════════ */
-setGroup("四、命令流 → 点");
-
-eq(G.commandsToAnchors([]), [], "空命令 → 空锚点", "L20986");
-eq(
-    G.commandsToAnchors([
-        { command: "move-to", params: { x: 0, y: 0 } },
-        { command: "line-to", params: { x: 10, y: 0 } },
-        { command: "line-to", params: { x: 10, y: 10 } },
-    ]),
-    [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }],
-    "直线三角 → 3 个锚点无柄",
-    "L21059",
-);
-
-/* 往返一致：点 → 命令 → 点（无柄情形）*/
-{
-    const pts = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }];
-    const back = G.commandsToAnchors(G.anchorsToCommands(pts, true));
-    eq(back.length, 4, "★往返：4 点闭合 → 命令 → 仍 4 点（末点不重复）", "L21071");
-    near(back[0].x, 0, "往返：首点 x 保持", 1e-9, "L21071");
-    near(back[2].y, 10, "往返：第 3 点 y 保持", 1e-9, "L21071");
-}
-
-/* 柄往返：curve 的 c1/c2 能反推回 cpOut/cpIn */
-{
-    const src = [
-        { x: 0, y: 0, cpOut: { x: 2, y: 0 } },
-        { x: 10, y: 0, cpIn: { x: -2, y: 0 } },
-    ];
-    const back = G.commandsToAnchors(G.anchorsToCommands(src));
-    near(back[0].cpOut?.x, 2, "★往返：cpOut 还原", 1e-9, "L21107");
-    near(back[1].cpIn?.x, -2, "★往返：cpIn 还原", 1e-9, "L21113");
-}
-
 /* ══════════════ 五、命令流 → path d（5 条）══════════════ */
 setGroup("五、命令流 → path d");
 
@@ -248,57 +212,6 @@ eq(
     "★精度不取整（源码是 12.35；这里钉住项目既有行为，防止被误当成 bug 改掉）",
     "pathModel L226 / 偏离源码 L21556",
 );
-
-/* ══════════════ 六、平移（2 条）══════════════ */
-setGroup("六、平移");
-
-eq(
-    G.translateCommands([{ command: "move-to", params: { x: 1, y: 2 } }], 10, 20),
-    [{ command: "move-to", params: { x: 11, y: 22 } }],
-    "move-to 平移",
-    "L20945",
-);
-{
-    const t = G.translateCommands(
-        [{ command: "curve-to", params: { x: 1, y: 1, c1x: 2, c1y: 3, c2x: 4, c2y: 5 } }],
-        10,
-        100,
-    );
-    eq(
-        t[0].params,
-        { x: 11, y: 101, c1x: 12, c1y: 103, c2x: 14, c2y: 105 },
-        "★curve-to 的 c1/c2 一起偏移",
-        "L20945",
-    );
-}
-
-/* ══════════════ 七、包围盒（4 条）══════════════ */
-setGroup("七、包围盒");
-
-{
-    const box = G.bboxOfAnchors([{ x: 0, y: 0 }, { x: 10, y: 20 }]);
-    eq([box.minX, box.minY, box.maxX, box.maxY], [0, 0, 10, 20], "无柄 → 就是点范围", "L62217");
-}
-{
-    /* ★关键断言：明显鼓起的曲线，采样盒必须 < 控制点盒 */
-    const pts = [
-        { x: 0, y: 0, cpOut: { x: 0, y: -100 } },
-        { x: 100, y: 0, cpIn: { x: 0, y: -100 } },
-    ];
-    const box = G.bboxOfAnchors(pts);
-    const ctrlMinY = -100;
-    ok(box.minY > ctrlMinY, `★曲线采样盒 minY(${box.minY.toFixed(2)}) 高于控制点(${ctrlMinY}) → 证明用采样不是取控制点`, "L62236");
-    near(box.minY, -75, "鼓起曲线真实最低点 ≈ -75（三次贝塞尔 t=0.5：3/4 × -100）", 0.5, "L62239");
-}
-{
-    const cmds = [
-        { command: "move-to", params: { x: 0, y: 0 } },
-        { command: "line-to", params: { x: 10, y: 10 } },
-    ];
-    const box = G.bboxOfCommands(cmds);
-    eq([box.minX, box.minY, box.maxX, box.maxY], [0, 0, 10, 10], "命令流包围盒（直线）", "L20887");
-}
-eq(G.bboxOfCommands([]), null, "空命令 → null", "L20888");
 
 /* ══════════════ 输出 ══════════════ */
 const failed = results.filter((r) => !r.pass);

@@ -1,7 +1,7 @@
 /**
- * assert-pen-commit.mjs —— S8 落库出口断言（14 条）
+ * assert-pen-commit.mjs —— S8 落库出口断言（commitPenContour 唯一构造器）
  *
- * 目的：证明钢笔快照能变成**与既有轮廓完全同构**的 ContourData，
+ * 目的：证明钢笔锚点能变成**与既有轮廓完全同构**的 ContourData，
  *      且不引入第二套字段口径。
  */
 import { execFileSync } from "node:child_process";
@@ -13,28 +13,14 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
 const SRC = join(ROOT, "src/app/editor/business/pen/commitContour.ts");
 const OUT = join(HERE, "_pen-commit.mjs");
-/* land.ts 也要打包：第 9 组要对比"快照入口"与"锚点入口"，buildBrushSnapshot 在 land.ts 里 */
-const SRC_LAND = join(ROOT, "src/app/editor/business/pen/land.ts");
-const OUT_LAND = join(HERE, "_pen-land-for-commit.mjs");
 
-const bundle = (src, out) =>
-    execFileSync("npx", ["esbuild", src, "--bundle", "--platform=node", "--format=esm", `--outfile=${out}`], {
-        cwd: ROOT,
-        stdio: "pipe",
-        shell: true,
-    });
-bundle(SRC, OUT);
-bundle(SRC_LAND, OUT_LAND);
-
-const M0 = await import(pathToFileURL(OUT).href);
-const L = await import(pathToFileURL(OUT_LAND).href);
-/**
- * ESM 的命名空间对象是**不可扩展**的（不能往上挂属性），
- * 所以这里合成一个新对象把两个 bundle 的导出并起来，后面统一用 M.xxx 访问。
- */
-const M = { ...M0, buildBrushSnapshot: L.buildBrushSnapshot };
+execFileSync("npx", ["esbuild", SRC, "--bundle", "--platform=node", "--format=esm", `--outfile=${OUT}`], {
+    cwd: ROOT,
+    stdio: "pipe",
+    shell: true,
+});
+const M = await import(pathToFileURL(OUT).href);
 if (existsSync(OUT) && !process.env.KEEP_PEN) unlinkSync(OUT);
-if (existsSync(OUT_LAND) && !process.env.KEEP_PEN) unlinkSync(OUT_LAND);
 
 const results = [];
 let group = "";
@@ -47,36 +33,15 @@ const ok = (cond, label, src = "") => {
     results.push({ group, label, pass: !!cond, actual: cond, expected: true, src });
 };
 
-/* 造一个三角快照（图像像素空间坐标）*/
-const triSnapshot = {
-    penPoints: [
+/* 三角（图像像素绝对坐标）：唯一入口 commitPenContour */
+const c = M.commitPenContour(
+    [
         { x: 0, y: 0 },
         { x: 100, y: 0 },
         { x: 100, y: 100 },
     ],
-    brushPoints: [
-        { x: 50, y: 60 },
-        { x: 150, y: 60 },
-        { x: 150, y: 160 },
-    ],
-    pathContent: [
-        { command: "move-to", params: { x: 0, y: 0 } },
-        { command: "line-to", params: { x: 100, y: 0 } },
-        { command: "line-to", params: { x: 100, y: 100 } },
-        { command: "line-to", params: { x: 0, y: 0 } },
-    ],
-    brushPath: "M 0 0 L 100 0 L 100 100 L 0 0 Z",
-    smoothPoints: [false, false, false],
-    x: 50,
-    y: 60,
-    width: 100,
-    height: 100,
-    originalWidth: 100,
-    originalHeight: 100,
-    closed: true,
-};
-
-const c = M.commitPenToContour({ snapshot: triSnapshot });
+    true,
+);
 
 /* ══════════════ 一、字段齐全（与既有构造一致）（3 条）══════════════ */
 setGroup("一、字段齐全");
@@ -126,25 +91,10 @@ ok(
 );
 eq(c.points[0].type, "corner", "平滑标记 false → type=corner", "smoothToType L49");
 
-/* ══════════════ 五、世界坐标并存（2 条）══════════════ */
-setGroup("五、世界坐标并存");
-ok(Array.isArray(c.worldPoints) && c.worldPoints.length === 3, "★worldPoints 有 3 个（对应源码 _brushPoints）", "L211329");
-eq([c.worldPoints[0].x, c.worldPoints[0].y], [50, 60], "★worldPoints 是世界坐标，points 是局部坐标", "L211329/L211293");
-
-/* ══════════════ 六、变换字段只在有值时写（2 条）══════════════ */
-setGroup("六、变换字段按需写");
-{
-    const plain = M.commitPenToContour({ snapshot: triSnapshot });
-    ok(!("rotation" in plain), "★无变换时不写 rotation 字段（与老数据完全一致）", "S6 设计");
-    ok(!("flipX" in plain) && !("originalWidth" in plain), "无变换时也不写 flipX / originalWidth", "S6 设计");
-}
-{
-    const rotated = M.commitPenToContour({
-        snapshot: triSnapshot,
-        transform: { rotation: 30, flipX: true, originalWidth: 100, originalHeight: 100 },
-    });
-    eq([rotated.rotation, rotated.flipX, rotated.originalWidth], [30, true, 100], "★传了变换才写字段", "S6 设计");
-}
+/* ══════════════ 五、不写多余字段（局部坐标那套已删）══════════════ */
+setGroup("五、不写多余字段");
+ok(!("rotation" in c) && !("flipX" in c) && !("originalWidth" in c), "★不写变换字段（与自动提取的老数据同构）", "GB-15");
+ok(!("worldPoints" in c) && !("penDrawn" in c), "★不写 worldPoints / penDrawn（GB-15 删除的局部坐标与标记）", "GB-15");
 
 /* ══════════════ 七、rect（1 条）══════════════ */
 setGroup("七、rect");
@@ -186,30 +136,9 @@ setGroup("八、commitPenContour（帧内绝对坐标）");
     eq([c2.color, c2.physicalWidth, c2.physicalHeight], ["", 100, 80], "沿用既有 color/物理尺寸占位", "既有 L407-408");
 }
 
-/* ══════════════ 九、两种入口的差异（2 条，防混淆）══════════════ */
-setGroup("九、两种入口不可混用");
-{
-    /* 快照入口用局部坐标（研森 brush 图层形态）；锚点入口用绝对坐标。
-       同一批点走两个入口，结果必须**不同** —— 若相同，说明有一处实现错了。 */
-    const anchors = [
-        { x: 1000, y: 500 },
-        { x: 1100, y: 500 },
-        { x: 1100, y: 600 },
-    ];
-    const fromAnchors = M.commitPenContour(anchors, true);
-    const snap = M.buildBrushSnapshot(anchors, true);
-    const fromSnapshot = M.commitPenToContour({ snapshot: snap });
-    ok(
-        fromAnchors.points[0].x === 1000 && fromSnapshot.points[0].x === 0,
-        "★锚点入口=绝对坐标(1000)，快照入口=局部坐标(0)：两者必须不同",
-        "设计区分",
-    );
-    ok(
-        Array.isArray(fromAnchors.holes) && fromAnchors.holes.length === 0,
-        "holes 为空数组（钢笔一期单条外轮廓，孔洞留给布尔/编辑态）",
-        "S1 设计",
-    );
-}
+/* ══════════════ 九、holes ══════════════ */
+setGroup("九、holes");
+ok(Array.isArray(c.holes) && c.holes.length === 0, "holes 为空数组（钢笔只画单条外轮廓）", "S1 设计");
 
 /* ══════════════ 输出 ══════════════ */
 const failed = results.filter((r) => !r.pass);
