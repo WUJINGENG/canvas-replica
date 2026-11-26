@@ -9,7 +9,8 @@
  * 运行：在 assert:layout 链里（替代已删除的 assert-contour-parts）。
  */
 import { readFileSync } from "node:fs";
-import { layoutModelOf, type LayoutPart } from "@/app/editor/business/flow/queries";
+import { layoutModelOf } from "@/app/editor/business/flow/queries";
+import type { LayoutPart } from "@/app/editor/business/layout/model";
 import { SOURCE_PRODUCERS } from "@/app/editor/business/flow/producers";
 import { rowSizeRefOf } from "@/app/editor/business/contour/row-binding";
 import { COL } from "@/app/editor/business/reviewRows";

@@ -211,7 +211,8 @@ const proj = (up: string, r: { rid: string; c: string[]; box?: unknown; splitOf?
 
 /* ═══ G 接线（源码）═══ */
 {
-    const queries = strip(read("src/app/editor/business/flow/queries.ts"));
+    /* GB-16 P4：排版模型本体移到 layout/model.ts（queries 只按口取来源）*/
+    const queries = strip(read("src/app/editor/business/layout/model.ts"));
     const contourDer = strip(read("src/app/editor/business/flow/derivers/contour.ts"));
     const node = strip(read("src/app/editor/business/nodes/contourNode.tsx"));
     const core = strip(read("src/app/editor/business/table/TableEditorCore.tsx"));

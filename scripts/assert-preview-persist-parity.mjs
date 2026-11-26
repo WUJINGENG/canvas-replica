@@ -52,6 +52,8 @@ const MR = await bundle("src/app/editor/business/layout/materialRules.ts", join(
 /* ★ 用量账本：构造合法 ledger（rowHash 必须由 buildLedger 生成）*/
 const UL = await bundle("src/app/editor/business/layout/usageLedger.ts", join(HERE, "_ul.mjs"));
 const TY = await bundle("src/app/editor/business/layout/types.ts", join(HERE, "_ty.mjs"));
+/* ★ GB-16 P4：测试用「刚排完」指纹盖章 */
+const ST = await bundle("scripts/lib/stampFingerprint.ts", join(HERE, "_st.mjs"));
 
 const COL = RR.COL;
 const COLS = RR.REVIEW_HEADERS.slice();
@@ -136,6 +138,8 @@ const runProducer = (results) => {
     };
     const nodes = [reviewNode, layoutNode];
     const conns = [{ id: "c1", from: "review1", fromPort: "rows", to: "layout1", toPort: "rows" }];
+    /* ★ GB-16 P4：按「刚排完」盖输入指纹（没有指纹 = 老结果 = 过期，不反写）*/
+    ST.stampFingerprints(nodes, conns);
     return producers.get("nesting")(layoutNode, { nodes, connections: conns, producers });
 };
 

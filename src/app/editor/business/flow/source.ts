@@ -42,7 +42,7 @@ import type { ConnectionModel } from "../../nodes/demoConnections";
  *                  2026-11-24：算不出时**照样产出一条**，带 issue（原因），不再静默不产出）
  */
 /** 排版节点算不出某桶利用率的原因种类（producer 侧；消费侧另有 outOfRange）*/
-export type LayoutUtilIssueCode = "noRows" | "needsUtilInput" | "usage" | "notComputable";
+export type LayoutUtilIssueCode = "stale" | "needsUtilInput" | "usage" | "notComputable";
 
 /** "layoutUtil" 的 payload：util 与 issue **二选一** */
 export type LayoutUtilPayload = {

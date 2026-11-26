@@ -175,7 +175,9 @@ console.log("\n── 七、架构定稿（用户口径：两种模式两个时�
 
     /* ⑤ 出口是唯一读取：发请求与 hash 都走它 */
     eq("buildNestingRequest 用出口函数", /timeLimitSec: layoutTimeLimitSec\(params\)/.test(feParams), true, "params.ts");
-    eq("paramsHash 也用出口函数", /layoutTimeLimitSec\(params\),\s+\/\/ ★ 唯一出口/.test(feParams), true, "改了时档要能触发重排提示");
+    /* GB-16 P4：结果过期由 layout/freshness 的输入指纹判（取代 paramsHash）*/
+    const feFresh = readFileSync(join(ROOT, "src/app/editor/business/layout/freshness.ts"), "utf8");
+    eq("结果输入指纹也用出口函数", /timeLimitSec: layoutTimeLimitSec\(params\)/.test(feFresh), true, "改了时档要能判过期");
     eq("不再有裸读 params.timeLimitSec 发请求", /timeLimitSec: params\.timeLimitSec,/.test(feParams), false, "有就是第二处判定");
 
     /* ⑥ NestFab 禁止中途停止（两道保险）*/

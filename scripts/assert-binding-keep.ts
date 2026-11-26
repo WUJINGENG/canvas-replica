@@ -10,7 +10,8 @@
  * 运行：在 assert:layout 链里。
  */
 import { readFileSync } from "node:fs";
-import { layoutModelOf, type LayoutPart } from "@/app/editor/business/flow/queries";
+import { layoutModelOf } from "@/app/editor/business/flow/queries";
+import type { LayoutPart } from "@/app/editor/business/layout/model";
 import { SOURCE_PRODUCERS } from "@/app/editor/business/flow/producers";
 import { collectInboundSources } from "@/app/editor/business/flow/source";
 import { deriveContour } from "@/app/editor/business/flow/derivers/contour";

@@ -94,6 +94,21 @@ export function buildLedger(
     return { v: 2, sheetSpec: resp.sheetSpec ?? null, rows };
 }
 
+/**
+ * 排版后改过的行（行内容 hash 与账本里排版那一刻的不同；利用率列不算）—— 唯一判据。
+ *   反推利用率（solveFromLedger）与结果新鲜度（layout/freshness.resultFreshnessOf）都用它。
+ * @returns current 里的位置（1-based）；账本缺 / 取失败 / 不在账本里的行不算「改过」（各有自己的原因）
+ */
+export function changedRowsOf(ledger: UsageLedger | undefined | null, current: readonly BucketRow[]): number[] {
+    if (!ledger?.rows) return [];
+    const out: number[] = [];
+    current.forEach((r, i) => {
+        const e = ledger.rows[r.rid];
+        if (e && e.rowHash !== ledgerRowHash(r.c)) out.push(i + 1);
+    });
+    return out;
+}
+
 export type LedgerSolve =
     | { ok: true; util: number; baseSum: number; rowCount: number; specMissingRows: number }
     | { ok: false; code: "noLedger" | "ledgerError" | "notCovered" | "changed" | "rowFailed" | "needsUtilInput" | "empty" | "usage"; reason: string; rows?: number[] };
@@ -130,11 +145,12 @@ export function solveFromLedger(
     let rowCount = 0;
     let specMissingRows = 0;
 
+    const changedAt = new Set(changedRowsOf(ledger, current));
     current.forEach((r, i) => {
         const n = i + 1;
         const e = ledger.rows[r.rid];
         if (!e) { notCovered.push(n); return; }
-        if (e.rowHash !== ledgerRowHash(r.c)) { changed.push(n); return; }
+        if (changedAt.has(n)) { changed.push(n); return; }
         if (e.skipped) return;
         if (!e.ok) {
             if (e.code === "noUtil") noUtil.push(n);

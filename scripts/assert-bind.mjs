@@ -44,6 +44,8 @@ async function bundle(entry, out) {
 
 const deriv = codeOnly(readFileSync(join(ROOT, "src/app/editor/business/flow/derivers/contour.ts"), "utf8"));
 const queries = codeOnly(readFileSync(join(ROOT, "src/app/editor/business/flow/queries.ts"), "utf8"));
+/* GB-16 P4：排版模型本体（几何索引 / 分桶 / 零件）移到 layout/model.ts，queries 只按口取来源 */
+const model = codeOnly(readFileSync(join(ROOT, "src/app/editor/business/layout/model.ts"), "utf8"));
 const frames = codeOnly(readFileSync(join(ROOT, "src/app/editor/business/contour/frames.ts"), "utf8"));
 const node = codeOnly(readFileSync(join(ROOT, "src/app/editor/business/nodes/contourNode.tsx"), "utf8"));
 const binding = codeOnly(readFileSync(join(ROOT, "src/app/editor/business/contour/row-binding.ts"), "utf8"));
@@ -83,14 +85,14 @@ eq("解除绑定只清身份、保留已写入数据", /patchOne\(active\.id, \{
 console.log("\n── 五、未绑定不进排样（删名称回退）──");
 {
     /* 轮廓那段循环里，不该再往 geoByName 写（起点必须是**调用处**，不是 import）*/
-    const segStart = queries.indexOf("for (const c of payload.contours ?? [])");
-    eq("找到轮廓几何段（起点正确）", segStart > 0, true, "queries.ts");
-    const contourSeg = queries.slice(segStart, segStart + 2400);
-    eq("轮廓来源不再写 geoByName（无名称回退）", /geoByName\.set/.test(contourSeg), false, "queries.ts 轮廓段");
+    const segStart = model.indexOf("for (const c of payload.contours ?? [])");
+    eq("找到轮廓几何段（起点正确）", segStart > 0, true, "layout/model.ts");
+    const contourSeg = model.slice(segStart, segStart + 2400);
+    eq("轮廓来源不再写 geoByName（无名称回退）", /geoByName\.set/.test(contourSeg), false, "layout/model.ts 轮廓段");
     eq("仍写 geoByRid（行身份）", /geoByRid\.set\(rid/.test(contourSeg), true, "");
-    eq("DXF 仍按 pieceName（合法同源，同名多份全收→冲突）", /geoByName\.set\(name, list\)/.test(queries), true, "");
-    eq("统计未绑定条数", /unboundContours \+= unboundHere;/.test(queries), true, "");
-    eq("LayoutModel 暴露 unboundContours", /unboundContours: number;/.test(queries), true, "");
+    eq("DXF 仍按 pieceName（合法同源，同名多份全收→冲突）", /geoByName\.set\(name, list\)/.test(model), true, "");
+    eq("统计未绑定条数", /unboundContours \+= unboundHere;/.test(model), true, "");
+    eq("LayoutModel 暴露 unboundContours", /unboundContours: number;/.test(model), true, "");
     eq("排版卡显示未绑定提示", /model\.unboundContours > 0/.test(layout), true, "不静默少零件");
 }
 

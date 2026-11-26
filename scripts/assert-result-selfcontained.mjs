@@ -18,6 +18,11 @@
  * 【本断言怎么测】
  *   构造一份"完整结果"，然后**只改界面参数**（binLength / sets / containers），
  *   跑真实 nestingProducer，断言产出的 util 与 usage **逐位不变**。
+ *
+ * ★ GB-16 P4（用户 D1）之后多了一道闸：改了参与求解的界面参数没重排 = 结果过期 → **根本不反写**
+ *   （原因点名改了哪项）。所以每节测两件事：
+ *     a. 结果按旧参数排的、界面改了 → stale，不产出数字（数字不可能被界面拖着走）
+ *     b. 计算本身仍只读结果自带：指纹按改后的参数盖（假设输入一致），数值照样逐位不变
  */
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -48,6 +53,8 @@ async function bundle(entry, out) {
     return m;
 }
 
+/* ★ GB-16 P4：测试用「刚排完」指纹盖章 */
+const ST = await bundle("scripts/lib/stampFingerprint.ts", join(HERE, "_sc5.mjs"));
 const P = await bundle("src/app/editor/business/flow/producers.ts", join(HERE, "_sc1.mjs"));
 const RR = await bundle("src/app/editor/business/reviewRows.ts", join(HERE, "_sc2.mjs"));
 const MR = await bundle("src/app/editor/business/layout/materialRules.ts", join(HERE, "_sc3.mjs"));
@@ -122,19 +129,25 @@ const results = {
     },
 };
 
-/** 用给定的界面 params 跑 producer */
-const run = (uiParams) => {
-    const layoutNode = {
-        id: "layout1",
-        nodeType: "infinite-canvas.nesting",
-        params: { business: { role: "nesting", layout: { params: uiParams, containers: uiParams.__containers, results } } },
+/**
+ * 用给定的界面 params 跑 producer。
+ * @param stampedWith 结果的输入指纹按哪组参数盖（= 排版那一刻的参数；默认就是 uiParams，即界面没改过）
+ */
+const run = (uiParams, stampedWith = uiParams) => {
+    const layoutOf = (p) => {
+        const layout = { params: p, results };
+        if (p.__containers) layout.containers = p.__containers;
+        return layout;
     };
-    delete layoutNode.params.business.layout.containers;
-    if (uiParams.__containers) layoutNode.params.business.layout.containers = uiParams.__containers;
+    const layoutNode = { id: "layout1", nodeType: "infinite-canvas.nesting", params: { business: { role: "nesting", layout: layoutOf(stampedWith) } } };
     const nodes = [reviewNode, layoutNode];
     const conns = [{ id: "c1", from: "review1", fromPort: "rows", to: "layout1", toPort: "rows" }];
+    ST.stampFingerprints(nodes, conns);
+    layoutNode.params.business.layout = layoutOf(uiParams);
     return producers.get("nesting")(layoutNode, { nodes, connections: conns, producers });
 };
+const BASE = { binLength: 2440, binWidth: 1220, sets: 3, margin: 10, spacing: 10 };
+const staleOf = (out) => (out.length === 1 && out[0].payload.util == null && out[0].payload.issue?.code === "stale" ? out[0].payload.issue.reason : "");
 
 console.log("\n── 一、改界面板长，反写必须不变 ──");
 {
@@ -144,16 +157,20 @@ console.log("\n── 一、改界面板长，反写必须不变 ──");
     const bUsage = base[0].payload.usage;
     console.log(`      基准 util=${bUtil.toFixed(6)} usage=${bUsage.toFixed(6)}`);
     for (const L of [1220, 2000, 3000, 9999]) {
-        const out = run({ binLength: L, binWidth: 1220, sets: 3, margin: 10, spacing: 10 });
+        /* 本桶备注写了板规格 (1220*2440*12) → 有效板长取备注，界面板长不参与 → 结果仍有效（GB-16 P3 bucketParamsOf）*/
+        const out = run({ ...BASE, binLength: L }, BASE);
         eq(`界面板长改成 ${L} → util 不变`, out[0]?.payload.util, bUtil, "修前这里会差好几倍");
         eq(`界面板长改成 ${L} → usage 不变`, out[0]?.payload.usage, bUsage, "");
     }
+    /* 真正参与求解的参数改了没重排 → 过期，不反写（GB-16 P4 D1）*/
+    eq("界面间隙 10 → 3、没重排 → 过期，不反写，原因点名间隙", /间隙 10 → 3/.test(staleOf(run({ ...BASE, spacing: 3 }, BASE))), true, "GB-16 P4 D1");
 }
 
 console.log("\n── 二、改界面套数，反写必须不变（套数取结果自带）──");
 {
     const base = run({ binLength: 2440, binWidth: 1220, sets: 3, margin: 10, spacing: 10 });
     for (const s of [1, 2, 5, 8]) {
+        eq(`界面套数改成 ${s}、没重排 → 过期，不反写`, /数量 3 → /.test(staleOf(run({ ...BASE, sets: s }, BASE))), true, "GB-16 P4 D1");
         const out = run({ binLength: 2440, binWidth: 1220, sets: s, margin: 10, spacing: 10 });
         eq(`界面套数改成 ${s} → util 不变（仍按结果的 sets=3）`, out[0]?.payload.util, base[0].payload.util, "修前会偏 N 倍");
     }

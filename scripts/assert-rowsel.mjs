@@ -107,6 +107,7 @@ console.log("\n── 四、端到端：反写只按落库 selectedRids，不看
     const MR = await bundle("src/app/editor/business/layout/materialRules.ts", join(HERE, "_rs4.mjs"));
     /* ★ 用量账本：构造合法 ledger（rowHash 必须由 buildLedger 生成）*/
     const UL = await bundle("src/app/editor/business/layout/usageLedger.ts", join(HERE, "_rs5.mjs"));
+    const ST = await bundle("scripts/lib/stampFingerprint.ts", join(HERE, "_rs6.mjs"));
     const COL = RR.COL;
     const COLS = RR.REVIEW_HEADERS.slice();
     const cells = (name, size, qty, u, rm) => {
@@ -187,7 +188,8 @@ console.log("\n── 四、端到端：反写只按落库 selectedRids，不看
         usageLedger: mkLedger(selectedRids),
         ...(selectedRids ? { selectedRids } : {}),
     });
-    const run = (result, uiSelection) => {
+    /* ★ GB-16 P4：结果要带输入指纹才算数（没有 = 改造前的结果 = 过期）；stamp=false 模拟老结果 */
+    const run = (result, uiSelection, { stamp = true, mutate } = {}) => {
         const layoutNode = {
             id: "layout1",
             nodeType: "infinite-canvas.nesting",
@@ -200,35 +202,40 @@ console.log("\n── 四、端到端：反写只按落库 selectedRids，不看
         };
         const nodes = [reviewNode, layoutNode];
         const conns = [{ id: "c1", from: "review1", fromPort: "rows", to: "layout1", toPort: "rows" }];
+        if (stamp) ST.stampFingerprints(nodes, conns);
+        mutate?.(result);
         return producers.get("nesting")(layoutNode, { nodes, connections: conns, producers });
     };
 
     const only12 = run(mkResult(["r1", "r2"]), { [key]: ["r1", "r2", "r3"] });
-    const allThree = run(mkResult(undefined), undefined);
+    const allThree = run(mkResult(["r1", "r2", "r3"]), undefined);
     eq("只覆盖 r1/r2 → 产出 1 条建议", only12.length, 1, "");
     eq("覆盖 r1/r2 的 util ≠ 全三行的 util（分子真的被裁了）", only12[0]?.payload.util !== allThree[0]?.payload.util, true, `部分=${only12[0]?.payload.util} 全量=${allThree[0]?.payload.util}`);
     /* 只覆盖 r1/r2：净用量 = r1+r2 的实际用量；全量含 r3（9 件）→ 全量净用量更大 */
     eq("部分覆盖的 util 小于全量（少了 r3 的净用量）", only12[0]?.payload.util < allThree[0]?.payload.util, true, "★排了 2 行却按 3 行反写才是错的");
     eq("界面选择（三行）不影响结果 —— 只认落库覆盖行", run(mkResult(["r1", "r2"]), { [key]: ["r1"] })[0]?.payload.util, only12[0]?.payload.util, "改勾选没重排，数字不许飘");
-    eq("老结果无 selectedRids → 按全桶（如实兼容）", allThree.length, 1, "");
-    const noneCov = run(mkResult([]), undefined);
-    eq("覆盖行为空 → 该桶不产出利用率（宁缺勿假）", noneCov.filter((s) => s.payload.util != null).length, 0, "");
-    eq("覆盖行为空 → 明确报 noRows 原因（2026-11-24 不再静默）", noneCov.map((s) => s.payload.issue?.code), ["noRows"], "");
+    eq("全三行覆盖 → 1 条建议", allThree.length, 1, "");
+    const legacy = run(mkResult(undefined), undefined, { stamp: false });
+    eq("老结果（无输入指纹）→ 不产出利用率，报 stale 原因", legacy.map((s) => [s.payload.util, s.payload.issue?.code]), [[undefined, "stale"]], "GB-16 P4 D1");
+    const gone = run(mkResult(["r1", "r2"]), undefined, { mutate: (r) => (r.inputFingerprint.parts = { ...r.inputFingerprint.parts, gone: "x" }) });
+    eq("送排的零件不在了 → 不产出利用率（宁缺勿假）", gone.filter((s) => s.payload.util != null).length, 0, "");
+    eq("送排的零件不在了 → 明确报 stale 原因并提示重排", gone.map((s) => s.payload.issue?.code === "stale" && /已不在本桶/.test(s.payload.issue.reason) && /重排/.test(s.payload.issue.reason)), [true], "");
 }
 
 console.log("\n── 五、源码级：过滤 owner 唯一 + 计算不读 pickerGroups ──");
 {
-    const q = readFileSync(join(ROOT, "src/app/editor/business/flow/queries.ts"), "utf8");
+    /* GB-16 P4：排版模型本体在 layout/model.ts */
+    const q = readFileSync(join(ROOT, "src/app/editor/business/layout/model.ts"), "utf8");
     const w = readFileSync(join(ROOT, "src/app/editor/business/layout/useWood1D.ts"), "utf8");
     const st = readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8");
     const pr = readFileSync(join(ROOT, "src/app/editor/business/flow/producers.ts"), "utf8");
     const ln = readFileSync(join(ROOT, "src/app/editor/business/nodes/layoutNode.tsx"), "utf8");
 
-    eq("排样模型不自己裁行（只调 participatingOf）", /pickRows\(/.test(q) === false && (q.match(/participatingOf\(/g) ?? []).length, 2, "queries.ts：二维 + 一维各一次");
+    eq("排样模型不自己裁行（只调 participatingOf）", /pickRows\(/.test(q) === false && (q.match(/participatingOf\(/g) ?? []).length, 2, "layout/model.ts：二维 + 一维各一次");
     eq("一维 hook 不再自己读上游 / 自己判参与", /sourcesAtPortsOf|isRowPicked|rowSelection/.test(w), false, "useWood1D.ts 只吃 model.woodGroups");
     eq("一维计算吃的是 planRows（woodPlanRowsOf 裁过）", /woodPlanRowsOf\(groups\)/.test(w) && /buildOneDPlan\(planRows/.test(w) && /buildWoodGroups\(planRows\)/.test(w), true, "");
     eq("一维面板判「有没有木方」看桶（含被排除的，全取消也不隐藏）", /model\.woodPickerGroups\.length \+ model\.woodExcludedGroups\.length > 0/.test(ln), true, "layoutNode.tsx");
-    eq("producer 一维与卡同一判据", /participatingOf\(woodBucketsOf\(bucketing\.wood\), layout\)\.picked/.test(pr), true, "producers.ts");
+    eq("producer 与卡同一个模型（一维也只吃 model.woodGroups）", /layoutModelFromSources\(/.test(pr) && /const woodPicked = model\.woodGroups;/.test(pr) && !/bucketRowsOf|participatingOf/.test(pr), true, "producers.ts");
     /*
      * ★ 2026-11-25：上游把「声明 + 内联」重构成了「先声明变量，再简写传对象」。
      *   新写法还多一个好处：同一个 selectedRids 也用来构造账本（ledgerRequestOf），
@@ -244,7 +251,7 @@ console.log("\n── 五、源码级：过滤 owner 唯一 + 计算不读 picke
         "不是界面值；且与账本同源",
     );
     eq("results 写入 selectedRids", /selectedRids: meta\.selectedRids,/.test(st), true, "");
-    eq("反写按 result.selectedRids 过滤", /\(result\.selectedRids as readonly string\[\]\)\.map\(\(rid\) => rowByRid\.get\(String\(rid\)\)\)/.test(pr), true, "producers.ts");
+    eq("反写按 result.selectedRids 过滤", /const sent = new Set\(\(result\.selectedRids \?\? \[\]\)\.map\(String\)\)/.test(pr) && /group\.rows\.filter\(\(r\) => sent\.has\(r\.rid\)\)/.test(pr), true, "producers.ts");
     eq("反写不回读界面 rowSelection", /rowSelection/.test(pr), false, "有就是第二处判定");
     eq("勾选器读 pickerGroups", /model\.pickerGroups\.find/.test(ln), true, "layoutNode.tsx");
     eq("改选择连带清该桶 results", /if \(nextResults\[key\]\) delete nextResults\[key\];/.test(ln), true, "同排除的规矩");

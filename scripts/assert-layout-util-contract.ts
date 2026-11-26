@@ -23,6 +23,7 @@ import { COL } from "@/app/editor/business/reviewRows";
 /* ★ 2026-11-24：分桶（拿每桶的原始行）—— 给 result 注入引擎净用量要用 */
 import { layoutModelOf } from "@/app/editor/business/flow/queries";
 import { buildLedger, ledgerRequestOf } from "@/app/editor/business/layout/usageLedger";
+import { stampFingerprints } from "./lib/stampFingerprint";
 
 let pass = 0;
 let fail = 0;
@@ -63,6 +64,8 @@ function withLedger(g: Graph, netUsageOfRows: (rows: { rid: string; c: string[] 
         const W = Number(results[key].costproPlateW) || 0;
         results[key].usageLedger = buildLedger(sent, netUsageOfRows(sent as never, { sheetSpec: L > 0 && W > 0 ? { lengthMm: L, widthMm: W } : undefined }));
     }
+    /* ★ GB-16 P4：同时盖上输入指纹（没有指纹 = 改造前的结果 = 过期，不反写；过期判定另见 assert-freshness）*/
+    stampFingerprints(g.nodes, g.connections);
     return g;
 }
 
@@ -224,17 +227,17 @@ console.log("\n[C] 算不出必须给原因");
     const i5 = readLayoutUtil(produce(g5)).issues;
     ok("C5 缺利用率 → needsUtilInput", i5.length === 1 && i5[0].code === "needsUtilInput", JSON.stringify(i5));
 
-    /* C6 排版卡没连行 → noRows 原因 */
+    /* C6 排版卡没连行 → 桶不在了 = 过期（GB-16 P4：原因由 layout/freshness 给出）*/
     const g6 = clone(FIX.KS1076);
     g6.connections = [];
     const i6 = readLayoutUtil(produce(g6)).issues;
-    ok("C6 没连行 → 4 桶 noRows", i6.length === 4 && i6.every((i) => i.code === "noRows"), JSON.stringify(i6));
+    ok("C6 没连行 → 4 桶 stale（桶没零件了）", i6.length === 4 && i6.every((i) => i.code === "stale" && /没有零件/.test(i.reason)), JSON.stringify(i6));
 
-    /* C7 送排的行都被删了 → noRows 原因 */
+    /* C7 送排的零件被删了 → 过期，提示重排 */
     const g7 = clone(FIX.KS1315);
-    firstResult(g7).selectedRids = ["gone"];
+    firstResult(g7).inputFingerprint.parts = { gone: "x" };
     const i7 = readLayoutUtil(produce(g7)).issues;
-    ok("C7 送排行都不在 → noRows", i7.length === 1 && i7[0].code === "noRows" && /重排/.test(i7[0].reason), JSON.stringify(i7));
+    ok("C7 送排零件不在 → stale", i7.length === 1 && i7[0].code === "stale" && /已不在本桶/.test(i7[0].reason) && /重排/.test(i7[0].reason), JSON.stringify(i7));
 
     /* C8 越界值（修前 KS1315 的 31.35）→ outOfRange 原因，带算式 */
     const src = (util: number): FlowSource => ({

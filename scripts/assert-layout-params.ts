@@ -10,12 +10,10 @@ import {
     buildNestingRequest,
     hash32,
     modeOf,
-    paramsHashOf,
-    partsHashOf,
     rotationsOf,
 } from "../src/app/editor/business/layout/params";
 import type { BusinessLayoutParams } from "../src/app/editor/business/types";
-import type { LayoutGroup, LayoutPart } from "../src/app/editor/business/flow/queries";
+import type { LayoutGroup, LayoutPart } from "../src/app/editor/business/layout/model";
 
 let pass = 0;
 const failures: string[] = [];
@@ -47,7 +45,7 @@ const P = (over: Partial<BusinessLayoutParams> = {}): BusinessLayoutParams => ({
 });
 
 /** 造一个零件（正方形，10×10mm）*/
-function part(rid: string, qty = 1, pieceKey = `k-${rid}`): LayoutPart {
+function part(rid: string, qty = 1): LayoutPart {
     return {
         rid,
         name: rid,
@@ -59,7 +57,6 @@ function part(rid: string, qty = 1, pieceKey = `k-${rid}`): LayoutPart {
             [10, 10],
             [0, 10],
         ],
-        pieceKey,
     };
 }
 
@@ -195,26 +192,10 @@ eq("outline → sheets", modeOf("outline"), "sheets", "容器模式也是 sheets
     ok("outline 无容器被拦", !built.ok, "nestfabStreamService.js:98-101 需要 containers");
 }
 
-/* ══════════════ ⑥ 指纹（加固 2/3）══════════════ */
-{
-    const g = group([part("r1", 1), part("r2", 2)]);
-    const a = partsHashOf(g);
-    /* 顺序打乱，指纹必须相同（排序后算）*/
-    const b = partsHashOf(group([part("r2", 2), part("r1", 1)]));
-    eq("零件指纹与顺序无关", a, b, "partsHashOf 内部 slice().sort()");
-    /* 数量变了，指纹必须变 */
-    const c = partsHashOf(group([part("r1", 5), part("r2", 2)]));
-    ok("件数变化 → 指纹变化", a !== c, "加固 3：上游变更要能识别");
-    /* 几何身份变了，指纹必须变 */
-    const d = partsHashOf(group([part("r1", 1, "newkey"), part("r2", 2)]));
-    ok("几何身份变化 → 指纹变化", a !== d, "pieceKey 进指纹");
-}
-{
-    const h1 = paramsHashOf(P(), "sheets", 0);
-    const h2 = paramsHashOf(P({ spacing: 2 }), "sheets", 0);
-    ok("参数变化 → 参数指纹变化", h1 !== h2, "加固 2：参数改了要能识别结果过期");
-    eq("同参数 → 指纹稳定", h1, paramsHashOf(P(), "sheets", 0), "指纹必须可复现");
-}
+/* ══════════════ ⑥ 指纹 ══════════════
+ * GB-16 P4：paramsHash / partsHash 已删（写了没人读、不含容器）；结果输入指纹与过期判定在
+ * layout/freshness.ts，断言见 assert-freshness.ts。这里只留 hash32 本身。
+ */
 eq("hash32 稳定", hash32("abc"), hash32("abc"), "FNV-1a 纯函数");
 
 /* ══════════════ ⑦ 不规则容器透传 ══════════════ */

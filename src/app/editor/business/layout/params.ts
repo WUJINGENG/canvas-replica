@@ -4,13 +4,13 @@
  * 职责边界（单一 owner）：
  *   · 把「卡片参数 + 派生的零件组」翻译成后端能吃的请求体
  *   · 拦掉后端会报错的输入（A1-A10），错误文案给中文
- *   · 产出两个指纹（参数/零件），供"结果是否失效"判断
+ *   · 结果是否过期不在这里判：输入指纹与判定见 layout/freshness.ts（GB-16 P4）
  *   · 产出 `ridByIndex`（入参下标 ↔ 行身份），供结果反查（后端返回的是下标）
  *
  * 不做什么：不发请求（client.ts）、不存状态（runner.ts）、不画（LayoutStage.tsx）
  */
 import type { BusinessLayout, BusinessLayoutParams, BusinessLayoutContainer } from "../types";
-import type { LayoutGroup } from "../flow/queries";
+import type { LayoutGroup } from "./model";
 import { normalizePolygonToOrigin } from "./virtualStrip";
 import { defaultRotationOf, type BucketSpec } from "./materialRules";
 import type { NestingPartInput, NestingRequest, NestingRotations } from "./types";
@@ -59,40 +59,6 @@ export function hash32(text: string): string {
     return (h >>> 0).toString(16).padStart(8, "0");
 }
 
-/* ══════════════ 指纹 ══════════════ */
-
-/** 参数指纹：参与求解的字段（不含"看的角度"这类非数据项）*/
-export function paramsHashOf(
-    params: BusinessLayoutParams,
-    mode: "sheets" | "strip",
-    containerCount: number,
-): string {
-    return hash32(
-        [
-            params.engine,
-            mode,
-            params.binWidth,
-            params.binLength,
-            params.spacing,
-            params.margin,
-            params.rotations,
-            layoutTimeLimitSec(params),   // ★ 唯一出口（不是裸 params.timeLimitSec）
-            params.sets,
-            containerCount,
-        ].join("|"),
-    );
-}
-
-/** 零件指纹：rid + 几何身份 + 件数（顺序无关，排序后算）*/
-export function partsHashOf(group: LayoutGroup | null): string {
-    if (!group) return hash32("");
-    const rows = group.parts
-        .map((p) => `${p.rid}:${p.pieceKey ?? ""}:${p.qty}`)
-        .slice()
-        .sort();
-    return hash32(rows.join("|"));
-}
-
 /* ══════════════ 构造请求 ══════════════ */
 
 export type BuildNestingInput = {
@@ -109,8 +75,6 @@ export type BuildNestingResult =
           request: NestingRequest;
           /** 入参下标 → rid（后端结果里是下标，靠它反查身份）*/
           ridByIndex: string[];
-          paramsHash: string;
-          partsHash: string;
       }
     | { ok: false; error: string };
 
@@ -332,8 +296,6 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
         ok: true,
         request,
         ridByIndex,
-        paramsHash: paramsHashOf(params, mode, outlineCount),
-        partsHash: partsHashOf(group),
     };
 }
 
@@ -473,7 +435,7 @@ export function timePresetOf(engine: "sparrow" | "nestfab", sec: number): TimePr
 /**
  * ★★ 2026-11-15 定稿：**排版时限的唯一出口**。
  *
- * 发请求、UI 显示、paramsHash 三处**都必须走这里**，不许各自读 params.timeLimitSec ——
+ * 发请求、UI 显示、结果输入指纹（layout/freshness）三处**都必须走这里**，不许各自读 params.timeLimitSec ——
  * 否则就是"同一件事三处判"，迟早漂移（实测已经漂过一次：画布 KS1075 存着
  * `engine=nestfab + timeLimitSec=150`，150 是 sparrow 的挡位值，CLI 被喂 150 秒
  * 后一直排不退出、不写 result.csv，前端永远等不到结果）。

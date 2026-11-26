@@ -90,6 +90,7 @@ import {
     bucketParamsOf,
     buildNestingRequest,
 } from "./business/layout/params";
+import { nestFingerprintOf, type NestInputFingerprint } from "./business/layout/freshness";
 import { mergeOutcomeStats } from "./business/layout/mergeOutcome";
 import { bestOf, disposeAll, disposeNode, startRun, stopRun } from "./business/layout/runner";
 /* ★ 2026-11-24：引擎净用量（前端不再自己算用量公式，改调后端引擎 —— 见该函数注释）*/
@@ -625,8 +626,8 @@ export function EditorStage({
                 category: string;
                 name: string;
                 desc: string;
-                paramsHash: string;
-                partsHash: string;
+                /** ★ GB-16 P4 本次送排的输入指纹（layout/freshness.nestFingerprintOf）*/
+                inputFingerprint: NestInputFingerprint;
                 /**
                  * ★ 2026-11-15：这次请求**实际送排的核对表行**（去重后的 rid）。
                  *   来源是 `built.ridByIndex` —— 就是发给后端的那份零件清单的身份，
@@ -730,8 +731,8 @@ export function EditorStage({
                                 placements: outcome.placements,
                                 elapsedMs: outcome.elapsedMs,
                                 at: Date.now(),
-                                paramsHash: meta.paramsHash,
-                                partsHash: meta.partsHash,
+                                /* ★ GB-16 P4 输入指纹：结果新不新鲜只由 layout/freshness 判 */
+                                inputFingerprint: meta.inputFingerprint,
                                 /**
                                  * ★ 2026-11-15：这份结果**只属于这些行**。
                                  *   反写利用率必须按它过滤分子，否则"排了 3 件"的用量
@@ -810,8 +811,12 @@ export function EditorStage({
                 category,
                 name: group?.name ?? "",
                 desc: group?.desc ?? "",
-                paramsHash: built.paramsHash,
-                partsHash: built.partsHash,
+                inputFingerprint: nestFingerprintOf({
+                    params: bucketParams.params,
+                    containers: bucketParams.containers,
+                    group: group ?? { parts: [] },
+                    sentRids: selectedRids,
+                }),
                 engine: bucketParams.params.engine,
                 ...(req.containers?.length ? {} : { nestSpec: { mode: req.mode, widthMm: req.binWidth, lengthMm: req.binLength } }),
                 selectedRids,

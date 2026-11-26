@@ -25,7 +25,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { V } from "@/shared/scopes";
 import type { BusinessLayoutParams, BusinessLayoutResult, BusinessLayoutContainer } from "../types";
-import type { LayoutGroup, LayoutPart } from "../flow/queries";
+import type { LayoutGroup, LayoutPart } from "./model";
 import type { NestingPlacementOut, NestingPlateBox, NestingPreview } from "./types";
 import {
     SHEET_GAP_MM,

@@ -47,6 +47,7 @@ import { BOARD_PRESETS, bucketParamsOf, layoutTimeLimitSec, paramSourceText, tim
 import { ASSIGNABLE_KINDS, bucketSpecText, materialLabelOf, type MaterialKind } from "../layout/materialRules";
 import { isExcluded, toggleExcluded, isRowPicked, toggleRowPicked, setBucketRows, invertBucketRows, pickedRowCount, isBucketFiltered, type RowSelection } from "../layout/buckets";
 import { LayoutStage } from "../layout/LayoutStage";
+import { resultFreshnessOf, staleText, type Freshness } from "../layout/freshness";
 import { normalizePolygonToOrigin } from "../layout/virtualStrip";
 /* 一维排版（木方）面板：算法移植自源码 wood-layout/layout.js */
 import { Wood1DPanel } from "../layout/wood1dPanel";
@@ -154,6 +155,23 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const bucketParams = useMemo(() => bucketParamsOf(data, group), [data, group]);
     const params: BusinessLayoutParams = bucketParams.params;
     const bucketContainers = bucketParams.containers;
+
+    /**
+     * ★ GB-16 P4（用户 D1）每个桶的结果还算不算数 —— 与 producer 反写**同一个判定**（layout/freshness）。
+     *   过期 = 结果保留、标「已过期」并说原因；producer 不反写利用率；「重排」键就是开始排版键。
+     */
+    const staleByBucket = useMemo(() => {
+        const out = new Map<string, Extract<Freshness, { state: "stale" }>>();
+        for (const g of model.groups) {
+            const r = data?.results?.[g.key];
+            if (!r) continue;
+            const bp = bucketParamsOf(data, g);
+            const f = resultFreshnessOf(r, { params: bp.params, containers: bp.containers, group: g });
+            if (f.state === "stale") out.set(g.key, f);
+        }
+        return out;
+    }, [data, model.groups]);
+    const staleNow = group ? (staleByBucket.get(group.key) ?? null) : null;
 
     /**
      * ★ 2026-11-15：零部件列表上的勾选常用量（判据与白名单都来自纯函数，卡片不自己算）。
@@ -449,7 +467,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
               : missing > 0
                 ? "缺几何"
                 : savedResult
-                  ? `${savedResult.sheets} 张`
+                  ? staleNow
+                    ? "已过期"
+                    : `${savedResult.sheets} 张`
                   : "就绪";
     const statusTone: "ok" | "warn" | "error" | "muted" = dim === "1d"
         ? model.hasRows
@@ -461,7 +481,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
             ? "error"
             : !model.hasRows
               ? "muted"
-              : missing > 0
+              : missing > 0 || (savedResult && staleNow)
                 ? "warn"
                 : "ok";
 
@@ -651,6 +671,15 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                                 {...V}
                                             >
                                                 <em {...V}>{g.name || g.category}</em>
+                                                {staleByBucket.has(g.key) ? (
+                                                    <span
+                                                        title={staleText(staleByBucket.get(g.key)!)}
+                                                        style={{ marginLeft: 4, fontSize: 11, color: "var(--status-warn, #b45309)" }}
+                                                        {...V}
+                                                    >
+                                                        已过期
+                                                    </span>
+                                                ) : null}
                                                 {off ? null : (
                                                     <span
                                                         role="button"
@@ -1386,6 +1415,8 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                           .map((p) => p.name)
                                           .join("、")}${missingNoMatch.length > 3 ? "…" : ""} 在 DXF 里找不到同名件`
                                     : `${missing} 种缺几何：${missingNoName.length} 种未填名称、${missingNoMatch.length} 种名称对不上 DXF`
+                              : savedResult && staleNow
+                                ? `${staleText(staleNow)} · 下方仍是旧排版图，点「重排」更新（过期期间不反写利用率）`
                               : savedResult
                                 ? `已排：${savedResult.sheets} 张` +
                                   ((savedResult.unplaced ?? 0) > 0 ? ` · 未排 ${savedResult.unplaced ?? 0} 件` : "") +
@@ -1485,7 +1516,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                       ? "还没有可排的零件"
                                       : missing > 0
                                         ? "这组有零件缺几何（上游 DXF/轮廓没连或还没解析）"
-                                        : "开始排版当前分类"
+                                        : staleNow
+                                          ? `${staleText(staleNow)} · 点击按现在的输入重排这个分类`
+                                          : "开始排版当前分类"
                             }
                             onClick={() => {
                                 /* 方案 C：缺几何时先确认（照项目惯例用 window.confirm，无 Modal 组件）*/
@@ -1517,7 +1550,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                             {...V}
                         >
                             <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.GRAPH_RUN }} {...V} />
-                            <b {...V}>开始排版</b>
+                            <b {...V}>{savedResult && staleNow ? "重排" : "开始排版"}</b>
                         </button>
                         )}
                     </span>

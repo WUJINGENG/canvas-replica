@@ -11,6 +11,7 @@
  */
 import { solveFromLedger, buildLedger, ledgerRequestOf, ledgerRowHash, type UsageLedger } from "@/app/editor/business/layout/usageLedger";
 import { SOURCE_PRODUCERS } from "@/app/editor/business/flow/producers";
+import { stampFingerprints } from "./lib/stampFingerprint";
 import { bucketKeyOf, materialDescOf, materialKindOf, parseRemarkParams } from "@/app/editor/business/layout/materialRules";
 
 const { netUsageOfRows } = await import("../../CostPro-Backend-V2/src/services/engineNetUsageService.js");
@@ -193,8 +194,10 @@ async function http(body: unknown): Promise<{ status: number; json: any }> {
         params: { business: { role: "nesting", layout: { params: {}, results: { [bucketOf(c).key]: { ...(result as object), desc: bucketOf(c).desc } } } } },
     });
     const conns = [{ id: "c", from: "R", to: "N", fromPort: "rows", toPort: "rows", kind: "flow" }];
-    const run = (rows: typeof rowsAll, result: unknown) => {
+    /* ★ GB-16 P4：结果的输入指纹按「排版那一刻」的行盖（nestedRows，默认 = 现在的行）*/
+    const run = (rows: typeof rowsAll, result: unknown, nestedRows: typeof rowsAll = rows) => {
         const n = nest(result, rows[0].c);
+        stampFingerprints([review(nestedRows), n] as never, conns as never);
         const nodes = [review(rows), n];
         return SOURCE_PRODUCERS.get("nesting")!(n as never, { nodes, connections: conns, producers: SOURCE_PRODUCERS } as never)
             .filter((s) => s.sourceKind === "layoutUtil")
@@ -208,11 +211,11 @@ async function http(body: unknown): Promise<{ status: number; json: any }> {
     ok("D1 取消勾选一行 → 照样算出（旧实现这里必报行数不一致）", typeof p1?.util === "number" && p1.util > 0, p1);
     ok("D2 分子只含勾选行", p1?.util !== undefined && near(p1.util, ledgerA.rows.a.base / 0.5), p1);
 
-    const p2 = run(rowsAll.map((r) => ({ ...r, c: r.c.map((v, i) => (i === 8 ? "0.6" : v)) })), mkResult(["a"], ledgerA));
-    ok("D3 排版后改利用率 → 建议不变", p2?.util !== undefined && p1?.util !== undefined && near(p2.util, p1.util), p2);
+    const p2 = run(rowsAll.map((r) => ({ ...r, c: r.c.map((v, i) => (i === 8 ? "0.6" : v)) })), mkResult(["a"], ledgerA), rowsAll);
+    ok("D3 排版后改利用率 → 不算过期、建议不变", p2?.util !== undefined && p1?.util !== undefined && near(p2.util, p1.util), p2);
 
-    const p3 = run([{ ...rowsAll[0], c: rowsAll[0].c.map((v, i) => (i === 4 ? "5" : v)) }, rowsAll[1]], mkResult(["a"], ledgerA));
-    ok("D4 排版后改数量 → issue 要求重排", p3?.issue?.code === "notComputable" && /重新点「排版」/.test(p3.issue.reason), p3);
+    const p3 = run([{ ...rowsAll[0], c: rowsAll[0].c.map((v, i) => (i === 4 ? "5" : v)) }, rowsAll[1]], mkResult(["a"], ledgerA), rowsAll);
+    ok("D4 排版后改数量 → 过期（GB-16 P4），要求重排", p3?.issue?.code === "stale" && /核对表改了 1 行/.test(p3.issue.reason) && /重排/.test(p3.issue.reason), p3);
 
     const p4 = run(rowsAll, mkResult(["a"], undefined));
     ok("D5 老结果（无账本）→ issue 要求重排", /重新点「排版」/.test(p4?.issue?.reason ?? ""), p4);

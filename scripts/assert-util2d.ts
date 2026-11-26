@@ -10,6 +10,7 @@
  */
 import { parseRemarkParams, materialKindOf, materialDescOf, bucketKeyOf } from "@/app/editor/business/layout/materialRules";
 import { buildLedger, ledgerRequestOf } from "@/app/editor/business/layout/usageLedger";
+import { stampFingerprints } from "./lib/stampFingerprint";
 
 const { netUsageOfRows } = await import("../../CostPro-Backend-V2/src/services/engineNetUsageService.js");
 
@@ -162,8 +163,15 @@ const row = (o: { cat?: string; name?: string; size?: string; qty?: string; rema
         /* 与 EditorStage 同构：送排的行 = 本桶全部行（未勾选裁剪），板规格 = 本次请求 2440×1220 */
         const sent = ledgerRequestOf(rows.map((c, i) => ({ rid: "r" + i, c })), rows.map((_, i) => "r" + i));
         const n = JSON.parse(JSON.stringify(nestNode));
-        n.params.business.layout.results["环保板材"].usageLedger = buildLedger(sent, netUsageOfRows(sent, { sheetSpec: { lengthMm: 2440, widthMm: 1220 } }));
+        /* 结果按**桶键**存（EditorStage.persistOutcome 同一口径；键由行实际的物料描述决定）*/
+        const c0 = rows[0];
+        const key = bucketKeyOf(c0[0], c0[1], materialDescOf(materialKindOf(c0[0]), c0, parseRemarkParams(String(c0[7] ?? ""), c0[0])));
+        const result = n.params.business.layout.results["环保板材"];
+        result.usageLedger = buildLedger(sent, netUsageOfRows(sent, { sheetSpec: { lengthMm: 2440, widthMm: 1220 } }));
+        n.params.business.layout.results = { [key]: result };
         const nodes = [reviewNode(rows), n] as never;
+        /* ★ GB-16 P4：按「刚排完」盖输入指纹（没有 = 老结果 = 过期，不反写）*/
+        stampFingerprints(nodes, conns as never);
         const list = producer!(n, { nodes, connections: conns, producers: SOURCE_PRODUCERS } as never);
         return list.filter((x) => x.sourceKind === "layoutUtil");
     };

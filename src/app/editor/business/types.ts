@@ -459,6 +459,9 @@ export type BusinessLayoutParams = {
 export type BusinessLayoutResult = {
     /** 分类名（核对表「类别」列；一组一料，不同材料不混排） */
     category: string;
+    /** 桶的名称 / 描述（与类别一起是桶身份；persistOutcome 一并存下，空则不存）*/
+    name?: string;
+    desc?: string;
     /** 用板张数 */
     sheets: number;
     /**
@@ -528,16 +531,12 @@ export type BusinessLayoutResult = {
     /** 落在容器轮廓外的零件数（后端 containerOverflow，>0 要提示用户"裁不出来"）*/
     containerOverflow?: number;
     /**
-     * 参数指纹（加固 2）：参与求解的参数 + 引擎 的稳定 hash。
-     * 用户改了参数但没重排 → 指纹不一致 → UI 显示「参数已改，请重排」，
-     * 避免把旧参数算出来的画面当成新参数的结果。
+     * ★ GB-16 P4 排版那一刻的**输入指纹**（参数快照 / 皮张几何 / 每个送排零件的几何与选用项）。
+     *   结果新不新鲜只由 layout/freshness.resultFreshnessOf 判（行内容走用量账本的行 hash）；
+     *   过期（D1）= 结果保留、标「已过期」+ 原因、不反写利用率。缺字段 = 改造前排的 → 判过期、请重排。
+     *   （取代以前写了没人读的 paramsHash / partsHash）
      */
-    paramsHash: string;
-    /**
-     * 零件指纹（加固 3）：参与求解的零件（rid + pieceKey + qty）的稳定 hash。
-     * 上游核对表/DXF 变更后指纹不一致 → 这些摆放已失效，标出来让用户重排。
-     */
-    partsHash: string;
+    inputFingerprint?: import("./layout/freshness").NestInputFingerprint;
     /**
      * ★ 2026-11-15：这份结果实际覆盖的核对表行（rid 去重）。
      *   行级参与选择后，一个桶的结果只代表这些行 ——
