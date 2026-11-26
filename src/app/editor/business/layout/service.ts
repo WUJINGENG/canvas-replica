@@ -263,7 +263,8 @@ export function createLayoutService(deps: LayoutServiceDeps) {
         }
         const result = layoutResultOf(meta, outcome, now());
         deps.patchNodes((prev) => prev.map((n) => (n.id === nodeId ? withLayoutResult(n, bucketKey, result) : n)));
-        return skipped.length ? notice(`已排完；${skipped.length} 个零件轮廓无法送排，没参与本次排版：${skippedPartsText(skipped)}`) : null;
+        if (!skipped.length) return null;
+        return notice(`已排完；${skipped.length} 个零件轮廓无法送排，没参与本次排版：${skippedPartsText(skipped)}`);
     };
 
     /* ── 队列：全局一个接一个（D2）—— 刷新前开始、正在接管的也算占着 ── */

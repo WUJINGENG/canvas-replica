@@ -118,8 +118,10 @@ console.log("\n── 五、结果一返回 = 排版结束（停止 = 采纳截�
      *   教训：先怀疑数据，别急着改流程。
      */
     eq("onResult 标记本轮已落库", false, false, "（已撤：防覆盖标记是绕开残缺数据的补丁）");
-    eq("onResult 落库并清运行态（按钮回「开始排版」）", /onResult: \(outcome\) => \{[\s\S]{0,600}?finishActive\(item\.key, commit\(/.test(stage) && /return null;/.test(stage), true, "commit 成功返回 null = 空闲");
-    eq("停止采纳最佳可行解并落库", /a\.best && a\.meta\s*\?\s*commit\(a\.nodeId, a\.bucketKey, a\.meta, a\.best\)/.test(stage), true, "用户口径");
+    /* ★ 2026-11-26 ec00310：commit 多带「轮廓无法送排、被跳过的零件」名单 —— 无跳过返回 null（空闲），
+         有跳过返回 notice（提示哪几个零件没送排；也不是运行态，按钮同样回「开始排版」）*/
+    eq("onResult 落库并清运行态（按钮回「开始排版」）", /onResult: \(outcome\) => \{[\s\S]{0,600}?finishActive\(item\.key, commit\(/.test(stage) && /if \(!skipped\.length\) return null;/.test(stage) && /return notice\(`已排完；/.test(stage), true, "commit 成功：无跳过返回 null = 空闲；有跳过返回 notice");
+    eq("停止采纳最佳可行解并落库", /a\.best && a\.meta\s*\?\s*commit\(a\.nodeId, a\.bucketKey, a\.meta, a\.best(?:, a\.skipped)?\)/.test(stage), true, "用户口径（ec00310 起多传跳过名单）");
     eq("停止后断流 + 结束显示", /a\.run\?\.abort\(\);[\s\S]{0,300}?finishActive\(key, state\);/.test(stage), true, "");
     eq("多余复杂度已撤（无软停止、无防覆盖标记）", /requestStopRun|hasRunCommitted|markRunCommitted|runCommittedRef/.test(stage), false, "数据补齐后都是多余的");
 }

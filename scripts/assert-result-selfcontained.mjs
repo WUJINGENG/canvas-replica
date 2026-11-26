@@ -234,7 +234,7 @@ console.log("\n── 六、落库入口与「停止 = 采纳截至当前最佳�
      */
     eq("落库入口唯一 = commit（写节点只此一处）", (stage.match(/deps\.patchNodes\(/g) ?? []).length, 1, "service.ts commit");
     eq("落库时机 = 在线最终帧 + 停止采纳最佳解 + 刷新后取回", (stage.match(/\bcommit\(/g) ?? []).length, 3, "onResult / cancel keepBest / poll done");
-    eq("停止落的是截至当前的最佳可行解", /a\.best && a\.meta\s*\?\s*commit\(a\.nodeId, a\.bucketKey, a\.meta, a\.best\)/.test(stage), true, "用户口径");
+    eq("停止落的是截至当前的最佳可行解", /a\.best && a\.meta\s*\?\s*commit\(a\.nodeId, a\.bucketKey, a\.meta, a\.best(?:, a\.skipped)?\)/.test(stage), true, "用户口径（ec00310 起多传轮廓无法送排的跳过名单）");
     eq("停止后通知后端 + 断流 + 结束显示", /if \(a\.runId\) deps\.transport\.stop\(a\.runId\);\s*\n\s*a\.run\?\.abort\(\);[\s\S]{0,300}?finishActive\(key, state\);/.test(stage), true, "");
     eq("EditorStage 不再自己落库", /persistOutcome|withLayoutResult|layoutResultOf/.test(editorStage), false, "编排只在服务");
     eq("软停止那套已撤（无 requestStopRun）", /requestStopRun/.test(stage), false, "为绕开残缺数据而发明的复杂度");
