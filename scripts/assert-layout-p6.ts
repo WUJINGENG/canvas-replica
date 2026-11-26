@@ -167,7 +167,7 @@ console.log("\n[E] 重叠 → Worker");
     ok("Worker 调唯一实现 computeOverlaps", src("business/layout/overlaps.worker.ts").includes("computeOverlaps(items)"));
     const hook = src("business/layout/useLiveOverlaps.ts");
     ok("hook：懒起 Worker + 最新者胜 + 卸载 terminate", hook.includes('new Worker(new URL("./overlaps.worker.ts", import.meta.url)') && hook.includes("r.pending = input") && hook.includes("terminate()"));
-    ok("画布用 hook 的红区", src("business/layout/LayoutStage.tsx").includes("useLiveOverlaps(preview?.overlapInput ?? null)"));
+    ok("画布用 hook 的红区", src("business/layout/LayoutStage.tsx").includes("useLiveOverlaps(overlapItems)") && src("business/layout/LayoutStage.tsx").includes("overlapInputOf("));
 }
 
 /* ══════ F D8 撤销 50 步 / 工具条单份 / 死字段删除 ══════ */
