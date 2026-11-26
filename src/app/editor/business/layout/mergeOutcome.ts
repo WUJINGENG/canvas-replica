@@ -9,7 +9,7 @@
  *   → 利用率算不出来 → 变换拿不到 layoutUtil（实测数据库里就是这样）。
  *
  *   candidate 帧的 outcome 是**完整的**（它由 resultLikeOfEvent 带 nestStats 归一化而来），
- *   而且一直存在 runner 的 bests 里（供「当前最优解」用）。落库时把它的统计补进来即可。
+ *   而且一直存在 layout/service 的运行态 best 里（供「当前最优解」用）。落库时把它的统计补进来即可。
  *
  * 【纪律】
  *   · 只补**缺的**字段，已有的绝不覆盖（最终结果优先级更高）

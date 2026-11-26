@@ -643,8 +643,7 @@ export type BusinessLayout = {
      *   这里的 sets 是**生产套数**（按几套切料）。同名不同义，别混。
      */
     wood?: BusinessLayoutWood;
-    /** 最近一次求解的错误（失败才写，成功即清） */
-    error?: string;
+    /* ★ GB-16 P5 删掉 error?: string —— 从没被读过；失败原因是按桶的运行态（layout/service），不进文档 */
 };
 
 /** 一维排版参数（挂在 BusinessLayout.wood，见上面的说明）*/

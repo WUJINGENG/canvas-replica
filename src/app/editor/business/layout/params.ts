@@ -7,7 +7,7 @@
  *   · 结果是否过期不在这里判：输入指纹与判定见 layout/freshness.ts（GB-16 P4）
  *   · 产出 `ridByIndex`（入参下标 ↔ 行身份），供结果反查（后端返回的是下标）
  *
- * 不做什么：不发请求（client.ts）、不存状态（runner.ts）、不画（LayoutStage.tsx）
+ * 不做什么：不发请求（client.ts）、不存状态（service.ts）、不画（LayoutStage.tsx）
  */
 import type { BusinessLayout, BusinessLayoutParams, BusinessLayoutContainer } from "../types";
 import type { LayoutGroup } from "./model";

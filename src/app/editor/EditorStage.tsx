@@ -19,7 +19,7 @@
  * 【交互】滚轮缩放 + 中键/手型平移 + 框选已接入（useViewportInteraction，唯一入口）；
  *   拖卡 / 连线拖动 / 磁吸仍待做。
  */
-import { useCallback, useMemo, useRef, useState, useEffect, memo } from "react";
+import { useCallback, useMemo, useRef, useState, useEffect, memo, useSyncExternalStore } from "react";
 import { CanvasTools } from "./CanvasTools";
 import { useOverlayState } from "./state/useOverlayState";
 import { useCanvasToolState } from "./state/useCanvasToolState";
@@ -77,8 +77,7 @@ import { TableFullscreenPanel } from "./view/TableFullscreenPanel";
 import { CanvasHistoryPanel } from "./view/CanvasHistoryPanel";
 import { reparseDxfNode } from "./business/dxf/reparse";
 import { migrateAllBusiness } from "./business/migrate";
-import { businessOf, BUSINESS_ROLE_LABEL, type BusinessRole } from "./business/types";
-import { layoutModelOf } from "./business/flow/queries";
+import { BUSINESS_ROLE_LABEL, type BusinessRole } from "./business/types";
 import { pickLinkPorts, upstreamTypeOf, upstreamPortsOf, downstreamPortsOf } from "./business/connectionSnap";
 /* ★ 2026-11-20：business/groupLinks.ts（折叠成员出边）已整体删除 —— 容器语义下
  *   打组/入组/出组不碰连线，折叠函数失去存在意义（一对一连线被折叠会丢路由、串数据）。
@@ -86,17 +85,8 @@ import { pickLinkPorts, upstreamTypeOf, upstreamPortsOf, downstreamPortsOf } fro
 import { evaluateGroupMembers, groupBoundsOf, groupBoundsChanged, groupHitOf, wouldCycle, canDropIntoGroup, groupGridArrange, connectivityScopeOf, businessNodesOf, isGroupCollapsed, collapsedAncestorOf, isHiddenByCollapse, visibleSelectionOf, groupDisplayOf, groupCollapseGeometry, isSafeGroupBackground, GROUP_PAD, GROUP_HEAD } from "./business/groupRules";
 import { canvasAutoLayout } from "./business/canvasAutoLayout";
 import { fitViewportOf } from "./business/viewportFit";
-import {
-    bucketParamsOf,
-    buildNestingRequest,
-} from "./business/layout/params";
-import { nestFingerprintOf, type NestInputFingerprint } from "./business/layout/freshness";
-import { mergeOutcomeStats } from "./business/layout/mergeOutcome";
-import { bestOf, disposeAll, disposeNode, startRun, stopRun } from "./business/layout/runner";
-/* ★ 2026-11-24：引擎净用量（前端不再自己算用量公式，改调后端引擎 —— 见该函数注释）*/
-import { fetchUsageLedger } from "./business/layout/client";
-import { buildLedger, ledgerRequestOf, type UsageLedger } from "./business/layout/usageLedger";
-import { IDLE_STATE, isPersistableOutcome, type NestingOutcome, type NestingUiMap, type NestingUiState } from "./business/layout/types";
+/* ★ GB-16 P5 排版编排（排队 / 运行态 / 落库 / 停止放弃 / 刷新后接管）全在服务里 */
+import { browserPendingStore, createLayoutService, HTTP_NESTING_TRANSPORT, type CancelMode } from "./business/layout/service";
 import { MediaViewer, type ViewerItem } from "./view/MediaViewer";
 import { Connections } from "./nodes/Connections";
 import { type ConnectionModel } from "./nodes/demoConnections";
@@ -579,386 +569,6 @@ export function EditorStage({
         Record<string, { status: string; done: number; total: number; error?: string }>
     >({});
 
-    /**
-     * ══════════ 排版：运行态是界面内存态，结果写节点 ══════════
-     *
-     * 与 recognizeUi 同一套口径（用户 2026-11-09 定稿）：
-     *   · 中间解（每秒几十条）**不写节点**——撤销快照只含 {cards,connections} 且栈上限 10，
-     *     写进去会把撤销栈 2 秒打满（依据 state/canvasHistory.ts:19-30）。
-     *   · 最终结果**写一次**节点（business.layout.results[分类]），可保存/可撤销/可重排。
-     *   · 流由 business/layout/runner.ts 持有 → 面板收起/展开、节点被 LOD 隐藏都不中断。
-     */
-    const [nestingUi, setNestingUi] = useState<NestingUiMap>({});
-
-    const patchNestingUi = useCallback((nodeId: string, next: NestingUiMap[string]) => {
-        setNestingUi((prev) => ({ ...prev, [nodeId]: next }));
-    }, []);
-
-    /**
-     * 运行态的**唯一局部更新口**：只改给出的字段，其余原样保留。
-     *
-     * 为什么必须有（2026-11-10 自查抓到的 bug）：
-     *   原先 onPhase / onPreview 各自把 running 对象**逐字段重建**
-     *   （{status, phase, preview, startedAt}），于是任何后加的字段（如 frozen）
-     *   只要没在那两处补一遍就会被静默抹掉 ——
-     *   表现就是「最佳效果」刚点上，下一条 live 帧到了又跳回实时画面。
-     * 现在合并走这一处，加字段不会再漏。
-     */
-    const patchRunning = useCallback(
-        (nodeId: string, next: Partial<Omit<Extract<NestingUiState, { status: "running" }>, "status">>) => {
-            setNestingUi((prev) => {
-                const cur = prev[nodeId];
-                if (!cur || cur.status !== "running") return prev;
-                return { ...prev, [nodeId]: { ...cur, ...next } };
-            });
-        },
-        [],
-    );
-
-    /**
-     * 每次排样的上下文（落库要用分类与两个 hash；停止/冻结时也靠它）。
-     */
-    const runMetaRef = useRef<
-        Map<
-            string,
-            {
-                key: string;
-                category: string;
-                name: string;
-                desc: string;
-                /** ★ GB-16 P4 本次送排的输入指纹（layout/freshness.nestFingerprintOf）*/
-                inputFingerprint: NestInputFingerprint;
-                /**
-                 * ★ 2026-11-15：这次请求**实际送排的核对表行**（去重后的 rid）。
-                 *   来源是 `built.ridByIndex` —— 就是发给后端的那份零件清单的身份，
-                 *   不是界面上的当前选择：后端按什么排的，结果就只属于那些行。
-                 */
-                selectedRids: string[];
-                /** ★ GB-16 P3 这次用的引擎（引擎按桶设，停止时按本次的判，不读卡片）*/
-                engine: "sparrow" | "nestfab";
-                /** ★ GB-16 P3 本次请求的板 / 门幅（不规则容器不记）*/
-                nestSpec?: { mode: "sheets" | "strip"; widthMm: number; lengthMm: number };
-                /**
-                 * ★ 2026-11-24：本次排版的**用量账本**（layout/usageLedger.ts），排样起流前取好。
-                 *   persistOutcome 是同步的，所以账本必须在落库前已就绪；取失败时存 { error }，
-                 *   让变换卡显示真实原因，而不是笼统的"请重排"。
-                 */
-                usageLedger: UsageLedger;
-                /** 本轮排版的编号：落库前核对，防止"等账本期间又点了一次排版"串用上一轮的 meta */
-                runToken: number;
-            }
-        >
-    >(new Map());
-    /** nodeId → 当前这一轮排版的编号（startNesting 自增；stopNesting 也自增 = 作废等待中的那一轮）*/
-    const nestRunTokenRef = useRef(new Map<string, number>());
-
-    /**
-     * ★ **唯一落库入口**：把一次排版结果写进节点。
-     *   调用方三处：① 收到最终 result ② 用户点「当前最优解」 ③ 用户点「停止」。
-     *   为什么必须只有一处：写节点的字段白名单很长（costproPlates/nestSummary/...），
-     *   分散写必然出现"某条路径少带一个字段"（AGENTS §11 记过同类事故）。
-     */
-    const persistOutcome = useCallback(
-        (nodeId: string, outcome: NestingOutcome) => {
-            /*
-             * ★★ 2026-11-15 落库守卫（用户口径：稳定、明确、不静默）。
-             *
-             * 【守什么】只有 isPersistableOutcome 认可的**完整**结果才允许落库。
-             *   判据集中在 types.ts 一处（mode / sheets>0 / placements / costproPlates）。
-             *
-             * 【为什么必须拦】线上事故：点「停止」时 bests 里装的是候选帧，
-             *   候选帧缺 costproPlates → 覆盖已存结果 → 变换卡反写利用率消失或算错。
-             *   以前这里无条件写，坏数据能一路写进节点。
-             *
-             * 【为什么不静默】用户看得见结果"凭空消失"却没有任何提示 = 只能靠猜。
-             *   这里明确告知"没保存 + 为什么 + 原结果还在"，让用户知道下一步做什么。
-             */
-            if (!isPersistableOutcome(outcome)) {
-                patchNestingUi(nodeId, {
-                    status: "error",
-                    message: "这次排版只有过程解（缺逐板统计），已跳过保存；画面上仍是上一次保存的完整结果。请让它跑完或点「最佳效果」后再停止。",
-                });
-                /* ★ 返回 false：调用方（onResult）据此**不要**把状态清成 idle，
-                   否则这条错误提示会被 IDLE_STATE 覆盖掉 —— 用户只会看到"排完了但没数据"，
-                   连原因都没有（这正是上一版我引入的断链）。 */
-                return false;
-            }
-            const meta = runMetaRef.current.get(nodeId);
-            if (!meta || meta.runToken !== nestRunTokenRef.current.get(nodeId)) return false;
-            /* ★ 结果键 = 桶 key（类别|名称|描述）：同类别多桶各存各的 */
-            const resKey = meta.key || meta.category;
-            const category = meta.category;
-
-                    /* ★ 只写一次节点（撤销粒度 = 1 次排样）*/
-                    setNodes((prev) =>
-                        prev.map((n) => {
-                            if (n.id !== nodeId) return n;
-                            const prevData = businessOf(n)?.layout ?? {};
-                            const results = { ...(prevData.results ?? {}) };
-                            results[resKey] = {
-                                category,
-                                ...(meta.name ? { name: meta.name } : {}),
-                                ...(meta.desc ? { desc: meta.desc } : {}),
-                                sheets: outcome.sheets,
-                                /* ★ 套数落库：producer 算反写要用它换算单套，
-                                   绝不再回读界面 params.sets（改了套数不重排会飘）*/
-                                sets: outcome.sets,
-                                stripWidth: outcome.stripWidth,
-                                mode: outcome.mode,
-                                /* 板框元数据（画布/导出共用；含长边交换后的实际尺寸）*/
-                                ...(outcome.costproSheets !== undefined ? { costproSheets: outcome.costproSheets } : {}),
-                                ...(outcome.costproPlateL !== undefined ? { costproPlateL: outcome.costproPlateL } : {}),
-                                ...(outcome.costproPlateW !== undefined ? { costproPlateW: outcome.costproPlateW } : {}),
-                                ...(outcome.costproGap !== undefined ? { costproGap: outcome.costproGap } : {}),
-                                ...(outcome.costproStripLength !== undefined
-                                    ? { costproStripLength: outcome.costproStripLength }
-                                    : {}),
-                                ...(outcome.costproPlates ? { costproPlates: outcome.costproPlates } : {}),
-                                unplaced: outcome.unplaced,
-                                ...(outcome.nestSummary ? { nestSummary: outcome.nestSummary } : {}),
-                                ...(outcome.costproStripWidth !== undefined
-                                    ? { costproStripWidth: outcome.costproStripWidth }
-                                    : {}),
-                                /* 不规则容器：后端回报的逐容器外接框 + 越界件数（要显示"裁不出来"的警告）*/
-                                ...(outcome.costproContainers ? { costproContainers: outcome.costproContainers } : {}),
-                                ...(outcome.costproSheetOffsets
-                                    ? { costproSheetOffsets: outcome.costproSheetOffsets }
-                                    : {}),
-                                ...(outcome.containerOverflow !== undefined
-                                    ? { containerOverflow: outcome.containerOverflow }
-                                    : {}),
-                                /* 数据层虚拟条带 mm 坐标（y 向上）；画布的世界坐标在 LayoutStage 里转 */
-                                placements: outcome.placements,
-                                elapsedMs: outcome.elapsedMs,
-                                at: Date.now(),
-                                /* ★ GB-16 P4 输入指纹：结果新不新鲜只由 layout/freshness 判 */
-                                inputFingerprint: meta.inputFingerprint,
-                                /**
-                                 * ★ 2026-11-15：这份结果**只属于这些行**。
-                                 *   反写利用率必须按它过滤分子，否则"排了 3 件"的用量
-                                 *   会被拿去反写全桶 20 件 → 利用率虚高。
-                                 *   老结果没这个字段 = 当时是全桶排的 → producer 按全桶处理（如实，不是猜）。
-                                 */
-                                selectedRids: meta.selectedRids,
-                                ...(meta.nestSpec ? { nestSpec: meta.nestSpec } : {}),
-                                /* ★ 用量账本：反推利用率的唯一分子来源（见 layout/usageLedger.ts）*/
-                                usageLedger: meta.usageLedger,
-                            };
-                            return withBusiness(n, { layout: { ...prevData, results, error: undefined } });
-                        }),
-                    );
-        },
-        [setNodes],
-    );
-
-    /** 开始排样：校验 → 取净用量 → 起流 → 边跑边更新运行态 → 结束时写一次节点 */
-    const startNesting = useCallback(
-        async (nodeId: string, bucketKey?: string) => {
-            const node = nodes.find((n) => n.id === nodeId);
-            if (!node) return;
-            /* 已有的在跑 → runner 会拒绝（in-flight 锁），这里先给用户明确反馈 */
-            const data = businessOf(node)?.layout;
-            /*
-             * ★ 2026-11-11：按**选中的桶**排（用户「点哪个就排哪个」）。
-             *   以前固定 groups[0] → 一个节点下有多个桶时，其余桶永远排不了。
-             *   bucketKey 缺省时取第一个桶（兼容旧调用）。
-             */
-            const allGroups = layoutModelOf(nodes, connections, nodeId).groups;
-            const group = (bucketKey ? allGroups.find((g) => g.key === bucketKey) : undefined) ?? allGroups[0] ?? null;
-
-            /*
-             * ★ GB-16 P3 参数按桶（layout/params.bucketParamsOf，与卡片参数区、画布同一个读口）：
-             *   规格默认取备注、旋转按料种；容器（皮张）只给皮料桶 —— 以前卡上导入了皮，所有桶都被排进皮里。
-             */
-            const bucketParams = bucketParamsOf(data, group);
-            const built = buildNestingRequest({ params: bucketParams.params, group, containers: bucketParams.containers });
-            if (!built.ok) {
-                patchNestingUi(nodeId, { status: "error", message: built.error });
-                return;
-            }
-
-            const category = group?.category ?? "";
-            const startedAt = Date.now();
-            patchNestingUi(nodeId, { status: "running", phase: "准备中", preview: null, startedAt });
-
-            /*
-             * ★ 2026-11-24：先取**用量账本**，再起流（layout/usageLedger.ts 三条不变量的落点）。
-             *   ② 只送本次真正送排的行：built.ridByIndex 去重 = 发给排样后端的零件身份（已含行勾选裁剪）
-             *   板规格取**本次请求**的 built.request（不是上一次的结果）；不规则容器 / 卷材不传 → 照备注
-             *   取失败不阻断排样：账本记 { error }，变换卡显示真实原因
-             */
-            const runToken = (nestRunTokenRef.current.get(nodeId) ?? 0) + 1;
-            nestRunTokenRef.current.set(nodeId, runToken);
-            const selectedRids = [...new Set(built.ridByIndex)];
-            const sent = ledgerRequestOf(group?.rows ?? [], selectedRids);
-            const req = built.request;
-            const sheetSpec =
-                req.mode === "sheets" && !req.containers?.length && req.binLength > 0 && req.binWidth > 0
-                    ? { lengthMm: req.binLength, widthMm: req.binWidth }
-                    : undefined;
-            let usageLedger: UsageLedger;
-            try {
-                usageLedger = buildLedger(sent, await fetchUsageLedger(sent, { sheetSpec }));
-            } catch (e) {
-                usageLedger = { v: 2, sheetSpec: null, rows: {}, error: e instanceof Error ? e.message : String(e) };
-            }
-            /* 等账本期间用户又点了排版 / 停止 → 这一轮作废，不覆盖新一轮的 meta、也不起流 */
-            if (nestRunTokenRef.current.get(nodeId) !== runToken) return;
-
-            runMetaRef.current.set(nodeId, {
-                /* 桶身份：结果键用它，producer 反推利用率时也用它匹配行 */
-                key: group?.key ?? category,
-                category,
-                name: group?.name ?? "",
-                desc: group?.desc ?? "",
-                inputFingerprint: nestFingerprintOf({
-                    params: bucketParams.params,
-                    containers: bucketParams.containers,
-                    group: group ?? { parts: [] },
-                    sentRids: selectedRids,
-                }),
-                engine: bucketParams.params.engine,
-                ...(req.containers?.length ? {} : { nestSpec: { mode: req.mode, widthMm: req.binWidth, lengthMm: req.binLength } }),
-                selectedRids,
-                usageLedger,
-                runToken,
-            });
-            const started = startRun(nodeId, built.request, built.ridByIndex, {
-                onPhase: (phase) => {
-                    patchRunning(nodeId, { phase });
-                },
-                onPreview: (preview) => {
-                    patchRunning(nodeId, { preview });
-                },
-                onResult: (outcome) => {
-                    /*
-                     * 最终 result **不带统计**（后端 sparrow 的 nestSummary 恒为 null，
-                     * 逐板 nestStats 只有 candidate 帧带）→ 直接落库会丢掉利用率，
-                     * 变换因此拿不到 layoutUtil（实测数据库里 nestSummary 为 undefined）。
-                     * 用 best（candidate 帧的完整 outcome）补齐缺的字段，已有的一律不覆盖。
-                     */
-                    const merged = mergeOutcomeStats(outcome, bestOf(nodeId));
-                    /* ★ 走唯一落库入口 */
-                    persistOutcome(nodeId, merged);
-                    /*
-                     * ★★ 2026-11-15：**结果一返回 = 排版结束**（用户口径）。
-                     *   原来这里只落库、不清运行态，于是：
-                     *     界面还显示"正在排样…（可随时停止）"+「停止」按钮，
-                     *     而数据其实已经存好了 —— 用户以为没完，只能去点停止，
-                     *     一点停止又用候选帧把成品覆盖掉（下一个 bug）。
-                     *   CLI 引擎（nestfab）算完即返回，sparrow 到时限也会返回并推 result，
-                     *   两者都走这里 → 统一在这里收尾。
-                     */
-                    patchNestingUi(nodeId, IDLE_STATE);
-                },
-                onError: (message) => {
-                    patchNestingUi(nodeId, { status: "error", message });
-                },
-            });
-
-            if (!started.ok) patchNestingUi(nodeId, { status: "error", message: started.error });
-        },
-        [nodes, connections, patchNestingUi],
-    );
-
-    /**
-     * 停止排样（流在 runner 里，这里只是让它 abort）。
-     * ★ 停止前先把**已收到的最优解**存进节点 —— 否则跑到一半按停止，结果全丢
-     *   （用户 2026-11-09：「一直探索，无法固定结果，停止就保存不了」）。
-     */
-    const stopNesting = useCallback(
-        (nodeId: string) => {
-            /*
-             * ★★ 2026-11-15 按用户口径重写（架构只有三条）：
-             *   · CLI 引擎：结果返回 = 排版结束 → onResult 已经落库并收尾，这里什么都不用做
-             *   · sparrow：① 用户点「终止」→ 落库**当前最佳** ② 到时间 → 后端推 result → onResult 落库
-             *
-             * 【为什么不再无条件落库】原来写 `if (best) persistOutcome(best)`：
-             *   已经收到最终结果（成品已存）之后，用户再去点停止 → 用**过程解**覆盖成品
-             *   → 反写利用率变小甚至消失（用户实测："一点停止，刚才那条结果就没了"）。
-             *   现在用"本轮是否已提交过"判断：已提交就只收尾、绝不覆盖。
-             */
-            /*
-             * ★ 2026-11-15 架构定稿：**NestFab（调 CLI）不允许中途停止** —— 第二道保险。
-             *   官方是一次性求解，`result.csv` 只在正常退出时才写；后端 stopNestfab 是 kill 进程
-             *   （nestfabStreamService.js:209），随后 `if (killed) return reject('已停止')`（:213）。
-             *   实验证实：kill 后 job 目录只有 parts.csv，**没有 result.csv** —— 停止 = 扔掉本次结果。
-             *   UI 已把按钮灰掉（layoutNode.tsx），这里再拦一次：任何调用路径都停不了 CLI，
-             *   并给出明确原因（不静默）。sparrow 不受影响：它 break 后用 winner 正常返回。
-             */
-            if (runMetaRef.current.get(nodeId)?.engine === "nestfab") {
-                patchNestingUi(nodeId, {
-                    status: "error",
-                    message: "NestFab 是一次性求解，中途停止会丢掉本次结果（官方只在排完时才写出结果）。请等它排完，时限到会自动返回。",
-                });
-                return;
-            }
-            /*
-             * ★★ 2026-11-15 架构定稿：**落库的唯一来源是后端返回的最终帧**。
-             *
-             * 原来这里写 `persistOutcome(nodeId, bestOf(nodeId))` —— 把 candidate 帧当结果存。
-             *   实测证据（scripts 已固化）：candidate 帧的 placed_items 没有 points，
-             *   所以 `usedMm` 只剩边距（best=10 vs 最终帧=420.06），
-             *   `fillDensity` / `nestLengthMm` 也跟着错 → 排版用量近乎 0 →
-             *   变换卡那条反写利用率**消失或荒谬**（用户现象："点停止数据就没了"）。
-             *   中间帧是"过程"，不是"结果"，根本不进落库通道。
-             *
-             * ★★ 2026-11-15 定稿（用户口径）：**停止 = 拿截至当前时间的最佳解落库**。
-             *   中间帧的数据已经补齐到与最终帧**等价**（usedMm 用零件几何算右沿，
-             *   见 place.buildPlateMetas 的 geom 参数 + parse.rightEdgeOf），
-             *   所以 bests 可以直接落库、立刻传下游。
-             *   —— 不需要"等最终帧"的软停止，也不需要收尾中状态与兜底计时器；
-             *      那些都是我为了绕开一份本该修好的残缺数据而发明的复杂度。
-             */
-            const best = bestOf(nodeId);
-            if (best) persistOutcome(nodeId, best);
-            /* 作废还在等用量账本、尚未起流的那一轮（startNesting 醒来后看到编号变了就不会起流）*/
-            nestRunTokenRef.current.set(nodeId, (nestRunTokenRef.current.get(nodeId) ?? 0) + 1);
-            stopRun(nodeId);
-            patchNestingUi(nodeId, IDLE_STATE);
-        },
-        [nodes, patchNestingUi, persistOutcome],
-    );
-
-    /**
-     * 「最佳效果」⇄「实时重排」**视图切换**（照源项目 App.tsx:91249 的 result-mode 组）：
-     *   标的 resultMode 两态：
-     *     showingLive = resultMode==='live' && !!live
-     *     visibleResult = showingLive ? live.result : result     ← 画布只认这一个优先级
-     *   我们同构：frozen=true 时**不下传 preview**，画布自然落回已存的 result。
-     *
-     * 进入"最佳效果"时顺手落库（标的 doLayoutResult(result) 同理）——
-     *   不落库的话刷新页面最优解就没了；**退出时不撤销落库**（标的也没往回发）。
-     * 求解本身**不停**（标的 setSolverLive 只切显示），要停另有「停止」键。
-     */
-    const toggleBestView = useCallback(
-        (nodeId: string) => {
-            const cur = nestingUi[nodeId];
-            if (!cur || cur.status !== "running") return;
-            if (cur.frozen) {
-                /* 解冻 → 回到实时重排画面（不写库、不动流；标的 setResultMode('live') 同样不回退已发结果）*/
-                patchRunning(nodeId, { frozen: false });
-                return;
-            }
-            /*
-             * ★ 2026-11-15 架构定稿：**改成纯视图切换，不再落库**。
-             *
-             * 原来这里也 `persistOutcome(nodeId, bestOf(nodeId))` —— 那是"中间帧进落库通道"的
-             *   **第三个入口**（另两个：stopNesting、以及 onResult 里 merge 补字段）。
-             *   同一件事三处能写，就会出现在任何一处写入坏数据：candidate 帧的
-             *   usedMm 只剩边距（实测 10 vs 最终帧 420.06），落库后反写利用率就消失/荒谬。
-             *
-             * 现在落库只有一个来源 = 后端最终帧（onResult）。
-             *   这个按钮只切"看哪一帧"：frozen=true 时不下传 preview，画布自然落回已存结果；
-             *   求解本身不停（与源项目 setSolverLive 只切显示一致）。
-             */
-            patchRunning(nodeId, { frozen: true });
-        },
-        [patchRunning],
-    );
-
-    /** 切画布/卸载时把还在跑的流全部停掉（避免后台白算）*/
-    useEffect(() => () => disposeAll(), []);
 
     /** "别再自动发起"的节点：在跑 / 排队 / 已失败（失败等用户点重提取）*/
     const recognizeBusy = useMemo(() => {
@@ -1260,7 +870,7 @@ export function EditorStage({
         const idSet = new Set(ids);
         /* 边界 B2：被删的节点若正在排样，先把流停掉
            （不停的话：后端继续算满时长抢 CPU；前端回调还会往已删节点写状态）*/
-        for (const id of ids) disposeNode(id);
+        for (const id of ids) layoutService.cancelNode(id);
         /* 删除**只走数据层这一个入口**（useCanvasDoc.removeCards）——
            成员出组的规则住在那里，调用方不重写（否则就成了第二份删除语义）。*/
         removeCards(ids);
@@ -1474,6 +1084,41 @@ export function EditorStage({
     const connsLiveRef = useRef(connections);
     useEffect(() => { nodesLiveRef.current = nodes; }, [nodes]);
     useEffect(() => { connsLiveRef.current = connections; }, [connections]);
+
+    /**
+     * ══════════ 排版：编排在 layout/service（★ GB-16 P5）══════════
+     *   排队（全部排一个接一个）、按「卡 + 桶」的运行态、落库、停止 / 放弃、刷新后接管都在服务里；
+     *   这里只把它接到画布：读最新的图、写节点、订阅运行态转给卡片。
+     *   中间解（每秒几十条）只进运行态、不写节点（撤销快照只含 {cards,connections}）；结果写一次节点。
+     *   画布切换靠 EditorShell 的 key={canvasId} 重挂载 → 服务随之重建，卸载时 dispose（不停后端，回来接管）。
+     */
+    const layoutService = useMemo(
+        () =>
+            createLayoutService({
+                getNodes: () => nodesLiveRef.current,
+                getConnections: () => connsLiveRef.current,
+                patchNodes: (fn) => setNodes((prev) => fn(prev)),
+                transport: HTTP_NESTING_TRANSPORT,
+                pending: browserPendingStore(canvasId),
+            }),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [canvasId],
+    );
+    const nestingUi = useSyncExternalStore(layoutService.subscribe, layoutService.snapshot);
+    useEffect(() => {
+        layoutService.recover();
+        return () => layoutService.dispose();
+    }, [layoutService]);
+    const startNesting = useCallback((nodeId: string, bucketKeys: string[]) => void layoutService.enqueue(nodeId, bucketKeys), [layoutService]);
+    const stopNesting = useCallback(
+        (nodeId: string, bucketKey: string, mode: CancelMode) => {
+            const r = layoutService.cancel(nodeId, bucketKey, mode);
+            if (!r.ok) setToast(r.reason);
+        },
+        [layoutService],
+    );
+    const toggleBestView = useCallback((nodeId: string, bucketKey: string) => layoutService.toggleFrozen(nodeId, bucketKey), [layoutService]);
+    const clearNestingNotice = useCallback((nodeId: string, bucketKey: string) => layoutService.clearNotice(nodeId, bucketKey), [layoutService]);
 
     /** 本轮"正在传播"的连线（脉冲；约 600ms 后自动清空）*/
     const [flowPulse, setFlowPulse] = useState<ReadonlySet<string>>(() => new Set());
@@ -3288,6 +2933,7 @@ export function EditorStage({
                     onStartNesting={startNesting}
                     onStopNesting={stopNesting}
                     onToggleBestView={toggleBestView}
+                    onClearNestingNotice={clearNestingNotice}
                     /** 选中态唯一来源：正文里那些「跟着选中出现」的浮层只读它 */
                     selectedIds={selection}
                 /** 放大态单例（源码 Yo）：正文只读，写只能走 open/close */

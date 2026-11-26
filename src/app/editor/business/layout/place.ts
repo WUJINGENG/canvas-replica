@@ -244,7 +244,7 @@ export function normalizePreview(
         /*
          * ★ 2026-11-15：候选帧**也**产出逐板元数据，与最终帧同一实现（buildPlateMetas）。
          *
-         * 为什么非加不可：`stopNesting` 会把候选帧当完整结果落库（runner.bests 存的就是它）。
+         * 为什么非加不可：`stopNesting` 会把候选帧当完整结果落库（服务的 best 存的就是它）。
          *   原来这里没有 costproPlates → 落库后该字段被覆盖成空 → 反写利用率消失/算错。
          *   数据本来就是齐的（候选帧有 nestStats + placements + edge），只是以前没组装。
          */

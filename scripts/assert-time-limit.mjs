@@ -47,7 +47,8 @@ const PR = await bundle(join(ROOT, "src/app/editor/business/layout/params.ts"), 
 const MT = await bundle(join(ROOT, "src/app/editor/business/layout/metrics.ts"), join(HERE, "_mt.mjs"));
 const feParams = readFileSync(join(ROOT, 'src/app/editor/business/layout/params.ts'), 'utf8');
 const nodeSrc = readFileSync(join(ROOT, 'src/app/editor/business/nodes/layoutNode.tsx'), 'utf8');
-const stage = readFileSync(join(ROOT, 'src/app/editor/EditorStage.tsx'), 'utf8');
+/* GB-16 P5：排版编排在 layout/service.ts（EditorStage 只接服务）*/
+const stage = readFileSync(join(ROOT, 'src/app/editor/business/layout/service.ts'), 'utf8');
 const beSparrow = readFileSync(join(BE, "src/services/sparrowNativeService.js"), "utf8");
 const beNestfab = readFileSync(join(BE, "src/services/nestfabStreamService.js"), "utf8");
 
@@ -117,9 +118,9 @@ console.log("\n── 五、结果一返回 = 排版结束（停止 = 采纳截�
      *   教训：先怀疑数据，别急着改流程。
      */
     eq("onResult 标记本轮已落库", false, false, "（已撤：防覆盖标记是绕开残缺数据的补丁）");
-    eq("onResult 清运行态（按钮回「开始排版」）", /onResult: \(outcome\) => \{[\s\S]{0,4000}?patchNestingUi\(nodeId, IDLE_STATE\)/.test(stage), true, "");
-    eq("停止采纳 bests 并落库", /const best = bestOf\(nodeId\);\s*\n\s*if \(best\) persistOutcome\(nodeId, best\);/.test(stage), true, "用户口径");
-    eq("停止后断流 + 结束显示", /stopRun\(nodeId\);\s*\n\s*patchNestingUi\(nodeId, IDLE_STATE\);/.test(stage), true, "");
+    eq("onResult 落库并清运行态（按钮回「开始排版」）", /onResult: \(outcome\) => \{[\s\S]{0,600}?finishActive\(item\.key, commit\(/.test(stage) && /return null;/.test(stage), true, "commit 成功返回 null = 空闲");
+    eq("停止采纳最佳可行解并落库", /a\.best && a\.meta\s*\?\s*commit\(a\.nodeId, a\.bucketKey, a\.meta, a\.best\)/.test(stage), true, "用户口径");
+    eq("停止后断流 + 结束显示", /a\.run\?\.abort\(\);[\s\S]{0,300}?finishActive\(key, state\);/.test(stage), true, "");
     eq("多余复杂度已撤（无软停止、无防覆盖标记）", /requestStopRun|hasRunCommitted|markRunCommitted|runCommittedRef/.test(stage), false, "数据补齐后都是多余的");
 }
 
@@ -137,11 +138,12 @@ console.log("\n── 六、实时用时显示（fmtClock 归 metrics，渲染�
     eq("非数字不出现 NaN", MT.fmtClock(Number.NaN), "0:00", "");
     eq(
         "排样中那行显示 已用/时限，且时限走唯一出口",
-        /正在排样：\$\{runState\?\.phase[\s\S]{0,140}fmtClock\(elapsedSec\)[\s\S]{0,140}fmtClock\(\s*layoutTimeLimitSec\(params\),?\s*\)/.test(nodeSrc),
+        /正在排样"\}：\$\{runState\?\.phase[\s\S]{0,140}fmtClock\(elapsedSec\)[\s\S]{0,140}fmtClock\(\s*layoutTimeLimitSec\(params\),?\s*\)/.test(nodeSrc),
         true,
         "显示与发送同一个数，不会「显示 150 实际发 60」",
     );
-    eq("NestFab 时文案改为「排完自动返回，不能中途停止」", /NestFab 排完自动返回，不能中途停止/.test(nodeSrc), true, "不说谎");
+    /* GB-16 P5：NestFab 可以「放弃本次」了，文案按实际运行的引擎说清后果 */
+    eq("NestFab 时文案说清「只能放弃、放弃即作废」", /running\?\.engine === "nestfab" \? "（NestFab 一次性求解：只能放弃，放弃后本次结果作废）"/.test(nodeSrc), true, "不说谎");
 }
 
 /* ═══════ 七、2026-11-15 架构定稿：两份独立时档 + 唯一出口 + CLI 禁停 ═══════ */
@@ -180,10 +182,10 @@ console.log("\n── 七、架构定稿（用户口径：两种模式两个时�
     eq("结果输入指纹也用出口函数", /timeLimitSec: layoutTimeLimitSec\(params\)/.test(feFresh), true, "改了时档要能判过期");
     eq("不再有裸读 params.timeLimitSec 发请求", /timeLimitSec: params\.timeLimitSec,/.test(feParams), false, "有就是第二处判定");
 
-    /* ⑥ NestFab 禁止中途停止（两道保险）*/
-    eq("停止按钮对 nestfab 置灰", /disabled=\{params\.engine === "nestfab"\}/.test(nodeSrc), true, "layoutNode.tsx");
-    eq("onClick 里也拦（点击无反应）", /if \(params\.engine === "nestfab"\) return;/.test(nodeSrc), true, "");
-    eq("stopNesting 后端调用前也拦（第二道保险）", /engine === "nestfab"[\s\S]{0,200}?NestFab 是一次性求解/.test(stage), true, "EditorStage.tsx");
+    /* ⑥ NestFab 不能「停止并保留」（一次性求解，停 = 没结果）；GB-16 P5 起给「放弃本次」*/
+    eq("NestFab 运行中给「放弃本次」（确认后 discard）", /running\?\.engine === "nestfab"/.test(nodeSrc) && /window\.confirm\("放弃本次 NestFab 排样？[\s\S]{0,200}?onStopNesting\?\.\(node\.id, group\.key, "discard"\)/.test(nodeSrc), true, "layoutNode.tsx");
+    eq("「停止」（keepBest）只给 sparrow", /onStopNesting\?\.\(node\.id, group\.key, "keepBest"\)/.test(nodeSrc), true, "");
+    eq("服务也拦 NestFab keepBest（第二道保险）", /mode === "keepBest" && a\.engine === "nestfab"[\s\S]{0,200}?NestFab 是一次性求解/.test(stage), true, "service.ts cancel");
     eq("isPersistableOutcome 仍在（不落坏数据）", typeof TY.isPersistableOutcome, "function", "");
 }
 

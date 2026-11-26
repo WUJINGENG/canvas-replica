@@ -16,6 +16,7 @@ import type { ToolId } from "../state/useCanvasToolState";
 import type { Intent } from "../interaction/intents";
 import type { SkillCatalogItem } from "../../../shared/skillCatalog";
 import type { NestingUiMap } from "../business/layout/types";
+import type { CancelMode } from "../business/layout/service";
 
 /**
  * 画布级身份（导出 BOM 抬头字段的唯一来源）。
@@ -116,18 +117,18 @@ export type BodyDoc = {
      */
     uploadReviewReport?: (file: File) => Promise<{ ok: boolean; message: string }>;
     /**
-     * 排样运行态（**界面内存态**，按 nodeId 查）。
+     * 排样运行态（**界面内存态**，★ GB-16 P5 按「卡 + 桶」查：键 = layout/types.runKeyOf）。
      *
-     * 和 recognizeState 同构：刷新页面自然为空、不进撤销栈、不进节点文档。
-     * 为什么不能进文档：撤销快照只含 {cards,connections} 且栈上限 10（canvasHistory.ts），
-     * 中间解每秒几十条写进去会把撤销栈 2 秒打满。
-     * 为什么不能放组件 state：面板收起会卸载画布组件，流就断了（runner.ts 里持有流）。
+     * 持有者是 layout/service（排队 / 落库 / 停止 / 刷新后接管），EditorStage 订阅后转到这里。
+     * 不进撤销栈、不进节点文档：中间解每秒几十条，写进去会把撤销栈打满。
      */
     nestingUi?: NestingUiMap;
-    /** 让某个排版节点开始排样（唯一起点：参数校验 → 起流 → 落状态都在视图层）*/
-    onStartNesting?: (nodeId: string, bucketKey?: string) => void;
-    /** 停止某个排版节点的排样（用户点「停止」）*/
-    onStopNesting?: (nodeId: string) => void;
+    /** 把这些桶排进队（单桶「开始排版」/「全部排」同一个入口；一个接一个跑）*/
+    onStartNesting?: (nodeId: string, bucketKeys: string[]) => void;
+    /** 停止（sparrow：采纳当前最优解）/ 放弃（NestFab 或任意：结果作废）/ 排队中的出队 */
+    onStopNesting?: (nodeId: string, bucketKey: string, mode: CancelMode) => void;
+    /** 关掉某个桶的失败原因 / 提示 */
+    onClearNestingNotice?: (nodeId: string, bucketKey: string) => void;
     /**
      * 当前**被选中的节点 id 列表**（唯一 owner = EditorStage.selection）。
      * 用途：排版图区这类"跟着选中出现/消失"的浮层，正文只读它判断自己是否 active。
@@ -142,8 +143,8 @@ export type BodyDoc = {
     closeExpanded?: () => void;
     /** 画布级身份（导出 BOM 抬头用；只读）*/
     canvasIdentity?: CanvasIdentity;
-    /** 冻结当前最优解并落库（照源项目 App.tsx:1287；不停求解）*/
-    onToggleBestView?: (nodeId: string) => void;
+    /** 「最佳效果」⇄「实时」只切显示（照源项目 App.tsx:1287；不落库、不停求解）*/
+    onToggleBestView?: (nodeId: string, bucketKey: string) => void;
     /** 当前高亮的来源行（用料表点行后置上）；模板图片卡据此把对应文字框画出来 */
     /** 当前被点中的真身行 id（一个字符串；不再需要"属于哪个节点"）*/
     highlightedRid?: string | null;
@@ -244,6 +245,7 @@ export function BodyDocProvider({
     onStartNesting,
     onStopNesting,
     onToggleBestView,
+    onClearNestingNotice,
     selectedIds,
         expandedCardId,
         openExpanded,
@@ -290,10 +292,11 @@ export function BodyDocProvider({
     /** 卡片上的「上传评审报告」入口走这里（见 BodyDoc.uploadReviewReport）*/
     onUploadReviewReport?: (file: File) => Promise<{ ok: boolean; message: string }>;
     nestingUi?: NestingUiMap;
-    onStartNesting?: (nodeId: string, bucketKey?: string) => void;
-    onStopNesting?: (nodeId: string) => void;
+    onStartNesting?: (nodeId: string, bucketKeys: string[]) => void;
+    onStopNesting?: (nodeId: string, bucketKey: string, mode: CancelMode) => void;
+    onClearNestingNotice?: (nodeId: string, bucketKey: string) => void;
     /** 「最佳效果」⇄「实时重排」视图切换（照源项目 App.tsx:91249 result-mode）*/
-    onToggleBestView?: (nodeId: string) => void;
+    onToggleBestView?: (nodeId: string, bucketKey: string) => void;
     selectedIds?: string[];
     /** 当前「卡片下方面板被放大」的那张卡的 id（源码 Yo 单例）；null = 没有 */
     expandedCardId?: string | null;
@@ -358,6 +361,7 @@ export function BodyDocProvider({
         onStartNesting,
         onStopNesting,
         onToggleBestView,
+        onClearNestingNotice,
         selectedIds,
         expandedCardId,
         openExpanded,

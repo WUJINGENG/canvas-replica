@@ -49,6 +49,23 @@ import { isExcluded, toggleExcluded, isRowPicked, toggleRowPicked, setBucketRows
 import { LayoutStage } from "../layout/LayoutStage";
 import { resultFreshnessOf, staleText, type Freshness } from "../layout/freshness";
 import { normalizePolygonToOrigin } from "../layout/virtualStrip";
+import { runKeyOf, type NestingUiState } from "../layout/types";
+
+/** 桶切换条上的运行态小标（排队中 / 排样中 / 失败带原因）；空闲与提示不标 */
+function bucketRunChip(st: NestingUiState | undefined): React.ReactNode {
+    if (!st || st.status === "notice") return null;
+    const [text, color, title] =
+        st.status === "queued"
+            ? ["排队中", "var(--text-muted, #6b7280)", "排队中：前面的桶排完就轮到它"]
+            : st.status === "running"
+              ? ["排样中", "var(--status-ok, #2563eb)", st.phase || "排样中"]
+              : ["失败", "var(--status-error, #dc2626)", `排样失败：${st.message}`];
+    return (
+        <span title={title} style={{ marginLeft: 4, fontSize: 11, color }} {...V}>
+            {text}
+        </span>
+    );
+}
 /* 一维排版（木方）面板：算法移植自源码 wood-layout/layout.js */
 import { Wood1DPanel } from "../layout/wood1dPanel";
 import { Wood1DStage } from "../layout/wood1dStage";
@@ -359,11 +376,19 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const missing = group?.missingGeo ?? 0;
 
     /**
-     * 排样运行态（**界面内存态**，由 EditorStage 持有并经 BodyDoc 注入）。
-     * 卡片只读它 —— 流在 business/layout/runner.ts，所以面板收起再展开状态仍在。
+     * 排样运行态（**界面内存态**，★ GB-16 P5 按「卡 + 桶」一份，持有者 layout/service，经 BodyDoc 注入）。
+     * 卡片只读它 —— 流在服务里，所以面板收起再展开、切桶再切回来状态都在。
+     * 无条目 = 空闲；queued 排队中 / running 排样中 / error 失败（带原因）/ notice 提示（如已放弃）。
      */
-    const runState = doc.nestingUi?.[node.id];
+    const runStateOf = (bucketKey: string): NestingUiState | undefined => doc.nestingUi?.[runKeyOf(node.id, bucketKey)];
+    const runState = group ? runStateOf(group.key) : undefined;
     const isRunningNow = runState?.status === "running";
+    const isQueuedNow = runState?.status === "queued";
+    /** 本卡还有没有桶在排队 / 在跑（「全部排」键据此灰掉，避免重复排队）*/
+    const anyBucketBusy = model.groups.some((g) => {
+        const st = runStateOf(g.key)?.status;
+        return st === "queued" || st === "running";
+    });
 
     /**
      * ★ 2026-11-15：排样实时用时（用户要求"这里加一个即时排版时间展示"）。
@@ -375,8 +400,8 @@ export function LayoutNode({ node }: NodeBodyProps) {
      * 实现要点：
      *   · 只在 running 时走秒；停下来立刻归零，不残留上一轮的读数
      *   · 单独一个 state，**只让这一行文案重渲染**（不要每秒重算整个卡片）
-     *   · 起点用 runState.startedAt（EditorStage 起跑时写入的真实时间戳），
-     *     这样面板收起再展开、或重渲染，读数都不会跳
+     *   · 起点用 runState.startedAt（服务起跑时写入的真实时间戳；刷新后接管沿用原起点），
+     *     这样面板收起再展开、重渲染或刷新页面，读数都不会跳
      *   · ⚠ hook 必须放在组件顶层（本文件被 check:hooks 检查，条件分支里加 hook 会白屏）
      */
     const runningStartedAt = runState?.status === "running" ? runState.startedAt : 0;
@@ -460,6 +485,8 @@ export function LayoutNode({ node }: NodeBodyProps) {
             : "等待接料"
         : isRunningNow
           ? runState?.phase || "排样中"
+          : isQueuedNow
+            ? "排队中"
           : runState?.status === "error"
             ? "排样失败"
             : !model.hasRows
@@ -475,7 +502,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
         ? model.hasRows
           ? "ok"
           : "muted"
-        : isRunningNow
+        : isRunningNow || isQueuedNow
           ? "ok"
           : runState?.status === "error"
             ? "error"
@@ -515,7 +542,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
      * 用户口径 2026-11-09（方案 C）：缺部分几何不再一刀切禁用，
      * 改成"能点，但点下去先确认只排其余部分"。
      */
-    const canRun = editable && !!group && usableCount > 0 && !isRunningNow;
+    const canRun = editable && !!group && usableCount > 0 && !isRunningNow && !isQueuedNow;
 
     /* 参数单元格（照轮廓卡 paramCell：label > span + 控件）*/
     /** @param field ★ GB-16 P3 按桶参数的字段名：标签后标来源（默认 / 卡片 / 备注 / 手改）*/
@@ -671,6 +698,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                                 {...V}
                                             >
                                                 <em {...V}>{g.name || g.category}</em>
+                                                {bucketRunChip(runStateOf(g.key))}
                                                 {staleByBucket.has(g.key) ? (
                                                     <span
                                                         title={staleText(staleByBucket.get(g.key)!)}
@@ -1397,11 +1425,15 @@ export function LayoutNode({ node }: NodeBodyProps) {
                            * 为什么带时限：sparrow 是"越算越好"，不给参照用户不知道还要等多久，
                            *   只能盲点「停止」—— 而盲点正是后面那串"结果消失"事故的起点。
                            */
-                          `正在排样：${runState?.phase || "探索中"}… ${fmtClock(elapsedSec)} / ${fmtClock(
+                          `${running?.recovered ? "刷新前的排样仍在后台跑，已接上" : "正在排样"}：${runState?.phase || "探索中"}… ${fmtClock(elapsedSec)} / ${fmtClock(
                               layoutTimeLimitSec(params),
-                          )}${params.engine === "nestfab" ? "（NestFab 排完自动返回，不能中途停止）" : "（可随时停止）"}`
+                          )}${running?.engine === "nestfab" ? "（NestFab 一次性求解：只能放弃，放弃后本次结果作废）" : "（可随时停止，停止时保存当前最优解）"}`
+                        : isQueuedNow
+                          ? "排队中：前面的桶排完就轮到这个（同一时间只排一个桶）"
                         : runState?.status === "error"
                           ? `排样失败：${runState.message}`
+                        : runState?.status === "notice"
+                          ? runState.message
                           : !model.hasRows
                             ? "连核对表与 DXF/轮廓后开始排版"
                             : missing > 0
@@ -1461,7 +1493,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             ? "当前显示的是已存的最优解 · 点一下切回实时重排版画面"
                                             : "冻结并显示当前搜到的最优解（求解继续跑，不停）· 再点一下切回实时"
                                     }
-                                    onClick={() => doc.onToggleBestView?.(node.id)}
+                                    onClick={() => group && doc.onToggleBestView?.(node.id, group.key)}
                                     {...V}
                                 >
                                     <span
@@ -1472,39 +1504,84 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                     />
                                     <b {...V}>{bestViewOn ? "实时重排" : "最佳效果"}</b>
                                 </button>
-                                <button
-                                    type="button"
-                                    className="generation-card-run"
+                                {running?.engine === "nestfab" ? (
                                     /*
-                                     * ★ 2026-11-15 架构定稿：**NestFab（调 CLI）不能中途停止**。
-                                     *
-                                     * 依据（源码 + 实测）：官方是一次性求解，`result.csv` 只在**正常退出时**才写
-                                     *   （nestfabStreamService.js:211-216 里 `if (killed) return reject('已停止')`；
-                                     *   实验 kill 后 job 目录只有 parts.csv，**没有 result.csv**）。
-                                     *   所以"停止并拿回结果"对 CLI 做不到：停止 = 丢本次结果。
-                                     *   与其给一个会吞掉结果的按钮，不如明确不可用：
-                                     *     · disabled → 灰掉，点击没有反应（用户口径）
-                                     *     · title 说清原因，以及它会自己结束（时限到就返回）
-                                     *   sparrow 保持可停：它 break 后用 winner 正常返回，停止是安全的。
+                                     * NestFab（调 CLI）一次性求解：`result.csv` 只在正常退出时写
+                                     *   （nestfabStreamService.js 里 kill 后 reject('已停止')），中途停 = 丢本次结果。
+                                     * ★ GB-16 P5：不再灰掉 —— 给「放弃本次」，确认后作废本次、保留上一次的结果。
                                      */
-                                    disabled={params.engine === "nestfab"}
-                                    title={
-                                        params.engine === "nestfab"
-                                            ? `NestFab 是一次性求解，中途停止会丢掉本次结果 —— 等它排完（时限 ${fmtClock(layoutTimeLimitSec(params))}）会自动返回`
-                                            : "停止当前排样（停止前会自动保存当前最优解）"
-                                    }
-                                    onClick={() => {
-                                        /* 双保险：即使被别处强制触发，nestfab 也不执行停止 */
-                                        if (params.engine === "nestfab") return;
-                                        doc.onStopNesting?.(node.id);
-                                    }}
-                                    {...V}
-                                >
-                                    <span dangerouslySetInnerHTML={{ __html: STOP_ICON }} {...V} />
-                                    <b {...V}>停止</b>
-                                </button>
+                                    <button
+                                        type="button"
+                                        className="generation-card-run"
+                                        title={`放弃本次排样：NestFab 中途停下拿不回结果，本次作废，卡片保留上一次的结果（不放弃则时限 ${fmtClock(layoutTimeLimitSec(params))} 内自动返回）`}
+                                        onClick={() => {
+                                            if (!group) return;
+                                            if (!window.confirm("放弃本次 NestFab 排样？\n\n本次结果作废，卡片保留上一次的结果。")) return;
+                                            doc.onStopNesting?.(node.id, group.key, "discard");
+                                        }}
+                                        {...V}
+                                    >
+                                        <span dangerouslySetInnerHTML={{ __html: STOP_ICON }} {...V} />
+                                        <b {...V}>放弃本次</b>
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        className="generation-card-run"
+                                        title="停止当前排样（停止时保存当前最优解）"
+                                        onClick={() => group && doc.onStopNesting?.(node.id, group.key, "keepBest")}
+                                        {...V}
+                                    >
+                                        <span dangerouslySetInnerHTML={{ __html: STOP_ICON }} {...V} />
+                                        <b {...V}>停止</b>
+                                    </button>
+                                )}
                             </>
+                        ) : isQueuedNow ? (
+                            <button
+                                type="button"
+                                className="generation-card-run"
+                                title="从排队里拿掉这个桶（没开始跑，不影响上一次的结果）"
+                                onClick={() => group && doc.onStopNesting?.(node.id, group.key, "discard")}
+                                {...V}
+                            >
+                                <span dangerouslySetInnerHTML={{ __html: STOP_ICON }} {...V} />
+                                <b {...V}>取消排队</b>
+                            </button>
                         ) : (
+                        <>
+                        {runState?.status === "error" || runState?.status === "notice" ? (
+                            <button
+                                type="button"
+                                className="generation-card-run"
+                                title="关掉这条提示"
+                                onClick={() => group && doc.onClearNestingNotice?.(node.id, group.key)}
+                                {...V}
+                            >
+                                <b {...V}>知道了</b>
+                            </button>
+                        ) : null}
+                        {model.groups.length > 1 ? (
+                            <button
+                                type="button"
+                                className="generation-card-run"
+                                disabled={!editable || anyBucketBusy}
+                                title={
+                                    anyBucketBusy
+                                        ? "本卡还有桶在排队或在跑"
+                                        : `把本卡 ${model.groups.length} 个桶排进队列，一个接一个跑（已排除的桶不排）`
+                                }
+                                onClick={() => {
+                                    const keys = model.groups.map((g) => g.key);
+                                    if (!window.confirm(`全部排：${keys.length} 个桶一个接一个跑，每个桶都按自己的参数和时限。\n\n缺几何的零件会跳过；某个桶失败不影响后面的桶。`)) return;
+                                    doc.onStartNesting?.(node.id, keys);
+                                }}
+                                {...V}
+                            >
+                                <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.GRAPH_RUN }} {...V} />
+                                <b {...V}>全部排</b>
+                            </button>
+                        ) : null}
                         <button
                             type="button"
                             className="generation-card-run generation-card-graph-run"
@@ -1544,14 +1621,15 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                     );
                                     if (!ok) return;
                                 }
-                                /* 起排样：校验 → 起流 → 落状态都在 EditorStage（流在 runner.ts 持有）*/
-                                doc.onStartNesting?.(node.id, group?.key);
+                                /* 起排样：进服务的队列（空闲则立刻跑）；取数 → 起流 → 落库都在 layout/service */
+                                if (group) doc.onStartNesting?.(node.id, [group.key]);
                             }}
                             {...V}
                         >
                             <span dangerouslySetInnerHTML={{ __html: GENERATOR_ICONS.GRAPH_RUN }} {...V} />
                             <b {...V}>{savedResult && staleNow ? "重排" : "开始排版"}</b>
                         </button>
+                        </>
                         )}
                     </span>
                     ) : null

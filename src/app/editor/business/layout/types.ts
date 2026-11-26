@@ -187,7 +187,7 @@ export type NestingPreview = {
     /**
      * 逐板元数据 —— **与最终结果的 costproPlates 同一实现、同一形状**（2026-11-15）。
      *
-     * 为什么候选帧也要有它：`runner.bests` 存的是候选帧，用户点「停止」会把它落库。
+     * 为什么候选帧也要有它：服务的 best 存的是候选帧，用户点「停止」会把它落库。
      *   以前候选帧缺这个字段 → 落库后 results 里的 costproPlates 被覆盖成空
      *   → 变换卡反写利用率消失（sheets=1）或算错（sheets≥2 末张按 0）。
      *   现在两帧都由 `place.buildPlateMetas` 产出，形状一致、可互换。
@@ -338,38 +338,47 @@ export type NestingOutcome = {
 /* ═══════════════════ ③ 运行态（界面内存态）═══════════════════ */
 
 /**
- * 排样运行态（按 nodeId 存，由 EditorStage 持有）。
+ * 排样运行态（★ GB-16 P5 按「卡 + 桶」存，由 layout/service 持有，EditorStage 只转给卡片）。
  *
- * 生命周期：点「开始」→ running → 收 result → done；出错 → error；
- * 刷新页面/切画布 → 自然回到 idle（不存在僵尸状态，照 recognizeState 语义）。
+ * 没有条目 = 空闲。生命周期：排队 queued → running → 结果落库后条目删除；
+ *   失败 error（原因原文）；用户放弃 / 刷新后接不上 notice（说明发生了什么、旧结果还在）。
  */
 export type NestingUiState =
-    | { status: "idle" }
+    | {
+          status: "queued";
+          /** 进队时刻（队列按它的先后跑）*/
+          queuedAt: number;
+      }
     | {
           status: "running";
-          /** 后端推来的阶段名（如 Exploration）*/
+          /** 后端推来的阶段名（如 Exploration）；起流前是「准备中」*/
           phase: string;
           /** 最新中间解（节流后才写）*/
           preview: NestingPreview | null;
           startedAt: number;
-          /** nestfab 排队提示（后端单席位串行）*/
-          queued?: boolean;
-          /** 用户已点「当前最优解」冻结结果（照源项目 App.tsx:1287 resultMode='checked'）*/
+          /** 本次的引擎（停止 / 放弃按它分：sparrow 停止 = 采纳最优解，NestFab 只能放弃）*/
+          engine: "sparrow" | "nestfab";
+          /** 用户已点「最佳效果」冻结显示（照源项目 App.tsx:1287 resultMode='checked'）*/
           frozen?: boolean;
+          /** 刷新前开始、刷新后接管回来的（看不到过程，只等结果）*/
+          recovered?: boolean;
       }
-    | { status: "done"; at: number }
-    | { status: "error"; message: string };
+    | { status: "error"; message: string; at: number }
+    | { status: "notice"; message: string; at: number };
 
-/** 全部节点的运行态表（EditorStage 持有）*/
-export type NestingUiMap = Record<string, NestingUiState>;
+/** 运行态表：键 = runKeyOf(卡 id, 桶 key) */
+export type NestingUiMap = Readonly<Record<string, NestingUiState>>;
 
-export const IDLE_STATE: NestingUiState = { status: "idle" };
+/** 运行态表的键（卡 + 桶）—— 只此一处拼 */
+export function runKeyOf(nodeId: string, bucketKey: string): string {
+    return `${nodeId}\u0001${bucketKey}`;
+}
 
 /**
  * **能不能落库** —— 唯一判据（2026-11-15 新增）。
  *
  * 【为什么要一个守卫函数】
- *   线上事故：用户点「停止」，`stopNesting` 把 `runner.bests` 里的**候选帧**落库，
+ *   线上事故：用户点「停止」，`stopNesting` 把当时 runner 里的**候选帧**落库，
  *   而候选帧当时缺 `costproPlates` → 覆盖掉已保存的完整结果
  *   → 变换卡反写利用率消失（单张板）或算错（多张板末张按 0）。
  *   根因不是"哪个字段忘了填"，而是**没有一处明确回答"这份数据够不够落库"**：

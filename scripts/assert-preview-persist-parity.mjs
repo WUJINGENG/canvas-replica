@@ -3,7 +3,7 @@
  * （2026-11-15）
  *
  * 【要证明的 bug（用户实测：点「停止」→ 变换卡反写利用率消失）】
- *   停止时 `stopNesting` 把 `runner.bests` 里的**候选帧**落库，
+ *   停止时把最优候选帧（当时在 runner.bests，GB-16 P5 起在 layout/service 的 best）落库，
  *   候选帧当时缺 `costproPlates` → 覆盖掉已保存的完整结果
  *   → 反写利用率消失（sheets=1）或算错（sheets≥2 末张按 0）。
  *

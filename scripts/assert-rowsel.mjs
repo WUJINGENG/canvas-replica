@@ -227,7 +227,8 @@ console.log("\n── 五、源码级：过滤 owner 唯一 + 计算不读 picke
     /* GB-16 P4：排版模型本体在 layout/model.ts */
     const q = readFileSync(join(ROOT, "src/app/editor/business/layout/model.ts"), "utf8");
     const w = readFileSync(join(ROOT, "src/app/editor/business/layout/useWood1D.ts"), "utf8");
-    const st = readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8");
+    /* GB-16 P5：排版编排（组请求 / 落库）从 EditorStage 迁到 layout/service.ts */
+    const st = readFileSync(join(ROOT, "src/app/editor/business/layout/service.ts"), "utf8");
     const pr = readFileSync(join(ROOT, "src/app/editor/business/flow/producers.ts"), "utf8");
     const ln = readFileSync(join(ROOT, "src/app/editor/business/nodes/layoutNode.tsx"), "utf8");
 
@@ -245,7 +246,8 @@ console.log("\n── 五、源码级：过滤 owner 唯一 + 计算不读 picke
     eq(
         "落库记 selectedRids，来源是实际送排的行",
         /const selectedRids = \[\.\.\.new Set\(built\.ridByIndex\)\]/.test(st) &&
-            /selectedRids,\s*\n\s*usageLedger,/.test(st) &&
+            /sentRids: selectedRids/.test(st) &&
+            /^\s*selectedRids,$/m.test(st) &&
             /ledgerRequestOf\([^)]*selectedRids\)/.test(st),
         true,
         "不是界面值；且与账本同源",

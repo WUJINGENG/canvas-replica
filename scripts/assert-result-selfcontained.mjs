@@ -209,19 +209,22 @@ console.log("\n── 五、套数的完整链路（请求带上 → 后端回�
     const feParams = readFileSync(join(ROOT, "src/app/editor/business/layout/params.ts"), "utf8");
     const beSparrow = readFileSync(join(BE, "src/services/sparrowNativeService.js"), "utf8");
     const beNestfab = readFileSync(join(BE, "src/services/nestfabStreamService.js"), "utf8");
-    const stage = readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8");
+    /* GB-16 P5：落库字段白名单在 layout/service.ts layoutResultOf */
+    const stage = readFileSync(join(ROOT, "src/app/editor/business/layout/service.ts"), "utf8");
     const place = readFileSync(join(ROOT, "src/app/editor/business/layout/place.ts"), "utf8");
 
     eq("前端请求带 sets", /sets: Math\.max\(1, Math\.round\(params\.sets\) \|\| 1\),/.test(feParams), true, "params.ts buildNestingRequest");
     eq("sparrow 条带分支回显 sets", (beSparrow.match(/sets: Math\.max\(1, Math\.trunc\(Number\(p\.sets\) \|\| 0\) \|\| 1\),/g) ?? []).length, 2, "条带 + 板材两处");
     eq("nestfab 回显 sets", /sets: Math\.max\(1, Math\.trunc\(Number\(p\.sets\) \|\| 0\) \|\| 1\),/.test(beNestfab), true, "");
     eq("归一化把 sets 透传进 outcome", /sets: Math\.max\(1, Math\.trunc\(Number\(resultRaw\.sets\) \|\| 0\) \|\| 1\),/.test(place), true, "place.ts normalizeOutcome");
-    eq("落库把 sets 写进 results", /sets: outcome\.sets,/.test(stage), true, "persistOutcome");
+    eq("落库把 sets 写进 results", /sets: outcome\.sets,/.test(stage), true, "service.ts layoutResultOf");
 }
 
 console.log("\n── 六、落库入口与「停止 = 采纳截至当前最佳解」（定稿）──");
 {
-    const stage = codeOnly(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
+    /* GB-16 P5：编排在 layout/service.ts；EditorStage 只接服务 */
+    const stage = codeOnly(readFileSync(join(ROOT, "src/app/editor/business/layout/service.ts"), "utf8"));
+    const editorStage = codeOnly(readFileSync(join(ROOT, "src/app/editor/EditorStage.tsx"), "utf8"));
     /*
      * 定稿语义：落库有**两个**时机，但它们传的是**同一类完整数据** ——
      *   ① onResult：后端最终帧
@@ -229,12 +232,14 @@ console.log("\n── 六、落库入口与「停止 = 采纳截至当前最佳�
      *     （实测 usedMm / utilization / fillDensity / nestLengthMm / sets 五项全一致）
      * 所以不再需要"防覆盖标记"或"软停止等最终帧"那套复杂度。
      */
-    eq("落库时机 = 2 处（最终帧 + 停止采纳最佳解）", (stage.match(/persistOutcome\(nodeId/g) ?? []).length, 2, "onResult 与 stopNesting");
-    eq("停止落的是 bests（截至当前最佳解）", /const best = bestOf\(nodeId\);\s*\n\s*if \(best\) persistOutcome\(nodeId, best\);/.test(stage), true, "用户口径");
-    eq("停止后断流并结束显示", /stopRun\(nodeId\);\s*\n\s*patchNestingUi\(nodeId, IDLE_STATE\);/.test(stage), true, "");
+    eq("落库入口唯一 = commit（写节点只此一处）", (stage.match(/deps\.patchNodes\(/g) ?? []).length, 1, "service.ts commit");
+    eq("落库时机 = 在线最终帧 + 停止采纳最佳解 + 刷新后取回", (stage.match(/\bcommit\(/g) ?? []).length, 3, "onResult / cancel keepBest / poll done");
+    eq("停止落的是截至当前的最佳可行解", /a\.best && a\.meta\s*\?\s*commit\(a\.nodeId, a\.bucketKey, a\.meta, a\.best\)/.test(stage), true, "用户口径");
+    eq("停止后通知后端 + 断流 + 结束显示", /if \(a\.runId\) deps\.transport\.stop\(a\.runId\);\s*\n\s*a\.run\?\.abort\(\);[\s\S]{0,300}?finishActive\(key, state\);/.test(stage), true, "");
+    eq("EditorStage 不再自己落库", /persistOutcome|withLayoutResult|layoutResultOf/.test(editorStage), false, "编排只在服务");
     eq("软停止那套已撤（无 requestStopRun）", /requestStopRun/.test(stage), false, "为绕开残缺数据而发明的复杂度");
     eq("防覆盖标记已撤（无 hasRunCommitted）", /hasRunCommitted|markRunCommitted|runCommittedRef/.test(stage), false, "数据等价后不需要");
-    eq("「最佳效果」不再落库（只切视图）", /if \(best\) persistOutcome\(nodeId, best\);\s*\n\s*patchRunning\(nodeId, \{ frozen: true \}\)/.test(stage), false, "它是视图切换");
+    eq("「最佳效果」不再落库（只切视图）", /toggleFrozen\([^)]*\): void \{[^}]*\{[^}]*frozen: !cur\.frozen \}\);\s*\n\s*\}/.test(stage) && !/toggleFrozen[\s\S]{0,300}?commit\(/.test(stage), true, "它是视图切换");
 }
 
 console.log("\n── 七、已排长度由引擎给（前端量算只是退路）──");
