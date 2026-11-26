@@ -38,7 +38,7 @@ export function RunBadge({ view }: { view: RunView }) {
     const sec = useRunSeconds(view);
     if (view.phase === "idle") return null;
     const tone =
-        view.tone === "warn" ? "var(--status-warn)" : view.tone === "ok" ? "var(--status-ok)" : view.tone === "danger" ? "var(--status-danger)" : "inherit";
+        view.tone === "warn" ? "var(--warn)" : view.tone === "ok" ? "var(--accent)" : view.tone === "danger" ? "var(--danger)" : "inherit";
     const text =
         view.phase === "running"
             ? `${view.badge}${sec ? ` · ${sec}s` : ""}`
@@ -64,7 +64,7 @@ export function RunOverlay({ view, onRetry }: { view: RunView; onRetry?: () => v
     if (view.phase === "failed") {
         return (
             <div className="run-overlay run-overlay-failed" {...V}>
-                <p style={{ color: "var(--status-danger)" }} {...V}>
+                <p style={{ color: "var(--danger)" }} {...V}>
                     {view.error || "失败"}
                 </p>
                 {onRetry ? (
@@ -89,7 +89,7 @@ export function RunOverlay({ view, onRetry }: { view: RunView; onRetry?: () => v
     const ring = (
         <div
             className="run-spinner"
-            style={{ borderColor: "var(--canvas-node-stroke, #ddd)", borderTopColor: "var(--status-warn)" }}
+            style={{ borderColor: "var(--line)", borderTopColor: "var(--warn)" }}
             {...V}
         />
     );

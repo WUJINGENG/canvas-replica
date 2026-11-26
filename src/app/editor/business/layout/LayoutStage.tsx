@@ -9,7 +9,7 @@
  *      **不做外层整组翻转**（外层翻 + 内层 translate/rotate 数学上不等价）。
  *
  * ══════════ 三种容器形态的画法（全部照 Workspace.tsx:327-522 逐行）══════════
- *   不规则轮廓：绿框 = **轮廓本身**（`<path>`，y 取负）；
+ *   不规则轮廓：中性描边 = **轮廓本身**（`<path>`，y 取负）；
  *                **不画余料、不画"已排长度"虚线**（两者语义是"用到条带哪个位置"，
  *                对不规则皮张没意义，虚线还会画到轮廓外 —— Workspace.tsx:362-364 原文）
  *   固定板材：  余料灰区 + 实线板框 + 已排长度虚线（:370-393）
@@ -22,8 +22,8 @@
  *   板材：  ① 单板尺寸 + used 串 ② 逐张 Nest 标注
  *   条带：  已排长度 × 材料宽
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { StageTools } from "./StageTools";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { StageToolbar, zoomHandlersFromCamera } from "../stageChrome/StageToolbar";
 import { useLiveOverlaps } from "./useLiveOverlaps";
 import { platesOfResult } from "./resultPlates";
 import { V } from "@/shared/scopes";
@@ -584,6 +584,8 @@ export function LayoutStage({
     /* ── 容器总览行要报的数（照 Workspace.tsx:433-451）── */
     const placed = plan?.placements.length ?? 0;
     const demand = (group?.parts ?? []).reduce((n, p) => n + (Number(p.qty) || 0) * Math.max(1, params.sets), 0);
+    const wasteHatchId = `nest-waste-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+    const marginMm = Math.max(0, Number(params.margin) || 0);
     const unplaced = Math.max(0, Number(result?.unplaced ?? 0));
     const overflow = Math.max(0, Number(result?.containerOverflow ?? 0));
     const placedArea = (plan?.placements ?? []).reduce((n, p) => n + (areaByRid.get(p.rid) ?? 0), 0);
@@ -632,6 +634,13 @@ export function LayoutStage({
 
     return (
         <div className="layout-stage" {...V}>
+            <StageToolbar
+                title="排版"
+                shortcuts={
+                    "单击零件选中 · Shift 加选或取消 · Ctrl 或 ⌘ 拖空白框选 · 拖动零件微调位置 · 空白拖或滚轮平移 · Ctrl 加滚轮缩放"
+                }
+                zoom={zoomHandlersFromCamera(camera, zoomAt, fitView)}
+            />
             <svg
                 ref={svgRef}
                 className="layout-stage-svg"
@@ -644,18 +653,22 @@ export function LayoutStage({
                 onPointerCancel={onPointerCancel}
                 {...V}
             >
+                <defs>
+                    <pattern id={wasteHatchId} patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)">
+                        <rect width="6" height="6" fill="var(--surface-subtle)" />
+                        <path d="M0 0 V6" stroke="var(--line)" strokeWidth="1" />
+                    </pattern>
+                </defs>
                 {/* ══════ 材料 / 容器（照 Workspace.tsx:361-399）══════ */}
                 {outlinePolys ? (
-                    /* 不规则轮廓：绿框 = **轮廓本身**（y 取负）；不画余料、不画已排长度虚线 */
+                    /* 不规则轮廓：中性描边 = **轮廓本身**（y 取负）；不画余料、不画已排长度虚线 */
                     <g {...V}>
                         {outlinePolys.map((c, i) => (
                             <path
                                 key={`outline-${i}`}
+                                className="nest-hide"
                                 d={outlinePathOf(c.points)}
                                 transform={sheetOffsets?.[i] ? `translate(${sheetOffsets[i]} 0)` : undefined}
-                                fill="none"
-                                stroke="var(--accent)"
-                                strokeWidth={1.5}
                                 strokeLinejoin="round"
                                 vectorEffect="non-scaling-stroke"
                                 {...V}
@@ -671,32 +684,42 @@ export function LayoutStage({
                             return (
                                 <rect
                                     key={`waste-${plate.index}`}
+                                    className="nest-waste"
                                     x={plate.x + u}
                                     y={-plate.h}
                                     width={plate.w - u}
                                     height={plate.h}
-                                    fill="var(--ink-faint)"
-                                    opacity={0.1}
+                                    fill={`url(#${wasteHatchId})`}
                                     pointerEvents="none"
                                     {...V}
                                 />
                             );
                         })}
-                        {/* 板框（Workspace.tsx:379）：**实线**主题色。
-                            ⚠ 只有"已排长度"那条竖线才是虚线（:382/:398）。*/}
+                        {/* 板框：中性容器描边（GB-17）。留边 > 0 时画虚线内框。 */}
                         {plan?.plates.map((plate) => (
-                            <rect
-                                key={`plate-${plate.index}`}
-                                x={plate.x}
-                                y={-plate.h}
-                                width={plate.w}
-                                height={plate.h}
-                                fill="none"
-                                stroke="var(--accent)"
-                                strokeWidth={1.5}
-                                vectorEffect="non-scaling-stroke"
-                                {...V}
-                            />
+                            <g key={`plate-${plate.index}`} {...V}>
+                                <rect
+                                    className="nest-sheet"
+                                    x={plate.x}
+                                    y={-plate.h}
+                                    width={plate.w}
+                                    height={plate.h}
+                                    vectorEffect="non-scaling-stroke"
+                                    {...V}
+                                />
+                                {marginMm > 0 && plate.w > 2 * marginMm && plate.h > 2 * marginMm ? (
+                                    <rect
+                                        className="nest-margin"
+                                        x={plate.x + marginMm}
+                                        y={-plate.h + marginMm}
+                                        width={plate.w - 2 * marginMm}
+                                        height={plate.h - 2 * marginMm}
+                                        pointerEvents="none"
+                                        vectorEffect="non-scaling-stroke"
+                                        {...V}
+                                    />
+                                ) : null}
+                            </g>
                         ))}
                         {/* 已排长度虚线（Workspace.tsx:382/398）：dash 8 6、宽 2、透明度 .35，上下探出 */}
                         {plan?.plates.map((plate, i) => {
@@ -705,15 +728,11 @@ export function LayoutStage({
                             return (
                                 <line
                                     key={`used-${plate.index}`}
+                                    className="nest-used"
                                     x1={plate.x + u}
                                     x2={plate.x + u}
                                     y1={-plate.h - fpx}
                                     y2={fpx}
-                                    stroke="var(--accent)"
-                                    strokeWidth={2}
-                                    strokeDasharray="8 6"
-                                    opacity={0.35}
-                                    vectorEffect="non-scaling-stroke"
                                     pointerEvents="none"
                                     {...V}
                                 />
@@ -838,10 +857,8 @@ export function LayoutStage({
                             transform={`translate(${p.xMm + ix} ${-(p.yMm + iy)}) rotate(${-p.angleDeg}) scale(1 -1)`}
                         >
                             <path
+                                className={["nest-part", active ? "is-selected" : "", linked ? "is-linked" : ""].filter(Boolean).join(" ")}
                                 d={shape.d}
-                                fill={linked ? "color-mix(in srgb, var(--accent) 22%, var(--canvas-param-fill))" : "var(--canvas-param-fill)"}
-                                stroke={active ? "var(--ink)" : "var(--accent)"}
-                                strokeWidth={active || linked ? 2 : 1}
                                 vectorEffect="non-scaling-stroke"
                                 pointerEvents="all"
                                 {...V}
@@ -849,16 +866,13 @@ export function LayoutStage({
                             {/* 选中件画虚线包围盒（Workspace.tsx:212-213 同款）*/}
                             {active ? (
                                 <rect
+                                    className="nest-selection"
                                     x={0}
                                     y={0}
                                     width={shape.w}
                                     height={shape.h}
-                                    fill="none"
-                                    stroke="var(--accent)"
-                                    strokeWidth={1}
-                                    strokeDasharray="4 3"
-                                    vectorEffect="non-scaling-stroke"
                                     pointerEvents="none"
+                                    vectorEffect="non-scaling-stroke"
                                     {...V}
                                 />
                             ) : null}
@@ -869,17 +883,14 @@ export function LayoutStage({
                 {/* 框选矩形：accent 填充 .12 + 虚线边（Workspace.tsx:529 同款）*/}
                 {marquee ? (
                     <rect
+                        className="nest-marquee"
                         data-selection-marquee=""
                         x={Math.min(marquee.x0, marquee.x1)}
                         y={Math.min(marquee.y0, marquee.y1)}
                         width={Math.abs(marquee.x1 - marquee.x0)}
                         height={Math.abs(marquee.y1 - marquee.y0)}
-                        fill="var(--accent)"
-                        fillOpacity={0.12}
-                        stroke="var(--accent)"
-                        strokeDasharray="4 3"
-                        vectorEffect="non-scaling-stroke"
                         pointerEvents="none"
+                        vectorEffect="non-scaling-stroke"
                         {...V}
                     />
                 ) : null}
@@ -895,12 +906,10 @@ export function LayoutStage({
                         {overlaps.map((rings, i) => (
                             <path
                                 key={`ov-${i}`}
+                                className="nest-overlap"
                                 data-overlap="true"
                                 d={ringsPathData(rings)}
                                 fillRule="evenodd"
-                                fill="#e34e4e"
-                                stroke="#c72b36"
-                                strokeWidth={1}
                                 vectorEffect="non-scaling-stroke"
                                 {...V}
                             />
@@ -912,10 +921,8 @@ export function LayoutStage({
                 {loose?.items.map((it) => (
                     <g key={it.key} transform={`translate(${it.x} ${-it.y}) scale(1 -1)`}>
                         <path
+                            className="nest-part"
                             d={it.d}
-                            fill="var(--canvas-param-fill)"
-                            stroke="var(--accent)"
-                            strokeWidth={1}
                             vectorEffect="non-scaling-stroke"
                             {...V}
                         />
@@ -924,21 +931,18 @@ export function LayoutStage({
             </svg>
 
             {/*
-             * 工具条 + 状态提示：二维一维同一份 StageTools（★ GB-16 P6 删掉这里手抄的那份）。
+             * 顶栏 + 底栏短状态：二维一维共用 StageToolbar（GB-18 P1）。
              * 三态照 Workspace.tsx:540；「已标红」只在红区真的算出来时说（useLiveOverlaps，Worker 两两求交）。
              */}
-            <StageTools
-                camera={camera}
-                zoomAt={zoomAt}
-                fitView={fitView}
-                hint={plan?.isLive
+            <div className="layout-stage-hint" {...V}>
+                {plan?.isLive
                     ? overlaps?.length
                         ? "实时搜索中 · 重叠区域已标红"
                         : "实时搜索中 · 过程快照（暂无重叠）"
                     : result
                       ? "几何已校验"
                       : "准备排样…"}
-            />
+            </div>
         </div>
     );
 }

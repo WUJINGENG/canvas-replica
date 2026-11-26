@@ -175,7 +175,7 @@ console.log("\n[F] 杂项");
 {
     ok("撤销上限 50", /const LIMIT = 50;/.test(src("state/canvasHistory.ts")));
     const stage = src("business/layout/LayoutStage.tsx");
-    ok("二维画布用 StageTools（不再手抄工具条）", stage.includes("<StageTools") && !stage.includes('className="layout-stage-tools"'));
+    ok("二维画布用 StageToolbar（不再手抄工具条）", stage.includes("<StageToolbar") && !stage.includes('className="layout-stage-tools"'));
     const pipe = src("business/contour/algo/contourPipeline.ts");
     ok("轮廓数据没有 rotation / flipX / flipY / originalWidth / originalHeight", !/\b(flipX|flipY|originalWidth|originalHeight)\??\s*:/.test(pipe) && !/^\s*rotation\??:/m.test(pipe));
     ok("钢笔不再因旋转翻转拦编辑", !src("business/pen/commitContour.ts").includes("旋转或翻转过的轮廓"));

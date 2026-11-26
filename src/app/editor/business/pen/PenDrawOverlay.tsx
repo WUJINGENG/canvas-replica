@@ -20,6 +20,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import { V } from "@/shared/scopes";
 import { ContourPreview, type ContourPreviewFrame } from "../contour/ContourPreview";
 import type { PenController } from "./usePenTool";
+import { StageToolbar } from "../stageChrome/StageToolbar";
 import { SHAPE_OPTIONS } from "./shapeAnchors";
 import { PEN_NIB_PATH } from "@/shared/penIcon";
 import { penShapeIconSvg } from "@/shared/penShapeIcons";
@@ -232,6 +233,39 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
         };
     }, [open]);
 
+
+    const fitView = () => {
+        if (!size.w || !size.h || !W || !H) return;
+        setCamera({ cx: W / 2, cy: H / 2, scale: Math.max(W / size.w, H / size.h) });
+    };
+    const zoomBy = (factor: number) => {
+        const fit = size.w && size.h && W && H ? Math.max(W / size.w, H / size.h) : 1;
+        setCamera((c) => {
+            const next = Math.min(fit * ZOOM_MAX, Math.max(fit * ZOOM_MIN, c.scale * factor));
+            return { ...c, scale: next };
+        });
+    };
+
+    const shortcutText = (
+        (pen.mode === "edit"
+            ? pen.draft.targetId
+                ? "点锚点 = 选中（Shift 多选）· 拖空白 = 框选 · 点线段 = 加点 · 双击锚点 = 尖角/平滑 · Alt 拖柄 = 断开 · Delete = 删点 · 方向键 = 微调 · Ctrl+Z 撤销 / Ctrl+Shift+Z 重做 · Esc = 结束并保留"
+                : "点一条轮廓开始编辑（锁定 / 带孔 / 布尔组的不能编辑）· P = 回到绘制 · Esc = 退出"
+            : pen.shapeType === null
+              ? "点 = 尖角点 · 拖 = 曲线（Alt 断开手柄 · 空格移点）· 点回起点 = 闭合 · 双击/回车/Esc = 完成并保留 · Backspace = 撤一个点 · Ctrl 拖 = 移已放的点 · M = 编辑锚点"
+              : "拖动 = 画形状（松手完成）· 原地单击 = 默认尺寸 · Esc = 放弃")
+        + " · 滚轮 = 缩放 · 中键/空格拖 = 平移 · 适应窗口 / ± 在顶栏"
+    );
+    const shortHint = pen.draft.notice
+        ? pen.draft.notice
+        : pen.mode === "edit"
+          ? pen.draft.targetId
+              ? "点锚点编辑 · Esc 结束并保留"
+              : "点一条轮廓开始编辑 · P 回到绘制"
+          : pen.shapeType === null
+            ? "点击加锚点 · 拖出曲线 · Esc 结束并保留"
+            : "拖动画形状 · Esc 放弃";
+
     if (!open) return null;
 
     /* 当前形状的图标/名称（按钮上显示的就是它 —— 源码 FtComponent L141258-141269）*/
@@ -276,248 +310,105 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
             }}
             {...V}
         >
-            {/* ── 顶部条 ── */}
-            <div
-                className="pen-draw-head"
-                style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 10,
-                    padding: "8px 12px",
-                    borderRadius: 10,
-                    background: "var(--canvas-composer-surface, #fff)",
-                    border: "1px solid var(--line, rgba(0,0,0,.12))",
-                    boxShadow: "var(--shadow-sm, 0 2px 8px rgba(0,0,0,.12))",
-                    color: "var(--ink, #222)",
-                    flex: "none",
+            <StageToolbar
+                title="钢笔"
+                status={note}
+                tools={{
+                    value: pen.mode,
+                    options: [
+                        { id: "draw", label: "绘制", title: "钢笔绘制（P）" },
+                        { id: "edit", label: "编辑锚点", title: "编辑已有轮廓的锚点（M）" },
+                    ],
+                    onChange: (id) => pen.setMode(id as "draw" | "edit"),
                 }}
-                {...V}
-            >
-                <strong style={{ fontSize: 13 }} {...V}>
-                    {pen.mode === "edit" ? "编辑锚点" : "钢笔绘制"}
-                </strong>
-                {note ? <small style={{ fontSize: 12, opacity: 0.65 }} {...V}>{note}</small> : null}
-
-                {/* 绘制 / 编辑锚点（P / M）：钢笔画的与自动提取的轮廓都能编辑（用户 2026-11-26）*/}
-                <div style={{ display: "flex", border: "1px solid var(--line, rgba(0,0,0,.15))", borderRadius: 8, overflow: "hidden", flex: "none" }} {...V}>
-                    {(
-                        [
-                            ["draw", "绘制", "钢笔绘制（P）"],
-                            ["edit", "编辑锚点", "编辑已有轮廓的锚点（M）"],
-                        ] as const
-                    ).map(([mode, label, title]) => (
-                        <button
-                            key={mode}
-                            type="button"
-                            title={title}
-                            onClick={() => pen.setMode(mode)}
-                            style={{
-                                padding: "5px 10px",
-                                border: "none",
-                                background: pen.mode === mode ? "var(--accent, #3b82f6)" : "transparent",
-                                color: pen.mode === mode ? "var(--on-accent, #fff)" : "inherit",
-                                fontSize: 12,
-                                cursor: "pointer",
-                            }}
-                            {...V}
-                        >
-                            {label}
-                        </button>
-                    ))}
-                </div>
-
-                {/* 形状选择器：一个按钮显示当前形状图标 + 右下角角标 → 弹出菜单（照研森） */}
-                <div className="pen-draw-shape" style={{ position: "relative", display: "flex" }} {...V}>
-                    <button
-                        type="button"
-                        className={pen.shapeType ? "on" : ""}
-                        onClick={() => setShapeMenuOpen((v) => !v)}
-                        title={currentShapeLabel}
-                        style={{
-                            width: 32,
-                            height: 32,
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            borderRadius: 8,
-                            border: `1px solid ${pen.shapeType ? "var(--accent, #3b82f6)" : "var(--line, rgba(0,0,0,.15))"}`,
-                            background: "transparent",
-                            color: pen.shapeType ? "var(--accent, #3b82f6)" : "currentColor",
-                            cursor: "pointer",
-                            padding: 0,
-                        }}
-                        {...V}
-                    >
-                        <span
-                            style={{ width: 18, height: 18, display: "block" }}
-                            dangerouslySetInnerHTML={{ __html: currentShapeIcon }}
-                            {...V}
-                        />
-                    </button>
-                    <button
-                        type="button"
-                        className="pen-draw-caret"
-                        onClick={() => setShapeMenuOpen((v) => !v)}
-                        title="形状"
-                        style={{
-                            position: "absolute",
-                            right: -3,
-                            bottom: -3,
-                            width: 13,
-                            height: 13,
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            borderRadius: 4,
-                            border: "1px solid var(--line, rgba(0,0,0,.15))",
-                            background: "var(--canvas-composer-surface, #fff)",
-                            cursor: "pointer",
-                            padding: 0,
-                        }}
-                        {...V}
-                    >
-                        <svg viewBox="0 0 256 256" width="8" height="8" fill="currentColor" aria-hidden="true">
-                            <path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,160H40V56H216V200Z" />
-                        </svg>
-                    </button>
-                    {shapeMenuOpen ? (
-                        <div
-                            className="pen-shape-menu"
-                            style={{
-                                position: "absolute",
-                                top: "100%",
-                                left: 0,
-                                marginTop: 6,
-                                zIndex: 30,
-                                minWidth: 132,
-                                padding: 4,
-                                display: "flex",
-                                flexDirection: "column",
-                                gap: 2,
-                                borderRadius: 10,
-                                border: "1px solid var(--line, rgba(0,0,0,.12))",
-                                background: "var(--canvas-composer-surface, #fff)",
-                                boxShadow: "var(--shadow-lg, 0 8px 24px rgba(0,0,0,.18))",
-                            }}
-                            {...V}
-                        >
+                extras={
+                    <>
+                        <div className="pen-draw-shape" {...V}>
                             <button
                                 type="button"
-                                className={pen.shapeType === null ? "on" : ""}
-                                onClick={() => {
-                                    pen.setShapeType(null);
-                                    setShapeMenuOpen(false);
-                                }}
-                                {...MENU_ITEM_STYLE}
+                                className={pen.shapeType ? "on" : ""}
+                                onClick={() => setShapeMenuOpen((v) => !v)}
+                                title={currentShapeLabel}
+                                {...V}
                             >
-                                <span style={GLYPH_STYLE} {...V}>
-                                    <svg viewBox="0 0 256 256" width="16" height="16" fill="currentColor" aria-hidden="true">
-                                        <path d={PEN_NIB_PATH} />
-                                    </svg>
-                                </span>
-                                <small style={{ fontSize: 12 }}>钢笔</small>
+                                <span
+                                    className="pen-shape-glyph"
+                                    dangerouslySetInnerHTML={{ __html: currentShapeIcon }}
+                                    {...V}
+                                />
                             </button>
-                            {SHAPE_OPTIONS.map((opt) => (
-                                <button
-                                    key={opt.type}
-                                    type="button"
-                                    className={pen.shapeType === opt.type ? "on" : ""}
-                                    onClick={() => {
-                                        pen.setShapeType(opt.type);
-                                        setShapeMenuOpen(false);
-                                    }}
-                                    {...MENU_ITEM_STYLE}
-                                >
-                                    <span
-                                        style={GLYPH_STYLE}
-                                        dangerouslySetInnerHTML={{ __html: penShapeIconSvg(opt.type) }}
-                                        {...V}
-                                    />
-                                    <small style={{ fontSize: 12 }}>{opt.label}</small>
-                                </button>
-                            ))}
+                            <button type="button" className="pen-draw-caret" onClick={() => setShapeMenuOpen((v) => !v)} title="形状" {...V}>
+                                <svg viewBox="0 0 256 256" width="8" height="8" fill="currentColor" aria-hidden="true">
+                                    <path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,160H40V56H216V200Z" />
+                                </svg>
+                            </button>
+                            {shapeMenuOpen ? (
+                                <div className="pen-shape-menu" {...V}>
+                                    <button
+                                        type="button"
+                                        className={pen.shapeType === null ? "on" : ""}
+                                        onClick={() => {
+                                            pen.setShapeType(null);
+                                            setShapeMenuOpen(false);
+                                        }}
+                                        {...MENU_ITEM_STYLE}
+                                    >
+                                        <span style={GLYPH_STYLE} {...V}>
+                                            <svg viewBox="0 0 256 256" width="16" height="16" fill="currentColor" aria-hidden="true">
+                                                <path d={PEN_NIB_PATH} />
+                                            </svg>
+                                        </span>
+                                        <small>钢笔</small>
+                                    </button>
+                                    {SHAPE_OPTIONS.map((opt) => (
+                                        <button
+                                            key={opt.type}
+                                            type="button"
+                                            className={pen.shapeType === opt.type ? "on" : ""}
+                                            onClick={() => {
+                                                pen.setShapeType(opt.type);
+                                                setShapeMenuOpen(false);
+                                            }}
+                                            {...MENU_ITEM_STYLE}
+                                        >
+                                            <span
+                                                style={GLYPH_STYLE}
+                                                dangerouslySetInnerHTML={{ __html: penShapeIconSvg(opt.type) }}
+                                                {...V}
+                                            />
+                                            <small>{opt.label}</small>
+                                        </button>
+                                    ))}
+                                </div>
+                            ) : null}
                         </div>
-                    ) : null}
-                </div>
-
-                {/*
-                  「自动闭合路径」对勾（用户 2026-11-13 要求）。
-                  ★源码没有这个开关（三个反编译文件搜 自动闭合/闭合/autoClose 零命中），
-                    只有"点回首点 ±10px 自动闭合"的几何规则（已实现）。
-                    所以这是一个**新增的用户偏好**：开着时用双击/回车结束会自动闭合。
-                  判定在 land.ts 的 shouldCloseOnFinish（纯函数，有断言）。
-                */}
-                <label
-                    style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 6,
-                        fontSize: 12,
-                        cursor: "pointer",
-                        userSelect: "none",
-                        whiteSpace: "nowrap",
-                        flex: "none",
-                    }}
-                    title="勾上：用双击/回车结束路径时，自动把末点连回首点（形成闭合轮廓）"
-                    {...V}
-                >
-                    <input
-                        type="checkbox"
-                        checked={pen.autoClose}
-                        onChange={(e) => pen.setAutoClose(e.target.checked)}
-                        style={{ accentColor: "var(--accent, #3b82f6)", cursor: "pointer" }}
-                        {...V}
-                    />
-                    自动闭合路径
-                </label>
-
-                <span
-                    style={{
-                        marginLeft: "auto",
-                        fontSize: 12,
-                        opacity: 0.7,
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                    }}
-                    {...V}
-                >
-                    {pen.draft.notice ? (
-                        <b style={{ color: "var(--danger, #d4380d)", marginRight: 8 }} {...V}>
-                            {pen.draft.notice}
-                        </b>
-                    ) : null}
-                    {pen.mode === "edit"
-                        ? pen.draft.targetId
-                            ? "点锚点 = 选中（Shift 多选）· 拖空白 = 框选 · 点线段 = 加点 · 双击锚点 = 尖角/平滑 · Alt 拖柄 = 断开 · Delete = 删点 · 方向键 = 微调 · Ctrl+Z 撤销 / Ctrl+Shift+Z 重做 · Esc = 退出"
-                            : "点一条轮廓开始编辑（锁定 / 带孔 / 布尔组 / 旋转翻转过的不能编辑）· P = 回到绘制 · Esc = 退出"
-                        : pen.shapeType === null
-                          ? "点 = 尖角点 · 拖 = 曲线（Alt 断开手柄 · 空格移点）· 点回起点 = 闭合 · 双击/回车/Esc = 完成 · Backspace = 撤一个点 · Ctrl 拖 = 移已放的点 · M = 编辑锚点"
-                          : "拖动 = 画形状（松手完成）· 原地单击 = 默认尺寸 · Esc = 放弃"}
-                    {" · 滚轮 = 缩放 · 中键/空格拖 = 平移"}
-                </span>
-                <button
-                    type="button"
-                    onClick={() => {
-                        /* 完成 = 先把手上的收尾（草稿按"结束"落库 / 退出编辑），再关面板 */
+                        {pen.mode === "draw" ? (
+                            <label className="stage-chrome-check" title="勾上：用双击/回车结束路径时，自动把末点连回首点" {...V}>
+                                <input
+                                    type="checkbox"
+                                    checked={pen.autoClose}
+                                    onChange={(e) => pen.setAutoClose(e.target.checked)}
+                                    {...V}
+                                />
+                                自动闭合路径
+                            </label>
+                        ) : null}
+                    </>
+                }
+                shortcuts={shortcutText}
+                zoom={{
+                    onFit: fitView,
+                    onZoomIn: () => zoomBy(0.8),
+                    onZoomOut: () => zoomBy(1.25),
+                }}
+                primary={{
+                    label: "完成",
+                    onClick: () => {
                         if (pen.isBusy()) pen.onKey({ key: "Enter", shift: false, mod: false });
                         onClose();
-                    }}
-                    style={{
-                        flex: "none",
-                        padding: "5px 14px",
-                        borderRadius: 8,
-                        border: "1px solid var(--accent, #3b82f6)",
-                        background: "var(--accent, #3b82f6)",
-                        color: "var(--on-accent, #fff)",
-                        fontSize: 12,
-                        cursor: "pointer",
-                    }}
-                    {...V}
-                >
-                    完成
-                </button>
-            </div>
+                    },
+                }}
+            />
 
             {/* ── 画布区：吃掉剩余高度（minHeight:0 必须写，否则 flex 子项撑破容器）── */}
             <div
@@ -552,6 +443,9 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                     view={view}
                     frameHeight={size.h > 0 ? size.h - 18 : 480}
                 />
+            </div>
+            <div className="layout-stage-hint" {...V}>
+                {shortHint}
             </div>
         </div>,
         document.body,

@@ -58,10 +58,10 @@ function bucketRunChip(st: NestingUiState | undefined): React.ReactNode {
     if (!st || st.status === "notice") return null;
     const [text, color, title] =
         st.status === "queued"
-            ? ["排队中", "var(--text-muted, #6b7280)", "排队中：前面的桶排完就轮到它"]
+            ? ["排队中", "var(--ink-faint)", "排队中：前面的桶排完就轮到它"]
             : st.status === "running"
-              ? ["排样中", "var(--status-ok, #2563eb)", st.phase || "排样中"]
-              : ["失败", "var(--status-error, #dc2626)", `排样失败：${st.message}`];
+              ? ["排样中", "var(--accent)", st.phase || "排样中"]
+              : ["失败", "var(--danger)", `排样失败：${st.message}`];
     return (
         <span title={title} style={{ marginLeft: 4, fontSize: 11, color }} {...V}>
             {text}
@@ -731,7 +731,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                                 {staleByBucket.has(g.key) ? (
                                                     <span
                                                         title={staleText(staleByBucket.get(g.key)!)}
-                                                        style={{ marginLeft: 4, fontSize: 11, color: "var(--status-warn, #b45309)" }}
+                                                        style={{ marginLeft: 4, fontSize: 11, color: "var(--warn)" }}
                                                         {...V}
                                                     >
                                                         已过期
@@ -1258,7 +1258,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                 {model.unboundContours > 0 ? (
                                     <div
                                         className="layout-skip-hint"
-                                        style={{ fontSize: 12, opacity: 0.8, padding: "2px 0 6px", color: "var(--status-warn, #b45309)" }}
+                                        style={{ fontSize: 12, opacity: 0.8, padding: "2px 0 6px", color: "var(--warn)" }}
                                         title={
                                             `轮廓卡里有 ${model.unboundContours} 条没有绑定核对表/用料表的行（partRowId 为空）。\n` +
                                             "它们不知道自己是哪个零件，所以不参与排样。\n" +
@@ -1272,7 +1272,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                 {model.foreignContours.length > 0 ? (
                                     <div
                                         className="layout-skip-hint"
-                                        style={{ fontSize: 12, opacity: 0.8, padding: "2px 0 6px", color: "var(--status-warn, #b45309)" }}
+                                        style={{ fontSize: 12, opacity: 0.8, padding: "2px 0 6px", color: "var(--warn)" }}
                                         title={
                                             "这些轮廓绑的行不在本卡收到的核对表/用料表里（换了表、删了行或连线断了）。\n" +
                                             model.foreignContours

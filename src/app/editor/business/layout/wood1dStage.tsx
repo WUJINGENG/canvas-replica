@@ -4,7 +4,7 @@
  * ══════════ 与二维共用同一套东西（用户 2026-11-11）══════════
  *   · 外壳 className = .layout-stage（同一份 CSS：底、圆角、hint 位置）
  *   · 相机 = useStageCamera（滚轮平移 / Ctrl+滚轮缩放 / 适应窗口）—— 一份实现
- *   · 工具条 = StageTools（适应窗口 / − / ＋）—— 一份实现
+ *   · 顶栏 = StageToolbar（适应窗口 / − / ＋，与二维、钢笔面板共用）—— 一份实现
  *   ⚠ 上一版我为了"图别太长"改成纯 DOM 网格，顺手把适应窗口和缩放弄没了 ——
  *     那是把两件事混成一件：**图太长靠排成多列解决，不是靠砍掉相机**。
  *
@@ -28,7 +28,7 @@
 import { V } from "@/shared/scopes";
 import type { OneDPlan } from "./wood1d";
 import { useStageCamera } from "./stageCamera";
-import { StageTools } from "./StageTools";
+import { StageToolbar, zoomHandlersFromCamera } from "../stageChrome/StageToolbar";
 
 /* ── 画的尺度（世界单位，不是 mm：料条用固定显示宽度，见文件头）── */
 /** 一根料条的显示宽度 */
@@ -45,7 +45,7 @@ const FONT = 7.5;
  * 段色三档：**直接用项目已有的三个蓝令牌**（都在 :root + .theme-dark 全局定义，我逐个验过）。
  *   --accent        #0a84ff 主蓝
  *   --accent-2      #5e5ce6 靛蓝
- *   --accent-hover  #409cff / 暗色 #0077ed 亮蓝
+ *   --accent-hover  浅色 #0077ed / 暗色 #409cff 亮蓝
  *
  * ★ 不用 color-mix 自己造深浅档：项目本来就有蓝族令牌，混出来的是"我发明的颜色"，
  *   不是项目的颜色（用户 2026-11-11：不要引入新令牌、就用我们的蓝 + 黑白灰）。
@@ -129,6 +129,11 @@ export function Wood1DStage({ plan, emptyText }: { plan: OneDPlan | null; emptyT
 
     return (
         <div className="layout-stage wood1d-stage" {...V}>
+            <StageToolbar
+                title="木方"
+                shortcuts="滚轮平移 · Ctrl 或 ⌘ 加滚轮缩放 · 适应窗口铺满"
+                zoom={zoomHandlersFromCamera(camera, zoomAt, fitView)}
+            />
             <svg
                 ref={svgRef}
                 className="layout-stage-svg"
@@ -212,12 +217,9 @@ export function Wood1DStage({ plan, emptyText }: { plan: OneDPlan | null; emptyT
                 ))}
             </svg>
 
-            <StageTools
-                camera={camera}
-                zoomAt={zoomAt}
-                fitView={fitView}
-                hint={`${plan?.sets ?? 1} 套 · ${groups.length} 种规格 · 共 ${totalStocks} 根${plan?.sectionMissingCount ? ` · ⚠ ${plan.sectionMissingCount} 种截面解析不出` : ""}`}
-            />
+            <div className="layout-stage-hint" {...V}>
+                {`${plan?.sets ?? 1} 套 · ${groups.length} 种规格 · 共 ${totalStocks} 根${plan?.sectionMissingCount ? ` · ⚠ ${plan.sectionMissingCount} 种截面解析不出` : ""}`}
+            </div>
         </div>
     );
 }
