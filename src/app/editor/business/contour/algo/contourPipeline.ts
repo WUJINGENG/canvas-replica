@@ -11,7 +11,7 @@
 // buildHandoffJob / applyPatches 内核 / CONTOUR_COLORS / 类型 ContourData·JobState。
 import { extractContourGroups, getMinAreaRect, type Rect } from './vision';
 import { boxBlurChannel } from './boxBlur';
-import { smoothContourGlobal, DEFAULT_CORNER_DEG } from './spline';
+import { DEFAULT_CORNER_DEG } from './spline';
 import { convertToBezierPoints, type BezierPoint } from './bezier-utils';
 import { anchorsFromPoints, anchorsToCommands, type PathCommand } from './pathModel';
 import { rowsToParts, buildFillRows } from './autoFillRun';
@@ -310,7 +310,7 @@ export function buildPathContent(
   return cmds;
 }
 
-/** 蒙版 → 轮廓（含孔洞、平滑、最小外包矩形）。原样搬自 ImageProcessor。 */
+/** 蒙版 → 轮廓（含孔洞、锚点精简、最小外包矩形）。原样搬自 ImageProcessor。 */
 export function buildContoursFromMask(job: JobState): ContourData[] {
   // 蒙版按需生成：恢复出来的作业**不预生成**蒙版（省 560ms/张 + 37.7MB/张），
   // 真正要提轮廓时才在这一张上算。算过且尺寸没变则直接命中，不重算。
@@ -334,20 +334,14 @@ export function buildContoursFromMask(job: JobState): ContourData[] {
   );
   if (groups.length === 0) return [];
 
-  // 平滑次数：job 上缺字段时兜底为默认 2 —— 不能让它静默变成"不平滑"
-  //（`undefined > 0` 是 false，任何漏设字段的作业都会悄悄跳过平滑，与界面显示的数字不符）
-  const smoothIt = Number(job.smoothingIterations ?? DEFAULT_SMOOTHING_ITERATIONS);
-  // 角点判定阈值：默认 30（源项目硬编码值），调高才让平滑对像素化轮廓真正生效
-  const cornerDeg = Number(job.cornerDeg ?? DEFAULT_CORNER_DEG);
+  /*
+   * ★ GB-19（用户 2026-11-26 选 1a/2a）：锚点精简已在 extractContourGroups 里一步做完
+   *   （simplify.simplifyRing：RDP + 共线合并 + 面积回正）。原来这里的「角点保护平滑」删掉：
+   *   默认 30° 时像素台阶 100% 被判角点 → 它从来没生效过；调高后它又会把直边磨圆、面积缩水。
+   */
   return groups.map((group, idx) => {
-    const ext = smoothIt > 0
-      ? smoothContourGlobal(group.exterior, smoothIt, cornerDeg)
-      : group.exterior;
-    const holes = group.holes.map(h =>
-      smoothIt > 0
-        ? smoothContourGlobal(h, smoothIt, cornerDeg)
-        : h
-    );
+    const ext = group.exterior;
+    const holes = group.holes;
     const rect = getMinAreaRect(ext);
     const bezierPts = convertToBezierPoints(ext, false);
     const bezierHoles = holes.map(h => convertToBezierPoints(h, false));

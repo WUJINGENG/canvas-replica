@@ -1,6 +1,7 @@
 // 用内联版 d3-contour（原因见 d3-contour-lite.ts 头部：项目 antd 依赖冲突无法装新包）
 import { contours } from './d3-contour-lite';
 import { boxBlurChannel } from './boxBlur';
+import { DEFAULT_SIMPLIFY_PX, simplifyRing } from './simplify';
 
 export interface Point {
   x: number;
@@ -15,29 +16,6 @@ export interface Rect {
   angle: number;
 }
 
-
-function pointLineDistance(p: Point, p1: Point, p2: Point): number {
-  const num = Math.abs((p2.y - p1.y) * p.x - (p2.x - p1.x) * p.y + p2.x * p1.y - p2.y * p1.x);
-  const den = Math.sqrt(Math.pow(p2.y - p1.y, 2) + Math.pow(p2.x - p1.x, 2));
-  return den === 0 ? Math.sqrt(Math.pow(p.x - p1.x, 2) + Math.pow(p.y - p1.y, 2)) : num / den;
-}
-
-function simplifyPoints(points: Point[], epsilon: number): Point[] {
-  if (points.length < 3) return points;
-  let dmax = 0, index = 0;
-  const end = points.length - 1;
-  for (let i = 1; i < end; i++) {
-    const d = pointLineDistance(points[i], points[0], points[end]);
-    if (d > dmax) { index = i; dmax = d; }
-  }
-  if (dmax > epsilon) {
-    const recResults1 = simplifyPoints(points.slice(0, index + 1), epsilon);
-    const recResults2 = simplifyPoints(points.slice(index, end + 1), epsilon);
-    return recResults1.slice(0, recResults1.length - 1).concat(recResults2);
-  } else {
-    return [points[0], points[end]];
-  }
-}
 
 type ContourGroup = {
   exterior: Point[];
@@ -57,13 +35,18 @@ type ContourGroup = {
  *   为什么减 0.5：源项目硬编码的 0.5 正好落在整数 127 与 128 之间；
  *     (128 - 0.5) / 255 = 127.5 / 255 = **0.5 精确相等** → 默认值下与源项目**逐位相同**，
  *     不是"近似"。（若直接用 128/255 = 0.50196 就会差一档，等于悄悄改了算法。）
- *   → 默认 128 与源项目等价（由 assert-contour-params.mjs 钉住基线证明）；
- *     调高=更严（轮廓收缩），调低=更松（含淡边）。
+ *   → 默认 128 与源项目等价；调高=更严（轮廓收缩），调低=更松（含淡边）。
+ *
+ * 【锚点精简（GB-19，用户 2026-11-26 选 1a/4a）】
+ *   原来这里是一份私有 RDP（ε=0.3px，比像素台阶还小 → 台阶全留成锚点，轮廓歪歪扭扭）。
+ *   现在外环和孔都走 simplify.simplifyRing（全项目唯一精简实现），ε = 「锚点精简度」旋钮，默认 1px。
+ *   输出契约不变：环首尾闭合（最后一点 = 第一点），下游按原样消费。
  */
 export function extractContourGroups(
   imageData: ImageData,
   threshold: number = 128,
-  minArea: number = 200
+  minArea: number = 200,
+  simplifyPx: number = DEFAULT_SIMPLIFY_PX,
 ): ContourGroup[] {
   const width = imageData.width;
   const height = imageData.height;
@@ -99,10 +82,7 @@ export function extractContourGroups(
       area = Math.abs(area / 2);
       if (area < minArea) continue;
 
-      const exterior = simplifyContour(
-        exteriorRing.map(p => ({ x: p[0], y: p[1] })),
-        0.3
-      );
+      const exterior = closedRing(exteriorRing, simplifyPx);
       if (exterior.length < 3) continue;
 
       const holes: Point[][] = [];
@@ -117,10 +97,7 @@ export function extractContourGroups(
         }
         holeArea = Math.abs(holeArea / 2);
         if (holeArea < minArea) continue;
-        const hole = simplifyContour(
-          holeRing.map(p => ({ x: p[0], y: p[1] })),
-          0.3
-        );
+        const hole = closedRing(holeRing, simplifyPx);
         if (hole.length >= 3) {
           holes.push(hole);
         }
@@ -140,25 +117,11 @@ export function extractContourGroups(
   return groups;
 }
 
-function simplifyContour(points: Point[], epsilon: number = 0.7): Point[] {
-  if (points.length < 3) return points;
-  let maxDist = 0, splitIdx = 0;
-  for (let i = 1; i < points.length; i++) {
-    const d = Math.sqrt(Math.pow(points[i].x - points[0].x, 2) + Math.pow(points[i].y - points[0].y, 2));
-    if (d > maxDist) { maxDist = d; splitIdx = i; }
-  }
-  if (splitIdx === 0) return points;
-  const half1 = simplifyPoints(points.slice(0, splitIdx + 1), epsilon);
-  const half2 = simplifyPoints(points.slice(splitIdx), epsilon);
-  let result = half1.slice(0, half1.length - 1).concat(half2);
-  if (result.length > 0) {
-    const first = result[0];
-    const last = result[result.length - 1];
-    if (first.x !== last.x || first.y !== last.y) {
-      result.push({ x: first.x, y: first.y });
-    }
-  }
-  return result;
+/** d3 等值线环 → 精简后的闭合点列（末点补回首点，保持原输出契约）*/
+function closedRing(ring: number[][], simplifyPx: number): Point[] {
+  const out = simplifyRing(ring.map(p => ({ x: p[0], y: p[1] })), { epsilon: simplifyPx });
+  if (out.length > 0) out.push({ x: out[0].x, y: out[0].y });
+  return out;
 }
 
 export function getMinAreaRect(points: Point[]): Rect | null {

@@ -1,0 +1,110 @@
+/**
+ * 轮廓锚点精简断言（GB-19 · 用户 2026-11-26 选 1a/4a/5a）
+ *
+ * 运行：npx esbuild scripts/assert-contour-simplify.ts --bundle --platform=node --format=esm \
+ *         --outfile=scripts/assert-contour-simplify.mjs --alias:@=./src && node scripts/assert-contour-simplify.mjs
+ *
+ * 数据：scripts/fixtures/contour-rings-real.json —— 后端 uploads 里 3 张真实纸样抠图，
+ *       用项目蒙版 + 等值线原样跑出的 5 条**精简前**原始环（小数点后 3 位）。
+ * 基线：旧实现（vision 私有 RDP ε=0.3px）在这 5 条上合计 1767 个锚点（GB-19 原型实测）。
+ */
+import { readFileSync } from "node:fs";
+import { DEFAULT_SIMPLIFY_PX, signedAreaOf, simplifyPolyline, simplifyRing, type Pt } from "../src/app/editor/business/contour/algo/simplify";
+import { getMinAreaRect } from "../src/app/editor/business/contour/algo/vision";
+
+let pass = 0;
+const fails: string[] = [];
+const ok = (name: string, cond: boolean, detail = "") => {
+    if (cond) pass += 1;
+    else fails.push(`${name}${detail ? `\n    ${detail}` : ""}`);
+};
+
+const fixture = JSON.parse(readFileSync(new URL("./fixtures/contour-rings-real.json", import.meta.url), "utf8")) as {
+    rings: Array<{ img: string; ring: Array<[number, number]> }>;
+};
+const OLD_TOTAL = 1767;
+
+const segDist = (p: Pt, a: Pt, b: Pt) => {
+    const dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy;
+    const t = l ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l)) : 0;
+    return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+};
+const ringDist = (p: Pt, r: Pt[]) => {
+    let m = Infinity;
+    for (let i = 0; i < r.length; i++) m = Math.min(m, segDist(p, r[i], r[(i + 1) % r.length]));
+    return m;
+};
+const densify = (r: Pt[]) => {
+    const o: Pt[] = [];
+    for (let i = 0; i < r.length; i++) {
+        const a = r[i], b = r[(i + 1) % r.length];
+        const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y)));
+        for (let k = 0; k < n; k++) o.push({ x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n });
+    }
+    return o;
+};
+const hausdorff = (a: Pt[], b: Pt[]) => {
+    let m = 0;
+    for (const p of densify(a)) m = Math.max(m, ringDist(p, b));
+    for (const p of densify(b)) m = Math.max(m, ringDist(p, a));
+    return m;
+};
+/** 按原环最小外接矩形的角度摆正后比外接框（两条环用同一角度，只比尺寸变化）*/
+const boxIn = (r: Pt[], deg: number) => {
+    const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of r) {
+        const x = p.x * c - p.y * s, y = p.x * s + p.y * c;
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    return { L: Math.max(x1 - x0, y1 - y0), S: Math.min(x1 - x0, y1 - y0) };
+};
+
+/* ── 1 真实数据 ── */
+let total = 0;
+for (const [i, { img, ring }] of fixture.rings.entries()) {
+    const raw = ring.map(([x, y]) => ({ x, y }));
+    const out = simplifyRing(raw);
+    total += out.length;
+    const a0 = Math.abs(signedAreaOf(raw.slice(0, -1)));
+    const da = (Math.abs(signedAreaOf(out)) / a0 - 1) * 100;
+    const h = hausdorff(raw.slice(0, -1), out);
+    const deg = getMinAreaRect(raw)!.angle;
+    const b0 = boxIn(raw, deg), b1 = boxIn(out, deg);
+    const tag = `${img}#${i}`;
+    ok(`1.${i}a ${tag} 面积不变（|Δ| ≤ 0.01%）`, Math.abs(da) <= 0.01, `Δ=${da.toFixed(4)}%`);
+    ok(`1.${i}b ${tag} 最大偏差 ≤ ε+0.6px`, h <= DEFAULT_SIMPLIFY_PX + 0.6, `h=${h.toFixed(2)}`);
+    ok(`1.${i}c ${tag} 外接框变化 ≤ 1px（远小于 ±3mm）`, Math.abs(b1.L - b0.L) <= 1 && Math.abs(b1.S - b0.S) <= 1, `ΔL=${(b1.L - b0.L).toFixed(2)} ΔS=${(b1.S - b0.S).toFixed(2)}`);
+    ok(`1.${i}d ${tag} 绕向不变`, Math.sign(signedAreaOf(out)) === Math.sign(signedAreaOf(raw)));
+    ok(`1.${i}e ${tag} 不含首尾重复点`, !(out[0].x === out[out.length - 1].x && out[0].y === out[out.length - 1].y));
+}
+ok("1.9 锚点合计较旧实现减少 ≥ 75%", total <= OLD_TOTAL * 0.25, `${OLD_TOTAL} → ${total}（−${((1 - total / OLD_TOTAL) * 100).toFixed(1)}%）`);
+console.log(`  真实 5 条：锚点 ${OLD_TOTAL} → ${total}（−${((1 - total / OLD_TOTAL) * 100).toFixed(1)}%）`);
+
+/* ── 2 边界 ── */
+const rect: Pt[] = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }, { x: 0, y: 50 }];
+ok("2.1 4 点矩形原样（不再能简）", JSON.stringify(simplifyRing(rect)) === JSON.stringify(rect));
+const tri: Pt[] = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 10 }];
+ok("2.2 三角形原样", simplifyRing(tri).length === 3);
+/* 台阶边：0.5px 锯齿的 200×100 矩形 → 应回到 ≈4 角，面积不变 */
+const stair: Pt[] = [];
+for (let x = 0; x < 200; x += 1) stair.push({ x, y: x % 2 ? 0.5 : 0 });
+for (let y = 0; y < 100; y += 1) stair.push({ x: 200 + (y % 2 ? 0.5 : 0), y });
+for (let x = 200; x > 0; x -= 1) stair.push({ x, y: 100 + (x % 2 ? 0.5 : 0) });
+for (let y = 100; y > 0; y -= 1) stair.push({ x: x0(y), y });
+function x0(y: number) { return y % 2 ? -0.5 : 0; }
+const st = simplifyRing(stair);
+ok("2.3 锯齿矩形 → ≤ 8 个锚点", st.length <= 8, `${stair.length} → ${st.length}`);
+ok("2.4 锯齿矩形面积不变", Math.abs(Math.abs(signedAreaOf(st)) / Math.abs(signedAreaOf(stair)) - 1) < 1e-4);
+ok("2.5 ε 调大 → 锚点不增", simplifyRing(fixture.rings[0].ring.map(([x, y]) => ({ x, y })), { epsilon: 3 }).length <= simplifyRing(fixture.rings[0].ring.map(([x, y]) => ({ x, y }))).length);
+ok("2.6 首尾重复点输入等价", simplifyRing([...rect, rect[0]]).length === 4);
+ok("2.7 keepArea:false 不回正", Math.abs(signedAreaOf(simplifyRing(stair, { keepArea: false })) - signedAreaOf(stair)) > 1e-6);
+const line = simplifyPolyline([{ x: 0, y: 0 }, { x: 5, y: 0.2 }, { x: 10, y: 0 }]);
+ok("2.8 开放折线首尾必留、小抖动去掉", line.length === 2 && line[0].x === 0 && line[1].x === 10);
+/* 长折线不爆栈（迭代版 RDP）*/
+const longRing: Pt[] = Array.from({ length: 200000 }, (_, i) => ({ x: Math.cos((i / 200000) * Math.PI * 2) * 5000, y: Math.sin((i / 200000) * Math.PI * 2) * 5000 }));
+ok("2.9 20 万点圆不爆栈", simplifyRing(longRing).length > 10);
+
+console.log(`\n轮廓锚点精简：${pass} 通过 / ${fails.length} 失败`);
+for (const f of fails) console.log(`  ✗ ${f}`);
+if (fails.length) process.exit(1);

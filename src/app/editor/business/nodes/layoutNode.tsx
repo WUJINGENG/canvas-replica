@@ -42,6 +42,7 @@ import { BizBlock as Block } from "./BizBlock";
 import { CONTOUR_ICONS } from "./contourIcons";
 import { businessOf, withBusiness, type BusinessLayoutParams, type BusinessLayoutContainer, type BusinessLayoutPartOverride, type BusinessLayoutRotation } from "../types";
 import { sizeCheckText } from "../contour/export/geometry";
+import { simplifyRing } from "../contour/algo/simplify";
 import { BOARD_PRESETS, bucketParamsOf, layoutTimeLimitSec, paramSourceText, timePresetForKey, timePresetsOf } from "../layout/params";
 import { ASSIGNABLE_KINDS, bucketSpecText, materialLabelOf, type MaterialKind } from "../layout/materialRules";
 import { isExcluded, toggleExcluded, isRowPicked, toggleRowPicked, setBucketRows, invertBucketRows, pickedRowCount, isBucketFiltered, type RowSelection } from "../layout/buckets";
@@ -386,12 +387,15 @@ export function LayoutNode({ node }: NodeBodyProps) {
                「左下角 = (0,0)」才交给引擎，零件坐标就落在这个原点坐标系里。
                DXF 里的绝对坐标（如 x=1000..4000）若原样存，画布轮廓会与零件整体错开一个偏移量
                —— 这就是"画布整个乱了"的根因。 */
+            /* ★ GB-19（用户 2026-11-26 选 5a）：皮张轮廓与自动提取同一个精简函数（单位 mm，默认 ε=1mm、面积回正），
+               不另写一份；面积保持不变，点数只影响画布与求解速度。 */
+            const simplified = simplifyRing(biggest.points.map(([x, y]) => ({ x, y }))).map((p) => [p.x, p.y] as [number, number]);
             patchContainers([
                 ...containers,
-                { label, path: file.name, points: normalizePolygonToOrigin(biggest.points) },
+                { label, path: file.name, points: normalizePolygonToOrigin(simplified) },
             ]);
             setContainerNotice(
-                `已导入：${biggest.points.length} 个点、面积 ${(biggest.areaMm2 / 1e6).toFixed(3)} m²（取最大轮廓）`,
+                `已导入：${simplified.length} 个点（原 ${biggest.points.length}）、面积 ${(biggest.areaMm2 / 1e6).toFixed(3)} m²（取最大轮廓）`,
             );
         } catch (e) {
             setContainerNotice(`解析失败：${e instanceof Error ? e.message : String(e)}`);
