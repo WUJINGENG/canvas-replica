@@ -6,17 +6,17 @@
  *   · exportContourDxf 打包（单文件直出 / 多文件 fflate ZIP）+ 另存为
  *
  * 排布（源项目 ImageProcessor.tsx:4011-4090 同口径）：
- *   · 每条轮廓一行，件数 copyCount 份横向排开，间距 = 1.3 × 件宽
+ *   · 每条轮廓一行，件数份横向排开（已绑定 = 行合计，未绑定 = 卡上数量），间距 = 1.3 × 件宽
  *   · 行距：rowY -= max(上一行高, 本行高) × 1.5；行高下限 = min(物理宽高) × 0.2
  *   · 行的累计是**全局**的（所有桶共用一个 rowY），各桶文件里的件位置与源项目一致
  *
  * 边界（详见 docs/轮廓卡导出DXF-设计方案.md §6）：
  *   · visible === false → 跳过（与排版 contourToPart 同口径）
  *   · 点 <3 / 外接框退化 → 跳过（几何无效）
- *   · 物理宽或高 ≤0 → 跳过（像素当 mm 导出会产出尺寸错误的 CAD 文件）
+ *   · 既没校准、也没有参考尺寸 → 跳过（像素当 mm 导出会产出尺寸错误的 CAD 文件）
  *   · partName 空 → 归 parts 桶
  *   · 未绑定行 → 照常导出，只计数提示
- *   · 长短边缩放偏差 > 2% → 照常导出（外框一致是硬口径），提示里点名
+ *   · 几何尺寸与行尺寸超出容差 → 照常按几何导出，提示里点名（几何是尺寸唯一来源，GB-16）
  *
  * ⚠ 只读：不写节点、不触发 flow、不影响排版卡与用量账本。
  * ⚠ 本文件含中文，必须以 UTF-8 保存（2026-11-25 曾被按 GBK 误读再存成 UTF-8，整文件乱码）。
@@ -24,7 +24,7 @@
 import { zipSync } from "fflate";
 import type { ContourData } from "../algo/contourPipeline";
 import { buildDxfBytes, polylineEntityCount, type DxfPolyline, type DxfText } from "./dxfWrite";
-import { contourToExportShape, type ShapeFailReason } from "./geometry";
+import { partShapeOf, sizeCheckText, type PartShapeOptions, type ShapeFailReason, type SizeCheck } from "./geometry";
 import { annotationLines, annotationPositions, textHeightOf, type AreaUnit } from "./annotate";
 import { bucketKeyOf, fileBaseOf, layerNameOf, uniqueFileName, zipFileNameOf } from "./naming";
 import { gbkMissingChars } from "./gbk";
@@ -36,14 +36,12 @@ export const SKIP_LABEL: Record<SkipReason, string> = {
     hidden: "已隐藏",
     noGeometry: "点数不足",
     degenerate: "几何退化",
-    uncalibrated: "未填物理尺寸",
+    uncalibrated: "没有尺寸（未校准、无行尺寸）",
 };
 
 /** 原版 sparrow 导入上限（源项目实测报错原文 "DXF exceeds 10,000 entities including vertices."）*/
 export const SPARROW_ENTITY_LIMIT = 10000;
 
-/** 长短边缩放偏差超过它就在导出提示里点名（用户 2026-11-25 定：2%）*/
-export const STRETCH_WARN = 0.02;
 
 export type ExportFile = {
     fileName: string;
@@ -60,15 +58,23 @@ export type ExportPlan = {
     skipped: Array<{ id: string; name: string; reason: SkipReason }>;
     /** 导出了但没绑定用料表行的条数（只提示）*/
     unbound: number;
-    /** 被非等比拉伸超过 STRETCH_WARN 的轮廓（stretch = |长边比/短边比 − 1|）*/
-    stretched: Array<{ id: string; name: string; stretch: number }>;
+    /** 几何尺寸与参考尺寸（行 / 卡上）超出容差的轮廓 */
+    sizeMismatch: Array<{ id: string; name: string; check: SizeCheck }>;
     /** 写成 '?' 的字符（去重）*/
     gbkMissing: string[];
     /** 单文件 = 该 .dxf；多文件 = 型号.zip；无文件 = "" */
     downloadName: string;
 };
 
-export type ExportContext = { modelNumber?: string; areaUnit?: AreaUnit };
+export type ExportContext = {
+    modelNumber?: string;
+    areaUnit?: AreaUnit;
+    /**
+     * 每条轮廓的形状参数（本图校准 + 参考尺寸）与件数 —— 由轮廓卡按「帧校准 + 绑定行」给出。
+     * 缺省 = 卡上宽高当参考、卡上数量当件数（断言 / 未接表时）。
+     */
+    partOf?: (c: ContourData) => { opts: PartShapeOptions; qty: number };
+};
 
 type Bucket = { key: string; polylines: DxfPolyline[]; texts: DxfText[]; contours: number; pieces: number };
 
@@ -76,7 +82,7 @@ export function planContourDxf(contours: readonly ContourData[], ctx: ExportCont
     const unit: AreaUnit = ctx.areaUnit === "ft2" ? "ft2" : "m2";
     const buckets = new Map<string, Bucket>();
     const skipped: ExportPlan["skipped"] = [];
-    const stretched: ExportPlan["stretched"] = [];
+    const sizeMismatch: ExportPlan["sizeMismatch"] = [];
     const missing = new Set<string>();
     let unbound = 0;
 
@@ -89,13 +95,14 @@ export function planContourDxf(contours: readonly ContourData[], ctx: ExportCont
             skipped.push({ id: c.id, name: layer, reason: "hidden" });
             return;
         }
-        const res = contourToExportShape(c);
+        const part = ctx.partOf?.(c) ?? { opts: {}, qty: Math.max(1, Math.round(Number(c.copyCount) || 1)) };
+        const res = partShapeOf(c, part.opts);
         if (!res.ok) {
             skipped.push({ id: c.id, name: layer, reason: res.reason });
             return;
         }
         const shape = res.shape;
-        if (shape.stretch > STRETCH_WARN) stretched.push({ id: c.id, name: layer, stretch: shape.stretch });
+        if (shape.check && !shape.check.ok) sizeMismatch.push({ id: c.id, name: layer, check: shape.check });
         if (!String(c.partRowId ?? "").trim()) unbound += 1;
 
         const key = bucketKeyOf(c);
@@ -106,17 +113,15 @@ export function planContourDxf(contours: readonly ContourData[], ctx: ExportCont
         }
         b.contours += 1;
 
-        const physW = Number(c.physicalWidth) || 0;
-        const physH = Number(c.physicalHeight) || 0;
-        const containerH = Math.max(shape.hMm, Math.min(physW, physH) * 0.2);
+        const containerH = Math.max(shape.hMm, Math.min(shape.wMm, shape.hMm) * 0.2);
         if (prevContainerH > 0) rowY -= Math.max(prevContainerH, containerH) * 1.5;
         prevContainerH = containerH;
 
-        const cnt = Math.max(1, Math.round(Number(c.copyCount) || 1));
-        const lines = annotationLines(c, layer, shape, unit);
+        const cnt = Math.max(1, Math.round(part.qty) || 1);
+        const lines = annotationLines(c, layer, shape, cnt, unit);
         for (const t of lines) for (const ch of gbkMissingChars(t)) missing.add(ch);
         for (const ch of gbkMissingChars(layer)) missing.add(ch);
-        const height = textHeightOf(physW, physH);
+        const height = textHeightOf(shape.wMm, shape.hMm);
         const local = annotationPositions(shape.centroid, height, lines.length);
 
         for (let copy = 0; copy < cnt; copy++) {
@@ -143,7 +148,7 @@ export function planContourDxf(contours: readonly ContourData[], ctx: ExportCont
     }));
 
     const downloadName = files.length === 0 ? "" : files.length === 1 ? files[0].fileName : zipFileNameOf(ctx.modelNumber);
-    return { files, skipped, unbound, stretched, gbkMissing: [...missing], downloadName };
+    return { files, skipped, unbound, sizeMismatch, gbkMissing: [...missing], downloadName };
 }
 
 /** 导出结果的一句话（卡片 notice 用）*/
@@ -158,11 +163,10 @@ export function planSummary(plan: ExportPlan): string {
         parts.push(`跳过：${[...by].map(([r, n]) => `${SKIP_LABEL[r]} ${n}`).join("、")}`);
     }
     if (plan.unbound) parts.push(`未绑定行 ${plan.unbound}`);
-    if (plan.stretched.length) {
-        const top = [...plan.stretched].sort((a, b) => b.stretch - a.stretch);
-        const list = top.slice(0, 3).map((s) => `${s.name} ${(s.stretch * 100).toFixed(1)}%`).join("、");
+    if (plan.sizeMismatch.length) {
+        const list = plan.sizeMismatch.slice(0, 2).map((s) => `${s.name}（${sizeCheckText(s.check)}）`).join("、");
         parts.push(
-            `⚠ ${plan.stretched.length} 条按卡上宽高被拉伸（${list}${top.length > 3 ? " 等" : ""}）：外框已与宽×高一致，形状有变形，请核对宽/高 mm`,
+            `⚠ ${plan.sizeMismatch.length} 条几何尺寸与行尺寸超出容差：${list}${plan.sizeMismatch.length > 2 ? " 等" : ""}，已按几何导出，请核对轮廓或行`,
         );
     }
     if (plan.gbkMissing.length) parts.push(`${plan.gbkMissing.length} 个字无法写入（已写成 ?）`);

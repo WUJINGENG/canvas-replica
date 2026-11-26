@@ -42,6 +42,7 @@ import { BizBlock as Block } from "./BizBlock";
 import { CONTOUR_ICONS } from "./contourIcons";
 import { businessOf, withBusiness, type BusinessLayoutParams, type BusinessLayoutContainer } from "../types";
 import { layoutModelOf } from "../flow/queries";
+import { sizeCheckText } from "../contour/export/geometry";
 import { BOARD_PRESETS, DEFAULT_LAYOUT_PARAMS, layoutTimeLimitSec, timePresetForKey, timePresetsOf } from "../layout/params";
 import { isExcluded, toggleExcluded, isRowPicked, toggleRowPicked, setBucketRows, invertBucketRows, pickedRowCount, isBucketFiltered, type RowSelection } from "../layout/buckets";
 import { LayoutStage } from "../layout/LayoutStage";
@@ -1018,19 +1019,23 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                     <div className="contour-layers layout-parts-list" {...V}>
                                         {pickerGroup.parts.map((part) => {
                                             const picked = isRowPicked(rowSel, pickerGroup.key, part.rid);
+                                            /* ★ GB-16 几何 vs 行尺寸超出容差：标黄 + 写明差多少（照常可排）*/
+                                            const sizeWarn = part.sizeCheck && !part.sizeCheck.ok ? sizeCheckText(part.sizeCheck) : "";
                                             return (
                                             <div
                                                 key={part.rid}
-                                                className={`layout-part-row${part.points ? "" : " is-missing"}${picked ? "" : " is-off"}`}
+                                                className={`layout-part-row${part.points ? "" : " is-missing"}${sizeWarn ? " is-size-warn" : ""}${picked ? "" : " is-off"}`}
                                                 title={
                                                     picked
                                                         ? part.points
-                                                            ? `${part.name || "(未命名)"} · ${part.size || "无尺寸"} · 勾上=参与本次排样与反写`
+                                                            ? `${part.name || "(未命名)"} · ${part.size || "无尺寸"}${sizeWarn ? ` · ${sizeWarn}（按几何排；去轮廓卡修轮廓或改行）` : ""} · 勾上=参与本次排样与反写`
                                                             : `${part.name || "(未命名)"} · 缺几何（${
                                                                   part.missingReason === "hidden"
                                                                       ? "绑定的轮廓被隐藏，在轮廓卡里取消隐藏即可"
                                                                       : part.missingReason === "unbound"
                                                                         ? "没有轮廓绑定这一行，去轮廓卡「绑定行」里选上"
+                                                                        : part.missingReason === "uncalibrated"
+                                                                          ? "本图没校准、这行也没有尺寸，不知道多大；在轮廓卡校准或给这行填尺寸"
                                                                         : "名称没对上 DXF"
                                                               }）`
                                                         : `${part.name || "(未命名)"} · 未勾选 → 本次不排、不反写`
@@ -1071,7 +1076,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                                     )}
                                                 </span>
                                                 <b {...V}>{part.name || "(未命名)"}</b>
-                                                <em {...V}>{part.size || "—"}</em>
+                                                <em {...V}>{`${part.size || "—"}${sizeWarn ? " ⚠" : ""}`}</em>
                                                 <span {...V}>×{part.qty}</span>
                                             </div>
                                             );

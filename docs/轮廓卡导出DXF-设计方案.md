@@ -7,9 +7,9 @@
 
 | # | 口径 | 实现 |
 |---|---|---|
-| Q1 缩放 | **长短边分别缩放，外框 = 卡上宽×高 mm** | `geometry.ts`：按折线最小外接矩形旋正 → 量**旋正后实测外接框**（不用 `c.rect`，它只按锚点算、曲线鼓出部分不在内，会让导出件偏大）→ 长边→物理长、短边→物理短 |
-| Q1′ 拉伸提示 | 长短边比偏差 > **2%** 在导出提示里点名 | `ExportShape.stretch = |scaleLong/scaleShort − 1|`；`planSummary` 列前 3 条 |
-| Q4 未标定 | 跳过 + 提示 | `reason: "uncalibrated"` |
+| Q1 缩放 | ~~长短边分别缩放，外框 = 卡上宽×高 mm~~ → **GB-16（2026-11-26）改为：摆正 → 外接框 → 等比出 mm**（本图校准优先，否则按行尺寸长边定比例）；行尺寸只核对 | `geometry.ts partShapeOf`：按最小外接矩形旋正 → 量旋正后实测外接框 → 等比缩放；**排版与导出共用这一个实现** |
+| Q1′ 尺寸核对 | ~~拉伸 > 2% 提示~~ → 几何与行尺寸差超过 **max(±2%, ±3mm)**（长对长、短对短）在导出提示里点名，照常按几何导出 | `PartShape.check`（`checkSize`）；`planSummary` 列前 2 条 |
+| Q4 未标定 | 既没校准本图、也没有参考尺寸（行 / 卡上）→ 跳过 + 提示 | `reason: "uncalibrated"` |
 | Q5 范围 | 全部帧 | `allContours(frames)` |
 | Q2/Q3 | 按名称分桶；Area 不扣孔 | 照源 |
 
@@ -45,7 +45,7 @@
 | 项 | 新项目 | 影响 |
 |---|---|---|
 | 轮廓数据 | `contourNode` 多帧 `frames[].contours[]`，字段 `label/partName/partRowId/partCategory/sizeText/copyCount/physicalWidth/physicalHeight/holes/visible/rect/cornerRadius` 与源同名 | 可直接复用 |
-| 几何换算 | `layout/contourParts.ts`：贝塞尔 **4 段**采样、**只按宽度等比缩放**、**不处理孔、不处理圆角、不旋正** | ⚠ 与源导出口径**不同**，不能直接拿来导 DXF |
+| 几何换算 | ~~`layout/contourParts.ts`（4 段采样、只按宽缩放、不处理孔/圆角/旋正）~~ **GB-16 已删**，排版改用 `geometry.partShapeOf` | — |
 | 型号 | 画布级 `CanvasDoc.modelNumber`（`business/types.ts:17,97`），BOM 导出已在用 | 用于 ZIP 名 |
 | 依赖 | 已有 `fflate`（bomExport 在用），无 GBK 编码器、无 DXF 写出器、无 saveBlobAs | 需新增两个纯模块 |
 | 按钮区 | 卡底 `contour-footer-actions`：提取轮廓 / 生成轮廓 / 自动·手动 | 导出按钮加在这里 |
@@ -73,7 +73,7 @@ contourNode.tsx  ──(点「导出 DXF」)──▶ business/contour/export/ex
 
 **原则**
 - 全部是**纯函数**（除 saveBlobAs），可在 esbuild 断言里直接测；按钮只调 `exportContourDxf(frames, ctx)`。
-- **不改 `layout/contourParts.ts`**：排版几何口径（4 段、只按宽缩放）牵涉已落库的利用率和用量账本，改了会让历史结果漂移。导出用自己的高保真几何，两条路各自明确口径，在文件头互相登记差异。
+- ~~不改 `layout/contourParts.ts`~~ **GB-16 已改口**：两套几何让排版与导出尺寸不一致（斜放件、圆角件、高不对都查不出），用户定「几何是尺寸唯一来源」→ 删 contourParts，排版与导出共用 `partShapeOf`。代价：已有排版结果的几何会变，需要重排（P4 过期判定会标出来）。
 - 导出是**只读动作**：不写节点数据、不触发 flow 传播、不影响排版卡。
 
 ### 3.1 模块职责与接口
@@ -176,7 +176,7 @@ export async function exportContourDxf(frames, ctx): Promise<{ ok; canceled?; pl
 - `areaUnit`：先查轮廓参数（新 `contourPipeline.ts:173` 有 `areaUnit`），取卡片参数，缺省 `m2`。
 
 **不动（显式声明）**
-- `layout/contourParts.ts`、排版卡、用量账本、flow derivers：导出是只读旁路。
+- 排版卡、用量账本、flow derivers：导出是只读旁路（GB-16 起与排版共用几何函数，但导出仍不写节点）。
 - 后端：纯前端完成（源也是前端）；不新增接口。
 - 不移植源的「送待排箱 / 切片 / 反查 rid / 已导出标记」：新项目没有这些消费者，搬过来就是死代码。
 

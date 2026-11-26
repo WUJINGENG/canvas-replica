@@ -86,20 +86,6 @@ export function contourSizeText(contour: Pick<ContourData, "physicalWidth" | "ph
 }
 
 /**
- * 最小外接矩形尺寸文案（底图像素）。
- *
- * 为什么单独给一个：用户 2026-11-08 要"看得见最小外接矩形" ——
- * 提取出来的真实尺寸（mm）对应的就是**最小外接矩形**的宽高，不是轴对齐包围盒。
- * rect 由 points 派生（见 writeback），这里只负责把数字摆出来。
- */
-export function contourRectText(contour: ContourData): string {
-    const rect = (contour as { rect?: { width?: number; height?: number } | null }).rect;
-    const w = Number(rect?.width) || 0;
-    const h = Number(rect?.height) || 0;
-    if (w <= 0 || h <= 0) return "—";
-    return `${Math.round(w * 10) / 10} × ${Math.round(h * 10) / 10} px`;
-}
-/**
  * 删一条轮廓，并算出删完之后该选中谁。
  *
  * 规则（源项目 removeContour，避免"删掉当前选中后界面空白"）：

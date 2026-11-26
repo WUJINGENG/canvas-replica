@@ -1594,6 +1594,32 @@
     font-size: 9px;
     font-style: normal;
 }
+/* ★ GB-16 几何尺寸核对：超容差标黄、不知道多大标红 */
+.contour-meta > b.warn {
+    color: var(--warn);
+}
+.contour-meta > b.bad {
+    color: var(--danger);
+}
+/* ★ GB-16 本图校准：一行「长边 [mm] 按这条校准 / 清除」*/
+.contour-calib {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 0 0;
+    color: var(--ink-faint);
+    font-size: 9px;
+}
+.contour-calib > input {
+    width: 64px;
+}
+.contour-calib > b {
+    overflow: hidden;
+    color: var(--ink-soft);
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 
 /* ── 轮廓列表 ── */
 .contour-layers {
@@ -2293,6 +2319,10 @@
 .layout-part-row.is-missing > em {
   color: var(--danger);
   opacity: 0.75;
+}
+/* ★ GB-16 几何尺寸与行尺寸超出容差：标黄，照常可排（几何是尺寸唯一来源）*/
+.layout-part-row.is-size-warn > em {
+  color: var(--warn);
 }
 
 /* ══════════ 排版画布（business/layout/LayoutStage.tsx）══════════

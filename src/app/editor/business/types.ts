@@ -312,6 +312,13 @@ export type BusinessContourFrame = {
     } | null;
     /** 本帧的自动拉直统计 */
     alignSummary?: { aligned: number; rotated: number; skipped: number } | null;
+    /**
+     * ★ GB-16 本图手动校准（一张图一个比例，用户 2026-11-26 定）。
+     *   用户指定某条轮廓摆正后的长边实际 mm → mmPerPx（contour/export/geometry.calibrationOf 算）。
+     *   有它：本图所有轮廓按它出真实尺寸，行尺寸宽高都只做核对；没有：按行尺寸长边定比例。
+     *   contourId/longMm 只为界面回显「按哪条量的」；计算只读 mmPerPx。
+     */
+    calibration?: { mmPerPx: number; contourId: string; longMm: number } | null;
 };
 
 /**

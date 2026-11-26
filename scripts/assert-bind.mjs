@@ -83,7 +83,7 @@ eq("解除绑定只清身份、保留已写入数据", /patchOne\(active\.id, \{
 console.log("\n── 五、未绑定不进排样（删名称回退）──");
 {
     /* 轮廓那段循环里，不该再往 geoByName 写（起点必须是**调用处**，不是 import）*/
-    const segStart = queries.indexOf("contoursToParts(payload");
+    const segStart = queries.indexOf("for (const c of payload.contours ?? [])");
     eq("找到轮廓几何段（起点正确）", segStart > 0, true, "queries.ts");
     const contourSeg = queries.slice(segStart, segStart + 2400);
     eq("轮廓来源不再写 geoByName（无名称回退）", /geoByName\.set/.test(contourSeg), false, "queries.ts 轮廓段");

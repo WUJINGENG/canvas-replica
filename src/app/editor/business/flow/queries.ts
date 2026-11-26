@@ -32,7 +32,9 @@ import {
     LAYOUT_ROW_PORTS,
     type FlowSource,
 } from "./source";
-import { contoursToParts } from "../layout/contourParts";
+import { partShapeOf, type SizeCheck } from "../contour/export/geometry";
+import { rowSizeRefOf } from "../contour/row-binding";
+import type { ContourData } from "../contour/algo/contourPipeline";
 import { SOURCE_PRODUCERS } from "./producers";
 
 /** 某节点当前的全部上游原始数据 */
@@ -297,11 +299,17 @@ export type LayoutPart = {
     pieceKey?: string;
     /**
      * ★ 2026-11-24 缺几何的原因（points 为 null 时才有）—— 给红点提示用，不参与任何计算。
-     *   hidden  = 有轮廓绑着这一行，但轮廓被隐藏（contourToPart 丢弃 visible=false）
+     *   hidden  = 有轮廓绑着这一行，但轮廓被隐藏（隐藏的轮廓不进排样）
      *   unbound = 几何来自轮廓，但没有轮廓绑定这一行
      *   noMatch = 只有 DXF，按「子部件名称」没对上
+     *   uncalibrated = ★ GB-16 绑着轮廓，但本图没校准、行里也读不出尺寸 → 不知道多大，不能排（绝不把像素当 mm）
      */
-    missingReason?: "hidden" | "unbound" | "noMatch";
+    missingReason?: "hidden" | "unbound" | "noMatch" | "uncalibrated";
+    /**
+     * ★ GB-16 几何尺寸与行尺寸的核对（只有轮廓几何才有；DXF 本身就是 mm，不核对）。
+     *   超出容差只**标出来**，照常按几何排（几何是尺寸唯一来源）。
+     */
+    sizeCheck?: SizeCheck | null;
 };
 
 /**
@@ -412,7 +420,7 @@ export function layoutModelOf(
      *   而每条轮廓都记着它绑定的**核对表行身份**（partRowId，见 contour/row-binding.ts），
      *   用它匹配才是可靠的（而且断线时 deriver 会清掉 partRowId，天然的失效机制）。
      */
-    const geoByRid = new Map<string, { points: Array<[number, number]>; pieceKey?: string }>();
+    const geoByRid = new Map<string, { contour: ContourData; mmPerPx: number }>();
     let sawDxf = false;
     let sawContour = false;
     /** ★ 2026-11-16：未绑定行身份的轮廓条数（它们不参与排样，必须报给界面）*/
@@ -431,55 +439,35 @@ export function layoutModelOf(
             if ((payload.parts ?? []).length) sawDxf = true;
         } else if (s.sourceKind === "parts") {
             /*
-             * ★ 2026-11-11 补齐（用户：「轮廓节点到排版节点」这条链原来是断的）。
-             *
-             * 轮廓的几何是**贝塞尔锚点 + 图片坐标(y 向下) + 像素**，
-             * 排样要的是**折线 + 数学坐标(y 向上) + mm**。
-             * 三步换算逐条搬源项目 wood-layout/contourParts.js（见 layout/contourParts.ts）：
-             *   ① 贝塞尔离散 ② y 翻转 ③ 按 physicalWidth 缩放
-             * 换算好之后按**零件名**（partName ↔ 核对表「子部件名称」列）进索引，
-             * 与 DXF 那条路同一个键，于是"轮廓也能真的排出来"。
+             * ★ GB-16 轮廓 → 零件：这里**只建索引**（行身份 → 轮廓 + 本图校准），
+             *   真实 mm 形状在下面按行算 —— 不校准时比例要用**这一行的尺寸**定（contour/export/geometry.partShapeOf，
+             *   与导出 DXF、轮廓卡核对同一个函数；旧的 layout/contourParts 按宽缩放那套已删）。
              */
-            const payload = s.payload as {
-                contours?: Array<{
-                    id?: string;
-                    label?: string;
-                    points?: unknown[];
-                    physicalWidth?: number;
-                    physicalHeight?: number;
-                    copyCount?: number;
-                    partName?: string;
-                    partCategory?: string;
-                    sizeText?: string;
-                    visible?: boolean;
-                }>;
-            };
-            for (const c of payload.contours ?? []) {
-                const hid = String((c as { partRowId?: string }).partRowId ?? "").trim();
-                if (c?.visible === false && hid) hiddenRids.add(hid);
-            }
-            const parts = contoursToParts(payload.contours as never);
+            const payload = s.payload as { mmPerPx?: number; contours?: ContourData[] };
+            const mmPerPx = Number(payload.mmPerPx) || 0;
             let unboundHere = 0;
-            for (const part of parts) {
-                if (part.points.length < 3) continue;
-                /* 行身份索引：核对表行的 rid → 这条轮廓的几何（唯一可靠匹配）*/
-                const rid = String(part.partRowId ?? "").trim();
-                if (rid && !geoByRid.has(rid)) geoByRid.set(rid, { points: part.points });
+            let seen = 0;
+            for (const c of payload.contours ?? []) {
+                if (!c) continue;
+                const rid = String(c.partRowId ?? "").trim();
+                if (c.visible === false) {
+                    if (rid) hiddenRids.add(rid);
+                    continue; // 页面上隐藏的不参与排样
+                }
+                if (!Array.isArray(c.points) || c.points.length < 3) continue;
+                seen += 1;
+                /* 行身份索引：核对表行的 rid → 这条轮廓（唯一可靠匹配）*/
+                if (rid && !geoByRid.has(rid)) geoByRid.set(rid, { contour: c, mmPerPx });
                 /*
-                 * ★ 2026-11-16 口径定稿（用户选「严」）：**轮廓不再按名称回退进排样。**
-                 *   原来这里有一条 `geoByName.set(part.pieceName)` 兜底，后果是：
-                 *     用户在部件区手填「物料」文本 → 名称撞上表里的子部件名称 → 排版能排出来，
-                 *     但 partRowId 仍然是空的 —— **看起来绑好了，实际没绑**。
-                 *     而且 aiRead.ts:513 早就记过这种匹配会断：「实测用户把 9MM夹板 改名成 8MM
-                 *     后，靠名称反查就断了」。
-                 *   现在只认行身份：没绑定 = 不参与排样，并且把条数报给界面（不静默少东西）。
-                 *   ⚠ DXF 那条路仍然按 pieceName 匹配（上面 :367）—— 那是合法的：
-                 *     DXF 裁片的 pieceName 本来就是写进「子部件名称」列的值，不是用户另填的文本。
+                 * ★ 2026-11-16 口径定稿（用户选「严」）：**轮廓不按名称回退进排样。**
+                 *   按名称撞上会"看起来绑好了，实际没绑"（aiRead.ts:513：改名后反查就断）。
+                 *   只认行身份：没绑定 = 不参与排样，并且把条数报给界面（不静默少东西）。
+                 *   ⚠ DXF 那条路仍然按 pieceName 匹配 —— DXF 裁片的 pieceName 本来就是「子部件名称」列的值。
                  */
                 if (!rid) unboundHere += 1;
             }
             unboundContours += unboundHere;
-            if (parts.length) sawContour = true;
+            if (seen) sawContour = true;
         }
     }
 
@@ -538,7 +526,16 @@ export function layoutModelOf(
          *   ② **子部件名称**（partName）—— DXF 的 pieceName 写在这一列
          * 都没有 → 该行算缺几何（不猜）
          */
-        const hit = geoByRid.get(rid) ?? (partKey ? geoByRid.get(partKey) : undefined) ?? (partName ? geoByName.get(partName) : undefined);
+        const byRid = geoByRid.get(rid) ?? (partKey ? geoByRid.get(partKey) : undefined);
+        /* 轮廓 → 真实形状：本图校准优先，否则按**这一行**的尺寸长边定比例，再核对短边 */
+        const shaped = byRid ? partShapeOf(byRid.contour, { mmPerPx: byRid.mmPerPx, ref: rowSizeRefOf(cells) }) : null;
+        const hit: { points: Array<[number, number]>; pieceKey?: string } | undefined = shaped
+            ? shaped.ok
+                ? { points: shaped.shape.outer.map((p) => [p.x, p.y] as [number, number]) }
+                : undefined
+            : partName
+              ? geoByName.get(partName)
+              : undefined;
 
         let group = groups.get(key);
         if (!group) {
@@ -557,11 +554,14 @@ export function layoutModelOf(
             qty,
             points: hit ? hit.points : null,
             ...(hit?.pieceKey ? { pieceKey: hit.pieceKey } : {}),
+            ...(shaped?.ok ? { sizeCheck: shaped.shape.check } : {}),
             ...(hit
                 ? {}
                 : {
                       missingReason:
-                          hiddenRids.has(rid) || (partKey && hiddenRids.has(partKey))
+                          shaped && !shaped.ok && shaped.reason === "uncalibrated"
+                            ? ("uncalibrated" as const)
+                            : hiddenRids.has(rid) || (partKey && hiddenRids.has(partKey))
                               ? ("hidden" as const)
                               : sawContour
                                 ? ("unbound" as const)

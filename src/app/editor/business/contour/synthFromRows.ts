@@ -39,7 +39,7 @@ export type SynthCategory = (typeof SYNTH_CATEGORIES)[number];
 
 /**
  * 1 毫米 = 多少画布像素。
- * ★只影响**显示大小**，不影响导出尺寸 —— 导出用的是 physicalWidth/Height（mm）。
+ * ★只影响**显示大小**，不影响导出/排版尺寸 —— 合成轮廓绑着行，真实 mm 按行尺寸长边定比例（geometry.partShapeOf）。
  * 取 1 的理由：虚拟画布没有任何真实图纸比例可依，1:1 最直观，也不会产生巨大坐标。
  */
 export const SYNTH_PX_PER_MM = 1;

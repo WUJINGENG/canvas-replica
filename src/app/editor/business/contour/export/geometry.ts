@@ -1,19 +1,18 @@
 /**
- * contour/export/geometry.ts —— 轮廓 → 导出用 mm 折线（外轮廓 + 孔洞）
+ * contour/export/geometry.ts —— 轮廓 → 零件真实形状（mm）的**唯一实现**
  *
- * ══ 口径（用户 2026-11-25 定：「缩放那种更科学，外框矩形是一致的」）══
- *   导出件的**最小外接矩形**严格等于卡上的「宽 × 高 mm」（physicalWidth × physicalHeight）：
- *     ① 按最小外接矩形角度把轮廓**旋正**；
- *     ② 旋正后量实际外接框 w×h，**长边→物理长边、短边→物理短边，分别缩放**；
- *     ③ 输出 x 方向 = 物理宽、y 方向 = 物理高（y 翻成数学坐标）。
- *   这是源项目 ImageProcessor.tsx:4017-4064 的同一套变换。
- *   与源项目唯一不同：缩放分母用**旋正后实测外接框**，而不是 `c.rect` 的宽高 ——
- *     源项目 rect 由锚点算（曲线段的鼓出部分不在锚点里），分母偏小会让导出件比标注大；
- *     用采样后的折线实测，外框才能"严格一致"（断言守护：误差 < 1e-6 mm）。
+ * 导出 DXF、排版送排、卡片尺寸核对三处共用这一个函数（partShapeOf），不许另写第二套。
  *
- * ══ 与排版口径的区别（如实登记，故意不合并）══
- *   layout/contourParts.ts：贝塞尔 4 段、只按宽度等比缩放、不旋正、不处理孔/圆角。
- *   那是排样碰撞的口径，牵涉已落库的利用率与用量账本，不动。导出给 CAD/开料机，要高保真。
+ * ══ 口径（用户 2026-11-26 定稿 · GB-16 A）══
+ *   零件多大由**几何**算，行尺寸只用来**核对**：
+ *     ① 先按最小外接矩形角度把轮廓**摆正**（= 用户把纸样贴着直角尺两条边放）；
+ *     ② 取摆正后的外接框 = 用户直角尺量出来的「宽 × 高」；
+ *     ③ 比例（mm/px，**等比**，不拉伸）：
+ *          · 本图手动校准过（frame.calibration）→ 用校准，行尺寸宽高都只用来核对；
+ *          · 没校准 → 用行尺寸（未绑定时用卡上手填的宽高）的**长边**定比例，再核对短边；
+ *          · 两者都没有 → 不能出形状（uncalibrated），绝不把像素当毫米；
+ *     ④ 核对允许宽高互换（长边对长边、短边对短边），容差 = max(±2%, ±3mm)，超出只**标出来**，几何不改。
+ *   旧口径（2026-11-25「外框严格等于卡上宽×高、长短边分别缩放」）已废：那等于用行尺寸把形状拉变形。
  *
  * ══ 几何来源优先级（源项目 contourToExportPolyline，ImageProcessor.tsx:1062-1088）══
  *   ① 闭合 + 圆角半径 > 0 + ≥3 锚点 → 现算圆角命令流（与屏幕渲染同一套 Ctt）
@@ -32,24 +31,22 @@ export const EXPORT_SAMPLES_PER_CURVE = 20;
 
 export type Pt = { x: number; y: number };
 
-export type ExportShape = {
+export type PartShape = {
     /** 外轮廓（mm，y 向上，外接框左下角 = (0,0)）*/
     outer: Pt[];
     /** 孔洞（同坐标系，已反转为顺时针）*/
     holes: Pt[][];
-    /** 外接框 = 物理宽高（mm）*/
+    /** 摆正后外接框（mm）—— x 方向与参考尺寸的「宽」同向（参考竖放则长边在 y）*/
     wMm: number;
     hMm: number;
     /** 外轮廓真实面积（mm²，不扣孔 —— 源项目 Area 行口径）*/
     areaMm2: number;
     /** 外轮廓形心（文字落点）*/
     centroid: Pt;
-    /**
-     * 长短边缩放比的偏差：|scaleLong / scaleShort − 1|（0 = 等比，0.05 = 一个方向多拉了 5%）。
-     * 来源：卡上宽高比 ≠ 图形自身宽高比（多见于手改「宽/高 mm」且没锁比例）。
-     * 只用于导出提示，不改变几何（外框一致是用户定的硬口径）。
-     */
-    stretch: number;
+    /** 比例从哪来：calibration = 本图手动校准；row = 行尺寸长边；card = 卡上手填宽高的长边 */
+    scaleFrom: ScaleFrom;
+    /** 与参考尺寸（行 / 卡上）的核对；没有参考 = null */
+    check: SizeCheck | null;
 };
 
 export type ShapeFailReason = "noGeometry" | "uncalibrated" | "degenerate";
@@ -144,102 +141,114 @@ export function rectifyPixels(
     return { rotate, box };
 }
 
-/**
- * 拉伸量 = |长边缩放比 ÷ 短边缩放比 − 1|（只看长短比，不看谁叫宽谁叫高）。
- * 等价于「卡上长短比 ÷ 图形长短比 − 1」的绝对值。导出 stretch 与卡片比例对比都调它。
- */
-export function stretchOf(pxW: number, pxH: number, physW: number, physH: number): number {
-    const pxLong = Math.max(pxW, pxH);
-    const pxShort = Math.min(pxW, pxH);
-    const phLong = Math.max(physW, physH);
-    const phShort = Math.min(physW, physH);
-    if (!(pxShort > 0) || !(phShort > 0)) return 0;
-    return Math.abs(phLong / pxLong / (phShort / pxShort) - 1);
+/* ══════════════ 尺寸核对 ══════════════ */
+
+/** 容差：±2% 或 ±3mm 取大（用户 2026-11-26 定）*/
+export const SIZE_TOL_RATIO = 0.02;
+export const SIZE_TOL_MM = 3;
+export function sizeTolMm(refMm: number): number {
+    return Math.max(Math.abs(refMm) * SIZE_TOL_RATIO, SIZE_TOL_MM);
 }
 
-/** 卡片「外接矩形」行用的比例对比（长:短，≥1）*/
-export type AspectCheck = {
-    pxW: number;
-    pxH: number;
-    /** 图形长短比 */
-    shapeRatio: number;
-    /** 卡上长短比；未填宽/高 → null */
-    cardRatio: number | null;
-    /** 拉伸量（同导出口径）；未填 → null */
-    stretch: number | null;
+/** 参考尺寸 = 用户直角尺量出来的外框（mm）：绑定行的尺寸，或未绑定时卡上手填的宽高 */
+export type SizeRef = { wMm: number; hMm: number; from: "row" | "card" };
+export type ScaleFrom = "calibration" | SizeRef["from"];
+
+/** 几何外框与参考尺寸的核对（长边对长边、短边对短边 = 允许宽高互换）*/
+export type SizeCheck = {
+    geomLong: number;
+    geomShort: number;
+    refLong: number;
+    refShort: number;
+    /** 几何 − 参考（mm，带符号）*/
+    diffLong: number;
+    diffShort: number;
+    longOk: boolean;
+    shortOk: boolean;
+    ok: boolean;
+    from: SizeRef["from"];
+};
+
+export function checkSize(wMm: number, hMm: number, ref: SizeRef): SizeCheck {
+    const geomLong = Math.max(wMm, hMm);
+    const geomShort = Math.min(wMm, hMm);
+    const refLong = Math.max(ref.wMm, ref.hMm);
+    const refShort = Math.min(ref.wMm, ref.hMm);
+    const diffLong = geomLong - refLong;
+    const diffShort = geomShort - refShort;
+    const longOk = Math.abs(diffLong) <= sizeTolMm(refLong) + 1e-9;
+    const shortOk = Math.abs(diffShort) <= sizeTolMm(refShort) + 1e-9;
+    return { geomLong, geomShort, refLong, refShort, diffLong, diffShort, longOk, shortOk, ok: longOk && shortOk, from: ref.from };
+}
+
+/** 卡上手填的宽高 → 参考尺寸（两边都 >0 才算量过）*/
+export function cardSizeRefOf(c: Pick<ContourData, "physicalWidth" | "physicalHeight">): SizeRef | null {
+    const w = finite(c.physicalWidth);
+    const h = finite(c.physicalHeight);
+    return w > 0 && h > 0 ? { wMm: w, hMm: h, from: "card" } : null;
+}
+
+/** 核对结果的一句话（卡片 / 排版卡 / 导出提示共用）*/
+export function sizeCheckText(chk: SizeCheck): string {
+    const r = (v: number) => Math.round(v * 10) / 10;
+    const head = `几何 ${r(chk.geomLong)}×${r(chk.geomShort)} · ${chk.from === "row" ? "行" : "卡上"} ${r(chk.refLong)}×${r(chk.refShort)}`;
+    if (chk.ok) return `${head} ✓`;
+    const bad: string[] = [];
+    if (!chk.longOk) bad.push(`长边差 ${r(chk.diffLong)}`);
+    if (!chk.shortOk) bad.push(`短边差 ${r(chk.diffShort)}`);
+    return `${head} ⚠ ${bad.join("、")} mm`;
+}
+
+/* ══════════════ 零件形状 ══════════════ */
+
+export type PartShapeOptions = {
+    /** 本图手动校准（mm/px）；有它就以它为准 */
+    mmPerPx?: number | null;
+    /** 参考尺寸；undefined = 用卡上宽高（cardSizeRefOf），null = 明确没有参考 */
+    ref?: SizeRef | null;
+    samplesPerCurve?: number;
 };
 
 /**
- * 一条轮廓的比例对比 —— **与导出同一套几何**（同一折线、同一旋正、同一外接框），
- * 所以卡上看到的 ⚠ 与导出提示里点名的拉伸**必然一致**。
- * 用实测外接框而不是 c.rect：rect 只按锚点算，曲线鼓出部分不在内。
+ * 一条轮廓 → 零件真实形状（口径见文件头）。
+ * 失败原因：noGeometry（点 <3）/ uncalibrated（既没校准也没有参考尺寸）/ degenerate（外接框退化）。
  */
-export function aspectCheckOf(c: ContourData): AspectCheck | null {
-    const px = outlinePixelsOf(c);
-    const r = rectifyPixels(px);
-    if (!r) return null;
-    const { w, h } = r.box;
-    const shapeRatio = Math.max(w, h) / Math.min(w, h);
-    const physW = finite(c.physicalWidth);
-    const physH = finite(c.physicalHeight);
-    const calibrated = physW > 0 && physH > 0;
-    return {
-        pxW: w,
-        pxH: h,
-        shapeRatio,
-        cardRatio: calibrated ? Math.max(physW, physH) / Math.min(physW, physH) : null,
-        stretch: calibrated ? stretchOf(w, h, physW, physH) : null,
-    };
-}
-
-/**
- * 一条轮廓 → 导出形状。
- * 失败原因：noGeometry（点 <3）/ uncalibrated（物理宽或高 ≤0）/ degenerate（外接框退化）。
- */
-export function contourToExportShape(
+export function partShapeOf(
     c: ContourData,
-    samplesPerCurve = EXPORT_SAMPLES_PER_CURVE,
-): { ok: true; shape: ExportShape } | { ok: false; reason: ShapeFailReason } {
+    opts: PartShapeOptions = {},
+): { ok: true; shape: PartShape } | { ok: false; reason: ShapeFailReason } {
+    const samplesPerCurve = opts.samplesPerCurve ?? EXPORT_SAMPLES_PER_CURVE;
     const outerPx = outlinePixelsOf(c, samplesPerCurve);
     if (outerPx.length < 3) return { ok: false, reason: "noGeometry" };
 
-    const physW = finite(c.physicalWidth);
-    const physH = finite(c.physicalHeight);
-    if (!(physW > 0) || !(physH > 0)) return { ok: false, reason: "uncalibrated" };
+    const ref = opts.ref === undefined ? cardSizeRefOf(c) : opts.ref;
+    const mmPerPx = finite(opts.mmPerPx);
+    if (!(mmPerPx > 0) && !ref) return { ok: false, reason: "uncalibrated" };
 
-    /* ① 旋正 + 量旋正后外接框（与卡片「外接矩形」比例对比同一函数）*/
+    /* ① 摆正 + 量摆正后外接框 */
     const rectified = rectifyPixels(outerPx);
     if (!rectified) return { ok: false, reason: "degenerate" };
     const { rotate, box: rb } = rectified;
-    const outerRot = outerPx.map(rotate);
 
-    /* ② 长短边分别缩放（源项目 :4020-4064 同分支）；分母 = 旋正后实测外接框 */
-    const isRectWLarger = rb.w >= rb.h;
-    const longRect = isRectWLarger ? rb.w : rb.h;
-    const shortRect = isRectWLarger ? rb.h : rb.w;
-    const isPhysWLarger = physW >= physH;
-    const longPhys = isPhysWLarger ? physW : physH;
-    const shortPhys = isPhysWLarger ? physH : physW;
-    const scaleLong = longPhys / longRect;
-    const scaleShort = shortPhys / shortRect;
-    const stretch = stretchOf(rb.w, rb.h, physW, physH);
+    /* ② 等比比例：校准优先，否则参考尺寸长边 ÷ 几何长边 */
+    const pxLong = Math.max(rb.w, rb.h);
+    const k = mmPerPx > 0 ? mmPerPx : Math.max(ref!.wMm, ref!.hMm) / pxLong;
+    const scaleFrom: ScaleFrom = mmPerPx > 0 ? "calibration" : ref!.from;
+
+    /* ③ 朝向：长边沿 x；参考竖放（高 > 宽）则长边沿 y —— 只旋转 90°，不镜像 */
+    const longAlongX = !(ref && ref.hMm > ref.wMm);
+    const rectWLonger = rb.w >= rb.h;
     const ccx = (rb.minX + rb.maxX) / 2;
     const ccy = (rb.minY + rb.maxY) / 2;
-
-    const map = (pRot: Pt): Pt => {
-        const rx = pRot.x - ccx;
-        const ry = pRot.y - ccy;
-        let fx: number;
-        let fy: number;
-        if (isRectWLarger) {
-            if (isPhysWLarger) { fx = rx * scaleLong; fy = ry * scaleShort; }
-            else { fx = -ry * scaleShort; fy = rx * scaleLong; }
-        } else if (isPhysWLarger) { fx = ry * scaleLong; fy = -rx * scaleShort; }
-        else { fx = rx * scaleShort; fy = ry * scaleLong; }
-        return { x: fx, y: -fy }; // ③ y 翻转（图片 y 向下 → 数学 y 向上）
+    const map = (p: Pt): Pt => {
+        const q = rotate(p);
+        const rx = (q.x - ccx) * k;
+        const ry = (q.y - ccy) * k;
+        const [fx, fy] = rectWLonger === longAlongX ? [rx, ry] : [-ry, rx];
+        return { x: fx, y: -fy }; // 图片 y 向下 → 数学 y 向上
     };
 
-    const outerMm = outerRot.map(map);
+    const outerMm = outerPx.map(map);
     const ob = bbox(outerMm);
     const shift = (p: Pt): Pt => ({ x: p.x - ob.minX, y: p.y - ob.minY });
     const outer = outerMm.map(shift);
@@ -247,7 +256,7 @@ export function contourToExportShape(
     if (signedArea(outer) < 0) outer.reverse();
 
     const holes = holePixelsOf(c, samplesPerCurve).map((h) => {
-        const pts = h.map((p) => shift(map(rotate(p))));
+        const pts = h.map((p) => shift(map(p)));
         if (signedArea(pts) > 0) pts.reverse();
         return pts;
     });
@@ -261,7 +270,20 @@ export function contourToExportShape(
             hMm: ob.h,
             areaMm2: Math.abs(signedArea(outer)),
             centroid: centroidOf(outer),
-            stretch,
+            scaleFrom,
+            check: ref ? checkSize(ob.w, ob.h, ref) : null,
         },
     };
+}
+
+/**
+ * 本图手动校准：用户指定某条轮廓摆正后的**长边**实际是多少 mm → 整张图的 mm/px。
+ * 一张图一个比例（用户 2026-11-26 定）；结果存帧上（BusinessContourFrame.calibration）。
+ */
+export function calibrationOf(c: ContourData, longMm: number): number | null {
+    if (!(finite(longMm) > 0)) return null;
+    const r = rectifyPixels(outlinePixelsOf(c));
+    if (!r) return null;
+    const pxLong = Math.max(r.box.w, r.box.h);
+    return pxLong > 0 ? longMm / pxLong : null;
 }

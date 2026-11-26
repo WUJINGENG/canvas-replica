@@ -37,6 +37,7 @@ import { applyPatchItems, type ContourData } from "./algo/contourPipeline";
 import { applyItemsOf, buildFillRows, rowsToParts } from "./algo/autoFillRun";
 import { normalizeBox } from "./algo/box";
 import { buildApplyPatch, type PairHow } from "./algo/aiRead";
+import { cardSizeRefOf, type PartShapeOptions, type SizeRef } from "./export/geometry";
 import { findPart, mergePartRows, type PartRow } from "../rowParts";
 
 /** 尺寸单位：核对表「尺寸」列是 AI 识别出的**厘米**原文（如 60*40）。
@@ -107,9 +108,8 @@ function hasUsableBox(row: ReviewRow | null | undefined): boolean {
  *
  * 【语义（用户定稿）】
  *   绑定 = 这条轮廓从此**服从这一行**：部件信息按行数据自动生成，
- *   尺寸也按行写入（图上尺寸就是行尺寸，行是已核对的权威）。
- *   注意 `physicalWidth/Height` 是**标定不是缩放**（patch.ts:56：几何 points 一点不动），
- *   所以灌行尺寸不会改变轮廓形状。
+ *   尺寸也按行写入 —— ★ GB-16 起这只是**快照**（解绑后卡上还看得到）：
+ *   绑着的时候尺寸/件数一律**实时读行**（contourPartInputOf），零件真实大小由几何算、行尺寸只核对。
  *
  * 【已绑定的轮廓为什么不会被自动改写】
  *   buildFillRows 的 lockedIds = 用户锁定 ∪ 已绑定（见本文件顶部注释），
@@ -364,4 +364,35 @@ export function bindingStateOf(
 export function bindTotalOf(summary: { rows: number; parts?: number } | null | undefined): number {
     if (!summary) return 0;
     return typeof summary.parts === "number" ? summary.parts : summary.rows;
+}
+/**
+ * ★ GB-16 行尺寸 → 核对 / 定比例用的参考尺寸（mm）。
+ *   = 用户拿直角尺量出来的外框；单位、挖空段、括号说明的口径全走 buildApplyPatch（与绑定写入同一条路，不另解析）。
+ *   读不出两边 → null（不猜）。
+ */
+export function rowSizeRefOf(cells: readonly string[] | null | undefined): SizeRef | null {
+    const part = rowsToParts({ rows: [Array.isArray(cells) ? [...cells] : []] })[0];
+    const p = buildApplyPatch({ sizeText: part?.sizeText ?? "", unit: ROW_UNIT, sizeOnly: true });
+    const w = Number(p.physicalWidth) || 0;
+    const h = Number(p.physicalHeight) || 0;
+    return w > 0 && h > 0 ? { wMm: w, hMm: h, from: "row" } : null;
+}
+
+/**
+ * ★ GB-16 一条轮廓的「零件形状参数 + 件数」—— 轮廓卡核对、导出 DXF 共用这一个口径（排版卡按行走同一组函数）。
+ *   · 已绑且行还在 → 参考尺寸 = **行尺寸（实时读）**，件数 = 行合计（拆分行合件后）
+ *   · 未绑 / 行已失效 → 参考尺寸 = 卡上宽高，件数 = 卡上数量
+ *   · 比例：本图手动校准优先（mmPerPx 由调用方从帧上取）
+ */
+export function contourPartInputOf(
+    contour: ContourData,
+    rows: readonly PartRow[] | null | undefined,
+    mmPerPx: number | null | undefined,
+): { opts: PartShapeOptions; qty: number; bound: boolean } {
+    const st = bindingStateOf(contour, rows);
+    const stored = Math.max(1, Math.round(Number(contour.copyCount) || 1));
+    if (st.state === "ok" && st.part) {
+        return { opts: { mmPerPx, ref: rowSizeRefOf(st.part.row.c as string[]) }, qty: st.part.total || stored, bound: true };
+    }
+    return { opts: { mmPerPx, ref: cardSizeRefOf(contour) }, qty: stored, bound: false };
 }

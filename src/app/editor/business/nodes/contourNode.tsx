@@ -37,14 +37,14 @@ import { anchorsToContourPoints, commitPenContour, editBlockReason, penAnchorsOf
 import { PenDrawOverlay } from "../pen/PenDrawOverlay";
 import { CONTOUR_PARAM_SPECS, clampContourParam, contourParamsOf, type ContourParams } from "../contour/params";
 import { extractContoursIntoNode } from "../contour/extract";
-import { allContours, frameIdOf, frameLabelOf, frameOfContour, framesKeyOf, framesOf, summarizeFrames, withFrameContours , hasImageUnderlay } from "../contour/frames";
+import { allContours, frameIdOf, frameLabelOf, frameOfContour, framesKeyOf, framesOf, summarizeFrames, withFrameContours, withFramePatch, hasImageUnderlay } from "../contour/frames";
 import { alignContourAtPoint } from "../contour/align";
 import { contourMismatchOf, rowsGroupsOf, sourcesOfNode } from "../flow/queries";
-import { bindingStateOf, manualBindPatch } from "../contour/row-binding";
+import { bindingStateOf, contourPartInputOf, manualBindPatch } from "../contour/row-binding";
 import { findPart, mergePartRows, partBreakdownText, type MergedPart } from "../rowParts";
 import { C_NAME, C_QTY, C_SIZE } from "../contour/algo/aiRead";
 import { contourPathD, contourThumbViewBox, contourVisible } from "../contour/render";
-import { contourRectText, contourSizeText, removeContour, resizeContourMm, type ContourPropPatch } from "../contour/patch";
+import { contourSizeText, removeContour, resizeContourMm, type ContourPropPatch } from "../contour/patch";
 import { applyContourGeometry, contourIsClosed, createCopiedContour } from "../contour/writeback";
 import { nearestOnContour } from "../contour/algo/edge";
 import type { ConnectionModel } from "../../nodes/demoConnections";
@@ -52,9 +52,9 @@ import type { ContourData } from "../contour/algo/contourPipeline";
 import type { BusinessContourFrame, BusinessContourSource } from "../types";
 import { buildSynthContours, planSynthFrames } from "../contour/synthFromRows";
 /* ★ 2026-11-25 导出 DXF（只读旁路：不写节点、不影响排版）—— 设计见 docs/轮廓卡导出DXF-设计方案.md */
-import { exportContourDxf, planSummary, STRETCH_WARN } from "../contour/export/exportContourDxf";
-/* ★ 2026-11-25 外接矩形行加比例对比（与导出拉伸提示同一套几何与阈值）*/
-import { aspectCheckOf } from "../contour/export/geometry";
+import { exportContourDxf, planSummary } from "../contour/export/exportContourDxf";
+/* ★ GB-16 零件真实尺寸 + 与行尺寸核对 + 本图校准（导出 / 排版 / 卡片同一个几何实现）*/
+import { calibrationOf, partShapeOf, sizeCheckText } from "../contour/export/geometry";
 
 /**
  * 描边/填充色板已改为**令牌色**（见 render.ts 的 CONTOUR_COLOR_TOKENS）。
@@ -109,7 +109,7 @@ function bindText(contour: ContourData, rows: Parameters<typeof bindingStateOf>[
     const stored = Number(contour.copyCount ?? 1) || 1;
     if (state.state === "unbound") return { text: "未配对", tone: "muted", qty: stored };
     if (state.state === "stale") return { text: "行已失效", tone: "warn", qty: stored };
-    /* ★ 2026-11-24 隐藏的轮廓不进排样（contourParts.ts：visible=false 直接丢弃）→ 不能显示成普通「已绑」 */
+    /* ★ 2026-11-24 隐藏的轮廓不进排样（flow/queries.layoutModelOf：visible=false 直接跳过）→ 不能显示成普通「已绑」 */
     if (contour.visible === false) return { text: "已绑·隐藏", tone: "warn", qty: state.part?.total ?? stored };
     return { text: state.part && state.part.rows.length > 1 ? `已绑 ${state.part.rows.length} 行` : "已绑", tone: "ok", qty: state.part?.total ?? stored };
 }
@@ -156,6 +156,8 @@ export function ContourNode({ node }: NodeBodyProps) {
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState("");
     const [exporting, setExporting] = useState(false);
+    /** ★ GB-16 本图校准输入框（选中轮廓摆正后长边的实际 mm；只是输入草稿，不落库）*/
+    const [calibDraft, setCalibDraft] = useState("");
 
     /**
      * 导出 DXF：**全部帧**的轮廓一起导（用户 2026-11-25 定）。
@@ -167,7 +169,11 @@ export function ContourNode({ node }: NodeBodyProps) {
         if (exporting) return;
         setExporting(true);
         try {
-            const res = await exportContourDxf(contours, { modelNumber: doc.canvasIdentity?.modelNumber ?? "", areaUnit: "m2" });
+            const res = await exportContourDxf(contours, {
+                modelNumber: doc.canvasIdentity?.modelNumber ?? "",
+                areaUnit: "m2",
+                partOf: partInputOf,
+            });
             if (res.canceled) return;
             if (res.error) setNotice(`导出失败：${res.error}`);
             else setNotice(planSummary(res.plan));
@@ -177,9 +183,6 @@ export function ContourNode({ node }: NodeBodyProps) {
             setExporting(false);
         }
     };
-    const exportableCount = contours.filter(
-        (c) => c.visible !== false && (Number(c.physicalWidth) || 0) > 0 && (Number(c.physicalHeight) || 0) > 0,
-    ).length;
 
     const port = useMemo(() => ({ updateNode: doc.updateNode }), [doc]);
 
@@ -200,6 +203,17 @@ export function ContourNode({ node }: NodeBodyProps) {
     /** ★ 2026-11-24 零件（拆分行合件，rowParts.mergePartRows 唯一实现）：下拉 / 手动绑定 / 按行生成都吃它 */
     const parts = useMemo(() => mergePartRows(rows), [rows]);
     const partGroups = useMemo(() => rowGroups.map((g) => ({ ...g, parts: mergePartRows(g.rows) })), [rowGroups]);
+    /**
+     * ★ GB-16 一条轮廓的「形状参数 + 件数」：本图校准 + 绑定行实时尺寸/合计（row-binding.contourPartInputOf 唯一口径）。
+     *   导出 DXF、可导出条数、部件面板的尺寸核对都吃它 —— 与排版卡按行算的是同一个 partShapeOf。
+     */
+    const partInputOf = (c: ContourData) => contourPartInputOf(c, rows, frameOfContour(frames, c.id)?.calibration?.mmPerPx);
+    /* 能出真实尺寸（有校准或有参考尺寸）且没隐藏 = 可导出 */
+    const exportableCount = contours.filter((c) => {
+        if (c.visible === false) return false;
+        const { opts } = partInputOf(c);
+        return (Number(opts.mmPerPx) || 0) > 0 || !!opts.ref;
+    }).length;
     /** 当前轮廓绑的零件（老绑定指向零件里某一行也认）；下拉选中值与「已绑定 N 行」都看它 */
     const activePart = active ? bindingStateOf(active, rows).part : null;
     /**
@@ -473,6 +487,31 @@ export function ContourNode({ node }: NodeBodyProps) {
     };
 
     /** 改 mm 尺寸（比例锁联动另一边；**几何不动**，源项目口径） */
+    /**
+     * ★ GB-16 本图手动校准：选中轮廓摆正后的长边 = longMm → 整张图一个比例（mm/px），存帧上。
+     *   校准后本图所有轮廓按它出真实尺寸，行尺寸只做核对（用户 2026-11-26：一张图一个比例）。
+     */
+    const calibrateFrame = (longMm: number) => {
+        if (!editable || !active) return;
+        const frame = frameOfContour(frames, active.id);
+        if (!frame) return;
+        const mmPerPx = calibrationOf(active, longMm);
+        if (!mmPerPx) {
+            setNotice("校准失败：先填这条轮廓长边的实际 mm（> 0）");
+            return;
+        }
+        doc.updateNode(node.id, (cur) => withFramePatch(cur, frame.id, { calibration: { mmPerPx, contourId: active.id, longMm } }));
+        setCalibDraft("");
+        setNotice(`已按「${contourName(active, contours.indexOf(active))}」长边 ${longMm} mm 校准本图 · 本图轮廓尺寸都按这个比例算，行尺寸只做核对`);
+    };
+    const clearCalibration = () => {
+        if (!editable || !active) return;
+        const frame = frameOfContour(frames, active.id);
+        if (!frame?.calibration) return;
+        doc.updateNode(node.id, (cur) => withFramePatch(cur, frame.id, { calibration: null }));
+        setNotice("已清除本图校准 · 改回按行尺寸长边定比例");
+    };
+
     const onSize = (key: "width" | "height", raw: string) => {
         if (!editable || !active) return;
         const value = Math.max(0, Number(raw) || 0);
@@ -611,13 +650,29 @@ export function ContourNode({ node }: NodeBodyProps) {
         </label>
     );
     /** 数字字段 */
-    const numCell = (title: string, value: number, onChange: (raw: string) => void, step = 1, lockedSlot?: React.ReactNode) => (
-        <label {...V}>
+    const numCell = (
+        title: string,
+        value: number,
+        onChange: (raw: string) => void,
+        step = 1,
+        lockedSlot?: React.ReactNode,
+        /** ★ GB-16 已绑定时尺寸/数量跟行走：只读 + 说明原因 */
+        readOnlyHint?: string,
+    ) => (
+        <label title={readOnlyHint} {...V}>
             <span {...V}>
                 {title}
                 {lockedSlot}
             </span>
-            <input type="number" min={0} step={step} value={value} disabled={!editable} onChange={(e) => onChange(e.target.value)} {...V} />
+            <input
+                type="number"
+                min={0}
+                step={step}
+                value={value}
+                disabled={!editable || !!readOnlyHint}
+                onChange={(e) => onChange(e.target.value)}
+                {...V}
+            />
         </label>
     );
 
@@ -854,28 +909,52 @@ export function ContourNode({ node }: NodeBodyProps) {
                                         </label>
                                         {textCell("名称", String(active.label ?? ""), (raw) => patchOne(active.id, { label: raw }))}
                                         {textCell("物料", String(active.partName ?? ""), (raw) => patchOne(active.id, { partName: raw }))}
-                                        {numCell("数量", Number(active.copyCount ?? 1), (raw) => patchOne(active.id, { copyCount: Math.max(1, Math.round(Number(raw) || 1)) }))}
-                                        {numCell("宽 mm", Number(active.physicalWidth ?? 0), (raw) => onSize("width", raw), 0.1)}
-                                        {numCell(
-                                            "高 mm",
-                                            Number(active.physicalHeight ?? 0),
-                                            (raw) => onSize("height", raw),
-                                            0.1,
-                                            <button
-                                                type="button"
-                                                className={`contour-aspect-lock${aspectLocked ? " on" : ""}`}
-                                                title={aspectLocked ? "已锁定宽高比（改一边另一边跟着变）" : "未锁定（改哪边就只改哪边）"}
-                                                aria-label="锁定宽高比"
-                                                onClick={(e) => {
-                                                    e.preventDefault();
-                                                    e.stopPropagation();
-                                                    setAspectLocked((v) => !v);
-                                                }}
-                                                {...V}
-                                            >
-                                                {aspectLocked ? "锁定" : "自由"}
-                                            </button>,
-                                        )}
+                                        {(() => {
+                                            /*
+                                             * ★ GB-16 已绑定：数量 = 行合计（实时）、宽/高 = 行尺寸（实时）—— 只读，改行数据才改它；
+                                             *   未绑定：卡上的数量、宽/高照旧可填（宽/高 = 没校准时定比例 + 核对用的参考尺寸）。
+                                             */
+                                            const input = partInputOf(active);
+                                            const lock = input.bound ? "已绑定行：跟着核对表这一行走，要改请改行数据" : undefined;
+                                            const w = input.bound ? input.opts.ref?.wMm ?? 0 : Number(active.physicalWidth ?? 0);
+                                            const h = input.bound ? input.opts.ref?.hMm ?? 0 : Number(active.physicalHeight ?? 0);
+                                            return (
+                                                <>
+                                                    {numCell(
+                                                        "数量",
+                                                        input.qty,
+                                                        (raw) => patchOne(active.id, { copyCount: Math.max(1, Math.round(Number(raw) || 1)) }),
+                                                        1,
+                                                        undefined,
+                                                        lock,
+                                                    )}
+                                                    {numCell(input.bound ? "行宽 mm" : "宽 mm", w, (raw) => onSize("width", raw), 0.1, undefined, lock)}
+                                                    {numCell(
+                                                        input.bound ? "行高 mm" : "高 mm",
+                                                        h,
+                                                        (raw) => onSize("height", raw),
+                                                        0.1,
+                                                        input.bound ? undefined : (
+                                                            <button
+                                                                type="button"
+                                                                className={`contour-aspect-lock${aspectLocked ? " on" : ""}`}
+                                                                title={aspectLocked ? "已锁定宽高比（改一边另一边跟着变）" : "未锁定（改哪边就只改哪边）"}
+                                                                aria-label="锁定宽高比"
+                                                                onClick={(e) => {
+                                                                    e.preventDefault();
+                                                                    e.stopPropagation();
+                                                                    setAspectLocked((v) => !v);
+                                                                }}
+                                                                {...V}
+                                                            >
+                                                                {aspectLocked ? "锁定" : "自由"}
+                                                            </button>
+                                                        ),
+                                                        lock,
+                                                    )}
+                                                </>
+                                            );
+                                        })()}
                                     </div>
 
                                     {/* ★ 2026-11-24 绑的是拆分零件 → 写明几行、合计与明细（只显示，不校验）*/}
@@ -890,26 +969,35 @@ export function ContourNode({ node }: NodeBodyProps) {
                                     <div className="contour-meta" {...V}>
                                         <span {...V}>核对表尺寸</span>
                                         <b {...V}>{String((active as { sizeText?: string }).sizeText ?? "").trim() || "—"}</b>
-                                        <span {...V}>外接矩形</span>
+                                        <span {...V}>几何尺寸</span>
                                         {(() => {
                                             /*
-                                             * 用户 2026-11-25：px 保留（rect 是底图像素，没有独立的 px→mm 比例可换算），
-                                             * 旁边给「图形长短比 vs 卡上长短比」，偏差 > 2% 标 ⚠ —— 与导出拉伸提示同口径。
+                                             * ★ GB-16 几何是尺寸的唯一来源：摆正 → 外接框 → 按校准（或行尺寸长边）出 mm，
+                                             *   再与行尺寸核对（宽高可互换，容差 max(±2%, ±3mm)）。与排版卡、导出 DXF 同一个 partShapeOf。
                                              */
-                                            const chk = aspectCheckOf(active);
-                                            if (!chk) return <b {...V}>{contourRectText(active)}</b>;
-                                            const px = `${Math.round(chk.pxW * 10) / 10} × ${Math.round(chk.pxH * 10) / 10} px`;
-                                            const shape = chk.shapeRatio.toFixed(2);
-                                            if (chk.cardRatio == null) return <b {...V}>{`${px} · 比例 ${shape}（卡上未填宽/高）`}</b>;
-                                            const card = chk.cardRatio.toFixed(2);
-                                            const bad = (chk.stretch ?? 0) > STRETCH_WARN;
+                                            const res = partShapeOf(active, partInputOf(active).opts);
+                                            if (!res.ok) {
+                                                return (
+                                                    <b className="bad" title="既没校准本图、也没有尺寸可定比例：不知道多大，排版与导出都会跳过它" {...V}>
+                                                        {res.reason === "uncalibrated" ? "不知道多大 · 校准本图或填尺寸" : "轮廓无效"}
+                                                    </b>
+                                                );
+                                            }
+                                            const { shape } = res;
+                                            const r = (v: number) => Math.round(v * 10) / 10;
+                                            const from = shape.scaleFrom === "calibration" ? "按本图校准" : shape.scaleFrom === "row" ? "按行尺寸长边" : "按卡上长边";
+                                            const bad = !!shape.check && !shape.check.ok;
                                             return (
                                                 <b
                                                     className={bad ? "warn" : undefined}
-                                                    title={bad ? "卡上宽/高的长短比与图形本身不一致：导出时外框按卡上宽×高，形状会被拉伸。请核对宽/高 mm" : "卡上宽/高与图形比例一致"}
+                                                    title={
+                                                        bad
+                                                            ? "几何与行尺寸超出容差（±2% 或 ±3mm 取大）：照常按几何排版/导出。多半是图拍斜或轮廓描错 → 修轮廓；行写错 → 改行"
+                                                            : "几何外框（摆正后）与行尺寸一致"
+                                                    }
                                                     {...V}
                                                 >
-                                                    {`${px} · 比例 ${shape}（卡上 ${card} ${bad ? `⚠ 差 ${((chk.stretch ?? 0) * 100).toFixed(1)}%` : "✓"}）`}
+                                                    {`${r(shape.wMm)} × ${r(shape.hMm)} mm（${from}）${shape.check ? ` · ${sizeCheckText(shape.check)}` : ""}`}
                                                 </b>
                                             );
                                         })()}
@@ -917,6 +1005,49 @@ export function ContourNode({ node }: NodeBodyProps) {
                                             <em className="warn" {...V}>{String((active as { sizeHint?: string }).sizeHint)}</em>
                                         ) : null}
                                     </div>
+
+                                    {/* ★ GB-16 本图校准（一张图一个比例；合成帧本身就是按行尺寸生成的，不需要校准）*/}
+                                    {(() => {
+                                        const frame = frameOfContour(frames, active.id);
+                                        if (!frame || frame.source?.synthetic) return null;
+                                        const cal = frame.calibration;
+                                        const byName = cal ? (() => {
+                                            const c = ((frame.contours ?? []) as ContourData[]).find((x) => x.id === cal.contourId);
+                                            return c ? contourName(c, contours.indexOf(c)) : "已删除的轮廓";
+                                        })() : "";
+                                        return (
+                                            <div className="contour-calib" {...V}>
+                                                <span {...V}>本图校准</span>
+                                                {cal ? <b title={`${cal.mmPerPx.toFixed(4)} mm/px`} {...V}>{`按「${byName}」长边 ${cal.longMm} mm`}</b> : <b {...V}>未校准（按行尺寸长边定比例）</b>}
+                                                <input
+                                                    type="number"
+                                                    min={0}
+                                                    step={0.1}
+                                                    placeholder="长边 mm"
+                                                    value={calibDraft}
+                                                    disabled={!editable}
+                                                    title="这条轮廓摆正后长边的实际尺寸（mm）"
+                                                    onChange={(e) => setCalibDraft(e.target.value)}
+                                                    {...V}
+                                                />
+                                                <button
+                                                    type="button"
+                                                    className="contour-aspect-lock"
+                                                    disabled={!editable || !(Number(calibDraft) > 0)}
+                                                    title="用这条轮廓的长边校准整张图（本图所有轮廓按这个比例出尺寸）"
+                                                    onClick={() => calibrateFrame(Number(calibDraft))}
+                                                    {...V}
+                                                >
+                                                    按这条校准
+                                                </button>
+                                                {cal ? (
+                                                    <button type="button" className="contour-aspect-lock" disabled={!editable} title="清除本图校准" onClick={clearCalibration} {...V}>
+                                                        清除
+                                                    </button>
+                                                ) : null}
+                                            </div>
+                                        );
+                                    })()}
 
                                     <div className="contour-colors" {...V}>
                                         <span {...V}>描边色</span>
@@ -1015,9 +1146,9 @@ export function ContourNode({ node }: NodeBodyProps) {
                         title={
                             exportableCount === 0
                                 ? contours.length
-                                    ? "没有可导出的轮廓：轮廓被隐藏，或没填「宽/高 mm」"
+                                    ? "没有可导出的轮廓：轮廓被隐藏，或既没校准本图、也没有尺寸"
                                     : "还没有轮廓：先提取或生成"
-                                : `导出 DXF（${exportableCount} 条，全部图）：按物料名称分文件，外框 = 卡上的宽×高 mm；多个文件打包成 型号.zip`
+                                : `导出 DXF（${exportableCount} 条，全部图）：按物料名称分文件，尺寸 = 几何按校准/行尺寸算出的真实 mm；多个文件打包成 型号.zip`
                         }
                         onClick={() => void onExportDxf()}
                         {...V}

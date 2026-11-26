@@ -7,10 +7,10 @@
 import { buildDxfBytes } from "../src/app/editor/business/contour/export/dxfWrite";
 import { buildDxfBytes as srcBuildDxfBytes } from "../../CostPro-AI/src/contourforge/lib/dxfWrite";
 import { encodeGbk, gbkMissingChars } from "../src/app/editor/business/contour/export/gbk";
-import { aspectCheckOf, contourToExportShape, signedArea, stretchOf } from "../src/app/editor/business/contour/export/geometry";
+import { calibrationOf, checkSize, partShapeOf, signedArea, sizeTolMm } from "../src/app/editor/business/contour/export/geometry";
 import { annotationLines, textHeightOf } from "../src/app/editor/business/contour/export/annotate";
 import { fileBaseOf, layerNameOf, modelCodeOf, uniqueFileName, zipFileNameOf } from "../src/app/editor/business/contour/export/naming";
-import { planContourDxf, planSummary, STRETCH_WARN } from "../src/app/editor/business/contour/export/exportContourDxf";
+import { planContourDxf, planSummary } from "../src/app/editor/business/contour/export/exportContourDxf";
 import type { ContourData } from "../src/app/editor/business/contour/algo/contourPipeline";
 
 let pass = 0;
@@ -108,86 +108,104 @@ const bboxOf = (pts: P[]) => {
     ok("3.1 字节完全一致", a.length === b.length && a.every((v, i) => v === b[i]), `len ${a.length} vs ${b.length}`);
 }
 
-/* ═════ 4. 几何：外框 = 宽×高 ═════ */
+/* ═════ 4. 几何：摆正 → 外框 → 等比出 mm → 与参考尺寸核对（GB-16）═════ */
 {
-    const r1 = contourToExportShape(mk(rectPx(300, 200)));
+    /* mk 默认卡上 600×400；像素 300×200 → 比例 = 参考长边 600 ÷ 几何长边 300 = 2 */
+    const r1 = partShapeOf(mk(rectPx(300, 200)));
     ok("4.1 轴对齐矩形成功", r1.ok);
     if (r1.ok) {
         const bb = bboxOf(r1.shape.outer);
         ok("4.2 外框 600×400", near(bb.w, 600) && near(bb.h, 400), `${bb.w}×${bb.h}`);
         ok("4.3 左下角归零", near(bb.minX, 0) && near(bb.minY, 0));
         ok("4.4 外轮廓逆时针", signedArea(r1.shape.outer) > 0);
-        ok("4.5 等比时 stretch≈0", r1.shape.stretch < 1e-9, String(r1.shape.stretch));
+        ok("4.5 比例来自卡上长边、核对通过", r1.shape.scaleFrom === "card" && !!r1.shape.check?.ok);
     }
 
-    const r2 = contourToExportShape(mk(rot(rectPx(300, 200), 30, { x: 250, y: 200 })));
+    const r2 = partShapeOf(mk(rot(rectPx(300, 200), 30, { x: 250, y: 200 })));
     ok("4.6 旋转 30° 矩形成功", r2.ok);
     if (r2.ok) {
         const bb = bboxOf(r2.shape.outer);
-        ok("4.7 旋正后外框 600×400", near(bb.w, 600, 1e-3) && near(bb.h, 400, 1e-3), `${bb.w}×${bb.h}`);
+        ok("4.7 摆正后外框 600×400", near(bb.w, 600, 1e-3) && near(bb.h, 400, 1e-3), `${bb.w}×${bb.h}`);
     }
 
-    /* 竖放的件：像素 200×300，卡上宽 600 高 400 → x=600, y=400 */
-    const r3 = contourToExportShape(mk(rectPx(200, 300)));
+    /* 竖放的件：像素 200×300，参考横放 600×400 → 长边沿 x */
+    const r3 = partShapeOf(mk(rectPx(200, 300)));
     if (r3.ok) {
         const bb = bboxOf(r3.shape.outer);
-        ok("4.8 竖放件按卡上宽高出图", near(bb.w, 600) && near(bb.h, 400), `${bb.w}×${bb.h}`);
+        ok("4.8 竖放件按参考朝向出图（宽高互换）", near(bb.w, 600) && near(bb.h, 400) && !!r3.shape.check?.ok, `${bb.w}×${bb.h}`);
     } else ok("4.8 竖放件", false, r3.reason);
+    const r3b = partShapeOf(mk(rectPx(300, 200)), { ref: { wMm: 400, hMm: 600, from: "row" } });
+    ok("4.8b 参考竖放 → 长边沿 y（只转 90°、不镜像）", r3b.ok && near(r3b.shape.wMm, 400) && near(r3b.shape.hMm, 600) && signedArea(r3b.shape.outer) > 0);
 
-    /* 带曲线：锚点外接框比实际小（rect 偏小问题），外框仍须严格一致 */
+    /* 带曲线：等比缩放，长边 = 参考长边，短边由几何决定（不再拉伸到卡上高）*/
     const curvy = mk(rectPx(300, 200), { physicalWidth: 610, physicalHeight: 400 });
     (curvy.points as unknown as Array<{ cpOut?: P; cpIn?: P }>)[0].cpOut = { x: 100, y: -60 };
     (curvy.points as unknown as Array<{ cpOut?: P; cpIn?: P }>)[1].cpIn = { x: -100, y: -60 };
-    const r4 = contourToExportShape(curvy);
+    const r4 = partShapeOf(curvy);
     if (r4.ok) {
         const bb = bboxOf(r4.shape.outer);
-        ok("4.9 曲线件外框严格 = 宽×高", near(bb.w, 610) && near(bb.h, 400), `${bb.w}×${bb.h}`);
+        ok("4.9 曲线件长边 = 参考长边 610", near(Math.max(bb.w, bb.h), 610, 1e-6), `${bb.w}×${bb.h}`);
         ok("4.10 曲线被采样（点数 > 锚点）", r4.shape.outer.length > 4);
     } else ok("4.9 曲线件", false, r4.reason);
 
     /* 孔：顺时针、在外框内 */
-    const r5 = contourToExportShape(mk(rectPx(300, 200), {}, [rectPx(50, 50, 150, 150)]));
+    const r5 = partShapeOf(mk(rectPx(300, 200), {}, [rectPx(50, 50, 150, 150)]));
     if (r5.ok) {
         ok("4.11 孔数量", r5.shape.holes.length === 1);
         const h = r5.shape.holes[0];
         ok("4.12 孔顺时针", signedArea(h) < 0);
         const hb = bboxOf(h);
         ok("4.13 孔在外框内", hb.minX > 0 && hb.minY > 0 && hb.minX + hb.w < 600 && hb.minY + hb.h < 400);
-        ok("4.14 孔按比例缩放（50px→100mm）", near(hb.w, 100) && near(hb.h, 100), `${hb.w}×${hb.h}`);
+        ok("4.14 孔按同一比例缩放（50px→100mm）", near(hb.w, 100) && near(hb.h, 100), `${hb.w}×${hb.h}`);
     } else ok("4.11 孔", false, r5.reason);
 
-    /* 圆角 */
-    const r6 = contourToExportShape(mk(rectPx(300, 200), { cornerRadius: 20 }));
+    /* 圆角：排版与导出同一份几何（旧排版路径不认圆角）*/
+    const r6 = partShapeOf(mk(rectPx(300, 200), { cornerRadius: 20 }));
     ok("4.15 圆角被采样", r6.ok && r6.shape.outer.length > 8, r6.ok ? String(r6.shape.outer.length) : r6.reason);
     if (r6.ok) {
         const bb = bboxOf(r6.shape.outer);
-        ok("4.16 圆角件外框仍 = 宽×高", near(bb.w, 600) && near(bb.h, 400), `${bb.w}×${bb.h}`);
+        ok("4.16 圆角件外框 600×400", near(bb.w, 600) && near(bb.h, 400), `${bb.w}×${bb.h}`);
     }
 
-    /* 拉伸量：像素 300×200（1.5）卡上 600×300（2.0）→ scaleLong=2, scaleShort=1.5 → 33.3% */
-    const r7 = contourToExportShape(mk(rectPx(300, 200), { physicalWidth: 600, physicalHeight: 300 }));
-    ok("4.17 拉伸量 = |2/1.5 − 1|", r7.ok && near(r7.shape.stretch, 2 / 1.5 - 1, 1e-9), r7.ok ? String(r7.shape.stretch) : r7.reason);
+    /* ★ 几何与参考对不上：照几何出（不拉伸），核对里标出差多少 */
+    const r7 = partShapeOf(mk(rectPx(300, 200), { physicalWidth: 600, physicalHeight: 300 }));
+    ok("4.17 超容差：几何 600×400 不被拉成 600×300", r7.ok && near(r7.shape.wMm, 600) && near(r7.shape.hMm, 400), r7.ok ? `${r7.shape.wMm}×${r7.shape.hMm}` : r7.reason);
+    ok("4.17b 核对：短边差 +100、标不通过", r7.ok && !!r7.shape.check && !r7.shape.check.ok && r7.shape.check.longOk && near(r7.shape.check.diffShort, 100));
 
-    /* 失败原因 */
-    const f1 = contourToExportShape(mk(rectPx(300, 200), { physicalWidth: 0 }));
-    ok("4.18 未标定", !f1.ok && f1.reason === "uncalibrated");
-    const f2 = contourToExportShape(mk([{ x: 0, y: 0 }, { x: 1, y: 1 }]));
+    /* 比例来源 */
+    const f1 = partShapeOf(mk(rectPx(300, 200), { physicalWidth: 0 }));
+    ok("4.18 没校准 + 没参考尺寸 → uncalibrated（绝不把像素当 mm）", !f1.ok && f1.reason === "uncalibrated");
+    const c1 = partShapeOf(mk(rectPx(300, 200), { physicalWidth: 0 }), { mmPerPx: 2 });
+    ok("4.18b 有本图校准 → 按校准出 600×400，无参考不核对", c1.ok && c1.shape.scaleFrom === "calibration" && near(c1.shape.wMm, 600) && c1.shape.check === null);
+    const c2 = partShapeOf(mk(rectPx(300, 200)), { mmPerPx: 2.1, ref: { wMm: 600, hMm: 400, from: "row" } });
+    ok("4.18c 校准优先：长短边都只核对（630 vs 600 超 ±2%/±3mm）", c2.ok && c2.shape.scaleFrom === "calibration" && near(c2.shape.wMm, 630) && !!c2.shape.check && !c2.shape.check.longOk);
+    const f2 = partShapeOf(mk([{ x: 0, y: 0 }, { x: 1, y: 1 }]));
     ok("4.19 点不足", !f2.ok && f2.reason === "noGeometry");
-}
+    const f3 = partShapeOf(mk(rectPx(300, 200)), { ref: null });
+    ok("4.19b ref=null 明确不用卡上 → uncalibrated", !f3.ok && f3.reason === "uncalibrated");
+    const r8 = partShapeOf(mk(rectPx(300, 200)), { ref: { wMm: 800, hMm: 200, from: "row" } });
+    ok("4.19c 行尺寸优先于卡上：长边 800、短边 533.3 标不通过", r8.ok && r8.shape.scaleFrom === "row" && near(r8.shape.wMm, 800) && near(r8.shape.hMm, 1600 / 3, 1e-6) && !r8.shape.check!.ok);
 
-/* ═════ 5. 命名 ═════ */
-{
-    /* 先补 4.x：卡片比例对比与导出拉伸同口径 */
-    const c1 = mk(rectPx(300, 200), { physicalWidth: 600, physicalHeight: 300 });
-    const a1 = aspectCheckOf(c1);
-    const e1 = contourToExportShape(c1);
-    ok("4.20 比例对比：图形 1.50 / 卡上 2.00", !!a1 && near(a1.shapeRatio, 1.5) && near(a1.cardRatio ?? 0, 2));
-    ok("4.21 卡片拉伸 = 导出拉伸", !!a1 && e1.ok && near(a1.stretch ?? -1, e1.shape.stretch, 1e-12), `${a1?.stretch} vs ${e1.ok ? e1.shape.stretch : "-"}`);
-    const a2 = aspectCheckOf(mk(rectPx(200, 300)));
-    ok("4.22 竖放件不误报（只看长短比）", !!a2 && (a2.stretch ?? 1) < 1e-9, String(a2?.stretch));
-    const a3 = aspectCheckOf(mk(rectPx(300, 200), { physicalWidth: 0 }));
-    ok("4.23 未填宽/高 → cardRatio=null", !!a3 && a3.cardRatio === null && a3.stretch === null);
-    ok("4.24 stretchOf 对称", near(stretchOf(300, 200, 600, 300), stretchOf(200, 300, 300, 600)));
+    /* 容差 = max(±2%, ±3mm)，长对长、短对短 */
+    ok("4.20 容差：100mm → 3mm；1000mm → 20mm", near(sizeTolMm(100), 3) && near(sizeTolMm(1000), 20));
+    ok("4.21 边界：短边 +3 通过、+3.1 不通过", checkSize(1000, 103, { wMm: 1000, hMm: 100, from: "row" }).ok && !checkSize(1000, 103.1, { wMm: 1000, hMm: 100, from: "row" }).ok);
+    ok("4.22 长边 +20 通过（2%）", checkSize(1020, 100, { wMm: 1000, hMm: 100, from: "row" }).ok);
+    ok("4.23 宽高互换算对上", checkSize(200, 800, { wMm: 800, hMm: 200, from: "row" }).ok);
+
+    /* ★ 2026-11-25 精细版最小外接矩形：细长件旋转 0.5° 也量准 */
+    const slim = mk(rot(rectPx(1000, 100), 0.5, { x: 600, y: 150 }), { physicalWidth: 1000, physicalHeight: 100 });
+    const s5 = partShapeOf(slim);
+    if (s5.ok) {
+        const bb = bboxOf(s5.shape.outer);
+        ok("4.24 ★细长件转 0.5°：外框 1000×100、核对通过", near(bb.w, 1000, 1e-3) && near(bb.h, 100, 0.05) && !!s5.shape.check?.ok, `${bb.w}×${bb.h}`);
+    } else ok("4.24 细长件", false, s5.reason);
+    const a7 = partShapeOf(mk(rot(rectPx(300, 200), 37.3, { x: 250, y: 200 })));
+    ok("4.25 任意角度（37.3°）→ 600×400", a7.ok && near(a7.shape.wMm, 600, 1e-3) && near(a7.shape.hMm, 400, 1e-3), a7.ok ? `${a7.shape.wMm}×${a7.shape.hMm}` : a7.reason);
+
+    /* 本图校准 = 长边实际 mm ÷ 摆正后长边 px */
+    ok("4.26 calibrationOf：长边 300px = 600mm → 2", near(calibrationOf(mk(rectPx(300, 200)), 600) ?? 0, 2));
+    ok("4.27 斜放同样量长边", near(calibrationOf(mk(rot(rectPx(300, 200), 30, { x: 250, y: 200 })), 600) ?? 0, 2, 1e-6));
+    ok("4.28 长边 ≤0 → null", calibrationOf(mk(rectPx(300, 200)), 0) === null);
 }
 
 {
@@ -206,11 +224,11 @@ const bboxOf = (pts: P[]) => {
 
 /* ═════ 6. 文字 ═════ */
 {
-    const lines = annotationLines({ partName: "9MM夹板", copyCount: 2, physicalWidth: 600, physicalHeight: 400 }, "靠背", { areaMm2: 240000 }, "m2");
+    const lines = annotationLines({ partName: "9MM夹板" }, "靠背", { areaMm2: 240000, wMm: 600, hMm: 400 }, 2, "m2");
     ok("6.1 四行内容", JSON.stringify(lines) === JSON.stringify(["9MM夹板", "靠背: 60.0x40.0 cm", "Qty: 2", "Area: 0.24 m2"]), JSON.stringify(lines));
-    ok("6.2 无物料名 → 三行", annotationLines({ copyCount: 1, physicalWidth: 1, physicalHeight: 1 }, "x", { areaMm2: 0 }, "m2").length === 3);
+    ok("6.2 无物料名 → 三行", annotationLines({}, "x", { areaMm2: 0, wMm: 1, hMm: 1 }, 1, "m2").length === 3);
     ok("6.3 字高 = min×0.04", near(textHeightOf(600, 400), 16));
-    ok("6.4 ft2", annotationLines({ physicalWidth: 1, physicalHeight: 1 }, "x", { areaMm2: 1e6 }, "ft2")[2] === "Area: 10.76 sq ft");
+    ok("6.4 ft2", annotationLines({}, "x", { areaMm2: 1e6, wMm: 1, hMm: 1 }, 1, "ft2")[2] === "Area: 10.76 sq ft");
 }
 
 /* ═════ 7. 编排：分桶 / 跳过 / 件数 / 提示 ═════ */
@@ -234,9 +252,9 @@ const bboxOf = (pts: P[]) => {
     ok("7.4 9MM 文件里 5 条 POLYLINE", (s9.match(/\nPOLYLINE\n/g) || []).length === 5);
     ok("7.5 跳过：隐藏 + 未标定", plan.skipped.length === 2 && plan.skipped.some((s) => s.reason === "hidden") && plan.skipped.some((s) => s.reason === "uncalibrated"));
     ok("7.6 未绑定计数", plan.unbound === 1, String(plan.unbound));
-    ok("7.7 拉伸点名", plan.stretched.length === 1 && plan.stretched[0].stretch > STRETCH_WARN);
+    ok("7.7 超容差点名（几何 600×400 vs 卡上 600×300）", plan.sizeMismatch.length === 1 && near(plan.sizeMismatch[0].check.diffShort, 100));
     const sum = planSummary(plan);
-    ok("7.8 汇总含各项", /已导出 3 个 DXF/.test(sum) && /已隐藏 1/.test(sum) && /未填物理尺寸 1/.test(sum) && /未绑定行 1/.test(sum) && /拉伸/.test(sum), sum);
+    ok("7.8 汇总含各项", /已导出 3 个 DXF/.test(sum) && /已隐藏 1/.test(sum) && /没有尺寸（未校准、无行尺寸） 1/.test(sum) && /未绑定行 1/.test(sum) && /超出容差/.test(sum), sum);
 
     const single = planContourDxf([mk(rectPx(300, 200), { partName: "12MM" })], { modelNumber: "KS1" });
     ok("7.9 单桶直接 .dxf", single.downloadName === "12MM.dxf");
@@ -247,6 +265,13 @@ const bboxOf = (pts: P[]) => {
     const cp = planContourDxf([mk(rectPx(300, 200), { partName: "A", copyCount: 2 })]);
     const xs = [...text(cp.files[0].bytes).matchAll(/\n10\n([-\d.]+)\n/g)].map((m) => Number(m[1]));
     ok("7.11 复制件间距 1.3×宽", xs.includes(780), JSON.stringify(xs.slice(0, 12)));
+
+    /* ★ GB-16 卡片给的 partOf：件数 = 行合计、比例 = 本图校准（与排版同口径）*/
+    const po = planContourDxf([mk(rectPx(300, 200), { partName: "B", copyCount: 1, physicalWidth: 0 })], {
+        partOf: () => ({ opts: { mmPerPx: 2, ref: { wMm: 600, hMm: 400, from: "row" } }, qty: 4 }),
+    });
+    ok("7.12 partOf：件数按行合计 4、按校准出形", po.files.length === 1 && po.files[0].pieces === 4 && po.sizeMismatch.length === 0, JSON.stringify(po.skipped));
+    ok("7.13 标注写几何尺寸", /: 60\.0x40\.0 cm/.test(text(po.files[0].bytes)) && /Qty: 4/.test(text(po.files[0].bytes)));
 }
 
 const GROUP_LABEL: Record<string, string> = { "1": "字节格式", "2": "GBK", "3": "与源项目对拍", "4": "几何", "5": "命名", "6": "文字", "7": "编排" };

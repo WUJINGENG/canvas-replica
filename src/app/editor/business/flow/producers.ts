@@ -178,6 +178,7 @@ const contourProducer: SourceProducer = (node) => {
                       imageWidth?: number;
                       imageHeight?: number;
                       contours?: unknown[];
+                      calibration?: { mmPerPx?: number } | null;
                   }>;
               };
           }
@@ -208,6 +209,8 @@ const contourProducer: SourceProducer = (node) => {
                 path,
                 imageWidth: Number(frame?.imageWidth) || 0,
                 imageHeight: Number(frame?.imageHeight) || 0,
+                /* ★ GB-16 本图手动校准（mm/px；0 = 没校准 → 下游按行尺寸定比例）*/
+                mmPerPx: Number(frame?.calibration?.mmPerPx) || 0,
                 contours,
             },
         });
