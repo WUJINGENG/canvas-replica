@@ -109,7 +109,7 @@ console.log("\n[A] 排队");
     streams[0].cb.onResult(goodOutcome(7));
     await tick();
     const res = resultOf(g, keys[0]);
-    ok("A4 第一个落库（板数 / 送排行 / 指纹 / 账本）", res !== before && res.sheets === 7 && res.selectedRids.length > 0 && !!res.inputFingerprint && res.usageLedger?.v === 2, res && { sheets: res.sheets });
+    ok("A4 第一个落库（板数 / 送排行 / 指纹 / 账本）", res !== before && res.sheets === 7 && res.selectedRids.length > 0 && !!res.inputFingerprint && res.usageLedger?.v === 3, res && { sheets: res.sheets });
     ok("A5 第一个落库后运行态清空（空闲 = 无条目）", !svc.snapshot()[runKeyOf(id, keys[0])]);
     ok("A6 接着起第二个流", streams.length === 2);
     streams[1].cb.onError("后端炸了");

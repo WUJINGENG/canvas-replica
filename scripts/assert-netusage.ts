@@ -146,6 +146,17 @@ async function http(body: unknown): Promise<{ status: number; json: any }> {
     const s2 = solveFromLedger(ledger, changedU, usage);
     ok("C6 排版后只改利用率 → 结果不变（base 不含 U）", s2.ok && s1.ok && near(s2.util, s1.util));
 
+    /* ★ 2026-11-27 账本 v3：行 hash 只含后端算用量读的列（engineNetUsageService 读 0–10 列；子部件名称只进分类文字、单价只进价格算子、工艺不读）*/
+    ok("C6a 新账本 v3", ledger.v === 3);
+    const renamedSub = covered.map((r) => ({ rid: r.rid, c: r.c.map((v, i) => (i === 2 ? `${v}改名` : v)) }));
+    const s2a = solveFromLedger(ledger, renamedSub, usage);
+    ok("C6b 排版后只改子部件名称 → 结果不变（v3 不含显示名）", s2a.ok && s1.ok && near(s2a.util, s1.util), s2a);
+    const v2Ledger: UsageLedger = { ...ledger, v: 2, rows: Object.fromEntries(Object.entries(ledger.rows).map(([rid, e]) => [rid, { ...e, rowHash: ledgerRowHash(covered.find((r) => r.rid === rid)!.c, 2) }])) };
+    const s2b = solveFromLedger(v2Ledger, covered, usage);
+    ok("C6c v2 老账本照旧规则比：没改 → 可用", s2b.ok && s1.ok && near(s2b.util, s1.util), s2b);
+    const s2c = solveFromLedger(v2Ledger, renamedSub, usage);
+    ok("C6d v2 老账本照旧规则：改子部件名称 → changed（老结果不重解释）", !s2c.ok && s2c.code === "changed", s2c);
+
     const changedSize = [{ rid: "a", c: covered[0].c.map((v, i) => (i === 3 ? "110*50" : v)) }, covered[1]];
     const s3 = solveFromLedger(ledger, changedSize, usage);
     ok("C7 排版后改尺寸 → changed + 行号", !s3.ok && s3.code === "changed" && /第 1 行/.test(s3.reason), s3);

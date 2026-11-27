@@ -318,7 +318,7 @@ export function createLayoutService(deps: LayoutServiceDeps) {
         try {
             usageLedger = buildLedger(sent, await deps.transport.ledger(sent, sheetSpec ? { sheetSpec } : {}));
         } catch (e) {
-            usageLedger = { v: 2, sheetSpec: null, rows: {}, error: e instanceof Error ? e.message : String(e) };
+            usageLedger = { v: 3, sheetSpec: null, rows: {}, error: e instanceof Error ? e.message : String(e) };
         }
         /* 等账本期间被取消 → 取消那边已收尾 */
         if (!isMine()) return;

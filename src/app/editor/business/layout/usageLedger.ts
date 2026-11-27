@@ -10,8 +10,8 @@
  * ══════════ 账本的三条不变量（反推前逐条校验，违反就报原因、不出数）══════════
  *   ① **按 rid 对应**：账本条目带行身份，不靠下标（旧实现按下标，行勾选/顺序一变就错位）
  *   ② **覆盖 = 送排的行**：账本只为本次送去排样的行而建（selectedRids），分子分母同一批行
- *   ③ **行内容没变**：每条记下排版时 12 列的 hash；反推时现在的行 hash 不同 → 提示重排
- *      （尺寸/数量/备注变了 base 就不再成立；利用率列不进 hash —— base 本来就不含它）
+ *   ③ **行内容没变**：每条记下排版时**后端算用量实际读的列**的 hash；反推时现在的行 hash 不同 → 提示重排
+ *      （尺寸/数量/备注变了 base 就不再成立；利用率、子部件名称、单价、工艺不进 hash —— 见 LEDGER_IGNORED_V3）
  *
  * ══════════ 谁用 ══════════
  *   EditorStage.startNesting  —— 排版前按 ledgerRequestOf 取账本，随结果落库（BusinessLayoutResult.usageLedger）
@@ -40,8 +40,11 @@ export type LedgerRow = {
 
 /** 随排版结果落库的账本（BusinessLayoutResult.usageLedger）*/
 export type UsageLedger = {
-    /** 版本：结构变了就升，老版本一律要求重排 */
-    v: 2;
+    /**
+     * 版本：2 = 行 hash 含除利用率外的 11 列（2026-11-27 前落库，只读兼容、照旧比）；
+     *       3 = 行 hash 只含后端算用量读的列（LEDGER_IGNORED_V3 之外）。
+     */
+    v: 2 | 3;
     /** 实际生效的板规格（后端回显）；null = 按备注 */
     sheetSpec: { lengthMm: number; widthMm: number } | null;
     /** rid → 条目 */
@@ -50,11 +53,21 @@ export type UsageLedger = {
     error?: string;
 };
 
-/** 一行的内容指纹：12 列里**除利用率外**全部参与（base 不含利用率，改利用率不该判"改过"）*/
-export function ledgerRowHash(cells: readonly string[]): string {
+/**
+ * ★ 2026-11-27 v3 不进行 hash 的列（改了不影响 base，不该让用量失效 / 要求重排）。依据（后端源码逐处核对）：
+ *   · 利用率：base = 实际用量 × 利用率，本来就不含它
+ *   · 子部件名称：engineNetUsageService.js:137-141 只传进 createTable2RowFromConfig → classifyPart，
+ *       只决定「部位 / 子部件」两个**文字列**；用量算子（engine.cjs NET/USAGE 算子表）只读数值列，不读它
+ *   · 单价：engine.cjs applyMaterialRowCore 里单价只进 PRICE_OPERATORS（金额），用量算子不读 up
+ *   · 工艺：engineNetUsageService.readMaterialSheetRow 根本不读第 12 列
+ */
+const LEDGER_IGNORED_V3: ReadonlySet<number> = new Set([COL.utilization, COL.subPart, COL.unitPrice, COL.process]);
+
+/** 一行的内容指纹（v = 账本版本；新账本一律 3，老账本按它当时的口径比）*/
+export function ledgerRowHash(cells: readonly string[], v: UsageLedger["v"] = 3): string {
     const parts: string[] = [];
     for (let i = 0; i < cells.length; i += 1) {
-        if (i === COL.utilization) continue;
+        if (v === 3 ? LEDGER_IGNORED_V3.has(i) : i === COL.utilization) continue;
         parts.push(String(cells[i] ?? ""));
     }
     return hash32(parts.join("\u0001"));
@@ -91,7 +104,7 @@ export function buildLedger(
         if (!e.rid || !hashByRid.has(e.rid) || rows[e.rid]) continue;
         rows[e.rid] = { ...e, rowHash: hashByRid.get(e.rid)! };
     }
-    return { v: 2, sheetSpec: resp.sheetSpec ?? null, rows };
+    return { v: 3, sheetSpec: resp.sheetSpec ?? null, rows };
 }
 
 /**
@@ -104,7 +117,7 @@ export function changedRowsOf(ledger: UsageLedger | undefined | null, current: r
     const out: number[] = [];
     current.forEach((r, i) => {
         const e = ledger.rows[r.rid];
-        if (e && e.rowHash !== ledgerRowHash(r.c)) out.push(i + 1);
+        if (e && e.rowHash !== ledgerRowHash(r.c, ledger.v)) out.push(i + 1);
     });
     return out;
 }
@@ -127,7 +140,7 @@ export function solveFromLedger(
     current: readonly BucketRow[],
     usage: number,
 ): LedgerSolve {
-    if (!ledger || ledger.v !== 2 || !ledger.rows) {
+    if (!ledger || (ledger.v !== 2 && ledger.v !== 3) || !ledger.rows) {
         return { ok: false, code: "noLedger", reason: "这份排版结果没有用量账本（改造前排的），请重新点「排版」" };
     }
     if (ledger.error) {
