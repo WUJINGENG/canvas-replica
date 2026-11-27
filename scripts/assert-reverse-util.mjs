@@ -42,7 +42,7 @@ const COL = RR.COL;
 const mkRow = (size, u) => { const c = new Array(12).fill(""); c[COL.category] = "环保板材"; c[COL.name] = "9MM"; c[COL.size] = size; c[COL.qty] = "1"; c[COL.utilization] = u; return c; };
 /* 账本：给定 base，按 buildLedger 的形状造（rowHash 由模块算，保证与 solve 用同一函数）*/
 const ledgerOf = (rows, bases) => ({
-    v: 2, sheetSpec: null,
+    v: 3, sheetSpec: null, /* 当前账本版本（v3：行 hash 只含后端算用量读的列）—— 与 ledgerRowHash 默认口径一致 */
     rows: Object.fromEntries(rows.map((r, i) => [r.rid, { rid: r.rid, ok: true, skipped: false, code: "ok", base: bases[i], netUsage: 0, actualUsage: bases[i] / Number(r.c[COL.utilization]), unit: "张", hollow: false, specMissing: false, rowHash: LG.ledgerRowHash(r.c) }])),
 });
 
