@@ -58,6 +58,13 @@ export default defineConfig({
     resolve: {
         alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
     },
-    server: { port: 5300, strictPort: true },
+    server: {
+        port: 5300,
+        strictPort: true,
+        watch: {
+            // 分析目录已移到仓库同级 CanvasReplica-analysis；根下若再出现同名目录，不要纳入监听。
+            ignored: ["**/_xyq_profile/**", "**/_xyq_p2/**", "**/_xiaoyunque/**", "**/_xyq_run/**"],
+        },
+    },
     build: { outDir: "dist", sourcemap: false },
 });

@@ -24,6 +24,7 @@ Thumbs.db
 _*.mjs
 
 # ── 反编译取证临时目录（2026-11-21）──
+# 活拷贝已移到同级目录 D:\应用盘\CanvasReplica-analysis\；下列规则防止再被放回仓库根并入库。
 # 小云雀的浏览器 profile（含扩展，几千个文件，与项目无关）
 /_xyq_profile/
 /_xyq_p2/
