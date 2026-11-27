@@ -17,10 +17,15 @@
  *        只有「并集恰好一块、无洞、外框不变、面积 = 原点串面积 / 整数圈数」才算修好，否则判修不了、给原因。
  *        面积基准不能用解析器的 areaMm2（那是外框面积），只能用点串自己的有向面积。
  *
+ * ③ shapeDigestOf —— ★ 2026-11-27 形状指纹（排版结果签名、DXF 存档几何指纹**同一个函数**）：
+ *        取引擎实际收到的那份几何（②的结果），规范化后 hash。刷新 / 重新解析 / 绕两圈 / 换起点 / 换方向 / 平移都不变，
+ *        只有形状真的变了才变。修不了的零件也有指纹（带「跳过」前缀）—— 跳过件同样是排版输入的一部分。
+ *
  * 不做什么：不改存档里的点（修复只进请求）、不碰解析器、不发请求。
  */
 import polygonClipping from "polygon-clipping";
 import { normalizePolygonToOrigin } from "./virtualStrip";
+import { hash32 } from "./params";
 
 type Pt = readonly [number, number];
 export type EngineRing = Array<[number, number]>;
@@ -135,7 +140,20 @@ export type PreparedRing =
 
 const fmt = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2));
 
+/**
+ * 同一串点只判 / 修一次（送排、签名、过期判定都调它；按数组身份缓存，点串本身不可变）。
+ * ⚠ 返回值是共享的，调用方不得原地改。
+ */
+const preparedCache = new WeakMap<ReadonlyArray<Pt>, PreparedRing>();
 export function prepareEngineRing(points: ReadonlyArray<Pt>): PreparedRing {
+    const hit = preparedCache.get(points);
+    if (hit) return hit;
+    const out = prepareUncached(points);
+    preparedCache.set(points, out);
+    return out;
+}
+
+function prepareUncached(points: ReadonlyArray<Pt>): PreparedRing {
     const issue = engineRingIssue(points);
     if (!issue) return { ok: true, points: points.map(([x, y]) => [x, y] as [number, number]), repaired: false };
     if (points.length < 3 || !points.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y))) return { ok: false, reason: issue };
@@ -169,4 +187,122 @@ export function prepareEngineRing(points: ReadonlyArray<Pt>): PreparedRing {
     const after = engineRingIssue(outer);
     if (after) return { ok: false, reason: `${issue}，合并后仍不合格：${after}` };
     return { ok: true, points: outer, repaired: true };
+}
+
+/* ══════════════ ③ 形状指纹（签名口径唯一实现）══════════════ */
+
+/**
+ * 签名口径版本。规范化规则一改就 +1：指纹串都带这个版本前缀，前缀不同 = 不可比
+ * （调用方按「核对中」处理、等几何到了重算，绝不因为口径升级把结果判成过期）。
+ */
+export const SHAPE_DIGEST_VERSION = 2;
+const SENDABLE_PREFIX = `g${SHAPE_DIGEST_VERSION}:`;
+const SKIPPED_PREFIX = `x${SHAPE_DIGEST_VERSION}:`;
+/**
+ * 量化：0.01mm 一格，两步取整 —— 先吸掉浮点噪声（1e-6mm），再取 0.01mm 整格。
+ *   CAD 坐标常落在 .xx5 上：直接 Math.round((x - minX) * 100) 时，整体平移后减法的末位误差会让 .5 两边跳
+ *   （真实人造革 34 片里 2 片平移后指纹变了 —— assert-layout-refresh 3）。先取到 1e-6 整格，.xx5 就是精确的 .5，舍入方向固定。
+ *   不用 toFixed：字符串舍入在 .xx5 边界上同样不稳定。
+ */
+const NOISE_PER_MM = 1e6;
+const NOISE_PER_QUANT = 1e4;
+const quantize = (mm: number) => Math.round(Math.round(mm * NOISE_PER_MM) / NOISE_PER_QUANT);
+
+/** 整数点的二倍有向面积（量化后算，不受浮点影响）*/
+function area2(q: ReadonlyArray<readonly [number, number]>): number {
+    let s = 0;
+    for (let i = 0; i < q.length; i += 1) {
+        const a = q[i];
+        const b = q[(i + 1) % q.length];
+        s += a[0] * b[1] - b[0] * a[1];
+    }
+    return s;
+}
+
+/**
+ * 规范化（★ 形状指纹的唯一口径）：
+ *   ① 平移：外框左下角归零（整体平移不算变化）
+ *   ② 量化：0.01mm 整数格
+ *   ③ 去相邻重复点（含首尾闭合点）、去共线点（整数叉积 = 0，反复到不再变）
+ *   ④ 方向：统一逆时针
+ *   ⑤ 起点：最小 (x, y) 的顶点；并列时取整串字典序最小的那个旋转
+ * 不做的：不判引擎收不收（那是 ②）、不改面积 / 形状。
+ */
+export function canonicalRing(points: ReadonlyArray<Pt>): Array<[number, number]> {
+    let minX = Infinity;
+    let minY = Infinity;
+    for (const [x, y] of points) {
+        if (Number.isFinite(x) && x < minX) minX = x;
+        if (Number.isFinite(y) && y < minY) minY = y;
+    }
+    if (!Number.isFinite(minX) || !Number.isFinite(minY)) return [];
+    let q: Array<[number, number]> = [];
+    for (const [x, y] of points) {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        const p: [number, number] = [quantize(x - minX), quantize(y - minY)];
+        const last = q[q.length - 1];
+        if (!last || last[0] !== p[0] || last[1] !== p[1]) q.push(p);
+    }
+    while (q.length > 1 && q[0][0] === q[q.length - 1][0] && q[0][1] === q[q.length - 1][1]) q.pop();
+    for (let changed = true; changed && q.length > 3; ) {
+        changed = false;
+        const keep: Array<[number, number]> = [];
+        const n = q.length;
+        for (let i = 0; i < n; i += 1) {
+            const a = keep.length ? keep[keep.length - 1] : q[(i - 1 + n) % n];
+            const b = q[i];
+            const c = q[(i + 1) % n];
+            const cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+            const dup = b[0] === c[0] && b[1] === c[1];
+            if (cross === 0 || dup) changed = true;
+            else keep.push(b);
+        }
+        if (keep.length < 3) break;
+        q = keep;
+    }
+    if (area2(q) < 0) q.reverse();
+    let best = 0;
+    const key = (s: number) => q.slice(s).concat(q.slice(0, s)).join(";");
+    for (let i = 1; i < q.length; i += 1) {
+        const a = q[i];
+        const b = q[best];
+        if (a[0] < b[0] || (a[0] === b[0] && a[1] < b[1])) best = i;
+        else if (a[0] === b[0] && a[1] === b[1] && key(i) < key(best)) best = i;
+    }
+    return q.slice(best).concat(q.slice(0, best));
+}
+
+/** 规范化点串 → 指纹正文（两个 32 位 FNV 拼 64 位，只比「变没变」，不做安全用途）*/
+function ringDigest(points: ReadonlyArray<Pt>): string {
+    const text = canonicalRing(points).map(([x, y]) => `${x},${y}`).join(";");
+    return hash32(text) + hash32(`${text.length}|${text}`);
+}
+
+const digestCache = new WeakMap<ReadonlyArray<Pt>, string>();
+/**
+ * 零件形状指纹（排版签名 / DXF 存档几何指纹共用）：取引擎实际收到的几何（prepareEngineRing），规范化后 hash。
+ *   引擎收（含修好的）→ `g<版本>:…`；修不了、会被跳过 → `x<版本>:…`（按原点串规范化）。
+ */
+export function shapeDigestOf(points: ReadonlyArray<Pt>): string {
+    const hit = digestCache.get(points);
+    if (hit) return hit;
+    const ring = prepareEngineRing(points);
+    const out = ring.ok ? SENDABLE_PREFIX + ringDigest(ring.points) : SKIPPED_PREFIX + ringDigest(points);
+    digestCache.set(points, out);
+    return out;
+}
+
+/** 皮张（容器）指纹：容器不过引擎关口，直接规范化（同一套规则）*/
+export function containerDigestOf(points: ReadonlyArray<Pt>): string {
+    return SENDABLE_PREFIX + ringDigest(points);
+}
+
+/** 这份指纹是不是「修不了、跳过」的件 */
+export function isSkippedDigest(digest: string): boolean {
+    return digest.startsWith(SKIPPED_PREFIX);
+}
+
+/** 这份指纹是不是现在这套口径算的（老口径 / 缺 = 不可比）*/
+export function isCurrentDigest(digest: string | undefined): digest is string {
+    return !!digest && (digest.startsWith(SENDABLE_PREFIX) || digest.startsWith(SKIPPED_PREFIX));
 }

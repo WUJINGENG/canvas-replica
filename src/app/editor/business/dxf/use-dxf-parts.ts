@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { fetchAttachmentBytes } from "../../../platform/backend";
 import { parseDxfToParts, type DxfPart } from "./parts.js";
@@ -25,20 +25,42 @@ export type DxfPartsState = {
 /** 同一份图纸（同一 path）只解析一次，多节点/重渲染共用 */
 const cache = new Map<string, DxfPart[]>();
 const pending = new Map<string, Promise<DxfPart[]>>();
+/** ★ 2026-11-27 拉取 / 解析失败的图纸（下游据此判「缺几何」，而不是一直「加载中」）*/
+const failed = new Set<string>();
+
+/*
+ * ★ 2026-11-27 **可订阅**：几何到了（或失败、或被清掉）版本号 +1、通知订阅方。
+ *   以前缓存填好了没人知道 —— 排版卡的模型只在节点内容变时重算，刷新后一直停在「缺几何 → 已过期」，
+ *   要用户随便改一处才恢复。现在 useLayoutModel / 变换卡订阅这个版本号，几何一到就重算。
+ */
+let version = 0;
+const listeners = new Set<() => void>();
+function bump(): void {
+    version += 1;
+    for (const l of [...listeners]) l();
+}
 
 function loadParts(path: string, fileName: string): Promise<DxfPart[]> {
     const cached = cache.get(path);
     if (cached) return Promise.resolve(cached);
     const inflight = pending.get(path);
     if (inflight) return inflight;
+    failed.delete(path);
     const task = (async () => {
         const bytes = await fetchAttachmentBytes(path);
         const result = parseDxfToParts(bytes, { fileName });
         cache.set(path, result.parts);
+        bump();
         return result.parts;
-    })().finally(() => {
-        pending.delete(path);
-    });
+    })()
+        .catch((error: unknown) => {
+            failed.add(path);
+            bump();
+            throw error;
+        })
+        .finally(() => {
+            pending.delete(path);
+        });
     pending.set(path, task);
     return task;
 }
@@ -47,6 +69,39 @@ function loadParts(path: string, fileName: string): Promise<DxfPart[]> {
 export function clearDxfPartsCache() {
     cache.clear();
     pending.clear();
+    failed.clear();
+    bump();
+}
+
+/** 订阅几何缓存的变化（useSyncExternalStore 口径）*/
+export function subscribeDxfParts(listener: () => void): () => void {
+    listeners.add(listener);
+    return () => {
+        listeners.delete(listener);
+    };
+}
+
+/** 几何缓存版本号：任何一份图纸的几何到了 / 失败 / 清掉都会变 */
+export function dxfPartsVersion(): number {
+    return version;
+}
+
+/** 这份图纸拉取 / 解析失败过（重试前一直算失败）*/
+export function dxfPartsFailed(path: string): boolean {
+    return failed.has(path);
+}
+
+/**
+ * 确保这份图纸在解析（数据层调用：排版要几何就自己要，不靠 DXF 卡挂载）。已有 / 在途 / 失败过 → 什么都不做。
+ */
+export function ensureDxfParts(path: string, fileName: string): void {
+    if (!path || cache.has(path) || pending.has(path) || failed.has(path)) return;
+    loadParts(path, fileName).catch(() => {});
+}
+
+/** 组件里订阅几何缓存版本（变了就重渲染；放进 useMemo 依赖即可在几何到达时重算）*/
+export function useDxfPartsVersion(): number {
+    return useSyncExternalStore(subscribeDxfParts, dxfPartsVersion, dxfPartsVersion);
 }
 
 /**
@@ -65,7 +120,10 @@ export function cachedDxfParts(path: string): DxfPart[] | null {
 }
 
 export function primeDxfPartsCache(path: string, parts: DxfPart[]): void {
-    if (path) cache.set(path, parts);
+    if (!path) return;
+    cache.set(path, parts);
+    failed.delete(path);
+    bump();
 }
 
 /**

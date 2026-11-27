@@ -99,7 +99,7 @@ export function prepareRun(
                 category: group.category,
                 name: group.name,
                 desc: group.desc,
-                inputFingerprint: nestFingerprintOf({ params: bp.params, containers: bp.containers, group, sentRids: selectedRids }),
+                inputFingerprint: nestFingerprintOf({ params: bp.params, containers: bp.containers, signature: built.signature, sentRids: selectedRids }),
                 engine: bp.params.engine,
                 ...(req.containers?.length ? {} : { nestSpec: { mode: req.mode, widthMm: req.binWidth, lengthMm: req.binLength } }),
                 selectedRids,

@@ -57,13 +57,21 @@ export type LayoutPart = {
      *   rotations 缺省 = 跟卡片旋转档；mirror = points **已经**是镜像后的（下游不再处理镜像）。
      */
     orientation: { key: string } & BusinessLayoutPartOverride;
+    /**
+     * ★ 2026-11-27 几何**还在加载**（刷新后 DXF 正在重新解析；points 为 null，但**不算缺几何**、不进 missingGeo）。
+     *   geoDigest = 存档里这片的几何指纹（DXF 解析时存，engineGeometry.shapeDigestOf）：结果新不新鲜先按它判，
+     *   几何到了再按真几何核对一次。老存档没有指纹 → 判「核对中」，不判过期。
+     */
+    geoLoading?: true;
+    geoDigest?: string;
 };
 
 /**
  * ★ 2026-11-26 DXF 几何源（sourceKind "dxf"）payload.parts 的一项。生产方：flow/producers.ts dxfPartsByRowOf。
  *   rid = 这片解析出的那一行的行身份（**配对键**）；label 只给显示；pieceName 原样保留（可能为空）。
+ *   ★ 2026-11-27 points = null：几何还在加载（解析缓存还没有这份图纸）；digest = 存档里的几何指纹（可能缺）。
  */
-export type DxfLayoutPart = { rid: string; pieceName?: string; label: string; points: Array<[number, number]> };
+export type DxfLayoutPart = { rid: string; pieceName?: string; label: string; points: Array<[number, number]> | null; digest?: string };
 
 /**
  * 一个**桶**（= 一组待排；一组一料，不同材料不混排）。
@@ -157,6 +165,8 @@ export type LayoutModel = {
     hasGeometry: boolean;
     /** 几何来源类型，供卡片提示 */
     geometryFrom: "none" | "dxf" | "contour" | "mixed";
+    /** ★ 2026-11-27 还在等解析的 DXF（useLayoutModel 据此触发加载，不依赖 DXF 卡是否挂载）*/
+    pendingDxf: Array<{ path: string; fileName: string }>;
 };
 
 /**
@@ -201,7 +211,8 @@ export function layoutModelFromSources(
 ): LayoutModel {
     /* ① 几何索引：**行身份** → 几何（DXF 与轮廓同一个键；轮廓的像素坐标暂不换算，见下）*/
     /** ★ GB-16 P2：同一行身份多份都收（不再第一条胜出），多于一份 = 冲突，由用户选 */
-    type DxfGeo = { id: string; label: string; points: Array<[number, number]> };
+    /** points = null：还在加载（★ 2026-11-27），digest = 存档几何指纹 */
+    type DxfGeo = { id: string; label: string; points: Array<[number, number]> | null; digest?: string };
     /**
      * ★ 2026-11-26 DXF 也按行身份（不再按片名 pieceName）：
      *   无片名的片以前在这里被直接丢掉、同名片互相冲突、核对表改个名就断 → 排版「缺几何」。
@@ -227,17 +238,28 @@ export function layoutModelFromSources(
     let unboundContours = 0;
     /** ★ 2026-11-24：被**隐藏**但绑着行的轮廓的行身份（只用于说明缺几何的原因）*/
     const hiddenRids = new Set<string>();
+    /** ★ 2026-11-27 还在等解析的 DXF */
+    const pendingDxf: LayoutModel["pendingDxf"] = [];
     for (const s of geoSources) {
         if (s.sourceKind === "dxf") {
-            const payload = s.payload as { parts?: Array<Partial<DxfLayoutPart> | null> };
+            const payload = s.payload as { parts?: Array<Partial<DxfLayoutPart> | null>; path?: string; fileName?: string };
+            let waiting = false;
             for (const part of payload.parts ?? []) {
                 const rid = String(part?.rid ?? "").trim();
                 const points = part?.points;
-                if (!rid || !Array.isArray(points) || points.length < 3) continue;
+                const loading = points === null;
+                if (!rid || (!loading && (!Array.isArray(points) || points.length < 3))) continue;
+                if (loading) waiting = true;
                 const list = dxfByRid.get(rid) ?? [];
-                list.push({ id: `dxf:${s.fromNodeId}:${s.identity}:${rid}`, label: String(part?.label ?? "").trim() || rid, points });
+                list.push({
+                    id: `dxf:${s.fromNodeId}:${s.identity}:${rid}`,
+                    label: String(part?.label ?? "").trim() || rid,
+                    points: loading ? null : (points as Array<[number, number]>),
+                    ...(part?.digest ? { digest: String(part.digest) } : {}),
+                });
                 dxfByRid.set(rid, list);
             }
+            if (waiting && payload.path) pendingDxf.push({ path: String(payload.path), fileName: String(payload.fileName ?? "") });
             if ((payload.parts ?? []).length) sawDxf = true;
         } else if (s.sourceKind === "parts") {
             /*
@@ -342,7 +364,11 @@ export function layoutModelFromSources(
             ? shaped.ok
                 ? { points: shaped.shape.outer.map((p) => [p.x, p.y] as [number, number]) }
                 : undefined
-            : byDxf;
+            : byDxf?.points
+              ? { points: byDxf.points }
+              : undefined;
+        /* ★ 2026-11-27 DXF 还在解析：不算缺几何，带上存档几何指纹（判新鲜用）*/
+        const loading = !shaped && !!byDxf && !byDxf.points;
         /* ★ GB-16 P6 D6 单件朝向：镜像在这里一次翻好（左右翻），之后求解 / 画图 / 导出 / 指纹全吃这份点 */
         const override: BusinessLayoutPartOverride = partOverrides[pickKey] ?? {};
         const hit = found && override.mirror ? { points: found.points.map(([x, y]) => [-x, y] as [number, number]) } : found;
@@ -362,12 +388,13 @@ export function layoutModelFromSources(
             points: hit ? hit.points : null,
             ...(shaped?.ok ? { sizeCheck: shaped.shape.check } : {}),
             ...(conflict ? { conflict } : {}),
+            ...(loading ? { geoLoading: true as const, ...(byDxf?.digest ? { geoDigest: byDxf.digest } : {}) } : {}),
             orientation: {
                 key: pickKey,
                 ...(override.rotations ? { rotations: override.rotations } : {}),
                 ...(override.mirror ? { mirror: true } : {}),
             },
-            ...(hit
+            ...(hit || loading
                 ? {}
                 : {
                       missingReason:
@@ -383,7 +410,7 @@ export function layoutModelFromSources(
                   }),
         });
         group.totalQty += qty;
-        if (!hit) group.missingGeo += 1;
+        if (!hit && !loading) group.missingGeo += 1;
     }
 
     const geometryFrom: LayoutModel["geometryFrom"] =
@@ -415,5 +442,6 @@ export function layoutModelFromSources(
         hasRows,
         hasGeometry: sawDxf || sawContour,
         geometryFrom,
+        pendingDxf,
     };
 }

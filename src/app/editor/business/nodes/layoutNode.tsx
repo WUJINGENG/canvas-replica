@@ -200,18 +200,21 @@ export function LayoutNode({ node }: NodeBodyProps) {
      * ★ GB-16 P4（用户 D1）每个桶的结果还算不算数 —— 与 producer 反写**同一个判定**（layout/freshness）。
      *   过期 = 结果保留、标「已过期」并说原因；producer 不反写利用率；「重排」键就是开始排版键。
      */
-    const staleByBucket = useMemo(() => {
-        const out = new Map<string, Extract<Freshness, { state: "stale" }>>();
+    /* ★ 2026-11-27 三态：过期 / 核对中（几何加载中、老存档没有几何指纹 —— 不是过期，几何到了自动重判）*/
+    const notFreshByBucket = useMemo(() => {
+        const out = new Map<string, Exclude<Freshness, { state: "fresh" }>>();
         for (const g of model.groups) {
             const r = data?.results?.[g.key];
             if (!r) continue;
             const bp = bucketParamsOf(data, g);
             const f = resultFreshnessOf(r, { params: bp.params, containers: bp.containers, group: g });
-            if (f.state === "stale") out.set(g.key, f);
+            if (f.state !== "fresh") out.set(g.key, f);
         }
         return out;
     }, [data, model.groups]);
-    const staleNow = group ? (staleByBucket.get(group.key) ?? null) : null;
+    const notFreshNow = group ? (notFreshByBucket.get(group.key) ?? null) : null;
+    const staleNow = notFreshNow?.state === "stale" ? notFreshNow : null;
+    const checkingNow = notFreshNow?.state === "checking" ? notFreshNow : null;
 
     /**
      * ★ 2026-11-15：零部件列表上的勾选常用量（判据与白名单都来自纯函数，卡片不自己算）。
@@ -421,6 +424,8 @@ export function LayoutNode({ node }: NodeBodyProps) {
     };
 
     const missing = group?.missingGeo ?? 0;
+    /** ★ 2026-11-27 几何还在加载的零件（刷新后 DXF 解析中；不算缺几何，但这时不能开排）*/
+    const loadingCount = (group?.parts ?? []).filter((p) => p.geoLoading).length;
 
     /**
      * 排样运行态（**界面内存态**，★ GB-16 P5 按「卡 + 桶」一份，持有者 layout/service，经 BodyDoc 注入）。
@@ -565,8 +570,12 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 : savedResult
                   ? staleNow
                     ? "已过期"
-                    : `${savedResult.sheets} 张`
-                  : "就绪";
+                    : checkingNow
+                      ? "核对中"
+                      : `${savedResult.sheets} 张`
+                  : loadingCount > 0
+                    ? "几何加载中"
+                    : "就绪";
     const statusTone: "ok" | "warn" | "error" | "muted" = dim === "1d"
         ? model.hasRows
           ? "ok"
@@ -579,7 +588,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
               ? "muted"
               : missing > 0 || (savedResult && staleNow)
                 ? "warn"
-                : "ok";
+                : checkingNow || loadingCount > 0
+                  ? "muted"
+                  : "ok";
 
     const presetKey =
         BOARD_PRESETS.find(([key]) => {
@@ -594,7 +605,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
      * ★ 2026-11-26 按**原因**分（layout/model.ts missingReason）。以前按 part.name 分「未填名称 / 名称对不上」，
      *   而 part.name 那时其实是物料名 → 无片名的 DXF 片被报成「名称对不上 DXF」，指错了方向。
      */
-    const missingParts = (group?.parts ?? []).filter((p) => !p.points);
+    const missingParts = (group?.parts ?? []).filter((p) => !p.points && !p.geoLoading);
     /** ★ GB-16 P2 几何冲突、还没选用哪一份的（底部提示单独说）*/
     const missingConflict = missingParts.filter((p) => p.missingReason === "conflict");
     /** 按原因分组的一句句说明（底部提示与开排确认共用）*/
@@ -604,8 +615,8 @@ export function LayoutNode({ node }: NodeBodyProps) {
         const names = list.slice(0, 3).map((p) => p.name || "(未命名)").join("、") + (list.length > 3 ? " 等" : "");
         return [`${list.length} 种（${names}）：${MISSING_TEXT[reason]}`];
     });
-    /** 有几何、真能排的零件数 */
-    const usableCount = (group?.parts.length ?? 0) - missingParts.length;
+    /** 有几何、真能排的零件数（加载中的不算能排）*/
+    const usableCount = (group?.parts.length ?? 0) - missingParts.length - loadingCount;
 
 
 
@@ -614,7 +625,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
      * 用户口径 2026-11-09（方案 C）：缺部分几何不再一刀切禁用，
      * 改成"能点，但点下去先确认只排其余部分"。
      */
-    const canRun = editable && !!group && usableCount > 0 && !isRunningNow && !isQueuedNow;
+    const canRun = editable && !!group && usableCount > 0 && loadingCount === 0 && !isRunningNow && !isQueuedNow;
 
     /* 参数单元格（照轮廓卡 paramCell：label > span + 控件）*/
     /** @param field ★ GB-16 P3 按桶参数的字段名：标签后标来源（默认 / 卡片 / 备注 / 手改）*/
@@ -779,13 +790,17 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                             >
                                                 <em {...V}>{g.name || g.category}</em>
                                                 {bucketRunChip(runStateOf(g.key))}
-                                                {staleByBucket.has(g.key) ? (
+                                                {notFreshByBucket.has(g.key) ? (
                                                     <span
-                                                        title={staleText(staleByBucket.get(g.key)!)}
-                                                        style={{ marginLeft: 4, fontSize: 11, color: "var(--warn)" }}
+                                                        title={staleText(notFreshByBucket.get(g.key)!)}
+                                                        style={{
+                                                            marginLeft: 4,
+                                                            fontSize: 11,
+                                                            color: notFreshByBucket.get(g.key)!.state === "stale" ? "var(--warn)" : "var(--text-muted)",
+                                                        }}
                                                         {...V}
                                                     >
-                                                        已过期
+                                                        {notFreshByBucket.get(g.key)!.state === "stale" ? "已过期" : "核对中"}
                                                     </span>
                                                 ) : null}
                                                 {off ? null : (
@@ -1558,6 +1573,10 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                   : `${missing} 种缺几何 · ${missingLines.join("；")}`
                               : savedResult && staleNow
                                 ? `${staleText(staleNow)} · 下方仍是旧排版图，点「重排」更新（过期期间不反写利用率）`
+                              : savedResult && checkingNow
+                                ? `${staleText(checkingNow)} · 下方是上次的排版图`
+                              : loadingCount > 0
+                                ? `${loadingCount} 个零件的几何在加载（DXF 解析中），加载完就能排`
                               : savedResult
                                 ? `已排：${savedResult.sheets} 张` +
                                   ((savedResult.unplaced ?? 0) > 0 ? ` · 未排 ${savedResult.unplaced ?? 0} 件` : "") +
@@ -1724,7 +1743,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                     ? "只读画布不能排版"
                                     : !group
                                       ? "还没有可排的零件"
-                                      : missing > 0
+                                      : loadingCount > 0
+                                        ? "零件几何还在加载（DXF 解析中），稍等几秒"
+                                        : missing > 0
                                         ? "这组有零件缺几何（上游 DXF/轮廓没连或还没解析）"
                                         : staleNow
                                           ? `${staleText(staleNow)} · 点击按现在的输入重排这个分类`

@@ -2,6 +2,8 @@
  * assert-freshness.ts —— 排版结果「过期」判定（GB-16 P4，用户 D1）
  *
  * 规则：结果落库时存输入指纹（参数 / 皮张 / 送排零件几何含选用项）；行内容由用量账本的 rowHash 判。
+ * ★ 2026-11-27 v2：零件签名 = { 形状指纹, 件数, 尺寸, 朝向 }；选用项只看选中那份的形状；行只看数量 / 尺寸；
+ *   改子部件名称不算过期。v1（老结果）只读兼容，照旧规则比（见 G）。
  *   任一与现在不同 = 过期：结果保留、标「已过期」写原因、producer 不反写利用率、卡上给「重排」。
  *   唯一判定 layout/freshness.resultFreshnessOf —— 卡片与 producer 调同一个。
  *
@@ -14,6 +16,8 @@ import { layoutModelOf } from "@/app/editor/business/flow/queries";
 import { bucketParamsOf } from "@/app/editor/business/layout/params";
 import { nestFingerprintOf, resultFreshnessOf, staleText, type Freshness } from "@/app/editor/business/layout/freshness";
 import { buildLedger, ledgerRequestOf } from "@/app/editor/business/layout/usageLedger";
+import { hash32 } from "@/app/editor/business/layout/params";
+import { normalizePolygonToOrigin } from "@/app/editor/business/layout/virtualStrip";
 import type { LayoutGroup } from "@/app/editor/business/layout/model";
 import type { BusinessLayout, BusinessLayoutResult } from "@/app/editor/business/types";
 import { COL } from "@/app/editor/business/reviewRows";
@@ -130,8 +134,10 @@ console.log("\n[D] 零件几何");
     ok("D1 零件整体平移 → 仍新鲜", freshOf(g, key, moved).state === "fresh", reasons(freshOf(g, key, moved)));
     const reshaped = withPart(0, (p) => ({ ...p, points: p.points!.map(([x, y], k) => (k === 0 ? [x, y + 5] : [x, y]) as [number, number]) }));
     ok("D2 零件形状改了 → 过期「零件形状改了 1 个」", /零件形状改了 1 个/.test(reasons(freshOf(g, key, reshaped))), reasons(freshOf(g, key, reshaped)));
-    const picked = withPart(0, (p) => ({ ...p, conflict: { ...(p.conflict ?? {}), picked: "另一份几何" } as never }));
-    ok("D3 冲突时改选另一份几何 → 过期", /零件形状改了 1 个/.test(reasons(freshOf(g, key, picked))), reasons(freshOf(g, key, picked)));
+    const picked = withPart(0, (p) => ({ ...p, conflict: { ...(p.conflict ?? {}), picked: "另一份几何" } as never, points: p.points!.map(([x, y], k) => (k === 0 ? [x, y + 5] : [x, y]) as [number, number]) }));
+    ok("D3 冲突时改选另一份（形状不同的）几何 → 过期", /零件形状改了 1 个/.test(reasons(freshOf(g, key, picked))), reasons(freshOf(g, key, picked)));
+    const pickedSame = withPart(0, (p) => ({ ...p, conflict: { ...(p.conflict ?? {}), picked: "另一份几何" } as never }));
+    ok("D3' 改选的那份形状一样（只是来源 id 不同）→ 仍新鲜", freshOf(g, key, pickedSame).state === "fresh", reasons(freshOf(g, key, pickedSame)));
     const noGeo = withPart(0, (p) => ({ ...p, points: null }));
     ok("D4 零件现在缺几何 → 过期", /1 个零件现在缺几何/.test(reasons(freshOf(g, key, noGeo))), reasons(freshOf(g, key, noGeo)));
     const gone = withPart(0, () => null);
@@ -162,8 +168,37 @@ console.log("\n[E] 行内容");
     target.c[COL.utilization] = "0.33";
     ok("E2 只改利用率列（采用反写）→ 不算过期", freshOf(g, key).state === "fresh", reasons(freshOf(g, key)));
     target.c[COL.utilization] = oldUtil;
+    const oldSub = target.c[COL.subPart];
+    target.c[COL.subPart] = `${oldSub}改名`;
+    ok("E2' 只改子部件名称（显示名）→ 不算过期", freshOf(g, key).state === "fresh", reasons(freshOf(g, key)));
+    target.c[COL.subPart] = oldSub;
+    const oldQty = target.c[COL.qty];
     target.c[COL.qty] = String((Number(target.c[COL.qty]) || 1) + 1);
-    ok("E3 改了数量 → 过期「核对表改了 1 行」", /核对表改了 1 行/.test(reasons(freshOf(g, key))), reasons(freshOf(g, key)));
+    ok("E3 改了数量 → 过期「零件数量改了 1 个」", /零件数量改了 1 个/.test(reasons(freshOf(g, key))), reasons(freshOf(g, key)));
+    target.c[COL.qty] = oldQty;
+    target.c[COL.size] = `${target.c[COL.size]}0`;
+    ok("E4 改了尺寸 → 过期「零件尺寸改了 1 个」", /零件尺寸改了 1 个/.test(reasons(freshOf(g, key))), reasons(freshOf(g, key)));
+}
+
+/* ══════ G v1 老结果只读兼容（2026-11-27 前落库：照当时规则比，不迁移、不改写）══════ */
+console.log("\n[G] v1 老结果");
+{
+    const g = stamped("KS1076");
+    const key = Object.keys(layoutOf(g).results!)[0];
+    const group = groupsOf(g).find((x) => x.key === key)!;
+    const result = layoutOf(g).results![key] as BusinessLayoutResult;
+    const v2 = result.inputFingerprint as Extract<BusinessLayoutResult["inputFingerprint"], { v: 2 }>;
+    /* 按 v1 当时的写法盖章（测试侧还原老存档的样子：归零 + toFixed(2) 的点串 hash | 选用项）*/
+    const legacyHash = (pts: ReadonlyArray<readonly [number, number]>) => hash32(normalizePolygonToOrigin(pts).map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(";"));
+    const parts: Record<string, string> = {};
+    for (const p of group.parts) if (p.points && p.rid in v2.parts) parts[p.rid] = hash32(`${legacyHash(p.points)}|${p.conflict?.picked ?? ""}`);
+    result.inputFingerprint = { v: 1, params: v2.params, containers: v2.containers, parts } as never;
+    ok("G1 v1 结果照旧规则比：没改 → 新鲜", freshOf(g, key).state === "fresh", reasons(freshOf(g, key)));
+    const reshaped: LayoutGroup = { ...group, parts: group.parts.map((p, j) => (j === 0 ? { ...p, points: p.points!.map(([x, y], k) => (k === 0 ? [x, y + 5] : [x, y]) as [number, number]) } : p)) };
+    ok("G2 v1 结果改了形状 → 过期", /零件形状改了 1 个/.test(reasons(freshOf(g, key, reshaped))), reasons(freshOf(g, key, reshaped)));
+    const loading: LayoutGroup = { ...group, parts: group.parts.map((p) => ({ ...p, points: null, geoLoading: true as const })) };
+    const fl = freshOf(g, key, loading);
+    ok("G3 v1 结果 + 几何还在加载（v1 没有可比的存档指纹）→ 核对中，不是过期", fl.state === "checking", fl);
 }
 
 /* ══════ F 只有一个判定（源码级）══════ */
@@ -180,9 +215,9 @@ console.log("\n[F] 唯一判定");
     const codeOnly = (t: string) => t.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
     const all = ["business/layout/params.ts", "business/types.ts", "EditorStage.tsx", "business/layout/service.ts", "business/flow/producers.ts"].map((p) => codeOnly(src(p))).join("\n");
     ok("F4 旧的 paramsHash / partsHash 已删（写了没人读）", !/paramsHash|partsHash|paramsHashOf|partsHashOf/.test(all));
-    ok("F5 staleText 一句话", staleText({ state: "stale", reasons: ["a", "b"] }) === "结果已过期：a；b" && staleText({ state: "fresh" }) === "");
+    ok("F5 staleText 一句话", staleText({ state: "stale", reasons: ["a", "b"] }) === "结果已过期：a；b" && staleText({ state: "fresh" }) === "" && /^正在核对：/.test(staleText({ state: "checking", reason: "x" })));
     const fp = nestFingerprintOf({ params: { engine: "sparrow", containerKind: "sheet", binWidth: 1220, binLength: 2440, spacing: 1, margin: 0, rotations: "free", sets: 1 } as never, containers: [], group: { parts: [] }, sentRids: [] });
-    ok("F6 指纹存明文参数（原因能说出旧值）", fp.v === 1 && fp.params.spacing === 1 && fp.params.binLength === 2440 && fp.containers === "");
+    ok("F6 指纹存明文参数（原因能说出旧值）、带版本号 v2", fp.v === 2 && fp.params.spacing === 1 && fp.params.binLength === 2440 && fp.containers === "");
 }
 
 console.log(`\n[结果过期判定] 通过 ${pass} 条，失败 ${fail} 条`);

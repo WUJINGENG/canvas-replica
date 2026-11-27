@@ -13,6 +13,7 @@ import type { BusinessAttachment, BusinessDxf } from "../types";
 import type { ReviewRow } from "../reviewRows";
 import { parseDxfBytes, sha256OfBytes } from "./parse-dxf";
 import { primeDxfPartsCache } from "./use-dxf-parts";
+import { shapeDigestOf } from "../layout/engineGeometry";
 
 export type DxfParseResult = {
     attachment: BusinessAttachment;
@@ -58,6 +59,8 @@ export async function buildDxfBusiness(args: {
             parserVersion: outcome.parserVersion,
             partIds: outcome.partIds,
             pieceKeys: outcome.pieceKeys,
+            /* ★ 2026-11-27 几何指纹落库（与排版签名同一个函数）：刷新后几何还没解析完，排版结果也能当场判新鲜 */
+            pieceDigests: outcome.parts.map((part) => shapeDigestOf(part.points)),
             stats: {
                 partCount: outcome.parts.length,
                 namedCount: outcome.stats.namedCount,

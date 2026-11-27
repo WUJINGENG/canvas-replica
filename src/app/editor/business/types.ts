@@ -123,6 +123,12 @@ export type BusinessDxf = {
     partIds: number[];
     /** 与 rows 一一对应的裁片**几何身份**（顺序变了也不变，下游靠它认片） */
     pieceKeys: string[];
+    /**
+     * ★ 2026-11-27 与 partIds 一一对应的**几何指纹**（layout/engineGeometry.shapeDigestOf，与排版签名同一个函数）。
+     *   几何本身不落库（见 use-dxf-parts.ts），刷新后要重新解析；排版结果先按它判新鲜，几何到了再核对。
+     *   老存档没有这个字段 → 排版卡判「核对中」，不判过期；上传 / 重新解析时写入。
+     */
+    pieceDigests?: string[];
     /** 解析统计（卡上标题栏显示「N 个裁片 · N 个带镂空」） */
     stats?: {
         /** 裁片数 */

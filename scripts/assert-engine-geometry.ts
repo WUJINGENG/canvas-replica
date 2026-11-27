@@ -213,8 +213,10 @@ console.log("\n[D] 管线");
     const g1 = layoutModelOf(graph.nodes, graph.connections, "lay").groups[0];
     const bp = bucketParamsOf(lay.params.business.layout, g1);
     const fr = resultFreshnessOf(result, { params: bp.params, containers: bp.containers, group: g1 });
-    const reasons = fr.state === "stale" ? fr.reasons.join("；") : "";
-    ok("D6 过期原因写「轮廓无法送排」+ 零件名，不写「新增没排」", reasons.includes("轮廓无法送排") && reasons.includes(`「${bowName}」`) && !reasons.includes("新增"), fr);
+    /* ★ 2026-11-27 口径改了（用户）：跳过件进签名（带跳过前缀），结果算新鲜、可以反写；跳过只在排完提示（D4）*/
+    ok("D6 有跳过件的结果刚排完 → 新鲜（跳过件是输入的一部分，不是过期原因）", fr.state === "fresh", fr);
+    const fpParts = (result.inputFingerprint?.parts ?? {}) as Record<string, { g: string }>;
+    ok("D7 签名里收了跳过件（形状指纹带跳过前缀 x）", Object.values(fpParts).some((s) => /^x\d+:/.test(s.g)) && Object.keys(fpParts).length === 3, fpParts);
 }
 
 /* ══════ E 底栏文案不截断 ══════ */

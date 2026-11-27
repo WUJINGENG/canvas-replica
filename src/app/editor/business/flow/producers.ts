@@ -34,7 +34,7 @@ import { layoutUsageOf } from "../layout/usage";
 import { rowPartsOf, type RowPartInfo } from "../rowParts";
 
 import { transformProducer } from "./transformProducer";
-import { cachedDxfParts } from "../dxf/use-dxf-parts";
+import { cachedDxfParts, dxfPartsFailed } from "../dxf/use-dxf-parts";
 import { dxfPieceLabelOf, partIdAtIndex } from "../dxf/part-link";
 import type { DxfPart } from "../dxf/parts.js";
 
@@ -158,7 +158,13 @@ const dxfProducer: SourceProducer = (node) => {
         sourceKind: "dxf",
         identity: sha,
         /* ★ 2026-11-26 几何随行身份走（见 dxfPartsByRowOf）；此刻 out 里只有 ① 的行源 */
-        payload: { sha256: sha, path, parts: dxfPartsByRowOf(node, out, path ? (cachedDxfParts(path) ?? []) : []) },
+        payload: {
+            sha256: sha,
+            path,
+            /* ★ 2026-11-27 文件名随行：下游要几何时自己触发解析（use-dxf-parts.ensureDxfParts）*/
+            fileName: String((biz?.attachment as { fileName?: string } | undefined)?.fileName ?? ""),
+            parts: dxfPartsByRowOf(node, out, path ? cachedDxfParts(path) : [], !!path && dxfPartsFailed(path)),
+        },
     });
     return out;
 };
@@ -175,10 +181,30 @@ const dxfProducer: SourceProducer = (node) => {
  * · label：只给显示（dxfPieceLabelOf：无片名 = 卡名 #行号，卡名口径同 dxfNode 标题）
  * 对不上裁片的行（复制/插入出来的）不发几何；拆分行在排版侧靠零件身份 partKey 共用原行几何。
  */
-function dxfPartsByRowOf(node: NodeModel, rowSources: readonly FlowSource[], parts: readonly DxfPart[]): DxfLayoutPart[] {
-    if (!parts.length) return [];
-    const index = (businessOf(node) as { dxf?: { partIds?: number[]; pieceKeys?: string[] } } | undefined)?.dxf;
+function dxfPartsByRowOf(
+    node: NodeModel,
+    rowSources: readonly FlowSource[],
+    parts: readonly DxfPart[] | null,
+    failed: boolean,
+): DxfLayoutPart[] {
+    const index = (businessOf(node) as { dxf?: { partIds?: number[]; pieceKeys?: string[]; pieceDigests?: string[] } } | undefined)?.dxf;
     const cardName = String(node.title ?? "").trim() || "DXF 图纸";
+    /*
+     * ★ 2026-11-27 几何还没解析到（刷新后）：照「行 ↔ 裁片」的解析期对应（partIds[i]，与 partIdAtIndex 的回退同一口径）
+     *   先发「加载中」的片（points = null），带上存档里的几何指纹 —— 排版结果先按指纹判新鲜，几何到了再核对。
+     *   解析失败 = 真没几何，什么都不发（下游判缺几何）。
+     */
+    if (parts === null) {
+        if (failed) return [];
+        const out: DxfLayoutPart[] = [];
+        rowSources.forEach((row, i) => {
+            if (typeof index?.partIds?.[i] !== "number") return;
+            const digest = index.pieceDigests?.[i];
+            out.push({ rid: row.identity, label: dxfPieceLabelOf("", cardName, i), points: null, ...(digest ? { digest } : {}) });
+        });
+        return out;
+    }
+    if (!parts.length) return [];
     const rids = rowSources.map((row) => row.identity);
     /* 输入没变就返回同一个数组（以前这里直接是缓存里的 parts，引用稳定；下游 memo 不因此白算）*/
     const key = JSON.stringify([cardName, rids, index?.partIds ?? [], index?.pieceKeys ?? []]);
@@ -484,6 +510,11 @@ const nestingProducer: SourceProducer = (node, ctx) => {
              */
             const bp = bucketParamsOf(layout, group);
             const freshness = resultFreshnessOf(result, { params: bp.params, containers: bp.containers, group });
+            /* ★ 2026-11-27 几何还在加载、老存档又没有几何指纹：先不给建议也不报过期，几何到了自动核对 */
+            if (freshness.state === "checking") {
+                pushIssue(category, bName, bDesc, "checking", `${freshness.reason}；核对完再给利用率建议`);
+                continue;
+            }
             if (freshness.state === "stale" || !group) {
                 pushIssue(category, bName, bDesc, "stale", `${staleText(freshness)}。旧排版图保留；重排后才会反写利用率`);
                 continue;

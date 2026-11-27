@@ -33,6 +33,7 @@ import { transformOpsOf, setTransformOps } from "../transform/transformParams";
 import { TransformControls } from "../transform/transformControls";
 import { transformLabel, opKey } from "../transform/transformOps";
 import { readLayoutUtil, suggestionToOp, usageText } from "../transform/transformLayoutUtil";
+import { useDxfPartsVersion } from "../dxf/use-dxf-parts";
 
 export function TransformNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
@@ -71,9 +72,12 @@ export function TransformNode({ node }: NodeBodyProps) {
      * 仍是派生数据：节点里不存，断线就自然没有 —— 与项目既有原则一致。
      * ★ 2026-11-24：同一次读取还拿到「算不出的桶 + 原因」（issues），下面逐桶显示，不再静默。
      */
+    /* ★ 2026-11-27 DXF 几何到了（刷新后异步解析）要重判排版结果是否新鲜 → 跟着几何缓存版本重读 */
+    const dxfVersion = useDxfPartsVersion();
     const { suggestions, issues: layoutIssues } = useMemo(
         () => readLayoutUtil(sourcesAtPortOf(doc.allNodes(), conns, node.id, "util")),
-        [doc, conns, node.id],
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [doc, conns, node.id, dxfVersion],
     );
 
     /**

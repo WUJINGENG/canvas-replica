@@ -5,14 +5,15 @@
  *   · 把「卡片参数 + 派生的零件组」翻译成后端能吃的请求体
  *   · 拦掉后端会报错的输入（A1-A10），错误文案给中文
  *   · 结果是否过期不在这里判：输入指纹与判定见 layout/freshness.ts（GB-16 P4）
+ *     ★ 2026-11-27 但**每个零件进签名的样子**在这里（partSignatureOf）：送排与签名取同一份几何、同一个函数
  *   · 产出 `ridByIndex`（入参下标 ↔ 行身份），供结果反查（后端返回的是下标）
  *
  * 不做什么：不发请求（client.ts）、不存状态（service.ts）、不画（LayoutStage.tsx）
  */
 import type { BusinessLayout, BusinessLayoutParams, BusinessLayoutContainer } from "../types";
-import type { LayoutGroup } from "./model";
+import type { LayoutGroup, LayoutPart } from "./model";
 import { normalizePolygonToOrigin } from "./virtualStrip";
-import { prepareEngineRing } from "./engineGeometry";
+import { isCurrentDigest, prepareEngineRing, shapeDigestOf } from "./engineGeometry";
 import { defaultRotationOf, type BucketSpec } from "./materialRules";
 import type { NestingPartInput, NestingRequest, NestingRotations } from "./types";
 
@@ -73,6 +74,59 @@ export type BuildNestingInput = {
 /** 轮廓引擎收不了、自动修复也修不了 → 这次没送排的零件（engineGeometry.prepareEngineRing 给原因）*/
 export type SkippedPart = { rid: string; name: string; reason: string };
 
+/* ══════════════ 零件签名（★ 2026-11-27：排版结果新不新鲜只比它）══════════════ */
+
+/**
+ * 一个零件在排版签名里的样子（随结果落库、刷新后重算比对）。
+ *   g 形状指纹（engineGeometry.shapeDigestOf：引擎实际收到的几何、规范化；跳过件带跳过前缀）
+ *   q 件数（行「数量」）  s 行「尺寸」原样（去首尾空白）  o 单件朝向（跟卡片走 = 不写）
+ * 不进签名：显示名 / 卡标题 / 行顺序 / 时间戳 / 来源 id / 冲突选项 id（只看选中那份的形状）。
+ */
+export type PartSignature = { g: string; q: number; s: string; o?: string };
+
+/** 单件朝向（跟卡片走 = 空串）*/
+export function orientOf(part: Pick<LayoutPart, "orientation">): string {
+    const o = part.orientation;
+    return o && (o.rotations || o.mirror) ? `${o.rotations ?? ""}|${o.mirror ? "mirror" : ""}` : "";
+}
+
+/** 镜像件的 points 是 model 层翻过的 → 翻回原形取形状指纹（镜像只记在 o）。按点串身份缓存，翻一次 */
+const unmirroredCache = new WeakMap<ReadonlyArray<readonly [number, number]>, Array<[number, number]>>();
+function shapePointsOf(part: Pick<LayoutPart, "points" | "orientation">): ReadonlyArray<readonly [number, number]> {
+    const pts = part.points!;
+    if (!part.orientation?.mirror) return pts;
+    let back = unmirroredCache.get(pts);
+    if (!back) {
+        back = pts.map(([x, y]) => [-x, y] as [number, number]);
+        unmirroredCache.set(pts, back);
+    }
+    return back;
+}
+
+/**
+ * 零件签名（唯一实现；buildNestingRequest 与 freshness 都调它）。
+ *   有几何 → 现算形状指纹；几何还在加载 → 用存档里的几何指纹（DXF 解析时存的，同一个 shapeDigestOf）；
+ *   都没有 → null（缺几何，或加载中且老存档没有指纹 → 由调用方判「核对中」）。
+ */
+export function partSignatureOf(part: LayoutPart): PartSignature | null {
+    let g: string | undefined;
+    if (part.points && part.points.length >= 3) g = shapeDigestOf(shapePointsOf(part));
+    else if (part.geoLoading && isCurrentDigest(part.geoDigest)) g = part.geoDigest;
+    if (!g) return null;
+    const o = orientOf(part);
+    return { g, q: Math.max(1, Math.round(Number(part.qty) || 1)), s: String(part.size ?? "").trim(), ...(o ? { o } : {}) };
+}
+
+/** 一组零件的签名（rid → 签名；没签名的不收）。按 rid 存，与数组顺序无关 */
+export function partsSignatureOf(parts: readonly LayoutPart[]): Record<string, PartSignature> {
+    const out: Record<string, PartSignature> = {};
+    for (const p of parts) {
+        const sig = partSignatureOf(p);
+        if (sig && !(p.rid in out)) out[p.rid] = sig;
+    }
+    return out;
+}
+
 export type BuildNestingResult =
     | {
           ok: true;
@@ -81,6 +135,8 @@ export type BuildNestingResult =
           ridByIndex: string[];
           /** 没送排的零件（空 = 全送了）；其余零件照排，不整单失败 */
           skipped: SkippedPart[];
+          /** ★ 2026-11-27 本次排版的零件签名（含跳过件）—— 与送出的几何同一个函数取（partSignatureOf）*/
+          signature: Record<string, PartSignature>;
       }
     | { ok: false; error: string };
 
@@ -111,6 +167,9 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
     if (!group || group.parts.length === 0) {
         return { ok: false, error: "这组还没有零件：先连核对表（数据）与 DXF/轮廓（几何）" };
     }
+    /* ★ 2026-11-27 几何还在加载（刷新后 DXF 重新解析中）：不能拿半份零件去排 */
+    const loading = group.parts.filter((p) => p.geoLoading).length;
+    if (loading) return { ok: false, error: `还有 ${loading} 个零件的几何在加载（DXF 解析中），稍等几秒再排` };
     if (group.missingGeo >= group.parts.length) {
         return { ok: false, error: "全部零件都缺几何：把 DXF 或轮廓连进来" };
     }
@@ -326,6 +385,7 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
         request,
         ridByIndex,
         skipped,
+        signature: partsSignatureOf(withGeo),
     };
 }
 

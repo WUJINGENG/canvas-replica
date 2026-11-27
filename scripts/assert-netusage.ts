@@ -215,7 +215,9 @@ async function http(body: unknown): Promise<{ status: number; json: any }> {
     ok("D3 排版后改利用率 → 不算过期、建议不变", p2?.util !== undefined && p1?.util !== undefined && near(p2.util, p1.util), p2);
 
     const p3 = run([{ ...rowsAll[0], c: rowsAll[0].c.map((v, i) => (i === 4 ? "5" : v)) }, rowsAll[1]], mkResult(["a"], ledgerA), rowsAll);
-    ok("D4 排版后改数量 → 过期（GB-16 P4），要求重排", p3?.issue?.code === "stale" && /核对表改了 1 行/.test(p3.issue.reason) && /重排/.test(p3.issue.reason), p3);
+    /* ★ 2026-11-27 v2：版面过期只比送排零件的形状 / 件数 / 尺寸（这里的行没几何、不在签名里）；
+     *   用量列（尺寸 / 数量 / 备注…）变了由账本行 hash 拦：不给建议、要求重排 —— 拦的效果不变，只是归账本说 */
+    ok("D4 排版后改数量 → 不给建议、要求重排（账本判第 1 行改过）", p3?.util === undefined && p3?.issue?.code === "notComputable" && /第 1 行/.test(p3.issue.reason) && /重新点「排版」/.test(p3.issue.reason), p3);
 
     const p4 = run(rowsAll, mkResult(["a"], undefined));
     ok("D5 老结果（无账本）→ issue 要求重排", /重新点「排版」/.test(p4?.issue?.reason ?? ""), p4);

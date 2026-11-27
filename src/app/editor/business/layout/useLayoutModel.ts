@@ -6,15 +6,18 @@
  * 现在：只在**影响模型的输入**变了才重算 ——
  *   · 节点内容：每个节点除位置 / 尺寸外的全部字段（引用比较；拖卡片只改 x/y，不重算）
  *   · 连线：from / to / 入口 / 类型
+ *   · ★ 2026-11-27 DXF 几何缓存版本（use-dxf-parts 可订阅）：几何不落库、刷新后异步解析，
+ *     解析完节点没变 —— 以前模型不重算，排版卡一直停在「缺几何 / 已过期」，要用户随便改一处才恢复
  *   排样运行态、选中、高亮不在节点里 → 不触发。
  *   不按「上游哪几张卡」挑节点：行来源会多跳（producers 回溯核对表）、组会展开成员 ——
  *   挑漏一张就是读旧数据；全图按引用比较只是 O(节点数) 的指针对比，便宜且不会漏。
  */
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { NodeModel } from "../../nodes/nodeModel";
 import type { ConnectionModel } from "../../nodes/demoConnections";
 import { layoutModelOf } from "../flow/queries";
 import type { LayoutModel } from "./model";
+import { ensureDxfParts, useDxfPartsVersion } from "../dxf/use-dxf-parts";
 
 /** 只是摆放，不进模型的字段 */
 const LAYOUT_ONLY_FIELDS = new Set(["x", "y", "w", "h", "visualH"]);
@@ -56,10 +59,15 @@ export function useLayoutModel(nodes: readonly NodeModel[], slimConns: readonly 
     const version = useRef<{ key: unknown[]; n: number }>({ key: contentKey, n: 0 });
     if (!sameRefs(version.current.key, contentKey)) version.current = { key: contentKey, n: version.current.n + 1 };
     const inputVersion = version.current.n;
+    const dxfVersion = useDxfPartsVersion();
     const model = useMemo(
         () => layoutModelOf(nodes, connections, nodeId),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [inputVersion, connections, nodeId],
+        [inputVersion, connections, nodeId, dxfVersion],
     );
+    /* 排版要的 DXF 几何还没解析：自己触发（不靠 DXF 卡挂载；同一份图纸只解析一次）*/
+    useEffect(() => {
+        for (const s of model.pendingDxf) ensureDxfParts(s.path, s.fileName);
+    }, [model]);
     return { model, connections };
 }

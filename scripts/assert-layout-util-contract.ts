@@ -235,7 +235,7 @@ console.log("\n[C] 算不出必须给原因");
 
     /* C7 送排的零件被删了 → 过期，提示重排 */
     const g7 = clone(FIX.KS1315);
-    firstResult(g7).inputFingerprint.parts = { gone: "x" };
+    firstResult(g7).inputFingerprint.parts = { gone: { g: "g2:x", q: 1, s: "" } };
     const i7 = readLayoutUtil(produce(g7)).issues;
     ok("C7 送排零件不在 → stale", i7.length === 1 && i7[0].code === "stale" && /已不在本桶/.test(i7[0].reason) && /重排/.test(i7[0].reason), JSON.stringify(i7));
 

@@ -79,7 +79,7 @@ console.log("\n[C] D6 单件旋转 / 镜像");
     const req0 = buildNestingRequest({ group, params: bp0.params, containers: bp0.containers });
     ok("没覆盖 → 请求里零件不带 rotations（与以前逐字节相同）", req0.ok && req0.request.parts.every((p) => !("rotations" in p)));
     const fp0 = nestFingerprintOf({ params: bp0.params, containers: bp0.containers, group, sentRids: req0.ok ? req0.ridByIndex : [] });
-    ok("没覆盖 → 指纹不带 orient", !("orient" in fp0));
+    ok("没覆盖 → 指纹里零件不带朝向（v2：零件签名的 o）", Object.values(fp0.parts).every((s) => !("o" in s)));
 
     layoutOf(g).partOverrides = { [part.orientation.key]: { rotations: "none", mirror: true } };
     const group2 = groupsOf(g).find((x) => x.key === group.key)!;
@@ -99,7 +99,8 @@ console.log("\n[C] D6 单件旋转 / 镜像");
     ok("改朝向 → 已过期，原因说朝向", f.state === "stale" && text.includes("朝向"), text);
     ok("镜像不误报「形状改了」", !text.includes("形状改了"), text);
     const fp2 = nestFingerprintOf({ params: bp2.params, containers: bp2.containers, group: group2, sentRids: req2.ok ? req2.ridByIndex : [] });
-    ok("新指纹记下朝向", fp2.orient?.[part.rid] === "none|mirror", fp2.orient);
+    ok("新指纹记下朝向", fp2.parts[part.rid]?.o === "none|mirror", fp2.parts[part.rid]);
+    ok("镜像前后形状指纹相同（镜像只记在朝向）", fp2.parts[part.rid]?.g === fp0.parts[part.rid]?.g, [fp0.parts[part.rid], fp2.parts[part.rid]]);
     const f2 = resultFreshnessOf({ inputFingerprint: fp2 } as never, { params: bp2.params, containers: bp2.containers, group: group2 });
     ok("按新指纹 → 朝向不再报过期", f2.state === "fresh" || !(f2.reasons.join("").includes("朝向")), f2);
     ok("卡片改朝向不删结果（D1 标过期）", !/setPartOverride[\s\S]{0,600}delete nextResults/.test(src("business/nodes/layoutNode.tsx")));
