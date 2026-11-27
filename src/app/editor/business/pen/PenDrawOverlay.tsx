@@ -406,7 +406,7 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                     <>
                     <select
                         value={bindValue}
-                        title={ids.length > 1 && bindValues.size > 1 ? "选中的轮廓绑了不同的行" : "绑定行"}
+                        title={ids.length > 1 && bindValues.size > 1 ? "选中的轮廓绑了不同的行" : (actions?.bindOptions.find((opt) => opt.value === bindValue)?.label ?? "绑定行")}
                         disabled={!editable || !actions}
                         onPointerDown={(event) => event.stopPropagation()}
                         onChange={(event) => actions?.onBind(ids, event.target.value)}
@@ -414,7 +414,7 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                     >
                         <option value="">{actions?.bindOptions.length ? (ids.length > 1 && bindValues.size > 1 ? "绑定不同（选一行统一）" : "未绑定（选一行绑上）") : "没有可绑的行"}</option>
                         {(actions?.bindOptions ?? []).map((opt) => (
-                            <option key={opt.value} value={opt.value}>
+                            <option key={opt.value} value={opt.value} title={opt.label}>
                                 {opt.label}
                             </option>
                         ))}

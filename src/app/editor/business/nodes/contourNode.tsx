@@ -43,7 +43,7 @@ import { alignContourAtPoint } from "../contour/align";
 import { contourMismatchOf, rowsGroupsOf, sourcesOfNode } from "../flow/queries";
 import { bindingStateOf, contourPartInputOf, manualBindPatch } from "../contour/row-binding";
 import { findPart, mergePartRows, partBreakdownText, type MergedPart } from "../rowParts";
-import { C_NAME, C_QTY, C_SIZE } from "../contour/algo/aiRead";
+import { C_NAME, C_QTY, C_SIZE, C_SUB } from "../contour/algo/aiRead";
 import { contourPathD, contourThumbViewBox, contourVisible } from "../contour/render";
 import { contourSizeText, patchContour, patchContours, removeContour, removeContours, resizeContourMm, type ContourPropPatch } from "../contour/patch";
 import { applyContourGeometry, contourIsClosed, createCopiedContour, resizeContourGeometry, simplifyContourAnchors, translateContourGeometry } from "../contour/writeback";
@@ -92,20 +92,26 @@ function contourName(contour: ContourData, index: number): string {
  * 「绑定行」下拉的一个选项（平铺与按图分组共用一份）。
  * ★ 2026-11-24 选项是**零件**（拆分行合成一个）：value = 零件身份；
  *   拆过的显示「×6（4+2，共 2 行）」，老数据推断出来的加「推断」。没拆过的与以前逐字一样。
+ * ★ 2026-11-27 文案：子部件名称在前，后面是材料、尺寸、数量（例：「床边 · 9MM · 24*51 ×2」）。
  */
 function partOptionLabel(p: MergedPart): string {
     const r = p.row;
-    const nm = String(r.c[C_NAME] ?? "").trim() || "(未命名)";
+    /* 子部件名称在前，后面是材料、尺寸、数量。空段不写，避免「9MM · 9MM」。
+       子部件为空时，排版显示名会退到几何名 / dxfPieceLabelOf；下拉只有行单元格，这一段就空着。 */
+    const sub = String(r.c[C_SUB] ?? "").trim();
+    const material = String(r.c[C_NAME] ?? "").trim();
     const sz = String(r.c[C_SIZE] ?? "").trim();
     const q = String(r.c[C_QTY] ?? "").trim();
     const qty = partBreakdownText(p) || (q ? `×${q}` : "");
-    return `${nm}${sz ? ` · ${sz}` : ""}${qty ? ` ${qty}` : ""}${p.inferred ? " · 推断" : ""}`;
+    const head = [sub, material, sz].filter(Boolean).join(" · ");
+    return `${head || "(未命名)"}${qty ? ` ${qty}` : ""}${p.inferred ? " · 推断" : ""}`;
 }
 
 function partOption(p: MergedPart) {
+    const label = partOptionLabel(p);
     return (
-        <option key={p.partKey} value={p.partKey}>
-            {partOptionLabel(p)}
+        <option key={p.partKey} value={p.partKey} title={label}>
+            {label}
         </option>
     );
 }
@@ -1140,9 +1146,11 @@ export function ContourNode({ node }: NodeBodyProps) {
                                                 value={activePart?.partKey ?? String((active as { partRowId?: string }).partRowId ?? "")}
                                                 disabled={!editable}
                                                 title={
-                                                    rows.length
-                                                        ? "指定这条轮廓属于核对表/用料表的哪一行 · 选中后名称/尺寸/数量按该行生成（几何不变）"
-                                                        : "上游没有行数据：连核对表或用料表才能绑定"
+                                                    activePart
+                                                        ? partOptionLabel(activePart)
+                                                        : rows.length
+                                                          ? "指定这条轮廓属于核对表/用料表的哪一行 · 选中后名称/尺寸/数量按该行生成（几何不变）"
+                                                          : "上游没有行数据：连核对表或用料表才能绑定"
                                                 }
                                                 onChange={(e) => bindRow(e.target.value)}
                                                 {...V}
@@ -1217,7 +1225,7 @@ export function ContourNode({ node }: NodeBodyProps) {
                                             <div className="contour-meta" {...V}>
                                                 <span {...V}>绑定失效</span>
                                                 <b className="warn" title="这条轮廓绑的行已不在上游表里（被删、断线或重新识别换了号）。绑定保留着，等你决定" {...V}>
-                                                    {sug ? `建议改绑到：${String(sug.row.c?.[C_NAME] ?? "").trim() || "(未命名)"} · ${String(sug.row.c?.[C_SIZE] ?? "").trim()}` : "找不到内容一致的行，请在上面「绑定行」里选，或解绑"}
+                                                    {sug ? `建议改绑到：${partOptionLabel(sug)}` : "找不到内容一致的行，请在上面「绑定行」里选，或解绑"}
                                                 </b>
                                                 {sug ? (
                                                     <button type="button" className="contour-aspect-lock" disabled={!editable} onClick={() => bindRow(sug.partKey)} {...V}>
