@@ -9,8 +9,10 @@ rem  路径全部从本脚本位置推导，整个文件夹可以随便挪。
 rem  后端路径可用环境变量 COSTPRO_BACKEND_V2 覆盖。
 rem  端口：前端 5300 / 后端 3001 / 数据库 5432
 rem
-rem  数据库启动顺序：先试 pg_ctl（不需要管理员，不弹 UAC），
-rem  失败再试系统服务（会弹一次 UAC 授权框）。
+rem  数据库由 Windows 服务 postgresql-x64-18 托管，
+rem  数据目录与服务相同：D:\PostgreSQL\data。
+rem  只在 5432 没在听时 net start；不再用当前用户的 pg_ctl start，
+rem  避免和服务抢同一份数据目录，也避免关机时进程被硬杀、下次崩溃恢复。
 rem ============================================================
 
 set "ROOT=%~dp0"
@@ -40,7 +42,8 @@ rem 等后端就绪再开浏览器（首次启动后端要建表，慢几秒）
 if defined PGREADY call :WAIT_PORT %BE_PORT% 20
 
 echo 启动完成，浏览器稍后自动打开。
-echo 关闭弹出的两个黑窗口 = 停止服务（也可以用「一键停止.bat」）。
+echo 关闭弹出的两个黑窗口 = 停止前后端（也可以用「一键停止.bat」）。
+echo 数据库由系统服务托管，关这两个窗口不会停库。
 start http://127.0.0.1:%FE_PORT%
 echo.
 echo （本窗口可以关掉）
@@ -57,29 +60,24 @@ if defined PORTUP (
   echo [跳过] 数据库已在运行 5432
   exit /b
 )
-if not exist "%PGCTL%" (
-  echo [警告] 找不到 pg_ctl：%PGCTL%
-  goto :PG_BY_SERVICE
+echo [启动] 数据库没起，启动 Windows 服务 %PGSVC% ...
+net start %PGSVC% >nul 2>&1
+if errorlevel 1 (
+  echo [启动] 需要管理员权限，会弹一次授权框...
+  powershell -NoProfile -Command "Start-Process -FilePath net -ArgumentList 'start','%PGSVC%' -Verb RunAs -Wait" >nul 2>&1
 )
-echo [启动] 数据库没起，用 pg_ctl 拉起（无需管理员）...
-"%PGCTL%" start -D "%PGDATA%" -w -t 30 >nul 2>&1
-call :WAIT_PORT 5432 15
-if defined PORTUP (
-  set "PGREADY=1"
-  echo [完成] 数据库已启动
-  exit /b
-)
-
-:PG_BY_SERVICE
-echo [启动] 改试系统服务 %PGSVC%（会弹一次授权框）...
-powershell -NoProfile -Command "Start-Process -FilePath net -ArgumentList 'start','%PGSVC%' -Verb RunAs -Wait" >nul 2>&1
 call :WAIT_PORT 5432 20
 if defined PORTUP (
   set "PGREADY=1"
-  echo [完成] 数据库已启动
+  echo [完成] 数据库服务已启动
   exit /b
 )
-echo [警告] 数据库自动启动失败。手动开：Win+R 输入 services.msc，找到 %PGSVC% 点启动。
+echo [警告] 数据库服务启动失败。请用「以管理员身份运行」的命令提示符执行：
+echo     net start %PGSVC%
+echo 若 5432 仍被旧的用户会话 postgres 占用，先干净停掉再启动服务：
+echo     "%PGCTL%" stop -D "%PGDATA%" -m fast
+echo     net start %PGSVC%
+echo 不要再用 pg_ctl start 与系统服务混跑（两者共用 %PGDATA%）。
 exit /b
 
 
