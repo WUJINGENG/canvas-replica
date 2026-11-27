@@ -18,7 +18,7 @@
  *     · 编辑器拿真实 canvasId/title/revision/access/初始图，`key={id}` 切画布重挂载
  *   `?view=editor` 保留为**演示直达**（无 session 时用 DEMO 数据，不写后端）。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { applyAppearance, readMode, resolveAppearance, watchSystemAppearance, writeMode, type ThemeMode } from "./platform/theme";
 import { V } from "@/shared/scopes";
 import { GalleryView } from "./gallery/GalleryView";
@@ -26,7 +26,10 @@ import type { GalleryProject } from "./gallery/types";
 import type { NavKey } from "./gallery/GallerySidebar";
 import type { CanvasAssetGroup, CanvasGroup } from "./platform/backend";
 import { toGalleryProject } from "./gallery/projectAdapter";
-import { EditorShell } from "./editor/EditorShell";
+/** 打开画布时再加载编辑器，首页不把排版/轮廓/xlsx 打进首屏模块图。 */
+const EditorShell = lazy(() =>
+    import("./editor/EditorShell").then((m) => ({ default: m.EditorShell })),
+);
 import { getBackend, type CanvasDoc } from "./platform/backend";
 import { nameForNewCanvas } from "./editor/state/canvasNaming";
 
@@ -507,47 +510,51 @@ export function CanvasAppRoot() {
                     appearance={appearance}
                     onAppearanceToggle={() => setMode(appearance === "dark" ? "light" : "dark")}
                 />
-            ) : session ? (
-                <EditorShell
-                    /** key = 画布 id：切画布强制重挂载，文档状态不会串（不靠 effect 同步） */
-                    key={session.id}
-                    canvasId={session.id}
-                    title={session.title}
-                    revision={session.revision ?? 0}
-                    access={session.access}
-                    modelNumber={session.modelNumber}
-                    supplier={session.supplier}
-                    meta={session.meta}
-                    initialGraph={session.data}
-                    agentOpen={agentOpen}
-                    onAgentToggle={() => setAgentOpen((v) => !v)}
-                    appearanceMode={appearance}
-                    onAppearanceToggle={() => setMode(appearance === "dark" ? "light" : "dark")}
-                    onBack={backToGallery}
-                    /* 历史面板点画布 → 真的切过去（openProject 已经会 loadCanvas + 更新地址栏）*/
-                    onOpenCanvas={(id) => void openProject(id)}
-                    onOpenAssetLibrary={openAssetLibrary}
-                />
             ) : (
-                /**
-                 * 演示直达（?view=editor 且没有会话）：用 DEMO 数据垫场，不写后端。
-                 * 保留它是因为复刻项目的验收脚本大量依赖 `?view=editor` 直接进画布。
-                 */
-                <EditorShell
-                    key={DEMO_CANVAS_ID}
-                    canvasId={DEMO_CANVAS_ID}
-                    title="演示画布"
-                    revision={0}
-                    access="read"
-                    agentOpen={agentOpen}
-                    onAgentToggle={() => setAgentOpen((v) => !v)}
-                    appearanceMode={appearance}
-                    onAppearanceToggle={() => setMode(appearance === "dark" ? "light" : "dark")}
-                    onBack={backToGallery}
-                    /* 历史面板点画布 → 真的切过去（openProject 已经会 loadCanvas + 更新地址栏）*/
-                    onOpenCanvas={(id) => void openProject(id)}
-                    onOpenAssetLibrary={openAssetLibrary}
-                />
+                <Suspense fallback={<div className="gallery-busy-veil" role="status" aria-label="正在打开画布" {...V} />}>
+                    {session ? (
+                        <EditorShell
+                            /** key = 画布 id：切画布强制重挂载，文档状态不会串（不靠 effect 同步） */
+                            key={session.id}
+                            canvasId={session.id}
+                            title={session.title}
+                            revision={session.revision ?? 0}
+                            access={session.access}
+                            modelNumber={session.modelNumber}
+                            supplier={session.supplier}
+                            meta={session.meta}
+                            initialGraph={session.data}
+                            agentOpen={agentOpen}
+                            onAgentToggle={() => setAgentOpen((v) => !v)}
+                            appearanceMode={appearance}
+                            onAppearanceToggle={() => setMode(appearance === "dark" ? "light" : "dark")}
+                            onBack={backToGallery}
+                            /* 历史面板点画布 → 真的切过去（openProject 已经会 loadCanvas + 更新地址栏）*/
+                            onOpenCanvas={(id) => void openProject(id)}
+                            onOpenAssetLibrary={openAssetLibrary}
+                        />
+                    ) : (
+                        /**
+                         * 演示直达（?view=editor 且没有会话）：用 DEMO 数据垫场，不写后端。
+                         * 保留它是因为复刻项目的验收脚本大量依赖 `?view=editor` 直接进画布。
+                         */
+                        <EditorShell
+                            key={DEMO_CANVAS_ID}
+                            canvasId={DEMO_CANVAS_ID}
+                            title="演示画布"
+                            revision={0}
+                            access="read"
+                            agentOpen={agentOpen}
+                            onAgentToggle={() => setAgentOpen((v) => !v)}
+                            appearanceMode={appearance}
+                            onAppearanceToggle={() => setMode(appearance === "dark" ? "light" : "dark")}
+                            onBack={backToGallery}
+                            /* 历史面板点画布 → 真的切过去（openProject 已经会 loadCanvas + 更新地址栏）*/
+                            onOpenCanvas={(id) => void openProject(id)}
+                            onOpenAssetLibrary={openAssetLibrary}
+                        />
+                    )}
+                </Suspense>
             )}
             {/* 失败提示：不弹窗、不阻塞，画布区顶部一条（后端不可达时用户能知道原因） */}
             {error && view === "gallery" ? (
