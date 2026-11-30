@@ -20,7 +20,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { colPercents, ROW_H_DEFAULT } from "../table/tableMetrics";
 
 import { V } from "@/shared/scopes";
-import { useBodyDoc } from "../../nodes/BodyContext";
+import { useBodyDoc, useViewScale } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { BizPanelShell } from "../panel/BizPanelShell";
 import { DropPanel } from "../panel/DropPanel";
@@ -66,6 +66,8 @@ const BOM_COL_WIDTHS = colPercents(BOM_HEADERS.map((h) => h.w));
 
 export function BomNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
+    /* ★ 2026-11-25 渲染里随缩放更新的值走独立上下文（doc.scale 不再触发重渲染）*/
+    const viewScale = useViewScale();
     /* ★ 2026-11-20 判据分工：核算/方案切换是**操作** → 权限 canEdit，不看缩放。 */
     const editable = doc.canEdit;
 
@@ -581,7 +583,7 @@ export function BomNode({ node }: NodeBodyProps) {
                 stageEl={stageEl}
                 stageW={stageW}
                 stageH={stageH}
-                zoom={doc.scale || 1}
+                zoom={viewScale || 1}
                 panelClassName="bom-panel"
             >
                 {bomTableSlot}

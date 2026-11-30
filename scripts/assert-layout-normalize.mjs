@@ -2136,13 +2136,16 @@ function rotatedMaxXOf(points, angleDeg) {
 function rightEdgeOf(raw, ridByIndex, partPoints) {
   const fromPoints = maxXOfPl(raw);
   if (fromPoints != null) return fromPoints;
-  const tr = raw.translation ?? raw.transformation?.translation;
+  const tf = raw.transformation;
+  const tr = raw.translation ?? tf?.translation;
   const x = Number(tr?.[0]);
   if (!Number.isFinite(x)) return null;
-  const angle = Number(raw.rotation ?? raw.angle ?? raw.angleDeg ?? 0) || 0;
+  const angle = Number(raw.rotation ?? tf?.rotation ?? raw.angle ?? raw.angleDeg ?? 0) || 0;
+  const reflected = raw.reflected === true || tf?.reflected === true;
   const { rid } = identityOf(raw, ridByIndex);
   const idx = rid ? ridByIndex.indexOf(rid) : -1;
-  const pts = idx >= 0 ? partPoints?.[idx] : void 0;
+  const base = idx >= 0 ? partPoints?.[idx] : void 0;
+  const pts = base && reflected ? base.map(([px, py]) => [px, -py]) : base;
   const span = pts ? rotatedMaxXOf(pts, angle) : null;
   return span == null ? x : x + span;
 }
@@ -2270,7 +2273,7 @@ function normalizeOutcome(resultRaw, ctx, ridByIndex) {
   const sheetsRaw = Number(resultRaw.sheets);
   const sheetCount = Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : Math.max(...withCopy.map((p) => p.bin)) + 1;
   const backendStripWidth = Number(resultRaw.stripWidth ?? resultRaw.strip_width ?? 0) || 0;
-  const realSheets = Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : ctx.mode === "sheets" ? sheetCount : Math.max(1, Math.ceil((backendStripWidth - 1e-6) / Math.max(1, ctx.plateW)));
+  const realSheets = ctx.mode === "strip" ? 1 : Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : sheetCount;
   const officialBins = Array.isArray(resultRaw.bins) ? resultRaw.bins : [];
   const strip = buildVirtualStrip(
     withCopy,
@@ -2438,7 +2441,7 @@ var square = (x, y) => [
     failures.push("sparrow \u5F52\u4E00\u5316\u8FD4\u56DE null\uFF08\u4E0D\u5E94\u8BE5\uFF09");
   } else {
     near("\u540E\u7AEF\u5BC6\u5EA6\u539F\u6837\u4FDD\u7559", out.density, 0.8, 1e-9, "solution.density \u539F\u6837\u900F\u4F20\uFF0C\u4E0D\u5F53\u5229\u7528\u7387\u7528");
-    eq("\u5F20\u6570\u539F\u6837", out.sheets, 2, "sparrowNativeService.js:493");
+    eq("\u6761\u5E26\u5F20\u6570 = 1\uFF08\u4E0D\u6309\u95E8\u5E45\u5207\u6BB5\uFF09", out.sheets, 1, "sparrowNativeService.js \u6761\u5E26\u6574\u6761\u4E00\u5F20");
     eq("\u6761\u5E26\u603B\u957F", out.stripWidth, 4880, "sparrowNativeService.js:495");
     eq("\u4EF6\u6570", out.placements.length, 2, "\u4E24\u4EF6\u90FD\u8981\u4FDD\u7559");
     eq("\u7B2C\u4E00\u4EF6\u89D2\u5EA6\u539F\u6837\uFF08\u5EA6\uFF0C\u4E0D\u6362\u7B97\uFF09", out.placements[0].angleDeg, 90, "sparrowNativeService.js:448 rotation \u5373\u5EA6");

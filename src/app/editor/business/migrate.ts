@@ -36,6 +36,7 @@ import {
 } from "./types";
 import { tableConfigOf } from "../nodes/table/tableModel";
 import { setRowCards } from "../nodes/table/tableOps";
+import { dxfRowIdOf, legacyDxfRowIdOf } from "./dxf/rowId";
 
 /**
  * 老数据的 `touchedColumns`（已从 BusinessData 删除）。
@@ -265,7 +266,79 @@ export function migrateAllBusiness(nodes: NodeModel[]): NodeModel[] | null {
         current = fifth;
         changed = true;
     }
+    /* ★ 2026-11-25 第六步：DXF 真身行号统一到完整 sha 那一套（见 migrateDxfRowIds）*/
+    const sixth = migrateDxfRowIds(current);
+    if (sixth) {
+        current = sixth;
+        changed = true;
+    }
     return changed ? current : null;
+}
+
+/**
+ * ★ 2026-11-25：DXF 真身 `business.rows[i].rid` 从「sha 前 8 位」旧号 → `dxfRowIdOf(完整 sha, i)`。
+ * 设计与证据：docs/DXF行身份统一-设计与改动.md §1–§4。
+ *
+ * 两件事（同一次遍历，幂等）：
+ *   ① 改号：`rid === legacyDxfRowIdOf(sha, i)` 的行改成新号；用户复制/插入行（别的 rid）不动。
+ *   ② 去重：旧版本下核对表每次提交都会把整批行（完整 sha 号）**追加**进真身（commit.ts appendRowsIntoRoot，
+ *      因为真身里查不到这些 rid）。改号后同一 rid 会出现多次 →
+ *        · 位置 = **第一次出现**（下标与 partIds/pieceKeys 对齐，不能移）
+ *        · 内容 = **最后一次出现**（追加的那份来自之后的编辑提交，是用户最新改动）
+ *        · touched 取并集；box / splitOf 取最后一份，缺则沿用第一份
+ *
+ * 不处理：没有 sha（未解析完）、非 DXF 节点。无改动返回 null（打开画布不脏写）。
+ */
+export function migrateDxfRowIds(nodes: NodeModel[]): NodeModel[] | null {
+    type Row = { rid?: string; c?: string[]; box?: unknown; touched?: number[]; splitOf?: string; [k: string]: unknown };
+    let changed = false;
+    const next = nodes.map((node) => {
+        const biz = businessOf(node);
+        if (biz?.role !== "dxf") return node;
+        const sha = String(biz.dxf?.sourceSha256 ?? "").trim();
+        const rows = (biz.rows ?? []) as Row[];
+        if (!sha || !rows.length) return node;
+
+        /* ① 改号 */
+        let renamed = false;
+        const mapped = rows.map((row, i) => {
+            const rid = String(row?.rid ?? "");
+            if (rid && rid === legacyDxfRowIdOf(sha, i)) {
+                renamed = true;
+                return { ...row, rid: dxfRowIdOf(sha, i) };
+            }
+            return row;
+        });
+
+        /* ② 去重（首位保位置，末位给内容）*/
+        const firstAt = new Map<string, number>();
+        const merged: Row[] = [];
+        let deduped = false;
+        for (const row of mapped) {
+            const rid = String(row?.rid ?? "");
+            const at = rid ? firstAt.get(rid) : undefined;
+            if (at === undefined) {
+                if (rid) firstAt.set(rid, merged.length);
+                merged.push(row);
+                continue;
+            }
+            deduped = true;
+            const keep = merged[at];
+            const touched = [...new Set([...(keep.touched ?? []), ...(row.touched ?? [])])].sort((a, b) => a - b);
+            merged[at] = {
+                ...keep,
+                ...(Array.isArray(row.c) ? { c: row.c.slice() } : {}),
+                ...(row.box !== undefined ? { box: row.box } : {}),
+                ...(row.splitOf ? { splitOf: row.splitOf } : {}),
+                ...(touched.length ? { touched } : {}),
+            };
+        }
+
+        if (!renamed && !deduped) return node;
+        changed = true;
+        return withBusiness(node, { rows: merged } as never);
+    });
+    return changed ? next : null;
 }
 
 /**

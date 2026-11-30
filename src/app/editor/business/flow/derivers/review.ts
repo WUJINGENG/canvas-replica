@@ -19,13 +19,13 @@
  */
 import { REVIEW_HEADERS } from "../../reviewRows";
 import {
-    ridOfTaskRow,
     rowIdOf,
     rowKeyOf,
     tableConfigOf,
     type TableRowCard,
     type TableRowSrc,
 } from "../../../nodes/table/tableModel";
+import { dxfRowIdOf } from "../../dxf/rowId";
 import { setTableShape } from "../../../nodes/table/tableOps";
 import { registerDeriver, type Deriver } from "../derive";
 import { businessOf } from "../../types";
@@ -51,7 +51,8 @@ function rowIdOfSrc(src: TableRowSrc, nodes: readonly NodeModel[]): string {
     if (!legacy) return tail;
     const sha = String(businessOf(nodes.find((n) => n.id === src.nodeId) ?? ({} as never))?.dxf?.sourceSha256 ?? "").trim();
     if (!sha) return tail;
-    return ridOfTaskRow(sha, Number(legacy[1]));
+    /* 与 DXF 真身发号同一个生成器（dxf/rowId.ts），不再各自调 ridOfTaskRow */
+    return dxfRowIdOf(sha, Number(legacy[1]));
 }
 
 /** 来自各形态原始数据的行（统一成卡片）*/

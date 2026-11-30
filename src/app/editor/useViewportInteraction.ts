@@ -12,7 +12,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { TransientDrag } from "./transientDrag";
-import { panTo, zoomAtPoint, type Viewport , relativeViewport } from "./viewportMath";
+import { panTo, zoomAtPoint, normalizeWheelDelta, type Viewport, relativeViewport } from "./viewportMath";
 import { intersectCards, marqueeFrom, mergeSelection, toWorldRect, type CardBox, type MarqueeRect } from "./marquee";
 import { dragDelta, dragMoved, dragOrigin, type DragOrigin } from "./dragMath";
 import { applySnap, buildSnapPlan, type SnapPlan } from "./snap";
@@ -146,6 +146,16 @@ export type ViewportInteractionOptions = {
     onResize: (id: string, patch: { x: number; y: number; w: number; h: number }) => void;
     /** 缩放结束（提交） */
     onResizeEnd: (id: string) => void;
+    /**
+     * ★ 2026-11-25 视口交互态（滚轮缩放 / 平移进行中）变化。
+     *
+     * 照标的 `si !== null`（:45772-45773）：交互中连线画布 DPR 降到 1。
+     *   · true  —— 交互**开始**的那一刻调用一次（调用方据此以低 DPR 重画一次）
+     *   · false —— 交互**结束、提交视口之前**调用（调用方只清标志，不重画：
+     *              紧接着的视口提交会触发一次满 DPR 重画）
+     * 不传 = 不降 DPR（行为与改动前一致）。
+     */
+    onInteracting?: (active: boolean) => void;
 };
 
 /**
@@ -203,14 +213,83 @@ export function useViewportInteraction(
         let multi: { corner: Corner; startWorldX: number; startWorldY: number } | null = null;
         let activePointer: number | null = null;
 
+        /*
+         * ══ 滚轮缩放 = 交互态，不提交（照标的 onWheel :65153 → yy :45981 → K5 :45747 → J5 :46086）══
+         *
+         * 标的：每格滚轮只把新视口存进**非响应式**变量 `si`，对 `.camera-layer` 写相对 transform，
+         *   加 `viewport-interacting`；停手 120ms（触控板）/ 155ms（鼠标）后 `X8` 才提交视口。
+         *   → 缩放期间 Vue 零重渲染、连线不重画，浏览器只做合成层缩放（这就是"丝滑"，也是"略虚"）。
+         * 我们原来每格滚轮都 setViewport → 整个 EditorStage（3800 行）+ 所有正文重渲染 = 卡顿主因。
+         *
+         * wheelVp 就是标的的 `si`：闭包变量，不进 React 状态。
+         */
+        let wheelVp: Viewport | null = null;
+        let wheelTimer = 0;
+        /** 标的 J5 的两档防抖（:65187 `J5(c ? 120 : 155)`）*/
+        const WHEEL_SETTLE_FINE_MS = 120;
+        const WHEEL_SETTLE_MS = 155;
+
+        /**
+         * 提交滚轮缩放（标的 X8 :46038 → kg :45989 的顺序）：
+         *   ① 清交互标志（painter 不在此刻重画）
+         *   ② 移除 viewport-interacting
+         *   ③ **同步**提交视口（flushSync）——否则"清 transform"与"新绝对位置生效"之间空一帧 = 闪回
+         *   ④ 清 camera-layer 临时 transform（标的 W8 :45744）
+         *   视口变化触发 painter 的 layoutEffect → 满 DPR 重画一次 → 清晰。
+         * 与平移松手的收尾（下方 endGesture 的 pan 分支）是同一套顺序。
+         */
+        const commitWheel = () => {
+            if (wheelTimer) window.clearTimeout(wheelTimer);
+            wheelTimer = 0;
+            const v = wheelVp;
+            if (!v) return;
+            wheelVp = null;
+            optRef.current.onInteracting?.(false);
+            el.classList.remove("viewport-interacting");
+            const cam = cameraLayerOf(el);
+            flushSync(() => setRef.current(v));
+            cam?.style.removeProperty("transform");
+        };
+
         const onWheel = (e: WheelEvent) => {
             // 源码：这些元素自己 stop wheel（不缩放画布）
             const t = e.target as Element | null;
             if (t && WHEEL_OWNERS.some((sel: string) => t.closest?.(sel))) return;
             e.preventDefault();
+            /* 平移进行中不叠加滚轮（两个交互态同时写 camera-layer 会互相覆盖）*/
+            if (pan) return;
             const rect = el.getBoundingClientRect();
             const anchor = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-            setRef.current(zoomAtPoint(vpRef.current, anchor, e.deltaY, e.deltaMode, el.clientHeight));
+            /*
+             * 拖卡 / 框选 / 缩放卡片进行中：这些手势每帧用 vpRef（已提交视口）换算世界坐标，
+             * 视口不提交就会和画面错位 → 保持改动前的直接提交（行为不变）。
+             */
+            if (drag || marquee || resize || multi) {
+                setRef.current(zoomAtPoint(vpRef.current, anchor, e.deltaY, e.deltaMode, el.clientHeight));
+                return;
+            }
+            /* 连续滚动：以**交互中的视口**为基准累计（标的 Ca() = si || vo.value，:45741）*/
+            const base = wheelVp ?? vpRef.current;
+            const next = zoomAtPoint(base, anchor, e.deltaY, e.deltaMode, el.clientHeight);
+            if (next === base) return; // 非有限 / ≤0：zoomAtPoint 原样返回（标的同样不动）
+            const cam = cameraLayerOf(el);
+            if (!cam) {
+                /* 兜底：找不到 .camera-layer 时退回状态驱动（与平移兜底一致）*/
+                setRef.current(next);
+                return;
+            }
+            if (!wheelVp) {
+                el.classList.add("viewport-interacting");
+                optRef.current.onInteracting?.(true);
+            }
+            wheelVp = next;
+            /* 相对**已提交**视口的增量（标的 K5：LQ(vo.value, t)）*/
+            const rel = relativeViewport(vpRef.current, next);
+            cam.style.transform = `translate(${rel.x}px, ${rel.y}px) scale(${rel.scale})`;
+            /* 标的 :65177 判据：像素模式且 |Δ|<40 = 触控板/精细 → 120ms，否则 155ms */
+            const fine = e.deltaMode === 0 && Math.abs(normalizeWheelDelta(e.deltaY, e.deltaMode, el.clientHeight)) < 40;
+            if (wheelTimer) window.clearTimeout(wheelTimer);
+            wheelTimer = window.setTimeout(commitWheel, fine ? WHEEL_SETTLE_FINE_MS : WHEEL_SETTLE_MS);
         };
 
         /**
@@ -243,6 +322,12 @@ export function useViewportInteraction(
         const transient = new TransientDrag();
 
         const onPointerDown = (e: PointerEvent) => {
+            /*
+             * ★ 滚轮缩放还没提交（停手不足 120/155ms）就按下 → 先提交。
+             *   否则拖卡/框选/平移会拿**旧的已提交视口**换算世界坐标，而画面已是缩放后的 → 落点错位；
+             *   平移还会和残留的 camera-layer transform 叠加。标的同理：任何新手势前 si 已由 X8 收束。
+             */
+            if (wheelVp) commitWheel();
             // UI 区（工具栏 / 顶栏 / 小地图 / 创建菜单）的点击**不能**被舞台吞掉：
             // 舞台在这里 preventDefault 会让浏览器不再派发 click，按钮的 onClick 就永远不触发。
             const uiTarget = (e.target as Element | null)?.closest?.(
@@ -511,7 +596,11 @@ export function useViewportInteraction(
                 if (Math.abs(mvx) > 2 || Math.abs(mvy) > 2) pan.moved = true;
                 // 首次真正移动才加 viewport-interacting：该类的 CSS 会给 .camera-layer 设 pointer-events:none，
                 // 若在 pointerdown 就加，会把双击的第二下打到 stage，导致卡片级双击（源码 yf）收不到。
-                el.classList.add("viewport-interacting");
+                if (!el.classList.contains("viewport-interacting")) {
+                    el.classList.add("viewport-interacting");
+                    /* 标的 :45773 `si !== null`：平移中同样降连线 DPR */
+                    optRef.current.onInteracting?.(true);
+                }
 
                 /*
                  * ★ 照标的 `K5` L45747-45757：平移每帧只写 `.camera-layer` 的**增量** transform。
@@ -685,9 +774,11 @@ export function useViewportInteraction(
                  */
                 el.classList.remove("viewport-interacting");
                 if (cam && finalVp) {
+                    optRef.current.onInteracting?.(false);
                     flushSync(() => setRef.current(finalVp));
                     cam.style.removeProperty("transform");
                 } else if (finalVp) {
+                    optRef.current.onInteracting?.(false);
                     setRef.current(finalVp);
                 }
             } else if (marquee) {
@@ -760,6 +851,8 @@ export function useViewportInteraction(
             // 源码 CC L65643：按 f / F 全览（不区分修饰键，且 preventDefault）
             if (e.key === "f" || e.key === "F") {
                 e.preventDefault();
+                /* 全览要基于真实视口，先把未提交的滚轮缩放收束 */
+                if (wheelVp) commitWheel();
                 optRef.current.onFitView();
                 return;
             }
@@ -786,6 +879,9 @@ export function useViewportInteraction(
         el.addEventListener("pointerleave", () => resetPortMagnets(el));
         el.addEventListener("pointerleave", onLeave);
         return () => {
+            /* 卸载时丢弃未提交的滚轮缩放（组件已不在，不再 setState）*/
+            if (wheelTimer) window.clearTimeout(wheelTimer);
+            wheelVp = null;
             el.removeEventListener("wheel", onWheel);
             el.removeEventListener("pointerdown", onPointerDown);
             el.removeEventListener("pointermove", onPointerMove);

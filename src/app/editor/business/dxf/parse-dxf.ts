@@ -10,7 +10,7 @@
 
 import { parseDxfToParts, PARSER_VERSION, type DxfParseStats, type DxfPart } from "./parts.js";
 import { applySubPartRules } from "./sub-part-rules.js";
-import { COL, REVIEW_COLUMN_COUNT, REVIEW_HEADERS, ridOfTaskRow, type ReviewRow } from "../reviewRows";
+import { COL, REVIEW_COLUMN_COUNT, REVIEW_HEADERS, type ReviewRow } from "../reviewRows";
 
 // 12 列下标不再在这里写死：一律从 lib/review-rows.ts 的 COL 取（全项目唯一来源）
 
@@ -75,11 +75,13 @@ function rowForPart(part: DxfPart, preset: { category?: string; name?: string },
  * 解析一个 DXF。
  * @param bytes    文件字节（浏览器里来自 File.arrayBuffer()）
  * @param fileName 原始文件名（用于推断类别/名称）
- * @param fileKey  行身份种子（建议传 sourceSha256 前 8 位，保证同一份图纸行号稳定）
+ * @param rowIdOf  第 i 行的行号。★ 2026-11-25 由调用方决定（不再在这里拼种子）：
+ *                 业务卡一律传 `dxf/rowId.ts dxfRowIdOf(完整 sha, i)`，保证真身与下游同一套 rid；
+ *                 只要几何、不落行的调用方（如排版卡导入容器）可传任意确定函数。
  */
-export function parseDxfBytes(bytes: Uint8Array, fileName: string, fileKey: string): DxfParseOutcome {
+export function parseDxfBytes(bytes: Uint8Array, fileName: string, rowIdOf: (index: number) => string): DxfParseOutcome {
     const res = parseDxfToParts(bytes, { fileName });
-    const rows = res.parts.map((part, index) => rowForPart(part, res.preset || {}, ridOfTaskRow(fileKey, index)));
+    const rows = res.parts.map((part, index) => rowForPart(part, res.preset || {}, rowIdOf(index)));
 
     const warnings: string[] = [];
     if (res.parts.length === 0) warnings.push(`${fileName} 里没找到闭合裁片`);

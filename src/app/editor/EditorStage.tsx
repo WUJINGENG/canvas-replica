@@ -340,6 +340,76 @@ export function EditorStage({
      * 连线绘制：标的可见的线画在 canvas 上（CSS 把 SVG 的 .conn 设成 transparent!important），
      * SVG 只负责 14px 命中区。此前只做了 SVG → 线看不见。
      */
+    /** 视口交互态（由 useViewportInteraction.onInteracting 写；painter 只读）—— 必须声明在 painter 之前 */
+    const viewportInteractingRef = useRef(false);
+
+    /*
+     * ★ 2026-11-25 停手防闪（标的 Z5 :45947-45980 + hy/Y8 :45925-45946）。
+     *
+     * 现象（标的为什么要它）：`.node-visual` 是 `content-visibility:auto`，缩放比一变，
+     *   浏览器按新尺寸重新栅格化时，视口内的卡可能有一帧是空白（跳过渲染）。
+     * 标的做法：提交后 72ms，取视口内离中心最近的 32 张卡（选中的优先，图片卡跳过），
+     *   把它们的 `.node-visual` 临时设 `content-visibility:visible; contain:layout style`，
+     *   下一帧恢复原值。卡片 ≥ 80 张时不做（太多反而更慢，:46004 `ap.value.length < 80`）。
+     * 这里同样只动 DOM style（与标的一样不进 React 状态），恢复时还原调用前的原值。
+     */
+    const settleRef = useRef<{ timer: number; raf: number; touched: Array<{ el: HTMLElement; cv: string; contain: string }> }>({
+        timer: 0,
+        raf: 0,
+        touched: [],
+    });
+    const restoreSettled = () => {
+        const s = settleRef.current;
+        if (s.timer) window.clearTimeout(s.timer);
+        if (s.raf) window.cancelAnimationFrame(s.raf);
+        s.timer = 0;
+        s.raf = 0;
+        for (const t of s.touched) {
+            t.el.style.contentVisibility = t.cv;
+            t.el.style.contain = t.contain;
+        }
+        s.touched = [];
+    };
+    const settleAfterViewport = () => {
+        restoreSettled();
+        const stage = stageRef.current;
+        if (!stage) return;
+        const s = settleRef.current;
+        s.timer = window.setTimeout(() => {
+            s.timer = 0;
+            const cards = Array.from(stage.querySelectorAll<HTMLElement>(".node[data-card-id]"));
+            if (cards.length >= 80) return;
+            const sr = stage.getBoundingClientRect();
+            const cx = sr.left + sr.width / 2;
+            const cy = sr.top + sr.height / 2;
+            const ranked = cards
+                .map((el) => ({ el, r: el.getBoundingClientRect() }))
+                .filter(({ r }) => r.right > sr.left - 32 && r.left < sr.right + 32 && r.bottom > sr.top - 32 && r.top < sr.bottom + 32)
+                .filter(({ el }) => !el.classList.contains("kind-image"))
+                .sort((a, b) => {
+                    const sa = a.el.classList.contains("selected") ? 0 : 1;
+                    const sb = b.el.classList.contains("selected") ? 0 : 1;
+                    if (sa !== sb) return sa - sb;
+                    const da = Math.hypot(a.r.left + a.r.width / 2 - cx, a.r.top + a.r.height / 2 - cy);
+                    const db = Math.hypot(b.r.left + b.r.width / 2 - cx, b.r.top + b.r.height / 2 - cy);
+                    return da - db;
+                })
+                .slice(0, 32);
+            for (const { el } of ranked) {
+                const visual = el.querySelector<HTMLElement>(":scope > .node-visual");
+                if (!visual) continue;
+                s.touched.push({ el: visual, cv: visual.style.contentVisibility, contain: visual.style.contain });
+                visual.style.contentVisibility = "visible";
+                visual.style.contain = "layout style";
+            }
+            s.raf = window.requestAnimationFrame(() => {
+                s.raf = 0;
+                restoreSettled();
+            });
+        }, 72);
+    };
+    useEffect(() => () => restoreSettled(), []);
+
     const connPainter = useConnectionPainter({
         baseCanvas: connCanvasRef,
         overlayCanvas: connOverlayCanvasRef,
@@ -405,6 +475,11 @@ export function EditorStage({
          *   那时 React 还没重渲染，传值会读到旧快照。
          */
         transientOf: () => dragTransientRef.current,
+        /*
+         * ★ 2026-11-25 视口交互态（标的 si !== null）：滚轮缩放 / 平移进行中 → 连线降 DPR。
+         *   取值函数读 ref，交互态变化不触发 React 渲染（标的 si 同样不是响应式）。
+         */
+        interactingOf: () => viewportInteractingRef.current,
     });
     /** 拖动时直接触发重绘（标的 `Qm(Vd)` 的直接调用；内部自己排 rAF）*/
     dragRepaintRef.current = connPainter.repaint;
@@ -984,7 +1059,7 @@ export function EditorStage({
      *
      *   连上 图片 → 核对表 → 触发识别（覆盖写：删线重连 = 重新提取，没有"重提取"按钮）
      *   删掉线            → 清空该核对表的行
-     *   DXF 的行由上面的 syncBusinessData 负责（它是持续同步源，断线时自己清）
+     *   DXF 的行由数据流引擎派生（flow/derivers/review.ts）；「算空余」写尺寸列由动作自己提交（flow/commit.ts writeRowCellFromRoot）
      *
      * 只处理"这一次的变化"（对比前后连线找差异），不做每帧不变式
      * —— 否则用户删不掉线（源项目点过名的坑）。
@@ -2413,6 +2488,17 @@ export function EditorStage({
     }, [nodes, nodeLabels]);
 
     useViewportInteraction(stageRef, viewport, setViewport, tool, {
+        /*
+         * ★ 2026-11-25 交互态 → 连线 DPR（标的 Qm :45772）。
+         *   开始：置标志并立刻以 DPR 1 重画一次（之后整个交互期间画布只被 camera-layer 拉伸，不再重画）；
+         *   结束：只清标志 —— 紧随其后的视口提交会触发 painter 的 layoutEffect，满 DPR 重画一次。
+         *   结束时再顺手做停手防闪（标的 Z5 :45947）。
+         */
+        onInteracting: (active) => {
+            viewportInteractingRef.current = active;
+            if (active) connPainter.repaint();
+            else settleAfterViewport();
+        },
         // 吸附必须用**实时**节点坐标（原来用静态 DEMO_NODES，拖过之后吸附基准就错了）
         // 投影唯一实现见 cardProjections.toSnapCard
         cards: () => nodes.map(toSnapCard),
@@ -2921,6 +3007,8 @@ export function EditorStage({
                 changeTool={(t) => changeTool(t)}
                 canEdit={canEdit}
                 editable={(id) => isEditable({ scale: viewport.scale, editingCardId: tableFullscreenId, passive: true }) && Boolean(id)}
+                /* ★ 2026-11-25 editable 结论只随「是否过缩放门槛 + 全屏卡」变化 → 正文只在它变时重渲染 */
+                editableEpoch={`${isEditable({ scale: viewport.scale, editingCardId: tableFullscreenId, passive: true })}|${tableFullscreenId ?? ""}`}
                 openTableFullscreen={openTableFullscreen}
                 onHighlightRid={handleHighlightRid}
                 highlightedRid={highlightedRid}

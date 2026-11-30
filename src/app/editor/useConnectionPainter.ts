@@ -90,6 +90,12 @@ function dprOf(full: number, reduce: boolean): number {
     return Math.max(1, Math.min(2, Number.isFinite(full) ? full : 1));
 }
 
+/** 标的 `b2`（:39587）：缩放比 ≤ 它时连线画布固定 DPR 1 */
+export const LOW_DPR_SCALE = 0.24;
+
+/** 像素预算（标的 :45774 `de = 24000000`；与 canvasSize.CANVAS_BUDGET 同值）*/
+const PIXEL_BUDGET = 24_000_000;
+
 export type PainterHandle = {
     /**
      * **立即**重绘 —— 等价标的 `Qm(Vd)` 的**直接调用**（L64984）。
@@ -161,6 +167,16 @@ export function useConnectionPainter(args: {
      *   传值会读到上一帧的旧快照（标的用模块级变量 `wi` 天然没有这个问题）。
      */
     transientOf?: () => TransientState;
+    /**
+     * ★ 2026-11-25 视口交互态（滚轮缩放 / 平移进行中）的**取值函数**。
+     *
+     * 照标的 `Qm` :45772 `B3(E, t.scale <= b2 || $s.value || si !== null)`：
+     *   缩放比 ≤ 0.24、或正在拖卡、或视口交互中 → base 层 DPR 降到 1。
+     *   交互中 camera-layer 整体被 transform 拉伸，画布本来就是位图缩放，满 DPR 只是白白多填 4 倍像素。
+     *   停手提交后视口变化 → layoutEffect 重画 → 回到满 DPR（清晰）。
+     * 用函数而不是值：交互态变化不该触发 React 渲染（标的 si 也不是响应式）。
+     */
+    interactingOf?: () => boolean;
 }): PainterHandle {
     /* 最新参数放 ref：paint 是普通函数（照标的），不走 React 渲染 */
     const live = useRef(args);
@@ -346,14 +362,22 @@ export function useConnectionPainter(args: {
             transient ? [...transient.ids].sort().join(",") : "",
             staticLines.length,
             vp.x, vp.y, scale,
-            box.bufW, box.bufH,
+            box.cssW, box.cssH,
         ].join("|");
 
 
         /* ── base 层 ── */
         const baseEl = a.baseCanvas.current;
         if (baseEl) {
-            const bufScale = box.cssW ? box.bufW / box.cssW : 1;
+            /*
+             * ★ base 层 DPR（标的 :45772 L、:45775 预算降级）：
+             *   低清条件 = 缩放比 ≤ 0.24 || 拖卡中 || 视口交互中 → 1；否则 min(2, devicePixelRatio)。
+             *   再过像素预算：超过 24M 像素退回 1。
+             *   原来直接取 box.bufW/cssW（恒为满 DPR），缩放/平移交互期间每次重画都填满 4 倍像素。
+             */
+            const interacting = !!a.interactingOf?.();
+            const wantDpr = dprOf(dprFull, scale <= LOW_DPR_SCALE || !!transient || interacting);
+            const bufScale = box.cssW * box.cssH * wantDpr * wantDpr <= PIXEL_BUDGET ? wantDpr : 1;
             /* 标的 L45802-45811：缓冲尺寸变了才重设（会清空画布）*/
             const wantW = Math.round(box.cssW * bufScale);
             const wantH = Math.round(box.cssH * bufScale);
@@ -415,7 +439,7 @@ export function useConnectionPainter(args: {
              *   目的：每帧填充像素少 4 倍 → 拖动更顺；代价：移动中的线略发虚。
              *   这就是"标的线看起来比我们粗"的真实原因（1px 线在 1x 上落在半像素 → 抗锯齿摊成 2px）。
              */
-            overlayScale = dprOf(dprFull, !!transient);
+            overlayScale = dprOf(dprFull, !!transient || !!a.interactingOf?.());
             const wantW = Math.round(box.cssW * overlayScale);
             const wantH = Math.round(box.cssH * overlayScale);
             if (overlayEl.width !== wantW || overlayEl.height !== wantH) {

@@ -419,6 +419,11 @@ function appendRowsIntoRoot(root, rows) {
   return withBusiness(root, { rows: merged });
 }
 
+// src/app/editor/business/dxf/rowId.ts
+function dxfRowIdOf(sha256, index) {
+  return ridOfTaskRow(String(sha256 ?? ""), index);
+}
+
 // src/app/editor/business/flow/derive.ts
 var DERIVERS = /* @__PURE__ */ new Map();
 function registerDeriver(nodeType, derive2) {
@@ -434,7 +439,7 @@ function rowIdOfSrc(src, nodes) {
   if (!legacy) return tail;
   const sha = String(businessOf(nodes.find((n) => n.id === src.nodeId) ?? {})?.dxf?.sourceSha256 ?? "").trim();
   if (!sha) return tail;
-  return ridOfTaskRow(sha, Number(legacy[1]));
+  return dxfRowIdOf(sha, Number(legacy[1]));
 }
 function sameRows(a, b) {
   if (a.length !== b.length) return false;

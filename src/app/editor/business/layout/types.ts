@@ -366,6 +366,11 @@ export type NestingUiState =
           engine: "sparrow" | "nestfab";
           /** 用户已点「最佳效果」冻结显示（照源项目 App.tsx:1287 resultMode='checked'）*/
           frozen?: boolean;
+          /**
+           * ★ 2026-11-27 本次排样**目前最优的可行解**（candidate 帧的画面，带官方统计）。
+           *   「最佳效果」显示它；没有 = 还没搜到可行解，按钮灰。不落库（落库仍走 service.commit）。
+           */
+          best?: NestingPreview | null;
           /** 刷新前开始、刷新后接管回来的（看不到过程，只等结果）*/
           recovered?: boolean;
       }

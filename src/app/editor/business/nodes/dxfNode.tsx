@@ -20,11 +20,12 @@
  *   文档里只有 附件 path + rows + partIds + pieceKeys + 统计 + 空余结果；
  *   几何在打开时按 path 重解析（use-dxf-parts 带缓存）。
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { V } from "@/shared/scopes";
 import { LLM_EXTRA_ICONS } from "../../nodes/llmExtraIcons";
 import { useBodyDoc } from "../../nodes/BodyContext";
+import type { NodeModel } from "../../nodes/nodeModel";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { pickFiles } from "../upload";
 import { BizPanelShell } from "../panel/BizPanelShell";
@@ -35,6 +36,9 @@ import { buildDxfBusiness } from "../dxf/dxf-business";
 import { useDxfParts } from "../dxf/use-dxf-parts";
 import { computeWasteForParts } from "../dxf/waste-rect.js";
 import { DxfVectorCanvas } from "../dxf/DxfVectorCanvas";
+import { partIdForRow } from "../dxf/part-link";
+import { sizeWithWaste } from "../reviewRows";
+import { writeRowCellFromRoot } from "../flow/commit";
 
 /** 图标：直接引用**标的自己的**文件图标（源码 Ka，L69191「文件/其它缩略图标」），
  *  不自己手抄字符串 —— 图标是标的资产，抄一遍就成了第二份真相（改的时候会漏）。 */
@@ -58,6 +62,57 @@ export function DxfNode({ node }: NodeBodyProps) {
 
     /** 被选中的裁片（本轮解析的内部序号 part.id；只用于画布高亮，不落文档） */
     const [activePartId, setActivePartId] = useState<number | null>(null);
+
+    /*
+     * ★ 2026-11-25 核对表选中行 → 本卡对应裁片选中（用户需求）。
+     *
+     * 信号：doc.highlightedRid（画布唯一的「当前核对行」真相，核对表 onRowClick 已溯源到**真身行 rid**
+     *   上报，见 reviewNode.tsx resolveTrueOwner）。图片卡亮文字框用的是同一个信号（ImageBizNode highlightBox）。
+     * 认行：读**自己的行**（business.rows，真身）+ 自己的索引（business.dxf.partIds/pieceKeys），
+     *   经 part-link.partIdForRow 映射到本轮解析的裁片 —— 先认几何身份 pieceKey，再退回序号；认不出 = null，不猜。
+     * 时机：rid 变化、或几何重新解析完成（parts 换了）时重新认一次。
+     *
+     * 边界：
+     *   · rid 不属于本卡（别的图纸/图片的行）→ 不动本卡当前选中（用户可能正在看这张图的另一片）
+     *   · rid 清空（核对表取消选中 / 退出核对）→ 若当前选中正是由行联动来的，一并清掉；用户自己点的保留
+     *   · 解析中（parts 为空）→ 等 parts 到了再认
+     */
+    /*
+     * 认行只读**真身** business.rows（单一来源）。
+     * ★ 2026-11-25 行身份已统一（docs/DXF行身份统一-设计与改动.md）：真身 rid = dxfRowIdOf(完整 sha, i)，
+     *   下游原样转发，老画布由 migrateDxfRowIds 载入时改号 → 核对表上报的 rid 与这里同一套，无需换算。
+     */
+    const ownRows = biz?.rows;
+    const linkedPartId = useMemo(() => {
+        const rid = doc.highlightedRid ?? "";
+        if (!rid || !dxf || parts.length === 0) return null;
+        return partIdForRow({ rows: ownRows, partIds: dxf.partIds, pieceKeys: dxf.pieceKeys }, parts, rid);
+    }, [doc.highlightedRid, ownRows, dxf, parts]);
+    /** 当前选中是否来自行联动（决定「核对表清空」时要不要跟着清）*/
+    const [linkedFromRow, setLinkedFromRow] = useState(false);
+    useEffect(() => {
+        if (linkedPartId != null) {
+            setActivePartId(linkedPartId);
+            setLinkedFromRow(true);
+        } else if (!doc.highlightedRid && linkedFromRow) {
+            setActivePartId(null);
+            setLinkedFromRow(false);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [linkedPartId, doc.highlightedRid]);
+
+    /**
+     * 卡内点裁片：只改本卡选中（行为与改动前一致）。
+     *
+     * ⚠ 故意**不反向上报** highlightedRid：它是全画布「核对模式」的唯一真相，
+     *   上报会让图片卡进入核对模式（亮框 + 放大窗）、核对表却未必选中该行 —— 用户没要求这条反向联动。
+     *   需要「点裁片 → 核对表选中行」时，应由核对表订阅 highlightedRid 来做，另行设计。
+     * 用户手点后，这个选中不再视为"行联动来的"，核对表清空时不会被清掉。
+     */
+    const onPickPart = (partId: number) => {
+        setActivePartId(partId);
+        setLinkedFromRow(false);
+    };
     const [busy, setBusy] = useState<"" | "upload" | "waste">("");
     const [notice, setNotice] = useState("");
 
@@ -127,20 +182,34 @@ export function DxfNode({ node }: NodeBodyProps) {
                 setNotice(`${target.pieceName || "该裁片"} 没有达到阈值的空余（< 5cm²）`);
                 return;
             }
-            doc.updateNode(node.id, (cur) => {
-                const data = businessOf(cur);
-                if (!data?.dxf) return cur;
-                return withBusiness(cur, {
-                    dxf: {
-                        ...data.dxf,
-                        waste: {
-                            ...(data.dxf.waste ?? {}),
-                            [activePieceKey]: { wMm: rect.wMm, hMm: rect.hMm, xMm: rect.xMm, yMm: rect.yMm, areaCm2: rect.areaCm2 },
-                        },
-                    },
+            /*
+             * ★ 2026-11-25 算空余 → **同一次提交**写到尺寸列（用户：「算空余后不会传到核对表尺寸里吗」）。
+             *
+             * 为什么原来传不过去：
+             *   · 写尺寸列的 sync.ts syncWasteIntoReviews 全项目**没有调用方**（死代码；EditorStage:1437 注释还说它在跑）；
+             *   · 它的认行方式是「核对表第 i 行 ↔ pieceKeys[i]」按下标对齐 —— 删行/插行/多源合表后必然错行；
+             *   · 核对表派生「只认行、不覆盖内容」（derivers/review.ts ③）—— 只改真身的格子，投影不会跟着变。
+             * 现在：一次 patchNodes 里同时 ① 存 waste（按 pieceKey）② 按**行身份 rid** 把尺寸列写到真身 + 全部投影
+             *   （flow/commit.ts writeRowCellFromRoot）。每处按各自现值 sizeWithWaste（幂等，只替换「空」后段）。
+             * 行身份：partIds 下标 → 真身 business.rows[下标].rid（2026-11-25 已统一为下游同一套）。
+             * 认不出行（裁片没进 rows）→ 只存 waste、提示用户，不猜行。
+             */
+            const index = dxf?.partIds.indexOf(target.id) ?? -1;
+            const rid = index >= 0 ? String(ownRows?.[index]?.rid ?? "") : "";
+            const waste = { wMm: rect.wMm, hMm: rect.hMm, xMm: rect.xMm, yMm: rect.yMm, areaCm2: rect.areaCm2 };
+            const pieceKey = activePieceKey;
+            const apply = (prev: NodeModel[]): NodeModel[] => {
+                const withWaste = prev.map((cur) => {
+                    if (cur.id !== node.id) return cur;
+                    const data = businessOf(cur);
+                    if (!data?.dxf) return cur;
+                    return withBusiness(cur, { dxf: { ...data.dxf, waste: { ...(data.dxf.waste ?? {}), [pieceKey]: waste } } });
                 });
-            });
-            setNotice(`空余 ${cm(rect.wMm)}*${cm(rect.hMm)} cm`);
+                return rid ? writeRowCellFromRoot(withWaste, node.id, rid, COL.size, (s) => sizeWithWaste(s, waste.wMm, waste.hMm)) : withWaste;
+            };
+            if (doc.patchNodes) doc.patchNodes(apply);
+            else doc.updateNode(node.id, (cur) => apply([cur])[0]);
+            setNotice(`空余 ${cm(rect.wMm)}*${cm(rect.hMm)} cm${rid ? " · 已写入尺寸列" : " · 该裁片不在行里，未写尺寸列"}`);
         } catch (e) {
             setNotice(`算空余失败：${e instanceof Error ? e.message : String(e)}`);
         } finally {
@@ -171,7 +240,7 @@ export function DxfNode({ node }: NodeBodyProps) {
         if (status === "loading") return <div className="biz-dxf-empty" {...V}>解析中…</div>;
         if (status === "error") return <div className="biz-dxf-empty biz-dxf-empty-error" {...V}>{error || "解析失败"}</div>;
         if (status === "ready" && parts.length === 0) return <div className="biz-dxf-empty" {...V}>这份图纸里没找到闭合裁片</div>;
-        return <DxfVectorCanvas parts={parts} activePartId={activePartId} onPickPart={setActivePartId} />;
+        return <DxfVectorCanvas parts={parts} activePartId={activePartId} onPickPart={onPickPart} />;
     })();
 
     const activeLabel = activePart ? activePart.pieceName || `裁片 #${activePart.id}` : "";

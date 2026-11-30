@@ -34,7 +34,11 @@ export type NestingCallbacks = {
      * 依据：sparrowNativeService.js:13-14 「candidate = 可行解 / live = 过程快照（可能重叠）」，
      *      所以只有 candidate 能当"最优解"存下来。
      */
-    onCandidate?: (outcome: NestingOutcome) => void;
+    /**
+     * ★ 2026-11-27 第二个参数 = 这个可行解的**画面帧**（与 onPreview 同一份归一化），
+     *   「最佳效果」显示它（以前退回画上一次落库的结果 —— 用户实测数值对不上）。
+     */
+    onCandidate?: (outcome: NestingOutcome, preview: NestingPreview | null) => void;
     onError: (message: string) => void;
     onRunId?: (runId: string) => void;
 };
@@ -90,7 +94,7 @@ export function createRecordHandler(
                   不能当结果显示/落库（sparrowNativeService.js:13-14）。*/
             if (record.type === "candidate") {
                 const outcome = normalizeOutcome(resultLikeOfEvent(record), ctx, rids);
-                if (outcome) callbacks.onCandidate?.(outcome);
+                if (outcome) callbacks.onCandidate?.(outcome, preview);
             }
         }
     };

@@ -9,7 +9,7 @@
  *   · childrenOf(groupId)  → 该分组的子卡
  *   · nodeById(id)         → 按 id 取卡
  */
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useRef, type ReactNode } from "react";
 import type { NodeModel } from "./nodeModel";
 /* 工具清单的唯一真相（见 state/useCanvasToolState）；此处只取类型，不反向定义 */
 import type { ToolId } from "../state/useCanvasToolState";
@@ -51,7 +51,13 @@ export type BodyDoc = {
      *   别处再存一份就重复计数）。仍属只读注入，不破坏「正文不各自持有文档」。
      */
     allNodes: () => NodeModel[];
-    /** 当前视图缩放（源码 x1 依赖项之一；判据本身见 state/editability） */
+    /**
+     * 当前视图缩放（源码 x1 依赖项之一；判据本身见 state/editability）。
+     *
+     * ★ 2026-11-25：这是**读取时取最新值**的 getter，但缩放变化**不会**让正文重渲染
+     *   （否则每次缩放都会重渲染全部正文）。事件处理里读它没问题；
+     *   **渲染里要随缩放更新**的（如 DropPanel 的 zoom）改用 `useViewScale()`。
+     */
     scale: number;
     /**
      * 当前工具（select / hand / pen / …）。
@@ -226,6 +232,62 @@ export type BodyDoc = {
 
 const Ctx = createContext<BodyDoc | null>(null);
 
+/**
+ * ★ 2026-11-25 视图缩放单独一条上下文（上次调研的 ②）。
+ *
+ * 原因：BodyDoc 每次渲染都是新对象且含 scale → 每格缩放 17 个正文组件全量重渲染。
+ *   标的是 Vue 细粒度响应，scale 变化只牵动真正读它的地方。
+ *   这里等价拆开：缩放只通知订阅了 ViewScaleCtx 的组件（目前只有两个 DropPanel 的 zoom）。
+ */
+const ViewScaleCtx = createContext<number>(1);
+
+/** 渲染里需要随缩放更新时用它（不要在渲染里读 doc.scale）*/
+export function useViewScale(): number {
+    return useContext(ViewScaleCtx);
+}
+
+/** BodyDoc 里的函数字段 ← Provider 的哪个入参（同名的直接写同名）*/
+const FN_FIELDS = {
+    editable: "editable",
+    changeTool: "changeTool",
+    openTableFullscreen: "openTableFullscreen",
+    highlightRid: "onHighlightRid",
+    reRecognize: "onReRecognize",
+    uploadReviewReport: "onUploadReviewReport",
+    onStartNesting: "onStartNesting",
+    onStopNesting: "onStopNesting",
+    onToggleBestView: "onToggleBestView",
+    onClearNestingNotice: "onClearNestingNotice",
+    openExpanded: "openExpanded",
+    closeExpanded: "closeExpanded",
+    updateNode: "onUpdateNode",
+    patchNodes: "onPatchNodes",
+    connections: "connections",
+    runIntent: "runIntent",
+    midjourneyEngines: "midjourneyEngines",
+    runMidjourney: "runMidjourney",
+    openAssetPicker: "openAssetPicker",
+    resolveAssetUrl: "resolveAssetUrl",
+    unbindInput: "unbindInput",
+    selectCard: "selectCard",
+    llmEngines: "llmEngines",
+    imageEngines: "imageEngines",
+    runLlm: "runLlm",
+    skills: "skills",
+    skillsLoading: "skillsLoading",
+    skillsError: "skillsError",
+    reloadSkills: "reloadSkills",
+    copyText: "copyText",
+    inputNameOf: "inputNameOf",
+    tableRowsOf: "tableRowsOf",
+    toggleRunDetails: "toggleRunDetails",
+    collapsedRuns: "collapsedRuns",
+    onLlmMeasure: "onLlmMeasure",
+} as const;
+
+/** 取值型函数（`() => 值`）：渲染里会被正文调用，所以把**返回值**纳入依赖，值变了正文才重渲染 */
+const GETTER_FIELDS = ["connections", "midjourneyEngines", "llmEngines", "imageEngines", "skills", "skillsLoading", "skillsError", "collapsedRuns"] as const;
+
 export function BodyDocProvider({
     nodes,
     scale,
@@ -272,6 +334,7 @@ export function BodyDocProvider({
     toggleRunDetails,
     collapsedRuns,
     onLlmMeasure,
+    editableEpoch,
     children,
 }: {
     nodes: NodeModel[];
@@ -340,59 +403,85 @@ export function BodyDocProvider({
     toggleRunDetails?: (agentRunId: string) => void;
     collapsedRuns?: () => string[];
     onLlmMeasure?: (cardId: string, h: number) => void;
+    /**
+     * ★ 2026-11-25 `editable(id)` 的结论何时会变（缩放是否过门槛 + 全屏编辑卡）。
+     *   函数本身按最新入参调用、引用稳定；正文只在这个值变化时重渲染 ——
+     *   缩放在门槛同一侧变化不再牵动表格正文。不传 = 视为不变（如 editable 恒为 true 的全屏面板）。
+     */
+    editableEpoch?: unknown;
     children: ReactNode;
 }) {
-    const byId = new Map(nodes.map((n) => [n.id, n]));
-    const doc: BodyDoc = {
-        nodeById: (id) => byId.get(id),
-        childrenOf: (groupId) => nodes.filter((n) => n.groupId === groupId),
-        allNodes: () => nodes,
-        scale,
-        tool,
-        editable,
-        changeTool,
-        openTableFullscreen,
-        highlightRid: onHighlightRid,
-        highlightedRid,
-        recognizeState,
-        reRecognize: onReRecognize,
-        uploadReviewReport: onUploadReviewReport,
-        nestingUi,
-        onStartNesting,
-        onStopNesting,
-        onToggleBestView,
-        onClearNestingNotice,
-        selectedIds,
-        expandedCardId,
-        openExpanded,
-        closeExpanded,
-        canvasIdentity,
-        canEdit,
-        updateNode: onUpdateNode,
-        patchNodes: onPatchNodes,
-        connections,
-        runIntent,
-        midjourneyEngines,
-        runMidjourney,
-        openAssetPicker,
-    resolveAssetUrl,
-    unbindInput,
-    selectCard,
-    llmEngines,
-    imageEngines,
-    runLlm,
-    skills,
-    skillsLoading,
-    skillsError,
-    reloadSkills,
-    copyText,
-    inputNameOf,
-    tableRowsOf,
-    toggleRunDetails,
-    collapsedRuns,
-    onLlmMeasure,
+    /*
+     * ★ 2026-11-25 让 doc **引用稳定**（之前每次渲染都新建 → MemoNodeCard 拦不住正文重渲染）。
+     *
+     *   · 函数字段：调用方（EditorStage）每次渲染都传新箭头函数，但语义不变 →
+     *     这里给一个**稳定包装**，调用时转发到最新入参（latest ref）。
+     *     入参缺省（undefined）时字段也是 undefined —— 正文里 `doc.runLlm ? … : …` 这类存在性判断语义不变。
+     *   · 值字段：真正的数据（nodes / selectedIds / nestingUi …）作为 useMemo 依赖，变了才换 doc。
+     *   · 取值型函数：渲染里被调用，所以把**当前返回值**也纳入依赖（不然连线变了正文看不到）。
+     *   · scale：不进依赖（缩放不牵动正文）；doc.scale 是读最新值的 getter；渲染要用 → useViewScale()。
+     *   · editable：由 editableEpoch 决定何时换 doc。
+     */
+    const latest = useRef<Record<string, unknown>>({});
+    latest.current = {
+        scale, editable, changeTool, openTableFullscreen, onHighlightRid, onReRecognize, onUploadReviewReport,
+        onStartNesting, onStopNesting, onToggleBestView, onClearNestingNotice, openExpanded, closeExpanded, onUpdateNode, onPatchNodes,
+        connections, runIntent, midjourneyEngines, runMidjourney, openAssetPicker, resolveAssetUrl, unbindInput,
+        selectCard, llmEngines, imageEngines, runLlm, skills, skillsLoading, skillsError, reloadSkills, copyText,
+        inputNameOf, tableRowsOf, toggleRunDetails, collapsedRuns, onLlmMeasure,
     };
-    return <Ctx.Provider value={doc}>{children}</Ctx.Provider>;
+
+    /* 哪些函数入参存在（存在性变化才重建包装；正常情况下终生不变）*/
+    const presence = (Object.values(FN_FIELDS) as string[]).map((k) => (typeof latest.current[k] === "function" ? "1" : "0")).join("");
+    const fns = useMemo(() => {
+        const out: Record<string, unknown> = {};
+        for (const [field, prop] of Object.entries(FN_FIELDS)) {
+            if (typeof latest.current[prop] !== "function") continue;
+            out[field] = (...args: unknown[]) => (latest.current[prop] as (...a: unknown[]) => unknown)(...args);
+        }
+        return out;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [presence]);
+
+    /* 取值型函数的当前返回值（作为依赖）*/
+    const getterValues = GETTER_FIELDS.map((k) => {
+        const f = latest.current[k];
+        return typeof f === "function" ? (f as () => unknown)() : undefined;
+    });
+    /* 画布身份：调用方每次传新对象字面量 → 按字段比较 */
+    const identityKey = canvasIdentity
+        ? `${canvasIdentity.modelNumber}|${canvasIdentity.supplier}|${canvasIdentity.productSpec}|${canvasIdentity.productSize}|${canvasIdentity.category}`
+        : "";
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const identity = useMemo(() => canvasIdentity, [identityKey]);
+
+    const doc = useMemo<BodyDoc>(() => {
+        const byId = new Map(nodes.map((n) => [n.id, n]));
+        const d = {
+            nodeById: (id: string) => byId.get(id),
+            childrenOf: (groupId: string) => nodes.filter((n) => n.groupId === groupId),
+            allNodes: () => nodes,
+            tool,
+            highlightedRid,
+            recognizeState,
+            nestingUi,
+            selectedIds,
+            expandedCardId,
+            canvasIdentity: identity,
+            canEdit,
+            ...fns,
+        } as Omit<BodyDoc, "scale">;
+        /* scale：读最新值，不进依赖（见上）*/
+        Object.defineProperty(d, "scale", { get: () => latest.current.scale as number, enumerable: true });
+        return d as BodyDoc;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [nodes, tool, highlightedRid, recognizeState, nestingUi, selectedIds, expandedCardId, identity, canEdit, fns, editableEpoch, ...getterValues]);
+
+    return (
+        <ViewScaleCtx.Provider value={scale}>
+            <Ctx.Provider value={doc}>{children}</Ctx.Provider>
+        </ViewScaleCtx.Provider>
+    );
 }
 
 export function useBodyDoc(): BodyDoc {

@@ -29,6 +29,7 @@ import { normalizeRect, rectContainsRect } from "../stageChrome/stageSelection";
 import { StageContextBar } from "../stageChrome/StageContextBar";
 import { useLiveOverlaps } from "./useLiveOverlaps";
 import { canvasAabbOf, overlapInputOf, rotatePlacementAngle } from "./stagePose";
+import { toWorldRing } from "./overlaps";
 import { useStageCamera } from "./stageCamera";
 import { platesOfResult } from "./resultPlates";
 import { V } from "@/shared/scopes";
@@ -39,7 +40,6 @@ import {
     SHEET_GAP_MM,
     normalizePolygonToOrigin,
     outlinePathOf,
-    platesUsedMm,
     viewportOf,
 } from "./virtualStrip";
 import { markLastSheet, nestLabelOf, netAreaOf, plateHeaderOf } from "./metrics";
@@ -198,8 +198,15 @@ export function LayoutStage({
          * ★ 2026-11-14：挪到 `used` **前面**定义 —— 因为每板长度现在优先取官方
          *   nestLengthMm，必须先有 stats。
          */
-        /* isLast 统一按 lastSheetOf 判（与牛皮用量同一判据），标题只消费结论 */
-        const stats = markLastSheet(preview?.stats ?? result?.costproPlates ?? null);
+        /*
+         * ★ 2026-11-27 统计**只取与零件同一帧**的（用户实测：条带排样中虚线、上方长度不跟着零件变）。
+         *   原来 `preview?.stats ?? result?.costproPlates`：live 帧没有官方统计（后端只在 candidate 帧给），
+         *   就拿**上一次落库结果**的统计补 —— 零件画的是新帧，长度 / 利用率 / 虚线却是旧结果，直到下一个
+         *   candidate 帧才跳。现在：有预览帧 → 只用它自己的 stats（没有就是 null，不画 Nest 行，
+         *   用户定「利用率等官方值」）；没有预览帧才用落库结果。
+         * isLast 统一按 lastSheetOf 判（与牛皮用量同一判据），标题只消费结论。
+         */
+        const stats = markLastSheet(preview ? preview.stats ?? null : result?.costproPlates ?? null);
 
         /*
          * 每板"已排长度"口径 —— **必须与反写利用率同源**（用户 2026-11-14 定）。
@@ -224,12 +231,30 @@ export function LayoutStage({
          *   ② 官方 `nestLengthMm`（后退，至少不拿板长冒充）
          *   ③ 前端自己量（最后退路）
          */
-        const fallbackUsed = platesUsedMm(placements, plates);
+        /*
+         * ★ 2026-11-27 **零件真实最右缘**（每板，板内坐标，= 画出来的零件的最右点）。
+         *   原来的兜底 platesUsedMm 取的是摆放**原点** xMm（零件左下角平移量），不是右缘 ——
+         *   live 帧没有官方统计时虚线就画在"最右那件的左边"，看起来错位。
+         *   这里按画布同一套变换（toWorldRing：归零局部点 → 旋转 → 平移，与 <g transform> 一致）量真实顶点。
+         */
+        const partsRight = plates.map(() => 0);
+        for (const p of placements) {
+            const shape = shapes.get(p.rid);
+            if (!shape) continue;
+            const i = Math.min(Math.max(0, p.bin), plates.length - 1);
+            let mx = -Infinity;
+            for (const [x] of toWorldRing(shape.points, p.xMm, p.yMm, p.angleDeg)) if (x > mx) mx = x;
+            if (Number.isFinite(mx) && mx - plates[i].x > partsRight[i]) partsRight[i] = Math.round((mx - plates[i].x) * 100) / 100;
+        }
+        /*
+         * 文字里的已排长度：本帧有官方值用官方（usedMm = 反写同源 → nestLengthMm），
+         *   没有（live 帧）用零件真实右缘 —— 用户定「长度实时显示」。
+         */
         const used = plates.map((_, i) => {
             const sameAsUsage = Number(stats?.[i]?.usedMm) || 0;
             if (sameAsUsage > 0) return sameAsUsage;
             const official = Number(stats?.[i]?.nestLengthMm) || 0;
-            return official > 0 ? official : (fallbackUsed[i] ?? 0);
+            return official > 0 ? official : partsRight[i] ?? 0;
         });
 
         /*
@@ -241,8 +266,8 @@ export function LayoutStage({
             | "sheets"
             | "strip";
 
-        return { mode: planMode, placements, plates, used, stats, isLive: !!preview };
-    }, [preview, result, params]);
+        return { mode: planMode, placements, plates, used, partsRight, stats, isLive: !!preview };
+    }, [preview, result, params, shapes]);
 
     /* 未排：把零件铺开（世界坐标，y 取负后由外层 viewBox 处理）*/
     const loose = useMemo(() => {
@@ -883,7 +908,8 @@ export function LayoutStage({
                     <>
                         {/* 余料灰区（Workspace.tsx:377）：从已排长度到板尾，淡灰 */}
                         {plan?.plates.map((plate, i) => {
-                            const u = plan.used[i] ?? 0;
+                            /* ★ 2026-11-27 余料区从零件真实右缘起（与虚线同一个数）*/
+                            const u = plan.partsRight[i] ?? 0;
                             if (u <= 0 || u >= plate.w) return null;
                             return (
                                 <rect
@@ -927,7 +953,8 @@ export function LayoutStage({
                         ))}
                         {/* 已排长度虚线（Workspace.tsx:382/398）：dash 8 6、宽 2、透明度 .35，上下探出 */}
                         {plan?.plates.map((plate, i) => {
-                            const u = plan.used[i] ?? 0;
+                            /* ★ 2026-11-27 虚线 = 当前帧零件的真实最右缘（用户定：卡在已排零件最右边）*/
+                            const u = plan.partsRight[i] ?? 0;
                             if (u <= 0) return null;
                             return (
                                 <line

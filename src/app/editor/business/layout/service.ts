@@ -332,8 +332,11 @@ export function createLayoutService(deps: LayoutServiceDeps) {
             },
             onPhase: (phase) => isMine() && patchRunning(item.key, { phase }),
             onPreview: (preview) => isMine() && patchRunning(item.key, { preview }),
-            onCandidate: (outcome) => {
-                if (isMine()) me.best = outcome;
+            onCandidate: (outcome, preview) => {
+                if (!isMine()) return;
+                me.best = outcome;
+                /* ★ 2026-11-27 最优解画面交给界面（「最佳效果」显示本次的，不再退回上次落库的）*/
+                if (preview) patchRunning(item.key, { best: preview });
             },
             onResult: (outcome) => {
                 if (!isMine()) return;

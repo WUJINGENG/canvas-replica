@@ -73,7 +73,7 @@ export type ExportContext = {
      * 每条轮廓的形状参数（本图校准 + 参考尺寸）与件数 —— 由轮廓卡按「帧校准 + 绑定行」给出。
      * 缺省 = 卡上宽高当参考、卡上数量当件数（断言 / 未接表时）。
      */
-    partOf?: (c: ContourData) => { opts: PartShapeOptions; qty: number };
+    partOf?: (c: ContourData) => { opts: PartShapeOptions; qty: number; label?: string; partName?: string };
 };
 
 type Bucket = { key: string; polylines: DxfPolyline[]; texts: DxfText[]; contours: number; pieces: number };
@@ -89,13 +89,23 @@ export function planContourDxf(contours: readonly ContourData[], ctx: ExportCont
     let rowY = 0;
     let prevContainerH = 0;
 
-    contours.forEach((c, index) => {
+    contours.forEach((raw, index) => {
+        const part = ctx.partOf?.(raw) ?? { opts: {}, qty: Math.max(1, Math.round(Number(raw.copyCount) || 1)) };
+        /*
+         * ★ 2026-11-27 名称（图层名 / 分桶 / 件上文字）与件数、尺寸同一个来源：已绑定 = 行的当前名称，
+         *   未绑定 = 卡上名称（row-binding.contourPartInputOf）。以前读轮廓上绑定时抄的快照 → 行改名后导出仍是旧名。
+         *   partOf 不给名称（断言 / 未接表）→ 用轮廓自己的。
+         */
+        const c: ContourData = {
+            ...raw,
+            ...(part.label !== undefined ? { label: part.label } : {}),
+            ...(part.partName !== undefined ? { partName: part.partName } : {}),
+        };
         const layer = layerNameOf(c, index);
         if (c.visible === false) {
             skipped.push({ id: c.id, name: layer, reason: "hidden" });
             return;
         }
-        const part = ctx.partOf?.(c) ?? { opts: {}, qty: Math.max(1, Math.round(Number(c.copyCount) || 1)) };
         const res = partShapeOf(c, part.opts);
         if (!res.ok) {
             skipped.push({ id: c.id, name: layer, reason: res.reason });

@@ -7,13 +7,14 @@
  * 与源项目的一致性：
  *   · 行/裁片/统计全部来自 `parseDxfBytes`（它逐字移植源项目 parse-dxf.ts，已用 6 份真实
  *     图纸对拍过 rows/partIds/pieceKeys/stats/warnings/droppedCount/parserVersion）
- *   · fileKey = sha256 前 8 位 → 同一份图纸每次解析出的行号（rid）稳定
+ *   · 行号种子 = **完整 sha256**（dxf/rowId.ts dxfRowIdOf）→ 同一份图纸行号稳定，且与下游同一套
  */
 import type { BusinessAttachment, BusinessDxf } from "../types";
 import type { ReviewRow } from "../reviewRows";
 import { parseDxfBytes, sha256OfBytes } from "./parse-dxf";
 import { primeDxfPartsCache } from "./use-dxf-parts";
 import { shapeDigestOf } from "../layout/engineGeometry";
+import { dxfRowIdOf } from "./rowId";
 
 export type DxfParseResult = {
     attachment: BusinessAttachment;
@@ -42,12 +43,16 @@ export async function buildDxfBusiness(args: {
     keepWaste?: BusinessDxf["waste"];
 }): Promise<DxfParseResult> {
     const { bytes, fileName, mimeType, path, sourceSha256, keepWaste } = args;
-    // 指纹：fileKey 取前 8 位，保证同一份图纸的行 id 稳定
     const sha = sourceSha256 || (await sha256OfBytes(bytes));
-    const fileKey = (sha || "nofile").slice(0, 8);
 
-    // 解析（裁片几何 → 12 列行）
-    const outcome = parseDxfBytes(bytes, fileName, fileKey);
+    /*
+     * 解析（裁片几何 → 12 列行）。行号走**唯一生成器** dxfRowIdOf(完整 sha, i)。
+     * ★ 2026-11-25：原来这里传 `sha.slice(0, 8)` 当种子，而下游 producer 用完整 sha 现算 →
+     *   同一行两套 rid（见 docs/DXF行身份统一-设计与改动.md §1）。
+     *   sha 算不出（理论上不会）时退回 "nofile"：与旧逻辑兜底同值，行号仍确定。
+     */
+    const seed = sha || "nofile";
+    const outcome = parseDxfBytes(bytes, fileName, (index) => dxfRowIdOf(seed, index));
     // 预热几何缓存：卡片挂载时不必再解析一遍（大图纸实测 158~432ms）
     primeDxfPartsCache(path, outcome.parts);
 

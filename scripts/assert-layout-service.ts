@@ -169,10 +169,13 @@ console.log("\n[C] 停止与放弃");
     const s = h.streams[0];
     s.cb.onRunId?.("b-1");
     ok("C1 拿到 runId 即记待接管", h.savedOf().length === 1 && h.savedOf()[0].runId === "b-1");
-    s.cb.onCandidate?.(goodOutcome(5));
+    const bestFrame = { sequence: 7, mode: "sheets", placements: [], sheets: 5, stripWidth: 0, stripHeight: 0, plates: [] } as never;
+    s.cb.onCandidate?.(goodOutcome(5), bestFrame);
     h.svc.toggleFrozen(id, keys[0]);
     const fr = h.svc.snapshot()[runKeyOf(id, keys[0])];
     ok("C2 「最佳效果」只切显示、不落库", fr?.status === "running" && fr.frozen === true && resultOf(g, keys[0])?.sheets !== 5);
+    /* ★ 2026-11-27 最优解画面交给界面：「最佳效果」显示本次的，不再退回上次落库的 */
+    ok("C2b 运行态带本次最优解画面", fr?.status === "running" && (fr as { best?: { sequence?: number } }).best?.sequence === 7);
     const r = h.svc.cancel(id, keys[0], "keepBest");
     ok("C3 sparrow 停止 = 采纳当前最优可行解", r.ok && resultOf(g, keys[0])?.sheets === 5);
     ok("C4 停止通知后端 + 断流 + 删待接管 + 回空闲", h.stops.includes("b-1") && s.aborted && h.savedOf().length === 0 && !h.svc.snapshot()[runKeyOf(id, keys[0])]);

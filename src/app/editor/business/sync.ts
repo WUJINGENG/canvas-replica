@@ -18,9 +18,9 @@
  */
 import type { NodeModel } from "../nodes/nodeModel";
 import type { ConnectionModel } from "../nodes/demoConnections";
-import { REVIEW_HEADERS, COL, sizeWithWaste, type ReviewRow } from "./reviewRows";
-import { tableConfigOf, newTaskRow, type TableRowCard } from "../nodes/table/tableModel";
-import { setRowCards, setTableShape } from "../nodes/table/tableOps";
+import { REVIEW_HEADERS, type ReviewRow } from "./reviewRows";
+import { newTaskRow, type TableRowCard } from "../nodes/table/tableModel";
+import { setTableShape } from "../nodes/table/tableOps";
 import { isReviewTable } from "./reviewTable";
 import { BUSINESS_NODE_TYPES } from "./plugin";
 import { businessOf, withBusiness } from "./types";
@@ -177,103 +177,14 @@ export function syncDxfRowsIntoReviews(nodes: NodeModel[], connections: Connecti
     return nodes.map((n) => patches.get(n.id) ?? n);
 }
 
-/**
- * 「算空余」结果 → 下游核对表对应行的「尺寸」列。
+/*
+ * ★ 2026-11-25 删除 `syncWasteIntoReviews` 与 `syncBusinessData`。
  *
- * 【源项目口径（parse-dxf.ts L63-65 原文）】
- *   尺寸列 = 外形；「空」段（挖空/空余）由「算空余」按钮**针对那一行自己算**后补上，
- *   最终形如 `41*46.5空25*24`（外形 + 空 + 空余宽高 cm）。
+ * 证据：全项目**没有调用方**（rg 只有本文件与 EditorStage:1437 一行过时注释）—— 数据流引擎取代后就是死代码。
+ * 且它的认行方式是「核对表第 i 行 ↔ dxf.pieceKeys[i]」按下标对齐：删行 / 插行 / 多源合表后必然错行。
+ * 现在「算空余 → 尺寸列」由动作本身一次提交完成，按**行身份 rid** 写真身 + 全部投影：
+ *   business/nodes/dxfNode.tsx onComputeWaste → business/flow/commit.ts writeRowCellFromRoot。
  *
- * 【我们的存储分工】
- *   · 空余算出来按裁片几何身份存在 DXF 卡：`params.business.dxf.waste[pieceKey]`
- *     （按 pieceKey 不按序号：解析器升级/重导出后序号会变，几何身份不变）
- *   · `dxf.pieceKeys[i]` 与核对表第 i 行一一对齐（同源同序）
- *
- * 【本函数只做一件事，且刻意保守】
- *   对每张「连着 DXF」的核对表，逐行按 pieceKey 取空余，
- *   用 sizeWithWaste(现尺寸, w, h) 重算**尺寸列**那一个格子：
- *     · 只改尺寸列，其它列（用户手改的名称/数量/工艺…）一律不碰
- *     · 该裁片没算过空余 → 不动这一行
- *     · 结果没变化 → 不写（幂等，避免每帧 setState 自激）
- *   因为 sizeWithWaste 内部先 split("空")[0] 取外形再拼，重复跑不会产生
- *   `…空…空…` 叠加，所以每次连线/空余变化都全量重算是安全的。
- *
- * @returns 有改动时返回新的 nodes；无改动返回 null
+ * ⚠ 上面的 `syncDxfRowsIntoReviews` 同样已无调用方（行由 flow/derivers/review.ts 派生），
+ *   保留未删只因不在本次范围；不要再接回去，否则会与数据流引擎形成第二个写行的 owner。
  */
-export function syncWasteIntoReviews(
-    nodes: NodeModel[],
-    connections: ConnectionModel[],
-): NodeModel[] | null {
-    const byId = new Map(nodes.map((n) => [n.id, n]));
-    const patches = new Map<string, NodeModel>();
-
-    for (const node of nodes) {
-        if (!isReviewTable(node)) continue;
-
-        // 上游：连到这张核对表、且算过空余的 DXF 卡（空余与 pieceKeys 都存在它身上）
-        const upstream = connections
-            .filter((c) => c.to === node.id)
-            .map((c) => byId.get(c.from))
-            .find((n): n is NodeModel => {
-                if (!n || n.nodeType !== BUSINESS_NODE_TYPES.dxf) return false;
-                const dxf = businessOf(n)?.dxf;
-                return !!dxf?.waste && !!dxf?.pieceKeys?.length;
-            });
-        if (!upstream) continue;
-
-        const dxf = businessOf(upstream)!.dxf!;
-        const wasteMap = dxf.waste!;
-        const pieceKeys = dxf.pieceKeys!;
-
-        const cfg = tableConfigOf(node);
-        const sizeIdx = COL.size;
-        if (sizeIdx == null) continue;
-
-        let changed = false;
-        /**
-         * ★ 只改内容、**保留每行原有 rid**：补空余不是造新行，身份必须不变。
- *   （这里若发新号，等于每补一次空余就把全表行身份换一遍 → 行身份/下游引用全断。
-         *    卡片化之后这件事由结构保证：改的是 card.c，card.rid 原样带着走。）
-         */
-        const cards = cfg.rowCards.map((card, i) => {
-            const pieceKey = pieceKeys[i];
-            const waste = pieceKey ? wasteMap[pieceKey] : undefined;
-            if (!waste) return card;
-            const next = sizeWithWaste(card.c[sizeIdx] ?? "", waste.wMm, waste.hMm);
-            if (next === card.c[sizeIdx]) return card;
-            changed = true;
-            const c = card.c.slice();
-            c[sizeIdx] = next;
-            return { ...card, c };
-        });
-        if (!changed) continue;
-        patches.set(node.id, setRowCards(node, cards));
-    }
-
-    if (!patches.size) return null;
-    return nodes.map((n) => patches.get(n.id) ?? n);
-}
-
-/**
- * 业务同步**唯一入口** —— 在同一个快照上串行跑两步：
- *   ① syncDxfRowsIntoReviews：连线在 → 把上游 DXF 的行写进核对表（连线=解析开关）
- *   ② syncWasteIntoReviews：基于 ① 之后的新快照，把空余补进尺寸列
- *
- * 【为什么要合并成一个入口，而不是两个 effect】
- *   两个 effect 各自基于**当时的 nodes** 计算，A 写回后触发重渲染，
- *   B 可能拿到旧快照算、把 A 的结果覆盖 —— 数据层互相打架。
- *   合成一处串行跑，B 一定基于 A 的结果，天然不打架；调用方也只有一处。
- *   （同一条规矩：一件事只允许一个 owner。）
- *
- * @returns 有改动返回新 nodes；无改动返回 null（调用方据此跳过 setNodes，避免自激）
- */
-export function syncBusinessData(
-    nodes: NodeModel[],
-    connections: ConnectionModel[],
-): NodeModel[] | null {
-    const withRows = syncDxfRowsIntoReviews(nodes, connections);
-    const base = withRows ?? nodes;
-    const withWaste = syncWasteIntoReviews(base, connections);
-    if (withWaste) return withWaste;
-    return withRows;
-}

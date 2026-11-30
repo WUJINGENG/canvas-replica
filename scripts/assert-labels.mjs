@@ -409,7 +409,7 @@ function deepClone(value) {
 function signature(snapshot) {
   return snapshot ? JSON.stringify(snapshot) : "";
 }
-var LIMIT = 10;
+var LIMIT = 50;
 var CanvasHistory = class {
   constructor() {
     /** 源码 `pu` L41105：撤销栈 */

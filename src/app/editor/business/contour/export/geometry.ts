@@ -21,7 +21,7 @@
  *   每段曲线采 20 份（源项目 samplesPerCurve = 20）。
  */
 import type { ContourData } from "../algo/contourPipeline";
-import { getMinAreaRect } from "../algo/vision";
+import { minAreaRectRefined } from "../algo/autoAlign";
 import { bezierContourToPolyline, type BezierPoint } from "../algo/bezier-utils";
 import { pathContentSubpaths, sampleCommands, type PathCommand } from "../algo/pathModel";
 import { roundedCornerCommands } from "../../pen/corners";
@@ -120,13 +120,16 @@ function centroidOf(pts: readonly Pt[]): Pt {
 
 /**
  * 像素折线 → 旋正函数 + 旋正后外接框（**唯一实现**：导出缩放与卡片比例对比共用）。
- * 角度取折线自身最小外接矩形（与 writeback 派生 rect 同一函数 getMinAreaRect）。
+ * 角度取折线自身最小外接矩形 —— ★ 2026-11-25 改用**精细版**（autoAlign.minAreaRectRefined：
+ *   0.25° 粗扫 + 0.01° 精修，与自动拉直同一算法）。原用 vision.getMinAreaRect（1° 步长），
+ *   角度最多偏 0.5°，细长件短边多算 ≈ 长边×sin(0.5°)，比例对比会误报、导出会把形状压扁。
+ *   用户口径：现实量法 = 摆正量最小外接矩形，与拍照角度无关 → 方向按最小面积，不按拉直方向。
  */
 export function rectifyPixels(
     px: readonly Pt[],
 ): { rotate: (p: Pt) => Pt; box: { minX: number; minY: number; maxX: number; maxY: number; w: number; h: number } } | null {
     if (px.length < 3) return null;
-    const rect = getMinAreaRect(px as Pt[]);
+    const rect = minAreaRectRefined(px as Pt[]);
     if (!rect) return null;
     const rad = (finite(rect.angle) * Math.PI) / 180;
     const cos = Math.cos(rad);

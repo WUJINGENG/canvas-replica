@@ -266,15 +266,21 @@ function rightEdgeOf(
 ): number | null {
     const fromPoints = maxXOfPl(raw);
     if (fromPoints != null) return fromPoints;
-    const tr =
-        (raw.translation as number[] | undefined) ??
-        (raw.transformation as { translation?: number[] } | undefined)?.translation;
+    const tf = raw.transformation as { translation?: number[]; rotation?: number; reflected?: boolean } | undefined;
+    const tr = (raw.translation as number[] | undefined) ?? tf?.translation;
     const x = Number(tr?.[0]);
     if (!Number.isFinite(x)) return null;
-    const angle = Number(raw.rotation ?? raw.angle ?? raw.angleDeg ?? 0) || 0;
+    /*
+     * ★ 2026-11-27 角度要从 transformation 里取（用户实测：条带停止后标题 7334.86mm，零件实际只到约 6400mm）。
+     *   candidate 帧的件是 `{ item_id, transformation:{ translation, rotation, reflected } }`，顶层没有 rotation →
+     *   原来这里读到 0，把转了 90°/180° 的件按没转量右沿，长度虚报。镜像件先取反局部 y（与后端 extentOfShape 同口径）。
+     */
+    const angle = Number(raw.rotation ?? tf?.rotation ?? raw.angle ?? raw.angleDeg ?? 0) || 0;
+    const reflected = raw.reflected === true || tf?.reflected === true;
     const { rid } = identityOf(raw, ridByIndex as string[]);
     const idx = rid ? ridByIndex.indexOf(rid) : -1;
-    const pts = idx >= 0 ? partPoints?.[idx] : undefined;
+    const base = idx >= 0 ? partPoints?.[idx] : undefined;
+    const pts = base && reflected ? base.map(([px, py]) => [px, -py] as const) : base;
     const span = pts ? rotatedMaxXOf(pts, angle) : null;
     /* 零件几何拿不到时只返回摆放位置 —— 至少不是 0；调用方仍可从 bins 校正 */
     return span == null ? x : x + span;

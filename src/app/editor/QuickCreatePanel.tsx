@@ -85,16 +85,17 @@ export const QUICK_MENU_SECTIONS: Section[] = [
             { label: "便签", icon: QUICK_MENU_ICONS.STICKY },
         ],
     },
-    // 生成节点分区：整块隐藏（生成卡片 / Midjourney / Agent / 多维表格都不在用）
-    // {
-    //     title: "生成节点",
-    //     items: [
-    //         { label: "生成卡片", icon: QUICK_MENU_ICONS.GENERATOR },
-    //         { label: "Midjourney", icon: QUICK_MENU_ICONS.MIDJOURNEY },
-    //         { label: "Agent 节点", icon: QUICK_MENU_ICONS.AGENT },
-    //         { label: "多维表格节点", icon: QUICK_MENU_ICONS.TABLE },
-    //     ],
-    // },
+    // 生成节点分区：2026-11-30 用户口径——重新开放「Agent 节点」创建入口
+    //   （用于后续把 Agent/LLM 卡改造成"选任务跑一遍"的任务卡；生成卡片/Midjourney/多维表格仍隐藏）。
+    {
+        title: "生成节点",
+        items: [
+            // { label: "生成卡片", icon: QUICK_MENU_ICONS.GENERATOR },
+            // { label: "Midjourney", icon: QUICK_MENU_ICONS.MIDJOURNEY },
+            { label: "Agent 节点", icon: QUICK_MENU_ICONS.AGENT },
+            // { label: "多维表格节点", icon: QUICK_MENU_ICONS.TABLE },
+        ],
+    },
     // 创作工具分区：整块隐藏（3D 导演台）
     // {
     //     title: "创作工具",

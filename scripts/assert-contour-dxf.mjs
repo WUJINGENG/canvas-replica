@@ -242,24 +242,23 @@ function buildDxfBytes2({
   return Uint8Array.from(out);
 }
 
-// src/app/editor/business/contour/algo/d3-contour-lite.ts
-var e10 = Math.sqrt(50);
-var e5 = Math.sqrt(10);
-var e2 = Math.sqrt(2);
-
-// src/app/editor/business/contour/algo/vision.ts
-function getMinAreaRect(points) {
-  if (points.length < 3) return null;
-  let minArea = Infinity;
-  let bestRect = null;
-  const step = Math.max(1, Math.floor(points.length / 200));
-  const sampled = points.filter((_, i) => i % step === 0);
-  for (let angle = 0; angle < 90; angle++) {
+// src/app/editor/business/contour/algo/autoAlign.ts
+var MIN_RECT_STEP_DEG = 0.25;
+var FINE_STEP_DEG = 0.01;
+function minAreaRect(poly, stepDeg = MIN_RECT_STEP_DEG) {
+  if (!poly || poly.length < 3) return null;
+  const step = Math.max(1, Math.floor(poly.length / 200));
+  const sampled = poly.filter((_, i) => i % step === 0);
+  let bestArea = Infinity;
+  let best = null;
+  for (let angle = 0; angle < 90; angle += stepDeg) {
     const rad = angle * Math.PI / 180;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
-    let minX = Infinity, maxX = -Infinity;
-    let minY = Infinity, maxY = -Infinity;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
     for (const p of sampled) {
       const rx = p.x * cos - p.y * sin;
       const ry = p.x * sin + p.y * cos;
@@ -271,22 +270,85 @@ function getMinAreaRect(points) {
     const w = maxX - minX;
     const h = maxY - minY;
     const area = w * h;
-    if (area < minArea) {
-      minArea = area;
-      const cx_rot = (minX + maxX) / 2;
-      const cy_rot = (minY + maxY) / 2;
-      const cx = cx_rot * cos + cy_rot * sin;
-      const cy = -cx_rot * sin + cy_rot * cos;
-      bestRect = {
-        cx,
-        cy,
+    if (area < bestArea) {
+      bestArea = area;
+      const cxRot = (minX + maxX) / 2;
+      const cyRot = (minY + maxY) / 2;
+      best = {
+        cx: cxRot * cos + cyRot * sin,
+        cy: -cxRot * sin + cyRot * cos,
         width: w,
         height: h,
         angle
       };
     }
   }
-  return bestRect;
+  return best;
+}
+function refineMinAreaAngle(poly, angleDeg, spanDeg = MIN_RECT_STEP_DEG, stepDeg = FINE_STEP_DEG) {
+  if (!poly || poly.length < 3) return angleDeg;
+  const norm = (a) => (a % 90 + 90) % 90;
+  const step = Math.max(1, Math.floor(poly.length / 200));
+  const sampled = step > 1 ? poly.filter((_, i) => i % step === 0) : poly;
+  const areaAt = (deg) => {
+    const rad = deg * Math.PI / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of sampled) {
+      const rx = p.x * cos - p.y * sin;
+      const ry = p.x * sin + p.y * cos;
+      if (rx < minX) minX = rx;
+      if (rx > maxX) maxX = rx;
+      if (ry < minY) minY = ry;
+      if (ry > maxY) maxY = ry;
+    }
+    return (maxX - minX) * (maxY - minY);
+  };
+  const base = norm(angleDeg);
+  let best = base;
+  let bestArea = areaAt(base);
+  for (let d = -spanDeg; d <= spanDeg + 1e-9; d += stepDeg) {
+    const a = norm(base + d);
+    const area = areaAt(a);
+    if (area < bestArea - 1e-9) {
+      bestArea = area;
+      best = a;
+    }
+  }
+  return best;
+}
+function minAreaRectRefined(poly) {
+  const coarse = minAreaRect(poly);
+  if (!coarse) return null;
+  const angle = refineMinAreaAngle(poly, coarse.angle);
+  const rad = angle * Math.PI / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of poly) {
+    const rx = p.x * cos - p.y * sin;
+    const ry = p.x * sin + p.y * cos;
+    if (rx < minX) minX = rx;
+    if (rx > maxX) maxX = rx;
+    if (ry < minY) minY = ry;
+    if (ry > maxY) maxY = ry;
+  }
+  const cxRot = (minX + maxX) / 2;
+  const cyRot = (minY + maxY) / 2;
+  return {
+    cx: cxRot * cos + cyRot * sin,
+    cy: -cxRot * sin + cyRot * cos,
+    width: maxX - minX,
+    height: maxY - minY,
+    angle
+  };
 }
 
 // src/app/editor/business/contour/algo/bezier-utils.ts
@@ -444,13 +506,18 @@ function pathContentSubpaths(cmds) {
 }
 
 // src/app/editor/business/pen/geometry.ts
+var SMOOTH_SUM_EPS = 0.5;
+function isSmoothAnchor(a) {
+  if (!hasHandle2(a.cpOut) || !hasHandle2(a.cpIn)) return false;
+  if (a.smooth !== void 0) return a.smooth;
+  return Math.abs(a.cpIn.x + a.cpOut.x) < SMOOTH_SUM_EPS && Math.abs(a.cpIn.y + a.cpOut.y) < SMOOTH_SUM_EPS;
+}
 var hasHandle3 = hasHandle2;
 function toPenAnchors(anchors) {
   return anchors.map((a) => {
     const cpIn = a.cpIn ? { x: a.cpIn.x, y: a.cpIn.y } : { x: 0, y: 0 };
     const cpOut = a.cpOut ? { x: a.cpOut.x, y: a.cpOut.y } : { x: 0, y: 0 };
-    const smooth = hasHandle2(cpOut) && hasHandle2(cpIn) && Math.abs(cpIn.x + cpOut.x) < 0.5 && Math.abs(cpIn.y + cpOut.y) < 0.5;
-    return { x: a.x, y: a.y, cpIn, cpOut, smooth };
+    return { x: a.x, y: a.y, cpIn, cpOut, smooth: isSmoothAnchor(a) };
   });
 }
 function anchorsToCommands2(anchors, closed = false) {
@@ -544,6 +611,11 @@ function roundedCornerCommands(points, closed, radius) {
   return out;
 }
 
+// src/app/editor/business/contour/algo/d3-contour-lite.ts
+var e10 = Math.sqrt(50);
+var e5 = Math.sqrt(10);
+var e2 = Math.sqrt(2);
+
 // src/app/editor/business/contour/writeback.ts
 function contourIsClosed(contour) {
   const cmds = contour?._pathContent;
@@ -612,7 +684,7 @@ function centroidOf(pts) {
 }
 function rectifyPixels(px) {
   if (px.length < 3) return null;
-  const rect = getMinAreaRect(px);
+  const rect = minAreaRectRefined(px);
   if (!rect) return null;
   const rad = finite(rect.angle) * Math.PI / 180;
   const cos = Math.cos(rad);
@@ -626,81 +698,74 @@ function rectifyPixels(px) {
   if (!(box.w > 0) || !(box.h > 0)) return null;
   return { rotate, box };
 }
-function stretchOf(pxW, pxH, physW, physH) {
-  const pxLong = Math.max(pxW, pxH);
-  const pxShort = Math.min(pxW, pxH);
-  const phLong = Math.max(physW, physH);
-  const phShort = Math.min(physW, physH);
-  if (!(pxShort > 0) || !(phShort > 0)) return 0;
-  return Math.abs(phLong / pxLong / (phShort / pxShort) - 1);
+var SIZE_TOL_RATIO = 0.02;
+var SIZE_TOL_MM = 3;
+function sizeTolMm(refMm) {
+  return Math.max(Math.abs(refMm) * SIZE_TOL_RATIO, SIZE_TOL_MM);
 }
-function aspectCheckOf(c) {
-  const px = outlinePixelsOf(c);
-  const r = rectifyPixels(px);
-  if (!r) return null;
-  const { w, h } = r.box;
-  const shapeRatio = Math.max(w, h) / Math.min(w, h);
-  const physW = finite(c.physicalWidth);
-  const physH = finite(c.physicalHeight);
-  const calibrated = physW > 0 && physH > 0;
-  return {
-    pxW: w,
-    pxH: h,
-    shapeRatio,
-    cardRatio: calibrated ? Math.max(physW, physH) / Math.min(physW, physH) : null,
-    stretch: calibrated ? stretchOf(w, h, physW, physH) : null
-  };
+function checkSize(wMm, hMm, ref) {
+  const geomLong = Math.max(wMm, hMm);
+  const geomShort = Math.min(wMm, hMm);
+  const refLong = Math.max(ref.wMm, ref.hMm);
+  const refShort = Math.min(ref.wMm, ref.hMm);
+  const diffLong = geomLong - refLong;
+  const diffShort = geomShort - refShort;
+  const longOk = Math.abs(diffLong) <= sizeTolMm(refLong) + 1e-9;
+  const shortOk = Math.abs(diffShort) <= sizeTolMm(refShort) + 1e-9;
+  return { geomLong, geomShort, refLong, refShort, diffLong, diffShort, longOk, shortOk, ok: longOk && shortOk, from: ref.from };
 }
-function contourToExportShape(c, samplesPerCurve = EXPORT_SAMPLES_PER_CURVE) {
+function cardSizeRefOf(c) {
+  const w = finite(c.physicalWidth);
+  const h = finite(c.physicalHeight);
+  return w > 0 && h > 0 ? { wMm: w, hMm: h, from: "card" } : null;
+}
+function sizeCheckText(chk) {
+  const r = (v) => Math.round(v * 10) / 10;
+  const head = `\u51E0\u4F55 ${r(chk.geomLong)}\xD7${r(chk.geomShort)} \xB7 ${chk.from === "row" ? "\u884C" : "\u5361\u4E0A"} ${r(chk.refLong)}\xD7${r(chk.refShort)}`;
+  if (chk.ok) return `${head} \u2713`;
+  const bad = [];
+  if (!chk.longOk) bad.push(`\u957F\u8FB9\u5DEE ${r(chk.diffLong)}`);
+  if (!chk.shortOk) bad.push(`\u77ED\u8FB9\u5DEE ${r(chk.diffShort)}`);
+  return `${head} \u26A0 ${bad.join("\u3001")} mm`;
+}
+function scaleMmPerPxOf(opts, pxLong) {
+  const mmPerPx = finite(opts.mmPerPx);
+  if (mmPerPx > 0) return { k: mmPerPx, from: "calibration" };
+  const ref = opts.ref ?? null;
+  if (!ref || !(typeof pxLong === "number" && pxLong > 0)) return null;
+  const k = Math.max(ref.wMm, ref.hMm) / pxLong;
+  return k > 0 ? { k, from: ref.from } : null;
+}
+function partShapeOf(c, opts = {}) {
+  const samplesPerCurve = opts.samplesPerCurve ?? EXPORT_SAMPLES_PER_CURVE;
   const outerPx = outlinePixelsOf(c, samplesPerCurve);
   if (outerPx.length < 3) return { ok: false, reason: "noGeometry" };
-  const physW = finite(c.physicalWidth);
-  const physH = finite(c.physicalHeight);
-  if (!(physW > 0) || !(physH > 0)) return { ok: false, reason: "uncalibrated" };
+  const ref = opts.ref === void 0 ? cardSizeRefOf(c) : opts.ref;
+  if (!(finite(opts.mmPerPx) > 0) && !ref) return { ok: false, reason: "uncalibrated" };
   const rectified = rectifyPixels(outerPx);
   if (!rectified) return { ok: false, reason: "degenerate" };
   const { rotate, box: rb } = rectified;
-  const outerRot = outerPx.map(rotate);
-  const isRectWLarger = rb.w >= rb.h;
-  const longRect = isRectWLarger ? rb.w : rb.h;
-  const shortRect = isRectWLarger ? rb.h : rb.w;
-  const isPhysWLarger = physW >= physH;
-  const longPhys = isPhysWLarger ? physW : physH;
-  const shortPhys = isPhysWLarger ? physH : physW;
-  const scaleLong = longPhys / longRect;
-  const scaleShort = shortPhys / shortRect;
-  const stretch = stretchOf(rb.w, rb.h, physW, physH);
+  const scaled = scaleMmPerPxOf({ mmPerPx: opts.mmPerPx, ref }, Math.max(rb.w, rb.h));
+  if (!scaled) return { ok: false, reason: "uncalibrated" };
+  const { k, from: scaleFrom } = scaled;
+  const longAlongX = !(ref && ref.hMm > ref.wMm);
+  const rectWLonger = rb.w >= rb.h;
   const ccx = (rb.minX + rb.maxX) / 2;
   const ccy = (rb.minY + rb.maxY) / 2;
-  const map = (pRot) => {
-    const rx = pRot.x - ccx;
-    const ry = pRot.y - ccy;
-    let fx;
-    let fy;
-    if (isRectWLarger) {
-      if (isPhysWLarger) {
-        fx = rx * scaleLong;
-        fy = ry * scaleShort;
-      } else {
-        fx = -ry * scaleShort;
-        fy = rx * scaleLong;
-      }
-    } else if (isPhysWLarger) {
-      fx = ry * scaleLong;
-      fy = -rx * scaleShort;
-    } else {
-      fx = rx * scaleShort;
-      fy = ry * scaleLong;
-    }
+  const map = (p) => {
+    const q = rotate(p);
+    const rx = (q.x - ccx) * k;
+    const ry = (q.y - ccy) * k;
+    const [fx, fy] = rectWLonger === longAlongX ? [rx, ry] : [-ry, rx];
     return { x: fx, y: -fy };
   };
-  const outerMm = outerRot.map(map);
+  const outerMm = outerPx.map(map);
   const ob = bbox(outerMm);
   const shift = (p) => ({ x: p.x - ob.minX, y: p.y - ob.minY });
   const outer = outerMm.map(shift);
   if (signedArea(outer) < 0) outer.reverse();
   const holes = holePixelsOf(c, samplesPerCurve).map((h) => {
-    const pts = h.map((p) => shift(map(rotate(p))));
+    const pts = h.map((p) => shift(map(p)));
     if (signedArea(pts) > 0) pts.reverse();
     return pts;
   });
@@ -713,9 +778,17 @@ function contourToExportShape(c, samplesPerCurve = EXPORT_SAMPLES_PER_CURVE) {
       hMm: ob.h,
       areaMm2: Math.abs(signedArea(outer)),
       centroid: centroidOf(outer),
-      stretch
+      scaleFrom,
+      check: ref ? checkSize(ob.w, ob.h, ref) : null
     }
   };
+}
+function calibrationOf(c, longMm) {
+  if (!(finite(longMm) > 0)) return null;
+  const r = rectifyPixels(outlinePixelsOf(c));
+  if (!r) return null;
+  const pxLong = Math.max(r.box.w, r.box.h);
+  return pxLong > 0 ? longMm / pxLong : null;
 }
 
 // src/app/editor/business/contour/export/annotate.ts
@@ -725,19 +798,17 @@ function areaText(areaMm2, unit) {
   const m2 = areaMm2 / 1e6;
   return unit === "ft2" ? `${(m2 * 10.7639104).toFixed(2)} sq ft` : `${m2.toFixed(2)} m2`;
 }
-function annotationLines(c, layerName, shape, unit) {
-  const w = Number(c.physicalWidth) || 0;
-  const h = Number(c.physicalHeight) || 0;
+function annotationLines(c, layerName, shape, qty, unit) {
   const name = String(c.partName ?? "").trim();
   return [
     ...name ? [name] : [],
-    `${layerName}: ${(w / 10).toFixed(1)}x${(h / 10).toFixed(1)} cm`,
-    `Qty: ${Math.max(1, Math.round(Number(c.copyCount) || 1))}`,
+    `${layerName}: ${(shape.wMm / 10).toFixed(1)}x${(shape.hMm / 10).toFixed(1)} cm`,
+    `Qty: ${Math.max(1, Math.round(qty) || 1)}`,
     `Area: ${areaText(shape.areaMm2, unit)}`
   ];
 }
-function textHeightOf(physW, physH) {
-  return Math.min(Number(physW) || 0, Number(physH) || 0) * TEXT_HEIGHT_RATIO;
+function textHeightOf(wMm, hMm) {
+  return Math.min(Number(wMm) || 0, Number(hMm) || 0) * TEXT_HEIGHT_RATIO;
 }
 function annotationPositions(centroid, height, count) {
   const out = [];
@@ -792,32 +863,37 @@ var SKIP_LABEL = {
   hidden: "\u5DF2\u9690\u85CF",
   noGeometry: "\u70B9\u6570\u4E0D\u8DB3",
   degenerate: "\u51E0\u4F55\u9000\u5316",
-  uncalibrated: "\u672A\u586B\u7269\u7406\u5C3A\u5BF8"
+  uncalibrated: "\u6CA1\u6709\u5C3A\u5BF8\uFF08\u672A\u6821\u51C6\u3001\u65E0\u884C\u5C3A\u5BF8\uFF09"
 };
 var SPARROW_ENTITY_LIMIT = 1e4;
-var STRETCH_WARN = 0.02;
 function planContourDxf(contours2, ctx = {}) {
   const unit = ctx.areaUnit === "ft2" ? "ft2" : "m2";
   const buckets = /* @__PURE__ */ new Map();
   const skipped = [];
-  const stretched = [];
+  const sizeMismatch = [];
   const missing = /* @__PURE__ */ new Set();
   let unbound = 0;
   let rowY = 0;
   let prevContainerH = 0;
-  contours2.forEach((c, index) => {
+  contours2.forEach((raw, index) => {
+    const part = ctx.partOf?.(raw) ?? { opts: {}, qty: Math.max(1, Math.round(Number(raw.copyCount) || 1)) };
+    const c = {
+      ...raw,
+      ...part.label !== void 0 ? { label: part.label } : {},
+      ...part.partName !== void 0 ? { partName: part.partName } : {}
+    };
     const layer = layerNameOf(c, index);
     if (c.visible === false) {
       skipped.push({ id: c.id, name: layer, reason: "hidden" });
       return;
     }
-    const res = contourToExportShape(c);
+    const res = partShapeOf(c, part.opts);
     if (!res.ok) {
       skipped.push({ id: c.id, name: layer, reason: res.reason });
       return;
     }
     const shape = res.shape;
-    if (shape.stretch > STRETCH_WARN) stretched.push({ id: c.id, name: layer, stretch: shape.stretch });
+    if (shape.check && !shape.check.ok) sizeMismatch.push({ id: c.id, name: layer, check: shape.check });
     if (!String(c.partRowId ?? "").trim()) unbound += 1;
     const key = bucketKeyOf(c);
     let b = buckets.get(key);
@@ -826,16 +902,14 @@ function planContourDxf(contours2, ctx = {}) {
       buckets.set(key, b);
     }
     b.contours += 1;
-    const physW = Number(c.physicalWidth) || 0;
-    const physH = Number(c.physicalHeight) || 0;
-    const containerH = Math.max(shape.hMm, Math.min(physW, physH) * 0.2);
+    const containerH = Math.max(shape.hMm, Math.min(shape.wMm, shape.hMm) * 0.2);
     if (prevContainerH > 0) rowY -= Math.max(prevContainerH, containerH) * 1.5;
     prevContainerH = containerH;
-    const cnt = Math.max(1, Math.round(Number(c.copyCount) || 1));
-    const lines = annotationLines(c, layer, shape, unit);
+    const cnt = Math.max(1, Math.round(part.qty) || 1);
+    const lines = annotationLines(c, layer, shape, cnt, unit);
     for (const t of lines) for (const ch of gbkMissingChars(t)) missing.add(ch);
     for (const ch of gbkMissingChars(layer)) missing.add(ch);
-    const height = textHeightOf(physW, physH);
+    const height = textHeightOf(shape.wMm, shape.hMm);
     const local = annotationPositions(shape.centroid, height, lines.length);
     for (let copy = 0; copy < cnt; copy++) {
       const dx = copy * shape.wMm * 1.3;
@@ -859,7 +933,7 @@ function planContourDxf(contours2, ctx = {}) {
     entities: b.polylines.reduce((n, pl) => n + polylineEntityCount(pl), 0) + b.texts.length
   }));
   const downloadName = files.length === 0 ? "" : files.length === 1 ? files[0].fileName : zipFileNameOf(ctx.modelNumber);
-  return { files, skipped, unbound, stretched, gbkMissing: [...missing], downloadName };
+  return { files, skipped, unbound, sizeMismatch, gbkMissing: [...missing], downloadName };
 }
 function planSummary(plan) {
   const pieces = plan.files.reduce((n, f) => n + f.pieces, 0);
@@ -872,11 +946,10 @@ function planSummary(plan) {
     parts.push(`\u8DF3\u8FC7\uFF1A${[...by].map(([r, n]) => `${SKIP_LABEL[r]} ${n}`).join("\u3001")}`);
   }
   if (plan.unbound) parts.push(`\u672A\u7ED1\u5B9A\u884C ${plan.unbound}`);
-  if (plan.stretched.length) {
-    const top = [...plan.stretched].sort((a, b) => b.stretch - a.stretch);
-    const list = top.slice(0, 3).map((s) => `${s.name} ${(s.stretch * 100).toFixed(1)}%`).join("\u3001");
+  if (plan.sizeMismatch.length) {
+    const list = plan.sizeMismatch.slice(0, 2).map((s) => `${s.name}\uFF08${sizeCheckText(s.check)}\uFF09`).join("\u3001");
     parts.push(
-      `\u26A0 ${plan.stretched.length} \u6761\u6309\u5361\u4E0A\u5BBD\u9AD8\u88AB\u62C9\u4F38\uFF08${list}${top.length > 3 ? " \u7B49" : ""}\uFF09\uFF1A\u5916\u6846\u5DF2\u4E0E\u5BBD\xD7\u9AD8\u4E00\u81F4\uFF0C\u5F62\u72B6\u6709\u53D8\u5F62\uFF0C\u8BF7\u6838\u5BF9\u5BBD/\u9AD8 mm`
+      `\u26A0 ${plan.sizeMismatch.length} \u6761\u51E0\u4F55\u5C3A\u5BF8\u4E0E\u884C\u5C3A\u5BF8\u8D85\u51FA\u5BB9\u5DEE\uFF1A${list}${plan.sizeMismatch.length > 2 ? " \u7B49" : ""}\uFF0C\u5DF2\u6309\u51E0\u4F55\u5BFC\u51FA\uFF0C\u8BF7\u6838\u5BF9\u8F6E\u5ED3\u6216\u884C`
     );
   }
   if (plan.gbkMissing.length) parts.push(`${plan.gbkMissing.length} \u4E2A\u5B57\u65E0\u6CD5\u5199\u5165\uFF08\u5DF2\u5199\u6210 ?\uFF09`);
@@ -975,68 +1048,82 @@ var bboxOf = (pts) => {
   ok("3.1 \u5B57\u8282\u5B8C\u5168\u4E00\u81F4", a.length === b.length && a.every((v, i) => v === b[i]), `len ${a.length} vs ${b.length}`);
 }
 {
-  const r1 = contourToExportShape(mk(rectPx(300, 200)));
+  const r1 = partShapeOf(mk(rectPx(300, 200)));
   ok("4.1 \u8F74\u5BF9\u9F50\u77E9\u5F62\u6210\u529F", r1.ok);
   if (r1.ok) {
     const bb = bboxOf(r1.shape.outer);
     ok("4.2 \u5916\u6846 600\xD7400", near(bb.w, 600) && near(bb.h, 400), `${bb.w}\xD7${bb.h}`);
     ok("4.3 \u5DE6\u4E0B\u89D2\u5F52\u96F6", near(bb.minX, 0) && near(bb.minY, 0));
     ok("4.4 \u5916\u8F6E\u5ED3\u9006\u65F6\u9488", signedArea(r1.shape.outer) > 0);
-    ok("4.5 \u7B49\u6BD4\u65F6 stretch\u22480", r1.shape.stretch < 1e-9, String(r1.shape.stretch));
+    ok("4.5 \u6BD4\u4F8B\u6765\u81EA\u5361\u4E0A\u957F\u8FB9\u3001\u6838\u5BF9\u901A\u8FC7", r1.shape.scaleFrom === "card" && !!r1.shape.check?.ok);
   }
-  const r2 = contourToExportShape(mk(rot(rectPx(300, 200), 30, { x: 250, y: 200 })));
+  const r2 = partShapeOf(mk(rot(rectPx(300, 200), 30, { x: 250, y: 200 })));
   ok("4.6 \u65CB\u8F6C 30\xB0 \u77E9\u5F62\u6210\u529F", r2.ok);
   if (r2.ok) {
     const bb = bboxOf(r2.shape.outer);
-    ok("4.7 \u65CB\u6B63\u540E\u5916\u6846 600\xD7400", near(bb.w, 600, 1e-3) && near(bb.h, 400, 1e-3), `${bb.w}\xD7${bb.h}`);
+    ok("4.7 \u6446\u6B63\u540E\u5916\u6846 600\xD7400", near(bb.w, 600, 1e-3) && near(bb.h, 400, 1e-3), `${bb.w}\xD7${bb.h}`);
   }
-  const r3 = contourToExportShape(mk(rectPx(200, 300)));
+  const r3 = partShapeOf(mk(rectPx(200, 300)));
   if (r3.ok) {
     const bb = bboxOf(r3.shape.outer);
-    ok("4.8 \u7AD6\u653E\u4EF6\u6309\u5361\u4E0A\u5BBD\u9AD8\u51FA\u56FE", near(bb.w, 600) && near(bb.h, 400), `${bb.w}\xD7${bb.h}`);
+    ok("4.8 \u7AD6\u653E\u4EF6\u6309\u53C2\u8003\u671D\u5411\u51FA\u56FE\uFF08\u5BBD\u9AD8\u4E92\u6362\uFF09", near(bb.w, 600) && near(bb.h, 400) && !!r3.shape.check?.ok, `${bb.w}\xD7${bb.h}`);
   } else ok("4.8 \u7AD6\u653E\u4EF6", false, r3.reason);
+  const r3b = partShapeOf(mk(rectPx(300, 200)), { ref: { wMm: 400, hMm: 600, from: "row" } });
+  ok("4.8b \u53C2\u8003\u7AD6\u653E \u2192 \u957F\u8FB9\u6CBF y\uFF08\u53EA\u8F6C 90\xB0\u3001\u4E0D\u955C\u50CF\uFF09", r3b.ok && near(r3b.shape.wMm, 400) && near(r3b.shape.hMm, 600) && signedArea(r3b.shape.outer) > 0);
   const curvy = mk(rectPx(300, 200), { physicalWidth: 610, physicalHeight: 400 });
   curvy.points[0].cpOut = { x: 100, y: -60 };
   curvy.points[1].cpIn = { x: -100, y: -60 };
-  const r4 = contourToExportShape(curvy);
+  const r4 = partShapeOf(curvy);
   if (r4.ok) {
     const bb = bboxOf(r4.shape.outer);
-    ok("4.9 \u66F2\u7EBF\u4EF6\u5916\u6846\u4E25\u683C = \u5BBD\xD7\u9AD8", near(bb.w, 610) && near(bb.h, 400), `${bb.w}\xD7${bb.h}`);
+    ok("4.9 \u66F2\u7EBF\u4EF6\u957F\u8FB9 = \u53C2\u8003\u957F\u8FB9 610", near(Math.max(bb.w, bb.h), 610, 1e-6), `${bb.w}\xD7${bb.h}`);
     ok("4.10 \u66F2\u7EBF\u88AB\u91C7\u6837\uFF08\u70B9\u6570 > \u951A\u70B9\uFF09", r4.shape.outer.length > 4);
   } else ok("4.9 \u66F2\u7EBF\u4EF6", false, r4.reason);
-  const r5 = contourToExportShape(mk(rectPx(300, 200), {}, [rectPx(50, 50, 150, 150)]));
+  const r5 = partShapeOf(mk(rectPx(300, 200), {}, [rectPx(50, 50, 150, 150)]));
   if (r5.ok) {
     ok("4.11 \u5B54\u6570\u91CF", r5.shape.holes.length === 1);
     const h = r5.shape.holes[0];
     ok("4.12 \u5B54\u987A\u65F6\u9488", signedArea(h) < 0);
     const hb = bboxOf(h);
     ok("4.13 \u5B54\u5728\u5916\u6846\u5185", hb.minX > 0 && hb.minY > 0 && hb.minX + hb.w < 600 && hb.minY + hb.h < 400);
-    ok("4.14 \u5B54\u6309\u6BD4\u4F8B\u7F29\u653E\uFF0850px\u2192100mm\uFF09", near(hb.w, 100) && near(hb.h, 100), `${hb.w}\xD7${hb.h}`);
+    ok("4.14 \u5B54\u6309\u540C\u4E00\u6BD4\u4F8B\u7F29\u653E\uFF0850px\u2192100mm\uFF09", near(hb.w, 100) && near(hb.h, 100), `${hb.w}\xD7${hb.h}`);
   } else ok("4.11 \u5B54", false, r5.reason);
-  const r6 = contourToExportShape(mk(rectPx(300, 200), { cornerRadius: 20 }));
+  const r6 = partShapeOf(mk(rectPx(300, 200), { cornerRadius: 20 }));
   ok("4.15 \u5706\u89D2\u88AB\u91C7\u6837", r6.ok && r6.shape.outer.length > 8, r6.ok ? String(r6.shape.outer.length) : r6.reason);
   if (r6.ok) {
     const bb = bboxOf(r6.shape.outer);
-    ok("4.16 \u5706\u89D2\u4EF6\u5916\u6846\u4ECD = \u5BBD\xD7\u9AD8", near(bb.w, 600) && near(bb.h, 400), `${bb.w}\xD7${bb.h}`);
+    ok("4.16 \u5706\u89D2\u4EF6\u5916\u6846 600\xD7400", near(bb.w, 600) && near(bb.h, 400), `${bb.w}\xD7${bb.h}`);
   }
-  const r7 = contourToExportShape(mk(rectPx(300, 200), { physicalWidth: 600, physicalHeight: 300 }));
-  ok("4.17 \u62C9\u4F38\u91CF = |2/1.5 \u2212 1|", r7.ok && near(r7.shape.stretch, 2 / 1.5 - 1, 1e-9), r7.ok ? String(r7.shape.stretch) : r7.reason);
-  const f1 = contourToExportShape(mk(rectPx(300, 200), { physicalWidth: 0 }));
-  ok("4.18 \u672A\u6807\u5B9A", !f1.ok && f1.reason === "uncalibrated");
-  const f2 = contourToExportShape(mk([{ x: 0, y: 0 }, { x: 1, y: 1 }]));
+  const r7 = partShapeOf(mk(rectPx(300, 200), { physicalWidth: 600, physicalHeight: 300 }));
+  ok("4.17 \u8D85\u5BB9\u5DEE\uFF1A\u51E0\u4F55 600\xD7400 \u4E0D\u88AB\u62C9\u6210 600\xD7300", r7.ok && near(r7.shape.wMm, 600) && near(r7.shape.hMm, 400), r7.ok ? `${r7.shape.wMm}\xD7${r7.shape.hMm}` : r7.reason);
+  ok("4.17b \u6838\u5BF9\uFF1A\u77ED\u8FB9\u5DEE +100\u3001\u6807\u4E0D\u901A\u8FC7", r7.ok && !!r7.shape.check && !r7.shape.check.ok && r7.shape.check.longOk && near(r7.shape.check.diffShort, 100));
+  const f1 = partShapeOf(mk(rectPx(300, 200), { physicalWidth: 0 }));
+  ok("4.18 \u6CA1\u6821\u51C6 + \u6CA1\u53C2\u8003\u5C3A\u5BF8 \u2192 uncalibrated\uFF08\u7EDD\u4E0D\u628A\u50CF\u7D20\u5F53 mm\uFF09", !f1.ok && f1.reason === "uncalibrated");
+  const c1 = partShapeOf(mk(rectPx(300, 200), { physicalWidth: 0 }), { mmPerPx: 2 });
+  ok("4.18b \u6709\u672C\u56FE\u6821\u51C6 \u2192 \u6309\u6821\u51C6\u51FA 600\xD7400\uFF0C\u65E0\u53C2\u8003\u4E0D\u6838\u5BF9", c1.ok && c1.shape.scaleFrom === "calibration" && near(c1.shape.wMm, 600) && c1.shape.check === null);
+  const c2 = partShapeOf(mk(rectPx(300, 200)), { mmPerPx: 2.1, ref: { wMm: 600, hMm: 400, from: "row" } });
+  ok("4.18c \u6821\u51C6\u4F18\u5148\uFF1A\u957F\u77ED\u8FB9\u90FD\u53EA\u6838\u5BF9\uFF08630 vs 600 \u8D85 \xB12%/\xB13mm\uFF09", c2.ok && c2.shape.scaleFrom === "calibration" && near(c2.shape.wMm, 630) && !!c2.shape.check && !c2.shape.check.longOk);
+  const f2 = partShapeOf(mk([{ x: 0, y: 0 }, { x: 1, y: 1 }]));
   ok("4.19 \u70B9\u4E0D\u8DB3", !f2.ok && f2.reason === "noGeometry");
-}
-{
-  const c1 = mk(rectPx(300, 200), { physicalWidth: 600, physicalHeight: 300 });
-  const a1 = aspectCheckOf(c1);
-  const e1 = contourToExportShape(c1);
-  ok("4.20 \u6BD4\u4F8B\u5BF9\u6BD4\uFF1A\u56FE\u5F62 1.50 / \u5361\u4E0A 2.00", !!a1 && near(a1.shapeRatio, 1.5) && near(a1.cardRatio ?? 0, 2));
-  ok("4.21 \u5361\u7247\u62C9\u4F38 = \u5BFC\u51FA\u62C9\u4F38", !!a1 && e1.ok && near(a1.stretch ?? -1, e1.shape.stretch, 1e-12), `${a1?.stretch} vs ${e1.ok ? e1.shape.stretch : "-"}`);
-  const a2 = aspectCheckOf(mk(rectPx(200, 300)));
-  ok("4.22 \u7AD6\u653E\u4EF6\u4E0D\u8BEF\u62A5\uFF08\u53EA\u770B\u957F\u77ED\u6BD4\uFF09", !!a2 && (a2.stretch ?? 1) < 1e-9, String(a2?.stretch));
-  const a3 = aspectCheckOf(mk(rectPx(300, 200), { physicalWidth: 0 }));
-  ok("4.23 \u672A\u586B\u5BBD/\u9AD8 \u2192 cardRatio=null", !!a3 && a3.cardRatio === null && a3.stretch === null);
-  ok("4.24 stretchOf \u5BF9\u79F0", near(stretchOf(300, 200, 600, 300), stretchOf(200, 300, 300, 600)));
+  const f3 = partShapeOf(mk(rectPx(300, 200)), { ref: null });
+  ok("4.19b ref=null \u660E\u786E\u4E0D\u7528\u5361\u4E0A \u2192 uncalibrated", !f3.ok && f3.reason === "uncalibrated");
+  const r8 = partShapeOf(mk(rectPx(300, 200)), { ref: { wMm: 800, hMm: 200, from: "row" } });
+  ok("4.19c \u884C\u5C3A\u5BF8\u4F18\u5148\u4E8E\u5361\u4E0A\uFF1A\u957F\u8FB9 800\u3001\u77ED\u8FB9 533.3 \u6807\u4E0D\u901A\u8FC7", r8.ok && r8.shape.scaleFrom === "row" && near(r8.shape.wMm, 800) && near(r8.shape.hMm, 1600 / 3, 1e-6) && !r8.shape.check.ok);
+  ok("4.20 \u5BB9\u5DEE\uFF1A100mm \u2192 3mm\uFF1B1000mm \u2192 20mm", near(sizeTolMm(100), 3) && near(sizeTolMm(1e3), 20));
+  ok("4.21 \u8FB9\u754C\uFF1A\u77ED\u8FB9 +3 \u901A\u8FC7\u3001+3.1 \u4E0D\u901A\u8FC7", checkSize(1e3, 103, { wMm: 1e3, hMm: 100, from: "row" }).ok && !checkSize(1e3, 103.1, { wMm: 1e3, hMm: 100, from: "row" }).ok);
+  ok("4.22 \u957F\u8FB9 +20 \u901A\u8FC7\uFF082%\uFF09", checkSize(1020, 100, { wMm: 1e3, hMm: 100, from: "row" }).ok);
+  ok("4.23 \u5BBD\u9AD8\u4E92\u6362\u7B97\u5BF9\u4E0A", checkSize(200, 800, { wMm: 800, hMm: 200, from: "row" }).ok);
+  const slim = mk(rot(rectPx(1e3, 100), 0.5, { x: 600, y: 150 }), { physicalWidth: 1e3, physicalHeight: 100 });
+  const s5 = partShapeOf(slim);
+  if (s5.ok) {
+    const bb = bboxOf(s5.shape.outer);
+    ok("4.24 \u2605\u7EC6\u957F\u4EF6\u8F6C 0.5\xB0\uFF1A\u5916\u6846 1000\xD7100\u3001\u6838\u5BF9\u901A\u8FC7", near(bb.w, 1e3, 1e-3) && near(bb.h, 100, 0.05) && !!s5.shape.check?.ok, `${bb.w}\xD7${bb.h}`);
+  } else ok("4.24 \u7EC6\u957F\u4EF6", false, s5.reason);
+  const a7 = partShapeOf(mk(rot(rectPx(300, 200), 37.3, { x: 250, y: 200 })));
+  ok("4.25 \u4EFB\u610F\u89D2\u5EA6\uFF0837.3\xB0\uFF09\u2192 600\xD7400", a7.ok && near(a7.shape.wMm, 600, 1e-3) && near(a7.shape.hMm, 400, 1e-3), a7.ok ? `${a7.shape.wMm}\xD7${a7.shape.hMm}` : a7.reason);
+  ok("4.26 calibrationOf\uFF1A\u957F\u8FB9 300px = 600mm \u2192 2", near(calibrationOf(mk(rectPx(300, 200)), 600) ?? 0, 2));
+  ok("4.27 \u659C\u653E\u540C\u6837\u91CF\u957F\u8FB9", near(calibrationOf(mk(rot(rectPx(300, 200), 30, { x: 250, y: 200 })), 600) ?? 0, 2, 1e-6));
+  ok("4.28 \u957F\u8FB9 \u22640 \u2192 null", calibrationOf(mk(rectPx(300, 200)), 0) === null);
 }
 {
   ok("5.1 \u975E\u6CD5\u5B57\u7B26", fileBaseOf("a/b:c") === "abc");
@@ -1052,11 +1139,11 @@ var bboxOf = (pts) => {
   ok("5.7 \u56FE\u5C42\u540D\u515C\u5E95", layerNameOf({ label: "", partName: "" }, 2) === "\u8F6E\u5ED3 3" && layerNameOf({ label: "a=b" }, 0) === "ab");
 }
 {
-  const lines = annotationLines({ partName: "9MM\u5939\u677F", copyCount: 2, physicalWidth: 600, physicalHeight: 400 }, "\u9760\u80CC", { areaMm2: 24e4 }, "m2");
+  const lines = annotationLines({ partName: "9MM\u5939\u677F" }, "\u9760\u80CC", { areaMm2: 24e4, wMm: 600, hMm: 400 }, 2, "m2");
   ok("6.1 \u56DB\u884C\u5185\u5BB9", JSON.stringify(lines) === JSON.stringify(["9MM\u5939\u677F", "\u9760\u80CC: 60.0x40.0 cm", "Qty: 2", "Area: 0.24 m2"]), JSON.stringify(lines));
-  ok("6.2 \u65E0\u7269\u6599\u540D \u2192 \u4E09\u884C", annotationLines({ copyCount: 1, physicalWidth: 1, physicalHeight: 1 }, "x", { areaMm2: 0 }, "m2").length === 3);
+  ok("6.2 \u65E0\u7269\u6599\u540D \u2192 \u4E09\u884C", annotationLines({}, "x", { areaMm2: 0, wMm: 1, hMm: 1 }, 1, "m2").length === 3);
   ok("6.3 \u5B57\u9AD8 = min\xD70.04", near(textHeightOf(600, 400), 16));
-  ok("6.4 ft2", annotationLines({ physicalWidth: 1, physicalHeight: 1 }, "x", { areaMm2: 1e6 }, "ft2")[2] === "Area: 10.76 sq ft");
+  ok("6.4 ft2", annotationLines({}, "x", { areaMm2: 1e6, wMm: 1, hMm: 1 }, 1, "ft2")[2] === "Area: 10.76 sq ft");
 }
 {
   const list = [
@@ -1078,9 +1165,9 @@ var bboxOf = (pts) => {
   ok("7.4 9MM \u6587\u4EF6\u91CC 5 \u6761 POLYLINE", (s9.match(/\nPOLYLINE\n/g) || []).length === 5);
   ok("7.5 \u8DF3\u8FC7\uFF1A\u9690\u85CF + \u672A\u6807\u5B9A", plan.skipped.length === 2 && plan.skipped.some((s) => s.reason === "hidden") && plan.skipped.some((s) => s.reason === "uncalibrated"));
   ok("7.6 \u672A\u7ED1\u5B9A\u8BA1\u6570", plan.unbound === 1, String(plan.unbound));
-  ok("7.7 \u62C9\u4F38\u70B9\u540D", plan.stretched.length === 1 && plan.stretched[0].stretch > STRETCH_WARN);
+  ok("7.7 \u8D85\u5BB9\u5DEE\u70B9\u540D\uFF08\u51E0\u4F55 600\xD7400 vs \u5361\u4E0A 600\xD7300\uFF09", plan.sizeMismatch.length === 1 && near(plan.sizeMismatch[0].check.diffShort, 100));
   const sum = planSummary(plan);
-  ok("7.8 \u6C47\u603B\u542B\u5404\u9879", /已导出 3 个 DXF/.test(sum) && /已隐藏 1/.test(sum) && /未填物理尺寸 1/.test(sum) && /未绑定行 1/.test(sum) && /拉伸/.test(sum), sum);
+  ok("7.8 \u6C47\u603B\u542B\u5404\u9879", /已导出 3 个 DXF/.test(sum) && /已隐藏 1/.test(sum) && /没有尺寸（未校准、无行尺寸） 1/.test(sum) && /未绑定行 1/.test(sum) && /超出容差/.test(sum), sum);
   const single = planContourDxf([mk(rectPx(300, 200), { partName: "12MM" })], { modelNumber: "KS1" });
   ok("7.9 \u5355\u6876\u76F4\u63A5 .dxf", single.downloadName === "12MM.dxf");
   const none = planContourDxf([mk(rectPx(300, 200), { visible: false })]);
@@ -1088,6 +1175,11 @@ var bboxOf = (pts) => {
   const cp = planContourDxf([mk(rectPx(300, 200), { partName: "A", copyCount: 2 })]);
   const xs = [...text(cp.files[0].bytes).matchAll(/\n10\n([-\d.]+)\n/g)].map((m) => Number(m[1]));
   ok("7.11 \u590D\u5236\u4EF6\u95F4\u8DDD 1.3\xD7\u5BBD", xs.includes(780), JSON.stringify(xs.slice(0, 12)));
+  const po = planContourDxf([mk(rectPx(300, 200), { partName: "B", copyCount: 1, physicalWidth: 0 })], {
+    partOf: () => ({ opts: { mmPerPx: 2, ref: { wMm: 600, hMm: 400, from: "row" } }, qty: 4 })
+  });
+  ok("7.12 partOf\uFF1A\u4EF6\u6570\u6309\u884C\u5408\u8BA1 4\u3001\u6309\u6821\u51C6\u51FA\u5F62", po.files.length === 1 && po.files[0].pieces === 4 && po.sizeMismatch.length === 0, JSON.stringify(po.skipped));
+  ok("7.13 \u6807\u6CE8\u5199\u51E0\u4F55\u5C3A\u5BF8", /: 60\.0x40\.0 cm/.test(text(po.files[0].bytes)) && /Qty: 4/.test(text(po.files[0].bytes)));
 }
 var GROUP_LABEL = { "1": "\u5B57\u8282\u683C\u5F0F", "2": "GBK", "3": "\u4E0E\u6E90\u9879\u76EE\u5BF9\u62CD", "4": "\u51E0\u4F55", "5": "\u547D\u540D", "6": "\u6587\u5B57", "7": "\u7F16\u6392" };
 for (const [g, s] of [...groups].sort(([a], [b]) => Number(a) - Number(b))) {

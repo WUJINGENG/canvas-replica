@@ -29,7 +29,7 @@
  */
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { V } from "@/shared/scopes";
-import { useBodyDoc } from "../../nodes/BodyContext";
+import { useBodyDoc, useViewScale } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
 import { GENERATOR_ICONS } from "../../nodes/generatorIcons";
@@ -76,6 +76,7 @@ import type { LayoutPart } from "../layout/model";
 import { useWood1D } from "../layout/useWood1D";
 /* 容器轮廓导入：复用 DXF 节点同一个解析器（不新增第二套解析）*/
 import { parseDxfBytes, sha256OfBytes } from "../dxf/parse-dxf";
+import { dxfRowIdOf } from "../dxf/rowId";
 
 
 /** 缺几何的原因（判定在 layout/model.ts，这里只管怎么说）*/
@@ -95,6 +96,8 @@ const MISSING_ORDER: readonly MissingReason[] = ["noMatch", "unbound", "hidden",
 
 export function LayoutNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
+    /* ★ 2026-11-25 渲染里随缩放更新的值走独立上下文（doc.scale 不再触发重渲染）*/
+    const viewScale = useViewScale();
     /* ★ 2026-11-20 判据分工：排版卡的参数/开始排版全是操作 → 权限 canEdit，不看缩放。 */
     const editable = doc.canEdit;
 
@@ -394,8 +397,9 @@ export function LayoutNode({ node }: NodeBodyProps) {
         setContainerNotice("");
         try {
             const bytes = new Uint8Array(await file.arrayBuffer());
-            const fileKey = (await sha256OfBytes(bytes)).slice(0, 8);
-            const out = parseDxfBytes(bytes, file.name, fileKey);
+            /* 只取几何、不落行；行号仍走唯一生成器，避免再出现第二种种子口径 */
+            const sha = await sha256OfBytes(bytes);
+            const out = parseDxfBytes(bytes, file.name, (i) => dxfRowIdOf(sha, i));
             if (!out.parts.length) {
                 setContainerNotice("这个 DXF 里没有解析出闭合轮廓");
                 return;
@@ -540,14 +544,19 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const running = runState?.status === "running" ? runState : null;
     /** 当前是否在「看最优解」—— 按钮文案/图标/pressed 的唯一依据 */
     const bestViewOn = !!running?.frozen;
-    const livePreview = running && !bestViewOn ? (running.preview ?? null) : null;
+    /*
+     * ★ 2026-11-27 冻结时显示**本次的最优可行解**（running.best），不是退回上一次落库的结果。
+     *   修前：冻结 = 不下传 → LayoutStage 落到 savedResult（上一次排样），用户看到的数值与本次无关。
+     */
+    const livePreview = running ? (bestViewOn ? (running.best ?? null) : (running.preview ?? null)) : null;
     /**
      * 「最佳效果」可点判据 —— 标的原文是 `disabled={!result}`（App.tsx:91249）。
      * 我们的等价：得**有东西可显示**才让切 ——
      *   · 已冻结（结果已在节点里）／· 已经来过 live 帧（有最优解可存）／· 本来就有存好的结果
      * 三者都没有 = 一次都还没排出来 → 灰着，不给了点了存个空。
      */
-    const bestViewEnabled = bestViewOn || !!running?.preview || !!savedResult;
+    /* ★ 2026-11-27 只有搜到过可行解才能看「最佳效果」（显示的是它）；已冻结时允许切回 */
+    const bestViewEnabled = bestViewOn || !!running?.best;
 
     /*
      * 一维排版（木方）不跑后端排样，没有「排样中 / N 张 / 缺几何」这些二维状态：
@@ -1618,7 +1627,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                                     disabled={!bestViewEnabled}
                                     title={
                                         bestViewOn
-                                            ? "当前显示的是已存的最优解 · 点一下切回实时重排版画面"
+                                            ? "当前显示的是本次排样目前最优的可行解 · 点一下切回实时重排版画面"
                                             : "冻结并显示当前搜到的最优解（求解继续跑，不停）· 再点一下切回实时"
                                     }
                                     onClick={() => group && doc.onToggleBestView?.(node.id, group.key)}
@@ -1799,7 +1808,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
                 stageEl={stageEl}
                 stageW={stageW}
                 stageH={stageH}
-                zoom={doc.scale || 1}
+                zoom={viewScale || 1}
                 panelClassName="params-nesting"
             >
                 {stageSlot}

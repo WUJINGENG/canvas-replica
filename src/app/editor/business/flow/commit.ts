@@ -25,7 +25,7 @@
 import type { NodeModel } from "../../nodes/nodeModel";
 import type { ReviewRow } from "../reviewRows";
 import { businessOf, withBusiness } from "../types";
-import { rowKeyParse, tableConfigOf } from "../../nodes/table/tableModel";
+import { rowIdOf, rowKeyParse, tableConfigOf } from "../../nodes/table/tableModel";
 import { tableRowSourceOf } from "../table/tableRowSource";
 
 /** 拆 `<节点id>|<行id>` 形式的来源身份（行归属规则的唯一实现之一）*/
@@ -308,4 +308,71 @@ export function deleteRowsFromRoot(rootNodeId: string, rids: readonly string[]):
         if (kept.length === current.length) return node;
         return withBusiness(node, { rows: kept } as never);
     };
+}
+
+/**
+ * ★ 2026-11-25 **从真身往下写一个格子**（`commitTableRows` 的反方向：表 → 真身 ↔ 真身 → 表）。
+ *
+ * 用途：真身节点上的**显式动作**改了某一行的某一列（目前：DXF「算空余」改尺寸列）。
+ *   核对表的派生是「只认行、不覆盖内容」（derivers/review.ts ③），上游改内容**不会**自己流下去 ——
+ *   这是有意的（保护人工核对过的内容）。所以显式动作必须自己把这一格写到**所有投影**里。
+ *
+ * 写哪些地方：
+ *   · 真身 business.rows 里 rid 那一行
+ *   · 全画布每张表格卡（核对表 / 用料表…）里，沿 src 溯源（resolveTrueOwner）落到 {rootId, rid} 的行
+ * 每一处都用 `next(旧值)` 算新值 —— 各表可能已被人工改过这一格，按各自的现值算，而不是一刀切覆盖。
+ *
+ * 不改：行身份、src、其它列、行数。没有任何变化 → 原数组原样返回（调用方据此不写）。
+ */
+export function writeRowCellFromRoot(
+    nodes: readonly NodeModel[],
+    rootId: string,
+    rid: string,
+    col: number,
+    next: (prev: string) => string,
+): NodeModel[] {
+    if (!rid || col < 0) return nodes as NodeModel[];
+    let changed = false;
+    const out = nodes.map((node) => {
+        /* ① 真身 */
+        if (node.id === rootId) {
+            const rows = (businessOf(node) as { rows?: { rid?: string; c?: string[] }[] } | undefined)?.rows;
+            if (!Array.isArray(rows)) return node;
+            let hit = false;
+            const nextRows = rows.map((row) => {
+                if (String(row?.rid ?? "") !== rid) return row;
+                const c = (row.c ?? []).slice();
+                const v = next(String(c[col] ?? ""));
+                if (v === c[col]) return row;
+                c[col] = v;
+                hit = true;
+                return { ...row, c };
+            });
+            if (!hit) return node;
+            changed = true;
+            return withBusiness(node, { rows: nextRows as never });
+        }
+        /* ② 投影（表格卡）*/
+        const source = rowSourceOfNode(node);
+        if (!source) return node;
+        const rows = source.rowsOf(node);
+        let hit = false;
+        const nextRows = rows.map((row) => {
+            const card = tableConfigOf(node).rowCards.find((x) => x.rid === row.rid);
+            const src = card?.src;
+            if (!src || src.nodeId === node.id) return row;
+            const owner = resolveTrueOwner(nodes, { nodeId: src.nodeId, rowId: rowIdOf(src) ?? row.rid });
+            if (owner.nodeId !== rootId || owner.rowId !== rid) return row;
+            const c = row.c.slice();
+            const v = next(String(c[col] ?? ""));
+            if (v === c[col]) return row;
+            c[col] = v;
+            hit = true;
+            return { ...row, c };
+        });
+        if (!hit) return node;
+        changed = true;
+        return source.commitRows(node, nextRows);
+    });
+    return changed ? out : (nodes as NodeModel[]);
 }

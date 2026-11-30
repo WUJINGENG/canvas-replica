@@ -1,5 +1,3 @@
-import type { CanvasNodeMetadata } from "./dxfTypes";
-
 import type { DxfPart } from "./parts.js";
 
 /**
@@ -13,9 +11,21 @@ import type { DxfPart } from "./parts.js";
  * 拿不到再回退本轮序号 partIds（同一次解析内两者等价）。
  *
  * 认不回就返回 null —— 不猜（猜错会高亮到别的片上，比不高亮更糟）。
+ *
+ * ★ 2026-11-25 接线（用户需求：核对表选中行 → DXF 卡对应轮廓选中）。
+ *   源项目的 meta 把 rows / partIds / pieceKeys 放在同一个对象里（metadata.dxf）；
+ *   我们的存储拆成了两处：行在 `business.rows`，索引在 `business.dxf`（见 types.ts BusinessDxf）。
+ *   所以入参改为显式的三列对齐结构，调用方从两处取，映射逻辑逐字不变。
  */
+export type PartLinkIndex = {
+    /** 与 partIds / pieceKeys 下标一一对齐的行（只用 rid）*/
+    rows: ReadonlyArray<{ rid: string }> | undefined;
+    partIds?: readonly number[];
+    pieceKeys?: readonly string[];
+};
+
 export function partIdForRow(
-    meta: CanvasNodeMetadata["dxf"] | undefined,
+    meta: PartLinkIndex | undefined,
     parts: DxfPart[],
     rid: string,
 ): number | null {

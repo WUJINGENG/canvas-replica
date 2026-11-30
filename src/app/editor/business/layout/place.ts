@@ -213,10 +213,12 @@ export function normalizePreview(
 
     /* 后端 strip_width（条带=总长；板材=单板宽）*/
     const stripWidthRaw = Number(solution.strip_width ?? 0) || 0;
-    /* 板数：板材 = 实际板数；条带 = ceil(总长 / 板高)（sparrowNativeService.js:443）*/
-    const sheetCount = isSheets
-        ? Math.max(1, (layoutsRaw as unknown[]).length)
-        : Math.max(1, Math.ceil((stripWidthRaw - 1e-6) / Math.max(1, ctx.plateW)));
+    /*
+     * 板数：板材 = 实际板数；条带 = **1 条**（★ 2026-11-27）。
+     *   原来条带按 ceil(总长 / plateW) 算 —— plateW 是**门幅**，等于拿门幅把条带切段（6378/1380 → 5 张），
+     *   与后端旧条带分支同一个错（sparrowNativeService.js 已改成整条一张）。
+     */
+    const sheetCount = isSheets ? Math.max(1, (layoutsRaw as unknown[]).length) : 1;
 
     const stats = Array.isArray(record.nestStats) && record.nestStats.length ? toPlateStats(record.nestStats) : null;
     const strip = buildVirtualStrip(
@@ -372,11 +374,12 @@ export function normalizeOutcome(
      *     nestfabStreamService.js 同构）。前端只在后端没给时兜底，**不许重算覆盖**。
      */
     const backendStripWidth = Number(resultRaw.stripWidth ?? resultRaw.strip_width ?? 0) || 0;
-    const realSheets = Number.isFinite(sheetsRaw) && sheetsRaw > 0
-        ? Math.trunc(sheetsRaw)
-        : ctx.mode === "sheets"
-          ? sheetCount
-          : Math.max(1, Math.ceil((backendStripWidth - 1e-6) / Math.max(1, ctx.plateW)));
+    /* ★ 2026-11-27 条带 = 1 条（同 normalizePreview）。旧结果里后端存的 sheets 是按门幅切段的数，读时纠正 */
+    const realSheets = ctx.mode === "strip"
+        ? 1
+        : Number.isFinite(sheetsRaw) && sheetsRaw > 0
+          ? Math.trunc(sheetsRaw)
+          : sheetCount;
 
     const officialBins = (Array.isArray(resultRaw.bins) ? resultRaw.bins : []) as Record<string, unknown>[];
     /* 显示顺序 = 后端实际出板顺序（与预览帧同一入口：buildVirtualStrip → metrics.sheetDisplayOrder）*/

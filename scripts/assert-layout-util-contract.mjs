@@ -153,10 +153,10 @@ var require_splaytree_umd = __commonJS({
         }
         range(t, e, r, i) {
           const l = [], o = this._comparator;
-          let s = this._root, f;
+          let s = this._root, f2;
           for (; l.length !== 0 || s; ) if (s) l.push(s), s = s.left;
           else {
-            if (s = l.pop(), f = o(s.key, e), f > 0) break;
+            if (s = l.pop(), f2 = o(s.key, e), f2 > 0) break;
             if (o(s.key, t) >= 0 && r.call(i, s)) return this;
             s = s.right;
           }
@@ -273,8 +273,8 @@ var require_splaytree_umd = __commonJS({
       function p(n, t, e, r) {
         const i = r - e;
         if (i > 0) {
-          const l = e + Math.floor(i / 2), o = n[l], s = t[l], f = new h(o, s);
-          return f.left = p(n, t, e, l), f.right = p(n, t, l + 1, r), f;
+          const l = e + Math.floor(i / 2), o = n[l], s = t[l], f2 = new h(o, s);
+          return f2.left = p(n, t, e, l), f2.right = p(n, t, l + 1, r), f2;
         }
         return null;
       }
@@ -319,8 +319,8 @@ var require_splaytree_umd = __commonJS({
             s--;
           while (i(n[s], l) > 0);
           if (o >= s) break;
-          let f = n[o];
-          n[o] = n[s], n[s] = f, f = t[o], t[o] = t[s], t[s] = f;
+          let f2 = n[o];
+          n[o] = n[s], n[s] = f2, f2 = t[o], t[o] = t[s], t[s] = f2;
         }
         m(n, t, e, s, i), m(n, t, s + 1, r, i);
       }
@@ -338,8 +338,8 @@ var require_polygon_clipping_cjs = __commonJS({
       return e && typeof e === "object" && "default" in e ? e : { "default": e };
     }
     var SplayTree__default = /* @__PURE__ */ _interopDefaultLegacy(SplayTree);
-    var isInBbox = (bbox, point) => {
-      return bbox.ll.x <= point.x && point.x <= bbox.ur.x && bbox.ll.y <= point.y && point.y <= bbox.ur.y;
+    var isInBbox = (bbox2, point) => {
+      return bbox2.ll.x <= point.x && point.x <= bbox2.ur.x && bbox2.ll.y <= point.y && point.y <= bbox2.ur.y;
     };
     var getBboxOverlap = (b1, b2) => {
       if (b2.ur.x < b1.ll.x || b1.ur.x < b2.ll.x || b2.ur.y < b1.ll.y || b1.ur.y < b2.ll.y) return null;
@@ -419,10 +419,10 @@ var require_polygon_clipping_cjs = __commonJS({
     var epsilon = 11102230246251565e-32;
     var splitter = 134217729;
     var resulterrbound = (3 + 8 * epsilon) * epsilon;
-    function sum(elen, e, flen, f, h) {
+    function sum(elen, e, flen, f2, h) {
       let Q, Qnew, hh, bvirt;
       let enow = e[0];
-      let fnow = f[0];
+      let fnow = f2[0];
       let eindex = 0;
       let findex = 0;
       if (fnow > enow === fnow > -enow) {
@@ -430,7 +430,7 @@ var require_polygon_clipping_cjs = __commonJS({
         enow = e[++eindex];
       } else {
         Q = fnow;
-        fnow = f[++findex];
+        fnow = f2[++findex];
       }
       let hindex = 0;
       if (eindex < elen && findex < flen) {
@@ -441,7 +441,7 @@ var require_polygon_clipping_cjs = __commonJS({
         } else {
           Qnew = fnow + Q;
           hh = Q - (Qnew - fnow);
-          fnow = f[++findex];
+          fnow = f2[++findex];
         }
         Q = Qnew;
         if (hh !== 0) {
@@ -457,7 +457,7 @@ var require_polygon_clipping_cjs = __commonJS({
             Qnew = Q + fnow;
             bvirt = Qnew - Q;
             hh = Q - (Qnew - bvirt) + (fnow - bvirt);
-            fnow = f[++findex];
+            fnow = f2[++findex];
           }
           Q = Qnew;
           if (hh !== 0) {
@@ -479,7 +479,7 @@ var require_polygon_clipping_cjs = __commonJS({
         Qnew = Q + fnow;
         bvirt = Qnew - Q;
         hh = Q - (Qnew - bvirt) + (fnow - bvirt);
-        fnow = f[++findex];
+        fnow = f2[++findex];
         Q = Qnew;
         if (hh !== 0) {
           h[hindex++] = hh;
@@ -2160,7 +2160,6 @@ var num = (v) => {
   return Number.isFinite(n) ? n : 0;
 };
 var safeString = (v) => v === null || v === void 0 ? "" : String(v);
-var SHEET_CATEGORY = COL.category;
 var SHEET_NAME = COL.name;
 var SHEET_SIZE = COL.size;
 var SHEET_QTY = COL.qty;
@@ -2182,7 +2181,6 @@ function buildWoodGroups(rows) {
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
     if (!Array.isArray(row)) continue;
-    if (safeString(row[SHEET_CATEGORY]) !== "\u6728\u65B9") continue;
     const seg = splitSize(safeString(row[SHEET_SIZE]));
     const lenCm = num(seg[0]);
     const qty = num(row[SHEET_QTY]);
@@ -2392,6 +2390,402 @@ function buildVirtualStrip(placements, mode, plateL, plateW, edge, sheetCount, p
   return { placements: out, plates, width, height: W, offsets: offs };
 }
 
+// src/app/editor/business/layout/engineGeometry.ts
+var import_polygon_clipping = __toESM(require_polygon_clipping_cjs(), 1);
+var BOX_EPS_MM = 0.01;
+var AREA_REL_EPS = 1e-3;
+var f = Math.fround;
+function approxEqF32(a, b) {
+  if (a === b) return true;
+  if (Math.abs(a - b) <= 11920929e-14) return true;
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat32(0, a);
+  view.setFloat32(4, b);
+  const ia = view.getInt32(0);
+  const ib = view.getInt32(4);
+  if (ia < 0 !== ib < 0) return false;
+  return Math.abs(ia - ib) <= 4;
+}
+function edgesCollide(p1, p2, p3, p4) {
+  const [x1, y1] = p1;
+  const [x2, y2] = p2;
+  const [x3, y3] = p3;
+  const [x4, y4] = p4;
+  if (Math.max(Math.min(x1, x2), Math.min(x3, x4)) > Math.min(Math.max(x1, x2), Math.max(x3, x4))) return false;
+  if (Math.max(Math.min(y1, y2), Math.min(y3, y4)) > Math.min(Math.max(y1, y2), Math.max(y3, y4))) return false;
+  const tNom = f(f(f(x2 - x4) * f(y4 - y3)) - f(f(y2 - y4) * f(x4 - x3)));
+  const denom = f(f(f(x2 - x1) * f(y4 - y3)) - f(f(y2 - y1) * f(x4 - x3)));
+  const uNom = f(f(f(x2 - x4) * f(y2 - y1)) - f(f(y2 - y4) * f(x2 - x1)));
+  if (denom === 0) return false;
+  const t = f(tNom / denom);
+  const u = f(uNom / denom);
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+}
+function signedArea(points) {
+  let s = 0;
+  for (let i = 0; i < points.length; i += 1) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    s += a[0] * b[1] - b[0] * a[1];
+  }
+  return s / 2;
+}
+function boxOf(points) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of points) {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  return [minX, minY, maxX, maxY];
+}
+function engineRingIssue(points) {
+  if (points.length < 3) return "\u8F6E\u5ED3\u70B9\u4E0D\u8DB3 3 \u4E2A";
+  if (!points.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y))) return "\u8F6E\u5ED3\u91CC\u6709\u65E0\u6548\u5750\u6807";
+  const ccw = signedArea(points) < 0 ? points.slice().reverse() : points.slice();
+  const closed = normalizePolygonToOrigin(ccw);
+  closed.push(closed[0]);
+  const q = closed.map(([x, y]) => [f(x), f(y)]);
+  if (q.length > 1 && q[0][0] === q[q.length - 1][0] && q[0][1] === q[q.length - 1][1]) q.pop();
+  const n0 = q.length;
+  const drop = [];
+  for (let i = 0; i < n0; i += 1) {
+    const j = (i + 1) % n0;
+    if (approxEqF32(q[i][0], q[j][0]) && approxEqF32(q[i][1], q[j][1])) drop.push(i);
+  }
+  for (const i of drop.reverse()) if (i < q.length) q.splice(i, 1);
+  if (new Set(q.map(([x, y]) => `${x},${y}`)).size !== q.length) return "\u8F6E\u5ED3\u6709\u4E0D\u76F8\u90BB\u7684\u91CD\u590D\u9876\u70B9\uFF08\u5E38\u89C1\u4E8E\u540C\u4E00\u6761\u8F6E\u5ED3\u63CF\u4E86\u4E24\u904D\uFF09";
+  if (q.length < 3) return "\u8F6E\u5ED3\u70B9\u4E0D\u8DB3 3 \u4E2A";
+  const n = q.length;
+  for (let i = 0; i < n; i += 1) {
+    for (let j = i + 1; j < n; j += 1) {
+      if (i + 1 === j || i === 0 && j === n - 1) continue;
+      if (edgesCollide(q[i], q[(i + 1) % n], q[j], q[(j + 1) % n])) return `\u8F6E\u5ED3\u81EA\u76F8\u4EA4\uFF08\u7B2C ${i + 1}\u3001${j + 1} \u6761\u8FB9\u76F8\u4EA4\uFF09`;
+    }
+  }
+  let sigma = 0;
+  for (let i = 0; i < n; i += 1) {
+    const j = (i + 1) % n;
+    sigma = f(sigma + f(f(q[i][1] + q[j][1]) * f(q[i][0] - q[j][0])));
+  }
+  if (sigma === 0) return "\u8F6E\u5ED3\u9762\u79EF\u4E3A 0";
+  return null;
+}
+var fmt = (v) => Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2);
+var preparedCache = /* @__PURE__ */ new WeakMap();
+function prepareEngineRing(points) {
+  const hit = preparedCache.get(points);
+  if (hit) return hit;
+  const out = prepareUncached(points);
+  preparedCache.set(points, out);
+  return out;
+}
+function prepareUncached(points) {
+  const issue = engineRingIssue(points);
+  if (!issue) return { ok: true, points: points.map(([x, y]) => [x, y]), repaired: false };
+  if (points.length < 3 || !points.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y))) return { ok: false, reason: issue };
+  let merged;
+  try {
+    merged = import_polygon_clipping.default.union([points.map(([x, y]) => [x, y])]);
+  } catch (e) {
+    return { ok: false, reason: `${issue}\uFF0C\u81EA\u52A8\u5408\u5E76\u5931\u8D25\uFF08${e instanceof Error ? e.message : String(e)}\uFF09` };
+  }
+  if (merged.length !== 1) return { ok: false, reason: `${issue}\uFF0C\u5408\u5E76\u540E${merged.length ? `\u88C2\u6210 ${merged.length} \u5757` : "\u4EC0\u4E48\u90FD\u4E0D\u5269"}\uFF0C\u65E0\u6CD5\u5224\u65AD\u54EA\u5757\u662F\u96F6\u4EF6` };
+  if (merged[0].length > 1) return { ok: false, reason: `${issue}\uFF0C\u5408\u5E76\u540E\u5E26 ${merged[0].length - 1} \u4E2A\u6D1E\uFF0C\u9001\u6392\u4F1A\u6539\u53D8\u9762\u79EF` };
+  const outer = merged[0][0].map(([x, y]) => [x, y]);
+  const last = outer[outer.length - 1];
+  if (outer.length > 1 && last[0] === outer[0][0] && last[1] === outer[0][1]) outer.pop();
+  const b0 = boxOf(points);
+  const b1 = boxOf(outer);
+  const boxDiff = Math.max(...b0.map((v, i) => Math.abs(v - b1[i])));
+  if (!(boxDiff <= BOX_EPS_MM)) return { ok: false, reason: `${issue}\uFF0C\u5408\u5E76\u540E\u5916\u6846\u53D8\u4E86 ${fmt(boxDiff)}mm` };
+  const rawArea = Math.abs(signedArea(points));
+  const area = Math.abs(signedArea(outer));
+  const turns = area > 0 ? Math.round(rawArea / area) : 0;
+  if (!(turns >= 1) || Math.abs(rawArea / turns - area) > AREA_REL_EPS * area) {
+    return { ok: false, reason: `${issue}\uFF0C\u5408\u5E76\u540E\u9762\u79EF\u5BF9\u4E0D\u4E0A\uFF08\u539F\u8F6E\u5ED3 ${fmt(rawArea / 100)}cm\xB2\uFF0C\u5408\u5E76\u540E ${fmt(area / 100)}cm\xB2\uFF09` };
+  }
+  const after = engineRingIssue(outer);
+  if (after) return { ok: false, reason: `${issue}\uFF0C\u5408\u5E76\u540E\u4ECD\u4E0D\u5408\u683C\uFF1A${after}` };
+  return { ok: true, points: outer, repaired: true };
+}
+var SHAPE_DIGEST_VERSION = 2;
+var SENDABLE_PREFIX = `g${SHAPE_DIGEST_VERSION}:`;
+var SKIPPED_PREFIX = `x${SHAPE_DIGEST_VERSION}:`;
+var NOISE_PER_MM = 1e6;
+var NOISE_PER_QUANT = 1e4;
+var quantize = (mm) => Math.round(Math.round(mm * NOISE_PER_MM) / NOISE_PER_QUANT);
+function area2(q) {
+  let s = 0;
+  for (let i = 0; i < q.length; i += 1) {
+    const a = q[i];
+    const b = q[(i + 1) % q.length];
+    s += a[0] * b[1] - b[0] * a[1];
+  }
+  return s;
+}
+function canonicalRing(points) {
+  let minX = Infinity;
+  let minY = Infinity;
+  for (const [x, y] of points) {
+    if (Number.isFinite(x) && x < minX) minX = x;
+    if (Number.isFinite(y) && y < minY) minY = y;
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return [];
+  let q = [];
+  for (const [x, y] of points) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const p = [quantize(x - minX), quantize(y - minY)];
+    const last = q[q.length - 1];
+    if (!last || last[0] !== p[0] || last[1] !== p[1]) q.push(p);
+  }
+  while (q.length > 1 && q[0][0] === q[q.length - 1][0] && q[0][1] === q[q.length - 1][1]) q.pop();
+  for (let changed = true; changed && q.length > 3; ) {
+    changed = false;
+    const keep = [];
+    const n = q.length;
+    for (let i = 0; i < n; i += 1) {
+      const a = keep.length ? keep[keep.length - 1] : q[(i - 1 + n) % n];
+      const b = q[i];
+      const c = q[(i + 1) % n];
+      const cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+      const dup = b[0] === c[0] && b[1] === c[1];
+      if (cross === 0 || dup) changed = true;
+      else keep.push(b);
+    }
+    if (keep.length < 3) break;
+    q = keep;
+  }
+  if (area2(q) < 0) q.reverse();
+  let best = 0;
+  const key = (s) => q.slice(s).concat(q.slice(0, s)).join(";");
+  for (let i = 1; i < q.length; i += 1) {
+    const a = q[i];
+    const b = q[best];
+    if (a[0] < b[0] || a[0] === b[0] && a[1] < b[1]) best = i;
+    else if (a[0] === b[0] && a[1] === b[1] && key(i) < key(best)) best = i;
+  }
+  return q.slice(best).concat(q.slice(0, best));
+}
+function ringDigest(points) {
+  const text = canonicalRing(points).map(([x, y]) => `${x},${y}`).join(";");
+  return hash32(text) + hash32(`${text.length}|${text}`);
+}
+var digestCache = /* @__PURE__ */ new WeakMap();
+function shapeDigestOf(points) {
+  const hit = digestCache.get(points);
+  if (hit) return hit;
+  const ring = prepareEngineRing(points);
+  const out = ring.ok ? SENDABLE_PREFIX + ringDigest(ring.points) : SKIPPED_PREFIX + ringDigest(points);
+  digestCache.set(points, out);
+  return out;
+}
+function containerDigestOf(points) {
+  return SENDABLE_PREFIX + ringDigest(points);
+}
+function isSkippedDigest(digest) {
+  return digest.startsWith(SKIPPED_PREFIX);
+}
+function isCurrentDigest(digest) {
+  return !!digest && (digest.startsWith(SENDABLE_PREFIX) || digest.startsWith(SKIPPED_PREFIX));
+}
+
+// src/app/editor/business/layout/materialRules.ts
+var ENTRIES = [
+  /* 板材：定尺板 90° 转（板有长宽方向，常规开料只转 90°）*/
+  { kind: "board", label: "\u677F\u6750", method: "sheet", match: ["\u677F\u6750", "\u5C01\u677F", "\u5939\u677F"], remarkDefaults: { v1: 1220, v2: 2440 }, rotations: "quarter" },
+  /* 海绵：2000×v1 的块 */
+  { kind: "sponge", label: "\u6D77\u7EF5", method: "sheet", match: ["\u6D77\u7EF5", "\u4E73\u80F6", "\u8BB0\u5FC6\u68C9"], remarkDefaults: { v1: 1500 }, rotations: "quarter" },
+  /* 牛皮：皮张（不规则），自由旋转 —— 正反件也靠旋转控制（用户 2026-11-26）*/
+  { kind: "leather", label: "\u725B\u76AE", method: "hide", match: ["\u5934\u5C42\u725B\u76AE"], remarkDefaults: { v1: 95 }, rotations: "free" },
+  /* 革布：卷材按门幅（v1 米）排，0/180°（顺毛/纹路）*/
+  { kind: "fabric", label: "\u9769\u5E03", method: "roll", match: ["\u4EBA\u9020\u9769", "\u5E03\u7C7B", "\u8F85\u5E03"], remarkDefaults: { v1: 1.4 }, rotations: "half" },
+  { kind: "wood", label: "\u6728\u65B9", method: "1d", match: ["\u6728\u65B9"], remarkDefaults: { v1: 2e3 } }
+];
+var GENERIC_CATEGORIES = /* @__PURE__ */ new Set([
+  "\u8BB0\u53F7\u7B14",
+  "\u8F66\u7F1D\u7EBF",
+  "\u5546\u6807",
+  "\u8F66\u7F1D\u8F85\u6599",
+  "\u62C9\u94FE\u5934",
+  "\u8017\u6750",
+  "\u9489\u67B6\u67AA\u9489",
+  "\u6253\u5E95\u67AA\u9489",
+  "\u626A\u5DE5\u67AA\u9489",
+  "\u80F6\u6C34",
+  "\u5F39\u7C27",
+  "\u5F39\u7C27\u914D\u6599",
+  "\u6253\u5E95\u8F85\u6599",
+  "\u76D6\u9489\u6761",
+  "\u5E95\u5E03",
+  "\u87BA\u4E1D",
+  "\u811A",
+  "\u529F\u80FD\u4EF6",
+  "\u8FDE\u63A5\u6263",
+  "\u68C9\u888B",
+  "\u7F16\u7EC7\u888B",
+  "\u6C14\u6CE1\u888B",
+  "\u65E0\u5C18\u888B",
+  "\u5185\u888B",
+  "\u5E73\u53E3\u7BB1",
+  "\u642D\u53E3\u7BB1",
+  "\u4E00\u9875\u7BB1",
+  "\u5929\u5730\u7BB1",
+  "\u7EB8\u677F",
+  "\u62A4\u677F",
+  "\u62A4\u89D2",
+  "\u5305\u88C5\u8F85\u6599",
+  "\u8F66\u5DE5\u4E1D\u68C9",
+  "\u8F66\u5DE5\u7EBA\u5E03",
+  "\u8F66\u5DE5\u9177\u5E03",
+  "\u626A\u5DE5\u4E1D\u68C9",
+  "\u5F00\u5F2F\u6599",
+  "\u5F00\u76F4\u6599",
+  "\u9489\u67B6",
+  "\u5F00\u7EF5",
+  "\u8D34\u7EF5",
+  "\u88C1\u771F\u76AE",
+  "\u88C1\u8F85\u6599",
+  "\u88C1\u5DE5",
+  "\u8F66\u5DE5",
+  "\u8F66\u8F85\u6599",
+  "\u626A\u5DE5",
+  "\u5305\u88C5",
+  "\u5145\u5305",
+  "\u5206\u644A\u8D39\u7528",
+  "\u56FA\u5B9A\u8D39\u7528",
+  "\u62A4\u6761",
+  "\u5229\u6DA6",
+  "\u5377\u7EF5",
+  "\u5377\u68C9",
+  "\u586B\u5145\u7EF5",
+  "\u68C9\u6BE1",
+  "\u5E8A\u7F51",
+  "\u5305\u88C5\u7EB8",
+  "\u4E1D\u7EF5",
+  "\u4E1D\u68C9",
+  "\u88C1\u526A",
+  "\u8F66\u7F1D",
+  "\u9501\u8FB9",
+  "\u5E8A\u57AB\u6253\u5E95",
+  "\u6253\u5E95",
+  "\u6263\u5E03",
+  "\u56F4\u8FB9",
+  "\u5145\u5305\u68C9",
+  "\u8D39\u7528",
+  "\u8FD0\u8F93\u8D39",
+  "\u62A5\u4EF7\u7CFB\u7EDF",
+  "\u8F66\u5DE5\u6D77\u7EF5",
+  "\u526A\u7EF5",
+  "\u8F66\u5185\u888B",
+  /* 前端历史上按五金跳过、用户数据里见过的写法 */
+  "\u6253\u5B54\u67AA\u9489",
+  "\u62C9\u624B",
+  "\u4E94\u91D1",
+  "\u4E94\u91D1\u4EF6",
+  /* 真实核对表（KS1075/1076/1077/1271 每张都有）：外购白胚、人工工序 —— 不是料，不排样 */
+  "\u767D\u80DA",
+  "\u5176\u4ED6\u4EBA\u5DE5"
+]);
+var GENERIC_REMARK_DEFAULTS = {
+  \u5377\u68C9: { v1: 2.16 },
+  \u5377\u7EF5: { v1: 2.16 },
+  \u5305\u88C5\u7EB8: { v1: 2.16 },
+  \u4E1D\u68C9: { v1: 2.16 },
+  \u4E1D\u7EF5: { v1: 2.16 }
+};
+var CATEGORY_REMARK_DEFAULTS = {
+  \u5C01\u677F: { v1: 1920, v2: 920 },
+  \u5939\u677F: { v1: 1920, v2: 920 },
+  \u4EBA\u9020\u9769: { v1: 1.4 },
+  \u5E03\u7C7B: { v1: 1.42 },
+  \u8F85\u5E03: { v1: 1.55 }
+};
+var entryOfKind = (kind) => ENTRIES.find((e) => e.kind === kind);
+var ASSIGNABLE_KINDS = [
+  ...ENTRIES.map((e) => ({ kind: e.kind, label: e.label })),
+  { kind: "generic", label: "\u4E0D\u6392\u6837\uFF08\u4E94\u91D1/\u8F85\u6599\uFF09" }
+];
+function nestMethodOf(kind) {
+  return entryOfKind(kind)?.method ?? "none";
+}
+function defaultRotationOf(kind) {
+  return entryOfKind(kind)?.rotations;
+}
+function materialKindOf(category) {
+  const c = String(category ?? "").trim();
+  if (!c) return "unknown";
+  for (const e of ENTRIES) if (e.match.some((m) => m === "\u6728\u65B9" ? c === m : c.includes(m))) return e.kind;
+  return GENERIC_CATEGORIES.has(c) ? "generic" : "unknown";
+}
+function resolveKindOf(category, assigned) {
+  const base = materialKindOf(category);
+  if (base !== "unknown") return base;
+  const pick = assigned?.[String(category ?? "").trim() || "\u672A\u5206\u7C7B"];
+  return pick && pick !== "unknown" ? pick : "unknown";
+}
+var num2 = (v) => {
+  const n = parseFloat(String(v ?? ""));
+  return Number.isFinite(n) ? n : 0;
+};
+function parenthesisContent(remark) {
+  const s = String(remark ?? "");
+  const m = s.match(/[（(]([^（）()]*)[）)]/);
+  return m ? m[1] : "";
+}
+function remarkDefaultsOf(category, kind) {
+  const c = String(category ?? "").trim();
+  return CATEGORY_REMARK_DEFAULTS[c] ?? entryOfKind(kind)?.remarkDefaults ?? GENERIC_REMARK_DEFAULTS[c] ?? {};
+}
+function parseRemarkParams(remark, category, kind = materialKindOf(category)) {
+  const text = parenthesisContent(remark);
+  const nums = text.match(/\d+(\.\d+)?/g) ?? [];
+  const d = remarkDefaultsOf(category, kind);
+  const v1 = nums.length > 0 ? parseFloat(nums[0] ?? "") : 0;
+  const v2 = nums.length > 1 ? parseFloat(nums[1] ?? "") : 0;
+  const fromDefault = !v1 && !!d.v1 || !v2 && !!d.v2;
+  return { v1: v1 || d.v1 || 0, v2: v2 || d.v2 || 0, text, fromDefault };
+}
+function bucketSpecOf(kind, ph) {
+  const method = nestMethodOf(kind);
+  const fromDefault = ph.fromDefault;
+  if (method === "sheet") {
+    return kind === "sponge" ? { method, widthMm: ph.v1, lengthMm: 2e3, fromDefault } : { method, widthMm: Math.min(ph.v1, ph.v2), lengthMm: Math.max(ph.v1, ph.v2), fromDefault };
+  }
+  if (method === "roll") return { method, widthMm: Math.round(ph.v1 * 1e3), fromDefault };
+  if (method === "hide") return { method, version: ph.v1, fromDefault };
+  if (method === "1d") return { method, stockMm: ph.v1, fromDefault };
+  return { method: "none" };
+}
+function splitSize2(size) {
+  return String(size ?? "").replace(/\s/g, "").split(/[*×/]/);
+}
+function materialDescOf(kind, row, ph) {
+  const seg = splitSize2(String(row[COL.size] ?? ""));
+  const widCm = num2(seg[1]);
+  const thickCm = num2(seg[2]);
+  if (kind === "board") {
+    const nameStr = String(row[COL.name] ?? "");
+    const withUnit = [...nameStr.matchAll(/(\d+(?:\.\d+)?)\s*(?:mm|毫米|厘(?!米))/gi)];
+    const thick = withUnit.length ? parseFloat(withUnit[withUnit.length - 1][1] ?? "0") || 0 : parseFloat(nameStr.match(/\d+(\.\d+)?/)?.[0] ?? "") || 0;
+    return [ph.v1, ph.v2, thick].filter((x) => String(x ?? "") !== "").join("*");
+  }
+  if (kind === "sponge") return `2000*${ph.v1}*${thickCm * 10}`;
+  if (kind === "wood") return `${ph.v1}*${widthOrZero(widCm) * 10}*${thickCm * 10}`;
+  const text = String(ph.text ?? "").trim();
+  return text || (ph.v1 > 0 ? String(ph.v1) : "");
+}
+function widthOrZero(w) {
+  return Number.isFinite(w) ? w : 0;
+}
+function bucketKeyOf(category, name, desc) {
+  return [category, name, desc].map((x) => String(x ?? "").trim()).join("|");
+}
+
 // src/app/editor/business/layout/params.ts
 function hash32(text) {
   let h = 2166136261;
@@ -2401,6 +2795,67 @@ function hash32(text) {
   }
   return (h >>> 0).toString(16).padStart(8, "0");
 }
+function orientOf(part) {
+  const o = part.orientation;
+  return o && (o.rotations || o.mirror) ? `${o.rotations ?? ""}|${o.mirror ? "mirror" : ""}` : "";
+}
+var unmirroredCache = /* @__PURE__ */ new WeakMap();
+function shapePointsOf(part) {
+  const pts = part.points;
+  if (!part.orientation?.mirror) return pts;
+  let back = unmirroredCache.get(pts);
+  if (!back) {
+    back = pts.map(([x, y]) => [-x, y]);
+    unmirroredCache.set(pts, back);
+  }
+  return back;
+}
+function partSignatureOf(part) {
+  let g;
+  if (part.points && part.points.length >= 3) g = shapeDigestOf(shapePointsOf(part));
+  else if (part.geoLoading && isCurrentDigest(part.geoDigest)) g = part.geoDigest;
+  if (!g) return null;
+  const o = orientOf(part);
+  return { g, q: Math.max(1, Math.round(Number(part.qty) || 1)), s: String(part.size ?? "").trim(), ...o ? { o } : {} };
+}
+function partsSignatureOf(parts) {
+  const out = {};
+  for (const p of parts) {
+    const sig = partSignatureOf(p);
+    if (sig && !(p.rid in out)) out[p.rid] = sig;
+  }
+  return out;
+}
+var DEFAULT_LAYOUT_PARAMS = {
+  engine: "sparrow",
+  containerKind: "sheet",
+  /**
+   * 板尺寸默认值（2026-11-14 语义掰正后）：
+   *   binLength = X（界面「长」）→ 2440
+   *   binWidth  = Y（界面「宽」）→ 1220
+   *   → 界面默认显示「宽 1220 / 长 2440」，与用户惯用板型、以及他在官方 GUI 里
+   *     手工新建板材容器时填的（宽 1220、长 2440）完全一致。
+   * ⚠ 这不是"官方默认值"（官方默认板规格未确认，反编译里由工程文件带），
+   *   是用户惯用值 —— 已按用户 2026-11-14 明确更正。
+   */
+  binWidth: 1220,
+  binLength: 2440,
+  rotations: "free",
+  /**
+   * 间隙默认 **10** —— 官方 GUI 实测默认值（用户截图：Part Spacing 10.000）。
+   * 按用户要求：默认值必须**显示在控件里**（初始输入），不是藏在代码里当隐含默认。
+   */
+  spacing: 10,
+  margin: 10,
+  /*
+   * ★ 2026-11-15 定稿：**两个引擎各自一份时档**，互不换算、可分别设置。
+   *   默认都是"标准"，但含义不同：sparrow 标准 = 300 秒，NestFab 标准 = 60 秒。
+   *   timeLimitSec 只是兼容字段/诊断显示，发请求不读它（读 layoutTimeLimitSec）。
+   */
+  timePresetByEngine: { sparrow: "standard", nestfab: "standard" },
+  timeLimitSec: 300,
+  sets: 1
+};
 var TIME_PRESETS_BY_ENGINE = {
   sparrow: [
     ["fast", "\u5FEB\u901F", 150],
@@ -2414,12 +2869,91 @@ var TIME_PRESETS_BY_ENGINE = {
   ]
 };
 var TIME_PRESETS = TIME_PRESETS_BY_ENGINE.sparrow;
+function timePresetsOf(engine) {
+  return TIME_PRESETS_BY_ENGINE[engine] ?? TIME_PRESETS_BY_ENGINE.sparrow;
+}
+function timeLimitSecOf(engine, preset) {
+  const table = timePresetsOf(engine);
+  return table.find(([k]) => k === preset)?.[2] ?? table[1][2];
+}
+function timePresetOf(engine, sec) {
+  const table = timePresetsOf(engine);
+  const target = Math.max(1, Number(sec) || 0);
+  let key = table[1][0];
+  let best = Infinity;
+  for (const [k, , v] of table) {
+    const d = Math.abs(Math.log(target / v));
+    if (d < best) {
+      best = d;
+      key = k;
+    }
+  }
+  return key;
+}
+function timePresetForKey(params) {
+  const engine = params.engine === "nestfab" ? "nestfab" : "sparrow";
+  return params.timePresetByEngine?.[engine] ?? timePresetOf(engine, params.timeLimitSec);
+}
+function layoutTimeLimitSec(params) {
+  const engine = params.engine === "nestfab" ? "nestfab" : "sparrow";
+  return timeLimitSecOf(engine, timePresetForKey(params));
+}
+var SPEC_FIELDS = ["containerKind", "binWidth", "binLength"];
+function bucketParamsOf(layout, group) {
+  const sources = {};
+  const params = { ...DEFAULT_LAYOUT_PARAMS };
+  const set = (k, v, src) => {
+    if (v === void 0) return;
+    params[k] = v;
+    sources[k] = src;
+  };
+  for (const k of Object.keys(DEFAULT_LAYOUT_PARAMS)) sources[k] = "default";
+  const card = layout?.params ?? {};
+  for (const k of Object.keys(card)) {
+    if (SPEC_FIELDS.includes(k)) continue;
+    set(k, card[k], "card");
+  }
+  if (group) {
+    const sp = group.spec;
+    const fromRemark = "fromDefault" in sp && sp.fromDefault ? "default" : "remark";
+    if (sp.method === "sheet") {
+      set("containerKind", "sheet", "default");
+      set("binWidth", sp.widthMm, fromRemark);
+      set("binLength", sp.lengthMm, fromRemark);
+    } else if (sp.method === "roll") {
+      set("containerKind", "strip", "default");
+      set("binWidth", sp.widthMm, fromRemark);
+    } else if (sp.method === "hide") {
+      set("containerKind", "outline", "default");
+    }
+    if (card.rotations === void 0) set("rotations", defaultRotationOf(group.kind), "default");
+    const manual = layout?.paramsByBucket?.[group.key] ?? {};
+    for (const k of Object.keys(manual)) set(k, manual[k], "manual");
+  }
+  const containers = group?.method === "hide" ? layout?.containers ?? [] : [];
+  const specMismatch = group ? specMismatchOf(group.spec, params) : void 0;
+  return { params, sources, containers, ...specMismatch ? { specMismatch } : {} };
+}
+function specMismatchOf(spec, p) {
+  if (spec.method === "sheet" && p.containerKind === "sheet") {
+    const a = [spec.widthMm, spec.lengthMm].sort((x, y) => x - y);
+    const b = [p.binWidth, p.binLength].sort((x, y) => x - y);
+    if (!(a[0] > 0 && a[1] > 0) || Math.abs(a[0] - b[0]) <= 0.5 && Math.abs(a[1] - b[1]) <= 0.5) return void 0;
+    return { remark: `${spec.lengthMm}\xD7${spec.widthMm}`, now: `${p.binLength}\xD7${p.binWidth}`, bomRatio: b[0] * b[1] / (a[0] * a[1]) };
+  }
+  if (spec.method === "roll" && p.containerKind === "strip") {
+    if (!(spec.widthMm > 0) || Math.abs(spec.widthMm - p.binWidth) <= 0.5) return void 0;
+    return { remark: `\u95E8\u5E45 ${spec.widthMm}`, now: `\u95E8\u5E45 ${p.binWidth}`, bomRatio: p.binWidth / spec.widthMm };
+  }
+  return void 0;
+}
 
 // src/app/editor/business/layout/usageLedger.ts
-function ledgerRowHash(cells) {
+var LEDGER_IGNORED_V3 = /* @__PURE__ */ new Set([COL.utilization, COL.subPart, COL.unitPrice, COL.process]);
+function ledgerRowHash(cells, v = 3) {
   const parts = [];
   for (let i = 0; i < cells.length; i += 1) {
-    if (i === COL.utilization) continue;
+    if (v === 3 ? LEDGER_IGNORED_V3.has(i) : i === COL.utilization) continue;
     parts.push(String(cells[i] ?? ""));
   }
   return hash32(parts.join(""));
@@ -2442,10 +2976,19 @@ function buildLedger(sent, resp) {
     if (!e.rid || !hashByRid.has(e.rid) || rows[e.rid]) continue;
     rows[e.rid] = { ...e, rowHash: hashByRid.get(e.rid) };
   }
-  return { v: 2, sheetSpec: resp.sheetSpec ?? null, rows };
+  return { v: 3, sheetSpec: resp.sheetSpec ?? null, rows };
+}
+function changedRowsOf(ledger, current) {
+  if (!ledger?.rows) return [];
+  const out = [];
+  current.forEach((r, i) => {
+    const e = ledger.rows[r.rid];
+    if (e && e.rowHash !== ledgerRowHash(r.c, ledger.v)) out.push(i + 1);
+  });
+  return out;
 }
 function solveFromLedger(ledger, current, usage) {
-  if (!ledger || ledger.v !== 2 || !ledger.rows) {
+  if (!ledger || ledger.v !== 2 && ledger.v !== 3 || !ledger.rows) {
     return { ok: false, code: "noLedger", reason: "\u8FD9\u4EFD\u6392\u7248\u7ED3\u679C\u6CA1\u6709\u7528\u91CF\u8D26\u672C\uFF08\u6539\u9020\u524D\u6392\u7684\uFF09\uFF0C\u8BF7\u91CD\u65B0\u70B9\u300C\u6392\u7248\u300D" };
   }
   if (ledger.error) {
@@ -2457,10 +3000,11 @@ function solveFromLedger(ledger, current, usage) {
   const notCovered = [];
   const changed = [];
   const noUtil = [];
-  const failed = [];
+  const failed2 = [];
   let baseSum = 0;
   let rowCount = 0;
   let specMissingRows = 0;
+  const changedAt = new Set(changedRowsOf(ledger, current));
   current.forEach((r, i) => {
     const n = i + 1;
     const e = ledger.rows[r.rid];
@@ -2468,14 +3012,14 @@ function solveFromLedger(ledger, current, usage) {
       notCovered.push(n);
       return;
     }
-    if (e.rowHash !== ledgerRowHash(r.c)) {
+    if (changedAt.has(n)) {
       changed.push(n);
       return;
     }
     if (e.skipped) return;
     if (!e.ok) {
       if (e.code === "noUtil") noUtil.push(n);
-      else failed.push({ n, reason: e.reason ?? "\u7B97\u4E0D\u51FA\u7528\u91CF" });
+      else failed2.push({ n, reason: e.reason ?? "\u7B97\u4E0D\u51FA\u7528\u91CF" });
       return;
     }
     const u = Number(r.c[COL.utilization]);
@@ -2497,9 +3041,9 @@ function solveFromLedger(ledger, current, usage) {
   if (noUtil.length) {
     return { ok: false, code: "needsUtilInput", reason: `${where(noUtil)}\u6CA1\u586B\u300C\u5229\u7528\u7387\u300D\uFF1A\u53CD\u5199\u8981\u5148\u6709\u539F\u5229\u7528\u7387\u4F5C\u4F9D\u636E\uFF0C\u8BF7\u5148\u8865\u9F50`, rows: noUtil };
   }
-  if (failed.length) {
-    const f = failed[0];
-    return { ok: false, code: "rowFailed", reason: `\u7B2C ${f.n} \u884C\u7B97\u4E0D\u51FA\u7528\u91CF\uFF1A${f.reason}`, rows: failed.map((x) => x.n) };
+  if (failed2.length) {
+    const f2 = failed2[0];
+    return { ok: false, code: "rowFailed", reason: `\u7B2C ${f2.n} \u884C\u7B97\u4E0D\u51FA\u7528\u91CF\uFF1A${f2.reason}`, rows: failed2.map((x) => x.n) };
   }
   if (!(rowCount > 0) || !(baseSum > 0)) {
     return { ok: false, code: "empty", reason: "\u8FD9\u6279\u884C\u6CA1\u6709\u53EF\u8BA1\u5165\u7684\u7528\u91CF\uFF08\u90FD\u4E3A\u7A7A\u884C\u6216\u6570\u91CF\u4E3A 0\uFF09" };
@@ -2507,75 +3051,1115 @@ function solveFromLedger(ledger, current, usage) {
   return { ok: true, util: baseSum / usage, baseSum, rowCount, specMissingRows };
 }
 
-// src/app/editor/business/layout/materialRules.ts
-var REMARK_DEFAULTS = {
-  \u73AF\u4FDD\u677F\u6750: { v1: 1220, v2: 2440 },
-  \u5C01\u677F: { v1: 1920, v2: 920 },
-  \u5939\u677F: { v1: 1920, v2: 920 },
-  \u6728\u65B9: { v1: 2e3 },
-  \u5934\u5C42\u725B\u76AE: { v1: 95 },
-  \u4EBA\u9020\u9769: { v1: 1.4 },
-  \u5E03\u7C7B: { v1: 1.42 },
-  \u8F85\u5E03: { v1: 1.55 },
-  \u5377\u68C9: { v1: 2.16 },
-  \u5305\u88C5\u7EB8: { v1: 2.16 },
-  \u4E1D\u68C9: { v1: 2.16 },
-  /* ② 内联默认值（materials[] 块内，不是全局表）*/
-  \u6D77\u7EF5: { v1: 1500 },
-  \u4E73\u80F6: { v1: 1500 },
-  \u8BB0\u5FC6\u68C9: { v1: 1500 }
-};
-var num2 = (v) => {
-  const n = parseFloat(String(v ?? ""));
+// src/app/editor/business/layout/bucketing.ts
+function rowEntriesOf(sources) {
+  const out = [];
+  for (const s of sources) {
+    if (s.sourceKind !== "rows") continue;
+    const p = s.payload;
+    const partKey = String(p.partKey ?? "").trim();
+    out.push({ rid: String(p.rid ?? s.identity), c: (p.c ?? []).slice(), ...partKey ? { partKey } : {} });
+  }
+  return out;
+}
+function bucketRowsOf(entries, assigned) {
+  const byKey = /* @__PURE__ */ new Map();
+  const seen = /* @__PURE__ */ new Set();
+  let generic = 0;
+  for (const e of entries) {
+    const cells = e.c;
+    if (!String(cells[COL.category] ?? "").trim() && !String(cells[COL.name] ?? "").trim()) continue;
+    const category = String(cells[COL.category] ?? "").trim() || "\u672A\u5206\u7C7B";
+    const kind = resolveKindOf(category, assigned);
+    if (kind === "generic") {
+      generic += 1;
+      continue;
+    }
+    const name = String(cells[COL.name] ?? "").trim();
+    const remark = String(cells[COL.remark] ?? "");
+    const baseKind = materialKindOf(category);
+    const desc = materialDescOf(baseKind, cells, parseRemarkParams(remark, category, baseKind));
+    const key = bucketKeyOf(category, name, desc);
+    let b = byKey.get(key);
+    if (!b) {
+      b = {
+        key,
+        category,
+        name,
+        desc,
+        kind,
+        assigned: baseKind === "unknown" && kind !== "unknown",
+        method: nestMethodOf(kind),
+        spec: bucketSpecOf(kind, parseRemarkParams(remark, category, kind)),
+        entries: [],
+        rows: []
+      };
+      byKey.set(key, b);
+    }
+    b.entries.push(e);
+    if (!seen.has(`${key}\0${e.rid}`)) {
+      seen.add(`${key}\0${e.rid}`);
+      b.rows.push({ rid: e.rid, c: cells.slice() });
+    }
+  }
+  const all = [...byKey.values()].sort((a, b) => a.category.localeCompare(b.category, "zh-CN"));
+  return {
+    nest2d: all.filter((b) => b.method === "sheet" || b.method === "roll" || b.method === "hide"),
+    wood: all.filter((b) => b.method === "1d"),
+    unknown: all.filter((b) => b.kind === "unknown"),
+    generic
+  };
+}
+function woodBucketsOf(buckets) {
+  return buckets.map(({ entries: _e, ...b }) => ({
+    ...b,
+    parts: b.rows.map((r) => ({
+      rid: r.rid,
+      name: String(r.c[COL.subPart] ?? "").trim() || String(r.c[COL.name] ?? "").trim(),
+      size: String(r.c[COL.size] ?? "").trim(),
+      qty: Math.max(0, Number(r.c[COL.qty]) || 0)
+    }))
+  }));
+}
+function woodPlanRowsOf(groups) {
+  const out = [];
+  for (const g of groups) {
+    const picked = new Set(g.parts.map((p) => p.rid));
+    for (const r of g.rows) if (picked.has(r.rid)) out.push(r.c.slice());
+  }
+  return out;
+}
+
+// src/app/editor/business/layout/buckets.ts
+function filterBuckets(groups, excluded) {
+  if (!excluded || excluded.length === 0) return groups;
+  const set = new Set(excluded);
+  return groups.filter((g) => !set.has(g.key));
+}
+function isExcluded(excluded, key) {
+  return (excluded ?? []).includes(key);
+}
+function pickRows(groups, selection) {
+  if (!selection || Object.keys(selection).length === 0) return groups;
+  return groups.map((g) => {
+    const list = selection[g.key];
+    if (!Array.isArray(list)) return g;
+    const set = new Set(list);
+    const parts = g.parts.filter((p) => set.has(p.rid));
+    if (parts.length === g.parts.length) return g;
+    return { ...g, parts };
+  });
+}
+function participatingOf(groups, biz) {
+  const visible = filterBuckets(groups, biz?.excludedBuckets);
+  return {
+    visible,
+    picked: pickRows(visible, biz?.rowSelection),
+    excluded: groups.filter((g) => isExcluded(biz?.excludedBuckets, g.key))
+  };
+}
+
+// src/app/editor/business/contour/algo/autoAlign.ts
+var MIN_RECT_STEP_DEG = 0.25;
+var FINE_STEP_DEG = 0.01;
+function minAreaRect(poly, stepDeg = MIN_RECT_STEP_DEG) {
+  if (!poly || poly.length < 3) return null;
+  const step = Math.max(1, Math.floor(poly.length / 200));
+  const sampled = poly.filter((_, i) => i % step === 0);
+  let bestArea = Infinity;
+  let best = null;
+  for (let angle = 0; angle < 90; angle += stepDeg) {
+    const rad = angle * Math.PI / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of sampled) {
+      const rx = p.x * cos - p.y * sin;
+      const ry = p.x * sin + p.y * cos;
+      if (rx < minX) minX = rx;
+      if (rx > maxX) maxX = rx;
+      if (ry < minY) minY = ry;
+      if (ry > maxY) maxY = ry;
+    }
+    const w = maxX - minX;
+    const h = maxY - minY;
+    const area = w * h;
+    if (area < bestArea) {
+      bestArea = area;
+      const cxRot = (minX + maxX) / 2;
+      const cyRot = (minY + maxY) / 2;
+      best = {
+        cx: cxRot * cos + cyRot * sin,
+        cy: -cxRot * sin + cyRot * cos,
+        width: w,
+        height: h,
+        angle
+      };
+    }
+  }
+  return best;
+}
+function refineMinAreaAngle(poly, angleDeg, spanDeg = MIN_RECT_STEP_DEG, stepDeg = FINE_STEP_DEG) {
+  if (!poly || poly.length < 3) return angleDeg;
+  const norm = (a) => (a % 90 + 90) % 90;
+  const step = Math.max(1, Math.floor(poly.length / 200));
+  const sampled = step > 1 ? poly.filter((_, i) => i % step === 0) : poly;
+  const areaAt = (deg) => {
+    const rad = deg * Math.PI / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of sampled) {
+      const rx = p.x * cos - p.y * sin;
+      const ry = p.x * sin + p.y * cos;
+      if (rx < minX) minX = rx;
+      if (rx > maxX) maxX = rx;
+      if (ry < minY) minY = ry;
+      if (ry > maxY) maxY = ry;
+    }
+    return (maxX - minX) * (maxY - minY);
+  };
+  const base = norm(angleDeg);
+  let best = base;
+  let bestArea = areaAt(base);
+  for (let d = -spanDeg; d <= spanDeg + 1e-9; d += stepDeg) {
+    const a = norm(base + d);
+    const area = areaAt(a);
+    if (area < bestArea - 1e-9) {
+      bestArea = area;
+      best = a;
+    }
+  }
+  return best;
+}
+function minAreaRectRefined(poly) {
+  const coarse = minAreaRect(poly);
+  if (!coarse) return null;
+  const angle = refineMinAreaAngle(poly, coarse.angle);
+  const rad = angle * Math.PI / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of poly) {
+    const rx = p.x * cos - p.y * sin;
+    const ry = p.x * sin + p.y * cos;
+    if (rx < minX) minX = rx;
+    if (rx > maxX) maxX = rx;
+    if (ry < minY) minY = ry;
+    if (ry > maxY) maxY = ry;
+  }
+  const cxRot = (minX + maxX) / 2;
+  const cyRot = (minY + maxY) / 2;
+  return {
+    cx: cxRot * cos + cyRot * sin,
+    cy: -cxRot * sin + cyRot * cos,
+    width: maxX - minX,
+    height: maxY - minY,
+    angle
+  };
+}
+
+// src/app/editor/business/contour/algo/bezier-utils.ts
+var HANDLE_EPS = 1e-6;
+function hasHandle(v) {
+  return !!v && Math.hypot(v.x, v.y) > HANDLE_EPS;
+}
+function subdivideBezierCurve(p0, cp1, cp2, p1, segments = 20) {
+  const points = [];
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const t1 = 1 - t;
+    const x = t1 ** 3 * p0.x + 3 * t1 ** 2 * t * cp1.x + 3 * t1 * t ** 2 * cp2.x + t ** 3 * p1.x;
+    const y = t1 ** 3 * p0.y + 3 * t1 ** 2 * t * cp1.y + 3 * t1 * t ** 2 * cp2.y + t ** 3 * p1.y;
+    points.push({ x, y });
+  }
+  return points;
+}
+function bezierContourToPolyline(contour, segmentsPerCurve = 20) {
+  if (contour.length < 2) {
+    return contour.map((p) => ({ x: p.x, y: p.y }));
+  }
+  const result = [];
+  for (let i = 0; i < contour.length; i++) {
+    const curr = contour[i];
+    const next = contour[(i + 1) % contour.length];
+    if (hasHandle(curr.cpOut) || hasHandle(next.cpIn)) {
+      const cp1 = hasHandle(curr.cpOut) ? { x: curr.x + curr.cpOut.x, y: curr.y + curr.cpOut.y } : { x: curr.x, y: curr.y };
+      const cp2 = hasHandle(next.cpIn) ? { x: next.x + next.cpIn.x, y: next.y + next.cpIn.y } : { x: next.x, y: next.y };
+      const subdivided = subdivideBezierCurve(
+        { x: curr.x, y: curr.y },
+        cp1,
+        cp2,
+        { x: next.x, y: next.y },
+        segmentsPerCurve
+      );
+      result.push(...subdivided.slice(0, -1));
+    } else {
+      result.push({ x: curr.x, y: curr.y });
+    }
+  }
+  return result;
+}
+
+// src/app/editor/business/contour/algo/pathModel.ts
+var COINCIDENCE_EPS = 1e-8;
+var HANDLE_EPS2 = 1e-6;
+function hasHandle2(v) {
+  return !!v && Math.hypot(v.x, v.y) > HANDLE_EPS2;
+}
+function isCoincident(a, b) {
+  return Math.abs(a.x - b.x) < COINCIDENCE_EPS && Math.abs(a.y - b.y) < COINCIDENCE_EPS;
+}
+function anchorsToCommands(anchors, closed) {
+  if (anchors.length === 0) return [];
+  const cmds = [{ command: "move-to", params: { x: anchors[0].x, y: anchors[0].y } }];
+  const push = (a, b) => {
+    const aOut = hasHandle2(a.cpOut);
+    const bIn = hasHandle2(b.cpIn);
+    if (!aOut && !bIn) {
+      cmds.push({ command: "line-to", params: { x: b.x, y: b.y } });
+      return;
+    }
+    cmds.push({
+      command: "curve-to",
+      params: {
+        x: b.x,
+        y: b.y,
+        c1x: aOut ? a.x + a.cpOut.x : a.x,
+        c1y: aOut ? a.y + a.cpOut.y : a.y,
+        c2x: bIn ? b.x + b.cpIn.x : b.x,
+        c2y: bIn ? b.y + b.cpIn.y : b.y
+      }
+    });
+  };
+  for (let i = 1; i < anchors.length; i++) push(anchors[i - 1], anchors[i]);
+  const last = anchors[anchors.length - 1];
+  const first = anchors[0];
+  if (closed && !isCoincident(last, first)) push(last, first);
+  return cmds;
+}
+function sampleCommands(cmds, perSegment = 20) {
+  const out = [];
+  let cur = null;
+  for (const c of cmds) {
+    if (c.command === "move-to") {
+      cur = { x: c.params.x, y: c.params.y };
+      out.push(cur);
+      continue;
+    }
+    if (c.command === "line-to") {
+      cur = { x: c.params.x, y: c.params.y };
+      out.push(cur);
+      continue;
+    }
+    const p0 = cur ?? { x: c.params.c1x, y: c.params.c1y };
+    const c1 = { x: c.params.c1x, y: c.params.c1y };
+    const c2 = { x: c.params.c2x, y: c.params.c2y };
+    const p3 = { x: c.params.x, y: c.params.y };
+    const n = Math.max(1, Math.floor(perSegment));
+    for (let i = 1; i <= n; i += 1) {
+      const t = i / n;
+      const mt = 1 - t;
+      const a = mt * mt * mt;
+      const b = 3 * mt * mt * t;
+      const d = 3 * mt * t * t;
+      const e = t * t * t;
+      out.push({
+        x: a * p0.x + b * c1.x + d * c2.x + e * p3.x,
+        y: a * p0.y + b * c1.y + d * c2.y + e * p3.y
+      });
+    }
+    cur = p3;
+  }
+  if (out.length > 2) {
+    const a = out[0];
+    const b = out[out.length - 1];
+    if (Math.hypot(a.x - b.x, a.y - b.y) < 1e-6) out.pop();
+  }
+  return out;
+}
+var PATH_EPS = 1e-6;
+var commandEnd = (c) => ({ x: c.params.x, y: c.params.y });
+var pointsEqual = (a, b) => Math.abs(a.x - b.x) < PATH_EPS && Math.abs(a.y - b.y) < PATH_EPS;
+function isCommandsClosed(cmds) {
+  if (cmds.length === 0) return false;
+  let start = null;
+  for (const c of cmds) if (c.command === "move-to") start = commandEnd(c);
+  if (!start) return false;
+  const end = commandEnd(cmds[cmds.length - 1]);
+  return pointsEqual(start, end);
+}
+function pathContentSubpaths(cmds) {
+  const out = [];
+  let start = -1;
+  for (let i = 0; i < cmds.length; i += 1) {
+    if (cmds[i].command !== "move-to") continue;
+    if (start >= 0) {
+      out.push({
+        start,
+        end: i - 1,
+        closed: pointsEqual(commandEnd(cmds[i - 1]), commandEnd(cmds[start]))
+      });
+    }
+    start = i;
+  }
+  if (start >= 0) {
+    out.push({
+      start,
+      end: cmds.length - 1,
+      closed: pointsEqual(commandEnd(cmds[cmds.length - 1]), commandEnd(cmds[start]))
+    });
+  }
+  return out;
+}
+
+// src/app/editor/business/pen/geometry.ts
+var SMOOTH_SUM_EPS = 0.5;
+function isSmoothAnchor(a) {
+  if (!hasHandle2(a.cpOut) || !hasHandle2(a.cpIn)) return false;
+  if (a.smooth !== void 0) return a.smooth;
+  return Math.abs(a.cpIn.x + a.cpOut.x) < SMOOTH_SUM_EPS && Math.abs(a.cpIn.y + a.cpOut.y) < SMOOTH_SUM_EPS;
+}
+var hasHandle3 = hasHandle2;
+function toPenAnchors(anchors) {
+  return anchors.map((a) => {
+    const cpIn = a.cpIn ? { x: a.cpIn.x, y: a.cpIn.y } : { x: 0, y: 0 };
+    const cpOut = a.cpOut ? { x: a.cpOut.x, y: a.cpOut.y } : { x: 0, y: 0 };
+    return { x: a.x, y: a.y, cpIn, cpOut, smooth: isSmoothAnchor(a) };
+  });
+}
+function anchorsToCommands2(anchors, closed = false) {
+  if (anchors.length === 0) return [];
+  return anchorsToCommands(toPenAnchors(anchors), closed);
+}
+function moveTo(p) {
+  return { command: "move-to", params: { x: p.x, y: p.y } };
+}
+function lineTo(p) {
+  return { command: "line-to", params: { x: p.x, y: p.y } };
+}
+function curveTo(p, c1, c2) {
+  return { command: "curve-to", params: { x: p.x, y: p.y, c1x: c1.x, c1y: c1.y, c2x: c2.x, c2y: c2.y } };
+}
+
+// src/app/editor/business/pen/corners.ts
+var DU = 1e-6;
+function computeCorners(points, radius) {
+  const n = points.length;
+  return points.map((p, i) => {
+    const prev = points[(i - 1 + n) % n];
+    const next = points[(i + 1) % n];
+    const enterIsStraight = !hasHandle3(prev.cpOut) && !hasHandle3(p.cpIn);
+    const leaveIsStraight = !hasHandle3(p.cpOut) && !hasHandle3(next.cpIn);
+    if (!enterIsStraight || !leaveIsStraight) {
+      return { incoming: p, outgoing: p, rounded: false };
+    }
+    const lenPrev = Math.hypot(prev.x - p.x, prev.y - p.y);
+    const lenNext = Math.hypot(next.x - p.x, next.y - p.y);
+    if (lenPrev <= DU || lenNext <= DU) {
+      return { incoming: p, outgoing: p, rounded: false };
+    }
+    const toPrev = { x: (prev.x - p.x) / lenPrev, y: (prev.y - p.y) / lenPrev };
+    const toNext = { x: (next.x - p.x) / lenNext, y: (next.y - p.y) / lenNext };
+    const dot = Math.max(-1, Math.min(1, toPrev.x * toNext.x + toPrev.y * toNext.y));
+    const angle = Math.acos(dot);
+    const tanHalf = Math.tan(angle / 2);
+    if (angle <= DU || Math.abs(Math.PI - angle) <= DU || tanHalf <= DU) {
+      return { incoming: p, outgoing: p, rounded: false };
+    }
+    const tangent = Math.min(radius / tanHalf, lenPrev * 0.49, lenNext * 0.49);
+    if (tangent <= DU) {
+      return { incoming: p, outgoing: p, rounded: false };
+    }
+    return {
+      /* 源码 L26647-26654：朝两个邻点各退 tangent */
+      incoming: { x: p.x + toPrev.x * tangent, y: p.y + toPrev.y * tangent },
+      outgoing: { x: p.x + toNext.x * tangent, y: p.y + toNext.y * tangent },
+      rounded: true
+    };
+  });
+}
+function roundedCornerCommands(points, closed, radius) {
+  if (!closed || points.length < 3 || !Number.isFinite(radius) || radius <= 0) {
+    return anchorsToCommands2(points, closed);
+  }
+  const n = points.length;
+  const corners = computeCorners(points, radius);
+  const out = [];
+  out.push(moveTo(corners[0].outgoing));
+  for (let i = 0; i < n; i += 1) {
+    const nextIdx = (i + 1) % n;
+    const cur = points[i];
+    const nxt = points[nextIdx];
+    const curCorner = corners[i];
+    const nextCorner = corners[nextIdx];
+    if (curCorner.rounded || nextCorner.rounded) {
+      out.push(lineTo(nextCorner.incoming));
+    } else {
+      const c1 = hasHandle3(cur.cpOut) ? { x: cur.x + (cur.cpOut?.x ?? 0), y: cur.y + (cur.cpOut?.y ?? 0) } : null;
+      const c2 = hasHandle3(nxt.cpIn) ? { x: nxt.x + (nxt.cpIn?.x ?? 0), y: nxt.y + (nxt.cpIn?.y ?? 0) } : null;
+      if (c1 || c2) {
+        out.push(curveTo(nxt, c1 || cur, c2 || nxt));
+      } else {
+        out.push(lineTo(nxt));
+      }
+    }
+    if (nextCorner.rounded) {
+      const c1 = {
+        x: nextCorner.incoming.x + (nxt.x - nextCorner.incoming.x) * (2 / 3),
+        y: nextCorner.incoming.y + (nxt.y - nextCorner.incoming.y) * (2 / 3)
+      };
+      const c2 = {
+        x: nextCorner.outgoing.x + (nxt.x - nextCorner.outgoing.x) * (2 / 3),
+        y: nextCorner.outgoing.y + (nxt.y - nextCorner.outgoing.y) * (2 / 3)
+      };
+      out.push(curveTo(nextCorner.outgoing, c1, c2));
+    }
+  }
+  return out;
+}
+
+// src/app/editor/business/contour/algo/d3-contour-lite.ts
+var e10 = Math.sqrt(50);
+var e5 = Math.sqrt(10);
+var e2 = Math.sqrt(2);
+
+// src/app/editor/business/contour/algo/aiRead.ts
+var C_CAT = 0;
+var C_NAME = 1;
+var C_SUB = 2;
+var C_SIZE = 3;
+var C_QTY = 4;
+function parseSizeNums(text) {
+  const main = String(text || "").split("\u7A7A")[0].replace(/[（(][^)）]*[)）]/g, " ").replace(/(厘米|毫米|cm|mm)/gi, " ").replace(/[×✕✖╳＊Xx]/g, "*").replace(/[、，,／/]/g, "*");
+  const m = main.match(/(\d+(?:\.\d+)?)\s*(?:\*|\s)\s*(\d+(?:\.\d+)?)/);
+  return m ? [parseFloat(m[1]), parseFloat(m[2])] : null;
+}
+function parseQty(v) {
+  const n = parseInt(String(v ?? "").replace(/[^\d]/g, ""), 10);
+  return Number.isFinite(n) && n > 0 ? n : 1;
+}
+function regularSizeText(text) {
+  return String(text || "").split("\u7A7A")[0].replace(/[\s、，,]+$/g, "").replace(/[*×✕✖╳＊／/]+$/g, "").trim();
+}
+function toMm(value, unit) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round((unit === "mm" ? n : n * 10) * 100) / 100;
+}
+function buildApplyPatch(input) {
+  const patch = {};
+  const name = String(input?.name || "").trim();
+  const sub = String(input?.subName || "").trim();
+  const label = sub || name;
+  if (label) patch.label = label;
+  if (name) patch.partName = name;
+  const category = String(input?.category || "").trim();
+  if (category) patch.partCategory = category;
+  const rowId = String(input?.rowId || "").trim();
+  if (rowId) patch.partRowId = rowId;
+  const size = regularSizeText(input?.sizeText || "");
+  if (size) patch.sizeText = size;
+  const hint = String(input?.hint || "").trim();
+  if (hint) patch.sizeHint = hint;
+  const sizeOnly = input?.sizeOnly === true;
+  if (sizeOnly) {
+    const numsOnly = parseSizeNums(input?.sizeText || "");
+    if (numsOnly && numsOnly[0] > 0 && numsOnly[1] > 0) {
+      const u = input?.unit === "mm" ? "mm" : "cm";
+      patch.physicalWidth = toMm(numsOnly[0], u);
+      patch.physicalHeight = toMm(numsOnly[1], u);
+    }
+    return patch;
+  }
+  const unit = input?.unit === "mm" ? "mm" : "cm";
+  const nums = parseSizeNums(input?.sizeText || "");
+  if (nums && nums[0] > 0 && nums[1] > 0) {
+    patch.physicalWidth = toMm(nums[0], unit);
+    patch.physicalHeight = toMm(nums[1], unit);
+  }
+  patch.copyCount = parseQty(input?.qty);
+  return patch;
+}
+
+// src/app/editor/business/contour/algo/box.ts
+var clamp01 = (value) => Math.min(1, Math.max(0, value));
+function normalizeBox2(raw) {
+  if (!Array.isArray(raw) || raw.length < 4) return null;
+  const nums = raw.slice(0, 4).map(Number);
+  if (nums.some((n) => !Number.isFinite(n))) return null;
+  let [x0, y0, x1, y1] = nums;
+  if (x1 < x0 || y1 < y0) {
+    x1 = x0 + Math.abs(x1);
+    y1 = y0 + Math.abs(y1);
+  }
+  const r4 = (v) => Math.round(v * 1e4) / 1e4;
+  const box = [r4(clamp01(x0)), r4(clamp01(y0)), r4(clamp01(x1)), r4(clamp01(y1))];
+  if (box[2] - box[0] <= 0 || box[3] - box[1] <= 0) return null;
+  return box;
+}
+
+// src/app/editor/business/contour/algo/autoFillRun.ts
+function rowToPart(row, bbox2, idx, unit = "cm", rowId = "") {
+  const r = Array.isArray(row) ? row : [];
+  const name = String(r[C_NAME] || "").trim();
+  return {
+    idx,
+    row: r,
+    // ★ 用料表**行身份**（rid）：从交接一路带到这里 —— 导出时用它把「轮廓 ↔ 用料表行」绑死。
+    //   为什么不能用名称：用料表里的名称会被用户改（实测：9MM夹板 → 8MM），一改就断。
+    rowId: String(rowId || ""),
+    name,
+    // 物料名称
+    category: String(r[C_CAT] || "").trim(),
+    // 物料类别（导出文件名模板变量用）
+    subName: String(r[C_SUB] || "").trim() || name,
+    // 子部件名称（空则退回物料名称）
+    sizeText: regularSizeText(String(r[C_SIZE] || "").trim()),
+    // 常规尺寸（去掉"空…"挖空段）
+    unit,
+    qty: parseQty(r[C_QTY]),
+    bbox: normalizeBox2(bbox2),
+    confidence: null
+    // 不再调模型，没有置信度这个概念（配对用不上）
+  };
+}
+function rowsToParts({ rows = [], boxes = [], rowIds = [], unit = "cm" } = {}) {
+  return (Array.isArray(rows) ? rows : []).map((row, i) => rowToPart(row, boxes?.[i], i, unit, rowIds?.[i] || ""));
+}
+
+// src/app/editor/business/contour/writeback.ts
+function contourIsClosed(contour) {
+  const cmds = contour?._pathContent;
+  if (Array.isArray(cmds) && cmds.length > 0) return isCommandsClosed(cmds);
+  return true;
+}
+
+// src/app/editor/business/contour/export/geometry.ts
+var EXPORT_SAMPLES_PER_CURVE = 20;
+var finite = (v) => {
+  const n = Number(v);
   return Number.isFinite(n) ? n : 0;
 };
-function parenthesisContent(remark) {
-  const s = String(remark ?? "");
-  const m = s.match(/[（(]([^（）()]*)[）)]/);
-  return m ? m[1] : "";
-}
-function parseRemarkParams(remark, category) {
-  const text = parenthesisContent(remark);
-  const nums = text.match(/\d+(\.\d+)?/g) ?? [];
-  const d = REMARK_DEFAULTS[String(category ?? "").trim()] ?? {};
-  const v1 = nums.length > 0 ? parseFloat(nums[0] ?? "") : 0;
-  const v2 = nums.length > 1 ? parseFloat(nums[1] ?? "") : 0;
-  return { v1: v1 || d.v1 || 0, v2: v2 || d.v2 || 0, text };
-}
-function materialKindOf(category) {
-  const c = String(category ?? "").trim();
-  if (/板材|封板|夹板/.test(c)) return "board";
-  if (/海绵|乳胶|记忆棉/.test(c)) return "sponge";
-  if (/头层牛皮/.test(c)) return "leather";
-  if (/人造革|布类|辅布/.test(c)) return "fabric";
-  if (c === "\u6728\u65B9") return "wood";
-  return "generic";
-}
-function isNestable2D(kind) {
-  return kind === "board" || kind === "sponge" || kind === "leather" || kind === "fabric";
-}
-function splitSize2(size) {
-  return String(size ?? "").replace(/\s/g, "").split(/[*×/]/);
-}
-function materialDescOf(kind, row, ph) {
-  const seg = splitSize2(String(row[COL.size] ?? ""));
-  const widCm = num2(seg[1]);
-  const thickCm = num2(seg[2]);
-  if (kind === "board") {
-    const nameStr = String(row[COL.name] ?? "");
-    const withUnit = [...nameStr.matchAll(/(\d+(?:\.\d+)?)\s*(?:mm|毫米|厘(?!米))/gi)];
-    const thick = withUnit.length ? parseFloat(withUnit[withUnit.length - 1][1] ?? "0") || 0 : parseFloat(nameStr.match(/\d+(\.\d+)?/)?.[0] ?? "") || 0;
-    return [ph.v1, ph.v2, thick].filter((x) => String(x ?? "") !== "").join("*");
+function outlinePixelsOf(c, samplesPerCurve = EXPORT_SAMPLES_PER_CURVE) {
+  const points = c.points ?? [];
+  const closed = contourIsClosed(c);
+  const r = finite(c.cornerRadius);
+  if (r > 0 && closed && points.length >= 3) {
+    const cmds2 = roundedCornerCommands(points, true, r);
+    return sampleCommands(cmds2, samplesPerCurve);
   }
-  if (kind === "sponge") return `2000*${ph.v1}*${thickCm * 10}`;
-  if (kind === "wood") return `${ph.v1}*${widthOrZero(widCm) * 10}*${thickCm * 10}`;
-  return String(ph.text ?? "").trim();
+  const cmds = c._pathContent;
+  if (Array.isArray(cmds) && cmds.length > 0) {
+    const subs = pathContentSubpaths(cmds);
+    if (subs.length > 0) return sampleCommands(cmds.slice(subs[0].start, subs[0].end + 1), samplesPerCurve);
+  }
+  return bezierContourToPolyline(points, samplesPerCurve);
 }
-function widthOrZero(w) {
-  return Number.isFinite(w) ? w : 0;
+function holePixelsOf(c, samplesPerCurve = EXPORT_SAMPLES_PER_CURVE) {
+  const holes = c.holes ?? [];
+  return holes.filter((h) => Array.isArray(h) && h.length >= 3).map((h) => bezierContourToPolyline(h, samplesPerCurve));
 }
-function bucketKeyOf(category, name, desc) {
-  return [category, name, desc].map((x) => String(x ?? "").trim()).join("|");
+function signedArea2(pts) {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    s += a.x * b.y - b.x * a.y;
+  }
+  return s / 2;
+}
+function bbox(pts) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY };
+}
+function centroidOf(pts) {
+  let a = 0, cx = 0, cy = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p1 = pts[i];
+    const p2 = pts[(i + 1) % pts.length];
+    const cross = p1.x * p2.y - p2.x * p1.y;
+    a += cross;
+    cx += (p1.x + p2.x) * cross;
+    cy += (p1.y + p2.y) * cross;
+  }
+  a /= 2;
+  if (Math.abs(a) > 1e-12) return { x: cx / (6 * a), y: cy / (6 * a) };
+  const b = bbox(pts);
+  return { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
+}
+function rectifyPixels(px) {
+  if (px.length < 3) return null;
+  const rect = minAreaRectRefined(px);
+  if (!rect) return null;
+  const rad = finite(rect.angle) * Math.PI / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const rotate = (p) => {
+    const dx = p.x - rect.cx;
+    const dy = p.y - rect.cy;
+    return { x: dx * cos - dy * sin, y: dx * sin + dy * cos };
+  };
+  const box = bbox(px.map(rotate));
+  if (!(box.w > 0) || !(box.h > 0)) return null;
+  return { rotate, box };
+}
+var SIZE_TOL_RATIO = 0.02;
+var SIZE_TOL_MM = 3;
+function sizeTolMm(refMm) {
+  return Math.max(Math.abs(refMm) * SIZE_TOL_RATIO, SIZE_TOL_MM);
+}
+function checkSize(wMm, hMm, ref) {
+  const geomLong = Math.max(wMm, hMm);
+  const geomShort = Math.min(wMm, hMm);
+  const refLong = Math.max(ref.wMm, ref.hMm);
+  const refShort = Math.min(ref.wMm, ref.hMm);
+  const diffLong = geomLong - refLong;
+  const diffShort = geomShort - refShort;
+  const longOk = Math.abs(diffLong) <= sizeTolMm(refLong) + 1e-9;
+  const shortOk = Math.abs(diffShort) <= sizeTolMm(refShort) + 1e-9;
+  return { geomLong, geomShort, refLong, refShort, diffLong, diffShort, longOk, shortOk, ok: longOk && shortOk, from: ref.from };
+}
+function cardSizeRefOf(c) {
+  const w = finite(c.physicalWidth);
+  const h = finite(c.physicalHeight);
+  return w > 0 && h > 0 ? { wMm: w, hMm: h, from: "card" } : null;
+}
+function scaleMmPerPxOf(opts, pxLong) {
+  const mmPerPx = finite(opts.mmPerPx);
+  if (mmPerPx > 0) return { k: mmPerPx, from: "calibration" };
+  const ref = opts.ref ?? null;
+  if (!ref || !(typeof pxLong === "number" && pxLong > 0)) return null;
+  const k = Math.max(ref.wMm, ref.hMm) / pxLong;
+  return k > 0 ? { k, from: ref.from } : null;
+}
+function partShapeOf(c, opts = {}) {
+  const samplesPerCurve = opts.samplesPerCurve ?? EXPORT_SAMPLES_PER_CURVE;
+  const outerPx = outlinePixelsOf(c, samplesPerCurve);
+  if (outerPx.length < 3) return { ok: false, reason: "noGeometry" };
+  const ref = opts.ref === void 0 ? cardSizeRefOf(c) : opts.ref;
+  if (!(finite(opts.mmPerPx) > 0) && !ref) return { ok: false, reason: "uncalibrated" };
+  const rectified = rectifyPixels(outerPx);
+  if (!rectified) return { ok: false, reason: "degenerate" };
+  const { rotate, box: rb } = rectified;
+  const scaled = scaleMmPerPxOf({ mmPerPx: opts.mmPerPx, ref }, Math.max(rb.w, rb.h));
+  if (!scaled) return { ok: false, reason: "uncalibrated" };
+  const { k, from: scaleFrom } = scaled;
+  const longAlongX = !(ref && ref.hMm > ref.wMm);
+  const rectWLonger = rb.w >= rb.h;
+  const ccx = (rb.minX + rb.maxX) / 2;
+  const ccy = (rb.minY + rb.maxY) / 2;
+  const map = (p) => {
+    const q = rotate(p);
+    const rx = (q.x - ccx) * k;
+    const ry = (q.y - ccy) * k;
+    const [fx, fy] = rectWLonger === longAlongX ? [rx, ry] : [-ry, rx];
+    return { x: fx, y: -fy };
+  };
+  const outerMm = outerPx.map(map);
+  const ob = bbox(outerMm);
+  const shift = (p) => ({ x: p.x - ob.minX, y: p.y - ob.minY });
+  const outer = outerMm.map(shift);
+  if (signedArea2(outer) < 0) outer.reverse();
+  const holes = holePixelsOf(c, samplesPerCurve).map((h) => {
+    const pts = h.map((p) => shift(map(p)));
+    if (signedArea2(pts) > 0) pts.reverse();
+    return pts;
+  });
+  return {
+    ok: true,
+    shape: {
+      outer,
+      holes,
+      wMm: ob.w,
+      hMm: ob.h,
+      areaMm2: Math.abs(signedArea2(outer)),
+      centroid: centroidOf(outer),
+      scaleFrom,
+      check: ref ? checkSize(ob.w, ob.h, ref) : null
+    }
+  };
+}
+
+// src/app/editor/business/rowParts.ts
+var cell = (row, col) => String(row.c?.[col] ?? "").trim();
+var sameIdentityCells = (a, b) => cell(a, COL.name) === cell(b, COL.name) && cell(a, COL.subPart) === cell(b, COL.subPart) && cell(a, COL.size) === cell(b, COL.size);
+var boxKeyOf = (row) => {
+  const box = normalizeBox2(row.box);
+  return box ? box.join(",") : "";
+};
+var isUserMadeRow = (row) => row.rid.startsWith(USER_ROW_PREFIX) || (rowIdOf(row.src) ?? "").startsWith(USER_ROW_PREFIX);
+function rowPartsOf(rows) {
+  const byRid = new Map(rows.map((r) => [r.rid, r]));
+  const out = /* @__PURE__ */ new Map();
+  const earlier = [];
+  for (const row of rows) {
+    const own = { partKey: row.rid, inferred: false, boxBorrowed: false };
+    let info = own;
+    const splitOf = String(row.splitOf ?? "").trim();
+    if (splitOf && splitOf !== row.rid) {
+      const root = byRid.get(splitOf);
+      if (root) {
+        info = sameIdentityCells(row, root) ? { partKey: out.get(root.rid)?.partKey ?? root.rid, inferred: false, boxBorrowed: false } : own;
+      } else {
+        const sibling = earlier.find((r) => String(r.splitOf ?? "") === splitOf);
+        info = !sibling || sameIdentityCells(row, sibling) ? { partKey: splitOf, inferred: false, boxBorrowed: false } : own;
+      }
+    } else if (!splitOf && isUserMadeRow(row)) {
+      const key = boxKeyOf(row);
+      const twin = key ? earlier.find((r) => boxKeyOf(r) === key && sameIdentityCells(r, row)) : void 0;
+      if (twin) info = { partKey: out.get(twin.rid)?.partKey ?? twin.rid, inferred: true, boxBorrowed: false };
+    }
+    out.set(row.rid, info);
+    earlier.push(row);
+  }
+  const byBox = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    const key = boxKeyOf(row);
+    if (!key) continue;
+    const list = byBox.get(key);
+    if (list) list.push(row);
+    else byBox.set(key, [row]);
+  }
+  for (const group of byBox.values()) {
+    if (group.length < 2) continue;
+    const owner = group.find((r) => !isUserMadeRow(r)) ?? group[0];
+    for (const row of group) {
+      if (row === owner || !isUserMadeRow(row)) continue;
+      const info = out.get(row.rid);
+      if (!info || info.partKey !== row.rid) continue;
+      out.set(row.rid, { ...info, boxBorrowed: true });
+    }
+  }
+  return out;
+}
+
+// src/app/editor/business/contour/row-binding.ts
+var ROW_UNIT = "cm";
+function rowSizeRefOf(cells) {
+  const part = rowsToParts({ rows: [Array.isArray(cells) ? [...cells] : []] })[0];
+  const p = buildApplyPatch({ sizeText: part?.sizeText ?? "", unit: ROW_UNIT, sizeOnly: true });
+  const w = Number(p.physicalWidth) || 0;
+  const h = Number(p.physicalHeight) || 0;
+  return w > 0 && h > 0 ? { wMm: w, hMm: h, from: "row" } : null;
+}
+
+// src/app/editor/business/layout/model.ts
+function foreignContoursOf(bound, rowKeys, hasRows) {
+  if (!hasRows) return [];
+  const byNode = /* @__PURE__ */ new Map();
+  for (const b of bound) if (!rowKeys.has(b.rid)) byNode.set(b.nodeId, (byNode.get(b.nodeId) ?? 0) + 1);
+  return [...byNode].map(([nodeId, count]) => ({ nodeId, count }));
+}
+function candidatesOf(index, rid, partKey, idOf) {
+  const all = [...index.get(rid) ?? [], ...partKey && partKey !== rid ? index.get(partKey) ?? [] : []];
+  return all.filter((g, i) => all.findIndex((x) => idOf(x) === idOf(g)) === i);
+}
+function layoutModelFromSources(rowSources, geoSources, selfBiz) {
+  const dxfByRid = /* @__PURE__ */ new Map();
+  const geoByRid = /* @__PURE__ */ new Map();
+  const boundContours = [];
+  let sawDxf = false;
+  let sawContour = false;
+  let unboundContours = 0;
+  const hiddenRids = /* @__PURE__ */ new Set();
+  const pendingDxf = [];
+  for (const s of geoSources) {
+    if (s.sourceKind === "dxf") {
+      const payload = s.payload;
+      let waiting2 = false;
+      for (const part of payload.parts ?? []) {
+        const rid = String(part?.rid ?? "").trim();
+        const points = part?.points;
+        const loading = points === null;
+        if (!rid || !loading && (!Array.isArray(points) || points.length < 3)) continue;
+        if (loading) waiting2 = true;
+        const list = dxfByRid.get(rid) ?? [];
+        list.push({
+          id: `dxf:${s.fromNodeId}:${s.identity}:${rid}`,
+          label: String(part?.label ?? "").trim() || rid,
+          points: loading ? null : points,
+          ...part?.digest ? { digest: String(part.digest) } : {}
+        });
+        dxfByRid.set(rid, list);
+      }
+      if (waiting2 && payload.path) pendingDxf.push({ path: String(payload.path), fileName: String(payload.fileName ?? "") });
+      if ((payload.parts ?? []).length) sawDxf = true;
+    } else if (s.sourceKind === "parts") {
+      const payload = s.payload;
+      const mmPerPx = Number(payload.mmPerPx) || 0;
+      let unboundHere = 0;
+      let seen = 0;
+      for (const c of payload.contours ?? []) {
+        if (!c) continue;
+        const rid = String(c.partRowId ?? "").trim();
+        if (c.visible === false) {
+          if (rid) hiddenRids.add(rid);
+          continue;
+        }
+        if (!Array.isArray(c.points) || c.points.length < 3) continue;
+        seen += 1;
+        if (rid) {
+          const list = geoByRid.get(rid) ?? [];
+          list.push({ contour: c, mmPerPx });
+          geoByRid.set(rid, list);
+          boundContours.push({ nodeId: s.fromNodeId, rid });
+        }
+        if (!rid) unboundHere += 1;
+      }
+      unboundContours += unboundHere;
+      if (seen) sawContour = true;
+    }
+  }
+  const geometryPick = selfBiz?.geometryPick ?? {};
+  const partOverrides = selfBiz?.partOverrides ?? {};
+  const rowKeys = /* @__PURE__ */ new Set();
+  const entries = rowEntriesOf(rowSources);
+  const hasRows = entries.length > 0;
+  for (const e of entries) {
+    rowKeys.add(e.rid);
+    if (e.partKey) rowKeys.add(e.partKey);
+  }
+  const bucketing = bucketRowsOf(entries, selfBiz?.materialKinds);
+  const groups = /* @__PURE__ */ new Map();
+  for (const bucket of bucketing.nest2d)
+    for (const entry of bucket.entries) {
+      const cells = entry.c;
+      const rid = entry.rid;
+      const partKey = entry.partKey ?? "";
+      const key = bucket.key;
+      const partName = String(cells[COL.subPart] ?? "").trim();
+      const size = String(cells[COL.size] ?? "").trim();
+      const qty = Math.max(1, Math.round(Number(cells[COL.qty]) || 1));
+      const contourCands = candidatesOf(geoByRid, rid, partKey, (g) => g.contour.id);
+      const dxfCands = contourCands.length ? [] : candidatesOf(dxfByRid, rid, partKey, (g) => g.id);
+      const options = contourCands.length ? contourCands.map((g) => ({ id: `contour:${g.contour.id}`, label: String(g.contour.label || g.contour.partName || g.contour.id) })) : dxfCands.map((g) => ({ id: g.id, label: g.label }));
+      const pickKey = partKey || rid;
+      const pickedId = options.length > 1 ? options.find((o) => o.id === geometryPick[pickKey])?.id : options[0]?.id;
+      const conflict = options.length > 1 ? { key: pickKey, options, ...pickedId ? { picked: pickedId } : {} } : void 0;
+      const byRid = contourCands.find((g) => `contour:${g.contour.id}` === pickedId);
+      const byDxf = dxfCands.find((g) => g.id === pickedId);
+      const shaped = byRid ? partShapeOf(byRid.contour, { mmPerPx: byRid.mmPerPx, ref: rowSizeRefOf(cells) }) : null;
+      const found = shaped ? shaped.ok ? { points: shaped.shape.outer.map((p) => [p.x, p.y]) } : void 0 : byDxf?.points ? { points: byDxf.points } : void 0;
+      const loading = !shaped && !!byDxf && !byDxf.points;
+      const override = partOverrides[pickKey] ?? {};
+      const hit = found && override.mirror ? { points: found.points.map(([x, y]) => [-x, y]) } : found;
+      let group = groups.get(key);
+      if (!group) {
+        const { category, desc, kind, assigned, method, spec, rows } = bucket;
+        group = { key, category, name: bucket.name, desc, kind, assigned, method, spec, parts: [], rows, totalQty: 0, missingGeo: 0 };
+        groups.set(key, group);
+      }
+      group.parts.push({
+        rid,
+        name: partName || options.find((o) => o.id === pickedId)?.label || "",
+        size,
+        qty,
+        points: hit ? hit.points : null,
+        ...shaped?.ok ? { sizeCheck: shaped.shape.check } : {},
+        ...conflict ? { conflict } : {},
+        ...loading ? { geoLoading: true, ...byDxf?.digest ? { geoDigest: byDxf.digest } : {} } : {},
+        orientation: {
+          key: pickKey,
+          ...override.rotations ? { rotations: override.rotations } : {},
+          ...override.mirror ? { mirror: true } : {}
+        },
+        ...hit || loading ? {} : {
+          missingReason: conflict && !conflict.picked ? "conflict" : shaped && !shaped.ok && shaped.reason === "uncalibrated" ? "uncalibrated" : hiddenRids.has(rid) || partKey && hiddenRids.has(partKey) ? "hidden" : sawContour ? "unbound" : "noMatch"
+        }
+      });
+      group.totalQty += qty;
+      if (!hit && !loading) group.missingGeo += 1;
+    }
+  const geometryFrom = sawDxf && sawContour ? "mixed" : sawDxf ? "dxf" : sawContour ? "contour" : "none";
+  const twoD = participatingOf([...groups.values()], selfBiz);
+  const oneD = participatingOf(woodBucketsOf(bucketing.wood), selfBiz);
+  return {
+    groups: twoD.picked,
+    /**
+     * ★ 2026-11-15：给"行勾选器"用的桶 —— 已按桶排除过滤，但**行没裁**。
+     *   ⚠ 除了勾选器，任何计算都不许消费这个字段（否则行级选择形同虚设）。
+     */
+    pickerGroups: twoD.visible,
+    excludedGroups: twoD.excluded,
+    woodGroups: oneD.picked,
+    woodPickerGroups: oneD.visible,
+    woodExcludedGroups: oneD.excluded,
+    unknownGroups: bucketing.unknown.map((b) => ({ key: b.key, category: b.category, name: b.name, desc: b.desc, rowCount: b.rows.length })),
+    skippedRows: { wood: bucketing.wood.reduce((n, b) => n + b.rows.length, 0), unnested: bucketing.generic },
+    unboundContours,
+    foreignContours: foreignContoursOf(boundContours, rowKeys, hasRows),
+    hasRows,
+    hasGeometry: sawDxf || sawContour,
+    geometryFrom,
+    pendingDxf
+  };
+}
+
+// src/app/editor/business/layout/freshness.ts
+var PARAM_LABELS = {
+  engine: "\u5F15\u64CE",
+  containerKind: "\u5BB9\u5668\u5F62\u6001",
+  binWidth: "\u5BBD / \u95E8\u5E45",
+  binLength: "\u957F",
+  spacing: "\u95F4\u9699",
+  margin: "\u8FB9\u8DDD",
+  rotations: "\u65CB\u8F6C",
+  timeLimitSec: "\u65F6\u9650",
+  sets: "\u6570\u91CF"
+};
+var VALUE_TEXT = {
+  sheet: "\u677F\u6750",
+  strip: "\u5377\u6750",
+  outline: "\u4E0D\u89C4\u5219",
+  free: "\u81EA\u7531",
+  quarter: "90\xB0",
+  half: "\u534A\u5708",
+  none: "\u56FA\u5B9A",
+  sparrow: "sparrow",
+  nestfab: "NestFab"
+};
+var valueText = (v) => VALUE_TEXT[String(v)] ?? String(v);
+function paramsSnapshotOf(params, containers) {
+  const containerKind = containers.length ? "outline" : params.containerKind;
+  const outline = containerKind === "outline";
+  return {
+    engine: params.engine,
+    containerKind,
+    binWidth: outline ? 0 : Number(params.binWidth) || 0,
+    binLength: outline || containerKind === "strip" ? 0 : Number(params.binLength) || 0,
+    spacing: Number(params.spacing) || 0,
+    margin: Number(params.margin) || 0,
+    rotations: params.rotations,
+    timeLimitSec: layoutTimeLimitSec(params),
+    sets: Number(params.sets) || 1
+  };
+}
+function containersDigestOf(containers) {
+  return containers.length ? hash32(containers.map((c) => containerDigestOf(c.points)).join("|")) : "";
+}
+function nestFingerprintOf(input) {
+  const all = input.signature ?? partsSignatureOf(input.group?.parts ?? []);
+  const sent = input.sentRids ? new Set(input.sentRids) : null;
+  const parts = {};
+  for (const rid of Object.keys(all).sort()) {
+    if (!sent || sent.has(rid) || isSkippedDigest(all[rid].g)) parts[rid] = all[rid];
+  }
+  return { v: 2, params: paramsSnapshotOf(input.params, input.containers), containers: containersDigestOf(input.containers), parts };
+}
+var waiting = (p) => !!p.geoLoading && !partSignatureOf(p);
+function resultFreshnessOf(result, current) {
+  const fp = result.inputFingerprint;
+  if (!fp || fp.v !== 1 && fp.v !== 2) return { state: "stale", reasons: ["\u8FD9\u4EFD\u7ED3\u679C\u662F\u65E7\u7248\u672C\u6392\u7684\uFF08\u6CA1\u6709\u8F93\u5165\u8BB0\u5F55\uFF09\uFF0C\u8BF7\u91CD\u6392"] };
+  if (!current.group) return { state: "stale", reasons: ["\u8FD9\u4E2A\u6876\u73B0\u5728\u6CA1\u6709\u96F6\u4EF6\u4E86\uFF08\u884C\u88AB\u5220\u3001\u6539\u4E86\u7C7B\u522B / \u540D\u79F0 / \u89C4\u683C\uFF0C\u6216\u88AB\u6392\u9664\uFF09"] };
+  const reasons = [];
+  const now = paramsSnapshotOf(current.params, current.containers);
+  const diffs = Object.keys(PARAM_LABELS).filter((k) => String(fp.params[k]) !== String(now[k])).map((k) => `${PARAM_LABELS[k]} ${valueText(fp.params[k])} \u2192 ${valueText(now[k])}`);
+  if (diffs.length) reasons.push(`\u53C2\u6570\u6539\u4E86\uFF1A${diffs.join("\u3001")}`);
+  const containersNow = fp.v === 2 ? containersDigestOf(current.containers) : legacyContainersHashOf(current.containers);
+  if (fp.containers !== containersNow) reasons.push("\u76AE\u5F20\uFF08\u5BB9\u5668\uFF09\u6362\u4E86");
+  const pending = fp.v === 2 ? partReasonsV2(fp, current.group, reasons) : legacyPartReasons(fp, result, current.group, reasons);
+  if (reasons.length) return { state: "stale", reasons };
+  if (pending) return { state: "checking", reason: `${pending} \u4E2A\u96F6\u4EF6\u7684\u51E0\u4F55\u8FD8\u5728\u52A0\u8F7D\uFF0C\u52A0\u8F7D\u5B8C\u81EA\u52A8\u6838\u5BF9` };
+  return { state: "fresh" };
+}
+function partReasonsV2(fp, group, reasons) {
+  const partByRid = new Map(group.parts.map((p) => [p.rid, p]));
+  let shape = 0;
+  let qty = 0;
+  let size = 0;
+  let orient = 0;
+  let gone = 0;
+  let noGeo = 0;
+  let pending = 0;
+  for (const [rid, was] of Object.entries(fp.parts)) {
+    const p = partByRid.get(rid);
+    if (!p) {
+      gone += 1;
+      continue;
+    }
+    const sig = partSignatureOf(p);
+    if (!sig) {
+      if (p.geoLoading) pending += 1;
+      else noGeo += 1;
+      continue;
+    }
+    if (sig.g !== was.g) shape += 1;
+    if (sig.q !== was.q) qty += 1;
+    if (sig.s !== was.s) size += 1;
+    if ((sig.o ?? "") !== (was.o ?? "")) orient += 1;
+  }
+  let added = 0;
+  for (const p of group.parts) {
+    if (p.rid in fp.parts) continue;
+    if (partSignatureOf(p)) added += 1;
+    else if (p.geoLoading) pending += 1;
+  }
+  if (shape) reasons.push(`\u96F6\u4EF6\u5F62\u72B6\u6539\u4E86 ${shape} \u4E2A`);
+  if (qty) reasons.push(`\u96F6\u4EF6\u6570\u91CF\u6539\u4E86 ${qty} \u4E2A`);
+  if (size) reasons.push(`\u96F6\u4EF6\u5C3A\u5BF8\u6539\u4E86 ${size} \u4E2A`);
+  if (orient) reasons.push(`\u96F6\u4EF6\u671D\u5411\uFF08\u65CB\u8F6C / \u955C\u50CF\uFF09\u6539\u4E86 ${orient} \u4E2A`);
+  if (noGeo) reasons.push(`${noGeo} \u4E2A\u96F6\u4EF6\u73B0\u5728\u7F3A\u51E0\u4F55`);
+  if (gone) reasons.push(`${gone} \u4E2A\u96F6\u4EF6\u5DF2\u4E0D\u5728\u672C\u6876`);
+  if (added) reasons.push(`\u65B0\u589E ${added} \u4E2A\u96F6\u4EF6\u6CA1\u6392`);
+  return pending;
+}
+function legacyPointsHash(points) {
+  return hash32(normalizePolygonToOrigin(points).map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(";"));
+}
+function legacyContainersHashOf(containers) {
+  return containers.length ? hash32(containers.map((c) => legacyPointsHash(c.points)).join("|")) : "";
+}
+function legacyPartHashOf(part) {
+  const pts = part.points && part.orientation?.mirror ? part.points.map(([x, y]) => [-x, y]) : part.points;
+  return hash32(`${pts ? legacyPointsHash(pts) : "-"}|${part.conflict?.picked ?? ""}`);
+}
+function legacyPartReasons(fp, result, group, reasons) {
+  const partByRid = new Map(group.parts.map((p) => [p.rid, p]));
+  let shapeChanged = 0;
+  let gone = 0;
+  let noGeo = 0;
+  let orientChanged = 0;
+  let pending = 0;
+  for (const [rid, h] of Object.entries(fp.parts)) {
+    const p = partByRid.get(rid);
+    if (!p) gone += 1;
+    else if (!p.points) {
+      if (p.geoLoading) pending += 1;
+      else noGeo += 1;
+    } else {
+      if (legacyPartHashOf(p) !== h) shapeChanged += 1;
+      if (orientOf(p) !== (fp.orient?.[rid] ?? "")) orientChanged += 1;
+    }
+  }
+  const added = group.parts.filter((p) => p.points && !(p.rid in fp.parts)).length;
+  pending += group.parts.filter((p) => waiting(p) && !(p.rid in fp.parts)).length;
+  if (shapeChanged) reasons.push(`\u96F6\u4EF6\u5F62\u72B6\u6539\u4E86 ${shapeChanged} \u4E2A`);
+  if (orientChanged) reasons.push(`\u96F6\u4EF6\u671D\u5411\uFF08\u65CB\u8F6C / \u955C\u50CF\uFF09\u6539\u4E86 ${orientChanged} \u4E2A`);
+  if (noGeo) reasons.push(`${noGeo} \u4E2A\u96F6\u4EF6\u73B0\u5728\u7F3A\u51E0\u4F55`);
+  if (gone) reasons.push(`${gone} \u4E2A\u96F6\u4EF6\u5DF2\u4E0D\u5728\u672C\u6876`);
+  if (added) reasons.push(`\u65B0\u589E ${added} \u4E2A\u96F6\u4EF6\u6CA1\u6392`);
+  const changed = changedRowsOf(result.usageLedger, group.rows);
+  if (changed.length) reasons.push(`\u6838\u5BF9\u8868\u6539\u4E86 ${changed.length} \u884C\uFF08\u5C3A\u5BF8 / \u6570\u91CF / \u5907\u6CE8\u7B49\uFF09`);
+  return pending;
+}
+function staleText(f2) {
+  return f2.state === "stale" ? `\u7ED3\u679C\u5DF2\u8FC7\u671F\uFF1A${f2.reasons.join("\uFF1B")}` : f2.state === "checking" ? `\u6B63\u5728\u6838\u5BF9\uFF1A${f2.reason}` : "";
 }
 
 // src/app/editor/business/layout/usage.ts
@@ -2665,63 +4249,11 @@ function sheetCountUsage(input) {
 }
 function layoutUsageOf(input) {
   const n = Number(input.sets) > 0 ? Number(input.sets) : 1;
-  const kind = materialKindOf(input.category);
+  const kind = input.kind ?? materialKindOf(input.category);
   const u = kind === "leather" ? hideUsage(input) : kind === "fabric" ? stripLengthUsage(input) : kind === "board" || kind === "sponge" ? sheetCountUsage(input) : fail(`\u300C${input.category}\u300D\u4E0D\u662F\u4E8C\u7EF4\u6392\u7248\u7269\u6599\uFF0C\u6CA1\u6709\u6392\u7248\u7528\u91CF\u53E3\u5F84`);
   if (!u.ok) return u;
   if (!(u.value > 0)) return fail("\u6392\u7248\u7528\u91CF\u7B97\u51FA\u6765\u662F 0\uFF0C\u8BF7\u68C0\u67E5\u7ED3\u679C");
   return { ...u, value: u.value / n, formula: `${u.formula}\uFF5C\xF7 \u5957\u6570 ${n}` };
-}
-
-// src/app/editor/business/contour/algo/box.ts
-var clamp01 = (value) => Math.min(1, Math.max(0, value));
-function normalizeBox2(raw) {
-  if (!Array.isArray(raw) || raw.length < 4) return null;
-  const nums = raw.slice(0, 4).map(Number);
-  if (nums.some((n) => !Number.isFinite(n))) return null;
-  let [x0, y0, x1, y1] = nums;
-  if (x1 < x0 || y1 < y0) {
-    x1 = x0 + Math.abs(x1);
-    y1 = y0 + Math.abs(y1);
-  }
-  const r4 = (v) => Math.round(v * 1e4) / 1e4;
-  const box = [r4(clamp01(x0)), r4(clamp01(y0)), r4(clamp01(x1)), r4(clamp01(y1))];
-  if (box[2] - box[0] <= 0 || box[3] - box[1] <= 0) return null;
-  return box;
-}
-
-// src/app/editor/business/rowParts.ts
-var cell = (row, col) => String(row.c?.[col] ?? "").trim();
-var sameIdentityCells = (a, b) => cell(a, COL.name) === cell(b, COL.name) && cell(a, COL.subPart) === cell(b, COL.subPart) && cell(a, COL.size) === cell(b, COL.size);
-var boxKeyOf = (row) => {
-  const box = normalizeBox2(row.box);
-  return box ? box.join(",") : "";
-};
-var isUserMadeRow = (row) => row.rid.startsWith(USER_ROW_PREFIX) || (rowIdOf(row.src) ?? "").startsWith(USER_ROW_PREFIX);
-function rowPartsOf(rows) {
-  const byRid = new Map(rows.map((r) => [r.rid, r]));
-  const out = /* @__PURE__ */ new Map();
-  const earlier = [];
-  for (const row of rows) {
-    const own = { partKey: row.rid, inferred: false };
-    let info = own;
-    const splitOf = String(row.splitOf ?? "").trim();
-    if (splitOf && splitOf !== row.rid) {
-      const root = byRid.get(splitOf);
-      if (root) {
-        info = sameIdentityCells(row, root) ? { partKey: out.get(root.rid)?.partKey ?? root.rid, inferred: false } : own;
-      } else {
-        const sibling = earlier.find((r) => String(r.splitOf ?? "") === splitOf);
-        info = !sibling || sameIdentityCells(row, sibling) ? { partKey: splitOf, inferred: false } : own;
-      }
-    } else if (!splitOf && isUserMadeRow(row)) {
-      const key = boxKeyOf(row);
-      const twin = key ? earlier.find((r) => boxKeyOf(r) === key && cell(r, COL.subPart) === cell(row, COL.subPart) && cell(r, COL.size) === cell(row, COL.size)) : void 0;
-      if (twin) info = { partKey: out.get(twin.rid)?.partKey ?? twin.rid, inferred: true };
-    }
-    out.set(row.rid, info);
-    earlier.push(row);
-  }
-  return out;
 }
 
 // src/app/editor/business/transform/transformSpec.ts
@@ -2766,17 +4298,17 @@ function expandSpecList(list, spec, factor, overrideSpecs) {
   const idx = src.indexOf(spec);
   if (idx < 0) return { list: src, matched: false, changed: false };
   const before = src.join("");
-  const f = Number.isFinite(Number(factor)) && Number(factor) > 1 ? Math.floor(Number(factor)) : 1;
+  const f2 = Number.isFinite(Number(factor)) && Number(factor) > 1 ? Math.floor(Number(factor)) : 1;
   let insertion;
   if (Array.isArray(overrideSpecs) && overrideSpecs.length) {
     insertion = overrideSpecs.slice();
-  } else if (f <= 1) {
+  } else if (f2 <= 1) {
     insertion = [spec];
   } else if (/左|右/.test(spec)) {
     const partner = /左/.test(spec) ? spec.replace("\u5DE6", "\u53F3") : spec.replace("\u53F3", "\u5DE6");
-    insertion = f === 2 ? /左/.test(spec) ? [spec, partner] : [partner, spec] : Array(f).fill(spec);
+    insertion = f2 === 2 ? /左/.test(spec) ? [spec, partner] : [partner, spec] : Array(f2).fill(spec);
   } else {
-    insertion = Array(f).fill(spec);
+    insertion = Array(f2).fill(spec);
   }
   const rest = src.filter((_, i) => i !== idx);
   const merged = [...rest.slice(0, idx), ...insertion, ...rest.slice(idx)];
@@ -3040,7 +4572,7 @@ var transformProducer = (node, ctx) => {
 };
 
 // src/app/editor/business/dxf/use-dxf-parts.ts
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 // src/app/editor/business/nodeLabels.ts
 var LABEL_PRESETS = [
@@ -3055,13 +4587,42 @@ var PRESET_IDS = new Set(LABEL_PRESETS.map((p) => p.id));
 
 // src/app/editor/business/dxf/use-dxf-parts.ts
 var cache = /* @__PURE__ */ new Map();
+var failed = /* @__PURE__ */ new Set();
+function dxfPartsFailed(path) {
+  return failed.has(path);
+}
 function cachedDxfParts(path) {
   if (!path) return null;
   return cache.get(path) ?? null;
 }
 
+// src/app/editor/business/dxf/part-link.ts
+function partIdAtIndex(meta, parts, index) {
+  if (!meta || index < 0) return null;
+  const key = meta.pieceKeys?.[index];
+  if (key) {
+    const hit = parts.find((part) => {
+      const id = String(part.pieceId || "");
+      if (!id) return false;
+      const occurrence = Number(part.pieceOccurrence) || 1;
+      return (occurrence > 1 ? `${id}#${occurrence}` : id) === key;
+    });
+    if (hit) return hit.id;
+  }
+  const fallback = meta.partIds?.[index];
+  return typeof fallback === "number" && parts.some((part) => part.id === fallback) ? fallback : null;
+}
+function dxfPieceLabelOf(pieceName, cardName, index) {
+  const name = String(pieceName ?? "").trim();
+  return name || `${cardName} #${index + 1}`;
+}
+
+// src/app/editor/business/dxf/rowId.ts
+function dxfRowIdOf(sha256, index) {
+  return ridOfTaskRow(String(sha256 ?? ""), index);
+}
+
 // src/app/editor/business/flow/producers.ts
-var WOOD_CATEGORY = "\u6728\u65B9";
 var imageProducer = (node) => {
   const biz = businessOf(node);
   const out = [];
@@ -3105,7 +4666,7 @@ var dxfProducer = (node) => {
   if (!sha) return [];
   const out = [];
   (biz?.rows ?? []).forEach((r, index) => {
-    const rid = ridOfTaskRow(sha, index);
+    const rid = String(r?.rid ?? "").trim() || dxfRowIdOf(sha, index);
     out.push({
       fromNodeId: node.id,
       /* 真身 = DXF 卡自己（行由它解析产出）*/
@@ -3113,7 +4674,13 @@ var dxfProducer = (node) => {
       fromPort: "rows",
       sourceKind: "rows",
       identity: rid,
-      payload: { rid, c: Array.isArray(r?.c) ? r.c.map((x) => String(x ?? "")) : [] }
+      payload: {
+        rid,
+        c: Array.isArray(r?.c) ? r.c.map((x) => String(x ?? "")) : [],
+        /* 与 imageProducer 一致：手改列标记、拆分来源随行流动（写回真身后不能在下游丢失）*/
+        ...Array.isArray(r?.touched) && r.touched.length ? { touched: r.touched } : {},
+        ...r?.splitOf ? { splitOf: r.splitOf } : {}
+      }
     });
   });
   const path = String(biz?.attachment?.path ?? "");
@@ -3122,10 +4689,47 @@ var dxfProducer = (node) => {
     fromPort: "parts",
     sourceKind: "dxf",
     identity: sha,
-    payload: { sha256: sha, path, parts: path ? cachedDxfParts(path) ?? [] : [] }
+    /* ★ 2026-11-26 几何随行身份走（见 dxfPartsByRowOf）；此刻 out 里只有 ① 的行源 */
+    payload: {
+      sha256: sha,
+      path,
+      /* ★ 2026-11-27 文件名随行：下游要几何时自己触发解析（use-dxf-parts.ensureDxfParts）*/
+      fileName: String(biz?.attachment?.fileName ?? ""),
+      parts: dxfPartsByRowOf(node, out, path ? cachedDxfParts(path) : [], !!path && dxfPartsFailed(path))
+    }
   });
   return out;
 };
+function dxfPartsByRowOf(node, rowSources, parts, failed2) {
+  const index = businessOf(node)?.dxf;
+  const cardName = String(node.title ?? "").trim() || "DXF \u56FE\u7EB8";
+  if (parts === null) {
+    if (failed2) return [];
+    const out = [];
+    rowSources.forEach((row, i) => {
+      if (typeof index?.partIds?.[i] !== "number") return;
+      const digest = index.pieceDigests?.[i];
+      out.push({ rid: row.identity, label: dxfPieceLabelOf("", cardName, i), points: null, ...digest ? { digest } : {} });
+    });
+    return out;
+  }
+  if (!parts.length) return [];
+  const rids = rowSources.map((row) => row.identity);
+  const key = JSON.stringify([cardName, rids, index?.partIds ?? [], index?.pieceKeys ?? []]);
+  const hit = dxfLinkCache.get(parts);
+  if (hit?.key === key) return hit.value;
+  const byId = new Map(parts.map((p) => [p.id, p]));
+  const value = [];
+  rids.forEach((rid, i) => {
+    const id = partIdAtIndex(index, parts, i);
+    const part = id === null ? void 0 : byId.get(id);
+    if (!part) return;
+    value.push({ rid, pieceName: part.pieceName, label: dxfPieceLabelOf(part.pieceName, cardName, i), points: part.points });
+  });
+  dxfLinkCache.set(parts, { key, value });
+  return value;
+}
+var dxfLinkCache = /* @__PURE__ */ new WeakMap();
 var contourProducer = (node) => {
   const biz = businessOf(node);
   const frames = biz?.contour?.frames ?? [];
@@ -3133,8 +4737,8 @@ var contourProducer = (node) => {
   for (const frame of frames) {
     const path = String(frame?.source?.path ?? "").trim();
     const synthetic = Boolean(frame?.source?.synthetic);
-    const contours = frame?.contours;
-    if (!path && !synthetic || !Array.isArray(contours) || contours.length === 0) continue;
+    const contours2 = frame?.contours;
+    if (!path && !synthetic || !Array.isArray(contours2) || contours2.length === 0) continue;
     out.push({
       fromNodeId: node.id,
       fromPort: "contours",
@@ -3144,7 +4748,9 @@ var contourProducer = (node) => {
         path,
         imageWidth: Number(frame?.imageWidth) || 0,
         imageHeight: Number(frame?.imageHeight) || 0,
-        contours
+        /* ★ GB-16 本图手动校准（mm/px；0 = 没校准 → 下游按行尺寸定比例）*/
+        mmPerPx: Number(frame?.calibration?.mmPerPx) || 0,
+        contours: contours2
       }
     });
   }
@@ -3178,8 +4784,10 @@ var rowsProducer = (node, ctx) => {
   }));
 };
 function partFieldsOf(rid, info) {
-  if (!info || !info.partKey || info.partKey === rid) return {};
-  return { partKey: info.partKey, ...info.inferred ? { partInferred: true } : {} };
+  if (!info) return {};
+  const borrowed = info.boxBorrowed ? { boxBorrowed: true } : {};
+  if (!info.partKey || info.partKey === rid) return borrowed;
+  return { partKey: info.partKey, ...info.inferred ? { partInferred: true } : {}, ...borrowed };
 }
 var ROW_OWNER_MAX_HOPS = 8;
 function rowOwnerOf(node, card, nodes) {
@@ -3218,12 +4826,19 @@ var nestingProducer = (node, ctx) => {
   const wood = layout?.wood;
   const sets = Math.max(1, Math.round(Number(wood?.sets) || 1));
   const kerfMm = Number(wood?.kerfMm) > 0 ? Number(wood?.kerfMm) : DEFAULT_KERF_MM;
-  const woodRows = sourcesAtPorts(ctx.nodes, ctx.connections, node.id, ctx.producers, LAYOUT_ROW_PORTS).filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
-  if (woodRows.length) {
+  const model = layoutModelFromSources(
+    sourcesAtPorts(ctx.nodes, ctx.connections, node.id, ctx.producers, LAYOUT_ROW_PORTS),
+    sourcesAtPorts(ctx.nodes, ctx.connections, node.id, ctx.producers, ["parts"]),
+    layout
+  );
+  const woodPicked = model.woodGroups;
+  for (const woodCategory of [...new Set(woodPicked.map((g) => g.category))]) {
+    const woodRows = woodPlanRowsOf(woodPicked.filter((g) => g.category === woodCategory));
+    if (!woodRows.length) continue;
     for (const r of layoutWood(buildWoodGroups(woodRows), sets, kerfMm)) {
       const name = String(r.name ?? "").trim();
       if (!(r.utilization > 0)) {
-        pushIssue(WOOD_CATEGORY, name, String(r.desc ?? "").trim(), "notComputable", "\u51C0\u7528\u91CF\u6216\u6392\u7248\u7528\u91CF\u4E3A 0\uFF08\u5C3A\u5BF8\u7F3A\u957F\u3001\u6570\u91CF\u4E3A 0 \u6216\u6CA1\u6392\u51FA\u6599\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387");
+        pushIssue(woodCategory, name, String(r.desc ?? "").trim(), "notComputable", "\u51C0\u7528\u91CF\u6216\u6392\u7248\u7528\u91CF\u4E3A 0\uFF08\u5C3A\u5BF8\u7F3A\u957F\u3001\u6570\u91CF\u4E3A 0 \u6216\u6CA1\u6392\u51FA\u6599\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387");
         continue;
       }
       out.push({
@@ -3232,9 +4847,9 @@ var nestingProducer = (node, ctx) => {
         sourceKind: "layoutUtil",
         /* 身份 = 类别+名称+描述（用户 2026-11-12 定稿，与分桶键同一把尺子）。
            一维的 desc = 组键 = 备注解析出的物料描述（woodGroupKey 同源）。 */
-        identity: utilIdentityKey(WOOD_CATEGORY, name, String(r.desc ?? "")),
+        identity: utilIdentityKey(woodCategory, name, String(r.desc ?? "")),
         payload: {
-          category: WOOD_CATEGORY,
+          category: woodCategory,
           ...name ? { name } : {},
           ...String(r.desc ?? "").trim() ? { desc: String(r.desc).trim() } : {},
           util: r.utilization,
@@ -3253,44 +4868,32 @@ var nestingProducer = (node, ctx) => {
   const results = layout?.results ?? {};
   const bucketKeys = Object.keys(results);
   if (bucketKeys.length) {
-    const tableRows = sourcesAtPorts(ctx.nodes, ctx.connections, node.id, ctx.producers, LAYOUT_ROW_PORTS).filter((s) => s.sourceKind === "rows").map((s) => {
-      const p = s.payload;
-      return { rid: String(p.rid ?? ""), c: (p.c ?? []).slice() };
-    });
     for (const rawKey of bucketKeys) {
       const result = results[rawKey];
       if (!result) continue;
-      const bCategory = String(result.category ?? rawKey).trim();
+      const category = String(result.category ?? rawKey).trim();
       const bName = String(result.name ?? "").trim();
       const bDesc = String(result.desc ?? "").trim();
-      const category = bCategory;
-      const bucketRows = tableRows.filter((r) => {
-        const c = r.c;
-        if (String(c[COL.category] ?? "").trim() !== bCategory) return false;
-        if (!bName && !bDesc) return true;
-        if (bName && String(c[COL.name] ?? "").trim() !== bName) return false;
-        if (bDesc) {
-          const rp = parseRemarkParams(String(c[COL.remark] ?? ""), bCategory);
-          const rowDesc = materialDescOf(materialKindOf(bCategory), c, rp);
-          if (rowDesc !== bDesc) return false;
-        }
-        return true;
-      });
-      if (!bucketRows.length) {
-        pushIssue(category, bName, bDesc, "noRows", "\u6392\u7248\u5361\u300C\u6392\u6837\u6570\u636E\u300D\u53E3\u4E0A\u627E\u4E0D\u5230\u8FD9\u4E2A\u6876\u7684\u884C\uFF08\u6838\u5BF9\u8868\u6CA1\u8FDE\uFF0C\u6216\u884C\u7684\u7C7B\u522B/\u540D\u79F0/\u5907\u6CE8\u6539\u8FC7\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5B9E\u9645\u7528\u91CF");
+      const group = model.groups.find((g) => g.key === rawKey) ?? null;
+      const bp = bucketParamsOf(layout, group);
+      const freshness = resultFreshnessOf(result, { params: bp.params, containers: bp.containers, group });
+      if (freshness.state === "checking") {
+        pushIssue(category, bName, bDesc, "checking", `${freshness.reason}\uFF1B\u6838\u5BF9\u5B8C\u518D\u7ED9\u5229\u7528\u7387\u5EFA\u8BAE`);
         continue;
       }
-      const covered = Array.isArray(result.selectedRids) ? new Set(result.selectedRids.map(String)) : null;
-      const rowsOfBucket = covered ? bucketRows.filter((r) => r.rid && covered.has(r.rid)) : bucketRows;
-      if (!rowsOfBucket.length) {
-        pushIssue(category, bName, bDesc, "noRows", "\u8FD9\u6B21\u6392\u7248\u9001\u6392\u7684\u884C\u5728\u8868\u91CC\u90FD\u627E\u4E0D\u5230\u4E86\uFF08\u884C\u88AB\u5220\u6216\u91CD\u65B0\u8BC6\u522B\u8FC7\uFF09\uFF0C\u8BF7\u91CD\u6392");
+      if (freshness.state === "stale" || !group) {
+        pushIssue(category, bName, bDesc, "stale", `${staleText(freshness)}\u3002\u65E7\u6392\u7248\u56FE\u4FDD\u7559\uFF1B\u91CD\u6392\u540E\u624D\u4F1A\u53CD\u5199\u5229\u7528\u7387`);
         continue;
       }
-      const vers = rowsOfBucket.map((r) => parseRemarkParams(String(r.c[COL.remark] ?? ""), category).v1).filter((v) => v > 0);
-      const hideVersion = vers.length ? vers.reduce((a, b) => a + b, 0) / vers.length : 0;
+      const sent = new Set((result.selectedRids ?? []).map(String));
+      const rowsOfBucket = group.rows.filter((r) => sent.has(r.rid));
+      const kind = group.kind;
+      const spec = group.spec;
+      const hideVersion = spec.method === "hide" ? spec.version : 0;
       const bucketPlates = Array.isArray(result.costproPlates) ? result.costproPlates : [];
       const usage = layoutUsageOf({
         category,
+        kind,
         mode: result.mode === "strip" ? "strip" : "sheets",
         stripUsedMm: Number(result.stripWidth) || 0,
         /*
@@ -3333,29 +4936,28 @@ var nestingProducer = (node, ctx) => {
         continue;
       }
       const ledgerSpec = result.usageLedger?.sheetSpec ?? null;
+      const nestSpec = result.nestSpec ?? (ledgerSpec ? { mode: "sheets", widthMm: ledgerSpec.widthMm, lengthMm: ledgerSpec.lengthMm } : void 0);
       const specMismatch = (() => {
-        if (!ledgerSpec || materialKindOf(category) !== "board") return void 0;
-        const sheet = [ledgerSpec.lengthMm, ledgerSpec.widthMm].sort((a, b) => a - b);
-        const bad = [];
-        let remarkSpec = null;
-        rowsOfBucket.forEach((r, i) => {
-          const rp = parseRemarkParams(String(r.c[COL.remark] ?? ""), category);
-          const spec = [Number(rp.v1) || 0, Number(rp.v2) || 0].sort((a, b) => a - b);
-          if (!(spec[0] > 0 && spec[1] > 0)) return;
-          if (Math.abs(spec[0] - sheet[0]) > 0.5 || Math.abs(spec[1] - sheet[1]) > 0.5) {
-            bad.push(i + 1);
-            remarkSpec ??= [Number(rp.v1), Number(rp.v2)];
-          }
-        });
-        if (!bad.length || !remarkSpec) return void 0;
-        const ratio = sheet[0] * sheet[1] / (remarkSpec[0] * remarkSpec[1]);
-        return {
-          rows: bad,
-          remark: `${remarkSpec[0]}\xD7${remarkSpec[1]}`,
-          sheet: `${ledgerSpec.lengthMm}\xD7${ledgerSpec.widthMm}`,
-          /* 采用后 BOM 用量 ÷ 排版用量（>1 = BOM 偏多）*/
-          bomRatio: ratio
-        };
+        if (!nestSpec) return void 0;
+        const rows = rowsOfBucket.map((_, i) => i + 1);
+        if (spec.method === "sheet" && nestSpec.mode === "sheets") {
+          const sheet = [Number(nestSpec.widthMm) || 0, Number(nestSpec.lengthMm) || 0].sort((x, y) => x - y);
+          const remark = [spec.widthMm, spec.lengthMm].sort((x, y) => x - y);
+          if (!(sheet[0] > 0 && remark[0] > 0)) return void 0;
+          if (Math.abs(sheet[0] - remark[0]) <= 0.5 && Math.abs(sheet[1] - remark[1]) <= 0.5) return void 0;
+          return {
+            rows,
+            remark: `${spec.lengthMm}\xD7${spec.widthMm}`,
+            sheet: `${nestSpec.lengthMm}\xD7${nestSpec.widthMm}`,
+            bomRatio: sheet[0] * sheet[1] / (remark[0] * remark[1])
+          };
+        }
+        if (spec.method === "roll" && nestSpec.mode === "strip") {
+          const w = Number(nestSpec.widthMm) || 0;
+          if (!(w > 0 && spec.widthMm > 0) || Math.abs(w - spec.widthMm) <= 0.5) return void 0;
+          return { rows, remark: `\u95E8\u5E45 ${spec.widthMm}`, sheet: `\u95E8\u5E45 ${w}`, bomRatio: w / spec.widthMm };
+        }
+        return void 0;
       })();
       out.push({
         fromNodeId: node.id,
@@ -3473,14 +5075,14 @@ function readLayoutUtil(sources) {
       util,
       usage: Number.isFinite(usage) && usage > 0 ? usage : 0,
       formula,
-      specWarning: mm ? `${rowsText}\u5907\u6CE8\u677F\u89C4\u683C ${mm.remark} \u4E0E\u6392\u7248\u677F ${mm.sheet} \u4E0D\u4E00\u81F4\uFF0C\u91C7\u7528\u540E BOM \u4F1A\u4E0E\u6392\u7248\u7528\u91CF\u76F8\u5DEE ${Number(pct.toFixed(2))}%\uFF08${Number(mm.bomRatio) > 1 ? "\u504F\u591A" : "\u504F\u5C11"}\uFF09\u3002\u8BF7\u628A\u5907\u6CE8\u6539\u6210\u6392\u7248\u677F\u89C4\u683C\u540E\u91CD\u65B0\u6392\u7248` : ""
+      specWarning: mm ? `${rowsText}\u5907\u6CE8\u89C4\u683C ${mm.remark} \u4E0E\u6392\u7248\u6240\u7528 ${mm.sheet} \u4E0D\u4E00\u81F4\uFF0C\u91C7\u7528\u540E BOM \u4F1A\u4E0E\u6392\u7248\u7528\u91CF\u76F8\u5DEE ${Number(pct.toFixed(2))}%\uFF08${Number(mm.bomRatio) > 1 ? "\u504F\u591A" : "\u504F\u5C11"}\uFF09\u3002\u8BF7\u628A\u5907\u6CE8\u6539\u6210\u6392\u7248\u6240\u7528\u89C4\u683C\u540E\u91CD\u65B0\u6392\u7248` : ""
     });
   }
   return { suggestions, issues };
 }
 
 // src/app/editor/business/layout/overlaps.ts
-var import_polygon_clipping = __toESM(require_polygon_clipping_cjs(), 1);
+var import_polygon_clipping2 = __toESM(require_polygon_clipping_cjs(), 1);
 
 // src/app/editor/business/layout/parse.ts
 function identityOf(raw, ridByIndex) {
@@ -3549,19 +5151,19 @@ function maxXOfPl(raw) {
   return Number.isFinite(mx) ? mx : null;
 }
 function plateStatOf(st, i) {
-  const num4 = (v) => {
+  const num3 = (v) => {
     const n = Number(v);
     return Number.isFinite(n) ? n : void 0;
   };
   return {
-    index: num4(st.index) ?? i + 1,
+    index: num3(st.index) ?? i + 1,
     name: st.name ? String(st.name) : void 0,
-    items: num4(st.partCount) ?? 0,
-    utilization: num4(st.utilization),
-    fillDensity: num4(st.fillDensity),
-    nestLengthMm: num4(st.nestLengthMm),
-    partAreaMm2: num4(st.partAreaMm2),
-    sheetAreaMm2: num4(st.sheetAreaMm2),
+    items: num3(st.partCount) ?? 0,
+    utilization: num3(st.utilization),
+    fillDensity: num3(st.fillDensity),
+    nestLengthMm: num3(st.nestLengthMm),
+    partAreaMm2: num3(st.partAreaMm2),
+    sheetAreaMm2: num3(st.sheetAreaMm2),
     hasOffcut: st.hasOffcut === true,
     /**
      * 官方板尺寸（mm）—— 左上角引号里那串 `'2440x1220'` 就是它。
@@ -3574,7 +5176,7 @@ function plateStatOf(st, i) {
      */
     ...typeof st.isLast === "boolean" ? { isLast: st.isLast } : {},
     /** 引擎实际出板位次（新后端才有；lastSheetOf 凭它认定 isLast 可信）*/
-    ...num4(st.nestOrder) != null ? { nestOrder: num4(st.nestOrder) } : {}
+    ...num3(st.nestOrder) != null ? { nestOrder: num3(st.nestOrder) } : {}
   };
 }
 function assignCopyIndex(list) {
@@ -3635,13 +5237,16 @@ function rotatedMaxXOf(points, angleDeg) {
 function rightEdgeOf(raw, ridByIndex, partPoints) {
   const fromPoints = maxXOfPl(raw);
   if (fromPoints != null) return fromPoints;
-  const tr = raw.translation ?? raw.transformation?.translation;
+  const tf = raw.transformation;
+  const tr = raw.translation ?? tf?.translation;
   const x = Number(tr?.[0]);
   if (!Number.isFinite(x)) return null;
-  const angle = Number(raw.rotation ?? raw.angle ?? raw.angleDeg ?? 0) || 0;
+  const angle = Number(raw.rotation ?? tf?.rotation ?? raw.angle ?? raw.angleDeg ?? 0) || 0;
+  const reflected = raw.reflected === true || tf?.reflected === true;
   const { rid } = identityOf(raw, ridByIndex);
   const idx = rid ? ridByIndex.indexOf(rid) : -1;
-  const pts = idx >= 0 ? partPoints?.[idx] : void 0;
+  const base = idx >= 0 ? partPoints?.[idx] : void 0;
+  const pts = base && reflected ? base.map(([px, py]) => [px, -py]) : base;
   const span = pts ? rotatedMaxXOf(pts, angle) : null;
   return span == null ? x : x + span;
 }
@@ -3680,7 +5285,7 @@ function buildPlateMetas(bins, rawList, edge, plateCount, placements, geom) {
     const right = rightEdgeOf(raw, geom?.ridByIndex ?? [], geom?.partPoints ?? null);
     if (right != null && right > (rawByBin.get(bin) ?? 0)) rawByBin.set(bin, right);
   }
-  const num4 = (v) => {
+  const num3 = (v) => {
     const n = Number(v);
     return Number.isFinite(n) ? n : void 0;
   };
@@ -3705,7 +5310,7 @@ function buildPlateMetas(bins, rawList, edge, plateCount, placements, geom) {
        *   所以：引擎给的事实优先，前端量算是兜底 —— 这也正是"用后端返回的数据计算"。
        */
       usedMm: (() => {
-        const official = num4(bin.nestLengthMm);
+        const official = num3(bin.nestLengthMm);
         if (official != null && official > 0) return Math.round(official * 100) / 100;
         return Math.round(((rawByBin.get(i) ?? 0) + edge) * 100) / 100;
       })()
@@ -3769,7 +5374,7 @@ function normalizeOutcome(resultRaw, ctx, ridByIndex) {
   const sheetsRaw = Number(resultRaw.sheets);
   const sheetCount = Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : Math.max(...withCopy.map((p) => p.bin)) + 1;
   const backendStripWidth = Number(resultRaw.stripWidth ?? resultRaw.strip_width ?? 0) || 0;
-  const realSheets = Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : ctx.mode === "sheets" ? sheetCount : Math.max(1, Math.ceil((backendStripWidth - 1e-6) / Math.max(1, ctx.plateW)));
+  const realSheets = ctx.mode === "strip" ? 1 : Number.isFinite(sheetsRaw) && sheetsRaw > 0 ? Math.trunc(sheetsRaw) : sheetCount;
   const officialBins = Array.isArray(resultRaw.bins) ? resultRaw.bins : [];
   const strip = buildVirtualStrip(
     withCopy,
@@ -3872,121 +5477,6 @@ function normalizeOutcome(resultRaw, ctx, ridByIndex) {
   };
 }
 
-// src/app/editor/business/layout/buckets.ts
-function filterBuckets(groups, excluded) {
-  if (!excluded || excluded.length === 0) return groups;
-  const set = new Set(excluded);
-  return groups.filter((g) => !set.has(g.key));
-}
-function isExcluded(excluded, key) {
-  return (excluded ?? []).includes(key);
-}
-function pickRows(groups, selection) {
-  if (!selection || Object.keys(selection).length === 0) return groups;
-  return groups.map((g) => {
-    const list = selection[g.key];
-    if (!Array.isArray(list)) return g;
-    const set = new Set(list);
-    const parts = g.parts.filter((p) => set.has(p.rid));
-    if (parts.length === g.parts.length) return g;
-    return { ...g, parts };
-  });
-}
-
-// src/app/editor/business/layout/contourParts.ts
-var CURVE_STEPS = 4;
-var num3 = (v) => {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : 0;
-};
-function bboxOf(points) {
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const [x, y] of points) {
-    if (x < minX) minX = x;
-    if (y < minY) minY = y;
-    if (x > maxX) maxX = x;
-    if (y > maxY) maxY = y;
-  }
-  if (!Number.isFinite(minX)) return { minX: 0, minY: 0, w: 0, h: 0 };
-  return { minX, minY, w: maxX - minX, h: maxY - minY };
-}
-function sampleSegment(a, b, steps) {
-  const hox = num3(a.handleOut?.x);
-  const hoy = num3(a.handleOut?.y);
-  const hix = num3(b.handleIn?.x);
-  const hiy = num3(b.handleIn?.y);
-  const hasCp1 = hox !== 0 || hoy !== 0;
-  const hasCp2 = hix !== 0 || hiy !== 0;
-  if (!hasCp1 && !hasCp2) return [];
-  const cp1 = hasCp1 ? { x: a.x + hox, y: a.y + hoy } : { x: a.x, y: a.y };
-  const cp2 = hasCp2 ? { x: b.x + hix, y: b.y + hiy } : { x: b.x, y: b.y };
-  const out = [];
-  for (let i = 1; i < steps; i += 1) {
-    const t = i / steps;
-    const mt = 1 - t;
-    out.push([
-      mt * mt * mt * a.x + 3 * mt * mt * t * cp1.x + 3 * mt * t * t * cp2.x + t * t * t * b.x,
-      mt * mt * mt * a.y + 3 * mt * mt * t * cp1.y + 3 * mt * t * t * cp2.y + t * t * t * b.y
-    ]);
-  }
-  return out;
-}
-function flattenContour(points) {
-  const list = Array.isArray(points) ? points : [];
-  const n = list.length;
-  if (n < 3) return [];
-  const out = [];
-  for (let i = 0; i < n; i += 1) {
-    const a = list[i];
-    const b = list[(i + 1) % n];
-    if (!a || !b) continue;
-    out.push([num3(a.x), num3(a.y)]);
-    out.push(...sampleSegment({ x: num3(a.x), y: num3(a.y), handleOut: a.handleOut }, { x: num3(b.x), y: num3(b.y), handleIn: b.handleIn }, CURVE_STEPS));
-  }
-  return out;
-}
-function contourToPart(c) {
-  if (!c) return null;
-  if (c.visible === false) return null;
-  const flat = flattenContour(c.points);
-  if (flat.length < 3) return null;
-  const raw = flat.map(([x, y]) => [x, -y]);
-  const rbb = bboxOf(raw);
-  if (!(rbb.w > 0) || !(rbb.h > 0)) return null;
-  const targetWmm = num3(c.physicalWidth);
-  const k = targetWmm > 0 ? targetWmm / rbb.w : 1;
-  const scaled = raw.map(([x, y]) => [(x - rbb.minX) * k, (y - rbb.minY) * k]);
-  const sbb = bboxOf(scaled);
-  if (!(sbb.w > 0) || !(sbb.h > 0)) return null;
-  return {
-    /* 匹配核对表「子部件名称」列（DXF 那条路用的是 pieceName，同名同口径）*/
-    pieceName: String(c.partName || c.label || "").trim(),
-    partRowId: String(c.partRowId ?? "").trim(),
-    sizeCm: String(c.sizeText ?? ""),
-    /* 材质标记：源项目从 partName/label 取 "9MM" 这类；我们只作参考，不参与分桶 */
-    material: String(c.partCategory ?? "").trim(),
-    spec: String(c.partCategory ?? "").trim(),
-    qty: Math.max(1, Math.round(num3(c.copyCount) || 1)),
-    points: scaled,
-    wMm: sbb.w,
-    hMm: sbb.h,
-    /* 外接矩形面积（与 DXF 同口径，源项目 :148）*/
-    areaM2: sbb.w * sbb.h / 1e6
-  };
-}
-function contoursToParts(list) {
-  const arr = Array.isArray(list) ? list : [];
-  const out = [];
-  for (const c of arr) {
-    const p = contourToPart(c);
-    if (p) out.push(p);
-  }
-  return out;
-}
-
 // src/app/editor/business/flow/queries.ts
 function sourcesAtPortOf(nodes, connections, nodeId, portId) {
   return sourcesAtPort(nodes, connections, nodeId, SOURCE_PRODUCERS, portId);
@@ -3997,112 +5487,27 @@ function sourcesAtPortsOf(nodes, connections, nodeId, portIds) {
 function layoutModelOf(nodes, connections, nodeId) {
   const rowSources = sourcesAtPortsOf(nodes, connections, nodeId, LAYOUT_ROW_PORTS);
   const geoSources = sourcesAtPortOf(nodes, connections, nodeId, "parts");
-  const geoByName = /* @__PURE__ */ new Map();
-  const geoByRid = /* @__PURE__ */ new Map();
-  let sawDxf = false;
-  let sawContour = false;
-  let unboundContours = 0;
-  const hiddenRids = /* @__PURE__ */ new Set();
-  for (const s of geoSources) {
-    if (s.sourceKind === "dxf") {
-      const payload = s.payload;
-      for (const part of payload.parts ?? []) {
-        const name = String(part?.pieceName ?? "").trim();
-        const points = part?.points;
-        if (!name || !Array.isArray(points) || points.length < 3) continue;
-        if (!geoByName.has(name)) geoByName.set(name, { points });
-      }
-      if ((payload.parts ?? []).length) sawDxf = true;
-    } else if (s.sourceKind === "parts") {
-      const payload = s.payload;
-      for (const c of payload.contours ?? []) {
-        const hid = String(c.partRowId ?? "").trim();
-        if (c?.visible === false && hid) hiddenRids.add(hid);
-      }
-      const parts = contoursToParts(payload.contours);
-      let unboundHere = 0;
-      for (const part of parts) {
-        if (part.points.length < 3) continue;
-        const rid = String(part.partRowId ?? "").trim();
-        if (rid && !geoByRid.has(rid)) geoByRid.set(rid, { points: part.points });
-        if (!rid) unboundHere += 1;
-      }
-      unboundContours += unboundHere;
-      if (parts.length) sawContour = true;
-    }
-  }
-  const seenRowRids = /* @__PURE__ */ new Set();
-  const groups = /* @__PURE__ */ new Map();
-  let hasRows = false;
-  const skipped = { wood: 0, unnested: 0 };
-  for (const s of rowSources) {
-    if (s.sourceKind !== "rows") continue;
-    hasRows = true;
-    const payload = s.payload;
-    const cells = payload.c ?? [];
-    const rid = String(payload.rid ?? s.identity);
-    const partKey = String(payload.partKey ?? "").trim();
-    const category = String(cells[COL.category] ?? "").trim() || "\u672A\u5206\u7C7B";
-    const name = String(cells[COL.name] ?? "").trim();
-    const partName = String(cells[COL.subPart] ?? "").trim();
-    const size = String(cells[COL.size] ?? "").trim();
-    const qty = Math.max(1, Math.round(Number(cells[COL.qty]) || 1));
-    const remark = String(cells[COL.remark] ?? "");
-    const kind = materialKindOf(category);
-    if (!isNestable2D(kind)) {
-      if (kind === "wood") skipped.wood += 1;
-      else skipped.unnested += 1;
-      continue;
-    }
-    const rp = parseRemarkParams(remark, category);
-    const desc = materialDescOf(kind, cells, rp);
-    const key = bucketKeyOf(category, name, desc);
-    const hit = geoByRid.get(rid) ?? (partKey ? geoByRid.get(partKey) : void 0) ?? (partName ? geoByName.get(partName) : void 0);
-    let group = groups.get(key);
-    if (!group) {
-      group = { key, category, name, desc, parts: [], rows: [], totalQty: 0, missingGeo: 0 };
-      groups.set(key, group);
-    }
-    if (!seenRowRids.has(`${key}\0${rid}`)) {
-      seenRowRids.add(`${key}\0${rid}`);
-      group.rows.push({ rid, c: cells.slice() });
-    }
-    group.parts.push({
-      rid,
-      name,
-      size,
-      qty,
-      points: hit ? hit.points : null,
-      ...hit?.pieceKey ? { pieceKey: hit.pieceKey } : {},
-      ...hit ? {} : {
-        missingReason: hiddenRids.has(rid) || partKey && hiddenRids.has(partKey) ? "hidden" : sawContour ? "unbound" : "noMatch"
-      }
-    });
-    group.totalQty += qty;
-    if (!hit) group.missingGeo += 1;
-  }
-  const geometryFrom = sawDxf && sawContour ? "mixed" : sawDxf ? "dxf" : sawContour ? "contour" : "none";
-  const allGroups = [...groups.values()].sort((a, b) => a.category.localeCompare(b.category, "zh-CN"));
   const self2 = nodes.find((n) => n.id === nodeId);
-  const selfBiz = businessOf(self2 ?? {})?.layout;
-  const excludedKeys = selfBiz?.excludedBuckets;
-  const rowSelection = selfBiz?.rowSelection;
-  const visibleGroups = filterBuckets(allGroups, excludedKeys);
-  return {
-    groups: pickRows(visibleGroups, rowSelection),
-    /**
-     * ★ 2026-11-15：给"行勾选器"用的桶 —— 已按桶排除过滤，但**行没裁**。
-     *   与 excludedGroups 同一个道理：UI 需要看见全貌，执行只吃 groups。
-     *   ⚠ 除了勾选器，任何计算都不许消费这个字段（否则行级选择形同虚设）。
-     */
-    pickerGroups: visibleGroups,
-    excludedGroups: allGroups.filter((g) => isExcluded(excludedKeys, g.key)),
-    skippedRows: skipped,
-    unboundContours,
-    hasRows,
-    hasGeometry: sawDxf || sawContour,
-    geometryFrom
-  };
+  return layoutModelFromSources(rowSources, geoSources, businessOf(self2 ?? {})?.layout);
+}
+
+// scripts/lib/stampFingerprint.ts
+function stampFingerprints(nodes, connections) {
+  for (const node of nodes) {
+    const layout = businessOf(node)?.layout;
+    const results = layout?.results;
+    if (!layout || !results) continue;
+    const model = layoutModelOf(nodes, connections, node.id);
+    for (const [key, result] of Object.entries(results)) {
+      const group = model.groups.find((g) => g.key === key);
+      if (!group) continue;
+      const { params, containers } = bucketParamsOf(layout, group);
+      const sel = Array.isArray(result.selectedRids) ? new Set(result.selectedRids.map(String)) : null;
+      const sentRids = group.parts.filter((p) => p.points && (!sel || sel.has(p.rid))).map((p) => p.rid);
+      if (!sel) result.selectedRids = group.rows.map((r) => r.rid);
+      result.inputFingerprint = nestFingerprintOf({ params, containers, group, sentRids });
+    }
+  }
 }
 
 // scripts/assert-layout-util-contract.ts
@@ -4135,6 +5540,7 @@ function withLedger(g, netUsageOfRows2) {
     const W = Number(results[key].costproPlateW) || 0;
     results[key].usageLedger = buildLedger(sent, netUsageOfRows2(sent, { sheetSpec: L > 0 && W > 0 ? { lengthMm: L, widthMm: W } : void 0 }));
   }
+  stampFingerprints(g.nodes, g.connections);
   return g;
 }
 var { netUsageOfRows } = await import("../../CostPro-Backend-V2/src/services/engineNetUsageService.js");
@@ -4264,11 +5670,11 @@ console.log("\n[C] \u7B97\u4E0D\u51FA\u5FC5\u987B\u7ED9\u539F\u56E0");
   const g6 = clone(FIX.KS1076);
   g6.connections = [];
   const i6 = readLayoutUtil(produce(g6)).issues;
-  ok("C6 \u6CA1\u8FDE\u884C \u2192 4 \u6876 noRows", i6.length === 4 && i6.every((i) => i.code === "noRows"), JSON.stringify(i6));
+  ok("C6 \u6CA1\u8FDE\u884C \u2192 4 \u6876 stale\uFF08\u6876\u6CA1\u96F6\u4EF6\u4E86\uFF09", i6.length === 4 && i6.every((i) => i.code === "stale" && /没有零件/.test(i.reason)), JSON.stringify(i6));
   const g7 = clone(FIX.KS1315);
-  firstResult(g7).selectedRids = ["gone"];
+  firstResult(g7).inputFingerprint.parts = { gone: { g: "g2:x", q: 1, s: "" } };
   const i7 = readLayoutUtil(produce(g7)).issues;
-  ok("C7 \u9001\u6392\u884C\u90FD\u4E0D\u5728 \u2192 noRows", i7.length === 1 && i7[0].code === "noRows" && /重排/.test(i7[0].reason), JSON.stringify(i7));
+  ok("C7 \u9001\u6392\u96F6\u4EF6\u4E0D\u5728 \u2192 stale", i7.length === 1 && i7[0].code === "stale" && /已不在本桶/.test(i7[0].reason) && /重排/.test(i7[0].reason), JSON.stringify(i7));
   const src = (util) => ({
     fromNodeId: "L",
     fromPort: "usage",

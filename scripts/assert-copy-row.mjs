@@ -130,6 +130,11 @@ var COL = Object.fromEntries(REVIEW_COLUMNS.map((column, index) => [column.key, 
 var REVIEW_HEADERS = REVIEW_COLUMNS.map((column) => column.zh);
 var FIELD_ORDER = REVIEW_COLUMNS.filter((column) => column.recognized).map((column) => column.key);
 
+// src/app/editor/business/dxf/rowId.ts
+function dxfRowIdOf(sha256, index) {
+  return ridOfTaskRow(String(sha256 ?? ""), index);
+}
+
 // src/app/editor/nodes/table/tableOps.ts
 function writeCards(node, columns, cards, patch = {}) {
   const pp = node.params?.protocolParams ?? {};
@@ -193,7 +198,7 @@ function rowIdOfSrc(src, nodes) {
   if (!legacy) return tail;
   const sha = String(businessOf(nodes.find((n) => n.id === src.nodeId) ?? {})?.dxf?.sourceSha256 ?? "").trim();
   if (!sha) return tail;
-  return ridOfTaskRow(sha, Number(legacy[1]));
+  return dxfRowIdOf(sha, Number(legacy[1]));
 }
 function sameRows(a, b) {
   if (a.length !== b.length) return false;

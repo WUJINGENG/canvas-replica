@@ -104,7 +104,7 @@ export function rowsGroupsOf(nodes: readonly NodeModel[], sources: readonly Flow
         const rows: PartRow[] = [];
         for (const s of list) {
             if (s.fromNodeId !== producer) continue;
-            const payload = s.payload as { rid?: string; c?: string[]; box?: number[]; partKey?: string; partInferred?: boolean };
+            const payload = s.payload as { rid?: string; c?: string[]; box?: number[]; partKey?: string; partInferred?: boolean; boxBorrowed?: boolean };
             const rid = String(payload.rid ?? s.identity);
             if (!rid || seen.has(rid)) continue;
             seen.add(rid);
@@ -114,6 +114,7 @@ export function rowsGroupsOf(nodes: readonly NodeModel[], sources: readonly Flow
                 ...(Array.isArray(payload.box) && payload.box.length === 4 ? { box: payload.box as ReviewRow["box"] } : {}),
                 ...(payload.partKey ? { partKey: String(payload.partKey) } : {}),
                 ...(payload.partInferred ? { partInferred: true } : {}),
+                ...(payload.boxBorrowed ? { boxBorrowed: true } : {}),
             });
         }
         if (!rows.length) continue;

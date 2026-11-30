@@ -87,8 +87,15 @@ export type RowBindingResult = {
 
 /** 这一行有没有可用的文字定位框（**没有框 = 不参与配对**的唯一判定处）。
  *  为什么不"按数量相等 + 阅读顺序"猜：猜错会把名称/尺寸写到别的零件上，
- *  比留空让人手选难发现得多（源项目注释原文同口径）。 */
-function hasUsableBox(row: ReviewRow | null | undefined): boolean {
+ *  比留空让人手选难发现得多（源项目注释原文同口径）。
+ *
+ *  ★ 2026-11-25 **借来的框不算**（用户定稿「box 只属于它被识别出来的那一行」，rowParts.boxBorrowed）：
+ *    复制行改了名称/子部件/尺寸成为独立零件后，box 仍是原行的。若照常参与配对，
+ *    两个零件的 box 完全相同、代价只差行序微扰（aiRead.ts idxEps×i）→ 谁排前面谁拿轮廓，
+ *    复制行排前就抢走原行的轮廓，没拿到的一方还可能"就近"抢邻居 —— 用户实测的错绑。
+ *    现在这类行等同无框：不参与配对、进 skippedRids，由用户手动绑定。 */
+function hasUsableBox(row: PartRow | null | undefined): boolean {
+    if (row?.boxBorrowed) return false;
     return normalizeBox(row?.box) !== null;
 }
 
@@ -359,13 +366,19 @@ export function bindingStateOf(
     row: PartRow | null;
     part: ReturnType<typeof findPart>;
     /**
+     * ★ 2026-11-25 绑的是「借来文字框」的复制行（rowParts.boxBorrowed）。
+     * 多半是旧规则下自动配对按行序错绑的（复制行排在原行前面）；也可能是用户有意手绑 →
+     * **只提示，不自动改**，由用户确认后改绑。
+     */
+    borrowed: boolean;
+    /**
      * ★ GB-16 P2 失效时的**建议改绑**（按绑定快照找唯一内容一致的零件，rebindCandidateOf）。
      *   只在 stale 时可能有值；由用户一键确认，不自动写。
      */
     suggestion: MergedPart | null;
 } {
     const rid = boundRidOf(contour);
-    if (!rid) return { state: "unbound", row: null, part: null, suggestion: null };
+    if (!rid) return { state: "unbound", row: null, part: null, borrowed: false, suggestion: null };
     /*
      * ★ 2026-11-24 按**零件**认：轮廓绑的是零件身份（拆分行合件后），
      *   老绑定指向零件里某一行的 rid 也算还绑着（findPart 两种都认）。
@@ -374,8 +387,8 @@ export function bindingStateOf(
     const parts = mergePartRows(Array.isArray(rows) ? rows : []);
     const part = findPart(parts, rid);
     return part
-        ? { state: "ok", row: part.row, part, suggestion: null }
-        : { state: "stale", row: null, part: null, suggestion: rebindCandidateOf(parts, (contour ?? {}) as never) };
+        ? { state: "ok", row: part.row, part, borrowed: !!part.row.boxBorrowed, suggestion: null }
+        : { state: "stale", row: null, part: null, borrowed: false, suggestion: rebindCandidateOf(parts, (contour ?? {}) as never) };
 }
 
 /**
@@ -440,11 +453,36 @@ export function contourPartInputOf(
     contour: ContourData,
     rows: readonly PartRow[] | null | undefined,
     mmPerPx: number | null | undefined,
-): { opts: PartShapeOptions; qty: number; bound: boolean } {
+): { opts: PartShapeOptions; qty: number; bound: boolean; label: string; partName: string } {
     const st = bindingStateOf(contour, rows);
     const stored = Math.max(1, Math.round(Number(contour.copyCount) || 1));
     if (st.state === "ok" && st.part) {
-        return { opts: { mmPerPx, ref: rowSizeRefOf(st.part.row.c as string[]) }, qty: st.part.total || stored, bound: true };
+        return {
+            opts: { mmPerPx, ref: rowSizeRefOf(st.part.row.c as string[]) },
+            qty: st.part.total || stored,
+            bound: true,
+            ...rowNamesOf(st.part.row.c as string[]),
+        };
     }
-    return { opts: { mmPerPx, ref: cardSizeRefOf(contour) }, qty: stored, bound: false };
+    return { opts: { mmPerPx, ref: cardSizeRefOf(contour) }, qty: stored, bound: false, ...storedNamesOf(contour) };
+}
+
+/**
+ * ★ 2026-11-27 绑定行 → 名称（用户：核对表把「屏架中加固三角板」改成「座架中加固三角板」，轮廓卡还是旧名）。
+ *
+ * 根因：名称和尺寸一样是绑定那一刻**抄**到轮廓上的（buildApplyPatch → label / partName），
+ *   而尺寸、件数 GB-16 起已改成实时读行，名称没改 → 行改名后卡上永远是快照。
+ * 口径与绑定写入**同一条路**（rowsToParts + buildApplyPatch）：
+ *   label = 子部件名称（空则物料名称），partName = 物料名称 —— 不另写一套取列规则。
+ * 轮廓上存的 label / partName 不删：它是未绑定 / 行失效时的名称，也是失效后「接回」的快照（rebindCandidateOf）。
+ */
+export function rowNamesOf(cells: readonly string[] | null | undefined): { label: string; partName: string } {
+    const part = rowsToParts({ rows: [Array.isArray(cells) ? [...cells] : []] })[0];
+    const p = buildApplyPatch({ name: part?.name, subName: part?.subName, sizeOnly: true });
+    return { label: String(p.label ?? ""), partName: String(p.partName ?? "") };
+}
+
+/** 未绑定 / 行失效：卡上自己存的名称 */
+function storedNamesOf(contour: { label?: unknown; partName?: unknown }): { label: string; partName: string } {
+    return { label: String(contour.label ?? "").trim(), partName: String(contour.partName ?? "").trim() };
 }

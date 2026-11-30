@@ -163,6 +163,45 @@ function refineMinAreaAngle(
 }
 
 /**
+ * ★ 2026-11-25 **精细版最小外接矩形**（对外唯一出口）：0.25° 粗扫 + ±0.25° 内 0.01° 精修。
+ *
+ * 用户口径：现实里量尺寸是"把零件摆正、量最小外接矩形"，拍照时摆不正 ——
+ *   所以量的是**最小面积方向**的长宽，与照片角度、是否拉直无关。
+ * 为什么要精修：vision.getMinAreaRect 是 1° 步长，角度最多偏 0.5°，
+ *   细长件的短边会被多算 ≈ 长边 × sin(0.5°)（1000×100 的件多 8.7mm、比例偏 ~8%）。
+ * 旋转式与 minAreaRect / refineMinAreaAngle 一致（rx = x·cos − y·sin，ry = x·sin + y·cos），
+ *   返回的 angle 可直接用同一公式把形状转正；宽高按**全部点**在该角度下重新量（不抽稀），
+ *   保证外框尺寸精确。
+ * 调用方：contour/export/geometry.ts rectifyPixels（卡片比例对比 + 导出 DXF 共用）。
+ */
+export function minAreaRectRefined(poly: Pt[]): RectLike | null {
+  const coarse = minAreaRect(poly);
+  if (!coarse) return null;
+  const angle = refineMinAreaAngle(poly, coarse.angle);
+  const rad = (angle * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
+  for (const p of poly) {
+    const rx = p.x * cos - p.y * sin;
+    const ry = p.x * sin + p.y * cos;
+    if (rx < minX) minX = rx;
+    if (rx > maxX) maxX = rx;
+    if (ry < minY) minY = ry;
+    if (ry > maxY) maxY = ry;
+  }
+  const cxRot = (minX + maxX) / 2;
+  const cyRot = (minY + maxY) / 2;
+  return {
+    cx: cxRot * cos + cyRot * sin,
+    cy: -cxRot * sin + cyRot * cos,
+    width: maxX - minX,
+    height: maxY - minY,
+    angle,
+  };
+}
+
+/**
  * 吸附：把点集替换成它自己的轴对齐包围盒的四个角 —— "在矩形包围圈里取最外的点"。
  * 绕向与原多边形一致（DXF 折线方向不变），边是直线，所以贝塞尔手柄一律清掉。
  */

@@ -18,7 +18,7 @@
  */
 import type { NodeModel } from "../../nodes/nodeModel";
 import { businessOf, type BusinessLayoutResult } from "../types";
-import { ridOfTaskRow, rowIdOf, tableConfigOf, type TableRowCard } from "../../nodes/table/tableModel";
+import { rowIdOf, tableConfigOf, type TableRowCard } from "../../nodes/table/tableModel";
 import type { FlowSource, LayoutUtilIssueCode, SourceProducer } from "./source";
 import { nodeTypeOf } from "./source";
 import { groupOrderOf } from "../groupRules";
@@ -37,6 +37,7 @@ import { transformProducer } from "./transformProducer";
 import { cachedDxfParts, dxfPartsFailed } from "../dxf/use-dxf-parts";
 import { dxfPieceLabelOf, partIdAtIndex } from "../dxf/part-link";
 import type { DxfPart } from "../dxf/parts.js";
+import { dxfRowIdOf } from "../dxf/rowId";
 
 /**
  * 图片（产品主图 / 模板图片）：产出**两种**原始数据。
@@ -126,15 +127,25 @@ const imageProducer: SourceProducer = (node) => {
  */
 const dxfProducer: SourceProducer = (node) => {
     const biz = businessOf(node) as
-        | { dxf?: { sourceSha256?: string }; rows?: { c?: string[] }[]; attachment?: { path?: string } }
+        | {
+              dxf?: { sourceSha256?: string };
+              rows?: { rid?: string; c?: string[]; touched?: number[]; splitOf?: string }[];
+              attachment?: { path?: string };
+          }
         | undefined;
     const sha = String(biz?.dxf?.sourceSha256 ?? "").trim();
     if (!sha) return []; // 还没解析 → 没有原始数据
     const out: FlowSource[] = [];
 
-    /* ① 行：与核对表同形态（每行一份，身份 = 行 rid）*/
+    /*
+     * ① 行：与核对表同形态（每行一份，身份 = 行 rid）。
+     * ★ 2026-11-25 **原样转发真身 rid**（与 imageProducer 同一模型）。
+     *   原来按下标现算 `ridOfTaskRow(sha, index)`、不读真身 → 真身与下游两套 rid；
+     *   且真身里复制/插入/追加的行会被换成下标号，身份错位（设计文档 §2 D/E）。
+     *   真身缺 rid（不应出现，迁移已补）才退回唯一生成器 dxfRowIdOf —— 不另造口径。
+     */
     (biz?.rows ?? []).forEach((r, index) => {
-        const rid = ridOfTaskRow(sha, index);
+        const rid = String(r?.rid ?? "").trim() || dxfRowIdOf(sha, index);
         out.push({
             fromNodeId: node.id,
             /* 真身 = DXF 卡自己（行由它解析产出）*/
@@ -142,7 +153,13 @@ const dxfProducer: SourceProducer = (node) => {
             fromPort: "rows",
             sourceKind: "rows",
             identity: rid,
-            payload: { rid, c: Array.isArray(r?.c) ? r.c.map((x) => String(x ?? "")) : [] },
+            payload: {
+                rid,
+                c: Array.isArray(r?.c) ? r.c.map((x) => String(x ?? "")) : [],
+                /* 与 imageProducer 一致：手改列标记、拆分来源随行流动（写回真身后不能在下游丢失）*/
+                ...(Array.isArray(r?.touched) && r.touched.length ? { touched: r.touched } : {}),
+                ...(r?.splitOf ? { splitOf: r.splitOf } : {}),
+            },
         });
     });
 
@@ -320,9 +337,12 @@ const rowsProducer: SourceProducer = (node, ctx) => {
  * 零件身份 → payload 字段。没拆过（partKey = 自己）就**不写**：单行的 payload 与以前逐字一致，
  * sourcesKeyOf / 下游判变化都不受影响。
  */
-function partFieldsOf(rid: string, info: RowPartInfo | undefined): { partKey?: string; partInferred?: true } {
-    if (!info || !info.partKey || info.partKey === rid) return {};
-    return { partKey: info.partKey, ...(info.inferred ? { partInferred: true as const } : {}) };
+function partFieldsOf(rid: string, info: RowPartInfo | undefined): { partKey?: string; partInferred?: true; boxBorrowed?: true } {
+    if (!info) return {};
+    /* ★ 2026-11-25 借来的文字框只出现在独立零件上（partKey = 自己）→ 单独下发，不依赖 partKey 分支 */
+    const borrowed = info.boxBorrowed ? { boxBorrowed: true as const } : {};
+    if (!info.partKey || info.partKey === rid) return borrowed;
+    return { partKey: info.partKey, ...(info.inferred ? { partInferred: true as const } : {}), ...borrowed };
 }
 
 /** 行的真身最多追几跳（图片→核对表→用料表 是 2 跳；上限只防脏数据成环）*/

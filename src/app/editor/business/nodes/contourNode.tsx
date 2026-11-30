@@ -82,10 +82,12 @@ function asConnections(list: { from: string; to: string; toPort?: string; kind?:
     }));
 }
 
-/** 一条轮廓在列表里怎么称呼（名称 → 未命名序号） */
-function contourName(contour: ContourData, index: number): string {
-    const label = String(contour.label ?? "").trim();
-    return label || `轮廓 ${index + 1}`;
+/**
+ * 一条轮廓在列表里怎么称呼（名称 → 未命名序号）。
+ * ★ 2026-11-27 名称由调用方按绑定口径给（卡内 nameOf = contourPartInputOf().label：已绑定读行的当前名称）。
+ */
+function contourName(label: string, index: number): string {
+    return String(label ?? "").trim() || `轮廓 ${index + 1}`;
 }
 
 /**
@@ -124,6 +126,13 @@ function bindText(contour: ContourData, rows: Parameters<typeof bindingStateOf>[
     if (state.state === "stale") return { text: state.suggestion ? "行已失效·可接回" : "行已失效", tone: "warn", qty: stored };
     /* ★ 2026-11-24 隐藏的轮廓不进排样（flow/queries.layoutModelOf：visible=false 直接跳过）→ 不能显示成普通「已绑」 */
     if (contour.visible === false) return { text: "已绑·隐藏", tone: "warn", qty: state.part?.total ?? stored };
+    /*
+     * ★ 2026-11-25 绑的是复制行、而它的文字框是从原行借来的（row-binding.bindingStateOf.borrowed）：
+     *   多半是旧规则按行序错绑；只提示，不自动改（可能是用户有意手绑）。
+     */
+    if (state.borrowed) {
+        return { text: "已绑·复制行", tone: "warn", qty: state.part?.total ?? stored };
+    }
     return { text: state.part && state.part.rows.length > 1 ? `已绑 ${state.part.rows.length} 行` : "已绑", tone: "ok", qty: state.part?.total ?? stored };
 }
 
@@ -234,6 +243,8 @@ export function ContourNode({ node }: NodeBodyProps) {
      *   导出 DXF、可导出条数、部件面板的尺寸核对都吃它 —— 与排版卡按行算的是同一个 partShapeOf。
      */
     const partInputOf = (c: ContourData) => contourPartInputOf(c, rows, frameOfContour(frames, c.id)?.calibration?.mmPerPx);
+    /** ★ 2026-11-27 卡上显示的名称（列表 / 部件标题 / 校准提示 / 删除提示）：与件数、尺寸同一个口径 */
+    const nameOf = (c: ContourData, index: number) => contourName(partInputOf(c).label, index);
     /* 能出真实尺寸（有校准或有参考尺寸）且没隐藏 = 可导出 */
     const exportableCount = contours.filter((c) => {
         if (c.visible === false) return false;
@@ -460,7 +471,7 @@ export function ContourNode({ node }: NodeBodyProps) {
             const contour = ((frame.contours ?? []) as ContourData[]).find((item) => item.id === id);
             if (!contour) continue;
             if (contour.locked) {
-                lockedNames.push(contour.label || id);
+                lockedNames.push(partInputOf(contour).label || id);
                 continue;
             }
             const list = byFrame.get(frame.id) ?? [];
@@ -717,7 +728,7 @@ export function ContourNode({ node }: NodeBodyProps) {
         }
         doc.updateNode(node.id, (cur) => withFramePatch(cur, frame.id, { calibration: { mmPerPx, contourId: active.id, longMm } }));
         setCalibDraft("");
-        setNotice(`已按「${contourName(active, contours.indexOf(active))}」长边 ${longMm} mm 校准本图 · 本图轮廓尺寸都按这个比例算，行尺寸只做核对`);
+        setNotice(`已按「${nameOf(active, contours.indexOf(active))}」长边 ${longMm} mm 校准本图 · 本图轮廓尺寸都按这个比例算，行尺寸只做核对`);
     };
     const clearCalibration = () => {
         if (!editable || !active) return;
@@ -809,7 +820,7 @@ export function ContourNode({ node }: NodeBodyProps) {
               }`
             : "")
         || (alignMode === "manual" ? "手动拉直：点轮廓上的某条边即转正" : "")
-        || (active ? `已选中：${contourName(active, contours.indexOf(active))}` : "点预览或「轮廓」里的条目选中");
+        || (active ? `已选中：${nameOf(active, contours.indexOf(active))}` : "点预览或「轮廓」里的条目选中");
 
     /** 预览帧模型（把业务帧映射成组件要的形状） */
     const previewFrames: ContourPreviewFrame[] = frames.map((frame) => ({
@@ -862,10 +873,11 @@ export function ContourNode({ node }: NodeBodyProps) {
     };
 
     /** 文本字段（只改标量，几何不动） */
-    const textCell = (title: string, value: string, onChange: (raw: string) => void) => (
-        <label {...V}>
+    /** @param readOnlyHint ★ 2026-11-27 已绑定时名称跟行走：只读 + 说明原因（与 numCell 同一做法）*/
+    const textCell = (title: string, value: string, onChange: (raw: string) => void, readOnlyHint?: string) => (
+        <label title={readOnlyHint} {...V}>
             <span {...V}>{title}</span>
-            <input type="text" value={value} disabled={!editable} onChange={(e) => onChange(e.target.value)} {...V} />
+            <input type="text" value={value} disabled={!editable || !!readOnlyHint} onChange={(e) => onChange(e.target.value)} {...V} />
         </label>
     );
     /** 数字字段 */
@@ -957,7 +969,7 @@ export function ContourNode({ node }: NodeBodyProps) {
                                 key={c.id}
                                 className={`contour-layer-row${c.id === activeId ? " on" : ""}${linkedContourIds.has(c.id) ? " is-linked" : ""}${frameAnomalyIds.has(c.id) ? " is-anomaly" : ""}`}
                                 onClick={() => selectContour(c.id)}
-                                title={`${contourName(c, i)} · ${contourSizeText(c)}${frameAnomalyIds.has(c.id) ? ` · 异常：${anomalyLabel(frameAnomalies.find((item) => item.id === c.id)!.kind)}` : ""}`}
+                                title={`${nameOf(c, i)} · ${contourSizeText(c)}${frameAnomalyIds.has(c.id) ? ` · 异常：${anomalyLabel(frameAnomalies.find((item) => item.id === c.id)!.kind)}` : ""}`}
                                 {...V}
                             >
                                 <span className="contour-thumb" {...V}>
@@ -984,7 +996,7 @@ export function ContourNode({ node }: NodeBodyProps) {
                                         <i style={{ background: String(c.color ?? "") || CONTOUR_DEFAULT_STROKE }} {...V} />
                                     )}
                                 </span>
-                                <b {...V}>{contourName(c, i)}</b>
+                                <b {...V}>{nameOf(c, i)}</b>
                                 {bt.qty > 1 ? <em {...V}>×{bt.qty}</em> : null}
                                 <span className={`tone-${bt.tone}`} {...V}>{bt.text}</span>
                                 <button
@@ -1124,7 +1136,7 @@ export function ContourNode({ node }: NodeBodyProps) {
                         <Block
                             icon={CONTOUR_ICONS.PART}
                             title="部件"
-                            extra={active ? contourName(active, contours.indexOf(active)) : "未选中"}
+                            extra={active ? nameOf(active, contours.indexOf(active)) : "未选中"}
                             open={openParts}
                             onToggle={() => setOpenParts((v) => !v)}
                         >
@@ -1166,8 +1178,17 @@ export function ContourNode({ node }: NodeBodyProps) {
                                                     : parts.map(partOption)}
                                             </select>
                                         </label>
-                                        {textCell("名称", String(active.label ?? ""), (raw) => patchOne(active.id, { label: raw }))}
-                                        {textCell("物料", String(active.partName ?? ""), (raw) => patchOne(active.id, { partName: raw }))}
+                                        {(() => {
+                                            /* ★ 2026-11-27 已绑定：名称 / 物料 = 行的当前值（实时、只读）；未绑定 / 行失效：卡上自己的，可改 */
+                                            const names = partInputOf(active);
+                                            const lock = names.bound ? "已绑定行：名称跟着核对表这一行走，要改请改行数据" : undefined;
+                                            return (
+                                                <>
+                                                    {textCell("名称", names.label, (raw) => patchOne(active.id, { label: raw }), lock)}
+                                                    {textCell("物料", names.partName, (raw) => patchOne(active.id, { partName: raw }), lock)}
+                                                </>
+                                            );
+                                        })()}
                                         {(() => {
                                             /*
                                              * ★ GB-16 已绑定：数量 = 行合计（实时）、宽/高 = 行尺寸（实时）—— 只读，改行数据才改它；
@@ -1291,7 +1312,7 @@ export function ContourNode({ node }: NodeBodyProps) {
                                         const cal = frame.calibration;
                                         const byName = cal ? (() => {
                                             const c = ((frame.contours ?? []) as ContourData[]).find((x) => x.id === cal.contourId);
-                                            return c ? contourName(c, contours.indexOf(c)) : "已删除的轮廓";
+                                            return c ? nameOf(c, contours.indexOf(c)) : "已删除的轮廓";
                                         })() : "";
                                         return (
                                             <div className="contour-calib" {...V}>

@@ -78,7 +78,8 @@ const square = (x: number, y: number): number[][] => [
     } else {
         /* 同上：利用率不在归一化层（改为派生）。这里校验**后端密度原样保留**。*/
     near("后端密度原样保留", out.density, 0.8, 1e-9, "solution.density 原样透传，不当利用率用");
-        eq("张数原样", out.sheets, 2, "sparrowNativeService.js:493");
+        /* ★ 2026-11-27 条带 = 1 条：旧结果里后端存的 sheets 是按门幅切段的数（6378/1380→5），读时纠正 */
+        eq("条带张数 = 1（不按门幅切段）", out.sheets, 1, "sparrowNativeService.js 条带整条一张");
         eq("条带总长", out.stripWidth, 4880, "sparrowNativeService.js:495");
         eq("件数", out.placements.length, 2, "两件都要保留");
         /* 弧度 → 度（sparrowNativeService.js:465 rotation 是弧度，第 455-458 行用 cos/sin 证明）*/

@@ -167,6 +167,8 @@ export function GalleryView({
                     assets={assets}
                     loading={assetsLoading}
                     error={assetsError}
+                    /* ★ 2026-11-27 双击文件 / 「打开所在画布」：与画布卡同一个打开入口 */
+                    onOpenCanvas={onOpenProject}
                 />
             ) : active === "newApi" ? (
                 <NewSitePage onDone={() => onNav("all")} />

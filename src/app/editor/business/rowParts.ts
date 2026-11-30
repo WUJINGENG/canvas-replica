@@ -46,12 +46,25 @@ export type RowPartInfo = {
     partKey: string;
     /** 是按老数据规则推断出来的（界面标「推断」）*/
     inferred: boolean;
+    /**
+     * ★ 2026-11-25 **借来的文字框**：这一行的 box 是从别的行继承来的，不是它自己被识别出来的位置。
+     *
+     * 规则（用户定稿「box 只属于它被识别出来的那一行」）：
+     *   同一个 box 出现在多行时，组内的**主人** = 第一条非用户造的行（AI/DXF 识别的）；没有则第一条。
+     *   其余行里，**用户造的**（复制/插入/粘贴，见 isUserMadeRow）且**已成独立零件**（partKey = 自己）
+     *   的行 → boxBorrowed = true。
+     * 合并成同一零件的复制行不算（它和原行本就是一个零件，配对用的是合件后的代表行）。
+     * 用途：自动配对时这类行**不用 box**（等同无框，留给手动绑定）；box 本身保留，点行照样亮框。
+     */
+    boxBorrowed: boolean;
 };
 
 /** 带零件身份的行（下游收到的形状；partKey/partInferred **不落盘**，只在派生路径上流动）*/
 export type PartRow = ReviewRow & {
     partKey?: string;
     partInferred?: boolean;
+    /** 见 RowPartInfo.boxBorrowed（同样不落盘，只在派生路径上流动）*/
+    boxBorrowed?: boolean;
 };
 
 const cell = (row: PartSourceRow, col: number) => String(row.c?.[col] ?? "").trim();
@@ -84,26 +97,50 @@ export function rowPartsOf(rows: readonly PartSourceRow[]): Map<string, RowPartI
     /** 已算过的行，供"与前面某行比"用（推断只往前找 → 原行总排在复制行前面）*/
     const earlier: PartSourceRow[] = [];
     for (const row of rows) {
-        const own: RowPartInfo = { partKey: row.rid, inferred: false };
+        const own: RowPartInfo = { partKey: row.rid, inferred: false, boxBorrowed: false };
         let info = own;
         const splitOf = String(row.splitOf ?? "").trim();
         if (splitOf && splitOf !== row.rid) {
             const root = byRid.get(splitOf);
             if (root) {
-                info = sameIdentityCells(row, root) ? { partKey: out.get(root.rid)?.partKey ?? root.rid, inferred: false } : own;
+                info = sameIdentityCells(row, root) ? { partKey: out.get(root.rid)?.partKey ?? root.rid, inferred: false, boxBorrowed: false } : own;
             } else {
                 const sibling = earlier.find((r) => String(r.splitOf ?? "") === splitOf);
-                info = !sibling || sameIdentityCells(row, sibling) ? { partKey: splitOf, inferred: false } : own;
+                info = !sibling || sameIdentityCells(row, sibling) ? { partKey: splitOf, inferred: false, boxBorrowed: false } : own;
             }
         } else if (!splitOf && isUserMadeRow(row)) {
             const key = boxKeyOf(row);
             const twin = key
                 ? earlier.find((r) => boxKeyOf(r) === key && sameIdentityCells(r, row))
                 : undefined;
-            if (twin) info = { partKey: out.get(twin.rid)?.partKey ?? twin.rid, inferred: true };
+            if (twin) info = { partKey: out.get(twin.rid)?.partKey ?? twin.rid, inferred: true, boxBorrowed: false };
         }
         out.set(row.rid, info);
         earlier.push(row);
+    }
+
+    /*
+     * ★ 2026-11-25 借来的文字框（见 RowPartInfo.boxBorrowed）。
+     * 单独一遍、与行序无关：主人按「非用户造优先，其次表内第一条」选，
+     * 所以复制行被粘到原行上方、或用料表行序不同，都不会让复制行抢走 box。
+     */
+    const byBox = new Map<string, PartSourceRow[]>();
+    for (const row of rows) {
+        const key = boxKeyOf(row);
+        if (!key) continue;
+        const list = byBox.get(key);
+        if (list) list.push(row);
+        else byBox.set(key, [row]);
+    }
+    for (const group of byBox.values()) {
+        if (group.length < 2) continue;
+        const owner = group.find((r) => !isUserMadeRow(r)) ?? group[0];
+        for (const row of group) {
+            if (row === owner || !isUserMadeRow(row)) continue;
+            const info = out.get(row.rid);
+            if (!info || info.partKey !== row.rid) continue; // 已合并成同一零件 → 不算借
+            out.set(row.rid, { ...info, boxBorrowed: true });
+        }
     }
     return out;
 }
@@ -149,7 +186,8 @@ export function mergePartRows(rows: readonly PartRow[]): MergedPart[] {
         if (members.length > 1) c[COL.qty] = String(total);
         return {
             partKey,
-            row: { rid: partKey, c, ...(box ? { box } : {}), partKey },
+            /* 代表行的 boxBorrowed 随行带出：合件组的代表行是原行（不借），独立的复制行自己就是代表行 */
+            row: { rid: partKey, c, ...(box ? { box } : {}), partKey, ...(rep.boxBorrowed ? { boxBorrowed: true } : {}) },
             rows: members,
             qtys,
             total,

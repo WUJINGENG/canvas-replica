@@ -28,6 +28,1726 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
+// node_modules/splaytree/dist/splaytree.umd.cjs
+var require_splaytree_umd = __commonJS({
+  "node_modules/splaytree/dist/splaytree.umd.cjs"(exports, module) {
+    (function(h, c) {
+      typeof exports == "object" && typeof module < "u" ? module.exports = c() : typeof define == "function" && define.amd ? define(c) : (h = typeof globalThis < "u" ? globalThis : h || self, h.SplayTree = c());
+    })(exports, (function() {
+      "use strict";
+      class h {
+        constructor(t, e) {
+          this.next = null, this.key = t, this.data = e, this.left = null, this.right = null;
+        }
+      }
+      function c(n, t) {
+        return n > t ? 1 : n < t ? -1 : 0;
+      }
+      function u(n, t, e) {
+        const r = new h(null, null);
+        let i = r, l = r;
+        for (; ; ) {
+          const o = e(n, t.key);
+          if (o < 0) {
+            if (t.left === null) break;
+            if (e(n, t.left.key) < 0) {
+              const s = t.left;
+              if (t.left = s.right, s.right = t, t = s, t.left === null) break;
+            }
+            l.left = t, l = t, t = t.left;
+          } else if (o > 0) {
+            if (t.right === null) break;
+            if (e(n, t.right.key) > 0) {
+              const s = t.right;
+              if (t.right = s.left, s.left = t, t = s, t.right === null) break;
+            }
+            i.right = t, i = t, t = t.right;
+          } else break;
+        }
+        return i.right = t.left, l.left = t.right, t.left = r.right, t.right = r.left, t;
+      }
+      function _(n, t, e, r) {
+        const i = new h(n, t);
+        if (e === null) return i.left = i.right = null, i;
+        e = u(n, e, r);
+        const l = r(n, e.key);
+        return l < 0 ? (i.left = e.left, i.right = e, e.left = null) : l >= 0 && (i.right = e.right, i.left = e, e.right = null), i;
+      }
+      function d(n, t, e) {
+        let r = null, i = null;
+        if (t) {
+          t = u(n, t, e);
+          const l = e(t.key, n);
+          l === 0 ? (r = t.left, i = t.right) : l < 0 ? (i = t.right, t.right = null, r = t) : (r = t.left, t.left = null, i = t);
+        }
+        return { left: r, right: i };
+      }
+      function w(n, t, e) {
+        return t === null ? n : (n === null || (t = u(n.key, t, e), t.left = n), t);
+      }
+      function a(n, t, e, r, i) {
+        if (n) {
+          r(`${t}${e ? "\u2514\u2500\u2500 " : "\u251C\u2500\u2500 "}${i(n)}
+`);
+          const l = t + (e ? "    " : "\u2502   ");
+          n.left && a(n.left, l, false, r, i), n.right && a(n.right, l, true, r, i);
+        }
+      }
+      class x {
+        constructor(t = c) {
+          this._root = null, this._size = 0, this._comparator = t;
+        }
+        insert(t, e) {
+          return this._size++, this._root = _(t, e, this._root, this._comparator);
+        }
+        add(t, e) {
+          const r = new h(t, e);
+          this._root === null && (r.left = r.right = null, this._size++, this._root = r);
+          const i = this._comparator, l = u(t, this._root, i), o = i(t, l.key);
+          return o === 0 ? this._root = l : (o < 0 ? (r.left = l.left, r.right = l, l.left = null) : o > 0 && (r.right = l.right, r.left = l, l.right = null), this._size++, this._root = r), this._root;
+        }
+        remove(t) {
+          this._root = this._remove(t, this._root, this._comparator);
+        }
+        _remove(t, e, r) {
+          let i;
+          return e === null ? null : (e = u(t, e, r), r(t, e.key) === 0 ? (e.left === null ? i = e.right : (i = u(t, e.left, r), i.right = e.right), this._size--, i) : e);
+        }
+        pop() {
+          let t = this._root;
+          if (t) {
+            for (; t.left; ) t = t.left;
+            return this._root = u(t.key, this._root, this._comparator), this._root = this._remove(t.key, this._root, this._comparator), { key: t.key, data: t.data };
+          }
+          return null;
+        }
+        findStatic(t) {
+          let e = this._root;
+          const r = this._comparator;
+          for (; e; ) {
+            const i = r(t, e.key);
+            if (i === 0) return e;
+            i < 0 ? e = e.left : e = e.right;
+          }
+          return null;
+        }
+        find(t) {
+          return this._root && (this._root = u(t, this._root, this._comparator), this._comparator(t, this._root.key) !== 0) ? null : this._root;
+        }
+        contains(t) {
+          let e = this._root;
+          const r = this._comparator;
+          for (; e; ) {
+            const i = r(t, e.key);
+            if (i === 0) return true;
+            i < 0 ? e = e.left : e = e.right;
+          }
+          return false;
+        }
+        forEach(t, e) {
+          let r = this._root;
+          const i = [];
+          let l = false;
+          for (; !l; ) r !== null ? (i.push(r), r = r.left) : i.length !== 0 ? (r = i.pop(), t.call(e, r), r = r.right) : l = true;
+          return this;
+        }
+        range(t, e, r, i) {
+          const l = [], o = this._comparator;
+          let s = this._root, f2;
+          for (; l.length !== 0 || s; ) if (s) l.push(s), s = s.left;
+          else {
+            if (s = l.pop(), f2 = o(s.key, e), f2 > 0) break;
+            if (o(s.key, t) >= 0 && r.call(i, s)) return this;
+            s = s.right;
+          }
+          return this;
+        }
+        keys() {
+          const t = [];
+          return this.forEach(({ key: e }) => {
+            t.push(e);
+          }), t;
+        }
+        values() {
+          const t = [];
+          return this.forEach(({ data: e }) => {
+            t.push(e);
+          }), t;
+        }
+        min() {
+          return this._root ? this.minNode(this._root).key : null;
+        }
+        max() {
+          return this._root ? this.maxNode(this._root).key : null;
+        }
+        minNode(t = this._root) {
+          if (t) for (; t.left; ) t = t.left;
+          return t;
+        }
+        maxNode(t = this._root) {
+          if (t) for (; t.right; ) t = t.right;
+          return t;
+        }
+        at(t) {
+          let e = this._root, r = false, i = 0;
+          const l = [];
+          for (; !r; ) if (e) l.push(e), e = e.left;
+          else if (l.length > 0) {
+            if (e = l.pop(), i === t) return e;
+            i++, e = e.right;
+          } else r = true;
+          return null;
+        }
+        next(t) {
+          let e = this._root, r = null;
+          if (t.right) {
+            for (r = t.right; r.left; ) r = r.left;
+            return r;
+          }
+          const i = this._comparator;
+          for (; e; ) {
+            const l = i(t.key, e.key);
+            if (l === 0) break;
+            l < 0 ? (r = e, e = e.left) : e = e.right;
+          }
+          return r;
+        }
+        prev(t) {
+          let e = this._root, r = null;
+          if (t.left !== null) {
+            for (r = t.left; r.right; ) r = r.right;
+            return r;
+          }
+          const i = this._comparator;
+          for (; e; ) {
+            const l = i(t.key, e.key);
+            if (l === 0) break;
+            l < 0 ? e = e.left : (r = e, e = e.right);
+          }
+          return r;
+        }
+        clear() {
+          return this._root = null, this._size = 0, this;
+        }
+        toList() {
+          return y(this._root);
+        }
+        load(t, e = [], r = false) {
+          let i = t.length;
+          const l = this._comparator;
+          if (r && m(t, e, 0, i - 1, l), this._root === null) this._root = p(t, e, 0, i), this._size = i;
+          else {
+            const o = z(this.toList(), k(t, e), l);
+            i = this._size + i, this._root = g({ head: o }, 0, i);
+          }
+          return this;
+        }
+        isEmpty() {
+          return this._root === null;
+        }
+        get size() {
+          return this._size;
+        }
+        get root() {
+          return this._root;
+        }
+        toString(t = (e) => String(e.key)) {
+          const e = [];
+          return a(this._root, "", true, (r) => e.push(r), t), e.join("");
+        }
+        update(t, e, r) {
+          const i = this._comparator;
+          let { left: l, right: o } = d(t, this._root, i);
+          i(t, e) < 0 ? o = _(e, r, o, i) : l = _(e, r, l, i), this._root = w(l, o, i);
+        }
+        split(t) {
+          return d(t, this._root, this._comparator);
+        }
+        *[Symbol.iterator]() {
+          let t = this._root;
+          const e = [];
+          let r = false;
+          for (; !r; ) t !== null ? (e.push(t), t = t.left) : e.length !== 0 ? (t = e.pop(), yield t, t = t.right) : r = true;
+        }
+      }
+      function p(n, t, e, r) {
+        const i = r - e;
+        if (i > 0) {
+          const l = e + Math.floor(i / 2), o = n[l], s = t[l], f2 = new h(o, s);
+          return f2.left = p(n, t, e, l), f2.right = p(n, t, l + 1, r), f2;
+        }
+        return null;
+      }
+      function k(n, t) {
+        const e = new h(null, null);
+        let r = e;
+        for (let i = 0; i < n.length; i++) r = r.next = new h(n[i], t[i]);
+        return r.next = null, e.next;
+      }
+      function y(n) {
+        let t = n;
+        const e = [];
+        let r = false;
+        const i = new h(null, null);
+        let l = i;
+        for (; !r; ) t ? (e.push(t), t = t.left) : e.length > 0 ? (t = l = l.next = e.pop(), t = t.right) : r = true;
+        return l.next = null, i.next;
+      }
+      function g(n, t, e) {
+        const r = e - t;
+        if (r > 0) {
+          const i = t + Math.floor(r / 2), l = g(n, t, i), o = n.head;
+          return o.left = l, n.head = n.head.next, o.right = g(n, i + 1, e), o;
+        }
+        return null;
+      }
+      function z(n, t, e) {
+        const r = new h(null, null);
+        let i = r, l = n, o = t;
+        for (; l !== null && o !== null; ) e(l.key, o.key) < 0 ? (i.next = l, l = l.next) : (i.next = o, o = o.next), i = i.next;
+        return l !== null ? i.next = l : o !== null && (i.next = o), r.next;
+      }
+      function m(n, t, e, r, i) {
+        if (e >= r) return;
+        const l = n[e + r >> 1];
+        let o = e - 1, s = r + 1;
+        for (; ; ) {
+          do
+            o++;
+          while (i(n[o], l) < 0);
+          do
+            s--;
+          while (i(n[s], l) > 0);
+          if (o >= s) break;
+          let f2 = n[o];
+          n[o] = n[s], n[s] = f2, f2 = t[o], t[o] = t[s], t[s] = f2;
+        }
+        m(n, t, e, s, i), m(n, t, s + 1, r, i);
+      }
+      return x;
+    }));
+  }
+});
+
+// node_modules/polygon-clipping/dist/polygon-clipping.cjs.js
+var require_polygon_clipping_cjs = __commonJS({
+  "node_modules/polygon-clipping/dist/polygon-clipping.cjs.js"(exports, module) {
+    "use strict";
+    var SplayTree = require_splaytree_umd();
+    function _interopDefaultLegacy(e) {
+      return e && typeof e === "object" && "default" in e ? e : { "default": e };
+    }
+    var SplayTree__default = /* @__PURE__ */ _interopDefaultLegacy(SplayTree);
+    var isInBbox = (bbox2, point) => {
+      return bbox2.ll.x <= point.x && point.x <= bbox2.ur.x && bbox2.ll.y <= point.y && point.y <= bbox2.ur.y;
+    };
+    var getBboxOverlap = (b1, b2) => {
+      if (b2.ur.x < b1.ll.x || b1.ur.x < b2.ll.x || b2.ur.y < b1.ll.y || b1.ur.y < b2.ll.y) return null;
+      const lowerX = b1.ll.x < b2.ll.x ? b2.ll.x : b1.ll.x;
+      const upperX = b1.ur.x < b2.ur.x ? b1.ur.x : b2.ur.x;
+      const lowerY = b1.ll.y < b2.ll.y ? b2.ll.y : b1.ll.y;
+      const upperY = b1.ur.y < b2.ur.y ? b1.ur.y : b2.ur.y;
+      return {
+        ll: {
+          x: lowerX,
+          y: lowerY
+        },
+        ur: {
+          x: upperX,
+          y: upperY
+        }
+      };
+    };
+    var epsilon$1 = Number.EPSILON;
+    if (epsilon$1 === void 0) epsilon$1 = Math.pow(2, -52);
+    var EPSILON_SQ = epsilon$1 * epsilon$1;
+    var cmp = (a, b) => {
+      if (-epsilon$1 < a && a < epsilon$1) {
+        if (-epsilon$1 < b && b < epsilon$1) {
+          return 0;
+        }
+      }
+      const ab = a - b;
+      if (ab * ab < EPSILON_SQ * a * b) {
+        return 0;
+      }
+      return a < b ? -1 : 1;
+    };
+    var PtRounder = class {
+      constructor() {
+        this.reset();
+      }
+      reset() {
+        this.xRounder = new CoordRounder();
+        this.yRounder = new CoordRounder();
+      }
+      round(x, y) {
+        return {
+          x: this.xRounder.round(x),
+          y: this.yRounder.round(y)
+        };
+      }
+    };
+    var CoordRounder = class {
+      constructor() {
+        this.tree = new SplayTree__default["default"]();
+        this.round(0);
+      }
+      // Note: this can rounds input values backwards or forwards.
+      //       You might ask, why not restrict this to just rounding
+      //       forwards? Wouldn't that allow left endpoints to always
+      //       remain left endpoints during splitting (never change to
+      //       right). No - it wouldn't, because we snap intersections
+      //       to endpoints (to establish independence from the segment
+      //       angle for t-intersections).
+      round(coord) {
+        const node = this.tree.add(coord);
+        const prevNode = this.tree.prev(node);
+        if (prevNode !== null && cmp(node.key, prevNode.key) === 0) {
+          this.tree.remove(coord);
+          return prevNode.key;
+        }
+        const nextNode = this.tree.next(node);
+        if (nextNode !== null && cmp(node.key, nextNode.key) === 0) {
+          this.tree.remove(coord);
+          return nextNode.key;
+        }
+        return coord;
+      }
+    };
+    var rounder = new PtRounder();
+    var epsilon = 11102230246251565e-32;
+    var splitter = 134217729;
+    var resulterrbound = (3 + 8 * epsilon) * epsilon;
+    function sum(elen, e, flen, f2, h) {
+      let Q, Qnew, hh, bvirt;
+      let enow = e[0];
+      let fnow = f2[0];
+      let eindex = 0;
+      let findex = 0;
+      if (fnow > enow === fnow > -enow) {
+        Q = enow;
+        enow = e[++eindex];
+      } else {
+        Q = fnow;
+        fnow = f2[++findex];
+      }
+      let hindex = 0;
+      if (eindex < elen && findex < flen) {
+        if (fnow > enow === fnow > -enow) {
+          Qnew = enow + Q;
+          hh = Q - (Qnew - enow);
+          enow = e[++eindex];
+        } else {
+          Qnew = fnow + Q;
+          hh = Q - (Qnew - fnow);
+          fnow = f2[++findex];
+        }
+        Q = Qnew;
+        if (hh !== 0) {
+          h[hindex++] = hh;
+        }
+        while (eindex < elen && findex < flen) {
+          if (fnow > enow === fnow > -enow) {
+            Qnew = Q + enow;
+            bvirt = Qnew - Q;
+            hh = Q - (Qnew - bvirt) + (enow - bvirt);
+            enow = e[++eindex];
+          } else {
+            Qnew = Q + fnow;
+            bvirt = Qnew - Q;
+            hh = Q - (Qnew - bvirt) + (fnow - bvirt);
+            fnow = f2[++findex];
+          }
+          Q = Qnew;
+          if (hh !== 0) {
+            h[hindex++] = hh;
+          }
+        }
+      }
+      while (eindex < elen) {
+        Qnew = Q + enow;
+        bvirt = Qnew - Q;
+        hh = Q - (Qnew - bvirt) + (enow - bvirt);
+        enow = e[++eindex];
+        Q = Qnew;
+        if (hh !== 0) {
+          h[hindex++] = hh;
+        }
+      }
+      while (findex < flen) {
+        Qnew = Q + fnow;
+        bvirt = Qnew - Q;
+        hh = Q - (Qnew - bvirt) + (fnow - bvirt);
+        fnow = f2[++findex];
+        Q = Qnew;
+        if (hh !== 0) {
+          h[hindex++] = hh;
+        }
+      }
+      if (Q !== 0 || hindex === 0) {
+        h[hindex++] = Q;
+      }
+      return hindex;
+    }
+    function estimate(elen, e) {
+      let Q = e[0];
+      for (let i = 1; i < elen; i++) Q += e[i];
+      return Q;
+    }
+    function vec(n) {
+      return new Float64Array(n);
+    }
+    var ccwerrboundA = (3 + 16 * epsilon) * epsilon;
+    var ccwerrboundB = (2 + 12 * epsilon) * epsilon;
+    var ccwerrboundC = (9 + 64 * epsilon) * epsilon * epsilon;
+    var B = vec(4);
+    var C1 = vec(8);
+    var C2 = vec(12);
+    var D = vec(16);
+    var u = vec(4);
+    function orient2dadapt(ax, ay, bx, by, cx, cy, detsum) {
+      let acxtail, acytail, bcxtail, bcytail;
+      let bvirt, c, ahi, alo, bhi, blo, _i, _j, _0, s1, s0, t1, t0, u3;
+      const acx = ax - cx;
+      const bcx = bx - cx;
+      const acy = ay - cy;
+      const bcy = by - cy;
+      s1 = acx * bcy;
+      c = splitter * acx;
+      ahi = c - (c - acx);
+      alo = acx - ahi;
+      c = splitter * bcy;
+      bhi = c - (c - bcy);
+      blo = bcy - bhi;
+      s0 = alo * blo - (s1 - ahi * bhi - alo * bhi - ahi * blo);
+      t1 = acy * bcx;
+      c = splitter * acy;
+      ahi = c - (c - acy);
+      alo = acy - ahi;
+      c = splitter * bcx;
+      bhi = c - (c - bcx);
+      blo = bcx - bhi;
+      t0 = alo * blo - (t1 - ahi * bhi - alo * bhi - ahi * blo);
+      _i = s0 - t0;
+      bvirt = s0 - _i;
+      B[0] = s0 - (_i + bvirt) + (bvirt - t0);
+      _j = s1 + _i;
+      bvirt = _j - s1;
+      _0 = s1 - (_j - bvirt) + (_i - bvirt);
+      _i = _0 - t1;
+      bvirt = _0 - _i;
+      B[1] = _0 - (_i + bvirt) + (bvirt - t1);
+      u3 = _j + _i;
+      bvirt = u3 - _j;
+      B[2] = _j - (u3 - bvirt) + (_i - bvirt);
+      B[3] = u3;
+      let det = estimate(4, B);
+      let errbound = ccwerrboundB * detsum;
+      if (det >= errbound || -det >= errbound) {
+        return det;
+      }
+      bvirt = ax - acx;
+      acxtail = ax - (acx + bvirt) + (bvirt - cx);
+      bvirt = bx - bcx;
+      bcxtail = bx - (bcx + bvirt) + (bvirt - cx);
+      bvirt = ay - acy;
+      acytail = ay - (acy + bvirt) + (bvirt - cy);
+      bvirt = by - bcy;
+      bcytail = by - (bcy + bvirt) + (bvirt - cy);
+      if (acxtail === 0 && acytail === 0 && bcxtail === 0 && bcytail === 0) {
+        return det;
+      }
+      errbound = ccwerrboundC * detsum + resulterrbound * Math.abs(det);
+      det += acx * bcytail + bcy * acxtail - (acy * bcxtail + bcx * acytail);
+      if (det >= errbound || -det >= errbound) return det;
+      s1 = acxtail * bcy;
+      c = splitter * acxtail;
+      ahi = c - (c - acxtail);
+      alo = acxtail - ahi;
+      c = splitter * bcy;
+      bhi = c - (c - bcy);
+      blo = bcy - bhi;
+      s0 = alo * blo - (s1 - ahi * bhi - alo * bhi - ahi * blo);
+      t1 = acytail * bcx;
+      c = splitter * acytail;
+      ahi = c - (c - acytail);
+      alo = acytail - ahi;
+      c = splitter * bcx;
+      bhi = c - (c - bcx);
+      blo = bcx - bhi;
+      t0 = alo * blo - (t1 - ahi * bhi - alo * bhi - ahi * blo);
+      _i = s0 - t0;
+      bvirt = s0 - _i;
+      u[0] = s0 - (_i + bvirt) + (bvirt - t0);
+      _j = s1 + _i;
+      bvirt = _j - s1;
+      _0 = s1 - (_j - bvirt) + (_i - bvirt);
+      _i = _0 - t1;
+      bvirt = _0 - _i;
+      u[1] = _0 - (_i + bvirt) + (bvirt - t1);
+      u3 = _j + _i;
+      bvirt = u3 - _j;
+      u[2] = _j - (u3 - bvirt) + (_i - bvirt);
+      u[3] = u3;
+      const C1len = sum(4, B, 4, u, C1);
+      s1 = acx * bcytail;
+      c = splitter * acx;
+      ahi = c - (c - acx);
+      alo = acx - ahi;
+      c = splitter * bcytail;
+      bhi = c - (c - bcytail);
+      blo = bcytail - bhi;
+      s0 = alo * blo - (s1 - ahi * bhi - alo * bhi - ahi * blo);
+      t1 = acy * bcxtail;
+      c = splitter * acy;
+      ahi = c - (c - acy);
+      alo = acy - ahi;
+      c = splitter * bcxtail;
+      bhi = c - (c - bcxtail);
+      blo = bcxtail - bhi;
+      t0 = alo * blo - (t1 - ahi * bhi - alo * bhi - ahi * blo);
+      _i = s0 - t0;
+      bvirt = s0 - _i;
+      u[0] = s0 - (_i + bvirt) + (bvirt - t0);
+      _j = s1 + _i;
+      bvirt = _j - s1;
+      _0 = s1 - (_j - bvirt) + (_i - bvirt);
+      _i = _0 - t1;
+      bvirt = _0 - _i;
+      u[1] = _0 - (_i + bvirt) + (bvirt - t1);
+      u3 = _j + _i;
+      bvirt = u3 - _j;
+      u[2] = _j - (u3 - bvirt) + (_i - bvirt);
+      u[3] = u3;
+      const C2len = sum(C1len, C1, 4, u, C2);
+      s1 = acxtail * bcytail;
+      c = splitter * acxtail;
+      ahi = c - (c - acxtail);
+      alo = acxtail - ahi;
+      c = splitter * bcytail;
+      bhi = c - (c - bcytail);
+      blo = bcytail - bhi;
+      s0 = alo * blo - (s1 - ahi * bhi - alo * bhi - ahi * blo);
+      t1 = acytail * bcxtail;
+      c = splitter * acytail;
+      ahi = c - (c - acytail);
+      alo = acytail - ahi;
+      c = splitter * bcxtail;
+      bhi = c - (c - bcxtail);
+      blo = bcxtail - bhi;
+      t0 = alo * blo - (t1 - ahi * bhi - alo * bhi - ahi * blo);
+      _i = s0 - t0;
+      bvirt = s0 - _i;
+      u[0] = s0 - (_i + bvirt) + (bvirt - t0);
+      _j = s1 + _i;
+      bvirt = _j - s1;
+      _0 = s1 - (_j - bvirt) + (_i - bvirt);
+      _i = _0 - t1;
+      bvirt = _0 - _i;
+      u[1] = _0 - (_i + bvirt) + (bvirt - t1);
+      u3 = _j + _i;
+      bvirt = u3 - _j;
+      u[2] = _j - (u3 - bvirt) + (_i - bvirt);
+      u[3] = u3;
+      const Dlen = sum(C2len, C2, 4, u, D);
+      return D[Dlen - 1];
+    }
+    function orient2d(ax, ay, bx, by, cx, cy) {
+      const detleft = (ay - cy) * (bx - cx);
+      const detright = (ax - cx) * (by - cy);
+      const det = detleft - detright;
+      const detsum = Math.abs(detleft + detright);
+      if (Math.abs(det) >= ccwerrboundA * detsum) return det;
+      return -orient2dadapt(ax, ay, bx, by, cx, cy, detsum);
+    }
+    var crossProduct = (a, b) => a.x * b.y - a.y * b.x;
+    var dotProduct = (a, b) => a.x * b.x + a.y * b.y;
+    var compareVectorAngles = (basePt, endPt1, endPt2) => {
+      const res = orient2d(basePt.x, basePt.y, endPt1.x, endPt1.y, endPt2.x, endPt2.y);
+      if (res > 0) return -1;
+      if (res < 0) return 1;
+      return 0;
+    };
+    var length = (v) => Math.sqrt(dotProduct(v, v));
+    var sineOfAngle = (pShared, pBase, pAngle) => {
+      const vBase = {
+        x: pBase.x - pShared.x,
+        y: pBase.y - pShared.y
+      };
+      const vAngle = {
+        x: pAngle.x - pShared.x,
+        y: pAngle.y - pShared.y
+      };
+      return crossProduct(vAngle, vBase) / length(vAngle) / length(vBase);
+    };
+    var cosineOfAngle = (pShared, pBase, pAngle) => {
+      const vBase = {
+        x: pBase.x - pShared.x,
+        y: pBase.y - pShared.y
+      };
+      const vAngle = {
+        x: pAngle.x - pShared.x,
+        y: pAngle.y - pShared.y
+      };
+      return dotProduct(vAngle, vBase) / length(vAngle) / length(vBase);
+    };
+    var horizontalIntersection = (pt, v, y) => {
+      if (v.y === 0) return null;
+      return {
+        x: pt.x + v.x / v.y * (y - pt.y),
+        y
+      };
+    };
+    var verticalIntersection = (pt, v, x) => {
+      if (v.x === 0) return null;
+      return {
+        x,
+        y: pt.y + v.y / v.x * (x - pt.x)
+      };
+    };
+    var intersection$1 = (pt1, v1, pt2, v2) => {
+      if (v1.x === 0) return verticalIntersection(pt2, v2, pt1.x);
+      if (v2.x === 0) return verticalIntersection(pt1, v1, pt2.x);
+      if (v1.y === 0) return horizontalIntersection(pt2, v2, pt1.y);
+      if (v2.y === 0) return horizontalIntersection(pt1, v1, pt2.y);
+      const kross = crossProduct(v1, v2);
+      if (kross == 0) return null;
+      const ve = {
+        x: pt2.x - pt1.x,
+        y: pt2.y - pt1.y
+      };
+      const d1 = crossProduct(ve, v1) / kross;
+      const d2 = crossProduct(ve, v2) / kross;
+      const x1 = pt1.x + d2 * v1.x, x2 = pt2.x + d1 * v2.x;
+      const y1 = pt1.y + d2 * v1.y, y2 = pt2.y + d1 * v2.y;
+      const x = (x1 + x2) / 2;
+      const y = (y1 + y2) / 2;
+      return {
+        x,
+        y
+      };
+    };
+    var SweepEvent = class _SweepEvent {
+      // for ordering sweep events in the sweep event queue
+      static compare(a, b) {
+        const ptCmp = _SweepEvent.comparePoints(a.point, b.point);
+        if (ptCmp !== 0) return ptCmp;
+        if (a.point !== b.point) a.link(b);
+        if (a.isLeft !== b.isLeft) return a.isLeft ? 1 : -1;
+        return Segment.compare(a.segment, b.segment);
+      }
+      // for ordering points in sweep line order
+      static comparePoints(aPt, bPt) {
+        if (aPt.x < bPt.x) return -1;
+        if (aPt.x > bPt.x) return 1;
+        if (aPt.y < bPt.y) return -1;
+        if (aPt.y > bPt.y) return 1;
+        return 0;
+      }
+      // Warning: 'point' input will be modified and re-used (for performance)
+      constructor(point, isLeft) {
+        if (point.events === void 0) point.events = [this];
+        else point.events.push(this);
+        this.point = point;
+        this.isLeft = isLeft;
+      }
+      link(other) {
+        if (other.point === this.point) {
+          throw new Error("Tried to link already linked events");
+        }
+        const otherEvents = other.point.events;
+        for (let i = 0, iMax = otherEvents.length; i < iMax; i++) {
+          const evt = otherEvents[i];
+          this.point.events.push(evt);
+          evt.point = this.point;
+        }
+        this.checkForConsuming();
+      }
+      /* Do a pass over our linked events and check to see if any pair
+       * of segments match, and should be consumed. */
+      checkForConsuming() {
+        const numEvents = this.point.events.length;
+        for (let i = 0; i < numEvents; i++) {
+          const evt1 = this.point.events[i];
+          if (evt1.segment.consumedBy !== void 0) continue;
+          for (let j = i + 1; j < numEvents; j++) {
+            const evt2 = this.point.events[j];
+            if (evt2.consumedBy !== void 0) continue;
+            if (evt1.otherSE.point.events !== evt2.otherSE.point.events) continue;
+            evt1.segment.consume(evt2.segment);
+          }
+        }
+      }
+      getAvailableLinkedEvents() {
+        const events = [];
+        for (let i = 0, iMax = this.point.events.length; i < iMax; i++) {
+          const evt = this.point.events[i];
+          if (evt !== this && !evt.segment.ringOut && evt.segment.isInResult()) {
+            events.push(evt);
+          }
+        }
+        return events;
+      }
+      /**
+       * Returns a comparator function for sorting linked events that will
+       * favor the event that will give us the smallest left-side angle.
+       * All ring construction starts as low as possible heading to the right,
+       * so by always turning left as sharp as possible we'll get polygons
+       * without uncessary loops & holes.
+       *
+       * The comparator function has a compute cache such that it avoids
+       * re-computing already-computed values.
+       */
+      getLeftmostComparator(baseEvent) {
+        const cache2 = /* @__PURE__ */ new Map();
+        const fillCache = (linkedEvent) => {
+          const nextEvent = linkedEvent.otherSE;
+          cache2.set(linkedEvent, {
+            sine: sineOfAngle(this.point, baseEvent.point, nextEvent.point),
+            cosine: cosineOfAngle(this.point, baseEvent.point, nextEvent.point)
+          });
+        };
+        return (a, b) => {
+          if (!cache2.has(a)) fillCache(a);
+          if (!cache2.has(b)) fillCache(b);
+          const {
+            sine: asine,
+            cosine: acosine
+          } = cache2.get(a);
+          const {
+            sine: bsine,
+            cosine: bcosine
+          } = cache2.get(b);
+          if (asine >= 0 && bsine >= 0) {
+            if (acosine < bcosine) return 1;
+            if (acosine > bcosine) return -1;
+            return 0;
+          }
+          if (asine < 0 && bsine < 0) {
+            if (acosine < bcosine) return -1;
+            if (acosine > bcosine) return 1;
+            return 0;
+          }
+          if (bsine < asine) return -1;
+          if (bsine > asine) return 1;
+          return 0;
+        };
+      }
+    };
+    var segmentId = 0;
+    var Segment = class _Segment {
+      /* This compare() function is for ordering segments in the sweep
+       * line tree, and does so according to the following criteria:
+       *
+       * Consider the vertical line that lies an infinestimal step to the
+       * right of the right-more of the two left endpoints of the input
+       * segments. Imagine slowly moving a point up from negative infinity
+       * in the increasing y direction. Which of the two segments will that
+       * point intersect first? That segment comes 'before' the other one.
+       *
+       * If neither segment would be intersected by such a line, (if one
+       * or more of the segments are vertical) then the line to be considered
+       * is directly on the right-more of the two left inputs.
+       */
+      static compare(a, b) {
+        const alx = a.leftSE.point.x;
+        const blx = b.leftSE.point.x;
+        const arx = a.rightSE.point.x;
+        const brx = b.rightSE.point.x;
+        if (brx < alx) return 1;
+        if (arx < blx) return -1;
+        const aly = a.leftSE.point.y;
+        const bly = b.leftSE.point.y;
+        const ary = a.rightSE.point.y;
+        const bry = b.rightSE.point.y;
+        if (alx < blx) {
+          if (bly < aly && bly < ary) return 1;
+          if (bly > aly && bly > ary) return -1;
+          const aCmpBLeft = a.comparePoint(b.leftSE.point);
+          if (aCmpBLeft < 0) return 1;
+          if (aCmpBLeft > 0) return -1;
+          const bCmpARight = b.comparePoint(a.rightSE.point);
+          if (bCmpARight !== 0) return bCmpARight;
+          return -1;
+        }
+        if (alx > blx) {
+          if (aly < bly && aly < bry) return -1;
+          if (aly > bly && aly > bry) return 1;
+          const bCmpALeft = b.comparePoint(a.leftSE.point);
+          if (bCmpALeft !== 0) return bCmpALeft;
+          const aCmpBRight = a.comparePoint(b.rightSE.point);
+          if (aCmpBRight < 0) return 1;
+          if (aCmpBRight > 0) return -1;
+          return 1;
+        }
+        if (aly < bly) return -1;
+        if (aly > bly) return 1;
+        if (arx < brx) {
+          const bCmpARight = b.comparePoint(a.rightSE.point);
+          if (bCmpARight !== 0) return bCmpARight;
+        }
+        if (arx > brx) {
+          const aCmpBRight = a.comparePoint(b.rightSE.point);
+          if (aCmpBRight < 0) return 1;
+          if (aCmpBRight > 0) return -1;
+        }
+        if (arx !== brx) {
+          const ay = ary - aly;
+          const ax = arx - alx;
+          const by = bry - bly;
+          const bx = brx - blx;
+          if (ay > ax && by < bx) return 1;
+          if (ay < ax && by > bx) return -1;
+        }
+        if (arx > brx) return 1;
+        if (arx < brx) return -1;
+        if (ary < bry) return -1;
+        if (ary > bry) return 1;
+        if (a.id < b.id) return -1;
+        if (a.id > b.id) return 1;
+        return 0;
+      }
+      /* Warning: a reference to ringWindings input will be stored,
+       *  and possibly will be later modified */
+      constructor(leftSE, rightSE, rings, windings) {
+        this.id = ++segmentId;
+        this.leftSE = leftSE;
+        leftSE.segment = this;
+        leftSE.otherSE = rightSE;
+        this.rightSE = rightSE;
+        rightSE.segment = this;
+        rightSE.otherSE = leftSE;
+        this.rings = rings;
+        this.windings = windings;
+      }
+      static fromRing(pt1, pt2, ring) {
+        let leftPt, rightPt, winding;
+        const cmpPts = SweepEvent.comparePoints(pt1, pt2);
+        if (cmpPts < 0) {
+          leftPt = pt1;
+          rightPt = pt2;
+          winding = 1;
+        } else if (cmpPts > 0) {
+          leftPt = pt2;
+          rightPt = pt1;
+          winding = -1;
+        } else throw new Error(`Tried to create degenerate segment at [${pt1.x}, ${pt1.y}]`);
+        const leftSE = new SweepEvent(leftPt, true);
+        const rightSE = new SweepEvent(rightPt, false);
+        return new _Segment(leftSE, rightSE, [ring], [winding]);
+      }
+      /* When a segment is split, the rightSE is replaced with a new sweep event */
+      replaceRightSE(newRightSE) {
+        this.rightSE = newRightSE;
+        this.rightSE.segment = this;
+        this.rightSE.otherSE = this.leftSE;
+        this.leftSE.otherSE = this.rightSE;
+      }
+      bbox() {
+        const y1 = this.leftSE.point.y;
+        const y2 = this.rightSE.point.y;
+        return {
+          ll: {
+            x: this.leftSE.point.x,
+            y: y1 < y2 ? y1 : y2
+          },
+          ur: {
+            x: this.rightSE.point.x,
+            y: y1 > y2 ? y1 : y2
+          }
+        };
+      }
+      /* A vector from the left point to the right */
+      vector() {
+        return {
+          x: this.rightSE.point.x - this.leftSE.point.x,
+          y: this.rightSE.point.y - this.leftSE.point.y
+        };
+      }
+      isAnEndpoint(pt) {
+        return pt.x === this.leftSE.point.x && pt.y === this.leftSE.point.y || pt.x === this.rightSE.point.x && pt.y === this.rightSE.point.y;
+      }
+      /* Compare this segment with a point.
+       *
+       * A point P is considered to be colinear to a segment if there
+       * exists a distance D such that if we travel along the segment
+       * from one * endpoint towards the other a distance D, we find
+       * ourselves at point P.
+       *
+       * Return value indicates:
+       *
+       *   1: point lies above the segment (to the left of vertical)
+       *   0: point is colinear to segment
+       *  -1: point lies below the segment (to the right of vertical)
+       */
+      comparePoint(point) {
+        if (this.isAnEndpoint(point)) return 0;
+        const lPt = this.leftSE.point;
+        const rPt = this.rightSE.point;
+        const v = this.vector();
+        if (lPt.x === rPt.x) {
+          if (point.x === lPt.x) return 0;
+          return point.x < lPt.x ? 1 : -1;
+        }
+        const yDist = (point.y - lPt.y) / v.y;
+        const xFromYDist = lPt.x + yDist * v.x;
+        if (point.x === xFromYDist) return 0;
+        const xDist = (point.x - lPt.x) / v.x;
+        const yFromXDist = lPt.y + xDist * v.y;
+        if (point.y === yFromXDist) return 0;
+        return point.y < yFromXDist ? -1 : 1;
+      }
+      /**
+       * Given another segment, returns the first non-trivial intersection
+       * between the two segments (in terms of sweep line ordering), if it exists.
+       *
+       * A 'non-trivial' intersection is one that will cause one or both of the
+       * segments to be split(). As such, 'trivial' vs. 'non-trivial' intersection:
+       *
+       *   * endpoint of segA with endpoint of segB --> trivial
+       *   * endpoint of segA with point along segB --> non-trivial
+       *   * endpoint of segB with point along segA --> non-trivial
+       *   * point along segA with point along segB --> non-trivial
+       *
+       * If no non-trivial intersection exists, return null
+       * Else, return null.
+       */
+      getIntersection(other) {
+        const tBbox = this.bbox();
+        const oBbox = other.bbox();
+        const bboxOverlap = getBboxOverlap(tBbox, oBbox);
+        if (bboxOverlap === null) return null;
+        const tlp = this.leftSE.point;
+        const trp = this.rightSE.point;
+        const olp = other.leftSE.point;
+        const orp = other.rightSE.point;
+        const touchesOtherLSE = isInBbox(tBbox, olp) && this.comparePoint(olp) === 0;
+        const touchesThisLSE = isInBbox(oBbox, tlp) && other.comparePoint(tlp) === 0;
+        const touchesOtherRSE = isInBbox(tBbox, orp) && this.comparePoint(orp) === 0;
+        const touchesThisRSE = isInBbox(oBbox, trp) && other.comparePoint(trp) === 0;
+        if (touchesThisLSE && touchesOtherLSE) {
+          if (touchesThisRSE && !touchesOtherRSE) return trp;
+          if (!touchesThisRSE && touchesOtherRSE) return orp;
+          return null;
+        }
+        if (touchesThisLSE) {
+          if (touchesOtherRSE) {
+            if (tlp.x === orp.x && tlp.y === orp.y) return null;
+          }
+          return tlp;
+        }
+        if (touchesOtherLSE) {
+          if (touchesThisRSE) {
+            if (trp.x === olp.x && trp.y === olp.y) return null;
+          }
+          return olp;
+        }
+        if (touchesThisRSE && touchesOtherRSE) return null;
+        if (touchesThisRSE) return trp;
+        if (touchesOtherRSE) return orp;
+        const pt = intersection$1(tlp, this.vector(), olp, other.vector());
+        if (pt === null) return null;
+        if (!isInBbox(bboxOverlap, pt)) return null;
+        return rounder.round(pt.x, pt.y);
+      }
+      /**
+       * Split the given segment into multiple segments on the given points.
+       *  * Each existing segment will retain its leftSE and a new rightSE will be
+       *    generated for it.
+       *  * A new segment will be generated which will adopt the original segment's
+       *    rightSE, and a new leftSE will be generated for it.
+       *  * If there are more than two points given to split on, new segments
+       *    in the middle will be generated with new leftSE and rightSE's.
+       *  * An array of the newly generated SweepEvents will be returned.
+       *
+       * Warning: input array of points is modified
+       */
+      split(point) {
+        const newEvents = [];
+        const alreadyLinked = point.events !== void 0;
+        const newLeftSE = new SweepEvent(point, true);
+        const newRightSE = new SweepEvent(point, false);
+        const oldRightSE = this.rightSE;
+        this.replaceRightSE(newRightSE);
+        newEvents.push(newRightSE);
+        newEvents.push(newLeftSE);
+        const newSeg = new _Segment(newLeftSE, oldRightSE, this.rings.slice(), this.windings.slice());
+        if (SweepEvent.comparePoints(newSeg.leftSE.point, newSeg.rightSE.point) > 0) {
+          newSeg.swapEvents();
+        }
+        if (SweepEvent.comparePoints(this.leftSE.point, this.rightSE.point) > 0) {
+          this.swapEvents();
+        }
+        if (alreadyLinked) {
+          newLeftSE.checkForConsuming();
+          newRightSE.checkForConsuming();
+        }
+        return newEvents;
+      }
+      /* Swap which event is left and right */
+      swapEvents() {
+        const tmpEvt = this.rightSE;
+        this.rightSE = this.leftSE;
+        this.leftSE = tmpEvt;
+        this.leftSE.isLeft = true;
+        this.rightSE.isLeft = false;
+        for (let i = 0, iMax = this.windings.length; i < iMax; i++) {
+          this.windings[i] *= -1;
+        }
+      }
+      /* Consume another segment. We take their rings under our wing
+       * and mark them as consumed. Use for perfectly overlapping segments */
+      consume(other) {
+        let consumer = this;
+        let consumee = other;
+        while (consumer.consumedBy) consumer = consumer.consumedBy;
+        while (consumee.consumedBy) consumee = consumee.consumedBy;
+        const cmp2 = _Segment.compare(consumer, consumee);
+        if (cmp2 === 0) return;
+        if (cmp2 > 0) {
+          const tmp = consumer;
+          consumer = consumee;
+          consumee = tmp;
+        }
+        if (consumer.prev === consumee) {
+          const tmp = consumer;
+          consumer = consumee;
+          consumee = tmp;
+        }
+        for (let i = 0, iMax = consumee.rings.length; i < iMax; i++) {
+          const ring = consumee.rings[i];
+          const winding = consumee.windings[i];
+          const index2 = consumer.rings.indexOf(ring);
+          if (index2 === -1) {
+            consumer.rings.push(ring);
+            consumer.windings.push(winding);
+          } else consumer.windings[index2] += winding;
+        }
+        consumee.rings = null;
+        consumee.windings = null;
+        consumee.consumedBy = consumer;
+        consumee.leftSE.consumedBy = consumer.leftSE;
+        consumee.rightSE.consumedBy = consumer.rightSE;
+      }
+      /* The first segment previous segment chain that is in the result */
+      prevInResult() {
+        if (this._prevInResult !== void 0) return this._prevInResult;
+        if (!this.prev) this._prevInResult = null;
+        else if (this.prev.isInResult()) this._prevInResult = this.prev;
+        else this._prevInResult = this.prev.prevInResult();
+        return this._prevInResult;
+      }
+      beforeState() {
+        if (this._beforeState !== void 0) return this._beforeState;
+        if (!this.prev) this._beforeState = {
+          rings: [],
+          windings: [],
+          multiPolys: []
+        };
+        else {
+          const seg = this.prev.consumedBy || this.prev;
+          this._beforeState = seg.afterState();
+        }
+        return this._beforeState;
+      }
+      afterState() {
+        if (this._afterState !== void 0) return this._afterState;
+        const beforeState = this.beforeState();
+        this._afterState = {
+          rings: beforeState.rings.slice(0),
+          windings: beforeState.windings.slice(0),
+          multiPolys: []
+        };
+        const ringsAfter = this._afterState.rings;
+        const windingsAfter = this._afterState.windings;
+        const mpsAfter = this._afterState.multiPolys;
+        for (let i = 0, iMax = this.rings.length; i < iMax; i++) {
+          const ring = this.rings[i];
+          const winding = this.windings[i];
+          const index2 = ringsAfter.indexOf(ring);
+          if (index2 === -1) {
+            ringsAfter.push(ring);
+            windingsAfter.push(winding);
+          } else windingsAfter[index2] += winding;
+        }
+        const polysAfter = [];
+        const polysExclude = [];
+        for (let i = 0, iMax = ringsAfter.length; i < iMax; i++) {
+          if (windingsAfter[i] === 0) continue;
+          const ring = ringsAfter[i];
+          const poly = ring.poly;
+          if (polysExclude.indexOf(poly) !== -1) continue;
+          if (ring.isExterior) polysAfter.push(poly);
+          else {
+            if (polysExclude.indexOf(poly) === -1) polysExclude.push(poly);
+            const index2 = polysAfter.indexOf(ring.poly);
+            if (index2 !== -1) polysAfter.splice(index2, 1);
+          }
+        }
+        for (let i = 0, iMax = polysAfter.length; i < iMax; i++) {
+          const mp = polysAfter[i].multiPoly;
+          if (mpsAfter.indexOf(mp) === -1) mpsAfter.push(mp);
+        }
+        return this._afterState;
+      }
+      /* Is this segment part of the final result? */
+      isInResult() {
+        if (this.consumedBy) return false;
+        if (this._isInResult !== void 0) return this._isInResult;
+        const mpsBefore = this.beforeState().multiPolys;
+        const mpsAfter = this.afterState().multiPolys;
+        switch (operation.type) {
+          case "union": {
+            const noBefores = mpsBefore.length === 0;
+            const noAfters = mpsAfter.length === 0;
+            this._isInResult = noBefores !== noAfters;
+            break;
+          }
+          case "intersection": {
+            let least;
+            let most;
+            if (mpsBefore.length < mpsAfter.length) {
+              least = mpsBefore.length;
+              most = mpsAfter.length;
+            } else {
+              least = mpsAfter.length;
+              most = mpsBefore.length;
+            }
+            this._isInResult = most === operation.numMultiPolys && least < most;
+            break;
+          }
+          case "xor": {
+            const diff = Math.abs(mpsBefore.length - mpsAfter.length);
+            this._isInResult = diff % 2 === 1;
+            break;
+          }
+          case "difference": {
+            const isJustSubject = (mps) => mps.length === 1 && mps[0].isSubject;
+            this._isInResult = isJustSubject(mpsBefore) !== isJustSubject(mpsAfter);
+            break;
+          }
+          default:
+            throw new Error(`Unrecognized operation type found ${operation.type}`);
+        }
+        return this._isInResult;
+      }
+    };
+    var RingIn = class {
+      constructor(geomRing, poly, isExterior) {
+        if (!Array.isArray(geomRing) || geomRing.length === 0) {
+          throw new Error("Input geometry is not a valid Polygon or MultiPolygon");
+        }
+        this.poly = poly;
+        this.isExterior = isExterior;
+        this.segments = [];
+        if (typeof geomRing[0][0] !== "number" || typeof geomRing[0][1] !== "number") {
+          throw new Error("Input geometry is not a valid Polygon or MultiPolygon");
+        }
+        const firstPoint = rounder.round(geomRing[0][0], geomRing[0][1]);
+        this.bbox = {
+          ll: {
+            x: firstPoint.x,
+            y: firstPoint.y
+          },
+          ur: {
+            x: firstPoint.x,
+            y: firstPoint.y
+          }
+        };
+        let prevPoint = firstPoint;
+        for (let i = 1, iMax = geomRing.length; i < iMax; i++) {
+          if (typeof geomRing[i][0] !== "number" || typeof geomRing[i][1] !== "number") {
+            throw new Error("Input geometry is not a valid Polygon or MultiPolygon");
+          }
+          let point = rounder.round(geomRing[i][0], geomRing[i][1]);
+          if (point.x === prevPoint.x && point.y === prevPoint.y) continue;
+          this.segments.push(Segment.fromRing(prevPoint, point, this));
+          if (point.x < this.bbox.ll.x) this.bbox.ll.x = point.x;
+          if (point.y < this.bbox.ll.y) this.bbox.ll.y = point.y;
+          if (point.x > this.bbox.ur.x) this.bbox.ur.x = point.x;
+          if (point.y > this.bbox.ur.y) this.bbox.ur.y = point.y;
+          prevPoint = point;
+        }
+        if (firstPoint.x !== prevPoint.x || firstPoint.y !== prevPoint.y) {
+          this.segments.push(Segment.fromRing(prevPoint, firstPoint, this));
+        }
+      }
+      getSweepEvents() {
+        const sweepEvents = [];
+        for (let i = 0, iMax = this.segments.length; i < iMax; i++) {
+          const segment = this.segments[i];
+          sweepEvents.push(segment.leftSE);
+          sweepEvents.push(segment.rightSE);
+        }
+        return sweepEvents;
+      }
+    };
+    var PolyIn = class {
+      constructor(geomPoly, multiPoly) {
+        if (!Array.isArray(geomPoly)) {
+          throw new Error("Input geometry is not a valid Polygon or MultiPolygon");
+        }
+        this.exteriorRing = new RingIn(geomPoly[0], this, true);
+        this.bbox = {
+          ll: {
+            x: this.exteriorRing.bbox.ll.x,
+            y: this.exteriorRing.bbox.ll.y
+          },
+          ur: {
+            x: this.exteriorRing.bbox.ur.x,
+            y: this.exteriorRing.bbox.ur.y
+          }
+        };
+        this.interiorRings = [];
+        for (let i = 1, iMax = geomPoly.length; i < iMax; i++) {
+          const ring = new RingIn(geomPoly[i], this, false);
+          if (ring.bbox.ll.x < this.bbox.ll.x) this.bbox.ll.x = ring.bbox.ll.x;
+          if (ring.bbox.ll.y < this.bbox.ll.y) this.bbox.ll.y = ring.bbox.ll.y;
+          if (ring.bbox.ur.x > this.bbox.ur.x) this.bbox.ur.x = ring.bbox.ur.x;
+          if (ring.bbox.ur.y > this.bbox.ur.y) this.bbox.ur.y = ring.bbox.ur.y;
+          this.interiorRings.push(ring);
+        }
+        this.multiPoly = multiPoly;
+      }
+      getSweepEvents() {
+        const sweepEvents = this.exteriorRing.getSweepEvents();
+        for (let i = 0, iMax = this.interiorRings.length; i < iMax; i++) {
+          const ringSweepEvents = this.interiorRings[i].getSweepEvents();
+          for (let j = 0, jMax = ringSweepEvents.length; j < jMax; j++) {
+            sweepEvents.push(ringSweepEvents[j]);
+          }
+        }
+        return sweepEvents;
+      }
+    };
+    var MultiPolyIn = class {
+      constructor(geom, isSubject) {
+        if (!Array.isArray(geom)) {
+          throw new Error("Input geometry is not a valid Polygon or MultiPolygon");
+        }
+        try {
+          if (typeof geom[0][0][0] === "number") geom = [geom];
+        } catch (ex) {
+        }
+        this.polys = [];
+        this.bbox = {
+          ll: {
+            x: Number.POSITIVE_INFINITY,
+            y: Number.POSITIVE_INFINITY
+          },
+          ur: {
+            x: Number.NEGATIVE_INFINITY,
+            y: Number.NEGATIVE_INFINITY
+          }
+        };
+        for (let i = 0, iMax = geom.length; i < iMax; i++) {
+          const poly = new PolyIn(geom[i], this);
+          if (poly.bbox.ll.x < this.bbox.ll.x) this.bbox.ll.x = poly.bbox.ll.x;
+          if (poly.bbox.ll.y < this.bbox.ll.y) this.bbox.ll.y = poly.bbox.ll.y;
+          if (poly.bbox.ur.x > this.bbox.ur.x) this.bbox.ur.x = poly.bbox.ur.x;
+          if (poly.bbox.ur.y > this.bbox.ur.y) this.bbox.ur.y = poly.bbox.ur.y;
+          this.polys.push(poly);
+        }
+        this.isSubject = isSubject;
+      }
+      getSweepEvents() {
+        const sweepEvents = [];
+        for (let i = 0, iMax = this.polys.length; i < iMax; i++) {
+          const polySweepEvents = this.polys[i].getSweepEvents();
+          for (let j = 0, jMax = polySweepEvents.length; j < jMax; j++) {
+            sweepEvents.push(polySweepEvents[j]);
+          }
+        }
+        return sweepEvents;
+      }
+    };
+    var RingOut = class _RingOut {
+      /* Given the segments from the sweep line pass, compute & return a series
+       * of closed rings from all the segments marked to be part of the result */
+      static factory(allSegments) {
+        const ringsOut = [];
+        for (let i = 0, iMax = allSegments.length; i < iMax; i++) {
+          const segment = allSegments[i];
+          if (!segment.isInResult() || segment.ringOut) continue;
+          let prevEvent = null;
+          let event = segment.leftSE;
+          let nextEvent = segment.rightSE;
+          const events = [event];
+          const startingPoint = event.point;
+          const intersectionLEs = [];
+          while (true) {
+            prevEvent = event;
+            event = nextEvent;
+            events.push(event);
+            if (event.point === startingPoint) break;
+            while (true) {
+              const availableLEs = event.getAvailableLinkedEvents();
+              if (availableLEs.length === 0) {
+                const firstPt = events[0].point;
+                const lastPt = events[events.length - 1].point;
+                throw new Error(`Unable to complete output ring starting at [${firstPt.x}, ${firstPt.y}]. Last matching segment found ends at [${lastPt.x}, ${lastPt.y}].`);
+              }
+              if (availableLEs.length === 1) {
+                nextEvent = availableLEs[0].otherSE;
+                break;
+              }
+              let indexLE = null;
+              for (let j = 0, jMax = intersectionLEs.length; j < jMax; j++) {
+                if (intersectionLEs[j].point === event.point) {
+                  indexLE = j;
+                  break;
+                }
+              }
+              if (indexLE !== null) {
+                const intersectionLE = intersectionLEs.splice(indexLE)[0];
+                const ringEvents = events.splice(intersectionLE.index);
+                ringEvents.unshift(ringEvents[0].otherSE);
+                ringsOut.push(new _RingOut(ringEvents.reverse()));
+                continue;
+              }
+              intersectionLEs.push({
+                index: events.length,
+                point: event.point
+              });
+              const comparator = event.getLeftmostComparator(prevEvent);
+              nextEvent = availableLEs.sort(comparator)[0].otherSE;
+              break;
+            }
+          }
+          ringsOut.push(new _RingOut(events));
+        }
+        return ringsOut;
+      }
+      constructor(events) {
+        this.events = events;
+        for (let i = 0, iMax = events.length; i < iMax; i++) {
+          events[i].segment.ringOut = this;
+        }
+        this.poly = null;
+      }
+      getGeom() {
+        let prevPt = this.events[0].point;
+        const points = [prevPt];
+        for (let i = 1, iMax = this.events.length - 1; i < iMax; i++) {
+          const pt2 = this.events[i].point;
+          const nextPt2 = this.events[i + 1].point;
+          if (compareVectorAngles(pt2, prevPt, nextPt2) === 0) continue;
+          points.push(pt2);
+          prevPt = pt2;
+        }
+        if (points.length === 1) return null;
+        const pt = points[0];
+        const nextPt = points[1];
+        if (compareVectorAngles(pt, prevPt, nextPt) === 0) points.shift();
+        points.push(points[0]);
+        const step = this.isExteriorRing() ? 1 : -1;
+        const iStart = this.isExteriorRing() ? 0 : points.length - 1;
+        const iEnd = this.isExteriorRing() ? points.length : -1;
+        const orderedPoints = [];
+        for (let i = iStart; i != iEnd; i += step) orderedPoints.push([points[i].x, points[i].y]);
+        return orderedPoints;
+      }
+      isExteriorRing() {
+        if (this._isExteriorRing === void 0) {
+          const enclosing = this.enclosingRing();
+          this._isExteriorRing = enclosing ? !enclosing.isExteriorRing() : true;
+        }
+        return this._isExteriorRing;
+      }
+      enclosingRing() {
+        if (this._enclosingRing === void 0) {
+          this._enclosingRing = this._calcEnclosingRing();
+        }
+        return this._enclosingRing;
+      }
+      /* Returns the ring that encloses this one, if any */
+      _calcEnclosingRing() {
+        let leftMostEvt = this.events[0];
+        for (let i = 1, iMax = this.events.length; i < iMax; i++) {
+          const evt = this.events[i];
+          if (SweepEvent.compare(leftMostEvt, evt) > 0) leftMostEvt = evt;
+        }
+        let prevSeg = leftMostEvt.segment.prevInResult();
+        let prevPrevSeg = prevSeg ? prevSeg.prevInResult() : null;
+        while (true) {
+          if (!prevSeg) return null;
+          if (!prevPrevSeg) return prevSeg.ringOut;
+          if (prevPrevSeg.ringOut !== prevSeg.ringOut) {
+            if (prevPrevSeg.ringOut.enclosingRing() !== prevSeg.ringOut) {
+              return prevSeg.ringOut;
+            } else return prevSeg.ringOut.enclosingRing();
+          }
+          prevSeg = prevPrevSeg.prevInResult();
+          prevPrevSeg = prevSeg ? prevSeg.prevInResult() : null;
+        }
+      }
+    };
+    var PolyOut = class {
+      constructor(exteriorRing) {
+        this.exteriorRing = exteriorRing;
+        exteriorRing.poly = this;
+        this.interiorRings = [];
+      }
+      addInterior(ring) {
+        this.interiorRings.push(ring);
+        ring.poly = this;
+      }
+      getGeom() {
+        const geom = [this.exteriorRing.getGeom()];
+        if (geom[0] === null) return null;
+        for (let i = 0, iMax = this.interiorRings.length; i < iMax; i++) {
+          const ringGeom = this.interiorRings[i].getGeom();
+          if (ringGeom === null) continue;
+          geom.push(ringGeom);
+        }
+        return geom;
+      }
+    };
+    var MultiPolyOut = class {
+      constructor(rings) {
+        this.rings = rings;
+        this.polys = this._composePolys(rings);
+      }
+      getGeom() {
+        const geom = [];
+        for (let i = 0, iMax = this.polys.length; i < iMax; i++) {
+          const polyGeom = this.polys[i].getGeom();
+          if (polyGeom === null) continue;
+          geom.push(polyGeom);
+        }
+        return geom;
+      }
+      _composePolys(rings) {
+        const polys = [];
+        for (let i = 0, iMax = rings.length; i < iMax; i++) {
+          const ring = rings[i];
+          if (ring.poly) continue;
+          if (ring.isExteriorRing()) polys.push(new PolyOut(ring));
+          else {
+            const enclosingRing = ring.enclosingRing();
+            if (!enclosingRing.poly) polys.push(new PolyOut(enclosingRing));
+            enclosingRing.poly.addInterior(ring);
+          }
+        }
+        return polys;
+      }
+    };
+    var SweepLine = class {
+      constructor(queue) {
+        let comparator = arguments.length > 1 && arguments[1] !== void 0 ? arguments[1] : Segment.compare;
+        this.queue = queue;
+        this.tree = new SplayTree__default["default"](comparator);
+        this.segments = [];
+      }
+      process(event) {
+        const segment = event.segment;
+        const newEvents = [];
+        if (event.consumedBy) {
+          if (event.isLeft) this.queue.remove(event.otherSE);
+          else this.tree.remove(segment);
+          return newEvents;
+        }
+        const node = event.isLeft ? this.tree.add(segment) : this.tree.find(segment);
+        if (!node) throw new Error(`Unable to find segment #${segment.id} [${segment.leftSE.point.x}, ${segment.leftSE.point.y}] -> [${segment.rightSE.point.x}, ${segment.rightSE.point.y}] in SweepLine tree.`);
+        let prevNode = node;
+        let nextNode = node;
+        let prevSeg = void 0;
+        let nextSeg = void 0;
+        while (prevSeg === void 0) {
+          prevNode = this.tree.prev(prevNode);
+          if (prevNode === null) prevSeg = null;
+          else if (prevNode.key.consumedBy === void 0) prevSeg = prevNode.key;
+        }
+        while (nextSeg === void 0) {
+          nextNode = this.tree.next(nextNode);
+          if (nextNode === null) nextSeg = null;
+          else if (nextNode.key.consumedBy === void 0) nextSeg = nextNode.key;
+        }
+        if (event.isLeft) {
+          let prevMySplitter = null;
+          if (prevSeg) {
+            const prevInter = prevSeg.getIntersection(segment);
+            if (prevInter !== null) {
+              if (!segment.isAnEndpoint(prevInter)) prevMySplitter = prevInter;
+              if (!prevSeg.isAnEndpoint(prevInter)) {
+                const newEventsFromSplit = this._splitSafely(prevSeg, prevInter);
+                for (let i = 0, iMax = newEventsFromSplit.length; i < iMax; i++) {
+                  newEvents.push(newEventsFromSplit[i]);
+                }
+              }
+            }
+          }
+          let nextMySplitter = null;
+          if (nextSeg) {
+            const nextInter = nextSeg.getIntersection(segment);
+            if (nextInter !== null) {
+              if (!segment.isAnEndpoint(nextInter)) nextMySplitter = nextInter;
+              if (!nextSeg.isAnEndpoint(nextInter)) {
+                const newEventsFromSplit = this._splitSafely(nextSeg, nextInter);
+                for (let i = 0, iMax = newEventsFromSplit.length; i < iMax; i++) {
+                  newEvents.push(newEventsFromSplit[i]);
+                }
+              }
+            }
+          }
+          if (prevMySplitter !== null || nextMySplitter !== null) {
+            let mySplitter = null;
+            if (prevMySplitter === null) mySplitter = nextMySplitter;
+            else if (nextMySplitter === null) mySplitter = prevMySplitter;
+            else {
+              const cmpSplitters = SweepEvent.comparePoints(prevMySplitter, nextMySplitter);
+              mySplitter = cmpSplitters <= 0 ? prevMySplitter : nextMySplitter;
+            }
+            this.queue.remove(segment.rightSE);
+            newEvents.push(segment.rightSE);
+            const newEventsFromSplit = segment.split(mySplitter);
+            for (let i = 0, iMax = newEventsFromSplit.length; i < iMax; i++) {
+              newEvents.push(newEventsFromSplit[i]);
+            }
+          }
+          if (newEvents.length > 0) {
+            this.tree.remove(segment);
+            newEvents.push(event);
+          } else {
+            this.segments.push(segment);
+            segment.prev = prevSeg;
+          }
+        } else {
+          if (prevSeg && nextSeg) {
+            const inter = prevSeg.getIntersection(nextSeg);
+            if (inter !== null) {
+              if (!prevSeg.isAnEndpoint(inter)) {
+                const newEventsFromSplit = this._splitSafely(prevSeg, inter);
+                for (let i = 0, iMax = newEventsFromSplit.length; i < iMax; i++) {
+                  newEvents.push(newEventsFromSplit[i]);
+                }
+              }
+              if (!nextSeg.isAnEndpoint(inter)) {
+                const newEventsFromSplit = this._splitSafely(nextSeg, inter);
+                for (let i = 0, iMax = newEventsFromSplit.length; i < iMax; i++) {
+                  newEvents.push(newEventsFromSplit[i]);
+                }
+              }
+            }
+          }
+          this.tree.remove(segment);
+        }
+        return newEvents;
+      }
+      /* Safely split a segment that is currently in the datastructures
+       * IE - a segment other than the one that is currently being processed. */
+      _splitSafely(seg, pt) {
+        this.tree.remove(seg);
+        const rightSE = seg.rightSE;
+        this.queue.remove(rightSE);
+        const newEvents = seg.split(pt);
+        newEvents.push(rightSE);
+        if (seg.consumedBy === void 0) this.tree.add(seg);
+        return newEvents;
+      }
+    };
+    var POLYGON_CLIPPING_MAX_QUEUE_SIZE = typeof process !== "undefined" && process.env.POLYGON_CLIPPING_MAX_QUEUE_SIZE || 1e6;
+    var POLYGON_CLIPPING_MAX_SWEEPLINE_SEGMENTS = typeof process !== "undefined" && process.env.POLYGON_CLIPPING_MAX_SWEEPLINE_SEGMENTS || 1e6;
+    var Operation = class {
+      run(type, geom, moreGeoms) {
+        operation.type = type;
+        rounder.reset();
+        const multipolys = [new MultiPolyIn(geom, true)];
+        for (let i = 0, iMax = moreGeoms.length; i < iMax; i++) {
+          multipolys.push(new MultiPolyIn(moreGeoms[i], false));
+        }
+        operation.numMultiPolys = multipolys.length;
+        if (operation.type === "difference") {
+          const subject = multipolys[0];
+          let i = 1;
+          while (i < multipolys.length) {
+            if (getBboxOverlap(multipolys[i].bbox, subject.bbox) !== null) i++;
+            else multipolys.splice(i, 1);
+          }
+        }
+        if (operation.type === "intersection") {
+          for (let i = 0, iMax = multipolys.length; i < iMax; i++) {
+            const mpA = multipolys[i];
+            for (let j = i + 1, jMax = multipolys.length; j < jMax; j++) {
+              if (getBboxOverlap(mpA.bbox, multipolys[j].bbox) === null) return [];
+            }
+          }
+        }
+        const queue = new SplayTree__default["default"](SweepEvent.compare);
+        for (let i = 0, iMax = multipolys.length; i < iMax; i++) {
+          const sweepEvents = multipolys[i].getSweepEvents();
+          for (let j = 0, jMax = sweepEvents.length; j < jMax; j++) {
+            queue.insert(sweepEvents[j]);
+            if (queue.size > POLYGON_CLIPPING_MAX_QUEUE_SIZE) {
+              throw new Error("Infinite loop when putting segment endpoints in a priority queue (queue size too big).");
+            }
+          }
+        }
+        const sweepLine = new SweepLine(queue);
+        let prevQueueSize = queue.size;
+        let node = queue.pop();
+        while (node) {
+          const evt = node.key;
+          if (queue.size === prevQueueSize) {
+            const seg = evt.segment;
+            throw new Error(`Unable to pop() ${evt.isLeft ? "left" : "right"} SweepEvent [${evt.point.x}, ${evt.point.y}] from segment #${seg.id} [${seg.leftSE.point.x}, ${seg.leftSE.point.y}] -> [${seg.rightSE.point.x}, ${seg.rightSE.point.y}] from queue.`);
+          }
+          if (queue.size > POLYGON_CLIPPING_MAX_QUEUE_SIZE) {
+            throw new Error("Infinite loop when passing sweep line over endpoints (queue size too big).");
+          }
+          if (sweepLine.segments.length > POLYGON_CLIPPING_MAX_SWEEPLINE_SEGMENTS) {
+            throw new Error("Infinite loop when passing sweep line over endpoints (too many sweep line segments).");
+          }
+          const newEvents = sweepLine.process(evt);
+          for (let i = 0, iMax = newEvents.length; i < iMax; i++) {
+            const evt2 = newEvents[i];
+            if (evt2.consumedBy === void 0) queue.insert(evt2);
+          }
+          prevQueueSize = queue.size;
+          node = queue.pop();
+        }
+        rounder.reset();
+        const ringsOut = RingOut.factory(sweepLine.segments);
+        const result = new MultiPolyOut(ringsOut);
+        return result.getGeom();
+      }
+    };
+    var operation = new Operation();
+    var union = function(geom) {
+      for (var _len = arguments.length, moreGeoms = new Array(_len > 1 ? _len - 1 : 0), _key = 1; _key < _len; _key++) {
+        moreGeoms[_key - 1] = arguments[_key];
+      }
+      return operation.run("union", geom, moreGeoms);
+    };
+    var intersection = function(geom) {
+      for (var _len2 = arguments.length, moreGeoms = new Array(_len2 > 1 ? _len2 - 1 : 0), _key2 = 1; _key2 < _len2; _key2++) {
+        moreGeoms[_key2 - 1] = arguments[_key2];
+      }
+      return operation.run("intersection", geom, moreGeoms);
+    };
+    var xor = function(geom) {
+      for (var _len3 = arguments.length, moreGeoms = new Array(_len3 > 1 ? _len3 - 1 : 0), _key3 = 1; _key3 < _len3; _key3++) {
+        moreGeoms[_key3 - 1] = arguments[_key3];
+      }
+      return operation.run("xor", geom, moreGeoms);
+    };
+    var difference = function(subjectGeom) {
+      for (var _len4 = arguments.length, clippingGeoms = new Array(_len4 > 1 ? _len4 - 1 : 0), _key4 = 1; _key4 < _len4; _key4++) {
+        clippingGeoms[_key4 - 1] = arguments[_key4];
+      }
+      return operation.run("difference", subjectGeom, clippingGeoms);
+    };
+    var index = {
+      union,
+      intersection,
+      xor,
+      difference
+    };
+    module.exports = index;
+  }
+});
+
 // node_modules/react/cjs/react.production.js
 var require_react_production = __commonJS({
   "node_modules/react/cjs/react.production.js"(exports) {
@@ -1842,7 +3562,6 @@ var num = (v) => {
   return Number.isFinite(n) ? n : 0;
 };
 var safeString = (v) => v === null || v === void 0 ? "" : String(v);
-var SHEET_CATEGORY = COL.category;
 var SHEET_NAME = COL.name;
 var SHEET_SIZE = COL.size;
 var SHEET_QTY = COL.qty;
@@ -1864,7 +3583,6 @@ function buildWoodGroups(rows) {
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
     if (!Array.isArray(row)) continue;
-    if (safeString(row[SHEET_CATEGORY]) !== "\u6728\u65B9") continue;
     const seg = splitSize(safeString(row[SHEET_SIZE]));
     const lenCm = num(seg[0]);
     const qty = num(row[SHEET_QTY]);
@@ -2027,24 +3745,354 @@ function layoutWood(groups, sets, kerfMm = DEFAULT_KERF_MM) {
   return out;
 }
 
+// src/app/editor/business/layout/virtualStrip.ts
+function normalizePolygonToOrigin(points) {
+  if (!points.length) return [];
+  let minX = Infinity;
+  let minY = Infinity;
+  for (const [x, y] of points) {
+    if (Number.isFinite(x) && x < minX) minX = x;
+    if (Number.isFinite(y) && y < minY) minY = y;
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return [];
+  return points.map(([x, y]) => [x - minX, y - minY]);
+}
+
+// src/app/editor/business/layout/engineGeometry.ts
+var import_polygon_clipping = __toESM(require_polygon_clipping_cjs(), 1);
+var BOX_EPS_MM = 0.01;
+var AREA_REL_EPS = 1e-3;
+var f = Math.fround;
+function approxEqF32(a, b) {
+  if (a === b) return true;
+  if (Math.abs(a - b) <= 11920929e-14) return true;
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat32(0, a);
+  view.setFloat32(4, b);
+  const ia = view.getInt32(0);
+  const ib = view.getInt32(4);
+  if (ia < 0 !== ib < 0) return false;
+  return Math.abs(ia - ib) <= 4;
+}
+function edgesCollide(p1, p2, p3, p4) {
+  const [x1, y1] = p1;
+  const [x2, y2] = p2;
+  const [x3, y3] = p3;
+  const [x4, y4] = p4;
+  if (Math.max(Math.min(x1, x2), Math.min(x3, x4)) > Math.min(Math.max(x1, x2), Math.max(x3, x4))) return false;
+  if (Math.max(Math.min(y1, y2), Math.min(y3, y4)) > Math.min(Math.max(y1, y2), Math.max(y3, y4))) return false;
+  const tNom = f(f(f(x2 - x4) * f(y4 - y3)) - f(f(y2 - y4) * f(x4 - x3)));
+  const denom = f(f(f(x2 - x1) * f(y4 - y3)) - f(f(y2 - y1) * f(x4 - x3)));
+  const uNom = f(f(f(x2 - x4) * f(y2 - y1)) - f(f(y2 - y4) * f(x2 - x1)));
+  if (denom === 0) return false;
+  const t = f(tNom / denom);
+  const u = f(uNom / denom);
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+}
+function signedArea(points) {
+  let s = 0;
+  for (let i = 0; i < points.length; i += 1) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    s += a[0] * b[1] - b[0] * a[1];
+  }
+  return s / 2;
+}
+function boxOf(points) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of points) {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  return [minX, minY, maxX, maxY];
+}
+function engineRingIssue(points) {
+  if (points.length < 3) return "\u8F6E\u5ED3\u70B9\u4E0D\u8DB3 3 \u4E2A";
+  if (!points.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y))) return "\u8F6E\u5ED3\u91CC\u6709\u65E0\u6548\u5750\u6807";
+  const ccw = signedArea(points) < 0 ? points.slice().reverse() : points.slice();
+  const closed = normalizePolygonToOrigin(ccw);
+  closed.push(closed[0]);
+  const q = closed.map(([x, y]) => [f(x), f(y)]);
+  if (q.length > 1 && q[0][0] === q[q.length - 1][0] && q[0][1] === q[q.length - 1][1]) q.pop();
+  const n0 = q.length;
+  const drop = [];
+  for (let i = 0; i < n0; i += 1) {
+    const j = (i + 1) % n0;
+    if (approxEqF32(q[i][0], q[j][0]) && approxEqF32(q[i][1], q[j][1])) drop.push(i);
+  }
+  for (const i of drop.reverse()) if (i < q.length) q.splice(i, 1);
+  if (new Set(q.map(([x, y]) => `${x},${y}`)).size !== q.length) return "\u8F6E\u5ED3\u6709\u4E0D\u76F8\u90BB\u7684\u91CD\u590D\u9876\u70B9\uFF08\u5E38\u89C1\u4E8E\u540C\u4E00\u6761\u8F6E\u5ED3\u63CF\u4E86\u4E24\u904D\uFF09";
+  if (q.length < 3) return "\u8F6E\u5ED3\u70B9\u4E0D\u8DB3 3 \u4E2A";
+  const n = q.length;
+  for (let i = 0; i < n; i += 1) {
+    for (let j = i + 1; j < n; j += 1) {
+      if (i + 1 === j || i === 0 && j === n - 1) continue;
+      if (edgesCollide(q[i], q[(i + 1) % n], q[j], q[(j + 1) % n])) return `\u8F6E\u5ED3\u81EA\u76F8\u4EA4\uFF08\u7B2C ${i + 1}\u3001${j + 1} \u6761\u8FB9\u76F8\u4EA4\uFF09`;
+    }
+  }
+  let sigma = 0;
+  for (let i = 0; i < n; i += 1) {
+    const j = (i + 1) % n;
+    sigma = f(sigma + f(f(q[i][1] + q[j][1]) * f(q[i][0] - q[j][0])));
+  }
+  if (sigma === 0) return "\u8F6E\u5ED3\u9762\u79EF\u4E3A 0";
+  return null;
+}
+var fmt = (v) => Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2);
+var preparedCache = /* @__PURE__ */ new WeakMap();
+function prepareEngineRing(points) {
+  const hit = preparedCache.get(points);
+  if (hit) return hit;
+  const out = prepareUncached(points);
+  preparedCache.set(points, out);
+  return out;
+}
+function prepareUncached(points) {
+  const issue = engineRingIssue(points);
+  if (!issue) return { ok: true, points: points.map(([x, y]) => [x, y]), repaired: false };
+  if (points.length < 3 || !points.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y))) return { ok: false, reason: issue };
+  let merged;
+  try {
+    merged = import_polygon_clipping.default.union([points.map(([x, y]) => [x, y])]);
+  } catch (e) {
+    return { ok: false, reason: `${issue}\uFF0C\u81EA\u52A8\u5408\u5E76\u5931\u8D25\uFF08${e instanceof Error ? e.message : String(e)}\uFF09` };
+  }
+  if (merged.length !== 1) return { ok: false, reason: `${issue}\uFF0C\u5408\u5E76\u540E${merged.length ? `\u88C2\u6210 ${merged.length} \u5757` : "\u4EC0\u4E48\u90FD\u4E0D\u5269"}\uFF0C\u65E0\u6CD5\u5224\u65AD\u54EA\u5757\u662F\u96F6\u4EF6` };
+  if (merged[0].length > 1) return { ok: false, reason: `${issue}\uFF0C\u5408\u5E76\u540E\u5E26 ${merged[0].length - 1} \u4E2A\u6D1E\uFF0C\u9001\u6392\u4F1A\u6539\u53D8\u9762\u79EF` };
+  const outer = merged[0][0].map(([x, y]) => [x, y]);
+  const last = outer[outer.length - 1];
+  if (outer.length > 1 && last[0] === outer[0][0] && last[1] === outer[0][1]) outer.pop();
+  const b0 = boxOf(points);
+  const b1 = boxOf(outer);
+  const boxDiff = Math.max(...b0.map((v, i) => Math.abs(v - b1[i])));
+  if (!(boxDiff <= BOX_EPS_MM)) return { ok: false, reason: `${issue}\uFF0C\u5408\u5E76\u540E\u5916\u6846\u53D8\u4E86 ${fmt(boxDiff)}mm` };
+  const rawArea = Math.abs(signedArea(points));
+  const area = Math.abs(signedArea(outer));
+  const turns = area > 0 ? Math.round(rawArea / area) : 0;
+  if (!(turns >= 1) || Math.abs(rawArea / turns - area) > AREA_REL_EPS * area) {
+    return { ok: false, reason: `${issue}\uFF0C\u5408\u5E76\u540E\u9762\u79EF\u5BF9\u4E0D\u4E0A\uFF08\u539F\u8F6E\u5ED3 ${fmt(rawArea / 100)}cm\xB2\uFF0C\u5408\u5E76\u540E ${fmt(area / 100)}cm\xB2\uFF09` };
+  }
+  const after = engineRingIssue(outer);
+  if (after) return { ok: false, reason: `${issue}\uFF0C\u5408\u5E76\u540E\u4ECD\u4E0D\u5408\u683C\uFF1A${after}` };
+  return { ok: true, points: outer, repaired: true };
+}
+var SHAPE_DIGEST_VERSION = 2;
+var SENDABLE_PREFIX = `g${SHAPE_DIGEST_VERSION}:`;
+var SKIPPED_PREFIX = `x${SHAPE_DIGEST_VERSION}:`;
+var NOISE_PER_MM = 1e6;
+var NOISE_PER_QUANT = 1e4;
+var quantize = (mm) => Math.round(Math.round(mm * NOISE_PER_MM) / NOISE_PER_QUANT);
+function area2(q) {
+  let s = 0;
+  for (let i = 0; i < q.length; i += 1) {
+    const a = q[i];
+    const b = q[(i + 1) % q.length];
+    s += a[0] * b[1] - b[0] * a[1];
+  }
+  return s;
+}
+function canonicalRing(points) {
+  let minX = Infinity;
+  let minY = Infinity;
+  for (const [x, y] of points) {
+    if (Number.isFinite(x) && x < minX) minX = x;
+    if (Number.isFinite(y) && y < minY) minY = y;
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return [];
+  let q = [];
+  for (const [x, y] of points) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const p = [quantize(x - minX), quantize(y - minY)];
+    const last = q[q.length - 1];
+    if (!last || last[0] !== p[0] || last[1] !== p[1]) q.push(p);
+  }
+  while (q.length > 1 && q[0][0] === q[q.length - 1][0] && q[0][1] === q[q.length - 1][1]) q.pop();
+  for (let changed = true; changed && q.length > 3; ) {
+    changed = false;
+    const keep = [];
+    const n = q.length;
+    for (let i = 0; i < n; i += 1) {
+      const a = keep.length ? keep[keep.length - 1] : q[(i - 1 + n) % n];
+      const b = q[i];
+      const c = q[(i + 1) % n];
+      const cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+      const dup = b[0] === c[0] && b[1] === c[1];
+      if (cross === 0 || dup) changed = true;
+      else keep.push(b);
+    }
+    if (keep.length < 3) break;
+    q = keep;
+  }
+  if (area2(q) < 0) q.reverse();
+  let best = 0;
+  const key = (s) => q.slice(s).concat(q.slice(0, s)).join(";");
+  for (let i = 1; i < q.length; i += 1) {
+    const a = q[i];
+    const b = q[best];
+    if (a[0] < b[0] || a[0] === b[0] && a[1] < b[1]) best = i;
+    else if (a[0] === b[0] && a[1] === b[1] && key(i) < key(best)) best = i;
+  }
+  return q.slice(best).concat(q.slice(0, best));
+}
+function ringDigest(points) {
+  const text = canonicalRing(points).map(([x, y]) => `${x},${y}`).join(";");
+  return hash32(text) + hash32(`${text.length}|${text}`);
+}
+var digestCache = /* @__PURE__ */ new WeakMap();
+function shapeDigestOf(points) {
+  const hit = digestCache.get(points);
+  if (hit) return hit;
+  const ring = prepareEngineRing(points);
+  const out = ring.ok ? SENDABLE_PREFIX + ringDigest(ring.points) : SKIPPED_PREFIX + ringDigest(points);
+  digestCache.set(points, out);
+  return out;
+}
+function containerDigestOf(points) {
+  return SENDABLE_PREFIX + ringDigest(points);
+}
+function isCurrentDigest(digest) {
+  return !!digest && (digest.startsWith(SENDABLE_PREFIX) || digest.startsWith(SKIPPED_PREFIX));
+}
+
 // src/app/editor/business/layout/materialRules.ts
-var REMARK_DEFAULTS = {
-  \u73AF\u4FDD\u677F\u6750: { v1: 1220, v2: 2440 },
-  \u5C01\u677F: { v1: 1920, v2: 920 },
-  \u5939\u677F: { v1: 1920, v2: 920 },
-  \u6728\u65B9: { v1: 2e3 },
-  \u5934\u5C42\u725B\u76AE: { v1: 95 },
-  \u4EBA\u9020\u9769: { v1: 1.4 },
-  \u5E03\u7C7B: { v1: 1.42 },
-  \u8F85\u5E03: { v1: 1.55 },
+var ENTRIES = [
+  /* 板材：定尺板 90° 转（板有长宽方向，常规开料只转 90°）*/
+  { kind: "board", label: "\u677F\u6750", method: "sheet", match: ["\u677F\u6750", "\u5C01\u677F", "\u5939\u677F"], remarkDefaults: { v1: 1220, v2: 2440 }, rotations: "quarter" },
+  /* 海绵：2000×v1 的块 */
+  { kind: "sponge", label: "\u6D77\u7EF5", method: "sheet", match: ["\u6D77\u7EF5", "\u4E73\u80F6", "\u8BB0\u5FC6\u68C9"], remarkDefaults: { v1: 1500 }, rotations: "quarter" },
+  /* 牛皮：皮张（不规则），自由旋转 —— 正反件也靠旋转控制（用户 2026-11-26）*/
+  { kind: "leather", label: "\u725B\u76AE", method: "hide", match: ["\u5934\u5C42\u725B\u76AE"], remarkDefaults: { v1: 95 }, rotations: "free" },
+  /* 革布：卷材按门幅（v1 米）排，0/180°（顺毛/纹路）*/
+  { kind: "fabric", label: "\u9769\u5E03", method: "roll", match: ["\u4EBA\u9020\u9769", "\u5E03\u7C7B", "\u8F85\u5E03"], remarkDefaults: { v1: 1.4 }, rotations: "half" },
+  { kind: "wood", label: "\u6728\u65B9", method: "1d", match: ["\u6728\u65B9"], remarkDefaults: { v1: 2e3 } }
+];
+var GENERIC_CATEGORIES = /* @__PURE__ */ new Set([
+  "\u8BB0\u53F7\u7B14",
+  "\u8F66\u7F1D\u7EBF",
+  "\u5546\u6807",
+  "\u8F66\u7F1D\u8F85\u6599",
+  "\u62C9\u94FE\u5934",
+  "\u8017\u6750",
+  "\u9489\u67B6\u67AA\u9489",
+  "\u6253\u5E95\u67AA\u9489",
+  "\u626A\u5DE5\u67AA\u9489",
+  "\u80F6\u6C34",
+  "\u5F39\u7C27",
+  "\u5F39\u7C27\u914D\u6599",
+  "\u6253\u5E95\u8F85\u6599",
+  "\u76D6\u9489\u6761",
+  "\u5E95\u5E03",
+  "\u87BA\u4E1D",
+  "\u811A",
+  "\u529F\u80FD\u4EF6",
+  "\u8FDE\u63A5\u6263",
+  "\u68C9\u888B",
+  "\u7F16\u7EC7\u888B",
+  "\u6C14\u6CE1\u888B",
+  "\u65E0\u5C18\u888B",
+  "\u5185\u888B",
+  "\u5E73\u53E3\u7BB1",
+  "\u642D\u53E3\u7BB1",
+  "\u4E00\u9875\u7BB1",
+  "\u5929\u5730\u7BB1",
+  "\u7EB8\u677F",
+  "\u62A4\u677F",
+  "\u62A4\u89D2",
+  "\u5305\u88C5\u8F85\u6599",
+  "\u8F66\u5DE5\u4E1D\u68C9",
+  "\u8F66\u5DE5\u7EBA\u5E03",
+  "\u8F66\u5DE5\u9177\u5E03",
+  "\u626A\u5DE5\u4E1D\u68C9",
+  "\u5F00\u5F2F\u6599",
+  "\u5F00\u76F4\u6599",
+  "\u9489\u67B6",
+  "\u5F00\u7EF5",
+  "\u8D34\u7EF5",
+  "\u88C1\u771F\u76AE",
+  "\u88C1\u8F85\u6599",
+  "\u88C1\u5DE5",
+  "\u8F66\u5DE5",
+  "\u8F66\u8F85\u6599",
+  "\u626A\u5DE5",
+  "\u5305\u88C5",
+  "\u5145\u5305",
+  "\u5206\u644A\u8D39\u7528",
+  "\u56FA\u5B9A\u8D39\u7528",
+  "\u62A4\u6761",
+  "\u5229\u6DA6",
+  "\u5377\u7EF5",
+  "\u5377\u68C9",
+  "\u586B\u5145\u7EF5",
+  "\u68C9\u6BE1",
+  "\u5E8A\u7F51",
+  "\u5305\u88C5\u7EB8",
+  "\u4E1D\u7EF5",
+  "\u4E1D\u68C9",
+  "\u88C1\u526A",
+  "\u8F66\u7F1D",
+  "\u9501\u8FB9",
+  "\u5E8A\u57AB\u6253\u5E95",
+  "\u6253\u5E95",
+  "\u6263\u5E03",
+  "\u56F4\u8FB9",
+  "\u5145\u5305\u68C9",
+  "\u8D39\u7528",
+  "\u8FD0\u8F93\u8D39",
+  "\u62A5\u4EF7\u7CFB\u7EDF",
+  "\u8F66\u5DE5\u6D77\u7EF5",
+  "\u526A\u7EF5",
+  "\u8F66\u5185\u888B",
+  /* 前端历史上按五金跳过、用户数据里见过的写法 */
+  "\u6253\u5B54\u67AA\u9489",
+  "\u62C9\u624B",
+  "\u4E94\u91D1",
+  "\u4E94\u91D1\u4EF6",
+  /* 真实核对表（KS1075/1076/1077/1271 每张都有）：外购白胚、人工工序 —— 不是料，不排样 */
+  "\u767D\u80DA",
+  "\u5176\u4ED6\u4EBA\u5DE5"
+]);
+var GENERIC_REMARK_DEFAULTS = {
   \u5377\u68C9: { v1: 2.16 },
+  \u5377\u7EF5: { v1: 2.16 },
   \u5305\u88C5\u7EB8: { v1: 2.16 },
   \u4E1D\u68C9: { v1: 2.16 },
-  /* ② 内联默认值（materials[] 块内，不是全局表）*/
-  \u6D77\u7EF5: { v1: 1500 },
-  \u4E73\u80F6: { v1: 1500 },
-  \u8BB0\u5FC6\u68C9: { v1: 1500 }
+  \u4E1D\u7EF5: { v1: 2.16 }
 };
+var CATEGORY_REMARK_DEFAULTS = {
+  \u5C01\u677F: { v1: 1920, v2: 920 },
+  \u5939\u677F: { v1: 1920, v2: 920 },
+  \u4EBA\u9020\u9769: { v1: 1.4 },
+  \u5E03\u7C7B: { v1: 1.42 },
+  \u8F85\u5E03: { v1: 1.55 }
+};
+var entryOfKind = (kind) => ENTRIES.find((e) => e.kind === kind);
+var ASSIGNABLE_KINDS = [
+  ...ENTRIES.map((e) => ({ kind: e.kind, label: e.label })),
+  { kind: "generic", label: "\u4E0D\u6392\u6837\uFF08\u4E94\u91D1/\u8F85\u6599\uFF09" }
+];
+function nestMethodOf(kind) {
+  return entryOfKind(kind)?.method ?? "none";
+}
+function defaultRotationOf(kind) {
+  return entryOfKind(kind)?.rotations;
+}
+function materialKindOf(category) {
+  const c = String(category ?? "").trim();
+  if (!c) return "unknown";
+  for (const e of ENTRIES) if (e.match.some((m) => m === "\u6728\u65B9" ? c === m : c.includes(m))) return e.kind;
+  return GENERIC_CATEGORIES.has(c) ? "generic" : "unknown";
+}
+function resolveKindOf(category, assigned) {
+  const base = materialKindOf(category);
+  if (base !== "unknown") return base;
+  const pick = assigned?.[String(category ?? "").trim() || "\u672A\u5206\u7C7B"];
+  return pick && pick !== "unknown" ? pick : "unknown";
+}
 var num2 = (v) => {
   const n = parseFloat(String(v ?? ""));
   return Number.isFinite(n) ? n : 0;
@@ -2054,68 +4102,32 @@ function parenthesisContent(remark) {
   const m = s.match(/[（(]([^（）()]*)[）)]/);
   return m ? m[1] : "";
 }
-function parseRemarkParams(remark, category) {
+function remarkDefaultsOf(category, kind) {
+  const c = String(category ?? "").trim();
+  return CATEGORY_REMARK_DEFAULTS[c] ?? entryOfKind(kind)?.remarkDefaults ?? GENERIC_REMARK_DEFAULTS[c] ?? {};
+}
+function parseRemarkParams(remark, category, kind = materialKindOf(category)) {
   const text = parenthesisContent(remark);
   const nums = text.match(/\d+(\.\d+)?/g) ?? [];
-  const d = REMARK_DEFAULTS[String(category ?? "").trim()] ?? {};
+  const d = remarkDefaultsOf(category, kind);
   const v1 = nums.length > 0 ? parseFloat(nums[0] ?? "") : 0;
   const v2 = nums.length > 1 ? parseFloat(nums[1] ?? "") : 0;
-  return { v1: v1 || d.v1 || 0, v2: v2 || d.v2 || 0, text };
+  const fromDefault = !v1 && !!d.v1 || !v2 && !!d.v2;
+  return { v1: v1 || d.v1 || 0, v2: v2 || d.v2 || 0, text, fromDefault };
 }
-function placeholdersOf(v1, v2) {
-  return {
-    fabricCoeff: (v1 || 1.4) - 0.01,
-    boardCoeff: (v1 || 1220) * (v2 || 2440) / 1e6,
-    spongeDivisor: 2e3 * (v1 || 1500) / 1e6,
-    leatherCoeff: 825 / ((v1 || 95) * 10),
-    woodLengthDiv: (v1 || 2e3) / 10
-  };
-}
-function materialKindOf(category) {
-  const c = String(category ?? "").trim();
-  if (/板材|封板|夹板/.test(c)) return "board";
-  if (/海绵|乳胶|记忆棉/.test(c)) return "sponge";
-  if (/头层牛皮/.test(c)) return "leather";
-  if (/人造革|布类|辅布/.test(c)) return "fabric";
-  if (c === "\u6728\u65B9") return "wood";
-  return "generic";
+function bucketSpecOf(kind, ph) {
+  const method = nestMethodOf(kind);
+  const fromDefault = ph.fromDefault;
+  if (method === "sheet") {
+    return kind === "sponge" ? { method, widthMm: ph.v1, lengthMm: 2e3, fromDefault } : { method, widthMm: Math.min(ph.v1, ph.v2), lengthMm: Math.max(ph.v1, ph.v2), fromDefault };
+  }
+  if (method === "roll") return { method, widthMm: Math.round(ph.v1 * 1e3), fromDefault };
+  if (method === "hide") return { method, version: ph.v1, fromDefault };
+  if (method === "1d") return { method, stockMm: ph.v1, fromDefault };
+  return { method: "none" };
 }
 function splitSize2(size) {
   return String(size ?? "").replace(/\s/g, "").split(/[*×/]/);
-}
-function netUsageOf(kind, row, ph) {
-  const seg = splitSize2(String(row[COL.size] ?? ""));
-  const lenCm = num2(seg[0]);
-  const widCm = num2(seg[1]);
-  const qty = num2(row[COL.qty]);
-  if (!(qty > 0)) return 0;
-  if (kind === "wood") {
-    if (!(lenCm > 0) || !(ph.woodLengthDiv > 0)) return 0;
-    return lenCm * qty / ph.woodLengthDiv;
-  }
-  if (kind === "generic") return qty;
-  if (!(lenCm > 0) || !(widCm > 0)) return 0;
-  return lenCm * widCm * qty / 1e4;
-}
-function actualUsageOf(kind, row, ph) {
-  const net = netUsageOf(kind, row, ph);
-  if (!(net > 0)) return 0;
-  const u = num2(row[COL.utilization]);
-  const util = u > 0 ? u : 1;
-  switch (kind) {
-    case "board":
-      return ph.boardCoeff > 0 ? net / ph.boardCoeff / util : 0;
-    case "sponge":
-      return ph.spongeDivisor > 0 ? net / ph.spongeDivisor / util : 0;
-    case "leather":
-      return ph.leatherCoeff > 0 ? net * 10.7 / ph.leatherCoeff / util : 0;
-    case "fabric":
-      return ph.fabricCoeff > 0 ? net / ph.fabricCoeff / util : 0;
-    case "wood":
-      return net / util;
-    default:
-      return net / util;
-  }
 }
 function materialDescOf(kind, row, ph) {
   const seg = splitSize2(String(row[COL.size] ?? ""));
@@ -2129,71 +4141,1353 @@ function materialDescOf(kind, row, ph) {
   }
   if (kind === "sponge") return `2000*${ph.v1}*${thickCm * 10}`;
   if (kind === "wood") return `${ph.v1}*${widthOrZero(widCm) * 10}*${thickCm * 10}`;
-  return String(ph.text ?? "").trim();
+  const text = String(ph.text ?? "").trim();
+  return text || (ph.v1 > 0 ? String(ph.v1) : "");
 }
 function widthOrZero(w) {
   return Number.isFinite(w) ? w : 0;
 }
+function bucketKeyOf(category, name, desc) {
+  return [category, name, desc].map((x) => String(x ?? "").trim()).join("|");
+}
 
-// src/app/editor/business/layout/util2d.ts
-var num3 = (v) => {
-  const n = parseFloat(String(v ?? ""));
+// src/app/editor/business/layout/params.ts
+function hash32(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+function orientOf(part) {
+  const o = part.orientation;
+  return o && (o.rotations || o.mirror) ? `${o.rotations ?? ""}|${o.mirror ? "mirror" : ""}` : "";
+}
+var unmirroredCache = /* @__PURE__ */ new WeakMap();
+function shapePointsOf(part) {
+  const pts = part.points;
+  if (!part.orientation?.mirror) return pts;
+  let back = unmirroredCache.get(pts);
+  if (!back) {
+    back = pts.map(([x, y]) => [-x, y]);
+    unmirroredCache.set(pts, back);
+  }
+  return back;
+}
+function partSignatureOf(part) {
+  let g;
+  if (part.points && part.points.length >= 3) g = shapeDigestOf(shapePointsOf(part));
+  else if (part.geoLoading && isCurrentDigest(part.geoDigest)) g = part.geoDigest;
+  if (!g) return null;
+  const o = orientOf(part);
+  return { g, q: Math.max(1, Math.round(Number(part.qty) || 1)), s: String(part.size ?? "").trim(), ...o ? { o } : {} };
+}
+var DEFAULT_LAYOUT_PARAMS = {
+  engine: "sparrow",
+  containerKind: "sheet",
+  /**
+   * 板尺寸默认值（2026-11-14 语义掰正后）：
+   *   binLength = X（界面「长」）→ 2440
+   *   binWidth  = Y（界面「宽」）→ 1220
+   *   → 界面默认显示「宽 1220 / 长 2440」，与用户惯用板型、以及他在官方 GUI 里
+   *     手工新建板材容器时填的（宽 1220、长 2440）完全一致。
+   * ⚠ 这不是"官方默认值"（官方默认板规格未确认，反编译里由工程文件带），
+   *   是用户惯用值 —— 已按用户 2026-11-14 明确更正。
+   */
+  binWidth: 1220,
+  binLength: 2440,
+  rotations: "free",
+  /**
+   * 间隙默认 **10** —— 官方 GUI 实测默认值（用户截图：Part Spacing 10.000）。
+   * 按用户要求：默认值必须**显示在控件里**（初始输入），不是藏在代码里当隐含默认。
+   */
+  spacing: 10,
+  margin: 10,
+  /*
+   * ★ 2026-11-15 定稿：**两个引擎各自一份时档**，互不换算、可分别设置。
+   *   默认都是"标准"，但含义不同：sparrow 标准 = 300 秒，NestFab 标准 = 60 秒。
+   *   timeLimitSec 只是兼容字段/诊断显示，发请求不读它（读 layoutTimeLimitSec）。
+   */
+  timePresetByEngine: { sparrow: "standard", nestfab: "standard" },
+  timeLimitSec: 300,
+  sets: 1
+};
+var TIME_PRESETS_BY_ENGINE = {
+  sparrow: [
+    ["fast", "\u5FEB\u901F", 150],
+    ["standard", "\u6807\u51C6", 300],
+    ["deep", "\u6DF1\u5EA6", 600]
+  ],
+  nestfab: [
+    ["fast", "\u5FEB\u901F", 30],
+    ["standard", "\u6807\u51C6", 60],
+    ["deep", "\u6DF1\u5EA6", 90]
+  ]
+};
+var TIME_PRESETS = TIME_PRESETS_BY_ENGINE.sparrow;
+function timePresetsOf(engine) {
+  return TIME_PRESETS_BY_ENGINE[engine] ?? TIME_PRESETS_BY_ENGINE.sparrow;
+}
+function timeLimitSecOf(engine, preset) {
+  const table2 = timePresetsOf(engine);
+  return table2.find(([k]) => k === preset)?.[2] ?? table2[1][2];
+}
+function timePresetOf(engine, sec) {
+  const table2 = timePresetsOf(engine);
+  const target = Math.max(1, Number(sec) || 0);
+  let key = table2[1][0];
+  let best = Infinity;
+  for (const [k, , v] of table2) {
+    const d = Math.abs(Math.log(target / v));
+    if (d < best) {
+      best = d;
+      key = k;
+    }
+  }
+  return key;
+}
+function timePresetForKey(params) {
+  const engine = params.engine === "nestfab" ? "nestfab" : "sparrow";
+  return params.timePresetByEngine?.[engine] ?? timePresetOf(engine, params.timeLimitSec);
+}
+function layoutTimeLimitSec(params) {
+  const engine = params.engine === "nestfab" ? "nestfab" : "sparrow";
+  return timeLimitSecOf(engine, timePresetForKey(params));
+}
+var SPEC_FIELDS = ["containerKind", "binWidth", "binLength"];
+function bucketParamsOf(layout, group2) {
+  const sources = {};
+  const params = { ...DEFAULT_LAYOUT_PARAMS };
+  const set = (k, v, src) => {
+    if (v === void 0) return;
+    params[k] = v;
+    sources[k] = src;
+  };
+  for (const k of Object.keys(DEFAULT_LAYOUT_PARAMS)) sources[k] = "default";
+  const card = layout?.params ?? {};
+  for (const k of Object.keys(card)) {
+    if (SPEC_FIELDS.includes(k)) continue;
+    set(k, card[k], "card");
+  }
+  if (group2) {
+    const sp = group2.spec;
+    const fromRemark = "fromDefault" in sp && sp.fromDefault ? "default" : "remark";
+    if (sp.method === "sheet") {
+      set("containerKind", "sheet", "default");
+      set("binWidth", sp.widthMm, fromRemark);
+      set("binLength", sp.lengthMm, fromRemark);
+    } else if (sp.method === "roll") {
+      set("containerKind", "strip", "default");
+      set("binWidth", sp.widthMm, fromRemark);
+    } else if (sp.method === "hide") {
+      set("containerKind", "outline", "default");
+    }
+    if (card.rotations === void 0) set("rotations", defaultRotationOf(group2.kind), "default");
+    const manual = layout?.paramsByBucket?.[group2.key] ?? {};
+    for (const k of Object.keys(manual)) set(k, manual[k], "manual");
+  }
+  const containers = group2?.method === "hide" ? layout?.containers ?? [] : [];
+  const specMismatch = group2 ? specMismatchOf(group2.spec, params) : void 0;
+  return { params, sources, containers, ...specMismatch ? { specMismatch } : {} };
+}
+function specMismatchOf(spec, p) {
+  if (spec.method === "sheet" && p.containerKind === "sheet") {
+    const a = [spec.widthMm, spec.lengthMm].sort((x, y) => x - y);
+    const b = [p.binWidth, p.binLength].sort((x, y) => x - y);
+    if (!(a[0] > 0 && a[1] > 0) || Math.abs(a[0] - b[0]) <= 0.5 && Math.abs(a[1] - b[1]) <= 0.5) return void 0;
+    return { remark: `${spec.lengthMm}\xD7${spec.widthMm}`, now: `${p.binLength}\xD7${p.binWidth}`, bomRatio: b[0] * b[1] / (a[0] * a[1]) };
+  }
+  if (spec.method === "roll" && p.containerKind === "strip") {
+    if (!(spec.widthMm > 0) || Math.abs(spec.widthMm - p.binWidth) <= 0.5) return void 0;
+    return { remark: `\u95E8\u5E45 ${spec.widthMm}`, now: `\u95E8\u5E45 ${p.binWidth}`, bomRatio: p.binWidth / spec.widthMm };
+  }
+  return void 0;
+}
+
+// src/app/editor/business/layout/usageLedger.ts
+var LEDGER_IGNORED_V3 = /* @__PURE__ */ new Set([COL.utilization, COL.subPart, COL.unitPrice, COL.process]);
+function ledgerRowHash(cells2, v = 3) {
+  const parts = [];
+  for (let i = 0; i < cells2.length; i += 1) {
+    if (v === 3 ? LEDGER_IGNORED_V3.has(i) : i === COL.utilization) continue;
+    parts.push(String(cells2[i] ?? ""));
+  }
+  return hash32(parts.join(""));
+}
+function changedRowsOf(ledger, current) {
+  if (!ledger?.rows) return [];
+  const out = [];
+  current.forEach((r, i) => {
+    const e = ledger.rows[r.rid];
+    if (e && e.rowHash !== ledgerRowHash(r.c, ledger.v)) out.push(i + 1);
+  });
+  return out;
+}
+function solveFromLedger(ledger, current, usage) {
+  if (!ledger || ledger.v !== 2 && ledger.v !== 3 || !ledger.rows) {
+    return { ok: false, code: "noLedger", reason: "\u8FD9\u4EFD\u6392\u7248\u7ED3\u679C\u6CA1\u6709\u7528\u91CF\u8D26\u672C\uFF08\u6539\u9020\u524D\u6392\u7684\uFF09\uFF0C\u8BF7\u91CD\u65B0\u70B9\u300C\u6392\u7248\u300D" };
+  }
+  if (ledger.error) {
+    return { ok: false, code: "ledgerError", reason: `\u6392\u7248\u65F6\u6CA1\u53D6\u5230\u7528\u91CF\uFF1A${ledger.error}\u3002\u8BF7\u68C0\u67E5\u767B\u5F55/\u540E\u7AEF\u540E\u91CD\u65B0\u70B9\u300C\u6392\u7248\u300D` };
+  }
+  if (!(usage > 0)) {
+    return { ok: false, code: "usage", reason: "\u6392\u7248\u7528\u91CF\u4E3A 0\uFF08\u62FF\u4E0D\u5230\u5F20\u6570/\u957F\u5EA6/\u9762\u79EF\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387" };
+  }
+  const notCovered = [];
+  const changed = [];
+  const noUtil = [];
+  const failed2 = [];
+  let baseSum = 0;
+  let rowCount = 0;
+  let specMissingRows = 0;
+  const changedAt = new Set(changedRowsOf(ledger, current));
+  current.forEach((r, i) => {
+    const n = i + 1;
+    const e = ledger.rows[r.rid];
+    if (!e) {
+      notCovered.push(n);
+      return;
+    }
+    if (changedAt.has(n)) {
+      changed.push(n);
+      return;
+    }
+    if (e.skipped) return;
+    if (!e.ok) {
+      if (e.code === "noUtil") noUtil.push(n);
+      else failed2.push({ n, reason: e.reason ?? "\u7B97\u4E0D\u51FA\u7528\u91CF" });
+      return;
+    }
+    const u = Number(r.c[COL.utilization]);
+    if (!(Number.isFinite(u) && u > 0)) {
+      noUtil.push(n);
+      return;
+    }
+    baseSum += Number(e.base) || 0;
+    rowCount += 1;
+    if (e.specMissing) specMissingRows += 1;
+  });
+  const where = (ns) => ns.length <= 6 ? `\u7B2C ${ns.join("\u3001")} \u884C` : `\u7B2C ${ns.slice(0, 6).join("\u3001")} \u884C\u7B49 ${ns.length} \u884C`;
+  if (notCovered.length) {
+    return { ok: false, code: "notCovered", reason: `${where(notCovered)}\u4E0D\u5728\u8FD9\u6B21\u6392\u7248\u7684\u7528\u91CF\u8D26\u672C\u91CC\uFF0C\u8BF7\u91CD\u65B0\u70B9\u300C\u6392\u7248\u300D`, rows: notCovered };
+  }
+  if (changed.length) {
+    return { ok: false, code: "changed", reason: `${where(changed)}\u5728\u6392\u7248\u540E\u6539\u8FC7\uFF08\u5C3A\u5BF8/\u6570\u91CF/\u5907\u6CE8\u7B49\uFF09\uFF0C\u7528\u91CF\u5DF2\u5931\u6548\uFF0C\u8BF7\u91CD\u65B0\u70B9\u300C\u6392\u7248\u300D`, rows: changed };
+  }
+  if (noUtil.length) {
+    return { ok: false, code: "needsUtilInput", reason: `${where(noUtil)}\u6CA1\u586B\u300C\u5229\u7528\u7387\u300D\uFF1A\u53CD\u5199\u8981\u5148\u6709\u539F\u5229\u7528\u7387\u4F5C\u4F9D\u636E\uFF0C\u8BF7\u5148\u8865\u9F50`, rows: noUtil };
+  }
+  if (failed2.length) {
+    const f2 = failed2[0];
+    return { ok: false, code: "rowFailed", reason: `\u7B2C ${f2.n} \u884C\u7B97\u4E0D\u51FA\u7528\u91CF\uFF1A${f2.reason}`, rows: failed2.map((x) => x.n) };
+  }
+  if (!(rowCount > 0) || !(baseSum > 0)) {
+    return { ok: false, code: "empty", reason: "\u8FD9\u6279\u884C\u6CA1\u6709\u53EF\u8BA1\u5165\u7684\u7528\u91CF\uFF08\u90FD\u4E3A\u7A7A\u884C\u6216\u6570\u91CF\u4E3A 0\uFF09" };
+  }
+  return { ok: true, util: baseSum / usage, baseSum, rowCount, specMissingRows };
+}
+
+// src/app/editor/business/layout/bucketing.ts
+function rowEntriesOf(sources) {
+  const out = [];
+  for (const s of sources) {
+    if (s.sourceKind !== "rows") continue;
+    const p = s.payload;
+    const partKey = String(p.partKey ?? "").trim();
+    out.push({ rid: String(p.rid ?? s.identity), c: (p.c ?? []).slice(), ...partKey ? { partKey } : {} });
+  }
+  return out;
+}
+function bucketRowsOf(entries, assigned) {
+  const byKey = /* @__PURE__ */ new Map();
+  const seen = /* @__PURE__ */ new Set();
+  let generic = 0;
+  for (const e of entries) {
+    const cells2 = e.c;
+    if (!String(cells2[COL.category] ?? "").trim() && !String(cells2[COL.name] ?? "").trim()) continue;
+    const category = String(cells2[COL.category] ?? "").trim() || "\u672A\u5206\u7C7B";
+    const kind = resolveKindOf(category, assigned);
+    if (kind === "generic") {
+      generic += 1;
+      continue;
+    }
+    const name = String(cells2[COL.name] ?? "").trim();
+    const remark = String(cells2[COL.remark] ?? "");
+    const baseKind = materialKindOf(category);
+    const desc = materialDescOf(baseKind, cells2, parseRemarkParams(remark, category, baseKind));
+    const key = bucketKeyOf(category, name, desc);
+    let b = byKey.get(key);
+    if (!b) {
+      b = {
+        key,
+        category,
+        name,
+        desc,
+        kind,
+        assigned: baseKind === "unknown" && kind !== "unknown",
+        method: nestMethodOf(kind),
+        spec: bucketSpecOf(kind, parseRemarkParams(remark, category, kind)),
+        entries: [],
+        rows: []
+      };
+      byKey.set(key, b);
+    }
+    b.entries.push(e);
+    if (!seen.has(`${key}\0${e.rid}`)) {
+      seen.add(`${key}\0${e.rid}`);
+      b.rows.push({ rid: e.rid, c: cells2.slice() });
+    }
+  }
+  const all = [...byKey.values()].sort((a, b) => a.category.localeCompare(b.category, "zh-CN"));
+  return {
+    nest2d: all.filter((b) => b.method === "sheet" || b.method === "roll" || b.method === "hide"),
+    wood: all.filter((b) => b.method === "1d"),
+    unknown: all.filter((b) => b.kind === "unknown"),
+    generic
+  };
+}
+function woodBucketsOf(buckets) {
+  return buckets.map(({ entries: _e, ...b }) => ({
+    ...b,
+    parts: b.rows.map((r) => ({
+      rid: r.rid,
+      name: String(r.c[COL.subPart] ?? "").trim() || String(r.c[COL.name] ?? "").trim(),
+      size: String(r.c[COL.size] ?? "").trim(),
+      qty: Math.max(0, Number(r.c[COL.qty]) || 0)
+    }))
+  }));
+}
+function woodPlanRowsOf(groups) {
+  const out = [];
+  for (const g of groups) {
+    const picked = new Set(g.parts.map((p) => p.rid));
+    for (const r of g.rows) if (picked.has(r.rid)) out.push(r.c.slice());
+  }
+  return out;
+}
+
+// src/app/editor/business/layout/buckets.ts
+function filterBuckets(groups, excluded) {
+  if (!excluded || excluded.length === 0) return groups;
+  const set = new Set(excluded);
+  return groups.filter((g) => !set.has(g.key));
+}
+function isExcluded(excluded, key) {
+  return (excluded ?? []).includes(key);
+}
+function pickRows(groups, selection) {
+  if (!selection || Object.keys(selection).length === 0) return groups;
+  return groups.map((g) => {
+    const list = selection[g.key];
+    if (!Array.isArray(list)) return g;
+    const set = new Set(list);
+    const parts = g.parts.filter((p) => set.has(p.rid));
+    if (parts.length === g.parts.length) return g;
+    return { ...g, parts };
+  });
+}
+function participatingOf(groups, biz) {
+  const visible = filterBuckets(groups, biz?.excludedBuckets);
+  return {
+    visible,
+    picked: pickRows(visible, biz?.rowSelection),
+    excluded: groups.filter((g) => isExcluded(biz?.excludedBuckets, g.key))
+  };
+}
+
+// src/app/editor/business/contour/algo/autoAlign.ts
+var MIN_RECT_STEP_DEG = 0.25;
+var FINE_STEP_DEG = 0.01;
+function minAreaRect(poly, stepDeg = MIN_RECT_STEP_DEG) {
+  if (!poly || poly.length < 3) return null;
+  const step = Math.max(1, Math.floor(poly.length / 200));
+  const sampled = poly.filter((_, i) => i % step === 0);
+  let bestArea = Infinity;
+  let best = null;
+  for (let angle = 0; angle < 90; angle += stepDeg) {
+    const rad = angle * Math.PI / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of sampled) {
+      const rx = p.x * cos - p.y * sin;
+      const ry = p.x * sin + p.y * cos;
+      if (rx < minX) minX = rx;
+      if (rx > maxX) maxX = rx;
+      if (ry < minY) minY = ry;
+      if (ry > maxY) maxY = ry;
+    }
+    const w = maxX - minX;
+    const h = maxY - minY;
+    const area = w * h;
+    if (area < bestArea) {
+      bestArea = area;
+      const cxRot = (minX + maxX) / 2;
+      const cyRot = (minY + maxY) / 2;
+      best = {
+        cx: cxRot * cos + cyRot * sin,
+        cy: -cxRot * sin + cyRot * cos,
+        width: w,
+        height: h,
+        angle
+      };
+    }
+  }
+  return best;
+}
+function refineMinAreaAngle(poly, angleDeg, spanDeg = MIN_RECT_STEP_DEG, stepDeg = FINE_STEP_DEG) {
+  if (!poly || poly.length < 3) return angleDeg;
+  const norm = (a) => (a % 90 + 90) % 90;
+  const step = Math.max(1, Math.floor(poly.length / 200));
+  const sampled = step > 1 ? poly.filter((_, i) => i % step === 0) : poly;
+  const areaAt = (deg) => {
+    const rad = deg * Math.PI / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of sampled) {
+      const rx = p.x * cos - p.y * sin;
+      const ry = p.x * sin + p.y * cos;
+      if (rx < minX) minX = rx;
+      if (rx > maxX) maxX = rx;
+      if (ry < minY) minY = ry;
+      if (ry > maxY) maxY = ry;
+    }
+    return (maxX - minX) * (maxY - minY);
+  };
+  const base = norm(angleDeg);
+  let best = base;
+  let bestArea = areaAt(base);
+  for (let d = -spanDeg; d <= spanDeg + 1e-9; d += stepDeg) {
+    const a = norm(base + d);
+    const area = areaAt(a);
+    if (area < bestArea - 1e-9) {
+      bestArea = area;
+      best = a;
+    }
+  }
+  return best;
+}
+function minAreaRectRefined(poly) {
+  const coarse = minAreaRect(poly);
+  if (!coarse) return null;
+  const angle = refineMinAreaAngle(poly, coarse.angle);
+  const rad = angle * Math.PI / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of poly) {
+    const rx = p.x * cos - p.y * sin;
+    const ry = p.x * sin + p.y * cos;
+    if (rx < minX) minX = rx;
+    if (rx > maxX) maxX = rx;
+    if (ry < minY) minY = ry;
+    if (ry > maxY) maxY = ry;
+  }
+  const cxRot = (minX + maxX) / 2;
+  const cyRot = (minY + maxY) / 2;
+  return {
+    cx: cxRot * cos + cyRot * sin,
+    cy: -cxRot * sin + cyRot * cos,
+    width: maxX - minX,
+    height: maxY - minY,
+    angle
+  };
+}
+
+// src/app/editor/business/contour/algo/bezier-utils.ts
+var HANDLE_EPS = 1e-6;
+function hasHandle(v) {
+  return !!v && Math.hypot(v.x, v.y) > HANDLE_EPS;
+}
+function subdivideBezierCurve(p0, cp1, cp2, p1, segments = 20) {
+  const points = [];
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const t1 = 1 - t;
+    const x = t1 ** 3 * p0.x + 3 * t1 ** 2 * t * cp1.x + 3 * t1 * t ** 2 * cp2.x + t ** 3 * p1.x;
+    const y = t1 ** 3 * p0.y + 3 * t1 ** 2 * t * cp1.y + 3 * t1 * t ** 2 * cp2.y + t ** 3 * p1.y;
+    points.push({ x, y });
+  }
+  return points;
+}
+function bezierContourToPolyline(contour2, segmentsPerCurve = 20) {
+  if (contour2.length < 2) {
+    return contour2.map((p) => ({ x: p.x, y: p.y }));
+  }
+  const result = [];
+  for (let i = 0; i < contour2.length; i++) {
+    const curr = contour2[i];
+    const next = contour2[(i + 1) % contour2.length];
+    if (hasHandle(curr.cpOut) || hasHandle(next.cpIn)) {
+      const cp1 = hasHandle(curr.cpOut) ? { x: curr.x + curr.cpOut.x, y: curr.y + curr.cpOut.y } : { x: curr.x, y: curr.y };
+      const cp2 = hasHandle(next.cpIn) ? { x: next.x + next.cpIn.x, y: next.y + next.cpIn.y } : { x: next.x, y: next.y };
+      const subdivided = subdivideBezierCurve(
+        { x: curr.x, y: curr.y },
+        cp1,
+        cp2,
+        { x: next.x, y: next.y },
+        segmentsPerCurve
+      );
+      result.push(...subdivided.slice(0, -1));
+    } else {
+      result.push({ x: curr.x, y: curr.y });
+    }
+  }
+  return result;
+}
+
+// src/app/editor/business/contour/algo/pathModel.ts
+var COINCIDENCE_EPS = 1e-8;
+var HANDLE_EPS2 = 1e-6;
+function hasHandle2(v) {
+  return !!v && Math.hypot(v.x, v.y) > HANDLE_EPS2;
+}
+function isCoincident(a, b) {
+  return Math.abs(a.x - b.x) < COINCIDENCE_EPS && Math.abs(a.y - b.y) < COINCIDENCE_EPS;
+}
+function anchorsToCommands(anchors, closed) {
+  if (anchors.length === 0) return [];
+  const cmds = [{ command: "move-to", params: { x: anchors[0].x, y: anchors[0].y } }];
+  const push = (a, b) => {
+    const aOut = hasHandle2(a.cpOut);
+    const bIn = hasHandle2(b.cpIn);
+    if (!aOut && !bIn) {
+      cmds.push({ command: "line-to", params: { x: b.x, y: b.y } });
+      return;
+    }
+    cmds.push({
+      command: "curve-to",
+      params: {
+        x: b.x,
+        y: b.y,
+        c1x: aOut ? a.x + a.cpOut.x : a.x,
+        c1y: aOut ? a.y + a.cpOut.y : a.y,
+        c2x: bIn ? b.x + b.cpIn.x : b.x,
+        c2y: bIn ? b.y + b.cpIn.y : b.y
+      }
+    });
+  };
+  for (let i = 1; i < anchors.length; i++) push(anchors[i - 1], anchors[i]);
+  const last = anchors[anchors.length - 1];
+  const first = anchors[0];
+  if (closed && !isCoincident(last, first)) push(last, first);
+  return cmds;
+}
+function sampleCommands(cmds, perSegment = 20) {
+  const out = [];
+  let cur = null;
+  for (const c of cmds) {
+    if (c.command === "move-to") {
+      cur = { x: c.params.x, y: c.params.y };
+      out.push(cur);
+      continue;
+    }
+    if (c.command === "line-to") {
+      cur = { x: c.params.x, y: c.params.y };
+      out.push(cur);
+      continue;
+    }
+    const p0 = cur ?? { x: c.params.c1x, y: c.params.c1y };
+    const c1 = { x: c.params.c1x, y: c.params.c1y };
+    const c2 = { x: c.params.c2x, y: c.params.c2y };
+    const p3 = { x: c.params.x, y: c.params.y };
+    const n = Math.max(1, Math.floor(perSegment));
+    for (let i = 1; i <= n; i += 1) {
+      const t = i / n;
+      const mt = 1 - t;
+      const a = mt * mt * mt;
+      const b = 3 * mt * mt * t;
+      const d = 3 * mt * t * t;
+      const e = t * t * t;
+      out.push({
+        x: a * p0.x + b * c1.x + d * c2.x + e * p3.x,
+        y: a * p0.y + b * c1.y + d * c2.y + e * p3.y
+      });
+    }
+    cur = p3;
+  }
+  if (out.length > 2) {
+    const a = out[0];
+    const b = out[out.length - 1];
+    if (Math.hypot(a.x - b.x, a.y - b.y) < 1e-6) out.pop();
+  }
+  return out;
+}
+var PATH_EPS = 1e-6;
+var commandEnd = (c) => ({ x: c.params.x, y: c.params.y });
+var pointsEqual = (a, b) => Math.abs(a.x - b.x) < PATH_EPS && Math.abs(a.y - b.y) < PATH_EPS;
+function isCommandsClosed(cmds) {
+  if (cmds.length === 0) return false;
+  let start = null;
+  for (const c of cmds) if (c.command === "move-to") start = commandEnd(c);
+  if (!start) return false;
+  const end = commandEnd(cmds[cmds.length - 1]);
+  return pointsEqual(start, end);
+}
+function pathContentSubpaths(cmds) {
+  const out = [];
+  let start = -1;
+  for (let i = 0; i < cmds.length; i += 1) {
+    if (cmds[i].command !== "move-to") continue;
+    if (start >= 0) {
+      out.push({
+        start,
+        end: i - 1,
+        closed: pointsEqual(commandEnd(cmds[i - 1]), commandEnd(cmds[start]))
+      });
+    }
+    start = i;
+  }
+  if (start >= 0) {
+    out.push({
+      start,
+      end: cmds.length - 1,
+      closed: pointsEqual(commandEnd(cmds[cmds.length - 1]), commandEnd(cmds[start]))
+    });
+  }
+  return out;
+}
+
+// src/app/editor/business/pen/geometry.ts
+var SMOOTH_SUM_EPS = 0.5;
+function isSmoothAnchor(a) {
+  if (!hasHandle2(a.cpOut) || !hasHandle2(a.cpIn)) return false;
+  if (a.smooth !== void 0) return a.smooth;
+  return Math.abs(a.cpIn.x + a.cpOut.x) < SMOOTH_SUM_EPS && Math.abs(a.cpIn.y + a.cpOut.y) < SMOOTH_SUM_EPS;
+}
+var hasHandle3 = hasHandle2;
+function toPenAnchors(anchors) {
+  return anchors.map((a) => {
+    const cpIn = a.cpIn ? { x: a.cpIn.x, y: a.cpIn.y } : { x: 0, y: 0 };
+    const cpOut = a.cpOut ? { x: a.cpOut.x, y: a.cpOut.y } : { x: 0, y: 0 };
+    return { x: a.x, y: a.y, cpIn, cpOut, smooth: isSmoothAnchor(a) };
+  });
+}
+function anchorsToCommands2(anchors, closed = false) {
+  if (anchors.length === 0) return [];
+  return anchorsToCommands(toPenAnchors(anchors), closed);
+}
+function moveTo(p) {
+  return { command: "move-to", params: { x: p.x, y: p.y } };
+}
+function lineTo(p) {
+  return { command: "line-to", params: { x: p.x, y: p.y } };
+}
+function curveTo(p, c1, c2) {
+  return { command: "curve-to", params: { x: p.x, y: p.y, c1x: c1.x, c1y: c1.y, c2x: c2.x, c2y: c2.y } };
+}
+
+// src/app/editor/business/pen/corners.ts
+var DU = 1e-6;
+function computeCorners(points, radius) {
+  const n = points.length;
+  return points.map((p, i) => {
+    const prev = points[(i - 1 + n) % n];
+    const next = points[(i + 1) % n];
+    const enterIsStraight = !hasHandle3(prev.cpOut) && !hasHandle3(p.cpIn);
+    const leaveIsStraight = !hasHandle3(p.cpOut) && !hasHandle3(next.cpIn);
+    if (!enterIsStraight || !leaveIsStraight) {
+      return { incoming: p, outgoing: p, rounded: false };
+    }
+    const lenPrev = Math.hypot(prev.x - p.x, prev.y - p.y);
+    const lenNext = Math.hypot(next.x - p.x, next.y - p.y);
+    if (lenPrev <= DU || lenNext <= DU) {
+      return { incoming: p, outgoing: p, rounded: false };
+    }
+    const toPrev = { x: (prev.x - p.x) / lenPrev, y: (prev.y - p.y) / lenPrev };
+    const toNext = { x: (next.x - p.x) / lenNext, y: (next.y - p.y) / lenNext };
+    const dot = Math.max(-1, Math.min(1, toPrev.x * toNext.x + toPrev.y * toNext.y));
+    const angle = Math.acos(dot);
+    const tanHalf = Math.tan(angle / 2);
+    if (angle <= DU || Math.abs(Math.PI - angle) <= DU || tanHalf <= DU) {
+      return { incoming: p, outgoing: p, rounded: false };
+    }
+    const tangent = Math.min(radius / tanHalf, lenPrev * 0.49, lenNext * 0.49);
+    if (tangent <= DU) {
+      return { incoming: p, outgoing: p, rounded: false };
+    }
+    return {
+      /* 源码 L26647-26654：朝两个邻点各退 tangent */
+      incoming: { x: p.x + toPrev.x * tangent, y: p.y + toPrev.y * tangent },
+      outgoing: { x: p.x + toNext.x * tangent, y: p.y + toNext.y * tangent },
+      rounded: true
+    };
+  });
+}
+function roundedCornerCommands(points, closed, radius) {
+  if (!closed || points.length < 3 || !Number.isFinite(radius) || radius <= 0) {
+    return anchorsToCommands2(points, closed);
+  }
+  const n = points.length;
+  const corners = computeCorners(points, radius);
+  const out = [];
+  out.push(moveTo(corners[0].outgoing));
+  for (let i = 0; i < n; i += 1) {
+    const nextIdx = (i + 1) % n;
+    const cur = points[i];
+    const nxt = points[nextIdx];
+    const curCorner = corners[i];
+    const nextCorner = corners[nextIdx];
+    if (curCorner.rounded || nextCorner.rounded) {
+      out.push(lineTo(nextCorner.incoming));
+    } else {
+      const c1 = hasHandle3(cur.cpOut) ? { x: cur.x + (cur.cpOut?.x ?? 0), y: cur.y + (cur.cpOut?.y ?? 0) } : null;
+      const c2 = hasHandle3(nxt.cpIn) ? { x: nxt.x + (nxt.cpIn?.x ?? 0), y: nxt.y + (nxt.cpIn?.y ?? 0) } : null;
+      if (c1 || c2) {
+        out.push(curveTo(nxt, c1 || cur, c2 || nxt));
+      } else {
+        out.push(lineTo(nxt));
+      }
+    }
+    if (nextCorner.rounded) {
+      const c1 = {
+        x: nextCorner.incoming.x + (nxt.x - nextCorner.incoming.x) * (2 / 3),
+        y: nextCorner.incoming.y + (nxt.y - nextCorner.incoming.y) * (2 / 3)
+      };
+      const c2 = {
+        x: nextCorner.outgoing.x + (nxt.x - nextCorner.outgoing.x) * (2 / 3),
+        y: nextCorner.outgoing.y + (nxt.y - nextCorner.outgoing.y) * (2 / 3)
+      };
+      out.push(curveTo(nextCorner.outgoing, c1, c2));
+    }
+  }
+  return out;
+}
+
+// src/app/editor/business/contour/algo/d3-contour-lite.ts
+var e10 = Math.sqrt(50);
+var e5 = Math.sqrt(10);
+var e2 = Math.sqrt(2);
+
+// src/app/editor/business/contour/algo/aiRead.ts
+var C_CAT = 0;
+var C_NAME = 1;
+var C_SUB = 2;
+var C_SIZE = 3;
+var C_QTY = 4;
+function parseSizeNums(text) {
+  const main = String(text || "").split("\u7A7A")[0].replace(/[（(][^)）]*[)）]/g, " ").replace(/(厘米|毫米|cm|mm)/gi, " ").replace(/[×✕✖╳＊Xx]/g, "*").replace(/[、，,／/]/g, "*");
+  const m = main.match(/(\d+(?:\.\d+)?)\s*(?:\*|\s)\s*(\d+(?:\.\d+)?)/);
+  return m ? [parseFloat(m[1]), parseFloat(m[2])] : null;
+}
+function parseQty(v) {
+  const n = parseInt(String(v ?? "").replace(/[^\d]/g, ""), 10);
+  return Number.isFinite(n) && n > 0 ? n : 1;
+}
+function regularSizeText(text) {
+  return String(text || "").split("\u7A7A")[0].replace(/[\s、，,]+$/g, "").replace(/[*×✕✖╳＊／/]+$/g, "").trim();
+}
+function toMm(value, unit) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round((unit === "mm" ? n : n * 10) * 100) / 100;
+}
+function buildApplyPatch(input) {
+  const patch = {};
+  const name = String(input?.name || "").trim();
+  const sub = String(input?.subName || "").trim();
+  const label = sub || name;
+  if (label) patch.label = label;
+  if (name) patch.partName = name;
+  const category = String(input?.category || "").trim();
+  if (category) patch.partCategory = category;
+  const rowId = String(input?.rowId || "").trim();
+  if (rowId) patch.partRowId = rowId;
+  const size = regularSizeText(input?.sizeText || "");
+  if (size) patch.sizeText = size;
+  const hint = String(input?.hint || "").trim();
+  if (hint) patch.sizeHint = hint;
+  const sizeOnly = input?.sizeOnly === true;
+  if (sizeOnly) {
+    const numsOnly = parseSizeNums(input?.sizeText || "");
+    if (numsOnly && numsOnly[0] > 0 && numsOnly[1] > 0) {
+      const u = input?.unit === "mm" ? "mm" : "cm";
+      patch.physicalWidth = toMm(numsOnly[0], u);
+      patch.physicalHeight = toMm(numsOnly[1], u);
+    }
+    return patch;
+  }
+  const unit = input?.unit === "mm" ? "mm" : "cm";
+  const nums = parseSizeNums(input?.sizeText || "");
+  if (nums && nums[0] > 0 && nums[1] > 0) {
+    patch.physicalWidth = toMm(nums[0], unit);
+    patch.physicalHeight = toMm(nums[1], unit);
+  }
+  patch.copyCount = parseQty(input?.qty);
+  return patch;
+}
+
+// src/app/editor/business/contour/algo/box.ts
+var clamp01 = (value) => Math.min(1, Math.max(0, value));
+function normalizeBox2(raw) {
+  if (!Array.isArray(raw) || raw.length < 4) return null;
+  const nums = raw.slice(0, 4).map(Number);
+  if (nums.some((n) => !Number.isFinite(n))) return null;
+  let [x0, y0, x1, y1] = nums;
+  if (x1 < x0 || y1 < y0) {
+    x1 = x0 + Math.abs(x1);
+    y1 = y0 + Math.abs(y1);
+  }
+  const r4 = (v) => Math.round(v * 1e4) / 1e4;
+  const box = [r4(clamp01(x0)), r4(clamp01(y0)), r4(clamp01(x1)), r4(clamp01(y1))];
+  if (box[2] - box[0] <= 0 || box[3] - box[1] <= 0) return null;
+  return box;
+}
+
+// src/app/editor/business/contour/algo/autoFillRun.ts
+function rowToPart(row, bbox2, idx, unit = "cm", rowId = "") {
+  const r = Array.isArray(row) ? row : [];
+  const name = String(r[C_NAME] || "").trim();
+  return {
+    idx,
+    row: r,
+    // ★ 用料表**行身份**（rid）：从交接一路带到这里 —— 导出时用它把「轮廓 ↔ 用料表行」绑死。
+    //   为什么不能用名称：用料表里的名称会被用户改（实测：9MM夹板 → 8MM），一改就断。
+    rowId: String(rowId || ""),
+    name,
+    // 物料名称
+    category: String(r[C_CAT] || "").trim(),
+    // 物料类别（导出文件名模板变量用）
+    subName: String(r[C_SUB] || "").trim() || name,
+    // 子部件名称（空则退回物料名称）
+    sizeText: regularSizeText(String(r[C_SIZE] || "").trim()),
+    // 常规尺寸（去掉"空…"挖空段）
+    unit,
+    qty: parseQty(r[C_QTY]),
+    bbox: normalizeBox2(bbox2),
+    confidence: null
+    // 不再调模型，没有置信度这个概念（配对用不上）
+  };
+}
+function rowsToParts({ rows = [], boxes = [], rowIds = [], unit = "cm" } = {}) {
+  return (Array.isArray(rows) ? rows : []).map((row, i) => rowToPart(row, boxes?.[i], i, unit, rowIds?.[i] || ""));
+}
+
+// src/app/editor/business/contour/writeback.ts
+function contourIsClosed(contour2) {
+  const cmds = contour2?._pathContent;
+  if (Array.isArray(cmds) && cmds.length > 0) return isCommandsClosed(cmds);
+  return true;
+}
+
+// src/app/editor/business/contour/export/geometry.ts
+var EXPORT_SAMPLES_PER_CURVE = 20;
+var finite = (v) => {
+  const n = Number(v);
   return Number.isFinite(n) ? n : 0;
 };
-function placeholdersOfRow(category, row, sheetSpec) {
-  const p = parseRemarkParams(String(row[COL.remark] ?? ""), category);
-  const ph = placeholdersOf(p.v1, p.v2);
-  const L = num3(sheetSpec?.lengthMm);
-  const W = num3(sheetSpec?.widthMm);
-  if (materialKindOf(category) === "board" && L > 0 && W > 0) return { ...ph, boardCoeff: L * W / 1e6 };
-  return ph;
-}
-function actualUsageSumOf(category, rows, sheetSpec) {
-  const kind = materialKindOf(category);
-  let sum = 0;
-  for (const row of rows) sum += actualUsageOf(kind, row, placeholdersOfRow(category, row, sheetSpec));
-  return sum;
-}
-function actualUsageWeightedSumOf(category, rows, sheetSpec) {
-  const kind = materialKindOf(category);
-  let sum = 0;
-  for (const row of rows) {
-    const actual = actualUsageOf(kind, row, placeholdersOfRow(category, row, sheetSpec));
-    if (!(actual > 0)) continue;
-    const u = num3(row[COL.utilization]);
-    sum += actual * (u > 0 ? u : 1);
+function outlinePixelsOf(c, samplesPerCurve = EXPORT_SAMPLES_PER_CURVE) {
+  const points = c.points ?? [];
+  const closed = contourIsClosed(c);
+  const r = finite(c.cornerRadius);
+  if (r > 0 && closed && points.length >= 3) {
+    const cmds2 = roundedCornerCommands(points, true, r);
+    return sampleCommands(cmds2, samplesPerCurve);
   }
-  return sum;
+  const cmds = c._pathContent;
+  if (Array.isArray(cmds) && cmds.length > 0) {
+    const subs = pathContentSubpaths(cmds);
+    if (subs.length > 0) return sampleCommands(cmds.slice(subs[0].start, subs[0].end + 1), samplesPerCurve);
+  }
+  return bezierContourToPolyline(points, samplesPerCurve);
 }
-function solveUtilization2D(input) {
-  const rows = input.rows ?? [];
-  const actualSum = actualUsageSumOf(input.category, rows, input.sheetSpec);
-  if (!(actualSum > 0)) {
-    return { ok: false, reason: "\u8BE5\u6876\u51C0\u7528\u91CF\u4E3A 0\uFF08\u5C3A\u5BF8\u7F3A\u5BBD/\u7F3A\u957F\u6216\u6570\u91CF\u4E3A 0\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387", actualSum };
+function holePixelsOf(c, samplesPerCurve = EXPORT_SAMPLES_PER_CURVE) {
+  const holes = c.holes ?? [];
+  return holes.filter((h) => Array.isArray(h) && h.length >= 3).map((h) => bezierContourToPolyline(h, samplesPerCurve));
+}
+function signedArea2(pts) {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    s += a.x * b.y - b.x * a.y;
   }
-  const consume = num3(input.usage?.value);
-  if (!(consume > 0)) {
-    return { ok: false, reason: "\u6392\u7248\u7528\u91CF\u4E3A 0\uFF08\u62FF\u4E0D\u5230\u5F20\u6570/\u957F\u5EA6/\u9762\u79EF\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387", actualSum };
+  return s / 2;
+}
+function bbox(pts) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
   }
-  const missingUtilRows = [];
-  rows.forEach((row, i) => {
-    if (!(num3(row[COL.utilization]) > 0)) missingUtilRows.push(i + 1);
+  return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY };
+}
+function centroidOf(pts) {
+  let a = 0, cx = 0, cy = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p1 = pts[i];
+    const p2 = pts[(i + 1) % pts.length];
+    const cross = p1.x * p2.y - p2.x * p1.y;
+    a += cross;
+    cx += (p1.x + p2.x) * cross;
+    cy += (p1.y + p2.y) * cross;
+  }
+  a /= 2;
+  if (Math.abs(a) > 1e-12) return { x: cx / (6 * a), y: cy / (6 * a) };
+  const b = bbox(pts);
+  return { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
+}
+function rectifyPixels(px) {
+  if (px.length < 3) return null;
+  const rect = minAreaRectRefined(px);
+  if (!rect) return null;
+  const rad = finite(rect.angle) * Math.PI / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const rotate = (p) => {
+    const dx = p.x - rect.cx;
+    const dy = p.y - rect.cy;
+    return { x: dx * cos - dy * sin, y: dx * sin + dy * cos };
+  };
+  const box = bbox(px.map(rotate));
+  if (!(box.w > 0) || !(box.h > 0)) return null;
+  return { rotate, box };
+}
+var SIZE_TOL_RATIO = 0.02;
+var SIZE_TOL_MM = 3;
+function sizeTolMm(refMm) {
+  return Math.max(Math.abs(refMm) * SIZE_TOL_RATIO, SIZE_TOL_MM);
+}
+function checkSize(wMm, hMm, ref) {
+  const geomLong = Math.max(wMm, hMm);
+  const geomShort = Math.min(wMm, hMm);
+  const refLong = Math.max(ref.wMm, ref.hMm);
+  const refShort = Math.min(ref.wMm, ref.hMm);
+  const diffLong = geomLong - refLong;
+  const diffShort = geomShort - refShort;
+  const longOk = Math.abs(diffLong) <= sizeTolMm(refLong) + 1e-9;
+  const shortOk = Math.abs(diffShort) <= sizeTolMm(refShort) + 1e-9;
+  return { geomLong, geomShort, refLong, refShort, diffLong, diffShort, longOk, shortOk, ok: longOk && shortOk, from: ref.from };
+}
+function cardSizeRefOf(c) {
+  const w = finite(c.physicalWidth);
+  const h = finite(c.physicalHeight);
+  return w > 0 && h > 0 ? { wMm: w, hMm: h, from: "card" } : null;
+}
+function scaleMmPerPxOf(opts, pxLong) {
+  const mmPerPx = finite(opts.mmPerPx);
+  if (mmPerPx > 0) return { k: mmPerPx, from: "calibration" };
+  const ref = opts.ref ?? null;
+  if (!ref || !(typeof pxLong === "number" && pxLong > 0)) return null;
+  const k = Math.max(ref.wMm, ref.hMm) / pxLong;
+  return k > 0 ? { k, from: ref.from } : null;
+}
+function partShapeOf(c, opts = {}) {
+  const samplesPerCurve = opts.samplesPerCurve ?? EXPORT_SAMPLES_PER_CURVE;
+  const outerPx = outlinePixelsOf(c, samplesPerCurve);
+  if (outerPx.length < 3) return { ok: false, reason: "noGeometry" };
+  const ref = opts.ref === void 0 ? cardSizeRefOf(c) : opts.ref;
+  if (!(finite(opts.mmPerPx) > 0) && !ref) return { ok: false, reason: "uncalibrated" };
+  const rectified = rectifyPixels(outerPx);
+  if (!rectified) return { ok: false, reason: "degenerate" };
+  const { rotate, box: rb } = rectified;
+  const scaled = scaleMmPerPxOf({ mmPerPx: opts.mmPerPx, ref }, Math.max(rb.w, rb.h));
+  if (!scaled) return { ok: false, reason: "uncalibrated" };
+  const { k, from: scaleFrom } = scaled;
+  const longAlongX = !(ref && ref.hMm > ref.wMm);
+  const rectWLonger = rb.w >= rb.h;
+  const ccx = (rb.minX + rb.maxX) / 2;
+  const ccy = (rb.minY + rb.maxY) / 2;
+  const map = (p) => {
+    const q = rotate(p);
+    const rx = (q.x - ccx) * k;
+    const ry = (q.y - ccy) * k;
+    const [fx, fy] = rectWLonger === longAlongX ? [rx, ry] : [-ry, rx];
+    return { x: fx, y: -fy };
+  };
+  const outerMm = outerPx.map(map);
+  const ob = bbox(outerMm);
+  const shift = (p) => ({ x: p.x - ob.minX, y: p.y - ob.minY });
+  const outer = outerMm.map(shift);
+  if (signedArea2(outer) < 0) outer.reverse();
+  const holes = holePixelsOf(c, samplesPerCurve).map((h) => {
+    const pts = h.map((p) => shift(map(p)));
+    if (signedArea2(pts) > 0) pts.reverse();
+    return pts;
   });
-  if (missingUtilRows.length) {
-    const n = missingUtilRows.length;
-    const where = missingUtilRows.length <= 6 ? `\u7B2C ${missingUtilRows.join("\u3001")} \u884C` : `\u7B2C ${missingUtilRows.slice(0, 6).join("\u3001")} \u884C\u7B49 ${n} \u884C`;
-    return {
-      ok: false,
-      reason: `\u6838\u5BF9\u8868\u6709 ${n} \u884C\u6CA1\u586B\u300C\u5229\u7528\u7387\u300D\uFF08${where}\uFF09\uFF1A\u53CD\u5199\u5229\u7528\u7387\u8981\u5148\u6709\u539F\u5229\u7528\u7387\u4F5C\u4F9D\u636E\uFF0C\u8BF7\u5148\u8865\u9F50\u518D\u6392\u7248`,
-      actualSum,
-      needsUtilInput: true,
-      missingUtilRows
-    };
+  return {
+    ok: true,
+    shape: {
+      outer,
+      holes,
+      wMm: ob.w,
+      hMm: ob.h,
+      areaMm2: Math.abs(signedArea2(outer)),
+      centroid: centroidOf(outer),
+      scaleFrom,
+      check: ref ? checkSize(ob.w, ob.h, ref) : null
+    }
+  };
+}
+
+// src/app/editor/business/rowParts.ts
+var cell = (row, col) => String(row.c?.[col] ?? "").trim();
+var sameIdentityCells = (a, b) => cell(a, COL.name) === cell(b, COL.name) && cell(a, COL.subPart) === cell(b, COL.subPart) && cell(a, COL.size) === cell(b, COL.size);
+var boxKeyOf = (row) => {
+  const box = normalizeBox2(row.box);
+  return box ? box.join(",") : "";
+};
+var isUserMadeRow = (row) => row.rid.startsWith(USER_ROW_PREFIX) || (rowIdOf(row.src) ?? "").startsWith(USER_ROW_PREFIX);
+function rowPartsOf(rows) {
+  const byRid = new Map(rows.map((r) => [r.rid, r]));
+  const out = /* @__PURE__ */ new Map();
+  const earlier = [];
+  for (const row of rows) {
+    const own = { partKey: row.rid, inferred: false, boxBorrowed: false };
+    let info = own;
+    const splitOf = String(row.splitOf ?? "").trim();
+    if (splitOf && splitOf !== row.rid) {
+      const root = byRid.get(splitOf);
+      if (root) {
+        info = sameIdentityCells(row, root) ? { partKey: out.get(root.rid)?.partKey ?? root.rid, inferred: false, boxBorrowed: false } : own;
+      } else {
+        const sibling = earlier.find((r) => String(r.splitOf ?? "") === splitOf);
+        info = !sibling || sameIdentityCells(row, sibling) ? { partKey: splitOf, inferred: false, boxBorrowed: false } : own;
+      }
+    } else if (!splitOf && isUserMadeRow(row)) {
+      const key = boxKeyOf(row);
+      const twin = key ? earlier.find((r) => boxKeyOf(r) === key && sameIdentityCells(r, row)) : void 0;
+      if (twin) info = { partKey: out.get(twin.rid)?.partKey ?? twin.rid, inferred: true, boxBorrowed: false };
+    }
+    out.set(row.rid, info);
+    earlier.push(row);
   }
-  const weightedSum = actualUsageWeightedSumOf(input.category, rows, input.sheetSpec);
-  const util = weightedSum / consume;
-  if (!(util > 0)) return { ok: false, reason: "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387", actualSum };
-  return { ok: true, util, actualSum };
+  const byBox = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    const key = boxKeyOf(row);
+    if (!key) continue;
+    const list = byBox.get(key);
+    if (list) list.push(row);
+    else byBox.set(key, [row]);
+  }
+  for (const group2 of byBox.values()) {
+    if (group2.length < 2) continue;
+    const owner = group2.find((r) => !isUserMadeRow(r)) ?? group2[0];
+    for (const row of group2) {
+      if (row === owner || !isUserMadeRow(row)) continue;
+      const info = out.get(row.rid);
+      if (!info || info.partKey !== row.rid) continue;
+      out.set(row.rid, { ...info, boxBorrowed: true });
+    }
+  }
+  return out;
+}
+
+// src/app/editor/business/contour/row-binding.ts
+var ROW_UNIT = "cm";
+function rowSizeRefOf(cells2) {
+  const part = rowsToParts({ rows: [Array.isArray(cells2) ? [...cells2] : []] })[0];
+  const p = buildApplyPatch({ sizeText: part?.sizeText ?? "", unit: ROW_UNIT, sizeOnly: true });
+  const w = Number(p.physicalWidth) || 0;
+  const h = Number(p.physicalHeight) || 0;
+  return w > 0 && h > 0 ? { wMm: w, hMm: h, from: "row" } : null;
+}
+
+// src/app/editor/business/layout/model.ts
+function foreignContoursOf(bound, rowKeys, hasRows) {
+  if (!hasRows) return [];
+  const byNode = /* @__PURE__ */ new Map();
+  for (const b of bound) if (!rowKeys.has(b.rid)) byNode.set(b.nodeId, (byNode.get(b.nodeId) ?? 0) + 1);
+  return [...byNode].map(([nodeId, count]) => ({ nodeId, count }));
+}
+function candidatesOf(index, rid, partKey, idOf) {
+  const all = [...index.get(rid) ?? [], ...partKey && partKey !== rid ? index.get(partKey) ?? [] : []];
+  return all.filter((g, i) => all.findIndex((x) => idOf(x) === idOf(g)) === i);
+}
+function layoutModelFromSources(rowSources, geoSources, selfBiz) {
+  const dxfByRid = /* @__PURE__ */ new Map();
+  const geoByRid = /* @__PURE__ */ new Map();
+  const boundContours = [];
+  let sawDxf = false;
+  let sawContour = false;
+  let unboundContours = 0;
+  const hiddenRids = /* @__PURE__ */ new Set();
+  const pendingDxf = [];
+  for (const s of geoSources) {
+    if (s.sourceKind === "dxf") {
+      const payload = s.payload;
+      let waiting2 = false;
+      for (const part of payload.parts ?? []) {
+        const rid = String(part?.rid ?? "").trim();
+        const points = part?.points;
+        const loading = points === null;
+        if (!rid || !loading && (!Array.isArray(points) || points.length < 3)) continue;
+        if (loading) waiting2 = true;
+        const list = dxfByRid.get(rid) ?? [];
+        list.push({
+          id: `dxf:${s.fromNodeId}:${s.identity}:${rid}`,
+          label: String(part?.label ?? "").trim() || rid,
+          points: loading ? null : points,
+          ...part?.digest ? { digest: String(part.digest) } : {}
+        });
+        dxfByRid.set(rid, list);
+      }
+      if (waiting2 && payload.path) pendingDxf.push({ path: String(payload.path), fileName: String(payload.fileName ?? "") });
+      if ((payload.parts ?? []).length) sawDxf = true;
+    } else if (s.sourceKind === "parts") {
+      const payload = s.payload;
+      const mmPerPx = Number(payload.mmPerPx) || 0;
+      let unboundHere = 0;
+      let seen = 0;
+      for (const c of payload.contours ?? []) {
+        if (!c) continue;
+        const rid = String(c.partRowId ?? "").trim();
+        if (c.visible === false) {
+          if (rid) hiddenRids.add(rid);
+          continue;
+        }
+        if (!Array.isArray(c.points) || c.points.length < 3) continue;
+        seen += 1;
+        if (rid) {
+          const list = geoByRid.get(rid) ?? [];
+          list.push({ contour: c, mmPerPx });
+          geoByRid.set(rid, list);
+          boundContours.push({ nodeId: s.fromNodeId, rid });
+        }
+        if (!rid) unboundHere += 1;
+      }
+      unboundContours += unboundHere;
+      if (seen) sawContour = true;
+    }
+  }
+  const geometryPick = selfBiz?.geometryPick ?? {};
+  const partOverrides = selfBiz?.partOverrides ?? {};
+  const rowKeys = /* @__PURE__ */ new Set();
+  const entries = rowEntriesOf(rowSources);
+  const hasRows = entries.length > 0;
+  for (const e of entries) {
+    rowKeys.add(e.rid);
+    if (e.partKey) rowKeys.add(e.partKey);
+  }
+  const bucketing = bucketRowsOf(entries, selfBiz?.materialKinds);
+  const groups = /* @__PURE__ */ new Map();
+  for (const bucket of bucketing.nest2d)
+    for (const entry of bucket.entries) {
+      const cells2 = entry.c;
+      const rid = entry.rid;
+      const partKey = entry.partKey ?? "";
+      const key = bucket.key;
+      const partName = String(cells2[COL.subPart] ?? "").trim();
+      const size = String(cells2[COL.size] ?? "").trim();
+      const qty = Math.max(1, Math.round(Number(cells2[COL.qty]) || 1));
+      const contourCands = candidatesOf(geoByRid, rid, partKey, (g) => g.contour.id);
+      const dxfCands = contourCands.length ? [] : candidatesOf(dxfByRid, rid, partKey, (g) => g.id);
+      const options = contourCands.length ? contourCands.map((g) => ({ id: `contour:${g.contour.id}`, label: String(g.contour.label || g.contour.partName || g.contour.id) })) : dxfCands.map((g) => ({ id: g.id, label: g.label }));
+      const pickKey = partKey || rid;
+      const pickedId = options.length > 1 ? options.find((o) => o.id === geometryPick[pickKey])?.id : options[0]?.id;
+      const conflict = options.length > 1 ? { key: pickKey, options, ...pickedId ? { picked: pickedId } : {} } : void 0;
+      const byRid = contourCands.find((g) => `contour:${g.contour.id}` === pickedId);
+      const byDxf = dxfCands.find((g) => g.id === pickedId);
+      const shaped = byRid ? partShapeOf(byRid.contour, { mmPerPx: byRid.mmPerPx, ref: rowSizeRefOf(cells2) }) : null;
+      const found = shaped ? shaped.ok ? { points: shaped.shape.outer.map((p) => [p.x, p.y]) } : void 0 : byDxf?.points ? { points: byDxf.points } : void 0;
+      const loading = !shaped && !!byDxf && !byDxf.points;
+      const override = partOverrides[pickKey] ?? {};
+      const hit = found && override.mirror ? { points: found.points.map(([x, y]) => [-x, y]) } : found;
+      let group2 = groups.get(key);
+      if (!group2) {
+        const { category, desc, kind, assigned, method, spec, rows } = bucket;
+        group2 = { key, category, name: bucket.name, desc, kind, assigned, method, spec, parts: [], rows, totalQty: 0, missingGeo: 0 };
+        groups.set(key, group2);
+      }
+      group2.parts.push({
+        rid,
+        name: partName || options.find((o) => o.id === pickedId)?.label || "",
+        size,
+        qty,
+        points: hit ? hit.points : null,
+        ...shaped?.ok ? { sizeCheck: shaped.shape.check } : {},
+        ...conflict ? { conflict } : {},
+        ...loading ? { geoLoading: true, ...byDxf?.digest ? { geoDigest: byDxf.digest } : {} } : {},
+        orientation: {
+          key: pickKey,
+          ...override.rotations ? { rotations: override.rotations } : {},
+          ...override.mirror ? { mirror: true } : {}
+        },
+        ...hit || loading ? {} : {
+          missingReason: conflict && !conflict.picked ? "conflict" : shaped && !shaped.ok && shaped.reason === "uncalibrated" ? "uncalibrated" : hiddenRids.has(rid) || partKey && hiddenRids.has(partKey) ? "hidden" : sawContour ? "unbound" : "noMatch"
+        }
+      });
+      group2.totalQty += qty;
+      if (!hit && !loading) group2.missingGeo += 1;
+    }
+  const geometryFrom = sawDxf && sawContour ? "mixed" : sawDxf ? "dxf" : sawContour ? "contour" : "none";
+  const twoD = participatingOf([...groups.values()], selfBiz);
+  const oneD = participatingOf(woodBucketsOf(bucketing.wood), selfBiz);
+  return {
+    groups: twoD.picked,
+    /**
+     * ★ 2026-11-15：给"行勾选器"用的桶 —— 已按桶排除过滤，但**行没裁**。
+     *   ⚠ 除了勾选器，任何计算都不许消费这个字段（否则行级选择形同虚设）。
+     */
+    pickerGroups: twoD.visible,
+    excludedGroups: twoD.excluded,
+    woodGroups: oneD.picked,
+    woodPickerGroups: oneD.visible,
+    woodExcludedGroups: oneD.excluded,
+    unknownGroups: bucketing.unknown.map((b) => ({ key: b.key, category: b.category, name: b.name, desc: b.desc, rowCount: b.rows.length })),
+    skippedRows: { wood: bucketing.wood.reduce((n, b) => n + b.rows.length, 0), unnested: bucketing.generic },
+    unboundContours,
+    foreignContours: foreignContoursOf(boundContours, rowKeys, hasRows),
+    hasRows,
+    hasGeometry: sawDxf || sawContour,
+    geometryFrom,
+    pendingDxf
+  };
+}
+
+// src/app/editor/business/layout/freshness.ts
+var PARAM_LABELS = {
+  engine: "\u5F15\u64CE",
+  containerKind: "\u5BB9\u5668\u5F62\u6001",
+  binWidth: "\u5BBD / \u95E8\u5E45",
+  binLength: "\u957F",
+  spacing: "\u95F4\u9699",
+  margin: "\u8FB9\u8DDD",
+  rotations: "\u65CB\u8F6C",
+  timeLimitSec: "\u65F6\u9650",
+  sets: "\u6570\u91CF"
+};
+var VALUE_TEXT = {
+  sheet: "\u677F\u6750",
+  strip: "\u5377\u6750",
+  outline: "\u4E0D\u89C4\u5219",
+  free: "\u81EA\u7531",
+  quarter: "90\xB0",
+  half: "\u534A\u5708",
+  none: "\u56FA\u5B9A",
+  sparrow: "sparrow",
+  nestfab: "NestFab"
+};
+var valueText = (v) => VALUE_TEXT[String(v)] ?? String(v);
+function paramsSnapshotOf(params, containers) {
+  const containerKind = containers.length ? "outline" : params.containerKind;
+  const outline = containerKind === "outline";
+  return {
+    engine: params.engine,
+    containerKind,
+    binWidth: outline ? 0 : Number(params.binWidth) || 0,
+    binLength: outline || containerKind === "strip" ? 0 : Number(params.binLength) || 0,
+    spacing: Number(params.spacing) || 0,
+    margin: Number(params.margin) || 0,
+    rotations: params.rotations,
+    timeLimitSec: layoutTimeLimitSec(params),
+    sets: Number(params.sets) || 1
+  };
+}
+function containersDigestOf(containers) {
+  return containers.length ? hash32(containers.map((c) => containerDigestOf(c.points)).join("|")) : "";
+}
+var waiting = (p) => !!p.geoLoading && !partSignatureOf(p);
+function resultFreshnessOf(result, current) {
+  const fp = result.inputFingerprint;
+  if (!fp || fp.v !== 1 && fp.v !== 2) return { state: "stale", reasons: ["\u8FD9\u4EFD\u7ED3\u679C\u662F\u65E7\u7248\u672C\u6392\u7684\uFF08\u6CA1\u6709\u8F93\u5165\u8BB0\u5F55\uFF09\uFF0C\u8BF7\u91CD\u6392"] };
+  if (!current.group) return { state: "stale", reasons: ["\u8FD9\u4E2A\u6876\u73B0\u5728\u6CA1\u6709\u96F6\u4EF6\u4E86\uFF08\u884C\u88AB\u5220\u3001\u6539\u4E86\u7C7B\u522B / \u540D\u79F0 / \u89C4\u683C\uFF0C\u6216\u88AB\u6392\u9664\uFF09"] };
+  const reasons = [];
+  const now = paramsSnapshotOf(current.params, current.containers);
+  const diffs = Object.keys(PARAM_LABELS).filter((k) => String(fp.params[k]) !== String(now[k])).map((k) => `${PARAM_LABELS[k]} ${valueText(fp.params[k])} \u2192 ${valueText(now[k])}`);
+  if (diffs.length) reasons.push(`\u53C2\u6570\u6539\u4E86\uFF1A${diffs.join("\u3001")}`);
+  const containersNow = fp.v === 2 ? containersDigestOf(current.containers) : legacyContainersHashOf(current.containers);
+  if (fp.containers !== containersNow) reasons.push("\u76AE\u5F20\uFF08\u5BB9\u5668\uFF09\u6362\u4E86");
+  const pending = fp.v === 2 ? partReasonsV2(fp, current.group, reasons) : legacyPartReasons(fp, result, current.group, reasons);
+  if (reasons.length) return { state: "stale", reasons };
+  if (pending) return { state: "checking", reason: `${pending} \u4E2A\u96F6\u4EF6\u7684\u51E0\u4F55\u8FD8\u5728\u52A0\u8F7D\uFF0C\u52A0\u8F7D\u5B8C\u81EA\u52A8\u6838\u5BF9` };
+  return { state: "fresh" };
+}
+function partReasonsV2(fp, group2, reasons) {
+  const partByRid = new Map(group2.parts.map((p) => [p.rid, p]));
+  let shape = 0;
+  let qty = 0;
+  let size = 0;
+  let orient = 0;
+  let gone = 0;
+  let noGeo = 0;
+  let pending = 0;
+  for (const [rid, was] of Object.entries(fp.parts)) {
+    const p = partByRid.get(rid);
+    if (!p) {
+      gone += 1;
+      continue;
+    }
+    const sig = partSignatureOf(p);
+    if (!sig) {
+      if (p.geoLoading) pending += 1;
+      else noGeo += 1;
+      continue;
+    }
+    if (sig.g !== was.g) shape += 1;
+    if (sig.q !== was.q) qty += 1;
+    if (sig.s !== was.s) size += 1;
+    if ((sig.o ?? "") !== (was.o ?? "")) orient += 1;
+  }
+  let added = 0;
+  for (const p of group2.parts) {
+    if (p.rid in fp.parts) continue;
+    if (partSignatureOf(p)) added += 1;
+    else if (p.geoLoading) pending += 1;
+  }
+  if (shape) reasons.push(`\u96F6\u4EF6\u5F62\u72B6\u6539\u4E86 ${shape} \u4E2A`);
+  if (qty) reasons.push(`\u96F6\u4EF6\u6570\u91CF\u6539\u4E86 ${qty} \u4E2A`);
+  if (size) reasons.push(`\u96F6\u4EF6\u5C3A\u5BF8\u6539\u4E86 ${size} \u4E2A`);
+  if (orient) reasons.push(`\u96F6\u4EF6\u671D\u5411\uFF08\u65CB\u8F6C / \u955C\u50CF\uFF09\u6539\u4E86 ${orient} \u4E2A`);
+  if (noGeo) reasons.push(`${noGeo} \u4E2A\u96F6\u4EF6\u73B0\u5728\u7F3A\u51E0\u4F55`);
+  if (gone) reasons.push(`${gone} \u4E2A\u96F6\u4EF6\u5DF2\u4E0D\u5728\u672C\u6876`);
+  if (added) reasons.push(`\u65B0\u589E ${added} \u4E2A\u96F6\u4EF6\u6CA1\u6392`);
+  return pending;
+}
+function legacyPointsHash(points) {
+  return hash32(normalizePolygonToOrigin(points).map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(";"));
+}
+function legacyContainersHashOf(containers) {
+  return containers.length ? hash32(containers.map((c) => legacyPointsHash(c.points)).join("|")) : "";
+}
+function legacyPartHashOf(part) {
+  const pts = part.points && part.orientation?.mirror ? part.points.map(([x, y]) => [-x, y]) : part.points;
+  return hash32(`${pts ? legacyPointsHash(pts) : "-"}|${part.conflict?.picked ?? ""}`);
+}
+function legacyPartReasons(fp, result, group2, reasons) {
+  const partByRid = new Map(group2.parts.map((p) => [p.rid, p]));
+  let shapeChanged = 0;
+  let gone = 0;
+  let noGeo = 0;
+  let orientChanged = 0;
+  let pending = 0;
+  for (const [rid, h] of Object.entries(fp.parts)) {
+    const p = partByRid.get(rid);
+    if (!p) gone += 1;
+    else if (!p.points) {
+      if (p.geoLoading) pending += 1;
+      else noGeo += 1;
+    } else {
+      if (legacyPartHashOf(p) !== h) shapeChanged += 1;
+      if (orientOf(p) !== (fp.orient?.[rid] ?? "")) orientChanged += 1;
+    }
+  }
+  const added = group2.parts.filter((p) => p.points && !(p.rid in fp.parts)).length;
+  pending += group2.parts.filter((p) => waiting(p) && !(p.rid in fp.parts)).length;
+  if (shapeChanged) reasons.push(`\u96F6\u4EF6\u5F62\u72B6\u6539\u4E86 ${shapeChanged} \u4E2A`);
+  if (orientChanged) reasons.push(`\u96F6\u4EF6\u671D\u5411\uFF08\u65CB\u8F6C / \u955C\u50CF\uFF09\u6539\u4E86 ${orientChanged} \u4E2A`);
+  if (noGeo) reasons.push(`${noGeo} \u4E2A\u96F6\u4EF6\u73B0\u5728\u7F3A\u51E0\u4F55`);
+  if (gone) reasons.push(`${gone} \u4E2A\u96F6\u4EF6\u5DF2\u4E0D\u5728\u672C\u6876`);
+  if (added) reasons.push(`\u65B0\u589E ${added} \u4E2A\u96F6\u4EF6\u6CA1\u6392`);
+  const changed = changedRowsOf(result.usageLedger, group2.rows);
+  if (changed.length) reasons.push(`\u6838\u5BF9\u8868\u6539\u4E86 ${changed.length} \u884C\uFF08\u5C3A\u5BF8 / \u6570\u91CF / \u5907\u6CE8\u7B49\uFF09`);
+  return pending;
+}
+function staleText(f2) {
+  return f2.state === "stale" ? `\u7ED3\u679C\u5DF2\u8FC7\u671F\uFF1A${f2.reasons.join("\uFF1B")}` : f2.state === "checking" ? `\u6B63\u5728\u6838\u5BF9\uFF1A${f2.reason}` : "";
 }
 
 // src/app/editor/business/layout/usage.ts
@@ -2283,63 +5577,11 @@ function sheetCountUsage(input) {
 }
 function layoutUsageOf(input) {
   const n = Number(input.sets) > 0 ? Number(input.sets) : 1;
-  const kind = materialKindOf(input.category);
+  const kind = input.kind ?? materialKindOf(input.category);
   const u = kind === "leather" ? hideUsage(input) : kind === "fabric" ? stripLengthUsage(input) : kind === "board" || kind === "sponge" ? sheetCountUsage(input) : fail(`\u300C${input.category}\u300D\u4E0D\u662F\u4E8C\u7EF4\u6392\u7248\u7269\u6599\uFF0C\u6CA1\u6709\u6392\u7248\u7528\u91CF\u53E3\u5F84`);
   if (!u.ok) return u;
   if (!(u.value > 0)) return fail("\u6392\u7248\u7528\u91CF\u7B97\u51FA\u6765\u662F 0\uFF0C\u8BF7\u68C0\u67E5\u7ED3\u679C");
   return { ...u, value: u.value / n, formula: `${u.formula}\uFF5C\xF7 \u5957\u6570 ${n}` };
-}
-
-// src/app/editor/business/contour/algo/box.ts
-var clamp01 = (value) => Math.min(1, Math.max(0, value));
-function normalizeBox2(raw) {
-  if (!Array.isArray(raw) || raw.length < 4) return null;
-  const nums = raw.slice(0, 4).map(Number);
-  if (nums.some((n) => !Number.isFinite(n))) return null;
-  let [x0, y0, x1, y1] = nums;
-  if (x1 < x0 || y1 < y0) {
-    x1 = x0 + Math.abs(x1);
-    y1 = y0 + Math.abs(y1);
-  }
-  const r4 = (v) => Math.round(v * 1e4) / 1e4;
-  const box = [r4(clamp01(x0)), r4(clamp01(y0)), r4(clamp01(x1)), r4(clamp01(y1))];
-  if (box[2] - box[0] <= 0 || box[3] - box[1] <= 0) return null;
-  return box;
-}
-
-// src/app/editor/business/rowParts.ts
-var cell = (row, col) => String(row.c?.[col] ?? "").trim();
-var sameIdentityCells = (a, b) => cell(a, COL.name) === cell(b, COL.name) && cell(a, COL.subPart) === cell(b, COL.subPart) && cell(a, COL.size) === cell(b, COL.size);
-var boxKeyOf = (row) => {
-  const box = normalizeBox2(row.box);
-  return box ? box.join(",") : "";
-};
-var isUserMadeRow = (row) => row.rid.startsWith(USER_ROW_PREFIX) || (rowIdOf(row.src) ?? "").startsWith(USER_ROW_PREFIX);
-function rowPartsOf(rows) {
-  const byRid = new Map(rows.map((r) => [r.rid, r]));
-  const out = /* @__PURE__ */ new Map();
-  const earlier = [];
-  for (const row of rows) {
-    const own = { partKey: row.rid, inferred: false };
-    let info = own;
-    const splitOf = String(row.splitOf ?? "").trim();
-    if (splitOf && splitOf !== row.rid) {
-      const root = byRid.get(splitOf);
-      if (root) {
-        info = sameIdentityCells(row, root) ? { partKey: out.get(root.rid)?.partKey ?? root.rid, inferred: false } : own;
-      } else {
-        const sibling = earlier.find((r) => String(r.splitOf ?? "") === splitOf);
-        info = !sibling || sameIdentityCells(row, sibling) ? { partKey: splitOf, inferred: false } : own;
-      }
-    } else if (!splitOf && isUserMadeRow(row)) {
-      const key = boxKeyOf(row);
-      const twin = key ? earlier.find((r) => boxKeyOf(r) === key && cell(r, COL.subPart) === cell(row, COL.subPart) && cell(r, COL.size) === cell(row, COL.size)) : void 0;
-      if (twin) info = { partKey: out.get(twin.rid)?.partKey ?? twin.rid, inferred: true };
-    }
-    out.set(row.rid, info);
-    earlier.push(row);
-  }
-  return out;
 }
 
 // src/app/editor/business/transform/transformSpec.ts
@@ -2384,17 +5626,17 @@ function expandSpecList(list, spec, factor, overrideSpecs) {
   const idx = src.indexOf(spec);
   if (idx < 0) return { list: src, matched: false, changed: false };
   const before = src.join("");
-  const f = Number.isFinite(Number(factor)) && Number(factor) > 1 ? Math.floor(Number(factor)) : 1;
+  const f2 = Number.isFinite(Number(factor)) && Number(factor) > 1 ? Math.floor(Number(factor)) : 1;
   let insertion;
   if (Array.isArray(overrideSpecs) && overrideSpecs.length) {
     insertion = overrideSpecs.slice();
-  } else if (f <= 1) {
+  } else if (f2 <= 1) {
     insertion = [spec];
   } else if (/左|右/.test(spec)) {
     const partner = /左/.test(spec) ? spec.replace("\u5DE6", "\u53F3") : spec.replace("\u53F3", "\u5DE6");
-    insertion = f === 2 ? /左/.test(spec) ? [spec, partner] : [partner, spec] : Array(f).fill(spec);
+    insertion = f2 === 2 ? /左/.test(spec) ? [spec, partner] : [partner, spec] : Array(f2).fill(spec);
   } else {
-    insertion = Array(f).fill(spec);
+    insertion = Array(f2).fill(spec);
   }
   const rest = src.filter((_, i) => i !== idx);
   const merged = [...rest.slice(0, idx), ...insertion, ...rest.slice(idx)];
@@ -2673,13 +5915,42 @@ var PRESET_IDS = new Set(LABEL_PRESETS.map((p) => p.id));
 
 // src/app/editor/business/dxf/use-dxf-parts.ts
 var cache = /* @__PURE__ */ new Map();
+var failed = /* @__PURE__ */ new Set();
+function dxfPartsFailed(path) {
+  return failed.has(path);
+}
 function cachedDxfParts(path) {
   if (!path) return null;
   return cache.get(path) ?? null;
 }
 
+// src/app/editor/business/dxf/part-link.ts
+function partIdAtIndex(meta, parts, index) {
+  if (!meta || index < 0) return null;
+  const key = meta.pieceKeys?.[index];
+  if (key) {
+    const hit = parts.find((part) => {
+      const id = String(part.pieceId || "");
+      if (!id) return false;
+      const occurrence = Number(part.pieceOccurrence) || 1;
+      return (occurrence > 1 ? `${id}#${occurrence}` : id) === key;
+    });
+    if (hit) return hit.id;
+  }
+  const fallback = meta.partIds?.[index];
+  return typeof fallback === "number" && parts.some((part) => part.id === fallback) ? fallback : null;
+}
+function dxfPieceLabelOf(pieceName, cardName, index) {
+  const name = String(pieceName ?? "").trim();
+  return name || `${cardName} #${index + 1}`;
+}
+
+// src/app/editor/business/dxf/rowId.ts
+function dxfRowIdOf(sha256, index) {
+  return ridOfTaskRow(String(sha256 ?? ""), index);
+}
+
 // src/app/editor/business/flow/producers.ts
-var WOOD_CATEGORY = "\u6728\u65B9";
 var imageProducer = (node) => {
   const biz = businessOf(node);
   const out = [];
@@ -2723,7 +5994,7 @@ var dxfProducer = (node) => {
   if (!sha) return [];
   const out = [];
   (biz?.rows ?? []).forEach((r, index) => {
-    const rid = ridOfTaskRow(sha, index);
+    const rid = String(r?.rid ?? "").trim() || dxfRowIdOf(sha, index);
     out.push({
       fromNodeId: node.id,
       /* 真身 = DXF 卡自己（行由它解析产出）*/
@@ -2731,7 +6002,13 @@ var dxfProducer = (node) => {
       fromPort: "rows",
       sourceKind: "rows",
       identity: rid,
-      payload: { rid, c: Array.isArray(r?.c) ? r.c.map((x) => String(x ?? "")) : [] }
+      payload: {
+        rid,
+        c: Array.isArray(r?.c) ? r.c.map((x) => String(x ?? "")) : [],
+        /* 与 imageProducer 一致：手改列标记、拆分来源随行流动（写回真身后不能在下游丢失）*/
+        ...Array.isArray(r?.touched) && r.touched.length ? { touched: r.touched } : {},
+        ...r?.splitOf ? { splitOf: r.splitOf } : {}
+      }
     });
   });
   const path = String(biz?.attachment?.path ?? "");
@@ -2740,10 +6017,47 @@ var dxfProducer = (node) => {
     fromPort: "parts",
     sourceKind: "dxf",
     identity: sha,
-    payload: { sha256: sha, path, parts: path ? cachedDxfParts(path) ?? [] : [] }
+    /* ★ 2026-11-26 几何随行身份走（见 dxfPartsByRowOf）；此刻 out 里只有 ① 的行源 */
+    payload: {
+      sha256: sha,
+      path,
+      /* ★ 2026-11-27 文件名随行：下游要几何时自己触发解析（use-dxf-parts.ensureDxfParts）*/
+      fileName: String(biz?.attachment?.fileName ?? ""),
+      parts: dxfPartsByRowOf(node, out, path ? cachedDxfParts(path) : [], !!path && dxfPartsFailed(path))
+    }
   });
   return out;
 };
+function dxfPartsByRowOf(node, rowSources, parts, failed2) {
+  const index = businessOf(node)?.dxf;
+  const cardName = String(node.title ?? "").trim() || "DXF \u56FE\u7EB8";
+  if (parts === null) {
+    if (failed2) return [];
+    const out = [];
+    rowSources.forEach((row, i) => {
+      if (typeof index?.partIds?.[i] !== "number") return;
+      const digest = index.pieceDigests?.[i];
+      out.push({ rid: row.identity, label: dxfPieceLabelOf("", cardName, i), points: null, ...digest ? { digest } : {} });
+    });
+    return out;
+  }
+  if (!parts.length) return [];
+  const rids = rowSources.map((row) => row.identity);
+  const key = JSON.stringify([cardName, rids, index?.partIds ?? [], index?.pieceKeys ?? []]);
+  const hit = dxfLinkCache.get(parts);
+  if (hit?.key === key) return hit.value;
+  const byId = new Map(parts.map((p) => [p.id, p]));
+  const value = [];
+  rids.forEach((rid, i) => {
+    const id = partIdAtIndex(index, parts, i);
+    const part = id === null ? void 0 : byId.get(id);
+    if (!part) return;
+    value.push({ rid, pieceName: part.pieceName, label: dxfPieceLabelOf(part.pieceName, cardName, i), points: part.points });
+  });
+  dxfLinkCache.set(parts, { key, value });
+  return value;
+}
+var dxfLinkCache = /* @__PURE__ */ new WeakMap();
 var contourProducer = (node) => {
   const biz = businessOf(node);
   const frames = biz?.contour?.frames ?? [];
@@ -2751,8 +6065,8 @@ var contourProducer = (node) => {
   for (const frame2 of frames) {
     const path = String(frame2?.source?.path ?? "").trim();
     const synthetic = Boolean(frame2?.source?.synthetic);
-    const contours = frame2?.contours;
-    if (!path && !synthetic || !Array.isArray(contours) || contours.length === 0) continue;
+    const contours2 = frame2?.contours;
+    if (!path && !synthetic || !Array.isArray(contours2) || contours2.length === 0) continue;
     out.push({
       fromNodeId: node.id,
       fromPort: "contours",
@@ -2762,7 +6076,9 @@ var contourProducer = (node) => {
         path,
         imageWidth: Number(frame2?.imageWidth) || 0,
         imageHeight: Number(frame2?.imageHeight) || 0,
-        contours
+        /* ★ GB-16 本图手动校准（mm/px；0 = 没校准 → 下游按行尺寸定比例）*/
+        mmPerPx: Number(frame2?.calibration?.mmPerPx) || 0,
+        contours: contours2
       }
     });
   }
@@ -2796,8 +6112,10 @@ var rowsProducer = (node, ctx) => {
   }));
 };
 function partFieldsOf(rid, info) {
-  if (!info || !info.partKey || info.partKey === rid) return {};
-  return { partKey: info.partKey, ...info.inferred ? { partInferred: true } : {} };
+  if (!info) return {};
+  const borrowed = info.boxBorrowed ? { boxBorrowed: true } : {};
+  if (!info.partKey || info.partKey === rid) return borrowed;
+  return { partKey: info.partKey, ...info.inferred ? { partInferred: true } : {}, ...borrowed };
 }
 var ROW_OWNER_MAX_HOPS = 8;
 function rowOwnerOf(node, card, nodes) {
@@ -2836,12 +6154,19 @@ var nestingProducer = (node, ctx) => {
   const wood = layout?.wood;
   const sets = Math.max(1, Math.round(Number(wood?.sets) || 1));
   const kerfMm = Number(wood?.kerfMm) > 0 ? Number(wood?.kerfMm) : DEFAULT_KERF_MM;
-  const woodRows = sourcesAtPorts(ctx.nodes, ctx.connections, node.id, ctx.producers, LAYOUT_ROW_PORTS).filter((s) => s.sourceKind === "rows").map((s) => (s.payload.c ?? []).slice());
-  if (woodRows.length) {
+  const model = layoutModelFromSources(
+    sourcesAtPorts(ctx.nodes, ctx.connections, node.id, ctx.producers, LAYOUT_ROW_PORTS),
+    sourcesAtPorts(ctx.nodes, ctx.connections, node.id, ctx.producers, ["parts"]),
+    layout
+  );
+  const woodPicked = model.woodGroups;
+  for (const woodCategory of [...new Set(woodPicked.map((g) => g.category))]) {
+    const woodRows = woodPlanRowsOf(woodPicked.filter((g) => g.category === woodCategory));
+    if (!woodRows.length) continue;
     for (const r of layoutWood(buildWoodGroups(woodRows), sets, kerfMm)) {
       const name = String(r.name ?? "").trim();
       if (!(r.utilization > 0)) {
-        pushIssue(WOOD_CATEGORY, name, String(r.desc ?? "").trim(), "notComputable", "\u51C0\u7528\u91CF\u6216\u6392\u7248\u7528\u91CF\u4E3A 0\uFF08\u5C3A\u5BF8\u7F3A\u957F\u3001\u6570\u91CF\u4E3A 0 \u6216\u6CA1\u6392\u51FA\u6599\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387");
+        pushIssue(woodCategory, name, String(r.desc ?? "").trim(), "notComputable", "\u51C0\u7528\u91CF\u6216\u6392\u7248\u7528\u91CF\u4E3A 0\uFF08\u5C3A\u5BF8\u7F3A\u957F\u3001\u6570\u91CF\u4E3A 0 \u6216\u6CA1\u6392\u51FA\u6599\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5229\u7528\u7387");
         continue;
       }
       out.push({
@@ -2850,9 +6175,9 @@ var nestingProducer = (node, ctx) => {
         sourceKind: "layoutUtil",
         /* 身份 = 类别+名称+描述（用户 2026-11-12 定稿，与分桶键同一把尺子）。
            一维的 desc = 组键 = 备注解析出的物料描述（woodGroupKey 同源）。 */
-        identity: utilIdentityKey(WOOD_CATEGORY, name, String(r.desc ?? "")),
+        identity: utilIdentityKey(woodCategory, name, String(r.desc ?? "")),
         payload: {
-          category: WOOD_CATEGORY,
+          category: woodCategory,
           ...name ? { name } : {},
           ...String(r.desc ?? "").trim() ? { desc: String(r.desc).trim() } : {},
           util: r.utilization,
@@ -2871,44 +6196,32 @@ var nestingProducer = (node, ctx) => {
   const results = layout?.results ?? {};
   const bucketKeys = Object.keys(results);
   if (bucketKeys.length) {
-    const tableRows = sourcesAtPorts(ctx.nodes, ctx.connections, node.id, ctx.producers, LAYOUT_ROW_PORTS).filter((s) => s.sourceKind === "rows").map((s) => {
-      const p = s.payload;
-      return { rid: String(p.rid ?? ""), c: (p.c ?? []).slice() };
-    });
     for (const rawKey of bucketKeys) {
       const result = results[rawKey];
       if (!result) continue;
-      const bCategory = String(result.category ?? rawKey).trim();
+      const category = String(result.category ?? rawKey).trim();
       const bName = String(result.name ?? "").trim();
       const bDesc = String(result.desc ?? "").trim();
-      const category = bCategory;
-      const bucketRows = tableRows.filter((r) => {
-        const c = r.c;
-        if (String(c[COL.category] ?? "").trim() !== bCategory) return false;
-        if (!bName && !bDesc) return true;
-        if (bName && String(c[COL.name] ?? "").trim() !== bName) return false;
-        if (bDesc) {
-          const rp = parseRemarkParams(String(c[COL.remark] ?? ""), bCategory);
-          const rowDesc = materialDescOf(materialKindOf(bCategory), c, rp);
-          if (rowDesc !== bDesc) return false;
-        }
-        return true;
-      });
-      if (!bucketRows.length) {
-        pushIssue(category, bName, bDesc, "noRows", "\u6392\u7248\u5361\u300C\u6392\u6837\u6570\u636E\u300D\u53E3\u4E0A\u627E\u4E0D\u5230\u8FD9\u4E2A\u6876\u7684\u884C\uFF08\u6838\u5BF9\u8868\u6CA1\u8FDE\uFF0C\u6216\u884C\u7684\u7C7B\u522B/\u540D\u79F0/\u5907\u6CE8\u6539\u8FC7\uFF09\uFF0C\u7B97\u4E0D\u51FA\u5B9E\u9645\u7528\u91CF");
+      const group2 = model.groups.find((g) => g.key === rawKey) ?? null;
+      const bp = bucketParamsOf(layout, group2);
+      const freshness = resultFreshnessOf(result, { params: bp.params, containers: bp.containers, group: group2 });
+      if (freshness.state === "checking") {
+        pushIssue(category, bName, bDesc, "checking", `${freshness.reason}\uFF1B\u6838\u5BF9\u5B8C\u518D\u7ED9\u5229\u7528\u7387\u5EFA\u8BAE`);
         continue;
       }
-      const covered = Array.isArray(result.selectedRids) ? new Set(result.selectedRids.map(String)) : null;
-      const rowsOfBucket = covered ? bucketRows.filter((r) => r.rid && covered.has(r.rid)) : bucketRows;
-      if (!rowsOfBucket.length) {
-        pushIssue(category, bName, bDesc, "noRows", "\u8FD9\u6B21\u6392\u7248\u9001\u6392\u7684\u884C\u5728\u8868\u91CC\u90FD\u627E\u4E0D\u5230\u4E86\uFF08\u884C\u88AB\u5220\u6216\u91CD\u65B0\u8BC6\u522B\u8FC7\uFF09\uFF0C\u8BF7\u91CD\u6392");
+      if (freshness.state === "stale" || !group2) {
+        pushIssue(category, bName, bDesc, "stale", `${staleText(freshness)}\u3002\u65E7\u6392\u7248\u56FE\u4FDD\u7559\uFF1B\u91CD\u6392\u540E\u624D\u4F1A\u53CD\u5199\u5229\u7528\u7387`);
         continue;
       }
-      const vers = rowsOfBucket.map((r) => parseRemarkParams(String(r.c[COL.remark] ?? ""), category).v1).filter((v) => v > 0);
-      const hideVersion = vers.length ? vers.reduce((a, b) => a + b, 0) / vers.length : 0;
+      const sent = new Set((result.selectedRids ?? []).map(String));
+      const rowsOfBucket = group2.rows.filter((r) => sent.has(r.rid));
+      const kind = group2.kind;
+      const spec = group2.spec;
+      const hideVersion = spec.method === "hide" ? spec.version : 0;
       const bucketPlates = Array.isArray(result.costproPlates) ? result.costproPlates : [];
       const usage = layoutUsageOf({
         category,
+        kind,
         mode: result.mode === "strip" ? "strip" : "sheets",
         stripUsedMm: Number(result.stripWidth) || 0,
         /*
@@ -2945,23 +6258,35 @@ var nestingProducer = (node, ctx) => {
         pushIssue(category, bName, bDesc, "usage", usage.reason);
         continue;
       }
-      const solved = solveUtilization2D({
-        category,
-        rows: rowsOfBucket.map((r) => r.c),
-        usage,
-        /* 板材：分子按排版板规格（结果冻结的排版卡参数），与分母同一把尺子（用户 2026-11-24 定稿）*/
-        sheetSpec: { lengthMm: Number(result.costproPlateL) || 0, widthMm: Number(result.costproPlateW) || 0 }
-      });
-      if (!solved.ok || !(solved.util > 0)) {
-        pushIssue(
-          category,
-          bName,
-          bDesc,
-          solved.needsUtilInput ? "needsUtilInput" : "notComputable",
-          solved.needsUtilInput ? `\u8FD9\u4E2A\u6876\u6709 ${solved.missingUtilRows?.length ?? 0} \u884C\u6CA1\u586B\u300C\u5229\u7528\u7387\u300D\uFF0C\u8981\u5148\u6709\u539F\u5229\u7528\u7387\u624D\u80FD\u53CD\u5199` : solved.reason ?? "\u7B97\u4E0D\u51FA\u6709\u6548\u5229\u7528\u7387"
-        );
+      const solved = solveFromLedger(result.usageLedger, rowsOfBucket, usage.value);
+      if (!solved.ok) {
+        pushIssue(category, bName, bDesc, solved.code === "needsUtilInput" ? "needsUtilInput" : "notComputable", solved.reason);
         continue;
       }
+      const ledgerSpec = result.usageLedger?.sheetSpec ?? null;
+      const nestSpec = result.nestSpec ?? (ledgerSpec ? { mode: "sheets", widthMm: ledgerSpec.widthMm, lengthMm: ledgerSpec.lengthMm } : void 0);
+      const specMismatch = (() => {
+        if (!nestSpec) return void 0;
+        const rows = rowsOfBucket.map((_, i) => i + 1);
+        if (spec.method === "sheet" && nestSpec.mode === "sheets") {
+          const sheet = [Number(nestSpec.widthMm) || 0, Number(nestSpec.lengthMm) || 0].sort((x, y) => x - y);
+          const remark = [spec.widthMm, spec.lengthMm].sort((x, y) => x - y);
+          if (!(sheet[0] > 0 && remark[0] > 0)) return void 0;
+          if (Math.abs(sheet[0] - remark[0]) <= 0.5 && Math.abs(sheet[1] - remark[1]) <= 0.5) return void 0;
+          return {
+            rows,
+            remark: `${spec.lengthMm}\xD7${spec.widthMm}`,
+            sheet: `${nestSpec.lengthMm}\xD7${nestSpec.widthMm}`,
+            bomRatio: sheet[0] * sheet[1] / (remark[0] * remark[1])
+          };
+        }
+        if (spec.method === "roll" && nestSpec.mode === "strip") {
+          const w = Number(nestSpec.widthMm) || 0;
+          if (!(w > 0 && spec.widthMm > 0) || Math.abs(w - spec.widthMm) <= 0.5) return void 0;
+          return { rows, remark: `\u95E8\u5E45 ${spec.widthMm}`, sheet: `\u95E8\u5E45 ${w}`, bomRatio: w / spec.widthMm };
+        }
+        return void 0;
+      })();
       out.push({
         fromNodeId: node.id,
         fromPort: "usage",
@@ -2981,11 +6306,12 @@ var nestingProducer = (node, ctx) => {
           util: solved.util,
           /*
            * 排版用量（采购单位：张 / 米 / SF，随类别口径变）+ 它的算式。
-           * 利用率就是 solveUtilization2D 用它反推的，一起带给下游（用户 2026-11-12）。
+           * 利用率就是 solveFromLedger 用它反推的，一起带给下游（用户 2026-11-12）。
            */
           usage: usage.value,
           usageUnit: usage.unit,
-          usageFormula: usage.formula
+          ...specMismatch ? { specMismatch } : {},
+          usageFormula: `${usage.formula}\uFF5C\u5206\u5B50 \u03A3base ${solved.baseSum.toFixed(4)}\uFF08${solved.rowCount} \u884C\uFF09` + (solved.specMissingRows ? `\uFF5C\u26A0 ${solved.specMissingRows} \u884C\u5907\u6CE8\u6CA1\u5199\u89C4\u683C\uFF0C\u6309\u7C7B\u522B\u9ED8\u8BA4\u503C\u7B97` : "")
         }
       });
     }
@@ -3075,7 +6401,8 @@ function rowsGroupsOf(nodes, sources) {
         c: (payload.c ?? []).slice(),
         ...Array.isArray(payload.box) && payload.box.length === 4 ? { box: payload.box } : {},
         ...payload.partKey ? { partKey: String(payload.partKey) } : {},
-        ...payload.partInferred ? { partInferred: true } : {}
+        ...payload.partInferred ? { partInferred: true } : {},
+        ...payload.boxBorrowed ? { boxBorrowed: true } : {}
       });
     }
     if (!rows.length) continue;
