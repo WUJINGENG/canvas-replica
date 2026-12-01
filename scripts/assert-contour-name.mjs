@@ -26,11 +26,53 @@ var e10 = Math.sqrt(50);
 var e5 = Math.sqrt(10);
 var e2 = Math.sqrt(2);
 
-// src/app/editor/business/contour/algo/pathModel.ts
-var COINCIDENCE_EPS = 1e-8;
+// src/app/editor/business/contour/algo/bezier-utils.ts
 var HANDLE_EPS = 1e-6;
 function hasHandle(v) {
   return !!v && Math.hypot(v.x, v.y) > HANDLE_EPS;
+}
+function subdivideBezierCurve(p0, cp1, cp2, p1, segments = 20) {
+  const points = [];
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const t1 = 1 - t;
+    const x = t1 ** 3 * p0.x + 3 * t1 ** 2 * t * cp1.x + 3 * t1 * t ** 2 * cp2.x + t ** 3 * p1.x;
+    const y = t1 ** 3 * p0.y + 3 * t1 ** 2 * t * cp1.y + 3 * t1 * t ** 2 * cp2.y + t ** 3 * p1.y;
+    points.push({ x, y });
+  }
+  return points;
+}
+function bezierContourToPolyline(contour2, segmentsPerCurve = 20) {
+  if (contour2.length < 2) {
+    return contour2.map((p) => ({ x: p.x, y: p.y }));
+  }
+  const result = [];
+  for (let i = 0; i < contour2.length; i++) {
+    const curr = contour2[i];
+    const next = contour2[(i + 1) % contour2.length];
+    if (hasHandle(curr.cpOut) || hasHandle(next.cpIn)) {
+      const cp1 = hasHandle(curr.cpOut) ? { x: curr.x + curr.cpOut.x, y: curr.y + curr.cpOut.y } : { x: curr.x, y: curr.y };
+      const cp2 = hasHandle(next.cpIn) ? { x: next.x + next.cpIn.x, y: next.y + next.cpIn.y } : { x: next.x, y: next.y };
+      const subdivided = subdivideBezierCurve(
+        { x: curr.x, y: curr.y },
+        cp1,
+        cp2,
+        { x: next.x, y: next.y },
+        segmentsPerCurve
+      );
+      result.push(...subdivided.slice(0, -1));
+    } else {
+      result.push({ x: curr.x, y: curr.y });
+    }
+  }
+  return result;
+}
+
+// src/app/editor/business/contour/algo/pathModel.ts
+var COINCIDENCE_EPS = 1e-8;
+var HANDLE_EPS2 = 1e-6;
+function hasHandle2(v) {
+  return !!v && Math.hypot(v.x, v.y) > HANDLE_EPS2;
 }
 function isCoincident(a, b) {
   return Math.abs(a.x - b.x) < COINCIDENCE_EPS && Math.abs(a.y - b.y) < COINCIDENCE_EPS;
@@ -39,8 +81,8 @@ function anchorsToCommands(anchors, closed) {
   if (anchors.length === 0) return [];
   const cmds = [{ command: "move-to", params: { x: anchors[0].x, y: anchors[0].y } }];
   const push = (a, b) => {
-    const aOut = hasHandle(a.cpOut);
-    const bIn = hasHandle(b.cpIn);
+    const aOut = hasHandle2(a.cpOut);
+    const bIn = hasHandle2(b.cpIn);
     if (!aOut && !bIn) {
       cmds.push({ command: "line-to", params: { x: b.x, y: b.y } });
       return;
@@ -351,56 +393,14 @@ function minAreaRectRefined(poly) {
   };
 }
 
-// src/app/editor/business/contour/algo/bezier-utils.ts
-var HANDLE_EPS2 = 1e-6;
-function hasHandle2(v) {
-  return !!v && Math.hypot(v.x, v.y) > HANDLE_EPS2;
-}
-function subdivideBezierCurve(p0, cp1, cp2, p1, segments = 20) {
-  const points = [];
-  for (let i = 0; i <= segments; i++) {
-    const t = i / segments;
-    const t1 = 1 - t;
-    const x = t1 ** 3 * p0.x + 3 * t1 ** 2 * t * cp1.x + 3 * t1 * t ** 2 * cp2.x + t ** 3 * p1.x;
-    const y = t1 ** 3 * p0.y + 3 * t1 ** 2 * t * cp1.y + 3 * t1 * t ** 2 * cp2.y + t ** 3 * p1.y;
-    points.push({ x, y });
-  }
-  return points;
-}
-function bezierContourToPolyline(contour2, segmentsPerCurve = 20) {
-  if (contour2.length < 2) {
-    return contour2.map((p) => ({ x: p.x, y: p.y }));
-  }
-  const result = [];
-  for (let i = 0; i < contour2.length; i++) {
-    const curr = contour2[i];
-    const next = contour2[(i + 1) % contour2.length];
-    if (hasHandle2(curr.cpOut) || hasHandle2(next.cpIn)) {
-      const cp1 = hasHandle2(curr.cpOut) ? { x: curr.x + curr.cpOut.x, y: curr.y + curr.cpOut.y } : { x: curr.x, y: curr.y };
-      const cp2 = hasHandle2(next.cpIn) ? { x: next.x + next.cpIn.x, y: next.y + next.cpIn.y } : { x: next.x, y: next.y };
-      const subdivided = subdivideBezierCurve(
-        { x: curr.x, y: curr.y },
-        cp1,
-        cp2,
-        { x: next.x, y: next.y },
-        segmentsPerCurve
-      );
-      result.push(...subdivided.slice(0, -1));
-    } else {
-      result.push({ x: curr.x, y: curr.y });
-    }
-  }
-  return result;
-}
-
 // src/app/editor/business/pen/geometry.ts
 var SMOOTH_SUM_EPS = 0.5;
 function isSmoothAnchor(a) {
-  if (!hasHandle(a.cpOut) || !hasHandle(a.cpIn)) return false;
+  if (!hasHandle2(a.cpOut) || !hasHandle2(a.cpIn)) return false;
   if (a.smooth !== void 0) return a.smooth;
   return Math.abs(a.cpIn.x + a.cpOut.x) < SMOOTH_SUM_EPS && Math.abs(a.cpIn.y + a.cpOut.y) < SMOOTH_SUM_EPS;
 }
-var hasHandle3 = hasHandle;
+var hasHandle3 = hasHandle2;
 function toPenAnchors(anchors) {
   return anchors.map((a) => {
     const cpIn = a.cpIn ? { x: a.cpIn.x, y: a.cpIn.y } : { x: 0, y: 0 };

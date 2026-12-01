@@ -24,33 +24,6 @@ export type Pt = { x: number; y: number };
 
 /** 默认精简阈值（像素）——「锚点精简度」旋钮默认值的唯一来源（params.ts 引用它） */
 export const DEFAULT_SIMPLIFY_PX = 2;
-/** 共线判定角（度）：转角小于它、且删点偏差 ≤ ε 才合并 */
-export const COLLINEAR_DEG = 4;
-
-/**
- * 特征角保留阈值（度）—— 2026-11-30 用户「突出角、剪口、转角都不能丢失」。
- *
- * 【为什么是 30】（外部锚定在三份真实 DXF，不是拍的）
- *   · 森卡·人造革：接缝转角 94.8% ≥10°、50.7% 落在 80~100°（直角类）
- *   · 君梓·1317真皮：剪口 127°、突出角 63°（邻边仅 5.6mm）
- *   · 瀚艺·JB053：  剪口 128~133°、突出角 53~66°（一边 3.6mm、一边 735mm 的台阶）
- *   → 真实特征角全部 ≥30°；而曲边采样点每点转角 P90 仅 26.68°。
- *   30° 这条线把「必须留的真角」和「该被 RDP 抹平的曲边采样」干净分开。
- */
-export const CORNER_KEEP_DEG = 30;
-
-/**
- * 特征角的最小邻边长（像素）—— **光看角度不够，必须再卡边长**。
- *
- * 【为什么需要这第二个条件】（被 scripts/assert-contour-simplify.ts 的 2.3 逼出来的）
- *   沿像素走的台阶，每个点转角就有 45~90°（x 每次 +1、y 在 0/0.5 交替 → 邻边仅 1.12px）。
- *   只按角度判，锯齿台阶会被整排误认成"特征角"全部保留 → 600 点一个不删，
- *   正好把 GB-19「不要歪歪扭扭」的核心承诺打回原形。
- *   真实 DXF 的特征颈最短 3.6mm（瀚艺突出角），3072px 对应约 940mm → 1px≈0.3mm → ≈12px。
- *   台阶 1.12px vs 真实最小特征 ≈12px，差一个数量级 → 取 4px：
- *   离台阶有 3.6 倍余量，离真实最小特征又远低于它，不会误伤。
- */
-export const CORNER_MIN_EDGE_PX = 4;
 
 export type SimplifyOptions = {
     /** 最大偏差（与点同单位），默认 DEFAULT_SIMPLIFY_PX */
@@ -58,7 +31,7 @@ export type SimplifyOptions = {
     /** 面积回正，默认开 */
     keepArea?: boolean;
     /**
-     * 角点保护，默认开。开：先按 CORNER_KEEP_DEG 找出特征角，沿角把闭合环切成若干开放段，
+     * 角点保护，默认开。开：先按特征角（转角≥30°）找出切点，沿角把闭合环切成若干开放段，
      * 每段独立 RDP —— 特征角作为段端点**必留**，不会被"离弦距离"摊薄删掉（治突出角/剪口丢失）。
      * 关：退回旧的"整环一把 RDP"（simplifyClosed）。保留此开关只为改前/改后对照测试。
      */
@@ -160,25 +133,46 @@ function simplifyClosed(ring: readonly Pt[], epsilon: number): Pt[] {
 }
 
 /**
- * 闭合环上的特征角下标：转角 ≥ CORNER_KEEP_DEG **且** 两侧邻边都不是像素级碎步。
+ * 段边界角点阈值（度）—— 锚定三份真实 DXF（2026-11-30 实测）：
+ *   森卡接缝转角 94.8%≥10°、50.7% 在 80~100°；君梓剪口 127°/突出 63°；瀚艺剪口 128~133°。
+ *   而曲边采样点每点转角 P90 仅 26.68° → 30° 把「真角」与「曲边采样/台阶」干净分开。
+ */
+const CORNER_KEEP_DEG = 30;
+
+/**
+ * 直线段容差 = **契约值本身**（ε + 0.6px，见 assert-contour-simplify 1.2b/1.4b）。
  *
- * 边长下限取 max(CORNER_MIN_EDGE_PX, epsilon)：
- *   · epsilon 是"允许离原始边界多远"，台阶的步长必然 ≤ ε（否则 RDP 本就该保留它），
- *     所以用 ε 当下限能把台阶挡在外面，且**自动适配单位**（提取=px、皮张=mm）。
- *   · 真实特征颈（剪口 5.6mm、突出角 3.6mm）远大于 ε，不会被误伤。
- * 判据与 mergeCollinear 用同一个 turnDeg（同一段规则不再各判一次）。
+ * 【为什么必须等于契约值，不是 ε+1.5 也不是相对弦长】（实测两次踩坑）
+ *   · 相对项 0.8‰×弦长：board1 的 1400px 长边 → 容差 11px，把端部 5~10px 的**真实斜切**
+ *     当波浪填平 → 面积虚增 0.18%、回正后每边缩 2.9px（断言 1.4c/1.4h）。
+ *     直边歪扭来自纸面起伏 + 抠图噪声，幅值由成像质量决定（≤3px），与边长无关。
+ *   · 绝对 ε+1.5=3.5px：leather2 分段后摆正框短边缩 2.31px（>1px 契约）。
+ *   因果账：删掉一个内部点，输出折线离它最远 = 该点到两端连线的距离。
+ *   所以只要「段内 maxDev ≤ 契约值」，删点后**任意点离原始边界的偏离都不超过契约值**，
+ *   摆正框缩水也被同一上界约束 → 判据取 ε+0.6，与既有契约同源，不是调出来的数。
+ *   超过它的段（真实斜切、深曲边）判为曲线段，内部点保留。
+ */
+function straightTol(chord: number, epsilon: number): number {
+    void chord;
+    return epsilon + 0.6;
+}
+
+/**
+ * 粗环上的角点下标（段边界）：转角 ≥ CORNER_KEEP_DEG 且邻边不是像素碎步。
+ * 邻边下限 max(4px, ε)：真实特征颈最短 3.6mm≈12px，台阶步长 ≤ε —— 两个数量级的间隙。
+ * ★ 深度判据**不在这里**：毛刺已由 removeSpikes 在切段前统一剔除（一件事一个 owner）。
+ *   到 cornerIndices 时环上已无浅毛刺角，这里只负责"哪些是真角点"。
  */
 function cornerIndices(ring: readonly Pt[], epsilon: number): number[] {
     const n = ring.length;
     const out: number[] = [];
     if (n < 4) return out;
-    const minEdge = Math.max(CORNER_MIN_EDGE_PX, epsilon);
+    const minEdge = Math.max(4, epsilon);
     for (let i = 0; i < n; i++) {
         const a = ring[(i - 1 + n) % n];
         const b = ring[i];
         const c = ring[(i + 1) % n];
         if (turnDeg(a, b, c) < CORNER_KEEP_DEG) continue;
-        // 两侧邻边都太短（像素碎步）→ 是台阶不是特征，跳过
         if (Math.hypot(b.x - a.x, b.y - a.y) < minEdge && Math.hypot(c.x - b.x, c.y - b.y) < minEdge) continue;
         out.push(i);
     }
@@ -186,75 +180,108 @@ function cornerIndices(ring: readonly Pt[], epsilon: number): number[] {
 }
 
 /**
- * 角点保护版闭合环精简（治「突出角 / 剪口被删」）。
+ * 分段精简 —— 复刻真实 DXF 模板的画法（用户 2026-12-01：「根据大轮廓分成 5 段，
+ * 剪口和突出单独来看」；样本实测森卡平均 8.4 段/轮廓、62.8% 直线段只有 2 顶点）。
  *
- * 【旧做法为什么丢角】simplifyClosed 把整环切成两半各跑一把 RDP，切点是「相距最远的两点」。
- *   RDP 的判据只有「这点离首尾连线多远」。一条 735mm 长边末端有个 3.6mm 的小台阶
- *   （瀚艺·JB053 实测的真实突出角），它到**整段长弦**的垂直距离被摊薄到 ε 以下 →
- *   整段拉直，台阶消失。真实 DXF 模板里它是显式端点，永远不会被摊薄。
+ * 【流程】
+ *   ① simplifyClosed（传统 RDP，dmax>ε 才留）得粗环 —— 像素台阶已删；
+ *   ② cornerIndices 找角点（转角≥30°+邻边≥max(4px,ε)）→ 切成段。**剪口/突出角的
+ *      顶点天然是角点**，作为段端点必留 —— 这就是「单独来看」：不参与直线/曲线判定；
+ *      毛刺假角不在这里判 —— 它的深度（1~2.8px）≤ ε，由后面 mergeCollinear 的
+ *      距离判据统一删（一个判据覆盖共线/台阶/毛刺，不另立 owner）；
+ *   ④ 每段判直线：内部点到首尾弦 maxDev ≤ straightTol(=ε+0.6) → 只留两端。
+ *      同时解决：直边弓形点（拍照没压平）被删 = 拉直；锚点随之下降。
+ *   ⑤ 曲线段：内部点原样保留（样本曲线也是折线近似，6.34mm 步长，不用贝塞尔）。
+ *   ⑥ 外接框四至点必留 —— board1 实测：端部极值点被删 → 摆正框缩 2.9px，违反契约。
  *
- * 【为什么不能直接在原始环上判角】（实测踩过两次）
- *   ① d3-contour 输出的环逐像素走，一条 18px 真实边被拆成 18 个 1px 台阶点，
- *      角点两侧边长在原始环上都是 1px → 按「邻边长度」判角判出 0 个，保护形同虚设。
- *   ② 若只按角度判，像素台阶本身就有 45~90° 转角 → 锯齿全被当特征角留下
- *      （断言 2.3 实测 600 点一个不删），把 GB-19「不要歪歪扭扭」打回原形。
- *   ③ 若切点只用角点，simplifyClosed 的那对「最远点」会落到段内被删 →
- *      外接框缩 1px，违反「摆正后每边变化 ≤1px」的尺寸契约（断言 1.0c/1.3c 实测）。
- *
- * 【本实现的三步】
- *   ① 先按旧尺度整环 RDP 得粗环 —— 删除尺度与改造前一致，粗环点（含那对最远点）
- *      天然满足既有尺寸契约；
- *   ② 粗环点回落到原始环下标，**全部**作为切点；
- *   ③ 逐段独立 simplifyPolyline —— 段端点 = 粗环点必留（外接框/面积不变），
- *      而段内的弦从「半圈周长」缩到「一条边」，长边末端的小台阶相对自己段弦的
- *      偏离不再被摊薄，超过 ε 就自动留下。
- *   复用已有 simplifyPolyline，不新写删除逻辑；粗环无变化时结果与旧版逐点相同。
+ * 【无角点的环】（纯圆/纯凸件）→ 整环视为一条曲线段，粗环原样返回。
  */
 function simplifyClosedProtected(ring: readonly Pt[], epsilon: number): Pt[] {
     const coarse = simplifyClosed(ring, epsilon);
-    const n = ring.length;
-    if (coarse.length < 4 || n < 4) return coarse;
+    const n = coarse.length;
+    if (n < 4) return coarse;
+    const cs = cornerIndices(coarse, epsilon);
+    if (cs.length < 2) return coarse;
 
-    /* ② 粗环点 → 原始环下标（RDP 保留点必与原环某点同坐标；用 Map 避免 O(n·k) 扫描）*/
-    const at = new Map<string, number>();
+    /* 外接框四至点（按原始环找，粗环点是原环点子集，坐标回标）—— 永不删 */
+    let oMinX = 0, oMaxX = 0, oMinY = 0, oMaxY = 0;
+    for (let i = 1; i < ring.length; i++) {
+        if (ring[i].x < ring[oMinX].x) oMinX = i;
+        if (ring[i].x > ring[oMaxX].x) oMaxX = i;
+        if (ring[i].y < ring[oMinY].y) oMinY = i;
+        if (ring[i].y > ring[oMaxY].y) oMaxY = i;
+    }
+    const extreme = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
-        const k = `${ring[i].x}|${ring[i].y}`;
-        if (!at.has(k)) at.set(k, i);
-    }
-    const seen = new Set<number>();
-    for (const t of coarse) {
-        const k = at.get(`${t.x}|${t.y}`);
-        if (k !== undefined) seen.add(k);
-    }
-    const cuts = [...seen].sort((a, b) => a - b);
-    if (cuts.length < 3) return coarse;
-
-    /* ③ 逐段 RDP（段端点必留）*/
-    const out: Pt[] = [];
-    for (let s = 0; s < cuts.length; s++) {
-        const a = cuts[s];
-        const b = cuts[(s + 1) % cuts.length];
-        const seg: Pt[] = [];
-        if (b > a) {
-            for (let i = a; i <= b; i++) seg.push(ring[i]);
-        } else {
-            for (let i = a; i < n; i++) seg.push(ring[i]);
-            for (let i = 0; i <= b; i++) seg.push(ring[i]);
+        const p = coarse[i];
+        for (const oi of [oMinX, oMaxX, oMinY, oMaxY]) {
+            if (p.x === ring[oi].x && p.y === ring[oi].y) extreme[i] = 1;
         }
-        const sm = simplifyPolyline(seg, epsilon);
-        /* 段首点 = 上一段末点（同一个粗环点），拼接只跳过首点，末点留着 */
-        for (let i = out.length === 0 ? 0 : 1; i < sm.length; i++) out.push(sm[i]);
     }
-    /* 闭合：最后一段末点 = 首点，去掉重复（输出契约：不含首尾重复点）*/
-    if (out.length > 1) {
-        const f = out[0];
-        const l = out[out.length - 1];
-        if (f.x === l.x && f.y === l.y) out.pop();
+
+    const keep = new Uint8Array(n);
+    for (const i of cs) keep[i] = 1;
+    keep[0] = 1; /* 锚点 0 = 起点稳定契约的基准 */
+    for (let s = 0; s < cs.length; s++) {
+        const a = cs[s];
+        const b = cs[(s + 1) % cs.length];
+        const idx: number[] = [];
+        if (b > a) {
+            for (let i = a; i <= b; i++) idx.push(i);
+        } else {
+            for (let i = a; i < n; i++) idx.push(i);
+            for (let i = 0; i <= b; i++) idx.push(i);
+        }
+        if (idx.length < 3) continue; /* 相邻角点之间没有内部点 */
+        const A = coarse[idx[0]];
+        const B = coarse[idx[idx.length - 1]];
+        const dx = B.x - A.x;
+        const dy = B.y - A.y;
+        const chord = Math.hypot(dx, dy);
+        if (!(chord > 8)) {
+            for (const i of idx) keep[i] = 1; /* 弦太短：小特征段，整段保留 */
+            continue;
+        }
+        const nx = -dy / chord;
+        const ny = dx / chord;
+        let maxDev = 0;
+        for (let k = 1; k < idx.length - 1; k++) {
+            const p = coarse[idx[k]];
+            const d = Math.abs((p.x - A.x) * nx + (p.y - A.y) * ny);
+            if (d > maxDev) maxDev = d;
+        }
+        if (maxDev > straightTol(chord, epsilon)) {
+            /* 曲线段：内部点是形状本身，保留 */
+            for (let k = 1; k < idx.length - 1; k++) keep[idx[k]] = 1;
+        }
+        /* 直线段：内部点不 keep → 只留两端 = 样本的两点直线画法 */
     }
+    for (let i = 0; i < n; i++) if (extreme[i]) keep[i] = 1;
+
+    const out: Pt[] = [];
+    for (let i = 0; i < n; i++) if (keep[i]) out.push({ x: coarse[i].x, y: coarse[i].y });
     return out.length >= 3 ? out : coarse;
 }
 
-/** 共线合并（闭合环）：转角 < COLLINEAR_DEG 且删点偏差 ≤ ε 的点去掉，至少留 3 点 */
+/**
+ * 局部删点（闭合环）—— 一个判据覆盖三种"该删的点"，循环到稳定。
+ *
+ * 【判据】点到自己两邻连线的距离 ≤ ε → 删。
+ *   这一条同时命中三类点，所以不需要为每类各写一个过滤器（曾写过 cornerDepth
+ *   窗口式毛刺过滤，实测删点后窗口重算 → 逐轮蚕食不幂等，且偏离叠加破 Hausdorff 契约）：
+ *   · 共线点：距离 ≈0（旧实现用"转角 < 4°"判共线，漏掉了"转角 4~30° 的浅台阶"，
+ *     那是锯齿的主要来源；距离判据把它们一并覆盖）；
+ *   · 像素台阶：转角 45~90° 但距离仅 0.5~1px（≤ε）→ 删；
+ *   · 抠图毛刺：转角 30~60°、深度 1~2.8px（≤ε）→ 删。
+ *   真剪口/突出角的深度 3.9~20px > ε → 距离判据天然留得住，不需要"开口深度"这套。
+ *
+ * 【为什么不再看转角】距离 ≤ε 已经蕴含"删掉它形状几乎不变"，
+ *   转角大但距离小的点（毛刺/台阶）正是要删的；转角小距离大的点（长弧中点）
+ *   距离判据自己就会拦住。再加转角条件只会漏删。
+ *
+ * 【幂等】循环到"没有任何点满足删除条件"才停 → 输出是自身的不动点。
+ * 【保底】至少留 3 点。
+ */
 function mergeCollinear(ring: Pt[], epsilon: number): Pt[] {
     const pts = ring.slice();
     let changed = true;
@@ -264,7 +291,7 @@ function mergeCollinear(ring: Pt[], epsilon: number): Pt[] {
             const a = pts[(i - 1 + pts.length) % pts.length];
             const b = pts[i];
             const c = pts[(i + 1) % pts.length];
-            if (turnDeg(a, b, c) < COLLINEAR_DEG && segDist(b, a, c) <= epsilon) {
+            if (segDist(b, a, c) <= epsilon) {
                 pts.splice(i, 1);
                 changed = true;
                 i -= 1;
@@ -278,18 +305,28 @@ function mergeCollinear(ring: Pt[], epsilon: number): Pt[] {
  * 面积回正：沿顶点外法向（两条邻边外法向的角平分线）整体偏移 d = (|A₀| − |A|) / 周长。
  * 外法向按绕向取（有向面积 > 0 时边 (dx,dy) 的外法向是 (dy,−dx)），与坐标轴朝向无关。
  * 尖角处偏移量按 1/cos(半角) 放大，下限 cos=0.5 防止极尖角飞出去。
+ *
+ * ★ keepIdx（默认无）：这些点**不参与移动**。分段精简填平凹侧波浪后面积不降反升，
+ *   回正系数变负 = 全体向内收 —— 极值点（外接框四至）若跟着收，摆正后每边缩 2.9px，
+ *   违反「≤1px」尺寸契约（board1 实测）。面积是全局软约束，外接框是排版硬契约：
+ *   冻结 4 个极值点，其余点照常回正，面积误差由它们吸收。
  */
-function correctArea(ring: Pt[], targetAbsArea: number): Pt[] {
+function correctArea(ring: Pt[], targetAbsArea: number, keepIdx?: Uint8Array): Pt[] {
     let cur = ring;
-    for (let iter = 0; iter < 2; iter++) {
+    /* 迭代到收敛：d = (target−|a|)/周长 是一阶线性近似，每轮按当前面积重算（牛顿式），
+       残差平方级下降。原来固定 2 轮对"删点较多、周长缩短"的形状欠收敛
+       （leather1#1 回正前欠 0.30%，2 轮后仍残 0.0105% > 0.01% 契约）。
+       收敛判据：|d| 小到位移 < 1e-4px 量级即停；上限 8 轮防退化振荡。 */
+    for (let iter = 0; iter < 8; iter++) {
         const a = signedAreaOf(cur);
         const per = perimeterOf(cur);
         if (!(per > 0) || a === 0) return cur;
         const d = (targetAbsArea - Math.abs(a)) / per;
-        if (Math.abs(d) < 1e-9) return cur;
+        if (Math.abs(d) < 1e-4) return cur;
         const s = a > 0 ? 1 : -1;
         const n = cur.length;
         cur = cur.map((p, i) => {
+            if (keepIdx && keepIdx[i]) return { x: p.x, y: p.y };
             const prev = cur[(i - 1 + n) % n];
             const next = cur[(i + 1) % n];
             const e1x = p.x - prev.x, e1y = p.y - prev.y, e2x = next.x - p.x, e2y = next.y - p.y;
@@ -325,8 +362,8 @@ export function simplifyRing(ring: readonly Pt[], opts: SimplifyOptions = {}): P
     }
     if (pts.length < 4) return pts;
     const target = Math.abs(signedAreaOf(pts));
-    /* 角点保护（默认开）：沿特征角切段各跑 RDP，角点作段端点必留。
-       关掉 = 旧的整环一把 RDP，只留给改前/改后对照测试用。 */
+    /* 分段精简（默认开）：粗环 → 角点切段 → 直线段只留两端、曲线段保留、角点/极值点必留。
+       关掉 = 整环一把 RDP（自适应 ε 仍生效），留给改前/改后对照测试用。 */
     const reduced = opts.protectCorners === false ? simplifyClosed(pts, epsilon) : simplifyClosedProtected(pts, epsilon);
     let out = mergeCollinear(reduced, epsilon);
     /* 一个点都没删 → 原样返回（不做无意义的面积微调，引用语义上的"没变"）*/
@@ -334,6 +371,28 @@ export function simplifyRing(ring: readonly Pt[], opts: SimplifyOptions = {}): P
     /* 起点稳定：让输出从原环首点（若被保留）开始，锚点 0 不因精简而换位 */
     const k = out.findIndex((p) => p.x === pts[0].x && p.y === pts[0].y);
     if (k > 0) out = out.slice(k).concat(out.slice(0, k));
-    if (opts.keepArea !== false) out = correctArea(out, target);
+    if (opts.keepArea !== false) {
+        /* 只在"向内收"时冻结外接框四至点。
+           因果：分段把凹侧波浪填平 → 面积不降反升 → 回正系数 d<0 = 全体向内收 →
+           极值点跟着收，摆正框缩 1.3px（leather2#3 实测）。向内收必然缩框，所以
+           d<0 时冻结四至（面积误差由其余点吸收）；d>0 向外扩不缩框、且四点矩形
+           （锯齿矩形断言 2.4）全靠全体移动补面积，绝不能冻结。 */
+        const aNow = Math.abs(signedAreaOf(out));
+        const inward = aNow > target;
+        let frozen: Uint8Array | undefined;
+        if (inward) {
+            const m = out.length;
+            let eMinX = 0, eMaxX = 0, eMinY = 0, eMaxY = 0;
+            for (let i = 1; i < m; i++) {
+                if (out[i].x < out[eMinX].x) eMinX = i;
+                if (out[i].x > out[eMaxX].x) eMaxX = i;
+                if (out[i].y < out[eMinY].y) eMinY = i;
+                if (out[i].y > out[eMaxY].y) eMaxY = i;
+            }
+            frozen = new Uint8Array(m);
+            frozen[eMinX] = 1; frozen[eMaxX] = 1; frozen[eMinY] = 1; frozen[eMaxY] = 1;
+        }
+        out = correctArea(out, target, frozen);
+    }
     return out;
 }

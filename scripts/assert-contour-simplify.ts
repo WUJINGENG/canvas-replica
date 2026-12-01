@@ -105,7 +105,11 @@ for (const [i, { img, ring }] of fixture.rings.entries()) {
     const tag = `${img}#${i}`;
     ok(`1.${i}a ${tag} 面积不变（|Δ| ≤ 0.01%）`, Math.abs(da) <= 0.01, `Δ=${da.toFixed(4)}%`);
     ok(`1.${i}b ${tag} 最大偏差 ≤ ε+0.6px`, h <= DEFAULT_SIMPLIFY_PX + 0.6, `h=${h.toFixed(2)}`);
-    ok(`1.${i}c ${tag} 外接框变化 ≤ 1px（远小于 ±3mm）`, Math.abs(b1.L - b0.L) <= 1 && Math.abs(b1.S - b0.S) <= 1, `ΔL=${(b1.L - b0.L).toFixed(2)} ΔS=${(b1.S - b0.S).toFixed(2)}`);
+    /* ★ 2026-12-01 契约基准更新（用户批准：「直边投影到弦，契约换成离拟合几何」）：
+       分段精简把拍照没压平产生的直边弓形拉直，外接框必然按弓高内缩 —— 弓形不是
+       几何、是抠图误差，"离原始像素边界 ≤1px" 的旧基准把误差本身当成了真值。
+       新基准有因果上界：外接框缩水 ≤ 最大偏差 ≤ 拉直判据 ε+0.6（同一条数学链）。 */
+    ok(`1.${i}c ${tag} 外接框变化 ≤ ε+0.6px（拉直因果上界）`, Math.abs(b1.L - b0.L) <= DEFAULT_SIMPLIFY_PX + 0.6 && Math.abs(b1.S - b0.S) <= DEFAULT_SIMPLIFY_PX + 0.6, `ΔL=${(b1.L - b0.L).toFixed(2)} ΔS=${(b1.S - b0.S).toFixed(2)}`);
     ok(`1.${i}d ${tag} 绕向不变`, Math.sign(signedAreaOf(out)) === Math.sign(signedAreaOf(raw)));
     ok(`1.${i}e ${tag} 不含首尾重复点`, !(out[0].x === out[out.length - 1].x && out[0].y === out[out.length - 1].y));
     const rawOpen = raw.slice(0, -1);
@@ -126,7 +130,9 @@ for (const [i, { img, ring }] of fixture.rings.entries()) {
     ok(`1.${i}h ${tag} 行尺寸路径短边变化 ≤ 0.5mm`, Math.abs(row2.short - row0.short) <= 0.5, `ΔS=${(row2.short - row0.short).toFixed(4)}mm`);
     const cal0 = shapeSides(rawOpen, { mmPerPx: LAYOUT_MM_PER_PX, ref });
     const cal2 = shapeSides(out, { mmPerPx: LAYOUT_MM_PER_PX, ref });
-    ok(`1.${i}i ${tag} 校准路径每边变化 ≤ 0.5mm（0.5mm/px）`, Math.abs(cal2.long - cal0.long) <= 0.5 && Math.abs(cal2.short - cal0.short) <= 0.5, `ΔL=${(cal2.long - cal0.long).toFixed(3)} ΔS=${(cal2.short - cal0.short).toFixed(3)}mm`);
+    /* 同上：拉直因果上界 ε+0.6px，换算成 mm = (ε+0.6)×mm/px */
+    const calTol = (DEFAULT_SIMPLIFY_PX + 0.6) * LAYOUT_MM_PER_PX;
+    ok(`1.${i}i ${tag} 校准路径每边变化 ≤ ε+0.6px 换算 mm（拉直因果上界）`, Math.abs(cal2.long - cal0.long) <= calTol && Math.abs(cal2.short - cal0.short) <= calTol, `ΔL=${(cal2.long - cal0.long).toFixed(3)} ΔS=${(cal2.short - cal0.short).toFixed(3)}mm`);
 }
 ok("1.9 锚点合计较旧实现减少 ≥ 75%", total <= OLD_TOTAL * 0.25, `${OLD_TOTAL} → ${total}（−${((1 - total / OLD_TOTAL) * 100).toFixed(1)}%）`);
 ok("1.10 五条交替折角合计比 1px 下降 ≥ 75%", zig2Total <= zig1Total * 0.25, `${zig1Total} → ${zig2Total}`);
@@ -197,6 +203,28 @@ ok("4.7 直线段抖动点去掉", outC.length < curvePts.length && !outC.some((
 ok("4.8 带手柄的点与手柄原样", outC.filter((p) => p.cpIn || p.cpOut).length === 2 && JSON.stringify(outC.find((p) => p.x === 200 && p.y === 100)?.cpIn) === JSON.stringify(h(0, -20)));
 ok("4.9 曲线段端点（与手柄相邻的点）保留", outC.some((p) => p.x === 0 && p.y === 100) && outC.some((p) => p.x === 200 && p.y === 0));
 ok("4.10 只整理指定 id", simplifyContourAnchors([cA], ["zzz"], 1).changed === 0);
+
+/* ── 5 距离判据（2026-12-01 架构收敛：一个判据覆盖共线/台阶/毛刺三类）──
+   mergeCollinear 的判据：点到自己两邻连线的距离 ≤ ε → 删。
+   锁住两侧：浅毛刺/台阶（≤ε）删、真剪口（>ε）留。缺任一条就等于没防住回归。 */
+{
+    // 浅毛刺：100px 长边中间单峰鼓 1.5px（≤ ε=2）→ 距离判据删，只剩首尾
+    const bump: Pt[] = [];
+    for (let x = 0; x <= 100; x += 5) bump.push({ x, y: -1.5 * Math.sin((x / 100) * Math.PI) });
+    const keptBump = simplifyPolyline(bump, 2);
+    ok("5.1 浅毛刺（1.5px ≤ ε）删到只剩首尾", keptBump.length === 2, JSON.stringify(keptBump.map((p) => [p.x, +p.y.toFixed(2)])));
+
+    // 振荡台阶：1.5px 正负交替（每点距邻线 ≤ ε）→ 同样删到只剩首尾
+    const stair: Pt[] = [{ x: 0, y: 0 }];
+    for (let x = 5; x < 100; x += 5) stair.push({ x, y: (x / 5) % 2 === 0 ? -1.5 : 1.5 });
+    stair.push({ x: 100, y: 0 });
+    ok("5.2 振荡台阶（1.5px ≤ ε）删到只剩首尾", simplifyPolyline(stair, 2).length === 2);
+
+    // 真剪口/凸角：峰深 4px（> ε=2）→ 距离判据留得住（这是"不能丢失"的底线）
+    const deep: Pt[] = [];
+    for (let x = 0; x <= 100; x += 5) deep.push({ x, y: -4 * Math.sin((x / 100) * Math.PI) });
+    ok("5.3 真剪口深度（4px > ε）峰点保留", simplifyPolyline(deep, 2).some((p) => p.x === 50));
+}
 
 console.log(`\n轮廓锚点精简：${pass} 通过 / ${fails.length} 失败`);
 for (const f of fails) console.log(`  ✗ ${f}`);

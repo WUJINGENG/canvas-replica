@@ -925,8 +925,8 @@ export function ContourNode({ node }: NodeBodyProps) {
                 {frame.id === activeFrame?.id && list.length && editable ? (
                     <div className="stage-confirm-bar is-inline" {...V}>
                         {/* ★ 2026-11-30 用户：「整理锚点这个 UI 不要了，直接后台默认自动即可」
-                            —— 精简 + 几何拟合已在提取链路（algo/fit.ts）默认跑完，
-                               这里只留锚点数作为结果反馈（拟合生效后应是十几~几十个）。 */}
+                            —— 精简已在提取链路（algo/simplify.ts）默认跑完：自适应 ε 既删像素台阶
+                               又保浅剪口/凸角（单调凸起判据）。这里只留锚点数作为结果反馈。 */}
                         <span className="stage-confirm-text" {...V}>
                             本图 {list.reduce((n, c) => n + (c.points?.length ?? 0) + (c.holes ?? []).reduce((m, h) => m + h.length, 0), 0)} 个锚点
                         </span>

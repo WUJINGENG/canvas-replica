@@ -19070,7 +19070,6 @@ function boxBlurChannel(src, width, height, opts = {}) {
 
 // src/app/editor/business/contour/algo/simplify.ts
 var DEFAULT_SIMPLIFY_PX = 2;
-var COLLINEAR_DEG = 4;
 var segDist = (p, a, b) => {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -19156,6 +19155,86 @@ function simplifyClosed(ring, epsilon) {
   const h2 = simplifyPolyline(rot.slice(j).concat([rot[0]]), epsilon);
   return h1.slice(0, -1).concat(h2.slice(0, -1));
 }
+var CORNER_KEEP_DEG = 30;
+function straightTol(chord, epsilon) {
+  void chord;
+  return epsilon + 0.6;
+}
+function cornerIndices(ring, epsilon) {
+  const n = ring.length;
+  const out = [];
+  if (n < 4) return out;
+  const minEdge = Math.max(4, epsilon);
+  for (let i2 = 0; i2 < n; i2++) {
+    const a = ring[(i2 - 1 + n) % n];
+    const b = ring[i2];
+    const c = ring[(i2 + 1) % n];
+    if (turnDeg(a, b, c) < CORNER_KEEP_DEG) continue;
+    if (Math.hypot(b.x - a.x, b.y - a.y) < minEdge && Math.hypot(c.x - b.x, c.y - b.y) < minEdge) continue;
+    out.push(i2);
+  }
+  return out;
+}
+function simplifyClosedProtected(ring, epsilon) {
+  const coarse = simplifyClosed(ring, epsilon);
+  const n = coarse.length;
+  if (n < 4) return coarse;
+  const cs = cornerIndices(coarse, epsilon);
+  if (cs.length < 2) return coarse;
+  let oMinX = 0, oMaxX = 0, oMinY = 0, oMaxY = 0;
+  for (let i2 = 1; i2 < ring.length; i2++) {
+    if (ring[i2].x < ring[oMinX].x) oMinX = i2;
+    if (ring[i2].x > ring[oMaxX].x) oMaxX = i2;
+    if (ring[i2].y < ring[oMinY].y) oMinY = i2;
+    if (ring[i2].y > ring[oMaxY].y) oMaxY = i2;
+  }
+  const extreme = new Uint8Array(n);
+  for (let i2 = 0; i2 < n; i2++) {
+    const p = coarse[i2];
+    for (const oi of [oMinX, oMaxX, oMinY, oMaxY]) {
+      if (p.x === ring[oi].x && p.y === ring[oi].y) extreme[i2] = 1;
+    }
+  }
+  const keep = new Uint8Array(n);
+  for (const i2 of cs) keep[i2] = 1;
+  keep[0] = 1;
+  for (let s = 0; s < cs.length; s++) {
+    const a = cs[s];
+    const b = cs[(s + 1) % cs.length];
+    const idx = [];
+    if (b > a) {
+      for (let i2 = a; i2 <= b; i2++) idx.push(i2);
+    } else {
+      for (let i2 = a; i2 < n; i2++) idx.push(i2);
+      for (let i2 = 0; i2 <= b; i2++) idx.push(i2);
+    }
+    if (idx.length < 3) continue;
+    const A = coarse[idx[0]];
+    const B = coarse[idx[idx.length - 1]];
+    const dx = B.x - A.x;
+    const dy = B.y - A.y;
+    const chord = Math.hypot(dx, dy);
+    if (!(chord > 8)) {
+      for (const i2 of idx) keep[i2] = 1;
+      continue;
+    }
+    const nx = -dy / chord;
+    const ny = dx / chord;
+    let maxDev = 0;
+    for (let k = 1; k < idx.length - 1; k++) {
+      const p = coarse[idx[k]];
+      const d = Math.abs((p.x - A.x) * nx + (p.y - A.y) * ny);
+      if (d > maxDev) maxDev = d;
+    }
+    if (maxDev > straightTol(chord, epsilon)) {
+      for (let k = 1; k < idx.length - 1; k++) keep[idx[k]] = 1;
+    }
+  }
+  for (let i2 = 0; i2 < n; i2++) if (extreme[i2]) keep[i2] = 1;
+  const out = [];
+  for (let i2 = 0; i2 < n; i2++) if (keep[i2]) out.push({ x: coarse[i2].x, y: coarse[i2].y });
+  return out.length >= 3 ? out : coarse;
+}
 function mergeCollinear(ring, epsilon) {
   const pts = ring.slice();
   let changed = true;
@@ -19165,7 +19244,7 @@ function mergeCollinear(ring, epsilon) {
       const a = pts[(i2 - 1 + pts.length) % pts.length];
       const b = pts[i2];
       const c = pts[(i2 + 1) % pts.length];
-      if (turnDeg(a, b, c) < COLLINEAR_DEG && segDist(b, a, c) <= epsilon) {
+      if (segDist(b, a, c) <= epsilon) {
         pts.splice(i2, 1);
         changed = true;
         i2 -= 1;
@@ -19174,17 +19253,18 @@ function mergeCollinear(ring, epsilon) {
   }
   return pts;
 }
-function correctArea(ring, targetAbsArea) {
+function correctArea(ring, targetAbsArea, keepIdx) {
   let cur = ring;
-  for (let iter = 0; iter < 2; iter++) {
+  for (let iter = 0; iter < 8; iter++) {
     const a = signedAreaOf(cur);
     const per = perimeterOf(cur);
     if (!(per > 0) || a === 0) return cur;
     const d = (targetAbsArea - Math.abs(a)) / per;
-    if (Math.abs(d) < 1e-9) return cur;
+    if (Math.abs(d) < 1e-4) return cur;
     const s = a > 0 ? 1 : -1;
     const n = cur.length;
     cur = cur.map((p, i2) => {
+      if (keepIdx && keepIdx[i2]) return { x: p.x, y: p.y };
       const prev = cur[(i2 - 1 + n) % n];
       const next = cur[(i2 + 1) % n];
       const e1x = p.x - prev.x, e1y = p.y - prev.y, e2x = next.x - p.x, e2y = next.y - p.y;
@@ -19214,11 +19294,32 @@ function simplifyRing(ring, opts = {}) {
   }
   if (pts.length < 4) return pts;
   const target = Math.abs(signedAreaOf(pts));
-  let out = mergeCollinear(simplifyClosed(pts, epsilon), epsilon);
+  const reduced = opts.protectCorners === false ? simplifyClosed(pts, epsilon) : simplifyClosedProtected(pts, epsilon);
+  let out = mergeCollinear(reduced, epsilon);
   if (out.length < 3 || out.length === pts.length) return pts;
   const k = out.findIndex((p) => p.x === pts[0].x && p.y === pts[0].y);
   if (k > 0) out = out.slice(k).concat(out.slice(0, k));
-  if (opts.keepArea !== false) out = correctArea(out, target);
+  if (opts.keepArea !== false) {
+    const aNow = Math.abs(signedAreaOf(out));
+    const inward = aNow > target;
+    let frozen;
+    if (inward) {
+      const m = out.length;
+      let eMinX = 0, eMaxX = 0, eMinY = 0, eMaxY = 0;
+      for (let i2 = 1; i2 < m; i2++) {
+        if (out[i2].x < out[eMinX].x) eMinX = i2;
+        if (out[i2].x > out[eMaxX].x) eMaxX = i2;
+        if (out[i2].y < out[eMinY].y) eMinY = i2;
+        if (out[i2].y > out[eMaxY].y) eMaxY = i2;
+      }
+      frozen = new Uint8Array(m);
+      frozen[eMinX] = 1;
+      frozen[eMaxX] = 1;
+      frozen[eMinY] = 1;
+      frozen[eMaxY] = 1;
+    }
+    out = correctArea(out, target, frozen);
+  }
   return out;
 }
 
@@ -19321,385 +19422,157 @@ function getMinAreaRect(points) {
   return bestRect;
 }
 
-// src/app/editor/business/contour/algo/fit.ts
-var CORNER_DEG = 30;
-var MAX_ARC_SWEEP_DEG = 90;
-var LINE_SLACK = 1.15;
-var ARC_RADIUS_SPREAD = 0.06;
-var ARC_MIN_SWEEP_DEG = 20;
-var finite2 = (v) => {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : 0;
-};
-var dist = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
-function stripClosing(ring) {
-  if (ring.length < 2) return ring.map((p) => ({ x: p.x, y: p.y }));
-  const f2 = ring[0];
-  const l = ring[ring.length - 1];
-  return f2.x === l.x && f2.y === l.y ? ring.slice(0, -1).map((p) => ({ x: p.x, y: p.y })) : ring.map((p) => ({ x: p.x, y: p.y }));
+// src/app/editor/business/contour/algo/bezier-utils.ts
+var HANDLE_EPS = 1e-6;
+function hasHandle(v) {
+  return !!v && Math.hypot(v.x, v.y) > HANDLE_EPS;
 }
-function turnDegAt(a, b, c) {
-  const v1x = b.x - a.x, v1y = b.y - a.y;
-  const v2x = c.x - b.x, v2y = c.y - b.y;
-  const den = Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y);
-  if (!(den > 0)) return 0;
-  return Math.acos(Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / den))) * 180 / Math.PI;
+function smoothToType(smooth) {
+  return smooth ? "smooth" : "corner";
 }
-function segDist2(p, a, b) {
-  const dx = b.x - a.x, dy = b.y - a.y;
-  const len2 = dx * dx + dy * dy;
-  let t2 = len2 > 0 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2 : 0;
-  t2 = Math.max(0, Math.min(1, t2));
-  return Math.hypot(p.x - a.x - t2 * dx, p.y - a.y - t2 * dy);
+function typeToSmooth(t2) {
+  return t2 === "smooth" || t2 === "smooth";
 }
-function findCorners(ring, n) {
-  const raw = [];
-  for (let i2 = 0; i2 < n; i2++) {
-    const a = ring[(i2 - 1 + n) % n];
-    const b = ring[i2];
-    const c = ring[(i2 + 1) % n];
-    const deg = turnDegAt(a, b, c);
-    if (deg > CORNER_DEG) raw.push({ i: i2, deg });
-  }
-  const keep = [];
-  for (let k = 0; k < raw.length; k++) {
-    const cur = raw[k];
-    const prev = raw[k - 1];
-    const adjacent = prev !== void 0 && (cur.i - prev.i + n) % n <= 2;
-    if (adjacent) {
-      const at = keep.length - 1;
-      if (prev && cur.deg > prev.deg) keep[at] = cur.i;
-      continue;
-    }
-    keep.push(cur.i);
-  }
-  return keep;
-}
-function lineError(pts) {
-  if (pts.length < 3) return 0;
-  const a = pts[0];
-  const b = pts[pts.length - 1];
-  if (dist(a, b) < 1e-9) return 0;
-  let m = 0;
-  for (let i2 = 1; i2 < pts.length - 1; i2++) m = Math.max(m, segDist2(pts[i2], a, b));
-  return m;
-}
-function fitCircleLS(pts) {
-  if (pts.length < 3) return null;
-  let Sx = 0, Sy = 0, Sxx = 0, Syy = 0, Sxy = 0;
-  let Sx3 = 0, Sy3 = 0, Sx2y = 0, Sxy2 = 0, Sz = 0;
-  for (const p of pts) {
-    const x2 = p.x, y = p.y, x22 = x2 * x2, y2 = y * y;
-    Sx += x2;
-    Sy += y;
-    Sxx += x22;
-    Syy += y2;
-    Sxy += x2 * y;
-    Sx3 += x22 * x2;
-    Sy3 += y2 * y;
-    Sx2y += x22 * y;
-    Sxy2 += x2 * y2;
-    Sz += x22 + y2;
-  }
-  const m = pts.length;
-  const M = [
-    [Sxx, Sxy, Sx, -(Sx3 + Sxy2)],
-    [Sxy, Syy, Sy, -(Sx2y + Sy3)],
-    [Sx, Sy, m, -Sz]
-  ];
-  const det = (a) => a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
-  const D = det(M);
-  if (!(Math.abs(D) > 1e-9)) return null;
-  const Mx = [[M[0][3], M[0][1], M[0][2]], [M[1][3], M[1][1], M[1][2]], [M[2][3], M[2][1], M[2][2]]];
-  const My = [[M[0][0], M[0][3], M[0][2]], [M[1][0], M[1][3], M[1][2]], [M[2][0], M[2][3], M[2][2]]];
-  const Mz = [[M[0][0], M[0][1], M[0][3]], [M[1][0], M[1][1], M[1][3]], [M[2][0], M[2][1], M[2][3]]];
-  const A = det(Mx) / D, B = det(My) / D, C = det(Mz) / D;
-  const cx = -A / 2, cy = -B / 2;
-  const r2 = cx * cx + cy * cy - C;
-  if (!(r2 > 0)) return null;
-  return { cx, cy, r: Math.sqrt(r2) };
-}
-function circleError(pts, c) {
-  if (pts.length < 3) return null;
-  let err2 = 0;
-  let minR = Infinity;
-  let maxR = -Infinity;
-  for (const p of pts) {
-    const d = Math.hypot(p.x - c.cx, p.y - c.cy);
-    err2 = Math.max(err2, Math.abs(d - c.r));
-    if (d < minR) minR = d;
-    if (d > maxR) maxR = d;
-  }
-  const ang = (p) => Math.atan2(p.y - c.cy, p.x - c.cx);
-  let acc = 0;
-  for (let i2 = 1; i2 < pts.length; i2++) {
-    let d = ang(pts[i2]) - ang(pts[i2 - 1]);
-    while (d > Math.PI) d -= 2 * Math.PI;
-    while (d < -Math.PI) d += 2 * Math.PI;
-    acc += d;
-  }
-  return {
-    err: err2,
-    spread: c.r > 0 ? (maxR - minR) / c.r : 1,
-    sweep: Math.abs(acc),
-    cw: acc < 0
-  };
-}
-function chordParams(pts) {
-  const t2 = [0];
-  for (let i2 = 1; i2 < pts.length; i2++) t2.push(t2[i2 - 1] + dist(pts[i2 - 1], pts[i2]));
-  const total = t2[t2.length - 1] || 1;
-  return t2.map((v) => v / total);
-}
-function fitCubicFixedTangent(pts, t0, t3) {
-  if (pts.length < 2) return null;
-  const p0 = pts[0];
-  const p3 = pts[pts.length - 1];
-  const ts = chordParams(pts);
-  let A11 = 0, A12 = 0, A22 = 0, b1 = 0, b22 = 0;
-  for (let i2 = 1; i2 < pts.length - 1; i2++) {
-    const t2 = ts[i2];
-    const u = 1 - t2;
-    const f1 = 3 * u * u * t2;
-    const f2 = 3 * u * t2 * t2;
-    const v1x = f1 * t0.x, v1y = f1 * t0.y;
-    const v2x = f2 * t3.x, v2y = f2 * t3.y;
-    const bx = pts[i2].x - (u * u * u * p0.x + 3 * u * u * t2 * p0.x + 3 * u * t2 * t2 * p3.x + t2 * t2 * t2 * p3.x);
-    const by = pts[i2].y - (u * u * u * p0.y + 3 * u * u * t2 * p0.y + 3 * u * t2 * t2 * p3.y + t2 * t2 * t2 * p3.y);
-    A11 += v1x * v1x + v1y * v1y;
-    A12 += v1x * v2x + v1y * v2y;
-    A22 += v2x * v2x + v2y * v2y;
-    b1 += v1x * bx + v1y * by;
-    b22 += v2x * bx + v2y * by;
-  }
-  const det = A11 * A22 - A12 * A12;
-  if (!(Math.abs(det) > 1e-12)) return null;
-  let alpha = (b1 * A22 - b22 * A12) / det;
-  let beta = (A11 * b22 - A12 * b1) / det;
-  const chord = dist(p0, p3) || 1;
-  const cap = chord * 0.55;
-  alpha = Math.max(0, Math.min(cap, alpha));
-  beta = Math.max(0, Math.min(cap, beta));
-  const c1 = { x: p0.x + alpha * t0.x, y: p0.y + alpha * t0.y };
-  const c2 = { x: p3.x + beta * t3.x, y: p3.y + beta * t3.y };
-  let err2 = 0;
-  for (let i2 = 1; i2 < pts.length - 1; i2++) err2 = Math.max(err2, dist(bezAt(p0, c1, c2, p3, ts[i2]), pts[i2]));
-  return { p0, c1, c2, p3, err: err2 };
-}
-function bezAt(p0, c1, c2, p3, t2) {
-  const u = 1 - t2;
-  return {
-    x: u * u * u * p0.x + 3 * u * u * t2 * c1.x + 3 * u * t2 * t2 * c2.x + t2 * t2 * t2 * p3.x,
-    y: u * u * u * p0.y + 3 * u * u * t2 * c1.y + 3 * u * t2 * t2 * c2.y + t2 * t2 * t2 * p3.y
-  };
-}
-function tangentAt(pts, i2, k = 2) {
-  const n = pts.length;
-  const a = pts[Math.max(0, i2 - k)];
-  const b = pts[Math.min(n - 1, i2 + k)];
-  const dx = b.x - a.x, dy = b.y - a.y;
-  const l = Math.hypot(dx, dy) || 1;
-  return { x: dx / l, y: dy / l };
-}
-function fitCubicChain(pts, tol, depth = 0) {
-  if (pts.length < 2) return [];
-  const t0 = tangentAt(pts, 0);
-  const t3 = tangentAt(pts, pts.length - 1);
-  const one = fitCubicFixedTangent(pts, t0, t3);
-  if (one && (one.err <= tol || depth >= 4 || pts.length < 6)) {
-    return [{ p0: one.p0, c1: one.c1, c2: one.c2, p3: one.p3 }];
-  }
-  let worst = Math.floor(pts.length / 2);
-  let wm = -1;
-  if (one) {
-    const ts = chordParams(pts);
-    for (let i2 = 1; i2 < pts.length - 1; i2++) {
-      const d = dist(bezAt(one.p0, one.c1, one.c2, one.p3, ts[i2]), pts[i2]);
-      if (d > wm) {
-        wm = d;
-        worst = i2;
-      }
-    }
-  }
-  worst = Math.max(2, Math.min(pts.length - 2, worst));
-  if (pts.length < 5 || worst <= 1 || worst >= pts.length - 1) {
-    if (one) return [{ p0: one.p0, c1: one.c1, c2: one.c2, p3: one.p3 }];
-    return [{ p0: pts[0], c1: pts[0], c2: pts[pts.length - 1], p3: pts[pts.length - 1] }];
-  }
-  const left = fitCubicChain(pts.slice(0, worst + 1), tol, depth + 1);
-  const right = fitCubicChain(pts.slice(worst), tol, depth + 1);
-  return left.concat(right);
-}
-function fitSpan(pts, tol) {
-  const n = pts.length;
-  if (n < 2) return [];
-  const first = pts[0];
-  const last = pts[n - 1];
-  const le = lineError(pts);
-  if (le <= tol * LINE_SLACK) {
-    return [{ kind: "line", err: le, a: { ...first }, b: { ...last } }];
-  }
-  if (n >= 3) {
-    const c = fitCircleLS(pts);
-    if (c) {
-      const ce = circleError(pts, c);
-      const sweepDeg = ce ? ce.sweep * 180 / Math.PI : 0;
-      if (ce && ce.err <= tol && ce.spread <= ARC_RADIUS_SPREAD && sweepDeg >= ARC_MIN_SWEEP_DEG && sweepDeg <= 350) {
-        const a0 = Math.atan2(first.y - c.cy, first.x - c.cx);
-        const a1 = Math.atan2(last.y - c.cy, last.x - c.cx);
-        return [{ kind: "arc", err: ce.err, cx: c.cx, cy: c.cy, r: c.r, a0, a1, cw: ce.cw }];
-      }
-    }
-  }
-  const chain = fitCubicChain(pts, tol);
-  if (chain.length === 0) {
-    return [{ kind: "line", err: le, a: { ...first }, b: { ...last } }];
-  }
-  return [{ kind: "cubic", err: 0, segs: chain }];
-}
-function fitRing(ring, opts = {}) {
-  const tol = Math.max(0.5, finite2(opts.tolPx) || 2);
-  const pts = stripClosing(ring);
-  const n = pts.length;
-  const fallback = () => ({
-    anchors: pts.map((p) => ({ x: p.x, y: p.y, type: "corner" })),
-    arcs: [],
-    maxDeviation: 0,
-    corners: n,
-    isCircle: false
+function toSmoothFlags(points) {
+  return points.map((p) => {
+    if (p.type === "corner") return false;
+    if (typeToSmooth(p.type)) return true;
+    return hasHandle(p.cpIn) || hasHandle(p.cpOut);
   });
-  if (n < 4) return fallback();
-  const whole = fitCircleLS(pts);
-  if (whole) {
-    const we = circleError(pts.concat([pts[0]]), whole);
-    const sweepDeg = we ? we.sweep * 180 / Math.PI : 0;
-    if (we && we.err <= tol && we.spread <= ARC_RADIUS_SPREAD && sweepDeg > 320) {
-      const anchors2 = arcToAnchors(whole.cx, whole.cy, whole.r, 0, Math.PI * 2, false);
-      return {
-        anchors: anchors2,
-        arcs: [{ cx: whole.cx, cy: whole.cy, r: whole.r, a0: 0, a1: Math.PI * 2, cw: !!we.cw, full: true }],
-        maxDeviation: we.err,
-        corners: 0,
-        isCircle: true
-      };
-    }
+}
+function angleBetween(p1, p2) {
+  return Math.atan2(p2.y - p1.y, p2.x - p1.x);
+}
+function normalizeAngle(angle) {
+  while (angle > Math.PI) angle -= 2 * Math.PI;
+  while (angle < -Math.PI) angle += 2 * Math.PI;
+  return angle;
+}
+function generateSmartHandles(point, prev, next, handleLength = 0.3) {
+  const toPrev = { x: prev.x - point.x, y: prev.y - point.y };
+  const toNext = { x: next.x - point.x, y: next.y - point.y };
+  const distPrev = Math.hypot(toPrev.x, toPrev.y);
+  const distNext = Math.hypot(toNext.x, toNext.y);
+  if (distPrev < 1e-3 || distNext < 1e-3) {
+    return {
+      cpIn: { x: 0, y: 0 },
+      cpOut: { x: 0, y: 0 }
+    };
   }
-  const corners = findCorners(pts, n);
-  const cuts = corners.length >= 2 ? corners : [0];
-  const prims = [];
-  for (let s = 0; s < cuts.length; s++) {
-    const from = cuts[s];
-    const to = cuts[(s + 1) % cuts.length];
-    const span = [];
-    if (to > from) {
-      for (let i2 = from; i2 <= to; i2++) span.push(pts[i2]);
-    } else {
-      for (let i2 = from; i2 < n; i2++) span.push(pts[i2]);
-      for (let i2 = 0; i2 <= to; i2++) span.push(pts[i2]);
-    }
-    if (span.length < 2) continue;
-    prims.push(...fitSpan(span, tol));
+  const tangentX = (toNext.x / distNext - toPrev.x / distPrev) / 2;
+  const tangentY = (toNext.y / distNext - toPrev.y / distPrev) / 2;
+  const tangentLen = Math.hypot(tangentX, tangentY);
+  if (tangentLen < 1e-3) {
+    const angle = Math.atan2(toNext.y, toNext.x);
+    const lenIn = distPrev * handleLength;
+    const lenOut = distNext * handleLength;
+    return {
+      cpIn: { x: -Math.cos(angle) * lenIn, y: -Math.sin(angle) * lenIn },
+      cpOut: { x: Math.cos(angle) * lenOut, y: Math.sin(angle) * lenOut }
+    };
   }
-  if (prims.length === 0) return fallback();
-  const anchors = [];
-  const arcs = [];
-  let maxDev = 0;
-  for (const p of prims) {
-    maxDev = Math.max(maxDev, p.err);
-    if (p.kind === "line") {
-      pushAnchor(anchors, p.a, "corner");
-      pushAnchor(anchors, p.b, "corner");
-    } else if (p.kind === "arc") {
-      arcs.push({ cx: p.cx, cy: p.cy, r: p.r, a0: p.a0, a1: p.a1, cw: p.cw, full: false });
-      const seg = arcToAnchors(p.cx, p.cy, p.r, p.a0, p.a1, p.cw);
-      for (const s of seg) pushAnchor(anchors, s, s.type === "corner" ? "corner" : "smooth", s.cpIn, s.cpOut);
-    } else {
-      for (let k = 0; k < p.segs.length; k++) {
-        const s = p.segs[k];
-        if (k === 0) pushAnchor(anchors, s.p0, "corner");
-        const prev = anchors[anchors.length - 1];
-        if (prev && prev.x === s.p0.x && prev.y === s.p0.y) {
-          prev.cpOut = { x: s.c1.x - s.p0.x, y: s.c1.y - s.p0.y };
-          if (prev.cpIn) prev.type = "smooth";
-        }
-        pushAnchor(anchors, s.p3, "smooth", { x: s.c2.x - s.p3.x, y: s.c2.y - s.p3.y }, void 0);
+  const normTangentX = tangentX / tangentLen;
+  const normTangentY = tangentY / tangentLen;
+  const cpInLen = distPrev * handleLength;
+  const cpOutLen = distNext * handleLength;
+  return {
+    cpIn: {
+      x: -normTangentX * cpInLen,
+      y: -normTangentY * cpInLen
+    },
+    cpOut: {
+      x: normTangentX * cpOutLen,
+      y: normTangentY * cpOutLen
+    }
+  };
+}
+function determineAnchorType(prev, current2, next) {
+  const angle1 = angleBetween(prev, current2);
+  const angle2 = angleBetween(current2, next);
+  const angleDiff = Math.abs(normalizeAngle(angle2 - angle1));
+  const angleDegrees = angleDiff * 180 / Math.PI;
+  if (angleDegrees > 150) {
+    return "corner";
+  }
+  if (angleDegrees < 15) {
+    return "symmetric";
+  }
+  return "smooth";
+}
+function convertToBezierPoints(points, autoGenerateHandles = true) {
+  if (points.length < 2) {
+    return points.map((p) => ({
+      x: p.x,
+      y: p.y,
+      type: "corner"
+    }));
+  }
+  return points.map((point, i2) => {
+    const prev = points[(i2 - 1 + points.length) % points.length];
+    const next = points[(i2 + 1) % points.length];
+    const bezierPoint = {
+      x: point.x,
+      y: point.y,
+      type: "corner"
+    };
+    if (autoGenerateHandles) {
+      const type = determineAnchorType(prev, point, next);
+      bezierPoint.type = type;
+      if (type !== "corner") {
+        const handles = generateSmartHandles(point, prev, next);
+        bezierPoint.cpIn = handles.cpIn;
+        bezierPoint.cpOut = handles.cpOut;
       }
     }
-  }
-  const merged = dedupeAnchors(anchors);
-  if (merged.length < 3) return fallback();
-  const cornerCount = merged.filter((a) => a.type === "corner").length;
-  return { anchors: merged, arcs, maxDeviation: maxDev, corners: cornerCount, isCircle: false };
+    return bezierPoint;
+  });
 }
-function pushAnchor(list, p, type, cpIn, cpOut) {
-  const hit = list.find((a) => a.x === p.x && a.y === p.y);
-  if (hit) {
-    if (cpIn && !hit.cpIn) hit.cpIn = cpIn;
-    if (cpOut && !hit.cpOut) hit.cpOut = cpOut;
-    if (hit.type === "corner" && type === "smooth" && (hit.cpIn || hit.cpOut)) hit.type = "smooth";
-    return;
-  }
-  const bp = { x: p.x, y: p.y, type };
-  if (cpIn) bp.cpIn = cpIn;
-  if (cpOut) bp.cpOut = cpOut;
-  list.push(bp);
+function convertToSimplePoints(bezierPoints) {
+  return bezierPoints.map((bp) => ({ x: bp.x, y: bp.y }));
 }
-function dedupeAnchors(list) {
-  const out = [];
-  for (const a of list) {
-    const prev = out[out.length - 1];
-    if (prev && prev.x === a.x && prev.y === a.y) {
-      if (a.cpIn && !prev.cpIn) prev.cpIn = a.cpIn;
-      if (a.cpOut && !prev.cpOut) prev.cpOut = a.cpOut;
-      if (prev.type === "corner" && (prev.cpIn || prev.cpOut)) prev.type = "smooth";
-      continue;
+function subdivideBezierCurve(p0, cp1, cp2, p1, segments = 20) {
+  const points = [];
+  for (let i2 = 0; i2 <= segments; i2++) {
+    const t2 = i2 / segments;
+    const t1 = 1 - t2;
+    const x2 = t1 ** 3 * p0.x + 3 * t1 ** 2 * t2 * cp1.x + 3 * t1 * t2 ** 2 * cp2.x + t2 ** 3 * p1.x;
+    const y = t1 ** 3 * p0.y + 3 * t1 ** 2 * t2 * cp1.y + 3 * t1 * t2 ** 2 * cp2.y + t2 ** 3 * p1.y;
+    points.push({ x: x2, y });
+  }
+  return points;
+}
+function bezierContourToPolyline(contour, segmentsPerCurve = 20) {
+  if (contour.length < 2) {
+    return contour.map((p) => ({ x: p.x, y: p.y }));
+  }
+  const result = [];
+  for (let i2 = 0; i2 < contour.length; i2++) {
+    const curr = contour[i2];
+    const next = contour[(i2 + 1) % contour.length];
+    if (hasHandle(curr.cpOut) || hasHandle(next.cpIn)) {
+      const cp1 = hasHandle(curr.cpOut) ? { x: curr.x + curr.cpOut.x, y: curr.y + curr.cpOut.y } : { x: curr.x, y: curr.y };
+      const cp2 = hasHandle(next.cpIn) ? { x: next.x + next.cpIn.x, y: next.y + next.cpIn.y } : { x: next.x, y: next.y };
+      const subdivided = subdivideBezierCurve(
+        { x: curr.x, y: curr.y },
+        cp1,
+        cp2,
+        { x: next.x, y: next.y },
+        segmentsPerCurve
+      );
+      result.push(...subdivided.slice(0, -1));
+    } else {
+      result.push({ x: curr.x, y: curr.y });
     }
-    out.push({ ...a });
   }
-  if (out.length > 2) {
-    const f2 = out[0], l = out[out.length - 1];
-    if (f2.x === l.x && f2.y === l.y) {
-      if (l.cpOut && !f2.cpOut) f2.cpOut = l.cpOut;
-      if (l.cpIn && !f2.cpIn) f2.cpIn = l.cpIn;
-      out.pop();
-    }
-  }
-  return out;
-}
-function arcToAnchors(cx, cy, r2, a0, a1, cw) {
-  let span = a1 - a0;
-  if (!cw) {
-    while (span < 0) span += 2 * Math.PI;
-  } else {
-    while (span > 0) span -= 2 * Math.PI;
-  }
-  const total = Math.abs(span);
-  if (!(total > 1e-9) || !(r2 > 0)) return [];
-  const dir = span >= 0 ? 1 : -1;
-  const pieces = Math.max(1, Math.ceil(total * 180 / Math.PI / MAX_ARC_SWEEP_DEG));
-  const step = total / pieces * dir;
-  const L = 4 / 3 * Math.tan(Math.abs(step) / 4) * r2;
-  const out = [];
-  for (let i2 = 0; i2 <= pieces; i2++) {
-    const a = a0 + step * i2;
-    const px = cx + r2 * Math.cos(a);
-    const py = cy + r2 * Math.sin(a);
-    const tx = -Math.sin(a) * dir;
-    const ty = Math.cos(a) * dir;
-    const bp = { x: px, y: py, type: "smooth" };
-    if (i2 > 0) bp.cpIn = { x: -tx * L, y: -ty * L };
-    if (i2 < pieces) bp.cpOut = { x: tx * L, y: ty * L };
-    out.push(bp);
-  }
-  return out;
+  return result;
 }
 
 // src/app/editor/business/contour/algo/pathModel.ts
 var KAPPA = 0.5523;
 var COINCIDENCE_EPS = 1e-8;
-var HANDLE_EPS = 1e-6;
-function hasHandle(v) {
-  return !!v && Math.hypot(v.x, v.y) > HANDLE_EPS;
+var HANDLE_EPS2 = 1e-6;
+function hasHandle2(v) {
+  return !!v && Math.hypot(v.x, v.y) > HANDLE_EPS2;
 }
 function isCoincident(a, b) {
   return Math.abs(a.x - b.x) < COINCIDENCE_EPS && Math.abs(a.y - b.y) < COINCIDENCE_EPS;
@@ -19708,8 +19581,8 @@ function anchorsToCommands(anchors, closed2) {
   if (anchors.length === 0) return [];
   const cmds = [{ command: "move-to", params: { x: anchors[0].x, y: anchors[0].y } }];
   const push = (a, b) => {
-    const aOut = hasHandle(a.cpOut);
-    const bIn = hasHandle(b.cpIn);
+    const aOut = hasHandle2(a.cpOut);
+    const bIn = hasHandle2(b.cpIn);
     if (!aOut && !bIn) {
       cmds.push({ command: "line-to", params: { x: b.x, y: b.y } });
       return;
@@ -20039,17 +19912,17 @@ function pairPartsToContours({
           cov = hit / pts.length;
         }
         const pressed = cov >= PAIR_DEFAULTS.minCov;
-        let dist4;
+        let dist3;
         if (pressed) {
-          dist4 = pointInPolygon(center, g.poly) ? 0 : distToPolygon(center, g.poly);
+          dist3 = pointInPolygon(center, g.poly) ? 0 : distToPolygon(center, g.poly);
         } else {
           if (rectToBBoxDist(px, g.bb) > nearTol) return;
-          dist4 = distToPolygon(center, g.poly);
-          if (!(dist4 <= nearTol)) return;
+          dist3 = distToPolygon(center, g.poly);
+          if (!(dist3 <= nearTol)) return;
         }
-        const base = pressed ? 1 - cov : 1 + dist4 / nearTol;
+        const base = pressed ? 1 - cov : 1 + dist3 / nearTol;
         const cost = base + PAIR_DEFAULTS.areaEps * (g.area / maxArea) - PAIR_DEFAULTS.confEps * (part.confidence ?? 0.5) + PAIR_DEFAULTS.idxEps * i2;
-        list.push({ j, cov, dist: dist4, cost });
+        list.push({ j, cov, dist: dist3, cost });
       });
     }
     cand.push(list);
@@ -20367,13 +20240,12 @@ function buildContoursFromMask(job) {
     Number(job.simplifyPx ?? DEFAULT_SIMPLIFY_PX)
   );
   if (groups.length === 0) return [];
-  const tolPx = Number(job.simplifyPx ?? DEFAULT_SIMPLIFY_PX);
   return groups.map((group, idx) => {
     const ext = group.exterior;
     const holes = group.holes;
     const rect = getMinAreaRect(ext);
-    const bezierPts = fitRing(ext, { tolPx }).anchors;
-    const bezierHoles = holes.map((h) => fitRing(h, { tolPx }).anchors);
+    const bezierPts = convertToBezierPoints(ext, false);
+    const bezierHoles = holes.map((h) => convertToBezierPoints(h, false));
     return {
       id: Math.random().toString(36).substring(7),
       label: `\u8F6E\u5ED3 ${idx + 1}`,
@@ -20458,64 +20330,6 @@ function applyPatchItems(jobs, items) {
       })
     };
   });
-}
-
-// src/app/editor/business/contour/algo/bezier-utils.ts
-var HANDLE_EPS2 = 1e-6;
-function hasHandle2(v) {
-  return !!v && Math.hypot(v.x, v.y) > HANDLE_EPS2;
-}
-function smoothToType(smooth) {
-  return smooth ? "smooth" : "corner";
-}
-function typeToSmooth(t2) {
-  return t2 === "smooth" || t2 === "smooth";
-}
-function toSmoothFlags(points) {
-  return points.map((p) => {
-    if (p.type === "corner") return false;
-    if (typeToSmooth(p.type)) return true;
-    return hasHandle2(p.cpIn) || hasHandle2(p.cpOut);
-  });
-}
-function convertToSimplePoints(bezierPoints) {
-  return bezierPoints.map((bp) => ({ x: bp.x, y: bp.y }));
-}
-function subdivideBezierCurve(p0, cp1, cp2, p1, segments = 20) {
-  const points = [];
-  for (let i2 = 0; i2 <= segments; i2++) {
-    const t2 = i2 / segments;
-    const t1 = 1 - t2;
-    const x2 = t1 ** 3 * p0.x + 3 * t1 ** 2 * t2 * cp1.x + 3 * t1 * t2 ** 2 * cp2.x + t2 ** 3 * p1.x;
-    const y = t1 ** 3 * p0.y + 3 * t1 ** 2 * t2 * cp1.y + 3 * t1 * t2 ** 2 * cp2.y + t2 ** 3 * p1.y;
-    points.push({ x: x2, y });
-  }
-  return points;
-}
-function bezierContourToPolyline(contour, segmentsPerCurve = 20) {
-  if (contour.length < 2) {
-    return contour.map((p) => ({ x: p.x, y: p.y }));
-  }
-  const result = [];
-  for (let i2 = 0; i2 < contour.length; i2++) {
-    const curr = contour[i2];
-    const next = contour[(i2 + 1) % contour.length];
-    if (hasHandle2(curr.cpOut) || hasHandle2(next.cpIn)) {
-      const cp1 = hasHandle2(curr.cpOut) ? { x: curr.x + curr.cpOut.x, y: curr.y + curr.cpOut.y } : { x: curr.x, y: curr.y };
-      const cp2 = hasHandle2(next.cpIn) ? { x: next.x + next.cpIn.x, y: next.y + next.cpIn.y } : { x: next.x, y: next.y };
-      const subdivided = subdivideBezierCurve(
-        { x: curr.x, y: curr.y },
-        cp1,
-        cp2,
-        { x: next.x, y: next.y },
-        segmentsPerCurve
-      );
-      result.push(...subdivided.slice(0, -1));
-    } else {
-      result.push({ x: curr.x, y: curr.y });
-    }
-  }
-  return result;
 }
 
 // src/app/editor/business/contour/writeback.ts
@@ -20642,79 +20456,6 @@ function translateContourGeometry(contours2, ids, dx, dy) {
     return withSyncedGeometry(contour, { ...contour, points, holes });
   });
   return changed ? next : contours2;
-}
-function simplifyContourAnchors(contours2, ids, epsilonPx) {
-  const want = ids ? new Set(ids) : null;
-  let before = 0;
-  let after = 0;
-  let changed = 0;
-  let skippedLocked = 0;
-  const next = contours2.map((contour) => {
-    if (want && !want.has(contour.id)) return contour;
-    const points = contour.points ?? [];
-    const holes = contour.holes ?? [];
-    const count = points.length + holes.reduce((n, h) => n + h.length, 0);
-    before += count;
-    if (contour.locked) {
-      skippedLocked += 1;
-      after += count;
-      return contour;
-    }
-    const closed2 = contourIsClosed(contour);
-    const nextPoints = simplifyAnchorList(points, closed2, epsilonPx);
-    const nextHoles = holes.map((h) => simplifyAnchorList(h, true, epsilonPx));
-    const nextCount = nextPoints.length + nextHoles.reduce((n, h) => n + h.length, 0);
-    after += nextCount;
-    if (nextCount === count) return contour;
-    changed += 1;
-    return withSyncedGeometry(contour, { ...contour, points: nextPoints, holes: nextHoles });
-  });
-  return { contours: changed ? next : contours2, before, after, changed, skippedLocked };
-}
-function simplifyAnchorList(list, closed2, epsilonPx) {
-  let pts = list.slice();
-  const dup = closed2 && pts.length > 1 && pts[0].x === pts[pts.length - 1].x && pts[0].y === pts[pts.length - 1].y;
-  if (dup) pts = pts.slice(0, -1);
-  const n = pts.length;
-  if (n < 4) return list.slice();
-  const curvedOut = (p) => hasHandle2(p.cpOut);
-  const curvedIn = (p) => hasHandle2(p.cpIn);
-  const free = pts.map((p, i2) => {
-    if (curvedIn(p) || curvedOut(p)) return false;
-    if (!closed2 && (i2 === 0 || i2 === n - 1)) return false;
-    const prev = pts[(i2 - 1 + n) % n];
-    const next = pts[(i2 + 1) % n];
-    return !curvedOut(prev) && !curvedIn(next);
-  });
-  let out;
-  if (closed2 && free.every(Boolean)) {
-    out = simplifyRing(pts, { epsilon: epsilonPx }).map((p) => ({ x: p.x, y: p.y, type: "corner" }));
-  } else {
-    const start = closed2 ? free.findIndex((f2) => !f2) : 0;
-    const order = Array.from({ length: n }, (_, k) => (start + k) % n);
-    out = [];
-    let run = [pts[order[0]]];
-    const flush = (end) => {
-      run.push(end);
-      const kept = simplifyPolyline(run, epsilonPx);
-      let cursor = 0;
-      for (const q of kept.slice(0, -1)) {
-        while (cursor < run.length && (run[cursor].x !== q.x || run[cursor].y !== q.y)) cursor += 1;
-        out.push(run[Math.min(cursor, run.length - 1)]);
-      }
-      run = [end];
-    };
-    for (let k = 1; k < n; k++) {
-      const p = pts[order[k]];
-      if (free[order[k]]) run.push(p);
-      else flush(p);
-    }
-    if (closed2) flush(pts[order[0]]);
-    else out.push(run[run.length - 1]);
-  }
-  if (out.length >= list.length - (dup ? 1 : 0)) return list.slice();
-  if (dup && out.length) out.push({ ...out[0] });
-  return out;
 }
 
 // src/app/editor/business/contour/render.ts
@@ -21669,7 +21410,7 @@ var import_react2 = __toESM(require_react(), 1);
 var EPS = COINCIDENCE_EPS;
 var SMOOTH_SUM_EPS = 0.5;
 function isSmoothAnchor(a) {
-  if (!hasHandle(a.cpOut) || !hasHandle(a.cpIn)) return false;
+  if (!hasHandle2(a.cpOut) || !hasHandle2(a.cpIn)) return false;
   if (a.smooth !== void 0) return a.smooth;
   return Math.abs(a.cpIn.x + a.cpOut.x) < SMOOTH_SUM_EPS && Math.abs(a.cpIn.y + a.cpOut.y) < SMOOTH_SUM_EPS;
 }
@@ -21679,7 +21420,7 @@ function smoothFlagOf(a) {
 function withSmooth(a, smooth) {
   return a.smooth === void 0 ? a : { ...a, smooth };
 }
-var hasHandle3 = hasHandle;
+var hasHandle3 = hasHandle2;
 var commandsToPathD2 = commandsToPathD;
 function toPenAnchors(anchors) {
   return anchors.map((a) => {
@@ -22007,7 +21748,7 @@ var clone = (pts) => pts.map((p) => {
   if (p.smooth !== void 0) q.smooth = p.smooth;
   return q;
 });
-var dist2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+var dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 var record = (draft, snap) => ({
   undo: [...draft.undo, clone(snap)].slice(-UNDO_LIMIT),
   redo: []
@@ -22069,7 +21810,7 @@ function hitOf(draft, at, zoom) {
 }
 function nearFirstPoint(draft, at, zoom) {
   if (draft.mode !== "draw" || !at || draft.points.length < 2) return false;
-  return dist2(at, draft.points[0]) <= hitRadius(zoom);
+  return dist(at, draft.points[0]) <= hitRadius(zoom);
 }
 function rubberBandPath(draft, zoom) {
   const points = draft.points;
@@ -22260,12 +22001,12 @@ function downDraw(draft, event, ctx) {
     }
     if (mods.mod) return { draft: base };
   }
-  const isDouble = now - draft.lastClickTime < DOUBLE_CLICK_MS && !!draft.lastClickPos && dist2(at, draft.lastClickPos) < screenToUnits(DOUBLE_CLICK_PX, zoom);
+  const isDouble = now - draft.lastClickTime < DOUBLE_CLICK_MS && !!draft.lastClickPos && dist(at, draft.lastClickPos) < screenToUnits(DOUBLE_CLICK_PX, zoom);
   if (isDouble && pts.length > 0) return finishDraw(draft, ctx);
   if (nearFirstPoint(draft, at, zoom)) {
     return { draft: { ...base, dragBefore: clone(pts), drag: { kind: "close", start: at, active: false } } };
   }
-  if (pts.length >= 1 && dist2(at, pts[pts.length - 1]) <= hitRadius(zoom)) {
+  if (pts.length >= 1 && dist(at, pts[pts.length - 1]) <= hitRadius(zoom)) {
     return { draft: { ...base, dragBefore: clone(pts), drag: { kind: "lastOut", index: pts.length - 1, start: at, active: false } } };
   }
   const p = mods.shift && pts.length > 0 ? snap45(pts[pts.length - 1], at) : at;
@@ -22326,7 +22067,7 @@ function downEdit(draft, event, zoom) {
 }
 function dragTo(draft, at, mods, zoom) {
   const d = draft.drag;
-  const moved = dist2(at, d.start);
+  const moved = dist(at, d.start);
   const active = d.active || moved >= screenToUnits(DRAG_THRESHOLD_PX, zoom);
   if (!active) return draft;
   const pts = draft.points;
@@ -25118,14 +24859,14 @@ function roundedCornerCommands(points, closed2, radius) {
 
 // src/app/editor/business/contour/export/geometry.ts
 var EXPORT_SAMPLES_PER_CURVE = 20;
-var finite3 = (v) => {
+var finite2 = (v) => {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
 };
 function outlinePixelsOf(c, samplesPerCurve = EXPORT_SAMPLES_PER_CURVE) {
   const points = c.points ?? [];
   const closed2 = contourIsClosed(c);
-  const r2 = finite3(c.cornerRadius);
+  const r2 = finite2(c.cornerRadius);
   if (r2 > 0 && closed2 && points.length >= 3) {
     const cmds2 = roundedCornerCommands(points, true, r2);
     return sampleCommands(cmds2, samplesPerCurve);
@@ -25179,7 +24920,7 @@ function rectifyPixels(px) {
   if (px.length < 3) return null;
   const rect = minAreaRectRefined(px);
   if (!rect) return null;
-  const rad = finite3(rect.angle) * Math.PI / 180;
+  const rad = finite2(rect.angle) * Math.PI / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
   const rotate = (p) => {
@@ -25208,8 +24949,8 @@ function checkSize(wMm, hMm, ref) {
   return { geomLong, geomShort, refLong, refShort, diffLong, diffShort, longOk, shortOk, ok: longOk && shortOk, from: ref.from };
 }
 function cardSizeRefOf(c) {
-  const w = finite3(c.physicalWidth);
-  const h = finite3(c.physicalHeight);
+  const w = finite2(c.physicalWidth);
+  const h = finite2(c.physicalHeight);
   return w > 0 && h > 0 ? { wMm: w, hMm: h, from: "card" } : null;
 }
 function sizeCheckText(chk) {
@@ -25222,7 +24963,7 @@ function sizeCheckText(chk) {
   return `${head} \u26A0 ${bad.join("\u3001")} mm`;
 }
 function scaleMmPerPxOf(opts, pxLong) {
-  const mmPerPx = finite3(opts.mmPerPx);
+  const mmPerPx = finite2(opts.mmPerPx);
   if (mmPerPx > 0) return { k: mmPerPx, from: "calibration" };
   const ref = opts.ref ?? null;
   if (!ref || !(typeof pxLong === "number" && pxLong > 0)) return null;
@@ -25230,7 +24971,7 @@ function scaleMmPerPxOf(opts, pxLong) {
   return k > 0 ? { k, from: ref.from } : null;
 }
 function inferMmPerPx(c, opts = {}) {
-  if (finite3(opts.mmPerPx) > 0) return finite3(opts.mmPerPx);
+  if (finite2(opts.mmPerPx) > 0) return finite2(opts.mmPerPx);
   const outerPx = outlinePixelsOf(c, opts.samplesPerCurve ?? EXPORT_SAMPLES_PER_CURVE);
   if (outerPx.length < 3) return null;
   const rectified = rectifyPixels(outerPx);
@@ -25244,7 +24985,7 @@ function partShapeOf(c, opts = {}) {
   const outerPx = outlinePixelsOf(c, samplesPerCurve);
   if (outerPx.length < 3) return { ok: false, reason: "noGeometry" };
   const ref = opts.ref === void 0 ? cardSizeRefOf(c) : opts.ref;
-  if (!(finite3(opts.mmPerPx) > 0) && !ref) return { ok: false, reason: "uncalibrated" };
+  if (!(finite2(opts.mmPerPx) > 0) && !ref) return { ok: false, reason: "uncalibrated" };
   const rectified = rectifyPixels(outerPx);
   if (!rectified) return { ok: false, reason: "degenerate" };
   const { rotate, box: rb } = rectified;
@@ -25287,7 +25028,7 @@ function partShapeOf(c, opts = {}) {
   };
 }
 function calibrationOf(c, longMm) {
-  if (!(finite3(longMm) > 0)) return null;
+  if (!(finite2(longMm) > 0)) return null;
   const r2 = rectifyPixels(outlinePixelsOf(c));
   if (!r2) return null;
   const pxLong = Math.max(r2.box.w, r2.box.h);
@@ -28121,7 +27862,7 @@ function dedupeContour(pts) {
   if (out.length > 3 && Math.abs(first[0] - last[0]) <= 1e-6 && Math.abs(first[1] - last[1]) <= 1e-6) out.pop();
   return out.length >= 3 ? out : pts;
 }
-function dist3(a, b) {
+function dist2(a, b) {
   return Math.sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]));
 }
 function contourCenter(c) {
@@ -28161,7 +27902,7 @@ function connectElements(segments, threshold) {
     var selfClosed = false;
     {
       var fe = firstSeg.points[0], le = firstSeg.points[firstSeg.points.length - 1];
-      selfClosed = dist3(fe, le) < 1 || !!firstSeg.selfClosed;
+      selfClosed = dist2(fe, le) < 1 || !!firstSeg.selfClosed;
     }
     var last = contour[contour.length - 1];
     var advanced = true;
@@ -28170,8 +27911,8 @@ function connectElements(segments, threshold) {
       var bestIdx = -1, bestScore = -Infinity, bestReverse = false;
       for (var i2 = 0; i2 < remaining.length; i2++) {
         var e = remaining[i2];
-        var dStart = dist3(e.points[0], last);
-        var dEnd = dist3(e.points[e.points.length - 1], last);
+        var dStart = dist2(e.points[0], last);
+        var dEnd = dist2(e.points[e.points.length - 1], last);
         var dmin = Math.min(dStart, dEnd);
         if (dmin < threshold) {
           var useRev = dEnd < dStart;
@@ -28306,7 +28047,7 @@ function extractGeometry(text) {
   var contours2 = connectElements(segments, 1);
   var closed2 = [];
   contours2.forEach(function(c) {
-    if (c.length >= 3 && (dist3(c[0], c[c.length - 1]) < 5 || c.selfClosed)) closed2.push(c);
+    if (c.length >= 3 && (dist2(c[0], c[c.length - 1]) < 5 || c.selfClosed)) closed2.push(c);
   });
   closed2 = closed2.filter(function(c) {
     var bb = contourBBox(c);
@@ -28366,7 +28107,7 @@ function convertParts(text) {
     if (ownerIndex < 0) {
       var best = -1, bestD = Infinity;
       for (var j = 0; j < geo.closed.length; j++) {
-        var d = dist3([e.x, e.y], contourCenter(geo.closed[j]));
+        var d = dist2([e.x, e.y], contourCenter(geo.closed[j]));
         if (d < bestD) {
           bestD = d;
           best = j;
@@ -31510,18 +31251,6 @@ function ContourNode({ node }) {
     if (!ids.length) return;
     deleteContours(ids);
   };
-  const tidyAnchors = (frame) => {
-    if (!editable) return;
-    const list = frame.contours ?? [];
-    const res = simplifyContourAnchors(list, null, params.simplifyPx);
-    const locked = res.skippedLocked ? ` \xB7 \u8DF3\u8FC7\u9501\u5B9A ${res.skippedLocked} \u6761` : "";
-    if (!res.changed) {
-      setNotice(`\u951A\u70B9\u5DF2\u7ECF\u662F\u7CBE\u7B80\u7684\uFF08\u5171 ${res.before} \u4E2A\uFF09\uFF0C\u4E0D\u7528\u6574\u7406${locked}`);
-      return;
-    }
-    writeFrameContours(frame.id, res.contours);
-    setNotice(`\u5DF2\u6574\u7406 ${res.changed} \u6761\uFF1A\u951A\u70B9 ${res.before} \u2192 ${res.after} \xB7 \u53EF\u64A4\u9500${locked} \xB7 \u5DF2\u6709\u6392\u7248\u9700\u91CD\u6392`);
-  };
   const generateSynthContours = () => {
     if (!editable) return;
     if (underlay) {
@@ -31759,24 +31488,11 @@ function ContourNode({ node }) {
           " \u6761\u5F02\u5E38"
         ] })
       ] }) : null,
-      frame.id === activeFrame?.id && list.length && editable ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "stage-confirm-bar is-inline", ...V, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("span", { className: "stage-confirm-text", ...V, children: [
-          "\u672C\u56FE ",
-          list.reduce((n, c) => n + (c.points?.length ?? 0) + (c.holes ?? []).reduce((m, h) => m + h.length, 0), 0),
-          " \u4E2A\u951A\u70B9"
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-          "button",
-          {
-            type: "button",
-            className: "node-label-btn",
-            title: `\u6309\u300C\u951A\u70B9\u7CBE\u7B80\u5EA6\u300D${params.simplifyPx}px \u53BB\u6389\u591A\u4F59\u951A\u70B9\u3001\u62C9\u76F4\u952F\u9F7F\uFF0C\u9762\u79EF\u4E0D\u53D8\uFF1B\u9501\u5B9A\u7684\u8F6E\u5ED3\u548C\u66F2\u7EBF\u6BB5\u4E0D\u52A8\uFF0C\u53EF\u64A4\u9500`,
-            onClick: () => tidyAnchors(frame),
-            ...V,
-            children: "\u6574\u7406\u951A\u70B9"
-          }
-        )
-      ] }) : null,
+      frame.id === activeFrame?.id && list.length && editable ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "stage-confirm-bar is-inline", ...V, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("span", { className: "stage-confirm-text", ...V, children: [
+        "\u672C\u56FE ",
+        list.reduce((n, c) => n + (c.points?.length ?? 0) + (c.holes ?? []).reduce((m, h) => m + h.length, 0), 0),
+        " \u4E2A\u951A\u70B9"
+      ] }) }) : null,
       list.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "contour-block-empty", ...V, children: frame.status === "failed" ? "\u8FD9\u5F20\u56FE\u63D0\u53D6\u5931\u8D25" : "\u8FD9\u5F20\u56FE\u8FD8\u6CA1\u63D0\u51FA\u8F6E\u5ED3" }) : list.map((c, i2) => {
         const bt = bindText(c, rows);
         const vb = contourThumbViewBox(c);

@@ -334,7 +334,7 @@ export function buildContoursFromMask(job: JobState): ContourData[] {
    *   （simplify.simplifyRing：RDP + 共线合并 + 面积回正）。原来这里的「角点保护平滑」删掉：
    *   默认 30° 时像素台阶 100% 被判角点 → 它从来没生效过；调高后它又会把直边磨圆、面积缩水。
    *
-   * ★ 2026-11-30 试过再叠一层「几何拟合」(algo/fit.ts)，实测**否决并回滚**：
+   * ★ 2026-11-30 试过再叠一层「几何拟合」(algo/fit.ts)，实测**否决并删除**：
    *   真实夹具逐层对照（scripts/diag-real.ts）显示 simplify 之后偏离原始仅 1.9px、
    *   锚点已降到 25~70 个；再走 fit 反而变成偏离 9~40px、锚点涨到 79~288 个，
    *   凸角数虚增（19→86）、面积漂 4%。原因：RDP 留下的角点是**真实特征**（剪口/突出角），
