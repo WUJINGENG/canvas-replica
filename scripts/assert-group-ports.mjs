@@ -21318,12 +21318,17 @@ function createCostProBackend(fetchImpl = fetch) {
       const res = await api("/general-materials");
       return Array.isArray(res?.data?.groups) ? res.data.groups : [];
     },
-    async pullGeneralMaterials() {
+    async listGeneralMaterialSources() {
+      const res = await api("/general-materials/sources");
+      return Array.isArray(res?.data?.sources) ? res.data.sources : [];
+    },
+    async pullGeneralMaterials(scope) {
+      const body = scope?.supplier && scope?.title ? { supplier: scope.supplier, title: scope.title } : void 0;
       const res = await api(
         "/general-materials/pull",
-        { method: "POST" }
+        { method: "POST", ...body ? { body: JSON.stringify(body) } : null }
       );
-      return res?.data ?? { inserted: 0, canvases: 0, canvasesWithRows: 0, sheets: 0, skippedNoIdentity: 0 };
+      return res?.data ?? { inserted: 0, canvases: 0, canvasesWithRows: 0, sheets: 0, skippedNoIdentity: 0, scoped: false };
     },
     async createGeneralMaterial(input) {
       const res = await api("/general-materials", {
@@ -21581,6 +21586,7 @@ function hitRadius(zoom) {
   return screenToUnits(HIT_PX, zoom);
 }
 function hitTest(points, closed2, at, r2, opts = {}) {
+  const base = opts.baseIndex ?? 0;
   let best = null;
   const consider = (hit) => {
     if (hit.dist > r2) return;
@@ -21589,15 +21595,16 @@ function hitTest(points, closed2, at, r2, opts = {}) {
     }
   };
   points.forEach((p, i2) => {
-    if (!opts.handleVisible || opts.handleVisible(i2)) {
+    const gi = base + i2;
+    if (!opts.handleVisible || opts.handleVisible(gi)) {
       for (const side of ["cpOut", "cpIn"]) {
         const v = p[side];
         if (v && hasHandle3(v)) {
-          consider({ kind: "handle", index: i2, side, dist: Math.hypot(at.x - (p.x + v.x), at.y - (p.y + v.y)) });
+          consider({ kind: "handle", index: gi, side, dist: Math.hypot(at.x - (p.x + v.x), at.y - (p.y + v.y)) });
         }
       }
     }
-    consider({ kind: "anchor", index: i2, dist: Math.hypot(at.x - p.x, at.y - p.y) });
+    consider({ kind: "anchor", index: gi, dist: Math.hypot(at.x - p.x, at.y - p.y) });
   });
   if (best || !opts.segments) return best;
   const segs = segmentCount(points.length, closed2);
@@ -21607,7 +21614,7 @@ function hitTest(points, closed2, at, r2, opts = {}) {
       continue;
     }
     const near = nearestOnSegment(points, s, at);
-    consider({ kind: "segment", index: s, t: near.t, dist: near.dist });
+    consider({ kind: "segment", index: base + s, t: near.t, dist: near.dist });
   }
   return best;
 }
@@ -21720,10 +21727,48 @@ var DRAG_THRESHOLD_PX = 3;
 var SNAP_STEP = Math.PI / 4;
 var UNDO_LIMIT = 100;
 var NO_MODS = { shift: false, alt: false, mod: false, space: false };
+function subpathsOf(counts, closed2) {
+  const out = [];
+  let at = 0;
+  for (let i2 = 0; i2 < counts.length; i2++) {
+    const n = counts[i2] ?? 0;
+    if (n <= 0) continue;
+    out.push({ start: at, end: at + n, closed: !!closed2[i2] });
+    at += n;
+  }
+  return out;
+}
+var NO_SUBPATHS = [];
+function subpathIndexOf(subpaths, index) {
+  for (let i2 = 0; i2 < subpaths.length; i2++) {
+    const s = subpaths[i2];
+    if (index >= s.start && index < s.end) return i2;
+  }
+  return -1;
+}
+function remapSubpaths(subpaths, removed) {
+  if (!subpaths.length) return [];
+  const out = [];
+  let at = 0;
+  for (const s of subpaths) {
+    let kept = 0;
+    for (let i2 = s.start; i2 < s.end; i2++) if (!removed.has(i2)) kept++;
+    if (kept > 0) {
+      out.push({ start: at, end: at + kept, closed: s.closed });
+      at += kept;
+    }
+  }
+  return out;
+}
+function subpathRingsOf(points, subpaths, closed2) {
+  if (subpaths.length <= 1) return points.length ? [{ points, closed: closed2 }] : [];
+  return subpaths.map((s) => ({ points: points.slice(s.start, s.end), closed: s.closed }));
+}
 function emptyDraft() {
   return {
     mode: "draw",
     points: [],
+    subpaths: NO_SUBPATHS.slice(),
     closed: false,
     targetId: null,
     selected: [],
@@ -21738,8 +21783,18 @@ function emptyDraft() {
     notice: null
   };
 }
-function editDraft(targetId, points, closed2) {
-  return { ...emptyDraft(), mode: "edit", targetId, points: clone(points), closed: closed2 };
+function editDraft(targetId, points, closed2, holes = []) {
+  const groups = [points, ...holes];
+  const flat = [];
+  for (const g of groups) for (const p of g) flat.push(p);
+  return {
+    ...emptyDraft(),
+    mode: "edit",
+    targetId,
+    points: clone(flat),
+    subpaths: subpathsOf(groups.map((g) => g.length), groups.map(() => true)),
+    closed: closed2
+  };
 }
 var clone = (pts) => pts.map((p) => {
   const q = { x: p.x, y: p.y };
@@ -21784,7 +21839,20 @@ function handleVisible(index, ctx) {
     return true;
   }
   const n = ctx.pointsLength;
-  const adjacent = (s) => index === s - 1 || index === s + 1 || ctx.isClosed && n > 2 && (s === 0 && index === n - 1 || s === n - 1 && index === 0);
+  const sp = ctx.subpaths;
+  const adjacent = (s) => {
+    if (sp && sp.length > 1) {
+      const a = subpathIndexOf(sp, index);
+      const b = subpathIndexOf(sp, s);
+      if (a !== b || a < 0) return false;
+      const range = sp[a];
+      const len = range.end - range.start;
+      const li = index - range.start;
+      const ls = s - range.start;
+      return li === ls - 1 || li === ls + 1 || range.closed && len > 2 && (ls === 0 && li === len - 1 || ls === len - 1 && li === 0);
+    }
+    return index === s - 1 || index === s + 1 || ctx.isClosed && n > 2 && (s === 0 && index === n - 1 || s === n - 1 && index === 0);
+  };
   for (const s of selected) if (adjacent(s)) return true;
   return hover != null && adjacent(hover);
 }
@@ -21799,14 +21867,25 @@ function handleVisibilityOf(draft) {
     hoverIndex,
     draggingIndex,
     pointsLength: draft.points.length,
-    isClosed: draft.closed
+    isClosed: draft.closed,
+    /* 多子路径：相邻必须按环内判（否则外环末点会被当成孔首点的邻居）*/
+    ...draft.subpaths.length > 1 ? { subpaths: draft.subpaths } : null
   });
 }
 function hitOf(draft, at, zoom) {
-  return hitTest(draft.points, draft.closed, at, hitRadius(zoom), {
-    handleVisible: handleVisibilityOf(draft),
-    segments: draft.mode === "edit"
-  });
+  const r2 = hitRadius(zoom);
+  const segments = draft.mode === "edit";
+  const handleVisible2 = handleVisibilityOf(draft);
+  if (draft.subpaths.length <= 1) {
+    return hitTest(draft.points, draft.closed, at, r2, { handleVisible: handleVisible2, segments });
+  }
+  let best = null;
+  for (const s of draft.subpaths) {
+    const ring = draft.points.slice(s.start, s.end);
+    const hit = hitTest(ring, s.closed, at, r2, { handleVisible: handleVisible2, segments, baseIndex: s.start });
+    if (hit && (!best || hit.dist < best.dist)) best = hit;
+  }
+  return best;
 }
 function nearFirstPoint(draft, at, zoom) {
   if (draft.mode !== "draw" || !at || draft.points.length < 2) return false;
@@ -21868,7 +21947,7 @@ function reducePen(draft, event, ctx) {
   switch (event.type) {
     case "beginEdit": {
       const finished = draft.mode === "draw" ? finishDraw(draft, ctx) : { draft };
-      return { ...finished, draft: editDraft(event.targetId, event.points, event.closed) };
+      return { ...finished, draft: editDraft(event.targetId, event.points, event.closed, event.holes ?? []) };
     }
     case "exitEdit":
       return { draft: emptyDraft() };
@@ -21957,15 +22036,41 @@ function redoStep(draft) {
   return { draft: next, persist: persistOf(next) };
 }
 function persistOf(d) {
-  return d.targetId ? { targetId: d.targetId, points: clone(d.points), closed: d.closed } : void 0;
+  if (!d.targetId) return void 0;
+  if (d.subpaths.length > 1) {
+    const groups = d.subpaths.map((s) => clone(d.points.slice(s.start, s.end)));
+    return { targetId: d.targetId, points: groups[0] ?? [], closed: d.closed, holes: groups.slice(1) };
+  }
+  return { targetId: d.targetId, points: clone(d.points), closed: d.closed };
 }
-function commitEdit(draft, before, points, selected) {
+function commitEdit(draft, before, points, selected, subpaths) {
   if (samePoints(before, points)) return { draft: { ...draft, points, selected } };
-  const next = { ...draft, points, selected, ...record(draft, before), notice: null };
+  const next = {
+    ...draft,
+    points,
+    selected,
+    ...subpaths ? { subpaths } : null,
+    ...record(draft, before),
+    notice: null
+  };
   return { draft: next, persist: persistOf(next) };
 }
 function deleteSelected(draft) {
   if (draft.drag || draft.selected.length === 0) return { draft };
+  const drop = new Set(draft.selected);
+  if (draft.subpaths.length > 1) {
+    const need = minAnchors(true);
+    for (const s of draft.subpaths) {
+      let kept = 0;
+      for (let i2 = s.start; i2 < s.end; i2++) if (!drop.has(i2)) kept++;
+      if (kept < need) {
+        return { draft: { ...draft, notice: `\u6BCF\u4E2A\u73AF\u81F3\u5C11\u8981\u4FDD\u7559 ${need} \u4E2A\u70B9` } };
+      }
+    }
+    const points = draft.points.filter((_, i2) => !drop.has(i2)).map((p) => ({ ...p }));
+    const subpaths = remapSubpaths(draft.subpaths, drop);
+    return commitEdit(draft, draft.points, points, [], subpaths);
+  }
   const next = removeAnchors(draft.points, draft.closed, draft.selected);
   if (!next) {
     return { draft: { ...draft, notice: `${draft.closed ? "\u95ED\u5408" : "\u5F00\u653E"}\u8DEF\u5F84\u81F3\u5C11\u8981\u4FDD\u7559 ${minAnchors(draft.closed)} \u4E2A\u70B9` } };
@@ -22231,8 +22336,8 @@ function directionArrowPaths(points, closed2, unitPerScreenPx) {
 
 // src/app/editor/business/pen/PenOverlay.tsx
 var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
-var ANCHOR_R = 5;
-var ANCHOR_R_ACTIVE = 6;
+var ANCHOR_HALF = 3.5;
+var ANCHOR_HALF_ACTIVE = 4.5;
 var HANDLE_R = 3;
 var LINE_W = 1;
 var ZOOM_SMALL = 0.15;
@@ -22242,7 +22347,8 @@ var PenOverlay = (0, import_react2.memo)(function PenOverlay2({ draft, unitPerSc
   if (points.length === 0) return null;
   const small = H > 1 / ZOOM_SMALL ? 0.6 : 1;
   const degraded = points.length > DEGRADE_AT;
-  const pathD = commandsToPathD2(anchorsToCommands2(points, draft.closed), draft.closed);
+  const rings = subpathRingsOf(points, draft.subpaths, draft.closed);
+  const ringDs = rings.map((r2) => commandsToPathD2(anchorsToCommands2(r2.points, r2.closed), r2.closed));
   const zoom = 1 / Math.max(H, 1e-9);
   const band = rubberBandPath(draft, zoom);
   const nearFirst = nearFirstPoint(draft, draft.hover, zoom);
@@ -22251,18 +22357,19 @@ var PenOverlay = (0, import_react2.memo)(function PenOverlay2({ draft, unitPerSc
   const hoverIndex = draft.hoverHit && draft.hoverHit.kind !== "segment" ? draft.hoverHit.index : null;
   const marquee = draft.drag?.kind === "marquee" && draft.drag.active ? draft.drag : null;
   return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("g", { className: "pen-overlay", ...V, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+    ringDs.map((d, i2) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
       "path",
       {
-        d: pathD,
+        d,
         fill: "none",
         stroke: "var(--ink-faint)",
         strokeWidth: LINE_W,
         vectorEffect: "non-scaling-stroke",
         pointerEvents: "none",
         ...V
-      }
-    ),
+      },
+      `ring-${i2}`
+    )),
     band ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
       "path",
       {
@@ -22320,16 +22427,33 @@ var PenOverlay = (0, import_react2.memo)(function PenOverlay2({ draft, unitPerSc
       const selected = selectedSet.has(i2);
       const hovered = hoverIndex === i2;
       const active = selected || hovered;
-      const r2 = (active ? ANCHOR_R_ACTIVE : ANCHOR_R) * small * H;
+      const s = (active ? ANCHOR_HALF_ACTIVE : ANCHOR_HALF) * small * H;
       const isEndpoint = i2 === 0 || i2 === points.length - 1;
       const closingHint = nearFirst && i2 === 0;
-      return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("g", { ...V, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+      const fill = closingHint || selected ? "var(--accent)" : isEndpoint ? "var(--ink-faint)" : "var(--solid)";
+      const smooth = isSmoothAnchor(p);
+      const r2 = closingHint ? s * 1.35 : s;
+      return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("g", { ...V, children: smooth ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
         "circle",
         {
           cx: p.x,
           cy: p.y,
-          r: closingHint ? r2 * 1.35 : r2,
-          fill: closingHint || selected ? "var(--accent)" : isEndpoint ? "var(--ink-faint)" : "var(--solid)",
+          r: r2,
+          fill,
+          stroke: "var(--ink-faint)",
+          strokeWidth: LINE_W,
+          vectorEffect: "non-scaling-stroke",
+          pointerEvents: "none",
+          ...V
+        }
+      ) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+        "rect",
+        {
+          x: p.x - r2,
+          y: p.y - r2,
+          width: r2 * 2,
+          height: r2 * 2,
+          fill,
           stroke: "var(--ink-faint)",
           strokeWidth: LINE_W,
           vectorEffect: "non-scaling-stroke",
@@ -22498,7 +22622,7 @@ function FrameView({
     const ro = new ResizeObserver(measure);
     ro.observe(svg);
     return () => ro.disconnect();
-  }, [frame.imageWidth, frame.imageHeight, height]);
+  }, [frame.imageWidth, frame.imageHeight, height, view?.x, view?.y, view?.w, view?.h]);
   const W = Number(frame.imageWidth) || 0;
   const H = Number(frame.imageHeight) || 0;
   const hasGeometry = W > 0 && H > 0;
@@ -22586,7 +22710,7 @@ function FrameView({
             else pen?.onDown(p, pointerMods(event), unitPerScreenPx);
             return;
           }
-          onPickPoint?.(frame.id, p);
+          onPickPoint?.(frame.id, p, unitPerScreenPx);
         } : void 0,
         onPointerMove: select || pen ? (event) => {
           if (penPointerRef.current !== null && penPointerRef.current !== event.pointerId) return;
@@ -22906,7 +23030,7 @@ function usePenTool({ onCommit, onPersist, editables, preferredEditId }) {
       step({ type: "notice", text: target.blockReason });
       return;
     }
-    step({ type: "beginEdit", targetId: target.id, points: target.points, closed: target.closed });
+    step({ type: "beginEdit", targetId: target.id, points: target.points, closed: target.closed, holes: target.holes });
   };
   return {
     draft,
@@ -23096,10 +23220,24 @@ function commitPenContour(anchors, closed2, opts = {}) {
 function anchorsToContourPoints(anchors) {
   return toBezierPoints(anchors, initialSmoothFlags(anchors));
 }
+function penEditableGeometryOf(c) {
+  return {
+    points: penAnchorsOf(c),
+    holes: (c.holes ?? []).map((h) => anchorsOfPoints(h))
+  };
+}
+function anchorsOfPoints(pts) {
+  const flags = toSmoothFlags(pts);
+  return pts.map((p, i2) => {
+    const a = { x: p.x, y: p.y, smooth: flags[i2] };
+    if (hasHandle3(p.cpIn)) a.cpIn = { x: p.cpIn.x, y: p.cpIn.y };
+    if (hasHandle3(p.cpOut)) a.cpOut = { x: p.cpOut.x, y: p.cpOut.y };
+    return a;
+  });
+}
 function editBlockReason(c) {
   if (!c || !c.id) return "\u6CA1\u6709\u53EF\u7F16\u8F91\u7684\u8F6E\u5ED3";
   if (c.locked) return "\u8FD9\u6761\u8F6E\u5ED3\u5DF2\u9501\u5B9A\uFF0C\u89E3\u9501\u540E\u624D\u80FD\u7F16\u8F91\u951A\u70B9";
-  if ((c.holes?.length ?? 0) > 0) return "\u5E26\u5B54\u7684\u8F6E\u5ED3\u6682\u4E0D\u80FD\u7F16\u8F91\u951A\u70B9";
   if (c.isBoolGroup || c.parentGroupId) return "\u5E03\u5C14\u7EC4\u91CC\u7684\u8F6E\u5ED3\u6682\u4E0D\u80FD\u7F16\u8F91\u951A\u70B9";
   if ((c.points?.length ?? 0) < 2) return "\u8FD9\u6761\u8F6E\u5ED3\u70B9\u6570\u4E0D\u8DB3\uFF0C\u4E0D\u80FD\u7F16\u8F91";
   return null;
@@ -23551,6 +23689,7 @@ function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose, activ
   const [dragOffset, setDragOffset] = (0, import_react8.useState)(null);
   const [confirmCleanup, setConfirmCleanup] = (0, import_react8.useState)(false);
   const [sizeDraft, setSizeDraft] = (0, import_react8.useState)({ widthMm: "", heightMm: "" });
+  const [spreadDraft, setSpreadDraft] = (0, import_react8.useState)("");
   const scale = Number(mmPerPx) || 0;
   const sizeHint = scale > 0 ? "\u5BBD\u9AD8\u5355\u4F4D mm\uFF1B\u70B9\u4E00\u4E0B\u753B\u5E03\u6309\u8FD9\u4E2A\u5C3A\u5BF8\u653E\u7F6E\uFF0C\u62D6\u62FD\u4ECD\u6309\u62D6\u51FA\u7684\u5927\u5C0F" : "\u5148\u6821\u51C6\u672C\u56FE\uFF0C\u6216\u7ED9\u5DF2\u6709\u8F6E\u5ED3\u53C2\u8003\u5C3A\u5BF8\uFF0C\u624D\u80FD\u6309\u6BEB\u7C73\u8F93\u5165";
   (0, import_react8.useEffect)(() => {
@@ -23783,6 +23922,17 @@ function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose, activ
     if (!box) return null;
     return { widthMm: (box.w * scale).toFixed(1), heightMm: (box.h * scale).toFixed(1) };
   })();
+  const commitSpread = () => {
+    const mm = Number(spreadDraft);
+    if (!Number.isFinite(mm) || mm === 0) {
+      setSpreadDraft("");
+      return;
+    }
+    const id = selectedContours.length === 1 ? selectedContours[0]?.id : "";
+    if (!id || !(scale > 0) || !editable) return;
+    actions?.onSpread?.(id, mm);
+    setSpreadDraft("");
+  };
   const contextChrome = (() => {
     if (pen.tool !== "select" || !selectedContours.length) return null;
     const ids = selectedContours.map((contour) => contour.id);
@@ -23821,7 +23971,32 @@ function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose, activ
               },
               onCommit: resizeSelected
             }
-          ) : null
+          ) : null,
+          selectedSize ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("label", { className: "stage-chrome-size", title: "\u4ECE\u8F6E\u5ED3\u4E2D\u6BB5\u5207\u5F00\uFF0C\u52A0\u957F\u6216\u7F29\u77ED\uFF08\u6B63\u6570\u52A0\u957F\u3001\u8D1F\u6570\u7F29\u77ED\uFF09\uFF1B\u526A\u53E3\u548C\u51F8\u89D2\u53EA\u5E73\u79FB\u4E0D\u53D8\u5F62", ...V, children: [
+            "\u4E2D\u6BB5",
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+              "input",
+              {
+                type: "number",
+                step: "0.1",
+                inputMode: "decimal",
+                value: spreadDraft,
+                disabled: !editable || !(scale > 0) || !actions?.onSpread,
+                placeholder: "\xB1mm",
+                "aria-label": "\u4E2D\u6BB5\u52A0\u51CF\uFF08\u6BEB\u7C73\uFF09",
+                onPointerDown: (event) => event.stopPropagation(),
+                onChange: (event) => setSpreadDraft(event.target.value),
+                onBlur: commitSpread,
+                onKeyDown: (event) => {
+                  if (event.key === "Enter") {
+                    commitSpread();
+                    event.target.blur();
+                  }
+                },
+                ...V
+              }
+            )
+          ] }) : null
         ] }),
         actions: [
           {
@@ -25382,19 +25557,8 @@ function nearestOnContour(points, x2, y, closed2) {
   }
   return best;
 }
-function alignContourToEdge(points, prevRect, a, b) {
-  if (points.length < 2) return null;
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  if (Math.hypot(dx, dy) < 1e-9) return null;
-  const angle = Math.atan2(dy, dx);
-  const snapAngle = Math.round(angle / (Math.PI / 2)) * (Math.PI / 2);
-  const rotationNeeded = snapAngle - angle;
-  const cos = Math.cos(rotationNeeded);
-  const sin = Math.sin(rotationNeeded);
-  const cx = Number(prevRect?.cx) || 0;
-  const cy = Number(prevRect?.cy) || 0;
-  const rotated = points.map((p) => {
+function rotateRingAround(points, cx, cy, cos, sin) {
+  return points.map((p) => {
     const nx = p.x - cx;
     const ny = p.y - cy;
     const next = {
@@ -25406,18 +25570,38 @@ function alignContourToEdge(points, prevRect, a, b) {
     if (p.cpOut) next.cpOut = { x: p.cpOut.x * cos - p.cpOut.y * sin, y: p.cpOut.x * sin + p.cpOut.y * cos };
     return next;
   });
+}
+function alignContourToEdge(points, prevRect, a, b, holes = []) {
+  if (points.length < 2) return null;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  if (Math.hypot(dx, dy) < 1e-9) return null;
+  const angle = Math.atan2(dy, dx);
+  const snapAngle = Math.round(angle / (Math.PI / 2)) * (Math.PI / 2);
+  const rotationNeeded = snapAngle - angle;
+  const cos = Math.cos(rotationNeeded);
+  const sin = Math.sin(rotationNeeded);
+  const cx = Number(prevRect?.cx) || 0;
+  const cy = Number(prevRect?.cy) || 0;
+  const rotated = rotateRingAround(points, cx, cy, cos, sin);
+  const rotatedHoles = holes.map((h) => rotateRingAround(h, cx, cy, cos, sin));
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  for (const p of rotated) {
-    if (p.x < minX) minX = p.x;
-    if (p.x > maxX) maxX = p.x;
-    if (p.y < minY) minY = p.y;
-    if (p.y > maxY) maxY = p.y;
-  }
+  const visit = (list) => {
+    for (const p of list) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+  };
+  visit(rotated);
+  for (const h of rotatedHoles) visit(h);
   return {
     points: rotated,
+    holes: rotatedHoles,
     rect: { cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, width: maxX - minX, height: maxY - minY, angle: 0 }
   };
 }
@@ -25442,9 +25626,22 @@ function alignContourAtPoint(contour, point, maxDist) {
   const a = points[near.segIndex];
   const b = points[(near.segIndex + 1) % n];
   if (!a || !b) return { ok: false, reason: "degenerate" };
-  const aligned = alignContourToEdge(points, contour.rect, a, b);
+  const aligned = alignContourToEdge(
+    points,
+    contour.rect,
+    a,
+    b,
+    /* 孔一起转 —— 漏转会让孔留在原地、与外轮廓错位（用户点名的"关联"缺陷）*/
+    contour.holes ?? []
+  );
   if (!aligned) return { ok: false, reason: "degenerate" };
-  const next = withSyncedGeometry(contour, { ...contour, points: aligned.points, rect: aligned.rect });
+  const next = withSyncedGeometry(contour, {
+    ...contour,
+    points: aligned.points,
+    /* 孔也写回（长度与入参一致；有孔才有内容）*/
+    ...aligned.holes.length ? { holes: aligned.holes } : null,
+    rect: aligned.rect
+  });
   const rotationDeg = Math.abs(Math.atan2(b.y - a.y, b.x - a.x) / (Math.PI / 180));
   const snapped = Math.round(rotationDeg / 90) * 90;
   return { ok: true, contour: next, rotationDeg: Number((rotationDeg - snapped).toFixed(3)) };
@@ -29161,6 +29358,157 @@ function removeContours(contours2, ids, activeContourId) {
   return { contours: next, activeContourId: fallback ? fallback.id : null };
 }
 
+// src/app/editor/business/contour/algo/spread.ts
+function cutLineHits(points, along, offset) {
+  const n = points.length;
+  if (n < 3) return [];
+  const uOf = (p) => p.x * along.x + p.y * along.y;
+  const hits = [];
+  for (let i2 = 0; i2 < n; i2++) {
+    const a = points[i2];
+    const b = points[(i2 + 1) % n];
+    const ua = uOf(a);
+    const ub = uOf(b);
+    if (ua === ub) continue;
+    if ((ua - offset) * (ub - offset) > 0) continue;
+    const t2 = (offset - ua) / (ub - ua);
+    if (!(t2 >= 0 && t2 <= 1)) continue;
+    if (t2 === 0) continue;
+    hits.push({ seg: i2, t: t2, x: a.x + (b.x - a.x) * t2, y: a.y + (b.y - a.y) * t2 });
+  }
+  return hits;
+}
+function splitByCut(points, hits, along, offset) {
+  const n = points.length;
+  const uOf = (p) => p.x * along.x + p.y * along.y;
+  const sorted = [...hits].sort((a, b) => a.seg - b.seg || a.t - b.t);
+  if (sorted.length < 2) return { low: [], high: [] };
+  const low = [];
+  const high = [];
+  const first = sorted[0];
+  let bucket = uOf(points[first.seg]) <= offset ? low : high;
+  low.push({ x: first.x, y: first.y });
+  high.push({ x: first.x, y: first.y });
+  let hitIdx = 0;
+  for (let step = 1; step <= n; step++) {
+    const i2 = (first.seg + step) % n;
+    const p = points[i2];
+    const nextHit = sorted[hitIdx + 1];
+    if (nextHit && nextHit.seg === (i2 - 1 + n) % n) {
+      bucket.push({ x: nextHit.x, y: nextHit.y });
+      bucket = bucket === low ? high : low;
+      bucket.push({ x: nextHit.x, y: nextHit.y });
+      hitIdx += 1;
+    }
+    bucket.push({ x: p.x, y: p.y });
+  }
+  return { low, high };
+}
+function longAxisOf(points) {
+  const rect = minAreaRectRefined(points);
+  if (!rect) return null;
+  const rad = rect.angle * Math.PI / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const longIsX = rect.width >= rect.height;
+  const along = longIsX ? { x: cos, y: sin } : { x: -sin, y: cos };
+  let uMin = Infinity;
+  let uMax = -Infinity;
+  for (const p of points) {
+    const u = p.x * along.x + p.y * along.y;
+    if (u < uMin) uMin = u;
+    if (u > uMax) uMax = u;
+  }
+  return { along, longLen: Math.max(rect.width, rect.height), mid: (uMin + uMax) / 2 };
+}
+var FEATURE_EDGE_RATIO = 0.15;
+var FEATURE_TURN_DEG = 30;
+function isSafeCut(points, hits, along, longLen) {
+  if (hits.length < 2) return false;
+  const n = points.length;
+  const minFeatureLen = longLen * FEATURE_EDGE_RATIO;
+  const turnAt = (i2) => {
+    const a = points[(i2 - 1 + n) % n];
+    const b = points[i2];
+    const c = points[(i2 + 1) % n];
+    const v1x = b.x - a.x, v1y = b.y - a.y;
+    const v2x = c.x - b.x, v2y = c.y - b.y;
+    const den = Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y);
+    if (!(den > 1e-12)) return 0;
+    const cosv = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / den));
+    return Math.acos(cosv) * 180 / Math.PI;
+  };
+  for (const h of hits) {
+    const a = points[h.seg];
+    const b = points[(h.seg + 1) % n];
+    const edgeLen = Math.hypot(b.x - a.x, b.y - a.y);
+    if (edgeLen >= minFeatureLen) continue;
+    if (turnAt(h.seg) >= FEATURE_TURN_DEG && turnAt((h.seg + 1) % n) >= FEATURE_TURN_DEG) return false;
+  }
+  void along;
+  return true;
+}
+function findSafeOffset(points, along, mid, longLen) {
+  const step = Math.max(longLen * 5e-3, 0.5);
+  for (let i2 = 0; i2 <= 200; i2++) {
+    const k = i2 === 0 ? 0 : Math.ceil(i2 / 2) * (i2 % 2 === 1 ? 1 : -1);
+    const offset = mid + k * step;
+    const hits = cutLineHits(points, along, offset);
+    if (isSafeCut(points, hits, along, longLen)) return { offset, hits };
+  }
+  return null;
+}
+function spreadContour(points, deltaPx) {
+  if (points.length < 4) return null;
+  if (!Number.isFinite(deltaPx) || deltaPx === 0) return points.map((p) => ({ x: p.x, y: p.y }));
+  const rect = minAreaRectRefined(points);
+  if (!rect) return null;
+  const rad = rect.angle * Math.PI / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const longIsX = rect.width >= rect.height;
+  const along = longIsX ? { x: cos, y: sin } : { x: -sin, y: cos };
+  const longLen = Math.max(rect.width, rect.height);
+  const uOf = (p) => p.x * along.x + p.y * along.y;
+  let uMin = Infinity;
+  let uMax = -Infinity;
+  for (const p of points) {
+    const u = uOf(p);
+    if (u < uMin) uMin = u;
+    if (u > uMax) uMax = u;
+  }
+  const mid = (uMin + uMax) / 2;
+  const found = findSafeOffset(points, along, mid, longLen);
+  if (!found) return null;
+  const { offset, hits } = found;
+  const { low, high } = splitByCut(points, hits, along, offset);
+  if (low.length < 3 || high.length < 3) return null;
+  const meanU = (pts) => pts.reduce((n, p) => n + uOf(p), 0) / Math.max(1, pts.length);
+  const lowSide = meanU(low) <= meanU(high) ? low : high;
+  const highSide = lowSide === low ? high : low;
+  const half = deltaPx / 2;
+  const shift = (p, d) => ({ x: p.x + along.x * d, y: p.y + along.y * d });
+  const movedLow = lowSide.map((p) => shift(p, -half));
+  const movedHigh = highSide.map((p) => shift(p, +half));
+  const out = [];
+  for (const p of movedLow) out.push(p);
+  for (let i2 = movedHigh.length - 1; i2 >= 0; i2--) out.push(movedHigh[i2]);
+  const clean = [];
+  for (const p of out) {
+    const last = clean[clean.length - 1];
+    if (last && Math.abs(last.x - p.x) < 1e-9 && Math.abs(last.y - p.y) < 1e-9) continue;
+    clean.push(p);
+  }
+  const firstP = clean[0];
+  const lastP = clean[clean.length - 1];
+  if (firstP && lastP && Math.abs(firstP.x - lastP.x) < 1e-9 && Math.abs(firstP.y - lastP.y) < 1e-9) clean.pop();
+  return clean.length >= 3 ? clean : null;
+}
+function deltaPxOf(deltaMm, mmPerPx) {
+  if (!(mmPerPx > 0) || !Number.isFinite(deltaMm)) return null;
+  return deltaMm / mmPerPx;
+}
+
 // src/app/editor/nodes/table/tableOps.ts
 function writeCards(node, columns, cards, patch = {}) {
   const pp = node.params?.protocolParams ?? {};
@@ -31046,7 +31394,10 @@ function ContourNode({ node }) {
     });
   };
   const penEditables = (0, import_react10.useMemo)(
-    () => frameContours.filter((c) => contourVisible(c)).map((c) => ({ id: c.id, points: penAnchorsOf(c), closed: contourIsClosed(c), blockReason: editBlockReason(c) })),
+    () => frameContours.filter((c) => contourVisible(c)).map((c) => {
+      const geo = penEditableGeometryOf(c);
+      return { id: c.id, points: geo.points, holes: geo.holes, closed: contourIsClosed(c), blockReason: editBlockReason(c) };
+    }),
     [frameContours]
   );
   const pen = usePenTool({
@@ -31059,7 +31410,10 @@ function ContourNode({ node }) {
     onPersist: (result) => {
       if (!activeFrame) return;
       const prevList = activeFrame.contours ?? [];
-      const next = applyContourGeometry(prevList, result.targetId, { points: anchorsToContourPoints(result.points) });
+      const next = applyContourGeometry(prevList, result.targetId, {
+        points: anchorsToContourPoints(result.points),
+        ...result.holes && result.holes.length ? { holes: result.holes.map((h) => anchorsToContourPoints(h)) } : null
+      });
       if (next !== prevList) writeFrameContours(activeFrame.id, next, { activeId: result.targetId });
     },
     editables: penEditables,
@@ -31212,6 +31566,46 @@ function ContourNode({ node }) {
     }
     const next = resizeContourGeometry(frame.contours ?? [], id, wMm, hMm, Number(mmPerPx));
     if (next !== (frame.contours ?? [])) writeFrameContours(frame.id, next, { activeId: id });
+  };
+  const spreadContours = (id, deltaMm) => {
+    if (!id || !Number.isFinite(deltaMm) || deltaMm === 0) return;
+    const frame = frameOfContour(frames, id) ?? activeFrame;
+    if (!frame) return;
+    const cal = Number(frame.calibration?.mmPerPx) || 0;
+    const contour = (frame.contours ?? []).find((item) => item.id === id);
+    const mmPerPx = cal > 0 ? cal : contour ? inferMmPerPx(contour, { mmPerPx: frame.calibration?.mmPerPx, ref: partInputOf(contour).opts.ref ?? null }) : null;
+    if (!(Number(mmPerPx) > 0)) {
+      setNotice("\u8FD8\u4E0D\u80FD\u6309\u6BEB\u7C73\u52A0\u957F\uFF1A\u5148\u6821\u51C6\u672C\u56FE\uFF0C\u6216\u7ED9\u8FD9\u6761\u8F6E\u5ED3\u53C2\u8003\u5C3A\u5BF8");
+      return;
+    }
+    if (!contour) return;
+    const deltaPx = deltaPxOf(deltaMm, Number(mmPerPx));
+    if (deltaPx === null) return;
+    const pts = contour.points ?? [];
+    const spread = spreadContour(pts, deltaPx);
+    if (!spread) {
+      setNotice("\u8FD9\u4E2A\u5F62\u72B6\u627E\u4E0D\u5230\u5408\u9002\u7684\u52A0\u957F\u4F4D\u7F6E\uFF08\u5207\u53E3\u4F1A\u843D\u5728\u526A\u53E3\u6216\u51F8\u89D2\u4E0A\uFF09\uFF0C\u8BF7\u6362\u4E00\u6761\u8F6E\u5ED3\u6216\u5148\u7528\u81EA\u52A8\u62C9\u76F4\u6446\u6B63");
+      return;
+    }
+    const axis = longAxisOf(pts);
+    const holes = contour.holes ?? [];
+    const nextHoles = axis ? holes.map((hole) => {
+      if (!hole.length) return hole;
+      const meanU = hole.reduce((n, p) => n + (p.x * axis.along.x + p.y * axis.along.y), 0) / hole.length;
+      const dir = meanU <= axis.mid ? -1 : 1;
+      const d = deltaPx / 2 * dir;
+      return hole.map((p) => ({ ...p, x: p.x + axis.along.x * d, y: p.y + axis.along.y * d }));
+    }) : holes;
+    const next = applyContourGeometry(frame.contours ?? [], id, {
+      points: spread,
+      ...holes.length ? { holes: nextHoles } : null
+    });
+    if (next !== (frame.contours ?? [])) {
+      writeFrameContours(frame.id, next, { activeId: id });
+      setNotice(`\u5DF2${deltaMm > 0 ? "\u52A0\u957F" : "\u7F29\u77ED"} ${Math.abs(deltaMm)} mm\uFF08\u4ECE\u4E2D\u95F4\u5207\u5F00\uFF0C\u526A\u53E3\u4E0E\u51F8\u89D2\u53EA\u5E73\u79FB\uFF09`);
+    } else {
+      setNotice("\u52A0\u957F\u6CA1\u6709\u4EA7\u751F\u53D8\u5316");
+    }
   };
   const translateContours = (ids, dx, dy) => {
     if (!ids.length || !dx && !dy) return;
@@ -31375,12 +31769,12 @@ function ContourNode({ node }) {
       setBusy(false);
     }
   };
-  const onPickEdge = (frameId, point) => {
+  const onPickEdge = (frameId, point, unitPerScreenPx) => {
     if (!editable) return;
     const frame = frames.find((f2) => f2.id === frameId);
     if (!frame) return;
     const list = frame.contours ?? [];
-    const maxDist = PICK_RADIUS_SCREEN_PX / Math.max(doc.scale || 1, 0.01);
+    const maxDist = PICK_RADIUS_SCREEN_PX * Math.max(unitPerScreenPx, 1e-6);
     let best = null;
     for (const c of list) {
       const near = nearestOnContour(c.points ?? [], point.x, point.y, contourIsClosed(c));
@@ -31953,7 +32347,8 @@ function ContourNode({ node }) {
           onDelete: deleteContours,
           onTranslate: translateContours,
           onCleanup: cleanupAnomalies,
-          onResize: resizeContours
+          onResize: resizeContours,
+          onSpread: spreadContours
         },
         mmPerPx: (() => {
           const cal = Number(activeFrame?.calibration?.mmPerPx) || 0;

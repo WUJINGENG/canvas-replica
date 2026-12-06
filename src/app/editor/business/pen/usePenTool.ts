@@ -37,12 +37,13 @@ import {
 /** 新建载荷 */
 export type PenCommitResult = { points: Anchor[]; closed: boolean };
 /** 回写载荷（编辑态改了哪条轮廓）*/
-export type PenPersistResult = { targetId: string; points: Anchor[]; closed: boolean };
+export type PenPersistResult = { targetId: string; points: Anchor[]; closed: boolean; holes?: Anchor[][] };
 /**
  * 本帧画面上的一条轮廓（编辑态的候选）。
  * blockReason：commitContour.editBlockReason 的结论；null = 能编辑，否则点到它只提示原因。
+ * holes：该轮廓的孔（每条孔一整串锚点）。带孔轮廓现在**可编辑**，孔作为独立子路径进编辑态。
  */
-export type PenEditable = { id: string; points: Anchor[]; closed: boolean; blockReason: string | null };
+export type PenEditable = { id: string; points: Anchor[]; closed: boolean; blockReason: string | null; holes?: Anchor[][] };
 
 export type PenToolOptions = {
     onCommit: (result: PenCommitResult) => void;
@@ -154,7 +155,7 @@ export function usePenTool({ onCommit, onPersist, editables, preferredEditId }: 
             step({ type: "notice", text: target.blockReason });
             return;
         }
-        step({ type: "beginEdit", targetId: target.id, points: target.points, closed: target.closed });
+        step({ type: "beginEdit", targetId: target.id, points: target.points, closed: target.closed, holes: target.holes });
     };
 
     return {

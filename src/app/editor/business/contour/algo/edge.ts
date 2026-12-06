@@ -98,9 +98,31 @@ export function nearestOnContour<T extends AnchorLike>(points: readonly T[], x: 
 }
 
 /**
+ * 刚体旋转一组点（含柄）—— **全项目唯一的画几回转函数**。
+ * 孔也必须走它：拉直只转外环会让孔留在原地 → 孔与外轮廓错位（用户 2026-12-01
+ * 点名的"关联/引用"缺陷）。所以函数做成对任意点集通用，调用方把每个环都传进来。
+ */
+function rotateRingAround<T extends AnchorLike>(points: readonly T[], cx: number, cy: number, cos: number, sin: number): T[] {
+    return points.map((p): T => {
+        const nx = p.x - cx;
+        const ny = p.y - cy;
+        const next: T = {
+            ...p,
+            x: nx * cos - ny * sin + cx,
+            y: nx * sin + ny * cos + cy,
+        };
+        if (p.cpIn) next.cpIn = { x: p.cpIn.x * cos - p.cpIn.y * sin, y: p.cpIn.x * sin + p.cpIn.y * cos };
+        if (p.cpOut) next.cpOut = { x: p.cpOut.x * cos - p.cpOut.y * sin, y: p.cpOut.x * sin + p.cpOut.y * cos };
+        return next;
+    });
+}
+
+/**
  * 轴对齐 —— 把某条边（a→b）转到最近的水平/垂直方向，整条轮廓跟着转。
  *
  * @param prevRect 只用到它的 cx/cy（旋转中心）；缺失就绕原点，**不做兜底**
+ * @param holes 该轮廓的孔 —— 与 points 用**同一个**旋转中心/角度一起转，
+ *              保证多子路径刚体一致（漏转会让孔留在原地，见 rotateRingAround 注释）
  * @returns null = 点集退化（<2 点 或 边长为 0），调用方原样不动
  */
 export function alignContourToEdge<T extends AnchorLike>(
@@ -108,7 +130,12 @@ export function alignContourToEdge<T extends AnchorLike>(
     prevRect: { cx?: number; cy?: number } | null | undefined,
     a: Vec2,
     b: Vec2,
-): { points: T[]; rect: { cx: number; cy: number; width: number; height: number; angle: number } } | null {
+    holes: readonly (readonly T[])[] = [],
+): {
+    points: T[];
+    holes: T[][];
+    rect: { cx: number; cy: number; width: number; height: number; angle: number };
+} | null {
     if (points.length < 2) return null;
     const dx = b.x - a.x;
     const dy = b.y - a.y;
@@ -124,32 +151,28 @@ export function alignContourToEdge<T extends AnchorLike>(
     const cx = Number(prevRect?.cx) || 0;
     const cy = Number(prevRect?.cy) || 0;
 
-    const rotated = points.map((p): T => {
-        const nx = p.x - cx;
-        const ny = p.y - cy;
-        const next: T = {
-            ...p,
-            x: nx * cos - ny * sin + cx,
-            y: nx * sin + ny * cos + cy,
-        };
-        if (p.cpIn) next.cpIn = { x: p.cpIn.x * cos - p.cpIn.y * sin, y: p.cpIn.x * sin + p.cpIn.y * cos };
-        if (p.cpOut) next.cpOut = { x: p.cpOut.x * cos - p.cpOut.y * sin, y: p.cpOut.x * sin + p.cpOut.y * cos };
-        return next;
-    });
+    const rotated = rotateRingAround(points, cx, cy, cos, sin);
+    const rotatedHoles = holes.map((h) => rotateRingAround(h, cx, cy, cos, sin));
 
     // 摆正后的 rect = 轴对齐包围盒（老项目 performAlignment 末尾同口径，angle=0）
+    // ★ 孔也计入包围盒：孔可能凸出在原来的点集之外，漏掉会让 rect 偏小
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
-    for (const p of rotated) {
-        if (p.x < minX) minX = p.x;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.y > maxY) maxY = p.y;
-    }
+    const visit = (list: readonly T[]) => {
+        for (const p of list) {
+            if (p.x < minX) minX = p.x;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.y > maxY) maxY = p.y;
+        }
+    };
+    visit(rotated);
+    for (const h of rotatedHoles) visit(h);
     return {
         points: rotated,
+        holes: rotatedHoles,
         rect: { cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, width: maxX - minX, height: maxY - minY, angle: 0 },
     };
 }

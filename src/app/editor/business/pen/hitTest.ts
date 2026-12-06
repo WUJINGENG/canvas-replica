@@ -36,14 +36,18 @@ export type PenHit =
 /**
  * 鼠标下面是什么。
  * @param r 命中半径（图像单位，= hitRadius(zoom)）
+ * @param opts.baseIndex 本段 points 在**扁平数组**里的起始下标（多子路径按环调用时用）。
+ *        锚点/手柄/线段命中返回的下标都会加上它 —— 否则点孔返回的是"孔内序号"，
+ *        调用方当全局下标用就会误改外环的点。
  */
 export function hitTest(
     points: Anchor[],
     closed: boolean,
     at: Vec2,
     r: number,
-    opts: { handleVisible?: (index: number) => boolean; segments?: boolean } = {},
+    opts: { handleVisible?: (index: number) => boolean; segments?: boolean; baseIndex?: number } = {},
 ): PenHit | null {
+    const base = opts.baseIndex ?? 0;
     let best = null as PenHit | null;
     const consider = (hit: PenHit) => {
         if (hit.dist > r) return;
@@ -53,15 +57,16 @@ export function hitTest(
         }
     };
     points.forEach((p, i) => {
-        if (!opts.handleVisible || opts.handleVisible(i)) {
+        const gi = base + i;
+        if (!opts.handleVisible || opts.handleVisible(gi)) {
             for (const side of ["cpOut", "cpIn"] as const) {
                 const v = p[side];
                 if (v && hasHandle(v)) {
-                    consider({ kind: "handle", index: i, side, dist: Math.hypot(at.x - (p.x + v.x), at.y - (p.y + v.y)) });
+                    consider({ kind: "handle", index: gi, side, dist: Math.hypot(at.x - (p.x + v.x), at.y - (p.y + v.y)) });
                 }
             }
         }
-        consider({ kind: "anchor", index: i, dist: Math.hypot(at.x - p.x, at.y - p.y) });
+        consider({ kind: "anchor", index: gi, dist: Math.hypot(at.x - p.x, at.y - p.y) });
     });
     if (best || !opts.segments) return best;
 
@@ -78,7 +83,7 @@ export function hitTest(
             continue;
         }
         const near = nearestOnSegment(points, s, at);
-        consider({ kind: "segment", index: s, t: near.t, dist: near.dist });
+        consider({ kind: "segment", index: base + s, t: near.t, dist: near.dist });
     }
     return best;
 }

@@ -472,8 +472,18 @@ export interface Backend {
      */
     /** 按画布分组返回 */
     listGeneralMaterials(): Promise<GeneralMaterialGroup[]>;
-    /** 扫全部画布重收人工行（一行都没收到 → 后端 400 且不动库里数据） */
-    pullGeneralMaterials(): Promise<{ inserted: number; canvases: number; canvasesWithRows: number; sheets: number; skippedNoIdentity: number }>;
+    /**
+     * 可拉取的「供应商 + 型号（画布标题）」组合 —— 只列真能拉出人工行的。
+     * 与 pullGeneralMaterials 用后端同一套判定，所以选项里有的点下去一定有结果。
+     */
+    listGeneralMaterialSources(): Promise<GeneralMaterialSource[]>;
+    /**
+     * 拉取人工行。
+     * @param scope 给了 { supplier, title } → **只替换这一组**，其它组一行不动；
+     *              不给 → 全量重收（内部维护用）。
+     * 一行都没收到 → 后端 400 且不动库里数据。
+     */
+    pullGeneralMaterials(scope?: GeneralMaterialScope): Promise<{ inserted: number; canvases: number; canvasesWithRows: number; sheets: number; skippedNoIdentity: number; scoped: boolean; supplier?: string; title?: string }>;
     /** 手工新增一行（source=manual） */
     createGeneralMaterial(input: GeneralMaterialInput): Promise<GeneralMaterialRow>;
     /** 编辑一行（改后转 manual，重新拉取不会冲掉手工修正） */
@@ -513,6 +523,21 @@ export type GeneralMaterialGroup = {
     category: string;
     rows: GeneralMaterialRow[];
 };
+
+/** 可拉取的一个组合（供应商 + 型号）；rowCount = 点下去会收进多少行 */
+export type GeneralMaterialSource = {
+    canvasId: string;
+    /** 型号 = 画布标题（用户手填的那一个） */
+    label: string;
+    supplier: string;
+    productSpec: string;
+    sizeM: number | null;
+    category: string;
+    rowCount: number;
+};
+
+/** 定向拉取的选择：两个一起给才算定向（后端口径：供应商 + 型号共同定键） */
+export type GeneralMaterialScope = { supplier: string; title: string };
 
 /** 新增/修改提交的形状（cells 必给，其余用于归属与展示） */
 export type GeneralMaterialInput = {
@@ -952,6 +977,10 @@ export function createMockBackend(): Backend {
                 g.rows.push(row);
             }
             return [...index.values()];
+        },
+        listGeneralMaterialSources: async () => {
+            /* 离线模式没有画布文档可扫描 → 没有可拉取组合（不编假数据）*/
+            return [];
         },
         pullGeneralMaterials: async () => {
             throw new CanvasApiError("离线模式没有画布可扫描", 400);
@@ -1762,14 +1791,19 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
             const res = await api<{ data?: { groups?: GeneralMaterialGroup[] } }>("/general-materials");
             return Array.isArray(res?.data?.groups) ? res.data.groups : [];
         },
-        async pullGeneralMaterials() {
+        async listGeneralMaterialSources() {
+            const res = await api<{ data?: { sources?: GeneralMaterialSource[] } }>("/general-materials/sources");
+            return Array.isArray(res?.data?.sources) ? res.data.sources : [];
+        },
+        async pullGeneralMaterials(scope?: GeneralMaterialScope) {
             /* 一行都没收到时后端回 400（且不动库里数据）—— requestBase 会把后端原文
                message 抛上来，界面直接显示，不要在这里吞掉 */
-            const res = await api<{ data?: { inserted: number; canvases: number; canvasesWithRows: number; sheets: number; skippedNoIdentity: number } }>(
+            const body = scope?.supplier && scope?.title ? { supplier: scope.supplier, title: scope.title } : undefined;
+            const res = await api<{ data?: { inserted: number; canvases: number; canvasesWithRows: number; sheets: number; skippedNoIdentity: number; scoped: boolean; supplier?: string; title?: string } }>(
                 "/general-materials/pull",
-                { method: "POST" },
+                { method: "POST", ...(body ? { body: JSON.stringify(body) } : null) },
             );
-            return res?.data ?? { inserted: 0, canvases: 0, canvasesWithRows: 0, sheets: 0, skippedNoIdentity: 0 };
+            return res?.data ?? { inserted: 0, canvases: 0, canvasesWithRows: 0, sheets: 0, skippedNoIdentity: 0, scoped: false };
         },
         async createGeneralMaterial(input: GeneralMaterialInput) {
             const res = await api<{ data?: GeneralMaterialRow }>("/general-materials", {

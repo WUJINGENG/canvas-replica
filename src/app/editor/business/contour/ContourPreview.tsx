@@ -135,7 +135,7 @@ export function ContourPreview({
     /** 点一条轮廓 → 上报 id */
     onSelect?: (id: string) => void;
     /** 点画布任意位置 → 上报**哪一帧 + 该帧底图像素坐标**（手动拉直用） */
-    onPickPoint?: (frameId: string, point: { x: number; y: number }) => void;
+    onPickPoint?: (frameId: string, point: { x: number; y: number }, unitPerScreenPx: number) => void;
     /** 选择档：指针与高亮（全屏面板传入；卡片预览不传，行为不变） */
     select?: ContourSelectInteraction | null;
     /**
@@ -204,7 +204,7 @@ function FrameView({
     activeId?: string | null;
     linkedIds?: ReadonlySet<string>;
     onSelect?: (id: string) => void;
-    onPickPoint?: (frameId: string, point: { x: number; y: number }) => void;
+    onPickPoint?: (frameId: string, point: { x: number; y: number }, unitPerScreenPx: number) => void;
     pen?: PenController | null;
     select?: ContourSelectInteraction | null;
     view?: { x: number; y: number; w: number; h: number } | null;
@@ -262,7 +262,12 @@ function FrameView({
      *
      * 为什么必须测量而不能算：viewBox 是图像像素，元素盒子由 CSS 决定，
      * 且 `preserveAspectRatio="xMidYMid meet"` 会留黑边 —— 实际比例只有 CTM 知道。
-     * 依赖里带 W/H：底图尺寸变了，CTM 的缩放比也跟着变。
+     *
+     * ★ 依赖里必须带 view（2026-12-01 实测 bug）：全屏面板滚轮缩放走的是 **viewBox**
+     *   （PenDrawOverlay 自带相机把 view 传进来），**元素盒子尺寸一个字都没变** →
+     *   ResizeObserver 不触发 → unitPerScreenPx 停在"适配视图"那次的旧值。
+     *   结果：放大 3 倍时锚点按旧比例画出 3 倍大（用户截图：曲线边上一串糊成一片）。
+     *   带上 view 后在 viewBox 每次变化时重测，锚点才真正屏幕恒定。
      */
     useEffect(() => {
         const svg = svgRef.current;
@@ -273,7 +278,7 @@ function FrameView({
         const ro = new ResizeObserver(measure);
         ro.observe(svg);
         return () => ro.disconnect();
-    }, [frame.imageWidth, frame.imageHeight, height]);
+    }, [frame.imageWidth, frame.imageHeight, height, view?.x, view?.y, view?.w, view?.h]);
 
     const W = Number(frame.imageWidth) || 0;
     const H = Number(frame.imageHeight) || 0;
@@ -284,7 +289,32 @@ function FrameView({
     const bbox = activeContour ? contourBoundingBox(activeContour, H) : null;
     const baseW = contourBaseWidth(W);
     const [chromeStyle, setChromeStyle] = useState<CSSProperties | undefined>(undefined);
+    const chromeRef = useRef<HTMLDivElement | null>(null);
+    /** 操作栏自身宽度（屏幕像素）。定位时要用它把 left 收敛在容器内 */
+    const [chromeW, setChromeW] = useState(0);
     const drag = select?.dragOffset ?? null;
+
+    /* 操作栏宽度可能随内容变（例如出现「中段」字段）。用 ResizeObserver 跟踪，
+       这是声明式的一路：先量宽度 → 再算位置，不在 ref 里偷偷改样式。
+       ⚠ 依赖里**不能放 chromeStyle**：本 effect 的 setChromeW 会触发 chromeStyle 重算，
+         把 chromeStyle 放进来就成了「算位置 → 重挂观察器 → 再算位置」的自激环。
+         宽度只跟"内容"有关，所以依赖内容（select?.chrome）即可。 */
+    useEffect(() => {
+        const el = chromeRef.current;
+        if (!el) {
+            setChromeW(0);
+            return;
+        }
+        if (typeof ResizeObserver === "undefined") {
+            setChromeW(el.offsetWidth);
+            return;
+        }
+        const measure = () => setChromeW(el.offsetWidth);
+        measure();
+        const ro = new ResizeObserver(measure);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [select?.chrome]);
 
     useLayoutEffect(() => {
         const svg = svgRef.current;
@@ -334,12 +364,22 @@ function FrameView({
         }
         const mid = (minX + maxX) / 2;
         const above = minY >= 36;
+        /* ★ 2026-12-03：整条操作栏不换行（用户要求"条可以长点"）。
+           原来只用 translate(-50%) 绕轮廓中点居中 → 整条变宽后左右对称溢出画面。
+           这里先用已知宽度把中点**收敛**到 [0, 容器宽] 内：
+           贴着轮廓但绝不越界，宁可略偏心也不被裁掉。 */
+        const hostW = wrap.clientWidth || 0;
+        let left = mid;
+        if (hostW > 0 && chromeW > 0) {
+            if (left - chromeW / 2 < 0) left = chromeW / 2;
+            else if (left + chromeW / 2 > hostW) left = hostW - chromeW / 2;
+        }
         setChromeStyle({
-            left: mid,
+            left,
             top: above ? minY : maxY,
             transform: above ? "translate(-50%, calc(-100% - 8px))" : "translate(-50%, 8px)",
         });
-    }, [select, frame.contours, view, drag, height, W]);
+    }, [select, frame.contours, view, drag, height, W, chromeW]);
 
     return (
         <div className="contour-preview-frame single" style={{ height }}>
@@ -394,7 +434,7 @@ function FrameView({
                                       else pen?.onDown(p, pointerMods(event), unitPerScreenPx);
                                       return;
                                   }
-                                  onPickPoint?.(frame.id, p);
+                                  onPickPoint?.(frame.id, p, unitPerScreenPx);
                               }
                             : undefined
                     }
@@ -577,7 +617,7 @@ function FrameView({
                     ) : null}
                 </svg>
                 {select?.chrome && chromeStyle ? (
-                    <div className="contour-preview-chrome" style={chromeStyle}>
+                    <div className="contour-preview-chrome" ref={chromeRef} style={chromeStyle}>
                         {select.chrome}
                     </div>
                 ) : null}

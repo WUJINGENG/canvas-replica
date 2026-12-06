@@ -49,6 +49,15 @@ export type ContourStageActions = {
     onTranslate: (ids: readonly string[], dx: number, dy: number) => void;
     onCleanup: (ids: readonly string[]) => void;
     onResize?: (id: string, wMm: number, hMm: number) => void;
+    /**
+     * 中段加长 / 缩短（cut and spread）—— `deltaMm` 正数加长、负数缩短。
+     * 行业依据见 spread.ts 顶部注释（Wikipedia cut-and-spread + Valentina 源码）。
+     *
+     * ★ 返回一句话给面板显示（成功/失败原因）。
+     *   为什么必须有返回值：本面板是 portal 到 body 的整屏浮层，把卡片整个盖住；
+     *   卡片侧的 setNotice 渲染在卡片底部 —— 用户根本看不见，表现就是"点了完全没反应"。
+     */
+    onSpread?: (id: string, deltaMm: number) => string | null;
 };
 
 type Props = {
@@ -108,6 +117,8 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
     const [dragOffset, setDragOffset] = useState<{ dx: number; dy: number } | null>(null);
     const [confirmCleanup, setConfirmCleanup] = useState(false);
     const [sizeDraft, setSizeDraft] = useState({ widthMm: "", heightMm: "" });
+    /** 中段加减草稿（mm）。空串 = 未改动；失焦/Enter 提交后清空 */
+    const [spreadDraft, setSpreadDraft] = useState("");
     const scale = Number(mmPerPx) || 0;
     const sizeHint = scale > 0
         ? "宽高单位 mm；点一下画布按这个尺寸放置，拖拽仍按拖出的大小"
@@ -392,6 +403,8 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
             if (!box) return null;
             return { widthMm: (box.w * scale).toFixed(1), heightMm: (box.h * scale).toFixed(1) };
         })();
+        /* 中段加减的草稿值交给 ShapeSizeFields 自己管（它是唯一 owner），
+           这里只保留提交后的清空动作。 */
     const contextChrome = (() => {
         if (pen.tool !== "select" || !selectedContours.length) return null;
         const ids = selectedContours.map((contour) => contour.id);
@@ -423,6 +436,24 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                             <ShapeSizeFields
                                 widthMm={selectedSize.widthMm}
                                 heightMm={selectedSize.heightMm}
+                                /* 中段加减（cut and spread，2026-12-03）：作为同一组里的第三个字段，
+                                   不另起容器 —— 否则吃不到 .stage-chrome-size > label 的内层样式，
+                                   会以默认字号渲染并把整行挤出去。 */
+                                spreadMm={spreadDraft}
+                                spreadTitle="从轮廓中段切开，加长或缩短（正数加长、负数缩短）；剪口和凸角只平移不变形"
+                                onSpreadCommit={
+                                    actions?.onSpread
+                                        ? (mm) => {
+                                              const id = selectedContours.length === 1 ? selectedContours[0]?.id : "";
+                                              if (!id) return;
+                                              /* 结果必须反馈到这里（面板自己的提示位）——
+                                                 卡片侧的 setNotice 被本浮层盖住，用户看不见。 */
+                                              const msg = actions.onSpread!(id, mm);
+                                              if (msg) setActionNotice(msg);
+                                              setSpreadDraft("");
+                                          }
+                                        : undefined
+                                }
                                 disabled={!editable || !(scale > 0) || !actions?.onResize}
                                 title={sizeHint}
                                 onChange={() => {}}

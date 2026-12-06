@@ -80,12 +80,25 @@ export function alignContourAtPoint(
     const b = points[(near.segIndex + 1) % n];
     if (!a || !b) return { ok: false, reason: "degenerate" };
 
-    const aligned = alignContourToEdge(points, contour.rect as { cx?: number; cy?: number } | null | undefined, a, b);
+    const aligned = alignContourToEdge(
+        points,
+        contour.rect as { cx?: number; cy?: number } | null | undefined,
+        a,
+        b,
+        /* 孔一起转 —— 漏转会让孔留在原地、与外轮廓错位（用户点名的"关联"缺陷）*/
+        (contour.holes ?? []) as (typeof points)[],
+    );
     if (!aligned) return { ok: false, reason: "degenerate" };
 
     // 写回必须走 withSyncedGeometry（重建 _pathContent），否则"数据直了、画面没直"
     // 泛型已保留点的原类型，这里不需要任何 as 转换
-    const next = withSyncedGeometry(contour, { ...contour, points: aligned.points, rect: aligned.rect });
+    const next = withSyncedGeometry(contour, {
+        ...contour,
+        points: aligned.points,
+        /* 孔也写回（长度与入参一致；有孔才有内容）*/
+        ...(aligned.holes.length ? { holes: aligned.holes } : null),
+        rect: aligned.rect,
+    });
     const rotationDeg = Math.abs(Math.atan2(b.y - a.y, b.x - a.x) / (Math.PI / 180));
     const snapped = Math.round(rotationDeg / 90) * 90;
     return { ok: true, contour: next, rotationDeg: Number((rotationDeg - snapped).toFixed(3)) };

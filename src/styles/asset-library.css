@@ -1240,6 +1240,70 @@
     height: 26px;
 }
 
+/* ── 拉取弹窗（通用物料：选供应商 + 型号，只拉那一组）──
+   为什么用居中遮罩而不是 .cfg-confirm 那种贴着按钮的气泡：
+   这是"必须先做选择才能执行"的前置步骤，属于模态决策；气泡式容易被误当成提示。
+   令牌沿用同文件（--line / --shadow-win / --canvas-param-popover），不写死颜色。 */
+.cfg-modal-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgb(0 0 0 / 0.28);
+}
+.cfg-modal {
+    display: grid;
+    gap: 12px;
+    width: min(420px, calc(100vw - 48px));
+    padding: 16px 18px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--canvas-param-popover);
+    box-shadow: var(--shadow-win);
+    color: var(--ink);
+    font-size: 12.5px;
+}
+.cfg-modal header b {
+    font-size: 13px;
+}
+.cfg-modal-body {
+    display: grid;
+    gap: 10px;
+}
+.cfg-modal footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+/* 一行"标签 + 控件"，与配置区其它表单同构 */
+.cfg-field {
+    display: grid;
+    gap: 4px;
+}
+.cfg-field > span {
+    color: var(--ink-soft);
+    font-size: 12px;
+}
+.cfg-field select {
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: var(--canvas-param-input, var(--solid));
+    color: var(--ink);
+    font-size: 12.5px;
+}
+.cfg-field select:disabled {
+    opacity: 0.55;
+}
+.cfg-hint {
+    margin: 0;
+    color: var(--ink-soft);
+    line-height: 1.6;
+}
+
 /* 保存栏（类别表：整份提交，有暂存时出现）*/
 .cfg-savebar {
     position: sticky;

@@ -31,13 +31,17 @@
  */
 import { memo } from "react";
 import { V } from "@/shared/scopes";
-import { anchorsToCommands, commandsToPathD, hasHandle } from "./geometry";
-import { handleVisibilityOf, nearFirstPoint, rubberBandPath, type PenDraft } from "./draft";
+import { anchorsToCommands, commandsToPathD, hasHandle, isSmoothAnchor } from "./geometry";
+import { handleVisibilityOf, nearFirstPoint, rubberBandPath, subpathRingsOf, type PenDraft } from "./draft";
 import { ARROW_OPACITY, directionArrowPaths } from "./arrows";
 
-/** 锚点半径（源码 L94413-94414：选中/悬停 6，否则 5）*/
-const ANCHOR_R = 5;
-const ANCHOR_R_ACTIVE = 6;
+/**
+ * 锚点半边长（屏幕像素）—— 用户 2026-12-01 实测"锚点太大、曲线边上一串糊成一片"。
+ * 从 5/6（直径 10~12）收到 3.5/4.5（边长 7~9），对齐 Illustrator 的观感；
+ * 乘 `unitPerScreenPx` 后屏幕恒定，缩放不改变手感。
+ */
+const ANCHOR_HALF = 3.5;
+const ANCHOR_HALF_ACTIVE = 4.5;
 /* 命中区不在渲染层：半径是 hitTest.HIT_PX（屏幕像素），渲染只画，不判 */
 const HANDLE_R = 3;
 const LINE_W = 1;
@@ -67,8 +71,11 @@ export const PenOverlay = memo(function PenOverlay({ draft, unitPerScreenPx: H }
     const small = H > 1 / ZOOM_SMALL ? 0.6 : 1; /* zoom<0.15 等价于 H 很大 */
     const degraded = points.length > DEGRADE_AT;
 
-    /* 主路径：与落库用的是同一个 anchorsToCommands（同一份规则，不各算一遍）*/
-    const pathD = commandsToPathD(anchorsToCommands(points, draft.closed), draft.closed);
+    /* 主路径：与落库用的是同一个 anchorsToCommands（同一份规则，不各算一遍）。
+       ★ 多子路径（带孔）必须**一个环一条 path** —— 整串一起画会从外环末点
+         直连到孔首点，出现一条横穿零件的假线。拆环走 draft.subpathRingsOf（唯一出口）。*/
+    const rings = subpathRingsOf(points, draft.subpaths, draft.closed);
+    const ringDs = rings.map((r) => commandsToPathD(anchorsToCommands(r.points, r.closed), r.closed));
 
     const zoom = 1 / Math.max(H, 1e-9);
     /* 橡皮筋线（含"靠近首点吸附成闭合预览"）*/
@@ -83,16 +90,20 @@ export const PenOverlay = memo(function PenOverlay({ draft, unitPerScreenPx: H }
 
     return (
         <g className="pen-overlay" {...V}>
-            {/* vectorEffect=non-scaling-stroke：线宽不随 viewBox 缩放（源码 L94342 同做法）*/}
-            <path
-                d={pathD}
-                fill="none"
-                stroke="var(--ink-faint)"
-                strokeWidth={LINE_W}
-                vectorEffect="non-scaling-stroke"
-                pointerEvents="none"
-                {...V}
-            />
+            {/* vectorEffect=non-scaling-stroke：线宽不随 viewBox 缩放（源码 L94342 同做法）
+                ★ 一个环一条 path：多子路径整串一起画会出现跨环假线（见 ringDs 注释）*/}
+            {ringDs.map((d, i) => (
+                <path
+                    key={`ring-${i}`}
+                    d={d}
+                    fill="none"
+                    stroke="var(--ink-faint)"
+                    strokeWidth={LINE_W}
+                    vectorEffect="non-scaling-stroke"
+                    pointerEvents="none"
+                    {...V}
+                />
+            ))}
 
             {/* 橡皮筋线（源码 L94344 opacity 0.5）*/}
             {band ? (
@@ -152,29 +163,53 @@ export const PenOverlay = memo(function PenOverlay({ draft, unitPerScreenPx: H }
                   })
                 : null}
 
-            {/* ══ 锚点圆圈：无条件绘制 ══ */}
+            {/* ══ 锚点：**按类型分形状**（用户 2026-12-01 对照研森源项目截图定稿）══
+                角点（直线段端点 / 转尖角的点）→ 小方块
+                平滑点（带柄、曲线）            → 圆
+                选中/悬停：accent 实心；端点：ink-faint；普通：solid
+                ⚠ 无条件绘制（源码 L94409 的 points.map 里没有可见性门控，
+                   源项目曾把门控错加到锚点上，导致"进编辑态一个锚点都不显示"）。 */}
             {points.map((p, i) => {
                 const selected = selectedSet.has(i);
                 const hovered = hoverIndex === i;
                 const active = selected || hovered;
-                const r = (active ? ANCHOR_R_ACTIVE : ANCHOR_R) * small * H;
+                /* 边长/半径：屏幕恒定。★ 从 5/6 收到 3.5/4.5 —— 用户实测"锚点太大、
+                   曲线边上一串锚点糊成一片"，改为按行业惯例（Illustrator 锚点约 7~8px 见方）。*/
+                const s = (active ? ANCHOR_HALF_ACTIVE : ANCHOR_HALF) * small * H;
                 const isEndpoint = i === 0 || i === points.length - 1;
                 const closingHint = nearFirst && i === 0;
+                const fill = closingHint || selected ? "var(--accent)" : isEndpoint ? "var(--ink-faint)" : "var(--solid)";
+                /* 平滑点画圆，角点画方块（`smooth` 显式标记优先，其次按两柄几何判 —— 与落库口径同源）*/
+                const smooth = isSmoothAnchor(p);
+                const r = closingHint ? s * 1.35 : s;
                 return (
                     <g key={`anchor-${i}`} {...V}>
-                        <circle
-                            cx={p.x}
-                            cy={p.y}
-                            r={closingHint ? r * 1.35 : r}
-                            fill={
-                                closingHint || selected ? "var(--accent)" : isEndpoint ? "var(--ink-faint)" : "var(--solid)"
-                            }
-                            stroke="var(--ink-faint)"
-                            strokeWidth={LINE_W}
-                            vectorEffect="non-scaling-stroke"
-                            pointerEvents="none"
-                            {...V}
-                        />
+                        {smooth ? (
+                            <circle
+                                cx={p.x}
+                                cy={p.y}
+                                r={r}
+                                fill={fill}
+                                stroke="var(--ink-faint)"
+                                strokeWidth={LINE_W}
+                                vectorEffect="non-scaling-stroke"
+                                pointerEvents="none"
+                                {...V}
+                            />
+                        ) : (
+                            <rect
+                                x={p.x - r}
+                                y={p.y - r}
+                                width={r * 2}
+                                height={r * 2}
+                                fill={fill}
+                                stroke="var(--ink-faint)"
+                                strokeWidth={LINE_W}
+                                vectorEffect="non-scaling-stroke"
+                                pointerEvents="none"
+                                {...V}
+                            />
+                        )}
                     </g>
                 );
             })}

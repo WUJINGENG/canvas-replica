@@ -27,6 +27,19 @@ writeFileSync(
         'export * as D from "../src/app/editor/business/pen/draft";',
     ].join("\n"),
 );
+/* 第二个入口：拉直算法（带孔刚体旋转的断言要用） */
+const ENTRY2 = join(HERE, "_pen-edit-edge.ts");
+const OUT2 = join(HERE, "_pen-edit-edge.mjs");
+writeFileSync(ENTRY2, 'export { alignContourToEdge } from "../src/app/editor/business/contour/algo/edge";');
+try {
+    execFileSync("npx", ["esbuild", ENTRY2, "--bundle", "--platform=node", "--format=esm", `--outfile=${OUT2}`, "--alias:@=./src"], {
+        cwd: ROOT,
+        stdio: "pipe",
+        shell: true,
+    });
+} finally {
+    if (existsSync(ENTRY2)) unlinkSync(ENTRY2);
+}
 try {
     execFileSync("npx", ["esbuild", ENTRY, "--bundle", "--platform=node", "--format=esm", `--outfile=${OUT}`, "--alias:@=./src"], {
         cwd: ROOT,
@@ -38,6 +51,7 @@ try {
 }
 const { G, H, C, W, D } = await import(pathToFileURL(OUT).href);
 if (existsSync(OUT) && !process.env.KEEP_PEN) unlinkSync(OUT);
+/* OUT2（拉直算法）在第六组用到后再删，见文件末尾 */
 
 const results = [];
 let group = "";
@@ -150,7 +164,9 @@ setGroup("三、commitContour");
     const synth = C.commitPenContour([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], true, { label: "侧板", partRowId: "r1" });
     eq(C.editBlockReason(synth), null, "用料表生成的矩形 → 也可编辑");
     ok(/锁定/.test(C.editBlockReason({ ...drawn, locked: true })), "★锁定 → 拒绝并说原因");
-    ok(/孔/.test(C.editBlockReason({ ...drawn, holes: [[{ x: 1, y: 1 }]] })), "★带孔 → 拒绝并说原因");
+    /* 带孔：2026-12-01 起**可编辑**（用户：「孔要动啊，是同一个轮廓」）——
+       孔作为独立子路径进编辑态，见第六组。这里锁住"不再拒绝"。 */
+    eq(C.editBlockReason({ ...drawn, holes: [[{ x: 1, y: 1 }]] }), null, "★带孔 → 可编辑（不再拒绝）");
     ok(/布尔/.test(C.editBlockReason({ ...drawn, isBoolGroup: true })), "布尔组 → 拒绝");
     ok(/布尔/.test(C.editBlockReason({ ...drawn, parentGroupId: "g1" })), "布尔组内子轮廓 → 拒绝");
     /* ★ GB-16 P6：轮廓的 rotation / flip 死字段已删（从来没人写），零件朝向归排版卡（D6 partOverrides）→ 不再据此拦编辑 */
@@ -254,7 +270,42 @@ setGroup("五、自动提取的轮廓");
     eq(C.anchorsToContourPoints([b])[0].type, "corner", "★回写仍是 corner（不按几何改成 smooth）");
 }
 
+/* ══════════════ 六、多子路径（带孔）—— 孔可编辑、孔随外环刚体转动 ══════════════
+   用户 2026-12-01：「孔要动啊，是同一个轮廓」+「不能打补丁，架构好，考虑编辑，关联，引用」。
+   两条必须钉死的因果：
+     · 带孔轮廓**不再被拒绝**编辑（editBlockReason 的"带孔"分支已删）；
+     · 拉直/转正时孔与外环**用同一个旋转中心/角度**，孔不会留在原地（关联不脱钩）。 */
+setGroup("六、多子路径（带孔）");
+{
+    /* 带孔轮廓：外环 4 点 + 一个孔 4 点 */
+    const outer = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }];
+    const hole = [{ x: 30, y: 30 }, { x: 70, y: 30 }, { x: 70, y: 70 }, { x: 30, y: 70 }];
+    eq(C.editBlockReason({ id: "h1", points: outer, holes: [hole] }), null, "★带孔轮廓可编辑（不再整条拒绝）");
+
+    /* 孔也能转成锚点（进编辑态的数据）*/
+    const geo = C.penEditableGeometryOf({ points: outer, holes: [hole] });
+    eq(geo.holes.length, 1, "★孔带进编辑态：1 个孔");
+    eq(geo.holes[0].length, 4, "孔有 4 个锚点");
+
+    /* 拉直：外环与孔同转 —— 用 edge.alignContourToEdge 的 holes 参数 */
+    const E = await import(pathToFileURL(join(HERE, "_pen-edit-edge.mjs")).href);
+    const aligned = E.alignContourToEdge(outer, { cx: 50, cy: 50 }, { x: 0, y: 0 }, { x: 100, y: 10 }, [hole]);
+    ok(!!aligned, "拉直返回结果");
+    eq(aligned.holes.length, 1, "★拉直结果里带孔（不是只有外环）");
+    /* 孔的中心必须与旋转前孔的中心保持同一刚体关系：
+       旋转前孔中心 (50,50) = 旋转中心 → 旋转后仍是 (50,50)。若孔没跟着转，
+       它会留在原坐标，中心也恰好是 (50,50) —— 所以再取一个非中心点验证。 */
+    const holeCornerBefore = hole[0]; // (30,30)
+    const holeCornerAfter = aligned.holes[0][0];
+    const outerCornerAfter = aligned.points[0];
+    /* 刚体不变量：任一孔点到外环第 0 点的距离，旋转前后相等 */
+    const dBefore = Math.hypot(holeCornerBefore.x - outer[0].x, holeCornerBefore.y - outer[0].y);
+    const dAfter = Math.hypot(holeCornerAfter.x - outerCornerAfter.x, holeCornerAfter.y - outerCornerAfter.y);
+    near(dBefore, dAfter, "★刚体不变量：孔点与外环点的距离旋转前后不变（孔跟着转）", 1e-6);
+}
+
 const failed = results.filter((r) => !r.pass);
+if (existsSync(OUT2)) unlinkSync(OUT2);
 let last = "";
 for (const r of results) {
     if (r.group !== last) {

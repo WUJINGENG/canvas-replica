@@ -4930,6 +4930,11 @@ button.bom-alert:disabled {
     border: 1px solid var(--line);
     border-radius: var(--r-md);
     background: var(--canvas-composer-surface, var(--solid));
+    /* ★ 2026-12-03：整条**不换行**（用户明确要求「不要换行，条可以长点」）。
+       宽度由内容决定，靠 ContourPreview 的 chrome 定位逻辑做边缘收敛，
+       保证永远贴着轮廓又不顶出画面 —— 所以这里只锁"不折行"，不设 max-width。 */
+    box-sizing: border-box;
+    flex-wrap: nowrap;
 }
 .stage-context-bar select {
     height: 26px;
@@ -5116,6 +5121,9 @@ button.bom-alert:disabled {
     align-items: center;
     gap: 4px;
     flex: none;
+    /* ★ 2026-12-03：整组**不换行**（用户要求）。三个字段（宽/高/中段）必须并排一行；
+       空间不足由外层 .stage-context-bar 的边缘收敛处理，不在这里折行。 */
+    flex-wrap: nowrap;
 }
 .stage-chrome-size > label {
     display: flex;
@@ -5124,9 +5132,12 @@ button.bom-alert:disabled {
     color: var(--ink-soft);
     font: 500 9.5px/1 var(--font);
     white-space: nowrap;
+    flex: none;
 }
 .stage-chrome-size input {
-    width: 58px;
+    /* 从 58px 收到 52px：三个字段（58+58+58=174 → 52×3=156）省出 18px，
+       让整行在常见宽度下能并排；真放不下时由上面的 flex-wrap 折行，不溢出。 */
+    width: 52px;
     height: 25px;
     padding: 0 6px;
     border: 1px solid var(--line);

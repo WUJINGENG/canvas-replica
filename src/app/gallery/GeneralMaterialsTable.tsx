@@ -12,7 +12,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { V } from "@/shared/scopes";
-import { getBackend, type GeneralMaterialGroup } from "../platform/backend";
+import { getBackend, type GeneralMaterialGroup, type GeneralMaterialSource } from "../platform/backend";
 import { COL, REVIEW_COLUMNS } from "../editor/business/reviewRows";
 import { ConfigShell, Confirm, FilterChip, useSaveState } from "./configUi";
 
@@ -64,15 +64,49 @@ export function GeneralMaterialsTable() {
     }, [group, query]);
     const editingRow = editing && editing.id !== "new" ? group?.rows.find((r) => r.id === editing.id) ?? null : null;
 
+    /* ── 拉取弹窗：选「供应商 + 型号」，只拉这一组（2026-12-03 用户要求）──
+       原来点一下就把所有组全量重写；现在必须先选，选完才拉，其它组一行不动。 */
+    const [pullOpen, setPullOpen] = useState(false);
+    const [sources, setSources] = useState<GeneralMaterialSource[] | null>(null);
+    const [pickSupplier, setPickSupplier] = useState("");
+    const [pickTitle, setPickTitle] = useState("");
+
+    const openPull = useCallback(async () => {
+        setPullOpen(true);
+        setSources(null);
+        setPickSupplier("");
+        setPickTitle("");
+        try {
+            setSources(await getBackend().listGeneralMaterialSources());
+        } catch (e) {
+            setSources([]);
+            setSave({ kind: "error", message: e instanceof Error ? e.message : String(e) });
+        }
+    }, [setSave]);
+
+    /** 供应商候选（去重）*/
+    const supplierOptions = useMemo(() => {
+        const set = new Set<string>();
+        for (const s of sources ?? []) if (s.supplier) set.add(s.supplier);
+        return [...set].sort((a, b) => a.localeCompare(b, "zh-CN"));
+    }, [sources]);
+    /** 选了供应商之后，它的型号候选 */
+    const titleOptions = useMemo(
+        () => (sources ?? []).filter((s) => s.supplier === pickSupplier),
+        [sources, pickSupplier],
+    );
+    const chosen = titleOptions.find((s) => s.label === pickTitle) ?? null;
+
     const onPull = useCallback(async () => {
+        if (!chosen) return;
         setBusy("pull");
         setSave({ kind: "saving" });
         try {
-            const r = await getBackend().pullGeneralMaterials();
+            const r = await getBackend().pullGeneralMaterials({ supplier: chosen.supplier, title: chosen.label });
             await reload();
+            setPullOpen(false);
             setLastPull(
-                `上次拉取：${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })} · ${r.inserted} 行 / ${r.canvasesWithRows} 个画布` +
-                    (r.skippedNoIdentity ? ` · ${r.skippedNoIdentity} 个用料表因画布没供应商跳过` : ""),
+                `上次拉取：${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })} · ${chosen.supplier} / ${chosen.label} · ${r.inserted} 行`,
             );
             setSave({ kind: "saved" });
         } catch (e) {
@@ -80,7 +114,7 @@ export function GeneralMaterialsTable() {
         } finally {
             setBusy("");
         }
-    }, [reload, setSave]);
+    }, [chosen, reload, setSave]);
 
     const onSave = useCallback(async () => {
         if (!editing || !group) return;
@@ -166,8 +200,8 @@ export function GeneralMaterialsTable() {
             actions={
                 <>
                     {lastPull ? <span className="meta" {...V}>{lastPull}</span> : null}
-                    <button type="button" className="btn" disabled={busy !== ""} onClick={() => void onPull()} title={lastPull || "重新从各画布用料表收集人工行（手工行不动）"} {...V}>
-                        {busy === "pull" ? "拉取中…" : "重新拉取"}
+                    <button type="button" className="btn" disabled={busy !== ""} onClick={() => void openPull()} title="选一组供应商 + 型号，只更新那一组（其它组不动）" {...V}>
+                        拉取…
                     </button>
                     {group ? (
                         <>
@@ -286,6 +320,118 @@ export function GeneralMaterialsTable() {
                     ) : null}
                 </div>
             )}
+            {pullOpen ? (
+                <PullDialog
+                    sources={sources}
+                    suppliers={supplierOptions}
+                    titles={titleOptions}
+                    supplier={pickSupplier}
+                    title={pickTitle}
+                    chosen={chosen}
+                    busy={busy === "pull"}
+                    onSupplier={(v) => {
+                        setPickSupplier(v);
+                        setPickTitle("");
+                    }}
+                    onTitle={setPickTitle}
+                    onConfirm={() => void onPull()}
+                    onCancel={() => setPullOpen(false)}
+                />
+            ) : null}
         </ConfigShell>
+    );
+}
+
+/**
+ * 拉取弹窗 —— 先选「供应商 + 型号」，点「拉取这一组」才真正执行。
+ *
+ * 为什么不做成顶部两个下拉常驻：用户 2026-12-03 选的是"点拉取后弹窗选择"。
+ * 这里只列 sources（后端已按"真能拉出人工行"过滤过），所以
+ *   ① 不会出现选了却说没有；② 没有供应商 / 标题是未命名的画布根本不在列表里。
+ */
+function PullDialog({
+    sources,
+    suppliers,
+    titles,
+    supplier,
+    title,
+    chosen,
+    busy,
+    onSupplier,
+    onTitle,
+    onConfirm,
+    onCancel,
+}: {
+    sources: GeneralMaterialSource[] | null;
+    suppliers: string[];
+    titles: GeneralMaterialSource[];
+    supplier: string;
+    title: string;
+    chosen: GeneralMaterialSource | null;
+    busy: boolean;
+    onSupplier: (v: string) => void;
+    onTitle: (v: string) => void;
+    onConfirm: () => void;
+    onCancel: () => void;
+}) {
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === "Escape") onCancel();
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, [onCancel]);
+
+    return (
+        <div className="cfg-modal-mask" role="presentation" onClick={onCancel} {...V}>
+            <div className="cfg-modal" role="dialog" aria-label="拉取通用物料" onClick={(e) => e.stopPropagation()} {...V}>
+                <header {...V}>
+                    <b {...V}>拉取哪一组？</b>
+                </header>
+                <div className="cfg-modal-body" {...V}>
+                    {sources === null ? (
+                        <div className="cfg-empty" {...V}>正在读取可拉取的组合…</div>
+                    ) : !sources.length ? (
+                        <div className="cfg-empty" {...V}>
+                            没有可拉取的组合 —— 画布要同时满足：填了<b>供应商</b>、标题是<b>型号</b>（不能是未命名）、用料表里有人工行。
+                        </div>
+                    ) : (
+                        <>
+                            <label className="cfg-field" {...V}>
+                                <span {...V}>供应商</span>
+                                <select value={supplier} onChange={(e) => onSupplier(e.target.value)} {...V}>
+                                    <option value="" {...V}>请选择供应商</option>
+                                    {suppliers.map((s) => (
+                                        <option key={s} value={s} {...V}>{s}</option>
+                                    ))}
+                                </select>
+                            </label>
+                            <label className="cfg-field" {...V}>
+                                <span {...V}>型号</span>
+                                <select value={title} disabled={!supplier} onChange={(e) => onTitle(e.target.value)} {...V}>
+                                    <option value="" {...V}>{supplier ? "请选择型号" : "先选供应商"}</option>
+                                    {titles.map((t) => (
+                                        <option key={t.canvasId} value={t.label} {...V}>
+                                            {t.label}（{t.rowCount} 行）
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
+                            {chosen ? (
+                                <p className="cfg-hint" {...V}>
+                                    将只更新「{chosen.supplier} / {chosen.label}」这一组（{chosen.rowCount} 行）；其它组和你手工加/改过的行都不会动。
+                                </p>
+                            ) : null}
+                        </>
+                    )}
+                </div>
+                <footer {...V}>
+                    <button type="button" className="btn" onClick={onCancel} {...V}>取消</button>
+                    <button type="button" className="btn primary" disabled={!chosen || busy} onClick={onConfirm} {...V}>
+                        {busy ? "拉取中…" : "拉取这一组"}
+                    </button>
+                </footer>
+            </div>
+        </div>
     );
 }

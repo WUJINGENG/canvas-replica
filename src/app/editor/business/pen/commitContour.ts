@@ -135,10 +135,32 @@ export function anchorsToContourPoints(anchors: Anchor[]): BezierPoint[] {
  *   · 少于 2 个点（不成路径）
  * 隐藏的轮廓画面上不出现，调用方直接不把它列为候选。
  */
+/**
+ * 一条轮廓（含孔）→ 编辑态候选的数据。
+ * 孔也转成锚点：带孔轮廓现在可编辑（用户 2026-12-01：「孔要动啊，是同一个轮廓」）。
+ */
+export function penEditableGeometryOf(c: Partial<ContourData>): { points: Anchor[]; holes: Anchor[][] } {
+    return {
+        points: penAnchorsOf(c),
+        holes: (c.holes ?? []).map((h) => anchorsOfPoints(h as BezierPoint[])),
+    };
+}
+
+/** BezierPoint[] → Anchor[]（平滑标记一次算完，不逐点重算）*/
+function anchorsOfPoints(pts: BezierPoint[]): Anchor[] {
+    const flags = toSmoothFlags(pts);
+    return pts.map((p, i) => {
+        const a: Anchor = { x: p.x, y: p.y, smooth: flags[i] };
+        if (hasHandle(p.cpIn)) a.cpIn = { x: p.cpIn!.x, y: p.cpIn!.y };
+        if (hasHandle(p.cpOut)) a.cpOut = { x: p.cpOut!.x, y: p.cpOut!.y };
+        return a;
+    });
+}
+
+/** 删掉"带孔不能编辑"的拒绝：孔现在是可编辑的一等子路径 */
 export function editBlockReason(c: Partial<ContourData> | null | undefined): string | null {
     if (!c || !c.id) return "没有可编辑的轮廓";
     if (c.locked) return "这条轮廓已锁定，解锁后才能编辑锚点";
-    if ((c.holes?.length ?? 0) > 0) return "带孔的轮廓暂不能编辑锚点";
     if (c.isBoolGroup || c.parentGroupId) return "布尔组里的轮廓暂不能编辑锚点";
     if ((c.points?.length ?? 0) < 2) return "这条轮廓点数不足，不能编辑";
     return null;

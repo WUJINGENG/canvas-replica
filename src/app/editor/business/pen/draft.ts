@@ -93,6 +93,19 @@ export type PenDraft = {
     mode: "draw" | "edit";
     /** 绘制态 = 草稿点；编辑态 = 正在编辑的那条轮廓的点（图像像素坐标）*/
     points: Anchor[];
+    /**
+     * 子路径区间表 —— 轮廓可以由多条子路径组成（外环 + 每个孔各一条）。
+     * 语义：`points` 仍是**扁平**数组（拖点/插点/删点/撤销/框选全按下标操作，这些逻辑一行不用改），
+     *   subpaths 只描述"渲染要断在哪、命中不许跨段、提交怎么拆回 points/holes"。
+     *
+     * 【为什么派生而不另存一份点数组】（2026-12-01 架构决定）
+     *   若改成 `Anchor[][]`，draft.ts 里 31 处 `.points` 访问、命中测试、撤销栈、选中集
+     *   全部要跟着改，且两套结构迟早不同步。这里把"分组"降级成纯元数据：
+     *   **唯一写入入口 subpathsOf()**，长度变化的地方（加点/删点/插点/撤销/进入编辑）都必须过它。
+     *
+     * 空数组 = 单路径（绘制态、普通轮廓）；此时行为与改造前完全一致。
+     */
+    subpaths: SubRange[];
     closed: boolean;
     /** 编辑态：正在编辑哪条轮廓 */
     targetId: string | null;
@@ -114,11 +127,110 @@ export type PenDraft = {
     notice: string | null;
 };
 
+/** 一条子路径在扁平 points 里的半开区间 [start, end) ; closed = 该子路径自身闭合 */
+export type SubRange = { start: number; end: number; closed: boolean };
+
+/**
+ * 由"每条子路径的点数 + 闭合标记"生成区间表 —— **唯一构造入口**。
+ * 不动点数的地方不许自己拼区间（否则会出现两张不一致的表）。
+ */
+export function subpathsOf(counts: readonly number[], closed: readonly boolean[]): SubRange[] {
+    const out: SubRange[] = [];
+    let at = 0;
+    for (let i = 0; i < counts.length; i++) {
+        const n = counts[i] ?? 0;
+        if (n <= 0) continue;
+        out.push({ start: at, end: at + n, closed: !!closed[i] });
+        at += n;
+    }
+    return out;
+}
+
+/** 单路径（普通轮廓/绘制态）：整段一个区间 */
+export function singleSubpath(total: number, closed: boolean): SubRange[] {
+    return total > 0 ? [{ start: 0, end: total, closed }] : [];
+}
+
+/** 空区间表 = 单路径语义（兼容改造前的所有调用）*/
+export const NO_SUBPATHS: readonly SubRange[] = [];
+
+/** 该下标属于哪条子路径（-1 = 没有）*/
+export function subpathIndexOf(subpaths: readonly SubRange[], index: number): number {
+    for (let i = 0; i < subpaths.length; i++) {
+        const s = subpaths[i];
+        if (index >= s.start && index < s.end) return i;
+    }
+    return -1;
+}
+
+/**
+ * 扁平下标 → (子路径序号, 子路径内序号)。
+ * 区间表为空时退化成单路径，保证改造前后的调用方都拿到合理结果。
+ */
+export function localIndexOf(subpaths: readonly SubRange[], index: number): { sub: number; local: number } {
+    if (!subpaths.length) return { sub: 0, local: index };
+    const si = subpathIndexOf(subpaths, index);
+    if (si < 0) return { sub: 0, local: index };
+    return { sub: si, local: index - subpaths[si].start };
+}
+
+/** 子路径的点数列表（提交时拆回 points/holes 用）*/
+export function subpathCounts(subpaths: readonly SubRange[]): number[] {
+    if (!subpaths.length) return [];
+    return subpaths.map((s) => s.end - s.start);
+}
+
+/**
+ * 删点后重算区间表 —— **唯一的重映射入口**。
+ * 输入旧区间表 + 被删的扁平下标集合，输出新区间表（start/end 按剩余点重新累计）。
+ * 不校验"某段还剩几个点"（该判断在调用方：不足就整步拒绝，见 deleteSelected）——
+ * 这里只做纯算术，保证 start/end 永不越界、永不重叠。
+ */
+export function remapSubpaths(subpaths: readonly SubRange[], removed: ReadonlySet<number>): SubRange[] {
+    if (!subpaths.length) return [];
+    const out: SubRange[] = [];
+    let at = 0;
+    for (const s of subpaths) {
+        let kept = 0;
+        for (let i = s.start; i < s.end; i++) if (!removed.has(i)) kept++;
+        if (kept > 0) {
+            out.push({ start: at, end: at + kept, closed: s.closed });
+            at += kept;
+        }
+    }
+    return out;
+}
+
+/** 每条子路径当前的点数（按扁平 points 与区间表对齐）*/
+export function countsOf(subpaths: readonly SubRange[]): number[] {
+    return subpaths.map((s) => s.end - s.start);
+}
+
+/**
+ * 把扁平 points 拆回「一个环一个环」—— **渲染与命中唯一的取环出口**。
+ *
+ * 为什么必须有这一个出口：多子路径（带孔）如果把整串点当一条路径画，
+ * 线条会从外环末点直接连到孔的首点（一条横穿零件的假线），命中也会跨环误判。
+ * 拆环只在两处需要：画 path、算线段命中。两处各自 slice 一遍就必然分叉，
+ * 所以统一收在这里。
+ *
+ * 单路径（subpaths 为空）时返回「整串一个环」，与改造前完全等价。
+ */
+export function subpathRingsOf(
+    points: readonly Anchor[],
+    subpaths: readonly SubRange[],
+    closed: boolean,
+): { points: Anchor[]; closed: boolean }[] {
+    if (subpaths.length <= 1) return points.length ? [{ points: points as Anchor[], closed }] : [];
+    return subpaths.map((s) => ({ points: points.slice(s.start, s.end) as Anchor[], closed: s.closed }));
+}
+
 /** 空白绘制态 */
 export function emptyDraft(): PenDraft {
     return {
         mode: "draw",
         points: [],
+        subpaths: NO_SUBPATHS.slice(),
         closed: false,
         targetId: null,
         selected: [],
@@ -134,9 +246,23 @@ export function emptyDraft(): PenDraft {
     };
 }
 
-/** 进入编辑态的初始状态 */
-export function editDraft(targetId: string, points: Anchor[], closed: boolean): PenDraft {
-    return { ...emptyDraft(), mode: "edit", targetId, points: clone(points), closed };
+/**
+ * 进入编辑态的初始状态。
+ * @param holes 该轮廓的孔（每条孔一整串锚点）。传了就是多子路径：外环 + 每个孔。
+ *              不传 = 单路径，与改造前完全一致。
+ */
+export function editDraft(targetId: string, points: Anchor[], closed: boolean, holes: readonly Anchor[][] = []): PenDraft {
+    const groups = [points, ...holes];
+    const flat: Anchor[] = [];
+    for (const g of groups) for (const p of g) flat.push(p);
+    return {
+        ...emptyDraft(),
+        mode: "edit",
+        targetId,
+        points: clone(flat),
+        subpaths: subpathsOf(groups.map((g) => g.length), groups.map(() => true)),
+        closed,
+    };
 }
 
 /** 事件 */
@@ -155,7 +281,7 @@ export type PenEvent =
     | { type: "notice"; text: string | null }
     | { type: "delete" }
     | { type: "nudge"; dx: number; dy: number }
-    | { type: "beginEdit"; targetId: string; points: Anchor[]; closed: boolean }
+    | { type: "beginEdit"; targetId: string; points: Anchor[]; closed: boolean; holes?: readonly Anchor[][] }
     | { type: "exitEdit" };
 
 /** 状态机上下文 */
@@ -166,8 +292,8 @@ export type PenOutcome = {
     draft: PenDraft;
     /** 绘制完成：新建一条轮廓 */
     commit?: { points: Anchor[]; closed: boolean };
-    /** 编辑完成一步：回写那条轮廓 */
-    persist?: { targetId: string; points: Anchor[]; closed: boolean };
+    /** 编辑完成一步：回写那条轮廓（holes 仅在多子路径时出现）*/
+    persist?: { targetId: string; points: Anchor[]; closed: boolean; holes?: Anchor[][] };
     /** Esc 时既没草稿也没在编辑 → 上层可以关面板 */
     idleEsc?: boolean;
 };
@@ -228,6 +354,10 @@ export function moveHandle(origin: Anchor, side: "cpIn" | "cpOut", cursor: Vec2,
  * 某个锚点的手柄该不该显示。源码 L93923 `vy`（规则照旧）：
  *   ① 绘制态全部显示 ②正在拖 ③选中 ④悬停 ⑤选中点的邻点 ⑥悬停点的邻点（闭合时首尾相邻）
  * ⚠ 只管手柄；锚点圆圈无条件绘制。
+ *
+ * ★ subpaths（可选）：给了就按**环内**判相邻。多子路径（带孔）时整串下标相邻
+ *   会把"外环末点"和"孔首点"当邻居（它们其实隔着整段外轮廓），
+ *   导致选中孔首点时外环末点的手柄莫名显示。
  */
 export function handleVisible(
     index: number,
@@ -238,6 +368,7 @@ export function handleVisible(
         draggingIndex?: number | null;
         pointsLength: number;
         isClosed: boolean;
+        subpaths?: readonly SubRange[];
     },
 ): boolean {
     const selected = ctx.selectedIndices ?? new Set<number>();
@@ -246,8 +377,20 @@ export function handleVisible(
         return true;
     }
     const n = ctx.pointsLength;
-    const adjacent = (s: number) =>
-        index === s - 1 || index === s + 1 || (ctx.isClosed && n > 2 && ((s === 0 && index === n - 1) || (s === n - 1 && index === 0)));
+    const sp = ctx.subpaths;
+    const adjacent = (s: number) => {
+        if (sp && sp.length > 1) {
+            const a = subpathIndexOf(sp, index);
+            const b = subpathIndexOf(sp, s);
+            if (a !== b || a < 0) return false; /* 不同环：永远不是邻居 */
+            const range = sp[a];
+            const len = range.end - range.start;
+            const li = index - range.start;
+            const ls = s - range.start;
+            return li === ls - 1 || li === ls + 1 || (range.closed && len > 2 && ((ls === 0 && li === len - 1) || (ls === len - 1 && li === 0)));
+        }
+        return index === s - 1 || index === s + 1 || (ctx.isClosed && n > 2 && ((s === 0 && index === n - 1) || (s === n - 1 && index === 0)));
+    };
     for (const s of selected) if (adjacent(s)) return true;
     return hover != null && adjacent(hover);
 }
@@ -266,15 +409,31 @@ export function handleVisibilityOf(draft: PenDraft): (index: number) => boolean 
             draggingIndex,
             pointsLength: draft.points.length,
             isClosed: draft.closed,
+            /* 多子路径：相邻必须按环内判（否则外环末点会被当成孔首点的邻居）*/
+            ...(draft.subpaths.length > 1 ? { subpaths: draft.subpaths } : null),
         });
 }
 
-/** 鼠标下面是什么（绘制态不看线段；编辑态看）*/
+/**
+ * 鼠标下面是什么（绘制态不看线段；编辑态看）。
+ * ★ 多子路径（带孔）必须**逐环命中**：整串一起判会让线段跨越环间空隙
+ *   （外环末点→孔首点那条假线可被点中），且孔内序号会被当成全局下标。
+ *   逐环调用 + baseIndex 偏移，与渲染的一环一条 path 完全对应（同一个 subpathRingsOf）。
+ */
 function hitOf(draft: PenDraft, at: Vec2, zoom: number): PenHit | null {
-    return hitTest(draft.points, draft.closed, at, hitRadius(zoom), {
-        handleVisible: handleVisibilityOf(draft),
-        segments: draft.mode === "edit",
-    });
+    const r = hitRadius(zoom);
+    const segments = draft.mode === "edit";
+    const handleVisible = handleVisibilityOf(draft);
+    if (draft.subpaths.length <= 1) {
+        return hitTest(draft.points, draft.closed, at, r, { handleVisible, segments });
+    }
+    let best: PenHit | null = null;
+    for (const s of draft.subpaths) {
+        const ring = draft.points.slice(s.start, s.end);
+        const hit = hitTest(ring, s.closed, at, r, { handleVisible, segments, baseIndex: s.start });
+        if (hit && (!best || hit.dist < best.dist)) best = hit;
+    }
+    return best;
 }
 
 /** 绘制态：鼠标是否落在"闭合"位置（≥2 点且靠近首点）—— 光标、橡皮筋、按下判定共用 */
@@ -358,7 +517,7 @@ export function reducePen(draft: PenDraft, event: PenEvent, ctx: PenContext): Pe
         case "beginEdit": {
             /* 正在画的草稿先按"结束"收尾，再进编辑（不丢点）*/
             const finished = draft.mode === "draw" ? finishDraw(draft, ctx) : { draft };
-            return { ...finished, draft: editDraft(event.targetId, event.points, event.closed) };
+            return { ...finished, draft: editDraft(event.targetId, event.points, event.closed, event.holes ?? []) };
         }
         case "exitEdit":
             return { draft: emptyDraft() };
@@ -455,18 +614,48 @@ function redoStep(draft: PenDraft): PenOutcome {
 }
 
 function persistOf(d: PenDraft): PenOutcome["persist"] {
-    return d.targetId ? { targetId: d.targetId, points: clone(d.points), closed: d.closed } : undefined;
+    if (!d.targetId) return undefined;
+    /* 多子路径（带孔）时，按区间把扁平点拆回「外环 + 每个孔」——写回的唯一出口。
+       区间表为空 = 单路径（改造前语义），holes 缺省。 */
+    if (d.subpaths.length > 1) {
+        const groups = d.subpaths.map((s) => clone(d.points.slice(s.start, s.end)));
+        return { targetId: d.targetId, points: groups[0] ?? [], closed: d.closed, holes: groups.slice(1) };
+    }
+    return { targetId: d.targetId, points: clone(d.points), closed: d.closed };
 }
 
 /** 编辑态：一步编辑完成（进撤销栈 + 回写）*/
-function commitEdit(draft: PenDraft, before: Anchor[], points: Anchor[], selected: number[]): PenOutcome {
+function commitEdit(draft: PenDraft, before: Anchor[], points: Anchor[], selected: number[], subpaths?: SubRange[]): PenOutcome {
     if (samePoints(before, points)) return { draft: { ...draft, points, selected } };
-    const next: PenDraft = { ...draft, points, selected, ...record(draft, before), notice: null };
+    const next: PenDraft = {
+        ...draft,
+        points,
+        selected,
+        ...(subpaths ? { subpaths } : null),
+        ...record(draft, before),
+        notice: null,
+    };
     return { draft: next, persist: persistOf(next) };
 }
 
 function deleteSelected(draft: PenDraft): PenOutcome {
     if (draft.drag || draft.selected.length === 0) return { draft };
+    const drop = new Set(draft.selected);
+    /* 多子路径（带孔）：保底必须**逐条子路径**判 —— 整体判会允许把一个孔删空，
+       而空的孔在回写时要么消失、要么变成退化路径（用户明确要求"孔要动、也要能编"）。*/
+    if (draft.subpaths.length > 1) {
+        const need = minAnchors(true);
+        for (const s of draft.subpaths) {
+            let kept = 0;
+            for (let i = s.start; i < s.end; i++) if (!drop.has(i)) kept++;
+            if (kept < need) {
+                return { draft: { ...draft, notice: `每个环至少要保留 ${need} 个点` } };
+            }
+        }
+        const points = draft.points.filter((_, i) => !drop.has(i)).map((p) => ({ ...p }));
+        const subpaths = remapSubpaths(draft.subpaths, drop);
+        return commitEdit(draft, draft.points, points, [], subpaths);
+    }
     const next = removeAnchors(draft.points, draft.closed, draft.selected);
     if (!next) {
         return { draft: { ...draft, notice: `${draft.closed ? "闭合" : "开放"}路径至少要保留 ${minAnchors(draft.closed)} 个点` } };

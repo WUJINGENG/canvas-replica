@@ -33,7 +33,7 @@ import { CONTOUR_COLOR_TOKENS, CONTOUR_DEFAULT_STROKE } from "../contour/render"
 import { ContourPreview, type ContourPreviewFrame } from "../contour/ContourPreview";
 /* 钢笔（S10-1b）：控制器 + 轮廓落库唯一出口 */
 import { usePenTool } from "../pen/usePenTool";
-import { anchorsToContourPoints, commitPenContour, editBlockReason, penAnchorsOf } from "../pen/commitContour";
+import { anchorsToContourPoints, commitPenContour, editBlockReason, penEditableGeometryOf } from "../pen/commitContour";
 import { PenDrawOverlay } from "../pen/PenDrawOverlay";
 import { StageConfirmBar } from "../stageChrome/StageContextBar";
 import { CONTOUR_PARAM_SPECS, clampContourParam, contourParamsOf, type ContourParams } from "../contour/params";
@@ -49,6 +49,7 @@ import { contourSizeText, patchContour, patchContours, removeContour, removeCont
 import { applyContourGeometry, contourIsClosed, createCopiedContour, resizeContourGeometry, translateContourGeometry } from "../contour/writeback";
 import { anomaliesOf, anomalyLabel } from "../contour/anomaly";
 import { nearestOnContour } from "../contour/algo/edge";
+import { spreadContour as spreadContourPts, deltaPxOf as spreadDeltaPxOf, longAxisOf } from "../contour/algo/spread";
 import type { ConnectionModel } from "../../nodes/demoConnections";
 import type { ContourData } from "../contour/algo/contourPipeline";
 import { linkedRidsOf, trueRidOf } from "../flow/commit";
@@ -333,7 +334,11 @@ export function ContourNode({ node }: NodeBodyProps) {
         () =>
             frameContours
                 .filter((c) => contourVisible(c))
-                .map((c) => ({ id: c.id, points: penAnchorsOf(c), closed: contourIsClosed(c), blockReason: editBlockReason(c) })),
+                .map((c) => {
+                    /* 孔也转成锚点带进编辑态（带孔轮廓现在可编辑，见 editBlockReason 注释）*/
+                    const geo = penEditableGeometryOf(c);
+                    return { id: c.id, points: geo.points, holes: geo.holes, closed: contourIsClosed(c), blockReason: editBlockReason(c) };
+                }),
         [frameContours],
     );
     const pen = usePenTool({
@@ -346,7 +351,11 @@ export function ContourNode({ node }: NodeBodyProps) {
         onPersist: (result) => {
             if (!activeFrame) return;
             const prevList = (activeFrame.contours ?? []) as ContourData[];
-            const next = applyContourGeometry(prevList, result.targetId, { points: anchorsToContourPoints(result.points) });
+            /* 回写：外环 + 每个孔都带上（孔是同一轮廓的一部分，用户要求"孔要动、也要能编"）*/
+            const next = applyContourGeometry(prevList, result.targetId, {
+                points: anchorsToContourPoints(result.points),
+                ...(result.holes && result.holes.length ? { holes: result.holes.map((h) => anchorsToContourPoints(h)) } : null),
+            });
             if (next !== prevList) writeFrameContours(activeFrame.id, next, { activeId: result.targetId });
         },
         editables: penEditables,
@@ -528,6 +537,59 @@ export function ContourNode({ node }: NodeBodyProps) {
         }
         const next = resizeContourGeometry((frame.contours ?? []) as ContourData[], id, wMm, hMm, Number(mmPerPx));
         if (next !== (frame.contours ?? [])) writeFrameContours(frame.id, next, { activeId: id });
+    };
+    /**
+     * 中段加长 / 缩短（cut and spread）。
+     * 算法全在 algo/spread.ts（纯函数、有 28 条断言），这里只做三件事：
+     *   ① 取校准比例把 mm 换成像素  ② 调算法  ③ 走唯一写回入口 withSyncedGeometry
+     * 孔也跟着处理：外环整体切开平移时，孔按**孔心所在的半边**一起平移
+     *   （孔是同一个轮廓的一部分，不能留在原地 —— 用户 2026-12-01 明确）。
+     *
+     * ★ 返回一句话（成功或失败原因）：
+     *   全屏面板是整屏浮层、盖住卡片，卡片里的 setNotice 用户看不见 ——
+     *   所以结果必须**返回给面板**显示，否则表现就是"输入了半天完全没反应"。
+     */
+    const spreadContours = (id: string, deltaMm: number): string | null => {
+        if (!editable) return "当前不可编辑（先选中这条轮廓或解锁）";
+        if (!id) return "没有选中轮廓";
+        if (!Number.isFinite(deltaMm) || deltaMm === 0) return null;
+        const frame = frameOfContour(frames, id) ?? activeFrame;
+        if (!frame) return "找不到这条轮廓所在的图";
+        const cal = Number(frame.calibration?.mmPerPx) || 0;
+        const contour = ((frame.contours ?? []) as ContourData[]).find((item) => item.id === id);
+        const mmPerPx = cal > 0 ? cal : (contour ? inferMmPerPx(contour, { mmPerPx: frame.calibration?.mmPerPx, ref: partInputOf(contour).opts.ref ?? null }) : null);
+        if (!(Number(mmPerPx) > 0)) {
+            return "还不能按毫米加长：这张图没有校准比例 —— 先在卡片「本图校准」填一条轮廓的长边实际 mm";
+        }
+        if (!contour) return "找不到这条轮廓";
+        const deltaPx = spreadDeltaPxOf(deltaMm, Number(mmPerPx));
+        if (deltaPx === null) return "换算像素失败（校准比例无效）";
+        const pts = (contour.points ?? []) as { x: number; y: number }[];
+        const spread = spreadContourPts(pts, deltaPx);
+        if (!spread) {
+            return "这个形状找不到合适的加长位置（切口会落在剪口或凸角上），请换一条轮廓或先自动拉直";
+        }
+        /* 孔：整体平移，方向与量都用 spread.ts 的**长轴**口径（不自己另算方向，
+           否则孔会斜着漂走 —— 两套口径必然分叉）。
+           归属：孔的 u 均值小于切口位置 → 在低侧（移 −ΔL/2），否则移 +ΔL/2。 */
+        const axis = longAxisOf(pts);
+        const holes = ((contour.holes ?? []) as { x: number; y: number }[][]);
+        const nextHoles = axis
+            ? holes.map((hole) => {
+                  if (!hole.length) return hole;
+                  const meanU = hole.reduce((n, p) => n + (p.x * axis.along.x + p.y * axis.along.y), 0) / hole.length;
+                  const dir = meanU <= axis.mid ? -1 : 1;
+                  const d = (deltaPx / 2) * dir;
+                  return hole.map((p) => ({ ...p, x: p.x + axis.along.x * d, y: p.y + axis.along.y * d }));
+              })
+            : holes;
+        const next = applyContourGeometry((frame.contours ?? []) as ContourData[], id, {
+            points: spread as never,
+            ...(holes.length ? { holes: nextHoles as never } : null),
+        });
+        if (next === (frame.contours ?? [])) return "加长没有产生变化（几何未被修改）";
+        writeFrameContours(frame.id, next, { activeId: id });
+        return `已${deltaMm > 0 ? "加长" : "缩短"} ${Math.abs(deltaMm)} mm（从中间切开，剪口与凸角只平移）`;
     };
     const translateContours = (ids: readonly string[], dx: number, dy: number) => {
         if (!ids.length || (!dx && !dy)) return;
@@ -759,12 +821,19 @@ export function ContourNode({ node }: NodeBodyProps) {
      */
 
     /** 手动模式：点在预览上的位置 → 该帧最近那条边所在的轮廓 → 转正那条边 */
-    const onPickEdge = (frameId: string, point: { x: number; y: number }) => {
+    const onPickEdge = (frameId: string, point: { x: number; y: number }, unitPerScreenPx: number) => {
         if (!editable) return;
         const frame = frames.find((f) => f.id === frameId);
         if (!frame) return;
         const list = (frame.contours ?? []) as ContourData[];
-        const maxDist = PICK_RADIUS_SCREEN_PX / Math.max(doc.scale || 1, 0.01);
+        /* 命中半径：屏幕恒定 12px 手感 → 图像像素。
+           ★ 必须用 unitPerScreenPx（预览 SVG 的 CTM 比例，见 ContourPreview 注释：
+             "不能直接用 doc.scale —— 预览框把整张图缩到 ~170px 高，图像单位与
+             屏幕像素的比例由这张 SVG 的 CTM 决定，跟画布缩放不是一回事"）。
+             旧写法 PICK_RADIUS/doc.scale 在预览里算出的半径差一个数量级
+             （3072px 图缩进 170px 框：正确 ≈217 图像像素，旧式 ≈12）→ 拉直不灵敏。
+             与钢笔/选择模式的 hitRadius(屏幕px × unitPerScreenPx) 同一口径（usePenTool.ts:87）。 */
+        const maxDist = PICK_RADIUS_SCREEN_PX * Math.max(unitPerScreenPx, 1e-6);
         let best: { contour: ContourData; dist: number } | null = null;
         for (const c of list) {
             const near = nearestOnContour(c.points ?? [], point.x, point.y, contourIsClosed(c));
@@ -1481,6 +1550,7 @@ export function ContourNode({ node }: NodeBodyProps) {
                 onTranslate: translateContours,
                 onCleanup: cleanupAnomalies,
                 onResize: resizeContours,
+                onSpread: spreadContours,
             }}
             mmPerPx={(() => {
                 const cal = Number(activeFrame?.calibration?.mmPerPx) || 0;
