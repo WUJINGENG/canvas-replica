@@ -40,15 +40,19 @@ import type { DxfPart } from "../dxf/parts.js";
 import { dxfRowIdOf } from "../dxf/rowId";
 
 /**
- * 图片（产品主图 / 模板图片）：产出**两种**原始数据。
+ * 模板图片：产出**两种**原始数据。
  *
- *   ① image 形态 —— 图片本身（轮廓要它算几何）
+ *   ① image 形态 —— 图纸本身（轮廓要它算几何）
  *   ② rows  形态 —— 识别出来的行（核对表要它铺表格）
  *
  * ★ 为什么行存在图片节点上（用户 2026-11-08 架构）：
  *   「原始数据有唯一身份，不管传到几个节点，只有一份」。
  *   识别产出的行就是"这张图的原始数据"，所以真身在**图片节点**（business.rows，与 DXF 同款位置）。
  *   核对表/用料表拿到的都是投影 —— 两张核对表连同一张图，只有一份真身，天然唯一。
+ *
+ * ★ 2026-12-09 拆分：本 producer 现在**只服务模板图片**。
+ *   产品主图改用下面的 `productImageProducer`（只产规格数据）——
+ *   因为"能产什么"必须等于"端口声明了什么"，否则会出现"有数据流却找不到口"的暗通道。
  */
 const imageProducer: SourceProducer = (node) => {
     const biz = businessOf(node) as
@@ -92,6 +96,65 @@ const imageProducer: SourceProducer = (node) => {
                 ...(row.splitOf ? { splitOf: row.splitOf } : {}),
                 ...partFieldsOf(rid, parts.get(rid)),
             },
+        });
+    }
+
+    return out;
+};
+
+/**
+ * 产品主图：产出**两种**原始数据（对应卡片上的两个出口）。
+ *
+ *   ① `image`「产品主图」—— 图片本身（type media.image）→ **BOM 卡**导出嵌图
+ *   ② `spec` 「产品规格」—— 规格/尺寸/米数/类别（type product.spec）→ **变换卡**做加减
+ *
+ * ══════════ 关键设计（2026-12-09 用户定稿） ══════════
+ *
+ * 【图片源里**额外带一份** spec】
+ *   payload = { path, mimeType, spec }。
+ *   为什么：BOM 的图片线连的就是主图卡，图片线上顺带"这图是哪个产品的信息"，
+ *   于是**不接变换卡、直接用料表连 BOM** 的场合，抬头也能出值（用原始规格），
+ *   不必再多拉一根规格线。图片线的消费者只有 BOM 的 image 口，不污染别处。
+ *
+ * 【规格源单独存在的原因】
+ *   变换卡需要**单独的规格输入**（它要拿原始规格算加减），那是 `product` 入口，
+ *   走 `sourceKind:"spec"`。与图片线上的副本不是"两份真相"：
+ *   二者都来自本节点的 business.spec，同一时刻必然一致。
+ *
+ * 【身份】`spec:<主图节点id>`：一节点一份规格；图片身份仍是附件路径（内容寻址）。
+ */
+const productImageProducer: SourceProducer = (node) => {
+    const biz = businessOf(node) as
+        | { attachment?: { path?: string; mimeType?: string }; spec?: Record<string, unknown> }
+        | undefined;
+    const spec = biz?.spec;
+    const hasSpec = !!spec && typeof spec === "object" && Object.keys(spec).length > 0;
+    const out: FlowSource[] = [];
+
+    /* ① 图片（带规格副本，供 BOM 直连场景出抬头）*/
+    const path = String(biz?.attachment?.path ?? "").trim();
+    if (path) {
+        out.push({
+            fromNodeId: node.id,
+            fromPort: "image",
+            sourceKind: "image",
+            identity: path,
+            payload: {
+                path,
+                mimeType: String(biz?.attachment?.mimeType ?? "image/png"),
+                ...(hasSpec ? { spec } : {}),
+            },
+        });
+    }
+
+    /* ② 规格（供变换卡做加减）*/
+    if (hasSpec) {
+        out.push({
+            fromNodeId: node.id,
+            fromPort: "spec",
+            sourceKind: "spec",
+            identity: `spec:${node.id}`,
+            payload: { spec },
         });
     }
 
@@ -721,7 +784,8 @@ const groupProducer: SourceProducer = (node, ctx) => {
 };
 
 export const SOURCE_PRODUCERS: ReadonlyMap<string, SourceProducer> = new Map<string, SourceProducer>([
-    ["product-image", imageProducer],
+    /* ★ 2026-12-09 产品主图只产规格数据（它只有一个出口）；模板图片产图片 + 行 */
+    ["product-image", productImageProducer],
     ["template-image", imageProducer],
     ["dxf", dxfProducer],
     ["review", rowsProducer],

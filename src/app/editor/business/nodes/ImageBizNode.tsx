@@ -29,7 +29,8 @@ import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { BUSINESS_NODE_TYPES } from "../plugin";
 /** 放大倍数的存储键（全画布共用一份；走 platform/storage，画布层不直接碰 localStorage）*/
 const LENS_ZOOM_KEY = "canvas.lens.zoom";
-import { businessOf, withBusiness } from "../types";
+import { businessOf, withBusiness, type BusinessProductSpec } from "../types";
+import { productSpecTextOf } from "../productSpecOf";
 import { attachmentPreviewUrl, kindOfPicked, pickFiles, readImageMeta, REPORT_ACCEPT } from "../upload";
 import { getBackend } from "../../../platform/backend";
 import { readStore, writeStore } from "../../../platform/storage";
@@ -81,9 +82,16 @@ export function ImageBizNode({ node }: NodeBodyProps) {
      */
     const editable = doc.canEdit;
     const biz = businessOf(node) as
-        | { role?: string; attachment?: { path?: string; fileName?: string; mimeType?: string; width?: number; height?: number } }
+        | {
+              role?: string;
+              attachment?: { path?: string; fileName?: string; mimeType?: string; width?: number; height?: number };
+              /** ★ 2026-12-09 产品规格（只有产品主图卡有）*/
+              spec?: BusinessProductSpec;
+          }
         | undefined;
     const attachment = biz?.attachment;
+    /** 本卡对应的规格（一张主图卡 = 一个规格）；模板图卡为 undefined */
+    const spec = biz?.spec;
     const isProduct = node.nodeType === BUSINESS_NODE_TYPES.productImage;
     const busy = isNodeBusy(node);
     /**
@@ -99,6 +107,14 @@ export function ImageBizNode({ node }: NodeBodyProps) {
     const [reportBusy, setReportBusy] = useState(false);
     /** 文件名就地编辑（标的：input 聚焦才可改，失焦/回车落库） */
     const [nameDraft, setNameDraft] = useState<string | null>(null);
+    /**
+     * ★ 2026-12-09 规格单行文本是否需要滚动。
+     *   规格条放卡外、单行显示：放得下就静止，放不下才向左循环滚（用户要看全貌）。
+     *   判定靠实测宽度（ResizeObserver），不猜字数 —— 中英文混排按字估必错。
+     */
+    const specBoxRef = useRef<HTMLDivElement | null>(null);
+    const specTrackRef = useRef<HTMLSpanElement | null>(null);
+    const [specScrolls, setSpecScrolls] = useState(false);
     const objectUrlRef = useRef("");
 
     useEffect(() => {
@@ -655,7 +671,8 @@ export function ImageBizNode({ node }: NodeBodyProps) {
         setReportBusy(true);
         setNotice("");
         try {
-            const done = await doc.uploadReviewReport?.(file);
+            /* ★ 2026-12-09 传本卡 id：谁点谁更新（多规格时不能靠"找第一张主图"）*/
+            const done = await doc.uploadReviewReport?.(file, node.id);
             if (done) setNotice(done.message);
         } catch (reason) {
             setNotice(`报告解析失败：${reason instanceof Error ? reason.message : String(reason)}`);
@@ -690,6 +707,35 @@ export function ImageBizNode({ node }: NodeBodyProps) {
         if (!next || next === node.title) return;
         doc.updateNode(node.id, (cur) => ({ ...cur, title: next }));
     };
+
+    /**
+     * ★ 2026-12-09 规格单行文本（只读，来自评审报告解析）。
+     *
+     * 用 productSpecTextOf 生成（唯一实现：规格名与规格原文相同时不重复显示，
+     * 否则会看到"左双+右双 · 左双+右双 · 280*101*92"）。
+     */
+    const specText = productSpecTextOf(spec);
+
+    /** 实测是否超出容器宽度 → 决定要不要滚（放得下就别让短文本也晃）*/
+    useEffect(() => {
+        const box = specBoxRef.current;
+        if (!box) return;
+        const measure = () => {
+            const track = specTrackRef.current;
+            if (!track) {
+                setSpecScrolls(false);
+                return;
+            }
+            /* 有副本时 track 是两份宽，用「单份宽」比较：取第一个子元素宽度 */
+            const single = (track.firstElementChild as HTMLElement | null)?.scrollWidth ?? track.scrollWidth;
+            setSpecScrolls(single > box.clientWidth + 1);
+        };
+        measure();
+        if (typeof ResizeObserver === "undefined") return;
+        const ro = new ResizeObserver(measure);
+        ro.observe(box);
+        return () => ro.disconnect();
+    }, [specText]);
 
     /**
      * 识别状态：**读界面内存态**（doc.recognizeState，按本节点 id）。
@@ -908,6 +954,37 @@ export function ImageBizNode({ node }: NodeBodyProps) {
                     </button>
                 )}
             </div>
+            {/**
+             * ★ 2026-12-09 产品规格条（**只有产品主图卡**）：放在**卡片下方**、单行、只读。
+             *
+             * 【为什么放卡片外面（position:absolute; top:100%）】
+             *   · 放卡内会被 .asset-card-body（绝对定位铺满整卡）盖住 —— 实测"刷新后看不见"
+             *   · 若让它参与卡内布局又会挤压图片、或把卡片撑到非对称
+             *   放卡外则：卡片尺寸完全不变、不遮挡图片，与上面那行 .asset-card-meta 对称。
+             *
+             * 【为什么单行 + 自动滚动】
+             *   规格/尺寸/米数一行放不下，截断就看不着全貌。文字超出时向左循环滚动，
+             *   用户能看全；放得下就静止（不滚动，避免短文本也晃）。
+             *
+             * 【为什么不可编辑】
+             *   用户口径（2026-12-09）：规格信息来自评审报告解析，只用来核对看着对不对，
+             *   不需要在卡上改。要改就重新上传报告 —— 避免卡上出现第二处可改的规格真相。
+             */}
+            {isProduct ? (
+                <div className="image-node-spec" ref={specBoxRef} {...V}>
+                    {specText ? (
+                        <span ref={specTrackRef} className={["image-node-spec-track", specScrolls ? "scrolls" : ""].filter(Boolean).join(" ")} {...V}>
+                            <span className="image-node-spec-text" {...V}>{specText}</span>
+                            {/* 复制一份用于无缝循环（只在需要滚动时才渲染，省 DOM）*/}
+                            {specScrolls ? (
+                                <span className="image-node-spec-text" aria-hidden="true" {...V}>{specText}</span>
+                            ) : null}
+                        </span>
+                    ) : (
+                        <span className="image-node-spec-text" {...V}>（还没有规格数据：上传评审报告）</span>
+                    )}
+                </div>
+            ) : null}
             {/* 放大窗：挂在卡片 body 之外 + fixed（卡片 overflow:hidden 会裁掉它）
                 ★ 2026-11-21 显示条件是「门内 + 开关打开」：
                    · 门外（没选中行）→ activeBox 为 null，窗自然不出现

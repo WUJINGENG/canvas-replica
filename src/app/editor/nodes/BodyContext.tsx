@@ -29,12 +29,18 @@ export type CanvasIdentity = {
     modelNumber: string;
     /** 供应商 ← canvas.supplier */
     supplier: string;
-    /** 规格 ← canvas.meta.productSpec */
-    productSpec: string;
-    /** 尺寸 ← canvas.meta.productSize */
-    productSize: string;
-    /** 类别（功能沙发/休闲沙发）← canvas.meta.category */
-    category: string;
+    /**
+     * ★ 2026-12-09 三个规格字段**已迁到产品主图节点的 business.spec**，
+     *   由变换卡 / BOM 卡从 `product` 入口按连线取（见 business/productSpecOf.ts）。
+     *   这里保留为**可选**只为兼容仍有读取的历史代码；
+     *   新代码不许再从这里取规格，EditorStage 也不再传它们（传了也没人该读）。
+     */
+    /** @deprecated 迁到 productImage.business.spec.productSpec */
+    productSpec?: string;
+    /** @deprecated 迁到 productImage.business.spec.productSize */
+    productSize?: string;
+    /** @deprecated 迁到 productImage.business.spec.category */
+    category?: string;
 };
 
 export type BodyDoc = {
@@ -120,8 +126,15 @@ export type BodyDoc = {
      * 为什么是回调而不是卡片自己做完：解析要写**画布级**数据（revision、身份、标题），
      * 那是 EditorShell 持久化层的东西；正文只负责"选一个文件"。
      * 实现处 = EditorStage.uploadReviewReport（薄接线，内部调 business/reviewReport 唯一实现）。
+     *
+     * ★ 2026-12-09 第二个参数 `productImageId`：**谁点谁更新**。
+     *   不传 = 老行为（Agent 口径，自动找/建主图）。
+     *   传了 = 写进这张指定主图卡（多规格时必须传，否则会覆盖别的规格）。
      */
-    uploadReviewReport?: (file: File) => Promise<{ ok: boolean; message: string }>;
+    uploadReviewReport?: (
+        file: File,
+        productImageId?: string,
+    ) => Promise<{ ok: boolean; message: string }>;
     /**
      * 排样运行态（**界面内存态**，★ GB-16 P5 按「卡 + 桶」查：键 = layout/types.runKeyOf）。
      *
@@ -448,9 +461,12 @@ export function BodyDocProvider({
         const f = latest.current[k];
         return typeof f === "function" ? (f as () => unknown)() : undefined;
     });
-    /* 画布身份：调用方每次传新对象字面量 → 按字段比较 */
+    /* 画布身份：调用方每次传新对象字面量 → 按字段比较
+       ★ 2026-12-09：只留型号与供应商（画布级真实身份）。
+         规格/尺寸/类别已迁到产品主图节点的 business.spec，
+         由变换卡/BOM 卡从 product 口按连线取 —— 不再经 props 全局透传。 */
     const identityKey = canvasIdentity
-        ? `${canvasIdentity.modelNumber}|${canvasIdentity.supplier}|${canvasIdentity.productSpec}|${canvasIdentity.productSize}|${canvasIdentity.category}`
+        ? `${canvasIdentity.modelNumber}|${canvasIdentity.supplier}`
         : "";
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const identity = useMemo(() => canvasIdentity, [identityKey]);

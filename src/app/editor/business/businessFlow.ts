@@ -107,7 +107,20 @@ export function businessRoleOfType(nodeType: string | null | undefined): Busines
 
 
 export const BUSINESS_FLOW: Record<string, readonly string[]> = {
-    [BUSINESS_NODE_TYPES.productImage]: [BUSINESS_NODE_TYPES.templateImage, BUSINESS_NODE_TYPES.dxf],
+    /**
+     * 产品主图的下游（2026-12-09 定稿）。
+     *
+     * 两个出口、两个接收方，语义分工：
+     *   · 「产品主图」= 图片 → **BOM 卡**（导出嵌图）
+     *   · 「产品规格」= 规格/尺寸/米数/类别 → **变换卡**（提供原始规格做加减）
+     *   · 「产品主图 → 模板图片 / DXF」这条链**不用**了（用户口径）：模板图都是单独上传的，
+     *     DXF 也没有输入口。
+     *
+     * 规格之后不再单独连线：变换卡把**加减过尺寸的规格**作为行的上下文
+     * （每行 payload 带 spec）随「数据」口一起传给 BOM —— 所以 BOM 只需要
+     * 一根数据线 + 一根图片线，不会出现"同两张卡两根规格线"。
+     */
+    [BUSINESS_NODE_TYPES.productImage]: [BUSINESS_NODE_TYPES.transform, FUTURE_NODE_TYPES.bom],
     [BUSINESS_NODE_TYPES.templateImage]: [BUSINESS_NODE_TYPES.review, FUTURE_NODE_TYPES.contour],
     /**
      * DXF 的下游。

@@ -39,28 +39,41 @@ export const IMAGE_BUSINESS_NODES: BusinessNodeSpec[] = [
             defaultSize: { width: 300, height: 220 },
             // 源头：没有输入
             inputs: [],
-            // 一张图 → 单值 media.image（不是数组；它不产多张）
             /**
-             * 产品主图只输出**图片本身**一种东西。
+             * ★ 2026-12-09 两个出口，分工按用户定稿：
              *
-             * ★2026-11-14 删掉了这里的 `rows`（识别出的行）输出口（用户裁定 A）。
-             *   原注释写着"加上 rows 才能让用户自己把线画到核对表"—— 但那个意图**从未成立**：
-             *     · BUSINESS_FLOW 里 productImage 的下游从第一次提交（64e4bcb）起就只有
-             *       [templateImage, dxf]，从来没有 review
-             *     · 所以这个口挂了很久，谁都接不上它（契约检查脚本 ③孤儿口 报的就是它）
-             *   而识别行进核对表本来就有合法路径：**模板图片.rows → 核对表.rows**
-             *   （businessFlow.ts:98 允许，且数据同样是 imageProducer 从 business.rows 产的），
-             *   产品主图 → 模板图片 → 核对表 这条链本来就通。
-             *   留着这个口只会让人误以为"能从主图直接拉行到核对表"，删。
+             *   · `image`「产品主图」= **图片本身** → BOM 卡（导出嵌图用）
+             *   · `spec` 「产品规格」= 规格/尺寸/米数/类别 → 变换卡（提供原始规格做加减）
              *
-             * ⚠ 注意：删的是**端口声明**，不是产出能力。
-             *   imageProducer（flow/producers.ts:48-79）照样会产 sourceKind:"rows"，
-             *   因为模板图片共用同一个 producer 且它的 rows 口是真的在用。
+             * 【为什么图片口必须存在】
+             *   原来 BOM 是"顺规格线找到上游节点再读它的附件"，那时规格直连主图，能取到图。
+             *   规格改成随数据流走之后，规格来源变成了**变换卡** —— 变换卡没有图片附件，
+             *   于是导出 BOM 拿不到主图（实测 bug）。图片必须从主图卡自己连过来，语义最干净：
+             *   **数据归数据、图归图**。
+             *
+             * 【为什么不再连模板图片 / DXF】
+             *   用户口径「产品主图 → 模板图片这条链完全不用」，模板图都是单独上传的；
+             *   DXF 根本没有输入口。所以图片口的唯一接收方是 BOM。
+             *
+             * 端口标题用「产品主图 / 产品规格」：之前叫「产品信息」与实际内容（规格数据）
+             * 对不上，也容易与卡名「产品主图」混淆。
              */
-            outputs: [{ id: "image", title: "产品主图", type: "media.image" }],
+            outputs: [
+                { id: "image", title: "产品主图", type: "media.image" },
+                { id: "spec", title: "产品规格", type: "product.spec" },
+            ],
         },
         body: ImageBizNode,
         menu: { label: "产品主图", icon: QUICK_MENU_ICONS.IMAGE_COMPARE },
+        /**
+         * 出口契约（connectionSnap.pickLinkPorts 的第二道判据：双方都声明 sourceKinds 时须有交集）。
+         */
+        ports: {
+            outputs: {
+                image: { sourceKinds: ["image"] },
+                spec: { sourceKinds: ["spec"] },
+            },
+        },
     },
     {
         definition: {
@@ -71,8 +84,20 @@ export const IMAGE_BUSINESS_NODES: BusinessNodeSpec[] = [
             title: "模板图片",
             category: "image",
             defaultSize: { width: 300, height: 220 },
-            // 接收产品主图的连接（BUSINESS_FLOW: ProductImage → TemplateImage）
-            inputs: [{ id: "product", title: "产品主图", type: "media.image" }],
+            /**
+             * 源头卡：**没有输入**。
+             *
+             * ★ 2026-12-09 删掉原来的 `product`（产品主图，media.image）入口。
+             *   它从来没有消费者：全项目没有任何 `sourcesAtPortOf(..., "product")`
+             *   指向这张卡（那张表的口只看自己的上游），实测全库也没有一条
+             *   「产品主图 → 模板图片」的连线。而产品主图的 `image` 出口已删
+             *   （用户口径：模板图都是单独上传的），留着这个入口就是
+             *   契约检查脚本 ②假口 —— 声明了一个永远无人能接的入口。
+             *
+             * 模板图片的数据全部来自**它自己的附件**（business.attachment），
+             *   与"属于哪个产品"无关，所以不需要任何上游。
+             */
+            inputs: [],
             /**
              * 两种输出（对应它产出的两种原始数据）：
              *   · image —— 图纸本身（轮廓算几何用）
@@ -85,7 +110,5 @@ export const IMAGE_BUSINESS_NODES: BusinessNodeSpec[] = [
         },
         body: ImageBizNode,
         menu: { label: "模板图片", icon: QUICK_MENU_ICONS.UPLOAD },
-        /* 产品主图的连线落到这个口（BUSINESS_FLOW: productImage → templateImage）*/
-        ports: { inputs: { product: { accepts: ["product"] } } },
     },
 ];

@@ -20,8 +20,11 @@ import type { ConnectionModel } from "../nodes/demoConnections";
 import { BUSINESS_NODE_TYPES } from "./plugin";
 import { businessOf } from "./types";
 
-/** 需要与产品主图发生自动连线的节点类型（源项目 LINKABLE_TYPES） */
-const LINKABLE_TYPES = new Set<string>([BUSINESS_NODE_TYPES.templateImage, BUSINESS_NODE_TYPES.dxf]);
+/*
+ * ★ 2026-12-09 删除 `LINKABLE_TYPES`（原：需要与产品主图自动连线的节点类型
+ *   = [templateImage, dxf]）。随「规则 1」一起删 —— 产品主图的 image 出口已不存在，
+ *   模板图片的 product 入口也已删除，这个白名单已无合法目标。
+ */
 
 /** 画布上唯一的产品主图节点；没有则 null（不造、不猜） */
 export function findProductImageNode(nodes: NodeModel[]): NodeModel | null {
@@ -85,14 +88,19 @@ export function makeConnection(input: {
 }
 
 /**
- * 算出还需要补的自动连线。两条规则都收在这一个函数里（唯一判据）：
+ * 算出还需要补的自动连线（唯一判据）：
  *
- * 【规则 1】产品主图 → 模板图片 / DXF
- *   源项目 attachment-connections.ts：一上传就自动连，不分先后，方向恒为产品主图→输入节点。
- * 【规则 2】DXF → 核对表
+ * 【规则】来源输入节点 → 核对表
  *   源项目 dxf-import.ts L150 `connect_nodes(Dxf, Review)`：上传 DXF 自动生成核对表时，
  *   两张卡之间要有那条线。我们建核对表时在 business.sync 里记了 fromCardId
  *   （"这份行数据是谁写的"），线就按这个凭据补 —— 数据关系和图形关系同源，不会漂移。
+ *   来源可以是 **DXF**（本地解析直接产行）或 **模板图片**（模型识别后回填）。
+ *
+ * ★ 2026-12-09 **删掉原「规则 1：产品主图 → 模板图片 / DXF」**。
+ *   用户口径：「产品主图 → 模板图片」这条链**完全不用**，模板图都是单独上传的。
+ *   实测全库该方向的连线 **0 条**；模板图片的 `product` 入口也已被删
+ *   （它从来没有消费者，只是摆设），产品主图的 `image` 出口同样已删 ——
+ *   规则 1 若保留，会给一个不存在的目标口补线（端口契约检查 ④悬空口）。
  *
  * @returns 有新增连线时返回**完整的 connections 数组**；无需改动返回 null
  *          （返回 null 是让调用方能据此跳过 setState，避免自激）
@@ -102,30 +110,7 @@ export function autoLinkConnections(nodes: NodeModel[], connections: ConnectionM
     const existing = new Set(connections.map((c) => `${c.from}->${c.to}`));
     const added: ConnectionModel[] = [];
 
-    // ── 规则 1：产品主图 → 模板图片 / DXF ──
-    const productImage = findProductImageNode(nodes);
-    if (productImage) {
-        for (const node of nodes) {
-            if (node.id === productImage.id) continue;
-            if (!LINKABLE_TYPES.has(String(node.nodeType))) continue;
-            const key = `${productImage.id}->${node.id}`;
-            if (existing.has(key)) continue;
-            added.push({
-                id: connectionId(productImage.id, node.id),
-                from: productImage.id,
-                to: node.id,
-                kind: "ref",
-                // 端口 id 是必填字段：业务关系线用语义化占位（不是拖拽产生的真实端口）。
-                // 数据读取走 business()，不依赖这两个字段；它们只用于连线渲染与去重。
-                fromPort: "image",
-                toPort: "product",
-            });
-        }
-    }
-
-    // ── 规则 2：来源输入节点 → 核对表（凭 sync.fromCardId 补线）──
-    //   来源可以是 **DXF**（本地解析直接产行）或 **图片**（模型识别后回填）——
-    //   两者都是"某张输入节点产出了这张表的行"，图形关系与数据来源同源，所以用同一个凭据补线。
+    // ── 规则：来源输入节点 → 核对表（凭 sync.fromCardId 补线）──
     for (const node of nodes) {
         if (node.nodeType !== BUSINESS_NODE_TYPES.review) continue;
         const sync = businessOf(node)?.sync;

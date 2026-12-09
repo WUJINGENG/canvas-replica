@@ -20,10 +20,11 @@
  *   本文件做 ①；② 由 BOM 卡（已实现）做。
  *   8 种操作全部只作用于用料表 12 列，不碰核算表 —— 与"核算表不进画布"不冲突。
  */
-import { applyTransforms, type TransformOp } from "../transform/transformModel";
+import { applyTransforms, applyReviewTransforms, type TransformOp } from "../transform/transformModel";
 import type { FlowSource, SourceProducer } from "./source";
 import { sourcesAtPort } from "./source";
 import { transformOpsOf } from "../transform/transformParams";
+import { productSpecOf } from "../productSpecOf";
 
 /**
  * 从「数据口」来的来源里取出全部 rows → 二维数组 + rid 列表。
@@ -96,9 +97,12 @@ export const transformProducer: SourceProducer = (node, ctx) => {
      * 按**端口**取上游（2026-11-11 第 2 步）：
      *   rows 口 ← 用料表（要变换的那张表）
      *   util 口 ← 排版（利用率）
+     *   product 口 ← 产品主图 / 上游变换（**规格**，2026-12-09 新增）
      * 与节点声明的 ports 契约一致；取不到就没有，不猜。
      */
     const rowSources = ctx ? sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "rows") : [];
+    /* ★ 2026-12-09：规格口也按端口取（上游可能是主图，也可能还是变换 —— 支持链式）*/
+    const productSources = ctx ? sourcesAtPort(ctx.nodes, ctx.connections, node.id, ctx.producers, "product") : [];
 
     /*
      * 操作 = 节点里存的（用户亲手加的，含在「上游建议」里点过「采用」的 setUtil）。
@@ -107,8 +111,43 @@ export const transformProducer: SourceProducer = (node, ctx) => {
      */
     const ops: TransformOp[] = transformOpsOf(node);
 
+    /**
+     * ★ 2026-12-09 **规格作为"数据的一部分"随行下发**（用户口径）。
+     *
+     * 【为什么不再单独给一个 spec 出口】
+     *   同两张卡之间（变换 → BOM）拉两根线（数据 + 规格）很别扭，而且容易漏拉。
+     *   用户定的分工是：**数据口 = 明细 + 规格/尺寸**，图片单独由产品主图卡提供。
+     *
+     * 【怎么带】每行 payload 增加可选字段 `spec`（变换后的规格）。
+     *   对既有读取方零影响：所有 rows 消费者只读 rid/c，不认识的字段自然忽略。
+     *   下游 BOM 用 productSpecFromRows 从收到的行里取抬头 —— 一行都不用多连。
+     *
+     * 【取的是变换后的值】用 applyReviewTransforms（变换卡显示用的**同一个纯函数**），
+     *   不在 producer 里另写一遍换算。
+     */
+    const upstreamSpec = productSpecOf(productSources)?.spec ?? null;
+    let contextSpec: Record<string, unknown> | null = null;
+    if (upstreamSpec) {
+        const t = applyReviewTransforms(
+            {
+                productSpec: String(upstreamSpec.productSpec ?? ""),
+                productSize: String(upstreamSpec.productSize ?? ""),
+            },
+            ops,
+        );
+        contextSpec = {
+            ...upstreamSpec,
+            /* 用变换后的值覆盖；算不出来（返回空）则沿用上游原值，不把规格清空 */
+            productSpec: t ? String(t.productSpec ?? "") : String(upstreamSpec.productSpec ?? ""),
+            productSize: t ? String(t.productSize ?? "") : String(upstreamSpec.productSize ?? ""),
+        };
+    }
+    /* 上游没接规格 → 不带这个字段（不造空壳）*/
+    const specField = contextSpec ? { spec: contextSpec } : {};
+
+
     const upstream = rowsOf(rowSources);
-    if (!upstream) return [];                    // 没接上游 → 不产出（不猜、不传空壳）
+    if (!upstream) return [];                    // 没接行上游 → 不产出（规格随行走，没有行就没有承载）
 
     /**
      * ⚠ 必须垫一行表头再交给 applyTransforms。
@@ -135,7 +174,7 @@ export const transformProducer: SourceProducer = (node, ctx) => {
         fromPort: "rows",
         sourceKind: "rows" as const,
         identity: rids[i],
-        payload: { rid: rids[i], c: cells.slice() },
+        payload: { rid: rids[i], c: cells.slice(), ...specField },
     }));
 };
 

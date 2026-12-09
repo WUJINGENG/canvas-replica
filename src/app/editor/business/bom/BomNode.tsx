@@ -30,6 +30,7 @@ import { GENERATOR_ICONS } from "../../nodes/generatorIcons";
 import { businessOf } from "../types";
 import { withBom } from "./bomBusiness";
 import { sourcesAtPortOf } from "../flow/queries";
+import { productSpecFromRows, productSpecFromImage } from "../productSpecOf";
 import type { ReviewRow } from "../reviewRows";
 import { table1Of } from "./table1";
 import { runCosting } from "./client";
@@ -37,7 +38,6 @@ import { SCHEME_LABELS, anomaliesSorted, errorTargetsOf, filterGroupsBySystem, g
 import { buildBomExportGroups, flattenBomExportItems } from "./bomExportData";
 import { resolveBomHeadFields, buildBomFileName, type BomExportCtx } from "./bomExportFields";
 import { downloadBomXlsx, type BomExportImage } from "./bomExport";
-import { BUSINESS_NODE_TYPES } from "../plugin";
 import { attachmentPreviewUrl } from "../upload";
 
 /** 表头中英双语（逐字照抄 ResultPage.jsx:23-34）+ 列宽契约：窄列 px、描述列弹性 */
@@ -85,14 +85,55 @@ export function BomNode({ node }: NodeBodyProps) {
     );
 
     /** 上游行（唯一入口：只读「数据」口；不自己筛行 —— 算不算数只有引擎一处判据）*/
-    const rows = useMemo<ReviewRow[]>(() => {
-        return sourcesAtPortOf(doc.allNodes(), conns, node.id, "rows")
-            .filter((s) => s.sourceKind === "rows")
-            .map((s) => {
+    const rowSources = useMemo(
+        () => sourcesAtPortOf(doc.allNodes(), conns, node.id, "rows").filter((s) => s.sourceKind === "rows"),
+        [doc, conns, node.id],
+    );
+    /**
+     * 上游行（唯一入口：只读「数据」口；不自己筛行、也不判重）。
+     *
+     * ⚠ 2026-12-09 曾在这里按 rid 去重，**已撤销** —— 那是掩盖：
+     *   行重复的真正原因是「单值入口被接进了多根线」，而端口基数（`multiple`）
+     *   当时没有任何地方执行。现在基数在连线唯一写入口（interaction/intents.ts）
+     *   强制执行：单值口第二根线会被拒绝并提示。所以读取侧按口径「全给」即可，
+     *   不再需要判重（判重会让"接错线"看起来是对的，问题被藏起来）。
+     */
+    const rows = useMemo<ReviewRow[]>(
+        () =>
+            rowSources.map((s) => {
                 const payload = s.payload as { rid?: string; c?: string[] };
                 return { rid: String(payload.rid ?? s.identity), c: (payload.c ?? []).slice() };
-            });
-    }, [doc, conns, node.id]);
+            }),
+        [rowSources],
+    );
+
+    /**
+     * ★ 2026-12-09 产品主图：**从「产品主图」口收到的图片源里取**。
+     *
+     * 为什么不再"顺规格线找上游节点读附件"：规格改由变换卡随数据传来之后，
+     * 那个"上游节点"就是变换卡 —— 它没有图片附件，导出会没图（实测 bug）。
+     * 图片必须由产品主图卡自己提供，一根线说清一件事。
+     */
+    const imageSources = useMemo(
+        () => sourcesAtPortOf(doc.allNodes(), conns, node.id, "image").filter((s) => s.sourceKind === "image"),
+        [doc, conns, node.id],
+    );
+    const imageSource = imageSources[0] ?? null;
+
+    /**
+     * ★ 2026-12-09 抬头规格：**两处都可能带，按优先级取**（用户提出的边界）。
+     *
+     *   ① 行里带的（变换卡算过的 **改后值**）—— 接了变换卡时用这个
+     *   ② 图片里带的（主图卡附在图片上的 **原始值**）—— 没接变换卡、
+     *      直接"用料表 → BOM ＋ 主图 → BOM"时用它，抬头才不会空
+     *
+     * 两处都是**用户画出来的线上携带的数据**，没有顺着连线去别的节点翻字段。
+     * 都没有 → 抬头规格留空（不回退画布级 meta）。
+     */
+    const specRead = useMemo(
+        () => productSpecFromRows(rowSources) ?? productSpecFromImage(imageSources),
+        [rowSources, imageSources],
+    );
 
     const bom = businessOf(node)?.bom;
     const scheme: CostingScheme = bom?.scheme === "A" ? "A" : "B";
@@ -174,13 +215,20 @@ export function BomNode({ node }: NodeBodyProps) {
         if (!groups.length) return;
         const items = flattenBomExportItems(groups);
         const exportDate = new Date();
+        /**
+         * ★ 2026-12-09 抬头来源改写：
+         *   型号 / 供应商 = **画布级**（型号不变，属画布身份，仍从 doc.canvasIdentity 取）
+         *   规格 / 尺寸 / 类别 = **连线来的规格**（specRead，来自连到本卡的主图卡）
+         *   读不到规格 → 留空，不回退画布级 meta（用户口径）。
+         */
         const id = doc.canvasIdentity;
+        const spec = specRead?.spec ?? null;
         const ctx: BomExportCtx = {
             modelNumber: id?.modelNumber ?? "",
             supplier: id?.supplier ?? "",
-            productSpec: id?.productSpec ?? "",
-            productSize: id?.productSize ?? "",
-            category: id?.category ?? "",
+            productSpec: String(spec?.productSpec ?? ""),
+            productSize: String(spec?.productSize ?? ""),
+            category: String(spec?.category ?? ""),
             items,
             groupCount: groups.length,
             itemCount: items.length,
@@ -210,19 +258,22 @@ export function BomNode({ node }: NodeBodyProps) {
              */
             const images: BomExportImage[] = [];
             let imageNote = "";
-            const imgNode = doc.allNodes().find((n) => n.nodeType === BUSINESS_NODE_TYPES.productImage);
-            const attachment = (imgNode ? businessOf(imgNode)?.attachment : null) as
-                | { path?: string; mimeType?: string }
-                | null
-                | undefined;
-            const attachPath = String(attachment?.path || "");
-            if (!imgNode) {
-                imageNote = "画布上没有产品主图节点，导出的清单不含主图";
+            /**
+             * ★ 2026-12-09 嵌哪张图：**用连到「产品主图」口的那张**。
+             *
+             * 图片直接来自那个口的 payload（{path, mimeType}），不再"顺规格线找上游节点读附件" ——
+             * 规格改由变换卡随数据传来后，那个上游节点会是变换卡（无图片附件）→ 会没图。
+             * 没连图片口 → 不嵌图，并如实说明原因。
+             */
+            const attachPath = String((imageSource?.payload as { path?: string } | undefined)?.path || "");
+            const attachMime = String((imageSource?.payload as { mimeType?: string } | undefined)?.mimeType || "image/png");
+            if (!imageSource) {
+                imageNote = "本卡没连「产品主图」口（图片），导出的清单不含主图";
             } else if (!attachPath) {
-                imageNote = "产品主图节点没有附件路径，导出的清单不含主图";
+                imageNote = "产品主图口收到的是空路径，导出的清单不含主图";
             } else {
                 try {
-                    const url = await attachmentPreviewUrl(attachPath, attachment?.mimeType || "image/png");
+                    const url = await attachmentPreviewUrl(attachPath, attachMime);
                     try {
                         const res = await fetch(url);
                         if (res.ok) {
@@ -246,12 +297,20 @@ export function BomNode({ node }: NodeBodyProps) {
                     imageNote = "产品主图读取异常，本次导出不含主图";
                 }
             }
-            setExportNote(imageNote);
+            /**
+             * 规格缺失要**明确说出来**（用户口径：不能静默导出空抬头）。
+             */
+            const specNote = !specRead
+                ? "本卡没连「产品主图」口：产品名称/规格/尺寸 留空。请把上游的产品信息口连到本卡（变换卡改过的规格也走这个口）"
+                : specRead.conflict
+                  ? `本卡连了 ${specRead.sourceCount} 份产品规格（异常）：抬头取第一个，请只保留一条规格线`
+                  : "";
+            setExportNote([specNote, imageNote].filter(Boolean).join("；"));
             await downloadBomXlsx({ groups, headFields, title, fileName, images });
         } finally {
             setExporting(false);
         }
-    }, [doc, grouping, exporting]);
+    }, [doc, grouping, exporting, specRead, imageSource]);
 
     const run = useCallback(async () => {
         if (busy || !rows.length) return;

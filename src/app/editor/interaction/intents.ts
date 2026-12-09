@@ -166,6 +166,15 @@ export type IntentDeps = {
     getConnections?: () => ConnectionRecord[];
     /** 文档级：写连线集合（唯一入口） */
     updateConnections?: (updater: (list: ConnectionRecord[]) => ConnectionRecord[]) => void;
+    /**
+     * ★ 2026-12-09 **入口基数判据**（单值口 / 多值口），由调用方注入。
+     *
+     * 为什么不在这里直接 import 业务节点模块：interaction 层不该反向依赖业务卡实现，
+     * 保持依赖单向。实现见 EditorStage 的 addConnection（用 definitionOfNode）。
+     *
+     * @returns true = 单值入口（只能接一根线）；false = 多值口 / 未知端口（不拦）
+     */
+    isSingleInput?: (nodeId: string, portId: string) => boolean;
     /** 可选：提交给后端（协议未定，先不实现；接后端时在此处接入） */
     submit?: (intent: Intent) => Promise<void>;
 };
@@ -175,6 +184,30 @@ export async function dispatchIntent(deps: IntentDeps, intent: Intent): Promise<
     // 文档级：连线
     if (intent.type === "connection.add" || intent.type === "connection.remove") {
         if (!deps.getConnections || !deps.updateConnections) return false;
+        /**
+         * ★ 2026-12-09 **单值入口拒绝第二根线**（B 方案，用户裁定）。
+         *
+         * 【为什么加在这里】本函数是连线数据的**唯一写入口**。而基数（`multiple`）
+         *   以前只写在端口声明里、**从没被执行** —— 单值入口能接进任意多条线，
+         *   读取侧只好"按口全给"，同一份行被两个上游各给一次 → 核算金额翻倍（实测踩过）。
+         *   在写入口拦一次，读取侧就不需要判重（判重只是掩盖症状）。
+         *
+         * 【为什么是拒绝而不是替换】用户裁定 B：不静默替换。返回 false 让调用方
+         *   （EditorStage）弹提示，用户自己决定删哪根 —— 不静默失败。
+         *
+         * 【边界】只有调用方注入了 isSingleInput 才启用；内置卡、未知端口一律放行
+         *   （它们不参与业务端口契约，不能被这条规则误伤）。
+         */
+        if (intent.type === "connection.add" && deps.isSingleInput) {
+            const next = intent.connection;
+            const portId = next.toPort ?? "";
+            if (deps.isSingleInput(next.to, portId)) {
+                const occupied = deps.getConnections().some(
+                    (c) => c.to === next.to && (c.toPort ?? "") === portId,
+                );
+                if (occupied) return false;
+            }
+        }
         deps.updateConnections((list) => {
             if (intent.type === "connection.remove") {
                 // 源码 Vb L61328：按 id 移除

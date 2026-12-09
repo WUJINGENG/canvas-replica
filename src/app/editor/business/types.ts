@@ -94,8 +94,45 @@ export type BusinessAttachment = {
 };
 
 /**
+ * 产品规格（= 一个**规格**的全部信息，挂在**产品主图节点**上，2026-12-09 定稿）。
+ *
+ * 【为什么从画布级挪到主图节点】
+ *   用户口径：一个画布 = **一个型号**（型号不变），但同一型号可以有**多份规格**
+ *   （尺寸 / 规格 / 产品主图各不同）。原来这些字段全在 canvas_documents.meta，
+ *   一画布只能存一份 —— 第二份必然覆盖第一份。
+ *   挪到主图节点后：一张主图卡 = 一个规格，规格数据靠**连线**传给变换卡 / BOM 卡，
+ *   与轮廓/核对表/用料表的数据流同一套口径（数据自带归属身份，按连线取用）。
+ *
+ * 【归属】规格的唯一 owner = 产品主图节点的 `business.spec`；
+ *   读取唯一入口 = business/productSpecOf.productSpecOf（按 product 端口取）。
+ */
+export type BusinessProductSpec = {
+    /** 规格名（用户在卡上填，用于区分同一型号的多份规格；空串 = 未命名） */
+    name?: string;
+    /** 规格原文（评审报告「产品规格」，如 左双+右双） */
+    productSpec?: string;
+    /** 产品尺寸（评审报告「产品尺寸」，如 280*101*92） */
+    productSize?: string;
+    /** 尺寸米数（评审报告推出，如 "2.8米"） */
+    sizeM?: string;
+    /** 类别（评审报告推出：功能沙发 / 休闲沙发…） */
+    category?: string;
+    /** 这份规格来自哪份评审报告（文件名 / 大小 / 上传时间） */
+    reviewReport?: {
+        fileName?: string;
+        size?: number;
+        uploadedAt?: string;
+        modelNumberInReport?: string;
+    };
+};
+
+/**
  * 画布身份（照源项目 `withCanvasIdentity` 的四个字段 + 型号）。
  * 型号 `modelNumber` 是**画布级**的（源项目原文：不再兜底读节点级型号）。
+ *
+ * ★ 2026-12-09：productSpec / sizeM / category 已**迁出**到主图节点的 BusinessProductSpec
+ *   （见上方注释）。这三个字段在这里**保留声明**只为兼容仍在读旧画布 meta 的历史代码，
+ *   新代码不许再从这里取规格 —— 一律走 productSpecOf。
  */
 export type BusinessIdentity = {
     /** 供应商 */
@@ -192,6 +229,14 @@ export type BusinessData = {
     bom?: BusinessBom;
     /** 变换节点：操作列表（顺序 = 用户添加顺序 = 执行顺序） */
     transform?: BusinessTransform;
+    /**
+     * ★ 2026-12-09 产品规格（**只有产品主图节点用**）。
+     *
+     * 一张主图卡 = 一个规格。规格数据靠 `spec` 出口（type `product.spec`）连给
+     * 变换卡 / BOM 卡的 `product` 入口，与画布级身份无关。
+     * 读取唯一入口：business/productSpecOf.productSpecOf。
+     */
+    spec?: BusinessProductSpec;
 };
 
 /**

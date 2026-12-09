@@ -19,6 +19,7 @@ import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
 import { sourcesAtPortOf } from "../flow/queries";
+import { productSpecOf } from "../productSpecOf";
 import { COL, type ReviewRow } from "../reviewRows";
 /**
  * 桶键三件套（2026-11-15）：给"缺利用率按桶提示"用。
@@ -81,6 +82,18 @@ export function TransformNode({ node }: NodeBodyProps) {
     );
 
     /**
+     * ★ 2026-12-09 产品规格（唯一入口：只读 `product` 口，来自产品主图卡的 spec 出口）。
+     *
+     * 口径改写（用户定稿）：原来读画布级 `doc.canvasIdentity.productSpec/productSize`
+     *   —— 全局单份，多规格时必串。现在读**连到本卡的那条线**。
+     *   没连 = 没有规格（显示"未接产品规格"），不回退画布级 meta。
+     */
+    const specRead = useMemo(
+        () => productSpecOf(sourcesAtPortOf(doc.allNodes(), conns, node.id, "product")),
+        [doc, conns, node.id],
+    );
+
+    /**
      * 已保存的变换操作（节点参数，顺序即执行顺序）。
      *
      * ★ 2026-11-12 用户定稿①：不再自动合并排版利用率 ——
@@ -121,14 +134,20 @@ export function TransformNode({ node }: NodeBodyProps) {
         return applyTransforms(table1Of(upstream), ops);
     }, [upstream, ops]);
 
-    /** 变换后的规格/尺寸（会随变换变化；BOM 抬头将来从这里取）*/
+    /**
+     * 变换后的规格/尺寸（会随变换变化）。
+     *
+     * ★ 2026-12-09 来源改写：输入来自**连到本卡的主图卡规格**（specRead），
+     *   不再读画布级 doc.canvasIdentity（全局单份，多规格必串）。
+     *   没连 product 口 → 空串（卡片显示"未接产品规格"），不猜、不回退。
+     */
     const review = useMemo(() => {
-        const id = doc.canvasIdentity;
+        const spec = specRead?.spec ?? null;
         return applyReviewTransforms(
-            { productSpec: id?.productSpec ?? "", productSize: id?.productSize ?? "" },
+            { productSpec: String(spec?.productSpec ?? ""), productSize: String(spec?.productSize ?? "") },
             ops,
         );
-    }, [doc.canvasIdentity, ops]);
+    }, [specRead, ops]);
 
     /*
      * ★ 2026-11-15 新增：**反写缺依据时明确提醒**（用户实测暴露的逻辑 bug）。

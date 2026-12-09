@@ -71,7 +71,7 @@ export type LayoutUtilPayload = {
  *   要引用这个联合。原先它内联在 FlowSource 里，别处想引用只能复制一遍字符串 —— 
  *   复制出去就多一处真相（拼错了编译器也不报）。
  */
-export type SourceKind = "image" | "dxf" | "rows" | "parts" | "layoutUtil";
+export type SourceKind = "image" | "dxf" | "rows" | "parts" | "layoutUtil" | "spec";
 
 export type FlowSource = {
     /** 产出这份数据的节点 id（撤销/回溯/高亮都用它）*/

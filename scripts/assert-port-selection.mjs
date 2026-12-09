@@ -108,10 +108,16 @@ setGroup("二、accepts 有约束力（原来只管吸附、不管落点）");
 /* ══════════ 三、类型不兼容时不能硬塞 ══════════ */
 setGroup("三、类型兼容仍是第一道门");
 {
-    /* 产品主图只有 image 输出口；模板图入口是 product(media.image) → 兼容 */
-    const p = pick(T.product, T.template);
-    eq(p?.fromPort, "image", "产品主图 → 模板图片：源口 = image", "");
-    eq(p?.toPort, "product", "目标口 = product（不是抓 inputs[0] 的巧合，是契约允许）", "");
+    /*
+     * ★ 2026-12-09 规格变更（用户口径：这条链「完全不用」）：
+     *   产品主图的 `image` 出口已删（它没有接收方），模板图片的 `product` 入口也删了
+     *   （它从来没有消费者，模板图数据全部来自自己的附件）。
+     *   所以「产品主图 → 模板图片」现在应当**连不上** —— 旧断言（期望连上）已过时。
+     */
+    ok(pick(T.product, T.template) === null, "★产品主图 → 模板图片：两侧端口都已删，不该连上", "imageNodes.tsx / 2026-12-09");
+    /* 产品主图现在唯一出口是 image / spec → 按目标卡落到对应口 */
+    eq(pick(T.product, T.transform)?.toPort, "product", "产品主图 → 变换：落到 product 口（给原始规格）", "product.spec");
+    eq(pick(T.product, T.bom)?.toPort, "image", "产品主图 → BOM：落到「产品主图」图片口", "media.image");
     /* 核对表 → 产品主图：产品主图没有入口 → 应当无合法端口 */
     ok(pick(T.review, T.product) === null, "上游再合法，目标卡没有入口就不建线", "");
     /* 排版 → 核对表：核对表 rows 口 accepts=[template,dxf]，不含 nesting → 不收 */

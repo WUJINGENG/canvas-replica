@@ -37,6 +37,8 @@ import { deriveTableInputs } from "./deriveTableInputs";
 import { tableConfigOf, inputChannelsOf } from "./nodes/table/tableModel";
 import { isImageCompare, isMosaic, isColorRestore, isGenerator, Un } from "./connectionGeometry";
 import { toGeoCard, toSnapCard, toMinimapNode } from "./cardProjections";
+/* ★ 2026-12-09 端口基数判据要读"当前定义"（不是节点快照）—— 见 addConnection 的 isSingleInput */
+import { definitionOfNode } from "./nodeDefinition";
 import { worldUiVars } from "./fixedUi";
 import { NodeCard } from "./nodes/NodeCard";
 import { SelectionMenu } from "./SelectionMenu";
@@ -97,7 +99,7 @@ import type { MarqueeRect } from "./marquee";
 import { MENU_TOOL, QuickCreatePanel } from "./QuickCreatePanel";
 import { kindOfTool, nextFreePosition, previewClassName, previewMetaOf, previewRect } from "./placement";
 /* 评审报告：解析链的唯一实现在 business/reviewReport，这里只做"卡片入口"的薄接线（不重写解析）*/
-import { applyReviewReport, type ReportCanvasUpdate } from "./business/reviewReport";
+import { applyReviewReport, applyReviewReportToCard, type ReportCanvasUpdate } from "./business/reviewReport";
 import { PREVIEW_ICONS } from "./previewIcons";
 import { createCardAt, createCardByMenu, createCardOfRegisteredType, isMenuAction } from "./creation";
 import { canvasNodeRegistry } from "./canvasNodeRegistry";
@@ -137,7 +139,6 @@ export function EditorStage({
     canvasId,
     modelNumber,
     supplier,
-    meta,
     canEdit,
     onSave,
     onReportCanvasUpdated,
@@ -149,9 +150,14 @@ export function EditorStage({
     canvasId: string;
     /** 画布级型号（识别任务的文档标签，可空） */
     modelNumber?: string;
-    /** 画布级供应商（评审报告解析后写入，导出 BOM 抬头用） */
+    /** 画布级供应商（评审报告解析后写入） */
     supplier?: string;
-    /** 画布级 meta（含 productSpec/productSize/category，导出 BOM 抬头用） */
+    /**
+     * 画布级 meta。
+     * ⚠ 2026-12-09 起**规格字段（productSpec/productSize/category）不再从这里读** ——
+     *   已迁到产品主图节点的 business.spec，由变换卡/BOM 卡按连线取（见 productSpecOf.ts）。
+     *   这个 prop 暂时保留：EditorShell 仍在传，历史调用与其它画布级元数据还要用它。
+     */
     meta?: Record<string, unknown>;
     /** 是否可写（唯一来源：EditorShell 的持久化层，判据 access !== "read"） */
     canEdit: boolean;
@@ -728,21 +734,36 @@ export function EditorStage({
      * 产品主图卡上的「上传评审报告」入口。
      *
      * 只做三件事：给 ops、给落点、把画布级同步回调转给 EditorShell ——
-     * 解析、建/更新主图节点、自动连线全在 business/reviewReport 那一处（Agent 窗口用的是同一个函数），
-     * 这里不重写第二份。
+     * 解析、写规格、自动连线全在 business/reviewReport 那一处，这里不重写第二份。
+     *
+     * ★ 2026-12-09 分流（用户定稿：谁点谁更新）：
+     *   传了 `productImageId`（主图卡上传按钮）→ A + B：写进**这张**卡的 business.spec。
+     *   没传（Agent 会话附件 / 老调用）        → A + C：自动确保画布有一张带规格的主图。
+     *   多规格时必须走 B，否则 nodes.find 会覆盖别的规格。
      */
     const uploadReviewReport = useCallback(
-        async (file: File): Promise<{ ok: boolean; message: string }> => {
+        async (file: File, productImageId?: string): Promise<{ ok: boolean; message: string }> => {
             try {
+                const ops = {
+                    getNodes: () => nodes,
+                    getConnections: () => connections,
+                    patchNodes: (fn: (prev: NodeModel[]) => NodeModel[]) => setNodes((prev) => fn(prev)),
+                    patchConnections: (fn: (prev: ConnectionModel[]) => ConnectionModel[]) =>
+                        setConnections((prev) => fn(prev) as ConnectionModel[]),
+                };
+                if (productImageId) {
+                    return await applyReviewReportToCard({
+                        file,
+                        canvasId,
+                        ops,
+                        productImageId,
+                        onCanvasUpdated: (u) => onReportCanvasUpdated?.(u),
+                    });
+                }
                 return await applyReviewReport({
                     file,
                     canvasId,
-                    ops: {
-                        getNodes: () => nodes,
-                        getConnections: () => connections,
-                        patchNodes: (fn) => setNodes((prev) => fn(prev)),
-                        patchConnections: (fn) => setConnections((prev) => fn(prev) as ConnectionModel[]),
-                    },
+                    ops,
                     /* 落点规则与 Agent 建卡同源（placement.nextFreePosition 单点实现）*/
                     position: nextFreePosition(nodes),
                     onCanvasUpdated: (u) => onReportCanvasUpdated?.(u),
@@ -791,9 +812,29 @@ export function EditorStage({
                     updateNode: () => {},
                     getConnections: () => connections,
                     updateConnections: (updater) => setConnections((prev) => updater(prev) as ConnectionModel[]),
+                    /**
+                     * ★ 2026-12-09 注入「入口基数」判据（B 方案）。
+                     *
+                     * 端口声明里的 `multiple` 以前没被执行，导致单值入口能接多条线
+                     * （同一份行被两个上游各给一次 → 金额翻倍）。判据放在连线唯一写入口，
+                     * 这里只提供"这个口是不是单值"的事实，不在本组件里再判一遍连线。
+                     *
+                     * 内置卡（definitionOfNode 返回 null）/ 未知端口 → 放行，不误伤。
+                     */
+                    isSingleInput: (nodeId, portId) => {
+                        const target = nodes.find((x) => x.id === nodeId);
+                        const def = definitionOfNode(target);
+                        if (!def) return false;
+                        const port = def.inputs?.find((p) => p.id === portId);
+                        if (!port) return false;
+                        return port.multiple !== true;
+                    },
                 },
                 { type: "connection.add", connection: c },
-            );
+            ).then((added) => {
+                /* 被基数规则拒绝时明确告知（用户口径：不静默兜底）*/
+                if (!added) setToast("这个入口只能接一个来源：请先删掉已有的那根线，再连新的");
+            });
         },
         /**
          * 连线失败/被拒的反馈接到轻提示（用户 2026-11-14：**不要静默兜底**）。
@@ -3029,15 +3070,15 @@ export function EditorStage({
                 openExpanded={openExpanded}
                 closeExpanded={closeExpanded}
                 /**
-                 * 画布身份 → 正文（导出 BOM 抬头字段的唯一来源）。
-                 * 字段路径：canvas.model_number / canvas.supplier / canvas.meta.{productSpec,productSize,category}
+                 * 画布身份 → 正文。
+                 * ★ 2026-12-09 收窄：只留**型号 + 供应商**（画布级真实身份，型号不变）。
+                 *   规格/尺寸/类别已迁到产品主图节点的 business.spec ——
+                 *   由变换卡 / BOM 卡从 `product` 入口按**连线**取（见 productSpecOf.ts），
+                 *   不再经 props 全局透传（那样一个画布只能有一份规格，多规格必串）。
                  */
                 canvasIdentity={{
                     modelNumber: modelNumber ?? "",
                     supplier: supplier ?? "",
-                    productSpec: String((meta as Record<string, unknown> | undefined)?.productSpec ?? ""),
-                    productSize: String((meta as Record<string, unknown> | undefined)?.productSize ?? ""),
-                    category: String((meta as Record<string, unknown> | undefined)?.category ?? ""),
                 }}
                 connections={() => connections}
                 runIntent={runIntentForDoc}

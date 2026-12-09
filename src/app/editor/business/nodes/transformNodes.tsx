@@ -44,17 +44,38 @@ export const TRANSFORM_BUSINESS_NODES: BusinessNodeSpec[] = [
                 /* multiple: true —— 排版那边输出口就是 multiple（多类别利用率），
            声明不一致会导致线连不上（用户实测"有画布但变换里没出现"）*/
                 { id: "util", title: "利用率", type: "table", multiple: true },
+                /**
+                 * ★ 2026-12-09 第三个输入：**产品主图**（来自产品主图卡的「产品信息」出口）。
+                 *
+                 * 用途：变换卡要显示"规格 / 尺寸"，并据此算改规格后的值
+                 *   （原来读画布级 doc.canvasIdentity.productSpec —— 那是全局单份，
+                 *   多规格时会串；现在读**连到本卡的那条线**）。
+                 *
+                 * 标题按用户原话：「产品主图端点」—— 表示"本卡对应哪个产品/规格"。
+                 *
+                 * 不写 multiple：一个变换卡只对应一个规格，连第二根线由
+                 *   connectionSnap 的 accepts/sourceKinds 判据挡掉（用户定：拒绝）。
+                 */
+                { id: "product", title: "产品主图", type: "product.spec" },
             ],
-            /** 输出与输入同构（12 列行）→ BOM 直接吃 */
+            /**
+             * 输出与输入同构（12 列行）→ BOM 直接吃。
+             *
+             * ★ 2026-12-09 规格**不再单独占一个出口**：它作为行的上下文随数据流走
+             *   （每行 payload 带 `spec`，值是加减过尺寸的）。用户口径：
+             *   "把尺寸和规格当数据的一部分" —— 同两张卡之间拉两根线很别扭。
+             */
             outputs: [{ id: "rows", title: "数据", type: "table" }],
         },
         menu: { label: "变换", icon: QUICK_MENU_ICONS.GROUP },
-        /* rows ← 用料表（要改的那张表）；util ← 排版（利用率）。
-           BUSINESS_FLOW: sheet → transform、nesting → transform */
+        /* rows ← 用料表（要改的那张表）；util ← 排版（利用率）；product ← 产品主图（原始规格）。
+           BUSINESS_FLOW: sheet → transform、nesting → transform、productImage → transform */
         ports: {
             inputs: {
                 rows: { accepts: ["sheet"] },
                 util: { accepts: ["nesting"] },
+                /** 产品规格：收产品主图的「产品规格」出口（变换需要原始规格才能加减）*/
+                product: { accepts: ["product"], sourceKinds: ["spec"] },
             },
         },
         body: TransformNode,
