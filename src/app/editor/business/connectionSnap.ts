@@ -22,6 +22,7 @@
 import type { BusinessRole } from "./types";
 import { BUSINESS_ROLE_OF_TYPE, businessRoleOfType, GROUP_NODE_TYPE } from "./businessFlow";
 import { BUSINESS_NODE_SPECS } from "./nodes";
+import { definitionOfNode } from "../nodeDefinition";
 import { businessRoleOfNode, leafBusinessNodesOf } from "./groupRules";
 import { portCompatibility } from "../portCompatibility";
 /** 数据形态的唯一真相定义（flow/source.ts:50）—— 这里只引用，不另列一份 */
@@ -387,15 +388,18 @@ export function upstreamPortsOf(
 
 /** 单个节点自己的输出端口（内部用；不对外，避免绕过组穿透）*/
 function ownPortsOf(node: { nodeType?: string; pluginDefinition?: unknown }): UpstreamPort[] {
-    /* 业务卡：端口声明在 pluginDefinition.outputs（注册表定义快照）*/
-    const def = node.pluginDefinition as { outputs?: UpstreamPort[] } | null | undefined;
-    if (def?.outputs) return def.outputs.map((o) => ({ ...o }));
-
-    /* 兜底：按 nodeType 从注册表定义取（组/内置类型走不到这里，但老数据可能没有快照）*/
-    const t = String(node.nodeType ?? "");
-    if (!t) return [];
-    const spec = BUSINESS_NODE_SPECS.find((s) => s.definition.type === t);
-    return (spec?.definition.outputs ?? []).map((o) => ({ ...o }));
+    /*
+     * ★ 2026-12-09：改查**注册表当前定义**（唯一 owner），不再读节点上的 pluginDefinition 快照。
+     *
+     * 为什么必须改：快照是建卡那一刻抄的副本，之后永不更新 —— 端口一改，
+     *   所有历史卡片停留在旧形状，拖线时"一头有新口一头没有" → 报「没有合法端口」。
+     *   实测：产品主图卡加了 spec 出口，库里 8 张主图卡副本全是旧的（只有 image），
+     *   重新上传图片也不会刷新副本（上传只改 business.attachment）。
+     *
+     * 边界：非业务卡（内置卡）定义恒为 null —— 它们从不参与端口契约体系
+     *   （全库 48 张内置卡带快照的 0 张），给它们返回注册表定义会凭空长出插件端口。
+     */
+    return (definitionOfNode(node)?.outputs ?? []).map((o) => ({ ...o }));
 }
 
 /**
@@ -409,10 +413,6 @@ export function downstreamPortsOf(
 ): UpstreamPort[] {
     if (!node) return [];
     if (node.kind === "group") return []; // 组无输入（用户口径甲）
-    const def = node.pluginDefinition as { inputs?: UpstreamPort[] } | null | undefined;
-    if (def?.inputs) return def.inputs.map((o) => ({ ...o }));
-    const t = String(node.nodeType ?? "");
-    if (!t) return [];
-    const spec = BUSINESS_NODE_SPECS.find((s) => s.definition.type === t);
-    return (spec?.definition.inputs ?? []).map((o) => ({ ...o }));
+    /* ★ 2026-12-09：同样改查注册表当前定义（理由见 ownPortsOf 的注释）*/
+    return (definitionOfNode(node)?.inputs ?? []).map((o) => ({ ...o }));
 }

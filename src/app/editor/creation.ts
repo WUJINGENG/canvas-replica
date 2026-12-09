@@ -575,7 +575,16 @@ export function createCardOfRegisteredType(
     const entry = canvasNodeRegistry.entry(type);
     if (!entry) return null;
     const node = cardFromDefinition(entry, worldX, worldY);
-    // 注册表定义快照（标的本就「补 plugin 快照」）：端口有无/位置全靠它
-    const withMeta: NodeModel = { ...node, pluginDefinition: entry.definition };
-    return patch ? { ...withMeta, ...patch } : withMeta;
+    /*
+     * ★ 2026-12-09 **不再把定义快照写进节点**（原第 579 行 `pluginDefinition: entry.definition`）。
+     *
+     * 为什么删：那是"端口契约的第二份真相"——建卡时抄一份、随画布存库、之后永不更新。
+     *   端口一改，所有历史卡片永远停在建卡那天的形状（实测：产品主图加了 spec 出口，
+     *   8 张历史主图卡副本里仍只有 image；重新上传图片也不会刷新副本）→
+     *   拖线报「没有合法端口」，而文案指向类型兼容，与真实原因无关。
+     *
+     * 现在端口定义统一由 `nodeDefinition.definitionOfNode` 查注册表（唯一 owner），
+     *   卡片上不持久化任何端口信息 —— 改端口对全部卡片立刻生效、不需要迁移。
+     */
+    return patch ? { ...node, ...patch } : node;
 }

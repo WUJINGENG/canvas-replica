@@ -24,9 +24,10 @@ import {
     isImageCompare,
     isColorRestore,
     isGenerator,
-    pluginDefinition,
     portOffset,
 } from "../connectionGeometry";
+import { definitionOfNode } from "../nodeDefinition";
+import { toGeoCard } from "../cardProjections";
 
 /** 生成的端口描述（供 NodeCard 渲染） */
 export type CardPort = {
@@ -93,6 +94,9 @@ export function portsForCard(node: any, helpers?: any) {
         groupSummary = "",
     } = helpers || {};
 
+    // ★ 2026-09-12 几何判据统一走 GeoCard 投影（端口定义来自当前注册表，不是节点快照）
+    const geo = toGeoCard(node);
+
     const out: CardPort[] = [];
     if (!editable) return out;
 
@@ -101,8 +105,11 @@ export function portsForCard(node: any, helpers?: any) {
 
     // 1) 表格：通道口 + 新增口
     //   业务表（核对表）例外：它有插件端口（12 列固定、单条 rows 入/出），不走「每通道一列」那套。
-    //   判据 = 卡上带了注册表定义快照（只有 infinite-canvas.* 业务节点带）。
-    if (node.kind === "table" && !pluginDefinition(node)) {
+    //   ★ 2026-12-09 判据改为「是不是业务卡」：原来用"卡上带定义快照"判断，
+    //     而快照已删（定义唯一来源 = 注册表当前定义，见 nodeDefinition.ts）——
+    //     继续读快照会恒为"没带"，业务表就会被错误地按通道渲染/改写端口。
+    //     用业务角色表判断，与连线判定（useConnectionDrag）同一口径。
+    if (node.kind === "table" && !definitionOfNode(node)) {
         chs.forEach((ch: { id: string }, i: number) => {
             const armed = i > 0 && armedChannelId === ch.id;
             out.push({
@@ -184,7 +191,12 @@ export function portsForCard(node: any, helpers?: any) {
     }
 
     // 5) 插件端口（带文字标签）
-    const plugin = pluginDefinition(node);
+    /*
+     * ★ 2026-12-09 判据改为「是不是业务卡」（不再看卡上有没有定义快照）。
+     *   原因：快照已取消（端口定义唯一来源 = 注册表当前定义，见 nodeDefinition.ts）。
+     *   用业务角色表判断，与 connectionSnap 的端口清单同一口径。
+     */
+    const plugin = definitionOfNode(node);
     if (plugin) {
         for (const x of inputsOf(node)) {
             out.push({
@@ -196,7 +208,7 @@ export function portsForCard(node: any, helpers?: any) {
                 // portOffset 返回的是「相对中心的偏移」（单端口 = 0），
                 // 直接当 top 用会让端口跑到卡片顶边（实测：DXF 出端口在右上角、磁吸对不上、连不上）。
                 // CSS 默认 top 是 calc(var(--node-visual-h)/2)，这里必须用同一基准再加偏移。
-                style: { top: `calc(var(--node-visual-h, 340px) / 2 + ${portOffset(node, x.id, "input", helpers.visualH ?? (() => node.h))}px)` },
+                style: { top: `calc(var(--node-visual-h, 340px) / 2 + ${portOffset(geo as never, x.id, "input", helpers.visualH ?? (() => node.h))}px)` },
                 data: { "data-card-id": node.id, "data-input-port": x.id },
                 title: `输入 · ${x.title} (${x.type})`,
                 label: x.title,
@@ -217,7 +229,7 @@ export function portsForCard(node: any, helpers?: any) {
                 cls: ["node-port", "port-out", "sdk-node-port"],
                 flags: { ready: !!x.ready },
                 // 同上：中心 + 偏移（不能裸当 top 用）
-                style: { top: `calc(var(--node-visual-h, 340px) / 2 + ${portOffset(node, x.id, "output", helpers.visualH ?? (() => node.h))}px)` },
+                style: { top: `calc(var(--node-visual-h, 340px) / 2 + ${portOffset(geo as never, x.id, "output", helpers.visualH ?? (() => node.h))}px)` },
                 data: { "data-card-id": node.id },
                 title: `输出 · ${x.title} (${x.type})`,
                 label: x.title,
@@ -228,7 +240,7 @@ export function portsForCard(node: any, helpers?: any) {
 
     // 6) 通用输入（源码条件：II && kind!=="table" && !Gi && !Ss && !Ii && !To）
     if (
-        acceptsInput(node) &&
+        acceptsInput(geo as never) &&
         node.kind !== "table" &&
         !isColorRestore(node) &&
         !isMosaic(node) &&
@@ -259,7 +271,7 @@ export function portsForCard(node: any, helpers?: any) {
      *   想"整组喂一个下游"，用户手动从组卡拉一条组线即可（组线 = 当前全部成员，
      *   由 groupProducer 产出，进组数据出现、出组数据消失）。
      */
-    if (producesOutput(node) && !plugin) {
+    if (producesOutput(geo as never) && !plugin) {
         out.push({
             key: "generic-out",
             dir: "out",
@@ -318,7 +330,13 @@ export function buildCardPorts(
         isMosaic,
         isColorRestore,
         isGenerator,
-        pluginDefinition,
+        /*
+         * ★ 2026-12-09：注入项改成「查注册表当前定义」。
+         *   connectionGeometry.pluginDefinition(card) 读的是 card 上的字段，
+         *   而 GeoCard 的该字段已由 cardProjections.toGeoCard 从注册表填充 ——
+         *   这里保留同一个 helper 名字，是为了不改 connectionGeometry 的契约（它只是"读卡上字段"）。
+         */
+        pluginDefinition: definitionOfNode,
     };
     return portsForCard(node, {
         editable: state.editable,
@@ -327,12 +345,11 @@ export function buildCardPorts(
         armedChannelId: state.armedChannelId ?? null,
         visualH: () => state.visualH,
         readyOfOutput: (n: any) => outputReady(n, { outputOf: (x: any) => cardOutput(x as never, helpers as never) }),
-        // 插件端口（分支 5）读的就是这两个注入项，**默认是 () => []**。
-        // 不传的话：卡上明明有 pluginDefinition，端口却一个都不渲染（实测踩过：DXF 卡 0 个端口）。
-        // 口径：一律读卡上的定义快照（标的 Ak 补 plugin 快照的等价物），不在别处再存一份。
-        inputsOf: (n: any) => pluginDefinition(n)?.inputs ?? [],
+        // 插件端口（分支 5）读的就是这两个注入项。
+        // ★ 2026-12-09：来源改为注册表当前定义（快照已取消），端口增删立刻生效。
+        inputsOf: (n: any) => definitionOfNode(n)?.inputs ?? [],
         outputsOf: (n: any) =>
-            (pluginDefinition(n)?.outputs ?? []).map((port: any) => ({
+            (definitionOfNode(n)?.outputs ?? []).map((port: any) => ({
                 ...port,
                 // ready 决定端口是否显示「可拖出」态；判定沿用既有 outputReady（不另写一套）
                 ready: !!outputReady(n, { outputOf: (x: any) => cardOutput(x as never, helpers as never) }),

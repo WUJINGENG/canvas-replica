@@ -16,6 +16,7 @@
 import type { GeoCard } from "./connectionGeometry";
 import type { OrganizeCard } from "./organize";
 import type { NodeModel } from "./nodes/nodeModel";
+import { definitionOfNode } from "./nodeDefinition";
 
 /**
  * 节点 → 连线几何卡（源码 Et.value 里的 card 形状）。
@@ -37,7 +38,14 @@ export function toGeoCard(node: NodeModel | undefined | null): GeoCard | null {
         h: node.h,
         inputs: node.inputs,
         result: node.result,
-        pluginDefinition: node.pluginDefinition ?? null,
+        /*
+         * ★ 2026-12-09 改从**注册表当前定义**投影（不再复制节点上持久化的快照）。
+         *
+         * connectionGeometry 的 acceptsInput/producesOutput 读的就是这个字段；
+         * 让它每次都拿到**当前**端口形状，改端口立刻对所有卡片生效。
+         * 老画布里残留的 node.pluginDefinition 字段不再被任何人读取，自然失效。
+         */
+        pluginDefinition: definitionOfNode(node),
     };
 }
 

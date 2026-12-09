@@ -41,6 +41,7 @@ import type { PaintConnection } from "./useConnectionPainter";
  */
 import { pickLinkPorts, contractOfType, upstreamPortsOf, downstreamPortsOf, upstreamTypeOf } from "./business/connectionSnap";
 import { businessRoleOfType } from "./business/businessFlow";
+import { isBusinessNodeType } from "./nodeDefinition";
 
 /** 卡片在屏幕上的矩形（卡片级吸附用）*/
 type CardRect = { cardId: string; left: number; top: number; right: number; bottom: number };
@@ -378,8 +379,12 @@ export function useConnectionDrag(args: {
         // ⚠ 业务表（核对表/用料表）例外：它们走的是**插件端口**（如 `rows`），
         //   不是「每个通道一列」那套。若仍按通道改写，`rows` 会被换成 `input-1`，
         //   连线记录到错误端口 → 数据永远流不过去（实测：连上但表里 0 行）。
-        //   判据 = 卡上带注册表定义快照（只有 infinite-canvas.* 业务节点带）。
-        const isBusinessTable = !!(to as { pluginDefinition?: unknown }).pluginDefinition;
+        //
+        // ★ 2026-12-09 判据改写：原来用「卡上带定义快照」当业务标志，
+        //   而快照已取消（端口定义唯一来源 = 注册表，见 nodeDefinition.ts）——
+        //   继续读快照会恒为 false，业务表就会被错误地按通道改写。
+        //   现在用**业务角色表**判断（与端口契约同一口径）。
+        const isBusinessTable = isBusinessNodeType(to.nodeType);
         let toPort = target.portId ?? undefined;
         if (to.kind === "table" && !isBusinessTable && toPort && !parseCellPort(toPort)) {
             const channels = geoCtx.channelsOf?.(to) ?? [];

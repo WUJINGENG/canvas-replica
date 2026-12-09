@@ -54,20 +54,19 @@ export type NodePort = {
 };
 
 export type NodeModel = {
-    /**
-     * 注册表定义快照（标的 `Ak` L30276–30299「补 plugin 快照」的等价物）。
+    /*
+     * ★ 2026-12-09 **删除 `pluginDefinition` 字段**（原第 57-70 行）。
      *
-     * 为什么要有：端口有无/位置、连线合法性全部读 `card.pluginDefinition`
-     * （connectionGeometry 的 acceptsInput/producesOutput、portsForCard 的插件端口分支）。
-     * 不把定义带在卡上，业务卡就永远不出端口 —— 实测 DXF 卡一个端口都没有。
+     * 它原是「注册表定义快照」：建卡时把注册表定义抄一份、随画布存进数据库，
+     * 之后所有读端口的地方（渲染 / 连线判定 / 数据流挑端口）都读这份副本。
      *
-     * 只给业务节点（`infinite-canvas.*`）带：标的的 18 个内置卡不能带，
-     * 否则会凭空长出插件端口（行为改变）。
+     * 问题：**第二份真相**。端口一改，所有历史卡片永远停在建卡那天的形状 ——
+     *   实测产品主图卡加了 `spec` 出口，库里 8 张主图卡副本里只有 `image`，
+     *   重新上传图片也不刷新（上传只改 business.attachment）→ 拖线报「没有合法端口」。
+     *
+     * 现在：节点定义的唯一来源 = 注册表，统一经 `nodeDefinition.definitionOfNode` 取。
+     * 老画布里残留的 `pluginDefinition` 字段没有读取方，自然失效（无需清洗数据）。
      */
-    pluginDefinition?: {
-        inputs?: { id: string; title?: string; type?: string }[];
-        outputs?: { id: string; title?: string; type?: string }[];
-    } | null;
     id: string;
     kind: NodeKind;
     /** 世界坐标 */
