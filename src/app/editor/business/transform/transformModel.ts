@@ -12,7 +12,7 @@
  *
  * ⚠ 数量规则（源注释原文）：**数量 ÷ 组件数 = 每个组件的需求量**，所有变换保持它不变。
  */
-import { COL } from "../reviewRows";
+import { COL, REVIEW_HEADERS } from "../reviewRows";
 /* 物料描述 = 备注解析出来的那把"桶键"的第三段（唯一实现，不在此重写规则）*/
 import { materialKindOf, parseRemarkParams, materialDescOf } from "../layout/materialRules";
 import {
@@ -81,6 +81,25 @@ function mapDataRows(data: Table1Data, fn: (r: string[]) => string[] | null): Ta
 
 const cloneRow = (r: string[]): string[] => r.slice();
 
+/* ══════ 行身份槽（2026-12-11）══════
+ *
+ * 【为什么】变换算法工作在纯二维表上（逐字移植源项目），表里没有 rid。
+ *   原先算完再按「类别+名称+子部件」回原表**猜** rid：一行拆成 N 个单规格子行时
+ *   N 行指纹完全相同 → 只有第一行认回原 rid，其余变成按位置编号的 `t-new-k`
+ *   → 操作一改编号就漂，BOM 报错会高亮错行。
+ *
+ * 【做法】rid 放在 12 列之后的**第 13 格**，跟着行一起被 slice / 删除 / 拆分，
+ *   不靠事后匹配。所有变换只读写 COL.* 列，碰不到这一格；
+ *   出口 applyTransformsToRows 负责把它剥掉，**永远不会进核算引擎**。
+ *   直接调 applyTransforms（不带这一格）的老调用方行为完全不变。
+ */
+const ID_SLOT = REVIEW_HEADERS.length;
+
+/** 派生行身份：只在行带身份槽时改写（`原rid#后缀`，同一输入永远同一结果）*/
+function deriveRowId(row: string[], suffix: string): void {
+    if (row.length > ID_SLOT && row[ID_SLOT]) row[ID_SLOT] = `${row[ID_SLOT]}#${suffix}`;
+}
+
 /* ══════ 规格展开成单规格子行（源文件 L251-268）══════ */
 
 /**
@@ -96,10 +115,15 @@ function expandSpecRows(data: Table1Data): Table1Data {
         if (splits.length <= 1) { out.push(r); continue; }
         const Q = parseFloat(r[COL.qty]) || 0;
         const per = Q / splits.length;
+        /* 同一规格出现多次（`中单，中单` = 两个组件）→ 第 2 个起加序号，保证子行 rid 互不相同 */
+        const seen = new Map<string, number>();
         for (const s of splits) {
             const row = cloneRow(r);
             row[COL.qty] = String(per);
             row[COL.split] = s;
+            const k = (seen.get(s) ?? 0) + 1;
+            seen.set(s, k);
+            deriveRowId(row, k === 1 ? s : `${s}~${k}`);
             out.push(row);
         }
     }
@@ -370,4 +394,119 @@ export function applyReviewTransforms(
         out.productSize = sizeText.replace(sizeMatch[1], String(round2(Math.max(0, newLen))));
     }
     return out;
+}
+
+
+/* ══════ 带行身份的入口（2026-12-11）══════ */
+
+/** 带身份的一行（与 flow 的 rows 源同形）*/
+export type IdentifiedRow = { rid: string; c: string[] };
+
+/**
+ * 对「带 rid 的行」执行变换（**画布侧唯一入口**，producer 用它）。
+ *
+ *   · 自己垫表头、自己剥表头 —— 调用方不用知道 applyTransforms 会跳过第 0 行
+ *   · rid 跟着行走：没被删的行保留原 rid；按规格拆出的子行 = `原rid#规格`
+ *   · 输出每行恰好 12 列（身份槽已剥掉）
+ */
+export function applyTransformsToRows(
+    rows: readonly IdentifiedRow[],
+    transforms: readonly TransformOp[] | null | undefined,
+): IdentifiedRow[] {
+    const head = new Array<string>(ID_SLOT).fill("");
+    const body = rows.map((r) => {
+        const c = new Array<string>(ID_SLOT);
+        for (let i = 0; i < ID_SLOT; i += 1) {
+            const v = r.c?.[i];
+            c[i] = v == null ? "" : String(v);
+        }
+        c.push(String(r.rid ?? ""));
+        return c;
+    });
+    const out = applyTransforms([head, ...body], transforms).slice(1);
+    return out.map((row) => ({ rid: String(row[ID_SLOT] ?? ""), c: row.slice(0, ID_SLOT) }));
+}
+
+/* ══════ 逐条诊断：这条操作到底有没有起作用（2026-12-11）══════ */
+
+/**
+ * 一条操作的执行报告（与 ops 下标一一对应）。
+ * effective=false → 这条执行前后数据**完全一样**（没命中 / 值本来就是这样）。
+ * warning 有值 → 界面要提示（未生效的原因，或"生效了但多半不是你想要的"）。
+ */
+export type OpReport = { effective: boolean; warning?: string };
+
+/** 可读数据行（与 isPassthroughRow 同口径，只是反过来）*/
+function dataRowsOf(data: Table1Data): string[][] {
+    return data.filter((r, i) => !isPassthroughRow(r, i));
+}
+
+const tableSig = (d: Table1Data): string => d.map((r) => r.join("\u0001")).join("\u0002");
+
+/** 没起作用时的原因（按操作类型说人话，告诉用户该去查什么）*/
+function noEffectReason(data: Table1Data, t: TransformOp): string {
+    const rows = dataRowsOf(data);
+    const hasSpec = (spec: string) => rows.some((r) => splitSpecs(r[COL.split]).includes(spec));
+    switch (t.type) {
+        case "deleteSpec":
+            return hasSpec(t.spec) ? `删「${t.spec}」后数据没有变化` : `此时没有任何行的「拆分」里含「${t.spec}」（上游改名或已被前面的操作删掉）`;
+        case "multiplySpec":
+            return hasSpec(t.spec) ? `「${t.spec}」×${t.factor} 后规格没有变化` : `此时没有任何行的「拆分」里含「${t.spec}」（上游改名或已被前面的操作删掉）`;
+        case "filterPart":
+            return `所有行本来就是「${t.part}」类或「全套」，没有可去掉的行`;
+        case "adjustSize":
+        case "adjustSizeBySpec":
+            return `没有可改长度的行：只改「包板」列有数且不是 G 的行${t.spec ? `，并且「拆分」要含「${t.spec}」` : ""}`;
+        case "setPrice": {
+            const hit = rows.some((r) => trim(r[COL.category]) === trim(t.category) && (!t.name || trim(r[COL.name]) === trim(t.name)));
+            const who = `${t.category}${t.name ? " / " + t.name : ""}`;
+            return hit ? `「${who}」的单价本来就是 ${t.price}` : `此时没有「${who}」的行（上游改名或已被前面的操作删掉）`;
+        }
+        case "setUtil": {
+            const who = `${t.category}${t.name ? " / " + t.name : ""}${t.desc ? " / " + t.desc : ""}`;
+            const hitCat = rows.some((r) => trim(r[COL.category]) === trim(t.category) && (!t.name || trim(r[COL.name]) === trim(t.name)));
+            return hitCat
+                ? `「${who}」没有可改的行（物料描述对不上，或利用率本来就是 ${Number((Number(t.util) * 100).toFixed(2))}%）`
+                : `此时没有「${who}」的行（上游改名或已被前面的操作删掉）`;
+        }
+        default:
+            return "无法识别的操作";
+    }
+}
+
+/**
+ * 按顺序逐条执行并给每条出报告（**与 applyTransforms 结果逐位一致**：同样一条一条跑）。
+ *
+ * 判定"没起作用"= 这一条执行前后整表内容完全相同 —— 不另写一套"命中规则"，
+ *   所以不会出现"诊断说命中、实际没改"的第二口径。
+ */
+export function diagnoseTransforms(
+    table1Data: Table1Data,
+    transforms: readonly TransformOp[] | null | undefined,
+): { data: Table1Data; reports: OpReport[] } {
+    let data = table1Data;
+    const reports: OpReport[] = [];
+    for (const t of transforms ?? []) {
+        if (!t) {
+            reports.push({ effective: false, warning: "这条操作数据损坏，已跳过" });
+            continue;
+        }
+        const next = applyTransforms(data, [t]);
+        /*
+         * 按规格加减尺寸会**先把多规格行拆成子行**（数量平分，金额不变），
+         * 即使没有一行改了长度，表也"变了"。拿拆行后的表当基准，才能判出"其实没改到长度"。
+         */
+        const baseline = (t.type === "adjustSize" || t.type === "adjustSizeBySpec") && t.spec ? expandSpecRows(data) : data;
+        const effective = next.length !== baseline.length || tableSig(next) !== tableSig(baseline);
+        if (!effective) {
+            reports.push({ effective: false, warning: noEffectReason(data, t) });
+        } else if (t.type === "filterPart" && !dataRowsOf(data).some((r) => classifyPart(r[COL.subPart]) === t.part)) {
+            /* 生效了，但上游根本没有这个部件 → 只剩「全套」行，多半是选错了 */
+            reports.push({ effective: true, warning: `上游没有「${t.part}」类部件，结果只剩「全套」行` });
+        } else {
+            reports.push({ effective: true });
+        }
+        data = next;
+    }
+    return { data, reports };
 }

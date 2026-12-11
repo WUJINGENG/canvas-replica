@@ -11,6 +11,8 @@
         "check:contract": "node scripts/assert-port-contract.mjs",
         "check:productspec": "node scripts/assert-product-spec.mjs",
         "check:cardinality": "node scripts/assert-connection-cardinality.mjs",
+        "check:transformchain": "node scripts/assert-transform-chain.mjs",
+        "check:tfidentity": "esbuild scripts/assert-transform-identity.ts --bundle --platform=node --format=esm --outfile=scripts/assert-transform-identity.mjs --alias:@=./src --external:react --external:react-dom --loader:.css=empty && node scripts/assert-transform-identity.mjs",
         "check:hooks": "node scripts/assert-hooks-order.mjs --soft",
         "check:portsel": "node scripts/assert-port-selection.mjs",
         "check:lengthsrc": "node scripts/assert-layout-length-source.mjs",

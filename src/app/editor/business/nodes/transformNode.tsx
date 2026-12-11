@@ -1,4 +1,4 @@
-/**
+﻿/**
  * transformNode.tsx —— 「变换」业务节点卡片（阶段 3：骨架）
  *
  * 本阶段做什么（用户选的「甲」= 阶段 1-3）：
@@ -12,12 +12,13 @@
  *
  * 尺寸 760×420：中间工序卡，比 BOM 卡（760×560）矮一档。
  */
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { V } from "@/shared/scopes";
 import { useBodyDoc } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
+import { WELCOME as WELCOME_ICON } from "../../nodes/agentIcons";
 import { sourcesAtPortOf } from "../flow/queries";
 import { productSpecOf } from "../productSpecOf";
 import { COL, type ReviewRow } from "../reviewRows";
@@ -29,10 +30,11 @@ import { bucketKeyOf, materialDescOf, materialKindOf, parseRemarkParams } from "
 /** 读上游排版节点的 business.layout.results（判"排版数据有没有过来"）*/
 import { businessOf } from "../types";
 import { table1Of } from "../bom/table1";
-import { applyTransforms, applyReviewTransforms, type TransformOp } from "../transform/transformModel";
+import { diagnoseTransforms, applyReviewTransforms, type TransformOp, type OpReport } from "../transform/transformModel";
 import { transformOpsOf, setTransformOps } from "../transform/transformParams";
 import { TransformControls } from "../transform/transformControls";
-import { transformLabel, opKey } from "../transform/transformOps";
+import { BizBlock } from "./BizBlock";
+import { opKey, mergeTransformOpWithOutcome, mergeNotice } from "../transform/transformOps";
 import { readLayoutUtil, suggestionToOp, usageText } from "../transform/transformLayoutUtil";
 import { useDxfPartsVersion } from "../dxf/use-dxf-parts";
 
@@ -102,17 +104,35 @@ export function TransformNode({ node }: NodeBodyProps) {
     const ops = useMemo<TransformOp[]>(() => transformOpsOf(node), [node]);
 
     /**
+     * 上游建议区块的折叠状态（2026-12-10 用户要求：用开关控件收起来）。
+     *
+     * 默认展开：这是排版的建议，用户需要先看见才知道要不要采用。
+     * 收起后卡片能把空间让给操作列表与添加器。
+     */
+    const [openSuggest, setOpenSuggest] = useState(true);
+
+    /**
      * 追加一个操作（控件的唯一写入口）。
      *
      * 为什么写进节点而不是只存内存：ops 是**用户参数**，要存盘、要能撤销、要能被下游读到。
      * 为什么不清排版自动合并的那几条：它们本来就不在节点里（是派生的），
      *   写节点时只写手工操作，派生部分下次渲染再合并上来 —— 结构上不会互相冲掉。
      */
+    /*
+     * ★ 2026-12-11 走 transformOps 的合并规则（原来是无条件 push）：
+     *   同条件的 删规格 / ×N / 改价 / 改率 → 原位覆盖；只留部件重复 → 跳过；
+     *   加减尺寸 → 允许累加；空操作 → 不加。返回一句反馈给控件显示。
+     *   列表没变（跳过 / 空操作）就不写节点 —— 否则会白刷一次 at、白触发下游重算。
+     */
     const addOp = useCallback(
-        (op: TransformOp) => {
-            doc.updateNode(node.id, (cur) => setTransformOps(cur, [...transformOpsOf(cur), op]));
+        (op: TransformOp): string => {
+            const merged = mergeTransformOpWithOutcome(transformOpsOf(node), op);
+            if (merged.kind === "added" || merged.kind === "replaced") {
+                doc.updateNode(node.id, (cur) => setTransformOps(cur, mergeTransformOpWithOutcome(transformOpsOf(cur), op).list));
+            }
+            return mergeNotice(merged.kind, merged.index, op);
         },
-        [doc, node.id],
+        [doc, node],
     );
 
     /** 删掉第 i 条手工操作（胶囊上的 ×）。索引基于"节点里存的"，不是合并后的视图。*/
@@ -128,11 +148,19 @@ export function TransformNode({ node }: NodeBodyProps) {
         [doc, node.id],
     );
 
-    /** 变换结果（派生，不落库：同一输入 + 同一 ops 必然同一结果）*/
-    const transformed = useMemo(() => {
+    /**
+     * 变换结果 + 逐条报告（派生，不落库：同一输入 + 同一 ops 必然同一结果）。
+     * ★ 2026-12-11：逐条执行并记录"这条有没有起作用"，没起作用的操作在列表里标警告
+     *   （原先上游改名后，操作静默失效，界面毫无提示）。
+     */
+    const diagnosis = useMemo(() => {
         if (!upstream.length) return null;
-        return applyTransforms(table1Of(upstream), ops);
+        return diagnoseTransforms(table1Of(upstream), ops);
     }, [upstream, ops]);
+    const transformed = diagnosis?.data ?? null;
+    /** 没接行数据时不判（不然每条都会被报"没命中"）*/
+    const reports: OpReport[] | null = diagnosis?.reports ?? null;
+    const idleCount = reports ? reports.filter((r) => !r.effective).length : 0;
 
     /**
      * 变换后的规格/尺寸（会随变换变化）。
@@ -255,43 +283,17 @@ export function TransformNode({ node }: NodeBodyProps) {
         : !hasRows
           ? `已接排版 · ${utilCount} 条利用率建议${issueCount ? ` · ${issueCount} 条算不出` : ""}`
           : hasOps
-            ? `${srcCount} → ${outCount} 行`
+            ? `${srcCount} → ${outCount} 行${idleCount ? ` · ${idleCount} 条未生效` : ""}`
             : `${srcCount} 行 · 未变换`;
-    const statusTone: "warn" | "ok" | "muted" = !connected ? "warn" : hasRows && hasOps ? "ok" : "muted";
+    const statusTone: "warn" | "ok" | "muted" = !connected || idleCount ? "warn" : hasRows && hasOps ? "ok" : "muted";
 
     /*
-     * 胶囊：所有操作都是用户亲手加的（含点「采用」生成的 setUtil），
-     * 每条都能点 × 撤销 —— 不再有"自动条目"（2026-11-12 定稿①）。
+     * ★ 2026-12-10 顶部胶囊区**已删除**（用户口径：「没什么用」）。
+     *
+     * 原因：TransformControls 里现在有「已应用操作」列表，按执行顺序列出全部操作、
+     *   每行可直接删。原来那排胶囊与它内容重复，两个列表反而让人分不清哪个是准的。
+     *   删除后只有一个 owner：控件里的列表（数据仍来自本文的 ops）。
      */
-    const chips = hasOps ? (
-        <div className="mj-actions tf-actions" {...V}>
-            <div className="tf-actions-title" {...V}>
-                <span {...V}>已应用操作</span>
-            </div>
-            <div className="transform-chips" {...V}>
-            {ops.map((t, i) => (
-                <span className="transform-chip" key={`${t.type}-${i}`} title="点 × 撤销这条操作" {...V}>
-                    {transformLabel(t)}
-                    <button
-                        type="button"
-                        className="transform-chip-x"
-                        title="删除这条操作"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            removeOp(i);
-                        }}
-                        {...V}
-                    >
-                        ×
-                    </button>
-                </span>
-            ))}
-            </div>
-        </div>
-    ) : (
-        <div className="tf-note" {...V}>还没有变换操作。</div>
-    );
 
     /*
      * 外形照标的 Midjourney 卡（用户 2026-11-12：「变换卡完全按标的 MJ 卡 UI」）：
@@ -352,18 +354,27 @@ export function TransformNode({ node }: NodeBodyProps) {
                         node={node}
                         rows={upstream.map((r) => r.c)}
                         onAdd={addOp}
+                        /* ★ 2026-12-10 删除操作改由控件内的列表负责（原来在顶部胶囊上）*/
+                        onRemove={removeOp}
+                        reports={reports}
                         editable={doc.canEdit}
                     />
                     {/*
                      * 上游建议（排版利用率）：只展示，点「采用」才生效（2026-11-12 定稿①）。
                      * 每条 = 类别 / 名称 / 描述 = 百分比；三段身份与分桶键一致（定稿②）。
                      * 采用 = 造一条普通手工 setUtil 写进节点（同一三段身份已存在 → 显示"已采用"）。
+                     *
+                     * ★ 2026-12-10 用 BizBlock 折叠（用户要求：与「已应用操作」一样用开关控件收起来）。
+                     *   建议条数可能很多（实测 5 条以上），全部铺开会把卡片塞满、把添加器挤到看不见。
                      */}
                     {suggestions.length ? (
-                        <div className="mj-actions tf-actions" {...V}>
-                            <div className="tf-actions-title" {...V}>
-                                <span {...V}>上游建议（点「采用」才生效）</span>
-                            </div>
+                        <BizBlock
+                            icon={WELCOME_ICON}
+                            title="上游建议"
+                            extra={`${suggestions.length} 条 · 点「采用」才生效`}
+                            open={openSuggest}
+                            onToggle={() => setOpenSuggest((v) => !v)}
+                        >
                             {suggestions.map((g) => {
                                 const op = suggestionToOp(g);
                                 const adopted = ops.some((t) => opKey(t) === opKey(op));
@@ -416,9 +427,9 @@ export function TransformNode({ node }: NodeBodyProps) {
                                     </div>
                                 );
                             })}
-                        </div>
+                        </BizBlock>
                     ) : null}
-                    {chips}
+                    {/* ★ 2026-12-10 顶部胶囊已删：操作列表由 TransformControls 内的「已应用操作」承担 */}
                     {/*
                      * ★ 2026-11-15（按桶提示）：只对"自己有缺行"的桶报警。
                      *   别的桶没缺 → 它们的建议照常显示，不被这条提示牵连（用户口径）。

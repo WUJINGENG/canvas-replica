@@ -20,7 +20,7 @@
  *   本文件做 ①；② 由 BOM 卡（已实现）做。
  *   8 种操作全部只作用于用料表 12 列，不碰核算表 —— 与"核算表不进画布"不冲突。
  */
-import { applyTransforms, applyReviewTransforms, type TransformOp } from "../transform/transformModel";
+import { applyTransformsToRows, applyReviewTransforms, type TransformOp } from "../transform/transformModel";
 import type { FlowSource, SourceProducer } from "./source";
 import { sourcesAtPort } from "./source";
 import { transformOpsOf } from "../transform/transformParams";
@@ -46,43 +46,12 @@ function rowsOf(sources: readonly FlowSource[]): { table: string[][]; rids: stri
     return { table, rids };
 }
 
-/**
- * 给变换后的行重新贴 rid。
- *
- * 为什么不能直接按顺序贴：deleteSpec / filterPart 会删行，删掉一行后
- *   后面所有行位置前移 → rid 全错位 → BOM 报错高亮到错误的行（最难查的一类错）。
- *
- * 做法：按**行内容指纹**回原表找，找到就沿用它的 rid（同内容多行按出现顺序消费）；
- *   找不到 = 变换新增的行（如 multiplySpec 展开），给新 rid。
+/*
+ * ★ 2026-12-11 已删除 reattachRids（事后按「类别+名称+子部件」回原表猜 rid）。
+ *   缺陷：按规格拆出的 N 个子行指纹相同 → 只有第一行认回原 rid，其余是按位置编号的
+ *   `t-new-k`，操作一改就漂。现在 rid 在变换过程中**跟着行走**
+ *   （transformModel.applyTransformsToRows），拆出的子行 = `原rid#规格`，不再猜。
  */
-function reattachRids(transformed: readonly string[][], original: { table: string[][]; rids: string[] }): string[] {
-    /**
-     * 身份指纹 = 类别(0) + 名称(1) + 子部件名称(2)。
-     *
-     * 为什么只取这三列（逐个核对 8 个变换函数得来）：
-     *   deleteSpec→改数量/拆分、multiplySpec→改拆分/数量、adjustSize→改尺寸、
-     *   setPrice→改单价、setUtilization→改利用率、filterPart→删整行
-     *   → **这三列没有任何操作会改**，所以变换前后它们不变，能稳定认出同一行。
-     *
-     * 为什么不用完整内容：变换本来就改内容，用它匹配等于"改过的行全部认不出"，
-     *   会给出行身份丢失（BOM 报错高亮到错误的行 - 实测踩到过）。
-     */
-    const fp = (r: readonly string[]) => `${r[0] ?? ""}\u0000${r[1] ?? ""}\u0000${r[2] ?? ""}`;
-    const pool = new Map<string, string[]>();
-    for (let i = 0; i < original.table.length; i += 1) {
-        const k = fp(original.table[i]);
-        if (!pool.has(k)) pool.set(k, []);
-        (pool.get(k) as string[]).push(original.rids[i] ?? "");
-    }
-    const out: string[] = [];
-    let fresh = 0;
-    for (const row of transformed) {
-        const q = pool.get(fp(row));
-        if (q && q.length) out.push(q.shift() as string);
-        else { out.push(`t-new-${fresh}`); fresh += 1; }   // 变换新增的行（multiplySpec 展开）
-    }
-    return out;
-}
 
 /**
  * 变换节点的 producer。
@@ -149,32 +118,27 @@ export const transformProducer: SourceProducer = (node, ctx) => {
     const upstream = rowsOf(rowSources);
     if (!upstream) return [];                    // 没接行上游 → 不产出（规格随行走，没有行就没有承载）
 
-    /**
-     * ⚠ 必须垫一行表头再交给 applyTransforms。
-     *
-     * 依据 transformModel.ts:59-60：
-     *   isPassthroughRow = (r, i) => i === 0 || ... → 它把下标 0 当表头跳过。
-     * 而 flow 的 rows 源**不含表头**（每行就是数据行）→ 不垫表头，
-     * 第一行数据会被静默跳过（实测：setUtil 少改一行、deleteSpec 少删一行）。
-     * 出来再剥掉，保证输出仍是纯数据行。
+    /*
+     * 垫表头 / 剥表头 / rid 随行 —— 全部收在 applyTransformsToRows 里（唯一入口），
+     * 这里不再关心"第 0 行会被当表头跳过"这件事。
      */
-    const HEAD = new Array<string>(12).fill("");
-    const transformedAll = applyTransforms([HEAD, ...upstream.table], ops);
-    const transformed = transformedAll.slice(1);      // 剥掉垫的表头
-    const rids = reattachRids(transformed, upstream);
+    const transformed = applyTransformsToRows(
+        upstream.table.map((c, i) => ({ rid: upstream.rids[i], c })),
+        ops,
+    );
 
-    return transformed.map((cells, i) => ({
+    return transformed.map((row) => ({
         fromNodeId: node.id,
         /*
          * 真身 = 变换卡自己。
-         * 变换会删行/加行/重新贴 rid（reattachRids），产出的行已经不是上游那一份了，
+         * 变换会删行/拆行（拆出的子行 rid = 原rid#规格），产出的行已经不是上游那一份了，
          * 所以归属到变换卡；下游按真身分组时它就是独立一组（没有底图，imagePath 为空）。
          */
         ownerNodeId: node.id,
         fromPort: "rows",
         sourceKind: "rows" as const,
-        identity: rids[i],
-        payload: { rid: rids[i], c: cells.slice(), ...specField },
+        identity: row.rid,
+        payload: { rid: row.rid, c: row.c, ...specField },
     }));
 };
 

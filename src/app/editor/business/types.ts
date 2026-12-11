@@ -266,7 +266,8 @@ export type BusinessTransform = {
  *   引擎一次返回五份：valueData / bomData / anomalies / stats / errors。
  *   valueData（核算表）**只在内存**——它是算 BOM 的中间量，画布不显示它，存下来就是第二份真相。
  *   其余四份都是"结果 + 为什么"，必须留：用户要能知道哪几行没算成、哪些价格对不上。
- * 【sourceCount】记上游行数：结果是不是"过期了"的判据（源项目用 costingRev 表达同一件事）。
+ * 【sourceCount】记上游行数（只用于显示）。是否过期看 inputKey —— 只比行数时，
+ *   改单价/改利用率/加减尺寸这类不改行数的变化会被漏掉（2026-12-11 修正）。
  */
 export type BusinessBom = {
     /** 用的哪个方案（引擎只接受 A|B，costingController.js:26）*/
@@ -275,6 +276,12 @@ export type BusinessBom = {
     at: number;
     /** 算的时候上游有多少行 */
     sourceCount: number;
+    /**
+     * 算的时候送进引擎那张表的指纹（bom/table1.costingInputKey）。
+     * 与当前上游算出的指纹不同 = 结果过期（数据变了没重算）。
+     * 缺省 = 2026-12-11 之前算的旧结果，没法判断 → 不报过期（不猜）。
+     */
+    inputKey?: string;
     items: import("./bom/client").BomItem[];
     anomalies: import("./bom/client").PriceAnomaly[];
     errors: import("./bom/client").CostingError[];

@@ -32,7 +32,7 @@ import { withBom } from "./bomBusiness";
 import { sourcesAtPortOf } from "../flow/queries";
 import { productSpecFromRows, productSpecFromImage } from "../productSpecOf";
 import type { ReviewRow } from "../reviewRows";
-import { table1Of } from "./table1";
+import { table1Of, costingInputKey } from "./table1";
 import { runCosting } from "./client";
 import { SCHEME_LABELS, anomaliesSorted, errorTargetsOf, filterGroupsBySystem, groupBomBySystem, type BomGroupItem, type CostingScheme } from "./bomModel";
 import { buildBomExportGroups, flattenBomExportItems } from "./bomExportData";
@@ -318,13 +318,15 @@ export function BomNode({ node }: NodeBodyProps) {
         setFailed("");
         setTrace("");
         try {
+            /* 指纹取**发出请求那一刻**的行：核算过程中上游又变了，结果照样会被判过期 */
+            const inputKey = costingInputKey(rows);
             const outcome = await runCosting(table1Of(rows), scheme);
             const got = Array.isArray(outcome.bomData) ? outcome.bomData.length : 0;
             const sum = got > 0 ? outcome.bomData.reduce((n, i) => n + (Number(i.amount) || 0), 0) : 0;
             setTrace(got > 0 ? "核算完成：" + got + " 条 · 合计 " + sum.toFixed(2) : "核算完成但返回 0 条 —— 检查用料表是否有「类别+名称+数量」齐全的行");
             doc.updateNode(node.id, (cur) =>
                 withBom(cur, {
-                    bom: { scheme, at: Date.now(), sourceCount: rows.length, items: outcome.bomData, anomalies: outcome.anomalies, errors: outcome.errors, stats: outcome.stats },
+                    bom: { scheme, at: Date.now(), sourceCount: rows.length, inputKey, items: outcome.bomData, anomalies: outcome.anomalies, errors: outcome.errors, stats: outcome.stats },
                 }),
             );
         } catch (error) {
@@ -343,6 +345,14 @@ export function BomNode({ node }: NodeBodyProps) {
      * ★ 2026-11-20：核算改看**权限**（不再看缩放）→ 文案同步，
      *   原来写「放大到 72% 以上才能核算」会把用户引向错误的补救动作。
      */
+    /**
+     * ★ 2026-12-11 结果是否过期：当前上游送进引擎的表 ≠ 上次核算时的表。
+     *   只在「真算过」且「有新式指纹」时判；旧结果没有指纹 → 不报（不猜）。
+     *   不自动重算：核算是一次后端请求，必须由用户点（与断线清空同口径，见 derivers/bom.ts）。
+     */
+    const currentKey = useMemo(() => costingInputKey(rows), [rows]);
+    const stale = !!bom && bom.at > 0 && !!bom.inputKey && rows.length > 0 && bom.inputKey !== currentKey;
+
     const blockedReason = !editable
         ? "只读画布不能核算"
         : !rows.length
@@ -351,7 +361,9 @@ export function BomNode({ node }: NodeBodyProps) {
 
     const statusText = busy
         ? "核算中…"
-        : bom
+        : stale
+          ? "数据已变 · 需重新核算"
+          : bom
           ? "已核算 · " + new Date(bom.at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
           : rows.length
             ? "待核算"
@@ -454,7 +466,7 @@ export function BomNode({ node }: NodeBodyProps) {
                 icon={QUICK_MENU_ICONS.TABLE}
                 title={node.title || "BOM 预览"}
                 status={statusText}
-                statusTone={failed ? "error" : busy ? "muted" : bom ? "ok" : "muted"}
+                statusTone={failed ? "error" : busy ? "muted" : stale ? "warn" : bom ? "ok" : "muted"}
                 settings={
                     <div className="biz-panel-seg" role="group" aria-label="核算方案" {...V}>
                         {(["B", "A"] as CostingScheme[]).map((s) => (
@@ -487,6 +499,14 @@ export function BomNode({ node }: NodeBodyProps) {
                         </div>
 
                         {blockedReason ? <div className="bom-note" {...V}>{blockedReason}</div> : null}
+                        {stale ? (
+                            <div className="bom-alert sev-medium" {...V}>
+                                <span {...V}>结果已过期</span>
+                                <em title={"上次核算 " + bom!.sourceCount + " 行，现在上游 " + rows.length + " 行"} {...V}>
+                                    上游数据（用料表或变换操作）在上次核算后改过，下面的金额还是旧的 —— 点「开始核算」重算
+                                </em>
+                            </div>
+                        ) : null}
                         {failed ? (
                             <div className="bom-alert sev-high" {...V}>
                                 <span {...V}>核算失败</span>

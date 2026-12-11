@@ -117,6 +117,35 @@ export function mergeTransformOp(list: readonly TransformOp[], op: TransformOp):
     return [...src, op];
 }
 
+/** 合并结果的类别（给界面一句反馈用，免得"点了没反应"）*/
+export type MergeKind = "added" | "replaced" | "skipped" | "empty";
+
+/**
+ * 同 mergeTransformOp，额外告诉调用方发生了什么（**规则只在 mergeTransformOp 一处**，这里不重写）。
+ *   index = 覆盖 / 跳过时命中的那条下标（0 基）；追加时 = 新条目下标；空操作 = -1
+ */
+export function mergeTransformOpWithOutcome(
+    list: readonly TransformOp[],
+    op: TransformOp,
+): { list: TransformOp[]; kind: MergeKind; index: number } {
+    const next = mergeTransformOp(list, op);
+    if (isEmptyOp(op)) return { list: next, kind: "empty", index: -1 };
+    if (next.length > list.length) return { list: next, kind: "added", index: next.length - 1 };
+    const key = opKey(op);
+    const index = list.findIndex((t) => opKey(t) === key);
+    /* 覆盖成一模一样的内容 = 实际没变 → 当"跳过"报，调用方也就不必写节点 */
+    const same = index >= 0 && JSON.stringify(list[index]) === JSON.stringify(op);
+    return { list: next, kind: isBlockedWhenPresent(op) || same ? "skipped" : "replaced", index };
+}
+
+/** 合并结果 → 一句话（空串 = 普通追加，不用提示）*/
+export function mergeNotice(kind: MergeKind, index: number, op: TransformOp): string {
+    if (kind === "replaced") return `已改写第 ${index + 1} 条「${transformLabel(op)}」（同条件只保留一条，执行位置不变）`;
+    if (kind === "skipped") return `第 ${index + 1} 条已经是「${transformLabel(op)}」，没有重复添加`;
+    if (kind === "empty") return "参数不完整，没有添加";
+    return "";
+}
+
 /** 移除第 i 条（chip 上的 ✕）*/
 export function removeTransformOp(list: readonly TransformOp[], index: number): TransformOp[] {
     if (index < 0 || index >= list.length) return list.slice();

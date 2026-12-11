@@ -99,3 +99,24 @@ export function rowsFromTable1(table1Data: readonly (readonly string[])[], prefi
         return { rid: `${prefix}-${i}`, c };
     });
 }
+
+/**
+ * 核算输入指纹（2026-12-11）—— 判断「BOM 结果是不是按现在这份数据算的」。
+ *
+ * 【为什么不再只比行数】原来只存 sourceCount：改单价、改利用率、加减尺寸
+ *   都不改行数 → 数据变了，界面还挂着旧金额，用户不重算就会报错价。
+ *
+ * 【取哪些内容】= 真正送进引擎的那张表（table1Of 的产物，含表头与行序）。
+ *   rid 不进指纹：它不影响金额（引擎按位置读行）。
+ *
+ * 算法：FNV-1a 32 位 + 长度，纯函数、同输入同输出；只用来比"一不一样"，不做安全用途。
+ */
+export function costingInputKey(rows: readonly ReviewRow[]): string {
+    const text = table1Of(rows).map((r) => r.join("\u0001")).join("\u0002");
+    let h = 0x811c9dc5;
+    for (let i = 0; i < text.length; i += 1) {
+        h ^= text.charCodeAt(i);
+        h = Math.imul(h, 0x01000193);
+    }
+    return `${rows.length}:${(h >>> 0).toString(36)}:${text.length}`;
+}
