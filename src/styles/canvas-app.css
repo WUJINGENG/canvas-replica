@@ -5329,3 +5329,13 @@ button.bom-alert:disabled {
 .stage.canvas-far-overview .world {
     will-change: transform;
 }
+/* 远景占位：没有图的卡显示标题 / 便签文字（沿用卡片既有的字体与墨色变量）*/
+.canvas-node-overview-label[data-v-11564ed9] {
+    display: block;
+    padding: 12px;
+    color: var(--ink-faint);
+    font-size: 22px;
+    line-height: 1.3;
+    overflow: hidden;
+    word-break: break-all;
+}

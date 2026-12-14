@@ -41,7 +41,7 @@ import { toGeoCard, toSnapCard, toMinimapNode } from "./cardProjections";
 import { definitionOfNode } from "./nodeDefinition";
 import { worldUiVars } from "./fixedUi";
 import { NodeCard } from "./nodes/NodeCard";
-import { CardCullingStore, CONN_CULL_MIN, MARGIN_PX, nextOverview, visibleWorldRect, type CullItem } from "./culling/cardCulling";
+import { CardCullingStore, CONN_CULL_MIN, MARGIN_PX, countNearby, nextOverview, visibleWorldRect, type CullItem } from "./culling/cardCulling";
 import { inflateRect } from "./culling/spatialIndex";
 import { CulledCards } from "./culling/CulledCards";
 import { SelectionMenu } from "./SelectionMenu";
@@ -2642,10 +2642,10 @@ export function EditorStage({
      */
     const overviewRef = useRef(false);
     const overview = useMemo(() => {
-        const o = nextOverview(overviewRef.current, viewport.scale);
+        const o = nextOverview(overviewRef.current, viewport.scale, countNearby(cullItems, viewport, size));
         overviewRef.current = o;
         return o;
-    }, [viewport.scale]);
+    }, [viewport, size, cullItems]);
     useLayoutEffect(() => {
         cullingStore.setOverview(overview);
         cullingStore.setSize(size);

@@ -14,7 +14,7 @@
  *   · 渐进挂载：新进入的卡按离视口中心由近到远排队，每帧按成本预算挂一批（DXOS 每帧 8）；
  *     离开覆盖区的卡立即卸载。钉住的卡不受预算限制、立即挂载。
  */
-import { SpatialGrid, inflateRect, rectContains, type IndexedRect, type WorldRect } from "./spatialIndex";
+import { SpatialGrid, inflateRect, rectContains, rectsIntersect, type IndexedRect, type WorldRect } from "./spatialIndex";
 
 export type CullViewport = { x: number; y: number; scale: number };
 export type CullSize = { w: number; h: number };
@@ -25,13 +25,30 @@ export const MARGIN_PX = 280;
  * 远景（LOD）阈值：缩放比低于 ENTER 进入远景、高于 EXIT 才退出（滞回，避免在阈值附近来回切）。
  * 远景下未钉住的卡只渲染 NodeLod 占位（无端口 / 无正文），挂载成本按 LOD_COST_FACTOR 折算。
  */
-export const LOD_ENTER_SCALE = 0.18;
-export const LOD_EXIT_SCALE = 0.24;
+export const LOD_ENTER_SCALE = 0.12;
+export const LOD_EXIT_SCALE = 0.16;
+/**
+ * 远景还要求"屏幕附近的卡足够多"：卡少的画布（适配全览通常 0.1 左右）完整渲染成本很低，
+ * 不该退成占位。进入 ≥ ENTER 张、退出 < EXIT 张（同样滞回）。
+ */
+export const LOD_ENTER_COUNT = 120;
+export const LOD_EXIT_COUNT = 80;
 export const LOD_COST_FACTOR = 0.25;
 
 /** 远景判定（带滞回）：prev = 上一次是否处于远景 */
-export function nextOverview(prev: boolean, scale: number): boolean {
-    return prev ? scale < LOD_EXIT_SCALE : scale < LOD_ENTER_SCALE;
+export function nextOverview(prev: boolean, scale: number, nearbyCards: number): boolean {
+    return prev
+        ? scale < LOD_EXIT_SCALE && nearbyCards >= LOD_EXIT_COUNT
+        : scale < LOD_ENTER_SCALE && nearbyCards >= LOD_ENTER_COUNT;
+}
+
+/** 视口 + 余量内的卡数（世界坐标矩形相交；O(N)，只在已提交视口变化时算一次）*/
+export function countNearby(items: readonly CullItem[], vp: CullViewport, size: CullSize): number {
+    if (size.w <= 0 || size.h <= 0) return 0;
+    const rect = inflateRect(visibleWorldRect(vp, size), MARGIN_PX / (vp.scale || 1));
+    let n = 0;
+    for (const it of items) if (rectsIntersect(rect, it)) n += 1;
+    return n;
 }
 
 /** 连线命中层从多少条起按视口裁剪（与停手防闪"≥80 张卡"同一量级） */
