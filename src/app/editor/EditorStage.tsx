@@ -41,7 +41,8 @@ import { toGeoCard, toSnapCard, toMinimapNode } from "./cardProjections";
 import { definitionOfNode } from "./nodeDefinition";
 import { worldUiVars } from "./fixedUi";
 import { NodeCard } from "./nodes/NodeCard";
-import { CardCullingStore, type CullItem } from "./culling/cardCulling";
+import { CardCullingStore, CONN_CULL_MIN, MARGIN_PX, visibleWorldRect, type CullItem } from "./culling/cardCulling";
+import { inflateRect } from "./culling/spatialIndex";
 import { CulledCards } from "./culling/CulledCards";
 import { SelectionMenu } from "./SelectionMenu";
 import { arrangePositions, arrangeSimple, layeringOf, GAP_F_DC_HORIZONTAL, GAP_F_DC_VERTICAL, type ArrangeLayout } from "./business/groupArrange";
@@ -2583,7 +2584,7 @@ export function EditorStage({
     );
     const cullPinned = useMemo(() => {
         const pin = new Set<string>(selection);
-        for (const id of [settingsCardId, labelPanelCardId, expandedCardId, tableFullscreenId, dropTarget, connDrag.linkTarget.cardId, focusedCardId]) {
+        for (const id of [settingsCardId, labelPanelCardId, expandedCardId, tableFullscreenId, dropTarget, connDrag.linkTarget.cardId, connDrag.drag?.fromId, connDrag.reverse?.toId, focusedCardId]) {
             if (id) pin.add(id);
         }
         const selectedGroups = new Set(selection);
@@ -2605,7 +2606,7 @@ export function EditorStage({
             }
         }
         return pin;
-    }, [nodes, selection, settingsCardId, labelPanelCardId, expandedCardId, tableFullscreenId, dropTarget, connDrag.linkTarget.cardId, focusedCardId]);
+    }, [nodes, selection, settingsCardId, labelPanelCardId, expandedCardId, tableFullscreenId, dropTarget, connDrag.linkTarget.cardId, connDrag.drag?.fromId, connDrag.reverse?.toId, focusedCardId]);
     /* LLM 测量钥匙：节点本身 + 连线集合 + 上游闭包（经连线逆向传递）里每个节点的引用 */
     const llmMeasureKeys = useMemo(() => {
         const keys = new Map<string, readonly unknown[]>();
@@ -2641,6 +2642,65 @@ export function EditorStage({
         cullingStore.setPinned(cullPinned);
         cullingStore.setMeasureKeys(llmMeasureKeys);
     }, [cullingStore, size, viewport, cullItems, cullPinned, llmMeasureKeys]);
+
+    /*
+     * ★ 2026-12-14 连线命中层 / 小地图的**引用稳定**入参（增量更新）。
+     *   之前每次舞台渲染（框选每帧、选中变化…）都传新数组/新函数 → 两者每帧全量重渲染。
+     *   现在入参只在真正的数据变化时换引用；回调走 latest ref（行为与原箭头函数一致）。
+     */
+    const geoCards = useMemo(() => nodes.map(toGeoCard), [nodes]);
+    const connVisualH = useCallback(
+        (c: GeoCard) => {
+            const n = nodeIndex.get(c.id);
+            return n ? visualHeightOf(n, measured[n.id] ?? null) : c.h;
+        },
+        [nodeIndex, measured],
+    );
+    const connDraftFwd = useMemo(
+        () => (connDrag.drag ? { from: connDrag.drag.fromId, fromPort: connDrag.drag.fromPort, x: connDrag.drag.x, y: connDrag.drag.y } : null),
+        [connDrag.drag],
+    );
+    const connDraftRev = useMemo(
+        () => (connDrag.reverse ? { to: connDrag.reverse.toId, toPort: connDrag.reverse.toPort, x: connDrag.reverse.x, y: connDrag.reverse.y } : null),
+        [connDrag.reverse],
+    );
+    /* 命中层的连线裁剪：≥ CONN_CULL_MIN 条才裁（与停手防闪的 80 张卡同一口径），世界坐标 = 视口 + 余量 */
+    const connCullRect = useMemo(() => {
+        if (connections.length < CONN_CULL_MIN || size.w <= 0 || size.h <= 0) return null;
+        return inflateRect(visibleWorldRect(viewport, size), MARGIN_PX / (viewport.scale || 1));
+    }, [connections.length, viewport, size]);
+    const connHandlers = useRef({ select: (_id: string) => {}, remove: (_id: string) => {} });
+    connHandlers.current = {
+        select: (id) => setSelectedConnection(id),
+        remove: (id) => {
+            // 源码 Vb(id)：按 id 移除；写入统一走意图层（后端提交钩子在此）
+            void dispatchIntent(
+                {
+                    getNode: () => undefined,
+                    updateNode: () => {},
+                    getConnections: () => connections,
+                    updateConnections: (updater) => setConnections((prev) => updater(prev) as ConnectionModel[]),
+                },
+                { type: "connection.remove", id },
+            );
+            setSelectedConnection((cur) => (cur === id ? null : cur));
+        },
+    };
+    const onConnSelect = useCallback((id: string) => connHandlers.current.select(id), []);
+    const onConnDelete = useCallback((id: string) => connHandlers.current.remove(id), []);
+    const minimapNodes = useMemo(() => positionedNodes.map(toMinimapNode), [positionedNodes]);
+    const minimapHandlers = useRef({ toggle: () => {}, organize: () => {}, panTo: (_x: number, _y: number) => {} });
+    minimapHandlers.current = {
+        toggle: () => setMinimapCollapsed((v) => !v),
+        organize: () => runOrganize(),
+        panTo: (worldX, worldY) => {
+            // 源码 d6：viewport.x = stageW/2 - worldX*scale
+            setViewport((v) => ({ ...v, x: size.w / 2 - worldX * v.scale, y: size.h / 2 - worldY * v.scale }));
+        },
+    };
+    const onMinimapToggle = useCallback(() => minimapHandlers.current.toggle(), []);
+    const onMinimapOrganize = useCallback(() => minimapHandlers.current.organize(), []);
+    const onMinimapPanTo = useCallback((x: number, y: number) => minimapHandlers.current.panTo(x, y), []);
 
     useViewportInteraction(stageRef, viewport, setViewport, tool, {
         /*
@@ -3123,11 +3183,8 @@ export function EditorStage({
                         >
                             {/* 连线命中层：真实连线画在 canvas 上，这一层只放透明命中路径 */}
                                         <Connections
-                    cards={nodes.map(toGeoCard) as never}
-                    visualH={(c) => {
-                        const n = nodeIndex.get(c.id);
-                        return n ? visualHeightOf(n, measured[n.id] ?? null) : c.h;
-                    }}
+                    cards={geoCards as never}
+                    visualH={connVisualH}
                     editable={canEdit}
                     items={connections}
                     selectedId={selectedConnection}
@@ -3136,23 +3193,12 @@ export function EditorStage({
                      * 任一端节点 run.status ∈ pending/running → 这条线画流动虚线（标的同款）。
                      */
                     runningIds={runningConnIds}
-                    selectedIds={new Set(selection)}
-                    draft={connDrag.drag ? { from: connDrag.drag.fromId, fromPort: connDrag.drag.fromPort, x: connDrag.drag.x, y: connDrag.drag.y } : null}
-                    reverseDraft={connDrag.reverse ? { to: connDrag.reverse.toId, toPort: connDrag.reverse.toPort, x: connDrag.reverse.x, y: connDrag.reverse.y } : null}
-                    onSelect={(id) => setSelectedConnection(id)}
-                    onDelete={(id) => {
-                        // 源码 Vb(id)：按 id 移除；写入统一走意图层（后端提交钩子在此）
-                        void dispatchIntent(
-                            {
-                                getNode: () => undefined,
-                                updateNode: () => {},
-                                getConnections: () => connections,
-                                updateConnections: (updater) => setConnections((prev) => updater(prev) as ConnectionModel[]),
-                            },
-                            { type: "connection.remove", id },
-                        );
-                        setSelectedConnection((cur) => (cur === id ? null : cur));
-                    }}
+                    selectedIds={selectedSet}
+                    draft={connDraftFwd}
+                    reverseDraft={connDraftRev}
+                    cullRect={connCullRect}
+                    onSelect={onConnSelect}
+                    onDelete={onConnDelete}
                 />
                             <BodyDocProvider
                 nodes={nodes}
@@ -3672,21 +3718,18 @@ export function EditorStage({
 
             <StageMinimap
                 collapsed={minimapCollapsed}
-                onToggle={() => setMinimapCollapsed((v) => !v)}
+                onToggle={onMinimapToggle}
                 /* ★ 2026-11-17：整理逻辑已抽成 runOrganize（分组卡也用它），这里只传当前作用域 */
-                onOrganize={() => runOrganize()}
+                onOrganize={onMinimapOrganize}
                 stageW={size.w}
                 stageH={size.h}
                 viewport={viewport}
-                nodes={positionedNodes.map(toMinimapNode)}
+                nodes={minimapNodes}
                 selectedIds={selection}
                 // 源码：整理按钮 disabled = !je（权限）；.on 与文案看 Ve.length（选中数）
                 canEdit={canEdit}
                 selectionCount={selection.length}
-                onPanTo={(worldX, worldY) => {
-                    // 源码 d6：viewport.x = stageW/2 - worldX*scale
-                    setViewport((v) => ({ ...v, x: size.w / 2 - worldX * v.scale, y: size.h / 2 - worldY * v.scale }));
-                }}
+                onPanTo={onMinimapPanTo}
             />
 
             {cards.length === 0 ? <StageHint /> : null}

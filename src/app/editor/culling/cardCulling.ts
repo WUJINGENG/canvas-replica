@@ -21,6 +21,8 @@ export type CullSize = { w: number; h: number };
 
 /** 屏幕像素余量（视口四周各多挂这么宽） */
 export const MARGIN_PX = 280;
+/** 连线命中层从多少条起按视口裁剪（与停手防闪"≥80 张卡"同一量级） */
+export const CONN_CULL_MIN = 80;
 /** 每帧挂载预算（成本单位） */
 export const MOUNT_BUDGET_PER_FRAME = 16;
 

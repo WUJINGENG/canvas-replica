@@ -14,7 +14,7 @@
  *
  * 【数学】computeMinimap（minimap.ts，移植 L47121-47172）：minX/minY/ox/oy/k + viewRect + nodes
  */
-import { useRef } from "react";
+import { useRef, memo, useMemo } from "react";
 import { V } from "@/shared/scopes";
 import { APP_ICONS } from "@/shared/icons";
 import { computeMinimap } from "./minimap";
@@ -38,7 +38,7 @@ type Props = {
     selectionCount?: number;
 };
 
-export function StageMinimap({
+function StageMinimapImpl({
     collapsed,
     onToggle,
     onOrganize,
@@ -51,15 +51,21 @@ export function StageMinimap({
     canEdit = true,
     selectionCount = 0,
 }: Props) {
-    const mm = computeMinimap({
-        stageW,
-        stageH,
-        viewportX: viewport.x,
-        viewportY: viewport.y,
-        scale: viewport.scale,
-        cards: nodes,
-        cardIds: nodes.map((n) => n.id),
-    });
+    /* ★ 2026-12-14 只在 尺寸 / 视口 / 卡片 变化时重算（框选每帧、选中变化不再重算）*/
+    const mm = useMemo(
+        () =>
+            computeMinimap({
+                stageW,
+                stageH,
+                viewportX: viewport.x,
+                viewportY: viewport.y,
+                scale: viewport.scale,
+                cards: nodes,
+                cardIds: nodes.map((n) => n.id),
+            }),
+        [stageW, stageH, viewport.x, viewport.y, viewport.scale, nodes],
+    );
+    const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
     const dragging = useRef(false);
 
     /** 源码 d6：小地图局部坐标 → 世界坐标 → 视口中心 */
@@ -125,12 +131,7 @@ export function StageMinimap({
                 >
                     {/* 卡片方块（源码 cp.nodes → div.mm-node[.sel]） */}
                     {mm.nodes.map((n) => (
-                        <div
-                            key={n.id}
-                            className={["mm-node", selectedIds.includes(n.id) ? "sel" : ""].filter(Boolean).join(" ")}
-                            style={{ left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` }}
-                            {...V}
-                        />
+                        <MinimapDot key={n.id} x={n.x} y={n.y} w={n.w} h={n.h} sel={selectedSet.has(n.id)} />
                     ))}
                     <div
                         className="mm-view"
@@ -147,3 +148,16 @@ export function StageMinimap({
         </div>
     );
 }
+
+/** 小地图方块：独立 memo —— 选中变化只重渲染状态变了的几个方块 */
+const MinimapDot = memo(function MinimapDot({ x, y, w, h, sel }: { x: number; y: number; w: number; h: number; sel: boolean }) {
+    return (
+        <div
+            className={["mm-node", sel ? "sel" : ""].filter(Boolean).join(" ")}
+            style={{ left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` }}
+            {...V}
+        />
+    );
+});
+
+export const StageMinimap = memo(StageMinimapImpl);
