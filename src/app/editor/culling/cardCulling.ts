@@ -21,6 +21,19 @@ export type CullSize = { w: number; h: number };
 
 /** 屏幕像素余量（视口四周各多挂这么宽） */
 export const MARGIN_PX = 280;
+/**
+ * 远景（LOD）阈值：缩放比低于 ENTER 进入远景、高于 EXIT 才退出（滞回，避免在阈值附近来回切）。
+ * 远景下未钉住的卡只渲染 NodeLod 占位（无端口 / 无正文），挂载成本按 LOD_COST_FACTOR 折算。
+ */
+export const LOD_ENTER_SCALE = 0.18;
+export const LOD_EXIT_SCALE = 0.24;
+export const LOD_COST_FACTOR = 0.25;
+
+/** 远景判定（带滞回）：prev = 上一次是否处于远景 */
+export function nextOverview(prev: boolean, scale: number): boolean {
+    return prev ? scale < LOD_EXIT_SCALE : scale < LOD_ENTER_SCALE;
+}
+
 /** 连线命中层从多少条起按视口裁剪（与停手防闪"≥80 张卡"同一量级） */
 export const CONN_CULL_MIN = 80;
 /** 每帧挂载预算（成本单位） */
@@ -49,6 +62,7 @@ export class CardCullingStore {
     private byId = new Map<string, CullItem>();
     private grid = new SpatialGrid([]);
     private pinned: ReadonlySet<string> = new Set();
+    private overview = false;
     private queue: string[] = [];
     private raf = 0;
     private stampRaf = 0;
@@ -99,6 +113,8 @@ export class CardCullingStore {
      * 已挂载的 LLM 卡记下当前钥匙；下一帧（ResizeObserver 也回调过后）解除测量钉住。
      */
     stampMounted(): void {
+        /* 远景下卡片只渲染 LOD 占位，LLM 正文不在 → 量不到：不记钥匙，等退出远景、正文挂上后再测 */
+        if (this.overview) return;
         let changed = false;
         for (const id of this.mounted) {
             const key = this.measureKeys.get(id);
@@ -113,6 +129,13 @@ export class CardCullingStore {
                 this.recompute();
             });
         }
+    }
+
+    /** 远景模式：只影响挂载成本（LOD 占位很轻 → 每帧可挂更多） */
+    setOverview(on: boolean): void {
+        if (on === this.overview) return;
+        this.overview = on;
+        this.recompute();
     }
 
     /** transient=true：交互中的每帧视口（只在越出覆盖区时重算） */
@@ -186,7 +209,7 @@ export class CardCullingStore {
         let i = 0;
         while (i < this.queue.length) {
             const it = this.byId.get(this.queue[i]);
-            const cost = it ? it.cost : 1;
+            const cost = (it ? it.cost : 1) * (this.overview && !this.pinned.has(this.queue[i]) ? LOD_COST_FACTOR : 1);
             if (cost > budget && base.size > 0 && i > 0) break;
             if (it) base.add(it.id);
             budget -= cost;

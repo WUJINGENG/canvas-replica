@@ -41,7 +41,7 @@ import { toGeoCard, toSnapCard, toMinimapNode } from "./cardProjections";
 import { definitionOfNode } from "./nodeDefinition";
 import { worldUiVars } from "./fixedUi";
 import { NodeCard } from "./nodes/NodeCard";
-import { CardCullingStore, CONN_CULL_MIN, MARGIN_PX, visibleWorldRect, type CullItem } from "./culling/cardCulling";
+import { CardCullingStore, CONN_CULL_MIN, MARGIN_PX, nextOverview, visibleWorldRect, type CullItem } from "./culling/cardCulling";
 import { inflateRect } from "./culling/spatialIndex";
 import { CulledCards } from "./culling/CulledCards";
 import { SelectionMenu } from "./SelectionMenu";
@@ -2635,13 +2635,25 @@ export function EditorStage({
         }
         return keys;
     }, [nodes, connections]);
+    /*
+     * 远景 LOD（已提交视口的缩放比，带滞回）：未钉住的卡只渲染 NodeLod 占位。
+     *   仍是真实的 article[data-card-id] —— 点选 / 拖动 / 框选 / 双击 行为不变，只是不画端口和正文。
+     *   ref 只记"上一次的判定"，同一输入多次求值结果相同（StrictMode 安全）。
+     */
+    const overviewRef = useRef(false);
+    const overview = useMemo(() => {
+        const o = nextOverview(overviewRef.current, viewport.scale);
+        overviewRef.current = o;
+        return o;
+    }, [viewport.scale]);
     useLayoutEffect(() => {
+        cullingStore.setOverview(overview);
         cullingStore.setSize(size);
         cullingStore.setViewport(viewport);
         cullingStore.setItems(cullItems);
         cullingStore.setPinned(cullPinned);
         cullingStore.setMeasureKeys(llmMeasureKeys);
-    }, [cullingStore, size, viewport, cullItems, cullPinned, llmMeasureKeys]);
+    }, [cullingStore, overview, size, viewport, cullItems, cullPinned, llmMeasureKeys]);
 
     /*
      * ★ 2026-12-14 连线命中层 / 小地图的**引用稳定**入参（增量更新）。
@@ -3116,7 +3128,7 @@ export function EditorStage({
     return (
         <div
             ref={stageRef}
-            className={["stage", `tool-${effectiveTool}`, spaceHeld ? "space-pan" : "", expandedCardId ? "composer-expanded" : ""].join(" ")}
+            className={["stage", `tool-${effectiveTool}`, spaceHeld ? "space-pan" : "", expandedCardId ? "composer-expanded" : "", overview ? "canvas-far-overview" : ""].join(" ")}
             /*
              * ★ 2026-11-16（用户实测截图证实）：标的在**画布空白处右键**会弹出
              *   创建菜单（添加卡片 / 生成节点 / 创作工具），同时底部工具条的「+」变蓝进入选中态。
@@ -3272,6 +3284,7 @@ export function EditorStage({
                                     key={n.id}
                                     node={n}
                                     selected={selectedSet.has(n.id)}
+                                    lod={overview && !cullPinned.has(n.id)}
                                     /* ★ 2026-12-14 只有选中的卡才需要选中数量 / 缩放把手（未选中卡的把手本就隐藏且不可点：
                                        .node.selected .node-resize 才可见）→ 选中变化不再牵动所有卡重渲染 */
                                     showResize={selectedSet.has(n.id) && showsResizeHandles(selection.length, n.kind)}

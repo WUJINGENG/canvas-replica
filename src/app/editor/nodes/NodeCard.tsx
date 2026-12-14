@@ -34,7 +34,7 @@ import { buildCardPorts } from "./portsForCard";
 import { MidjourneyNode, showsMidjourneyBody } from "./MidjourneyNode";
 import { isMidjourney } from "../connectionGeometry";
 import { inputChannelsOf } from "./table/tableModel";
-import { NodeLod } from "./NodeLod";
+import { NodeLod, lodImageOf } from "./NodeLod";
 import { allowsResize, lodPlaceholderFor } from "./kindRegistry";
 import type { CanvasNodeLabel } from "../business/nodeLabels";
 import { NodeLabelFrame } from "./NodeLabelFrame";
@@ -298,7 +298,7 @@ export function NodeCard({
             ) : null}
             {lod ? (
                 // 源码 t_(l)：LOD 态只渲染占位，端口与正文整棵不渲染（互斥）
-                <NodeLod shown placeholderHtml={lodPlaceholderHtml || lodPlaceholderFor(node)} {...V} />
+                <NodeLod shown placeholderHtml={lodPlaceholderHtml || lodPlaceholderFor(node)} imageUrl={lodImageOf(node)} {...V} />
             ) : (
                 <>
                     {showsQuickMenu(selected, selectionCount, node) ? (

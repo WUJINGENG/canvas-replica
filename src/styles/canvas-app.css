@@ -5322,3 +5322,10 @@ button.bom-alert:disabled {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
 }
+/* ★ 2026-12-14 远景（.canvas-far-overview，缩放 < 0.18 进入 / > 0.24 退出）：整个 world 作为一个合成层。
+ *   实测：远景下卡片只剩 LOD 占位、没有端口独立层后，Chrome 会把重叠卡片压成数万像素宽的巨型合成层，
+ *   平移每帧重新光栅化 → 掉到 2fps；给 world 单独一层后平移 58fps。只在远景生效，正常缩放不受影响。 */
+.stage.canvas-far-overview .world[data-v-11564ed9],
+.stage.canvas-far-overview .world {
+    will-change: transform;
+}
