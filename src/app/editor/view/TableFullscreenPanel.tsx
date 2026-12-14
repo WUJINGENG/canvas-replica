@@ -21,12 +21,12 @@ import type { NodeModel } from "../nodes/nodeModel";
 import { TableEditorCore } from "../business/table/TableEditorCore";
 import { autoRowHeightLimits, tableConfigOf } from "../nodes/table/tableModel";
 import { dispatchIntent } from "../interaction/intents";
-import { useBodyDoc } from "../nodes/BodyContext";
+import { useBodyDocLite } from "../nodes/BodyContext";
 import { tableKindOf, tableRowSourceOf } from "../business/table/tableRowSource";
 import { TableGrid } from "../nodes/table/TableGrid";
 
 export function TableFullscreenPanel({ node, onClose }: { node: NodeModel; onClose: () => void }) {
-    const doc = useBodyDoc();
+    const doc = useBodyDocLite();
     const editable = doc.editable(node.id);
     const cfg = tableConfigOf(node);
     /** 写操作统一走 Intent（与卡内网格同一入口，为后端同步留口） */

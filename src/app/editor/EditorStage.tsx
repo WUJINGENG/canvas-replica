@@ -224,6 +224,19 @@ export function EditorStage({
     } = useCanvasToolState();
     /** 画布文档（源码 C.value / Ve / Ro）：卡片、选中、llm 实测高，纯数据层 */
     const { nodes, setNodes, selection, setSelection, measured, setMeasured, removeCards, connections, setConnections, nodeLabels, setNodeLabels } = doc;
+    /*
+     * ★ 2026-12-14 按 id 取卡的索引（连线 painter / 几何上下文 / 拖线每帧要查很多次）。
+     *   口径与原来的 nodes.find 完全一致：重复 id 时取**第一次**出现的那张。
+     *   collapsedById 口径与原 collapsedGroupOf 里的 new Map(nodes…) 一致：取**最后一次**出现。
+     */
+    const nodeIndex = useMemo(() => {
+        const m = new Map<string, NodeModel>();
+        for (const n of nodes) if (!m.has(n.id)) m.set(n.id, n);
+        return m;
+    }, [nodes]);
+    const collapsedById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+    /* 选中集的集合形态（每张卡的 selected 判定 O(1)）*/
+    const selectedSet = useMemo(() => new Set(selection), [selection]);
 
     /* ── 「粘鼠标」新建模式（用户口径 2026-11-08 选 B：照标的，点菜单项即进入）──
      * pendingCreate：准备建什么 + 从哪条线拉过来的（null = 不在该模式）
@@ -425,7 +438,7 @@ export function EditorStage({
         margin: canvasMargin(size.w, size.h),
         viewport,
         connections,
-        cardById: (cid) => toGeoCard(nodes.find((x) => x.id === cid)),
+        cardById: (cid) => toGeoCard(nodeIndex.get(cid)),
         /**
          * ★ 2026-11-21 折叠组的连线重定向（等价小云雀模块 373320）。
          *
@@ -441,17 +454,17 @@ export function EditorStage({
          *   业务逻辑（数据流、派生、溯源、组角色）完全感知不到这里的存在。
          */
         collapsedGroupOf: (cid: string): string | null => {
-            const byId = new Map(nodes.map((n) => [n.id, n]));
+            const byId = collapsedById; // 索引按 nodes 记忆（原来每次调用都新建 Map）
             const cur = byId.get(cid);
             return cur ? collapsedAncestorOf(cur, byId) : null;
         },
         geoCtx: {
             visualH: (gc) => {
-                const n = nodes.find((x) => x.id === gc.id);
+                const n = nodeIndex.get(gc.id);
                 return n ? visualHeightOf(n, measured[n.id] ?? null) : gc.h;
             },
             channelsOf: (gc) => {
-                const n = nodes.find((x) => x.id === gc.id);
+                const n = nodeIndex.get(gc.id);
                 if (!n) return [];
                 const pp = (n.params as { protocolParams?: Record<string, unknown> } | undefined)?.protocolParams;
                 const chs = pp?.tableInputChannels;
@@ -498,11 +511,11 @@ export function EditorStage({
      */
     const geoCtxForDrag = {
         visualH: (gc: GeoCard) => {
-            const n = nodes.find((x) => x.id === gc.id);
+            const n = nodeIndex.get(gc.id);
             return n ? visualHeightOf(n, measured[n.id] ?? null) : gc.h;
         },
         channelsOf: (gc: GeoCard) => {
-            const n = nodes.find((x) => x.id === gc.id);
+            const n = nodeIndex.get(gc.id);
             if (!n) return [];
             const pp = (n.params as { protocolParams?: Record<string, unknown> } | undefined)?.protocolParams;
             const chs = pp?.tableInputChannels;
@@ -804,7 +817,7 @@ export function EditorStage({
     const connDrag = useConnectionDrag({
         stageEl: () => stageRef.current,
         viewport: () => viewport,
-        cardById: (cid) => toGeoCard(nodes.find((x) => x.id === cid)),
+        cardById: (cid) => toGeoCard(nodeIndex.get(cid)),
         geoCtx: geoCtxForDrag,
         canEdit: () => canEdit,
         addConnection: (c) => {
@@ -3112,7 +3125,7 @@ export function EditorStage({
                                         <Connections
                     cards={nodes.map(toGeoCard) as never}
                     visualH={(c) => {
-                        const n = nodes.find((x) => x.id === c.id);
+                        const n = nodeIndex.get(c.id);
                         return n ? visualHeightOf(n, measured[n.id] ?? null) : c.h;
                     }}
                     editable={canEdit}
@@ -3212,10 +3225,12 @@ export function EditorStage({
                                 <MemoNodeCard
                                     key={n.id}
                                     node={n}
-                                    selected={selection.includes(n.id)}
-                                    showResize={showsResizeHandles(selection.length, n.kind)}
+                                    selected={selectedSet.has(n.id)}
+                                    /* ★ 2026-12-14 只有选中的卡才需要选中数量 / 缩放把手（未选中卡的把手本就隐藏且不可点：
+                                       .node.selected .node-resize 才可见）→ 选中变化不再牵动所有卡重渲染 */
+                                    showResize={selectedSet.has(n.id) && showsResizeHandles(selection.length, n.kind)}
                                     measuredH={measured[n.id] ?? null}
-                                    selectionCount={selection.length}
+                                    selectionCount={selectedSet.has(n.id) ? selection.length : 0}
                                     settingsOpen={settingsCardId === n.id}
                                     onToggleSettings={() =>
                                         setSettingsCardId((prev) => (prev === n.id ? null : n.id))

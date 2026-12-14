@@ -21,7 +21,7 @@
 import { useMemo, useRef, useState } from "react";
 
 import { V } from "@/shared/scopes";
-import { useBodyDoc } from "../../nodes/BodyContext";
+import { useBodyDoc, useSelectedIds } from "../../nodes/BodyContext";
 import { BizBlock as Block } from "./BizBlock";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { businessOf, withBusiness } from "../types";
@@ -139,6 +139,8 @@ function bindText(contour: ContourData, rows: Parameters<typeof bindingStateOf>[
 
 export function ContourNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
+    /* 选中集走独立上下文（doc 不再随选中换引用）*/
+    const selectedIds = useSelectedIds();
     /* ★ 2026-11-20 判据分工：轮廓卡的参数框/选择/提取生成全是操作 → 权限 canEdit，不看缩放。 */
     const editable = doc.canEdit;
 
@@ -361,7 +363,7 @@ export function ContourNode({ node }: NodeBodyProps) {
         editables: penEditables,
         preferredEditId: activeId,
     });
-    const penSelected = (doc.selectedIds ?? []).includes(node.id);
+    const penSelected = (selectedIds ?? []).includes(node.id);
     /**
      * 三条件同时成立才进入绘制态：工具=钢笔、本卡被选中、可编辑且有当前帧。
      * 面板内切到「选择」只改 pen.tool，不改 doc.tool —— 否则 penActive 变 false，面板会消失。

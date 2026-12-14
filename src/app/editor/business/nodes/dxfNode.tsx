@@ -24,7 +24,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { V } from "@/shared/scopes";
 import { LLM_EXTRA_ICONS } from "../../nodes/llmExtraIcons";
-import { useBodyDoc } from "../../nodes/BodyContext";
+import { useBodyDocLite } from "../../nodes/BodyContext";
 import type { NodeModel } from "../../nodes/nodeModel";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { pickFiles } from "../upload";
@@ -48,7 +48,7 @@ export const DXF_ICON = LLM_EXTRA_ICONS.FILE_KIND;
 const cm = (mm: number) => String(Math.round((mm / 10) * 10) / 10);
 
 export function DxfNode({ node }: NodeBodyProps) {
-    const doc = useBodyDoc();
+    const doc = useBodyDocLite();
     /* ★ 2026-11-20 判据分工：本卡全是操作（上传 DXF / 算空余）→ 用权限 canEdit，不看缩放。 */
     const editable = doc.canEdit;
     const biz = businessOf(node);

@@ -31,7 +31,7 @@
  *   · onPointerDown stop —— 点进文本不触发拖卡（照标的 L70577）
  *   · 内容变化后走 doc.updateNode（唯一写入口），历史/落库由既有管线负责
  */
-import { useBodyDoc } from "./BodyContext";
+import { useBodyDocLite } from "./BodyContext";
 import type { NodeModel } from "./nodeModel";
 import type { NodeBodyProps } from "./bodyRegistry";
 
@@ -39,7 +39,7 @@ import type { NodeBodyProps } from "./bodyRegistry";
 import { STICKY_COLORS } from "./CardQuickMenu";
 
 export function StickyNode({ node }: NodeBodyProps) {
-    const doc = useBodyDoc();
+    const doc = useBodyDocLite();
     const params = (node.params ?? {}) as Record<string, unknown>;
     const colorId = String(params.stickyColor ?? "yellow");
     const color = STICKY_COLORS.find((c) => c.id === colorId) ?? STICKY_COLORS[0];

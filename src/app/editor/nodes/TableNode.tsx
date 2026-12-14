@@ -22,12 +22,12 @@ import { V } from "@/shared/scopes";
 import { TABLE_ICONS } from "./tableIcons";
 import { TableGrid } from "./table/TableGrid";
 import { TableStaticPreview } from "./table/TableStaticPreview";
-import { useBodyDoc } from "./BodyContext";
+import { useBodyDocLite } from "./BodyContext";
 import type { NodeModel } from "./nodeModel";
 import { tableConfigOf } from "./table/tableModel";
 
 export function TableNode({ node }: { node: NodeModel }) {
-    const doc = useBodyDoc();
+    const doc = useBodyDocLite();
     /** 可编辑判定统一走状态层（源码 x1），本组件不再自己算阈值 */
     const editable = doc.editable(node.id);
     /**

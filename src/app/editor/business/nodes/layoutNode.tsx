@@ -29,7 +29,7 @@
  */
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { V } from "@/shared/scopes";
-import { useBodyDoc, useViewScale } from "../../nodes/BodyContext";
+import { useBodyDoc, useSelectedIds, useViewScale } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
 import { GENERATOR_ICONS } from "../../nodes/generatorIcons";
@@ -96,6 +96,8 @@ const MISSING_ORDER: readonly MissingReason[] = ["noMatch", "unbound", "hidden",
 
 export function LayoutNode({ node }: NodeBodyProps) {
     const doc = useBodyDoc();
+    /* 选中集走独立上下文（doc 不再随选中换引用）*/
+    const selectedIds = useSelectedIds();
     /* ★ 2026-11-25 渲染里随缩放更新的值走独立上下文（doc.scale 不再触发重渲染）*/
     const viewScale = useViewScale();
     /* ★ 2026-11-20 判据分工：排版卡的参数/开始排版全是操作 → 权限 canEdit，不看缩放。 */
@@ -666,7 +668,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
      *          rw = t && kt(t) && !Hl(t) ? [t] : []
      * ⚠ 之前用 includes()，多选时每张卡都挂一块面板，与标的不符。
      */
-    const isActive = (doc.selectedIds ?? []).length === 1 && doc.selectedIds?.[0] === node.id;
+    const isActive = (selectedIds ?? []).length === 1 && selectedIds?.[0] === node.id;
 
     /**
      * 放大态：**只读**视图层单例（等价标的 `Yo`），不在卡片内自持。

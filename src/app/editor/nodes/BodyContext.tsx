@@ -244,6 +244,18 @@ export type BodyDoc = {
   };
 
 const Ctx = createContext<BodyDoc | null>(null);
+/**
+ * ★ 2026-12-14 轻量正文上下文：与 Ctx 同形同值，但**不随 nodes 变化换引用**。
+ *   图访问器（nodeById / childrenOf / allNodes）读最新 nodes（latest ref）——
+ *   只给"渲染里不读图"的正文用（便签 / 表格 / DXF / 一维木料 …），
+ *   这样拖卡提交、打字等任何节点变化不再把这些正文全部重渲染。
+ */
+const LiteCtx = createContext<BodyDoc | null>(null);
+/**
+ * ★ 2026-12-14 选中集单独一条上下文：选中变化只通知真正在渲染里读选中集的正文，
+ *   不再让 doc 换引用（之前点选一张卡 = 所有正文重渲染）。doc.selectedIds 仍可读（最新值 getter）。
+ */
+const SelectionCtx = createContext<readonly string[] | undefined>(undefined);
 
 /**
  * ★ 2026-11-25 视图缩放单独一条上下文（上次调研的 ②）。
@@ -442,6 +454,7 @@ export function BodyDocProvider({
         connections, runIntent, midjourneyEngines, runMidjourney, openAssetPicker, resolveAssetUrl, unbindInput,
         selectCard, llmEngines, imageEngines, runLlm, skills, skillsLoading, skillsError, reloadSkills, copyText,
         inputNameOf, tableRowsOf, toggleRunDetails, collapsedRuns, onLlmMeasure,
+        nodes, selectedIds,
     };
 
     /* 哪些函数入参存在（存在性变化才重建包装；正常情况下终生不变）*/
@@ -481,21 +494,58 @@ export function BodyDocProvider({
             highlightedRid,
             recognizeState,
             nestingUi,
-            selectedIds,
             expandedCardId,
             canvasIdentity: identity,
             canEdit,
             ...fns,
-        } as Omit<BodyDoc, "scale">;
+        } as Omit<BodyDoc, "scale" | "selectedIds">;
         /* scale：读最新值，不进依赖（见上）*/
         Object.defineProperty(d, "scale", { get: () => latest.current.scale as number, enumerable: true });
+        /* selectedIds：读最新值，不进依赖；渲染里要用 → useSelectedIds() */
+        Object.defineProperty(d, "selectedIds", { get: () => latest.current.selectedIds as string[] | undefined, enumerable: true });
         return d as BodyDoc;
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [nodes, tool, highlightedRid, recognizeState, nestingUi, selectedIds, expandedCardId, identity, canEdit, fns, editableEpoch, ...getterValues]);
+    }, [nodes, tool, highlightedRid, recognizeState, nestingUi, expandedCardId, identity, canEdit, fns, editableEpoch, ...getterValues]);
+
+    /* 轻量 doc：同上，但图访问器读最新 nodes，nodes 不进依赖（口径与 doc 完全相同：Map 取最后一次出现）*/
+    const liteDoc = useMemo<BodyDoc>(() => {
+        let cacheNodes: NodeModel[] | null = null;
+        let cacheById = new Map<string, NodeModel>();
+        const nodesNow = () => latest.current.nodes as NodeModel[];
+        const byIdNow = () => {
+            const ns = nodesNow();
+            if (ns !== cacheNodes) {
+                cacheNodes = ns;
+                cacheById = new Map(ns.map((n) => [n.id, n]));
+            }
+            return cacheById;
+        };
+        const d = {
+            nodeById: (id: string) => byIdNow().get(id),
+            childrenOf: (groupId: string) => nodesNow().filter((n) => n.groupId === groupId),
+            allNodes: () => nodesNow(),
+            tool,
+            highlightedRid,
+            recognizeState,
+            nestingUi,
+            expandedCardId,
+            canvasIdentity: identity,
+            canEdit,
+            ...fns,
+        } as Omit<BodyDoc, "scale" | "selectedIds">;
+        Object.defineProperty(d, "scale", { get: () => latest.current.scale as number, enumerable: true });
+        Object.defineProperty(d, "selectedIds", { get: () => latest.current.selectedIds as string[] | undefined, enumerable: true });
+        return d as BodyDoc;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [tool, highlightedRid, recognizeState, nestingUi, expandedCardId, identity, canEdit, fns, editableEpoch, ...getterValues]);
 
     return (
         <ViewScaleCtx.Provider value={scale}>
-            <Ctx.Provider value={doc}>{children}</Ctx.Provider>
+            <SelectionCtx.Provider value={selectedIds}>
+                <LiteCtx.Provider value={liteDoc}>
+                    <Ctx.Provider value={doc}>{children}</Ctx.Provider>
+                </LiteCtx.Provider>
+            </SelectionCtx.Provider>
         </ViewScaleCtx.Provider>
     );
 }
@@ -504,4 +554,19 @@ export function useBodyDoc(): BodyDoc {
     const v = useContext(Ctx);
     if (!v) throw new Error("正文必须放在 BodyDocProvider 内（视图层注入）");
     return v;
+}
+
+/**
+ * 轻量正文上下文（见 LiteCtx）：只给**渲染里不读图**的正文用。
+ * 事件/回调里调用 nodeById / allNodes / childrenOf 仍拿到最新值。
+ */
+export function useBodyDocLite(): BodyDoc {
+    const v = useContext(LiteCtx);
+    if (!v) throw new Error("正文必须放在 BodyDocProvider 内（视图层注入）");
+    return v;
+}
+
+/** 渲染里需要随选中集更新时用它（不要在渲染里读 doc.selectedIds）*/
+export function useSelectedIds(): readonly string[] | undefined {
+    return useContext(SelectionCtx);
 }

@@ -11,7 +11,7 @@
  */
 import { V } from "@/shared/scopes";
 import type { NodeModel } from "../nodeModel";
-import { useBodyDoc } from "../BodyContext";
+import { useBodyDocLite } from "../BodyContext";
 import {
     columnWidth,
     contentSize,
@@ -44,7 +44,7 @@ export function TableGrid({
      */
     structureLocked?: boolean;
 }) {
-    const doc = useBodyDoc();
+    const doc = useBodyDocLite();
     const editable = doc.editable(node.id);
     /** 表格写操作统一走 Intent（为后端同步留口） */
     const runIntent = (intent: Parameters<typeof dispatchIntent>[1]) => {

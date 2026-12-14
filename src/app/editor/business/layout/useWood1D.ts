@@ -15,7 +15,7 @@
  *   实测本仓数据规模：288 行指定套数 6.2ms（可留主线程）；扫拐点则随套数上限线性涨。
  */
 import { useCallback, useMemo, useState } from "react";
-import { useBodyDoc } from "../../nodes/BodyContext";
+import { useBodyDocLite } from "../../nodes/BodyContext";
 import type { NodeModel } from "../../nodes/nodeModel";
 import { businessOf, withBusiness } from "../types";
 import { buildOneDPlan, buildWoodGroups, findFlattenSets, DEFAULT_KERF_MM, type OneDPlan } from "./wood1d";
@@ -58,7 +58,7 @@ function woodParamsOf(node: NodeModel): { sets: number; kerfMm: number } {
  * @param hasWoodBucket 上游有没有木方桶（含被排除的；全排除时面板仍显示、不当成「没有木方」）
  */
 export function useWood1D(node: NodeModel, groups: readonly WoodBucket[], hasWoodBucket: boolean, enabled: boolean): Wood1DState {
-    const doc = useBodyDoc();
+    const doc = useBodyDocLite();
     /** 参与计算的行（排除 + 勾选已在分桶里裁过；producer 反写吃同一个 woodPlanRowsOf）*/
     const planRows = useMemo(() => (enabled ? woodPlanRowsOf(groups) : []), [groups, enabled]);
 
