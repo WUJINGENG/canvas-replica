@@ -156,6 +156,12 @@ export type ViewportInteractionOptions = {
      * 不传 = 不降 DPR（行为与改动前一致）。
      */
     onInteracting?: (active: boolean) => void;
+    /**
+     * ★ 2026-12-14 交互中的**临时视口**（平移每帧 / 滚轮每格；尚未提交到 React state）。
+     *   只读通知：调用方据此提前决定要挂载哪些卡（视口裁剪），不得在这里 setState 整个舞台。
+     *   不传 = 无副作用（行为与改动前一致）。
+     */
+    onTransientViewport?: (vp: Viewport) => void;
 };
 
 /**
@@ -286,6 +292,7 @@ export function useViewportInteraction(
             /* 相对**已提交**视口的增量（标的 K5：LQ(vo.value, t)）*/
             const rel = relativeViewport(vpRef.current, next);
             cam.style.transform = `translate(${rel.x}px, ${rel.y}px) scale(${rel.scale})`;
+            optRef.current.onTransientViewport?.(next);
             /* 标的 :65177 判据：像素模式且 |Δ|<40 = 触控板/精细 → 120ms，否则 155ms */
             const fine = e.deltaMode === 0 && Math.abs(normalizeWheelDelta(e.deltaY, e.deltaMode, el.clientHeight)) < 40;
             if (wheelTimer) window.clearTimeout(wheelTimer);
@@ -619,6 +626,7 @@ export function useViewportInteraction(
                 if (cam) {
                     const rel = relativeViewport(vpRef.current, next);
                     cam.style.transform = `translate(${rel.x}px, ${rel.y}px) scale(${rel.scale})`;
+                    optRef.current.onTransientViewport?.(next);
                 } else {
                     /* 兜底：找不到 .camera-layer 时退回原来的状态驱动 */
                     setRef.current(next);

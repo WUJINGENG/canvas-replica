@@ -19,7 +19,7 @@
  * 【交互】滚轮缩放 + 中键/手型平移 + 框选已接入（useViewportInteraction，唯一入口）；
  *   拖卡 / 连线拖动 / 磁吸仍待做。
  */
-import { useCallback, useMemo, useRef, useState, useEffect, memo, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useRef, useState, useEffect, useLayoutEffect, memo, useSyncExternalStore } from "react";
 import { CanvasTools } from "./CanvasTools";
 import { useOverlayState } from "./state/useOverlayState";
 import { useCanvasToolState } from "./state/useCanvasToolState";
@@ -41,6 +41,8 @@ import { toGeoCard, toSnapCard, toMinimapNode } from "./cardProjections";
 import { definitionOfNode } from "./nodeDefinition";
 import { worldUiVars } from "./fixedUi";
 import { NodeCard } from "./nodes/NodeCard";
+import { CardCullingStore, type CullItem } from "./culling/cardCulling";
+import { CulledCards } from "./culling/CulledCards";
 import { SelectionMenu } from "./SelectionMenu";
 import { arrangePositions, arrangeSimple, layeringOf, GAP_F_DC_HORIZONTAL, GAP_F_DC_VERTICAL, type ArrangeLayout } from "./business/groupArrange";
 import { downstreamOptionsOf } from "./business/downstreamOptions";
@@ -2528,6 +2530,105 @@ export function EditorStage({
         return map;
     }, [nodes, nodeLabels]);
 
+    /*
+     * ★ 2026-12-14 视口裁剪（对照 DXOS：只挂视口 + 余量内的卡，其它卡只活在模型里）。
+     *
+     * 边界：裁剪只影响"渲染哪些卡的 DOM"。框选 / 吸附（visibleCards）、小地图、连线、组框、
+     *   整理、撤销重做、复制粘贴、搜索定位 —— 全部继续读 positionedNodes / nodes（模型几何）。
+     * 钉住（无论在不在视口内都挂载）：选中的卡、选中组的全部后代（拖组时成员要跟着走）、
+     *   所有组卡（组框覆盖面大，数量少）、设置/标签面板/展开/全屏表格/拖放目标/磁吸目标、
+     *   键盘焦点所在的卡；以及需要重新测量高度的 LLM 卡（见 CardCullingStore.measureKeys）。
+     */
+    const cullingStore = useMemo(() => new CardCullingStore(), []);
+    useEffect(() => () => cullingStore.cancelFrames(), [cullingStore]);
+    const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
+    useEffect(() => {
+        const el = stageRef.current;
+        if (!el) return;
+        const cardOf = (t: EventTarget | null) =>
+            t instanceof Element ? t.closest(".node[data-card-id]")?.getAttribute("data-card-id") ?? null : null;
+        const onIn = (e: FocusEvent) => setFocusedCardId(cardOf(e.target));
+        const onOut = (e: FocusEvent) => setFocusedCardId(cardOf(e.relatedTarget));
+        el.addEventListener("focusin", onIn);
+        el.addEventListener("focusout", onOut);
+        return () => {
+            el.removeEventListener("focusin", onIn);
+            el.removeEventListener("focusout", onOut);
+        };
+    }, []);
+    const cullItems = useMemo<CullItem[]>(
+        () =>
+            positionedNodes.map((n) => ({
+                id: n.id,
+                x: n.x,
+                y: n.y,
+                w: n.w,
+                h: visualHeightOf(n, measured[n.id] ?? null),
+                cost: n.kind === "sticky" || n.kind === "prompt" || n.kind === "junction" ? 1 : 4,
+            })),
+        [positionedNodes, measured],
+    );
+    const cullPinned = useMemo(() => {
+        const pin = new Set<string>(selection);
+        for (const id of [settingsCardId, labelPanelCardId, expandedCardId, tableFullscreenId, dropTarget, connDrag.linkTarget.cardId, focusedCardId]) {
+            if (id) pin.add(id);
+        }
+        const selectedGroups = new Set(selection);
+        const byId = new Map<string, NodeModel>();
+        for (const n of nodes) if (!byId.has(n.id)) byId.set(n.id, n);
+        for (const n of nodes) {
+            if (n.kind === "group") pin.add(n.id);
+            if (!selectedGroups.size) continue;
+            /* 沿 groupId 上溯（防环）：任一祖先被选中 → 拖动时会跟着走 → 钉住 */
+            let gid = n.groupId;
+            const seen = new Set<string>();
+            while (gid && !seen.has(gid)) {
+                if (selectedGroups.has(gid)) {
+                    pin.add(n.id);
+                    break;
+                }
+                seen.add(gid);
+                gid = byId.get(gid)?.groupId;
+            }
+        }
+        return pin;
+    }, [nodes, selection, settingsCardId, labelPanelCardId, expandedCardId, tableFullscreenId, dropTarget, connDrag.linkTarget.cardId, focusedCardId]);
+    /* LLM 测量钥匙：节点本身 + 连线集合 + 上游闭包（经连线逆向传递）里每个节点的引用 */
+    const llmMeasureKeys = useMemo(() => {
+        const keys = new Map<string, readonly unknown[]>();
+        const llms = nodes.filter((n) => n.kind === "llm" && ((n.params as { protocolParams?: { llmManualSize?: unknown } } | undefined)?.protocolParams?.llmManualSize !== true));
+        if (!llms.length) return keys;
+        const byId = new Map<string, NodeModel>();
+        for (const n of nodes) if (!byId.has(n.id)) byId.set(n.id, n);
+        const incoming = new Map<string, string[]>();
+        for (const c of connections) {
+            const list = incoming.get(c.to);
+            if (list) list.push(c.from);
+            else incoming.set(c.to, [c.from]);
+        }
+        for (const n of llms) {
+            const key: unknown[] = [n, connections];
+            const seen = new Set<string>([n.id]);
+            const stack = [...(incoming.get(n.id) ?? [])];
+            while (stack.length) {
+                const id = stack.pop()!;
+                if (seen.has(id)) continue;
+                seen.add(id);
+                key.push(byId.get(id));
+                for (const up of incoming.get(id) ?? []) stack.push(up);
+            }
+            keys.set(n.id, key);
+        }
+        return keys;
+    }, [nodes, connections]);
+    useLayoutEffect(() => {
+        cullingStore.setSize(size);
+        cullingStore.setViewport(viewport);
+        cullingStore.setItems(cullItems);
+        cullingStore.setPinned(cullPinned);
+        cullingStore.setMeasureKeys(llmMeasureKeys);
+    }, [cullingStore, size, viewport, cullItems, cullPinned, llmMeasureKeys]);
+
     useViewportInteraction(stageRef, viewport, setViewport, tool, {
         /*
          * ★ 2026-11-25 交互态 → 连线 DPR（标的 Qm :45772）。
@@ -2535,6 +2636,8 @@ export function EditorStage({
          *   结束：只清标志 —— 紧随其后的视口提交会触发 painter 的 layoutEffect，满 DPR 重画一次。
          *   结束时再顺手做停手防闪（标的 Z5 :45947）。
          */
+        /* 交互中的临时视口 → 裁剪提前挂上即将进入视口的卡（越出覆盖区才重算）*/
+        onTransientViewport: (vp) => cullingStore.setViewport(vp, true),
         onInteracting: (active) => {
             viewportInteractingRef.current = active;
             if (active) connPainter.repaint();
@@ -3102,7 +3205,10 @@ export function EditorStage({
                     void navigator.clipboard?.writeText(t);
                 }}
             >
-            {positionedNodes.map((n) => (
+            <CulledCards
+                store={cullingStore}
+                nodes={positionedNodes}
+                renderCard={(n) => (
                                 <MemoNodeCard
                                     key={n.id}
                                     node={n}
@@ -3210,7 +3316,8 @@ export function EditorStage({
                                         setCreateOpen(false);
                                     }}
                                 />
-                            ))}
+                )}
+            />
             </BodyDocProvider>
                 {/* 多选整体缩放外框（源码 L67989-68039）：>=2 张被选中且不在编辑态 */}
                 {multiBounds && !createOpen ? (

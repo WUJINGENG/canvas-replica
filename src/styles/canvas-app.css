@@ -5314,3 +5314,11 @@ button.bom-alert:disabled {
     background: color-mix(in srgb, var(--accent) 10%, transparent);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
 }
+/* ★ 2026-12-14 交互期（平移 / 滚轮缩放 / 拖卡）关掉端口圆点的背景模糊。
+ *   实测：每个端口的 backdrop-filter 各自成一个合成层（500 卡 ≈ 1,900 层），
+ *   交互帧的 Layerize / Commit / HitTest 被它主导。停手后恢复原样（用户已确认可关）。
+ *   底色本身是 82% 不透明的 --solid，去掉模糊视觉差异极小。 */
+.stage:is(.viewport-interacting, .card-dragging) .node-port[data-v-11564ed9]:before {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
