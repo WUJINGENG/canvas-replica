@@ -33,6 +33,27 @@ echo   后端 : %COSTPRO_BACKEND_V2%   (端口 %BE_PORT%)
 echo.
 
 call :ENSURE_PG
+echo.
+call :ENSURE_BACKEND
+echo.
+call :ENSURE_FRONTEND
+echo.
+
+rem 等后端就绪再开浏览器（首次启动后端要建表，慢几秒）
+if defined PGREADY call :WAIT_PORT %BE_PORT% 20
+
+echo 启动完成，浏览器稍后自动打开。
+echo 关闭弹出的两个黑窗口 = 停止前后端（也可以用「一键停止.bat」）。
+echo 数据库由系统服务托管，关这两个窗口不会停库。
+start http://127.0.0.1:%FE_PORT%
+echo.
+echo （本窗口可以关掉）
+pause
+exit /b
+
+
+rem ===== 1. PostgreSQL（5432）=====
+:ENSURE_PG
 set "PGREADY="
 rem pg_isready 才分得清"端口在监听"和"真的能连"：恢复模式下端口也会监听，但会拒绝连接（57P03）。
 call :PG_ACCEPTING
