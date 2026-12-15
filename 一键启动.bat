@@ -21,6 +21,7 @@ if not defined COSTPRO_BACKEND_V2 set "COSTPRO_BACKEND_V2=%ROOT%\..\CostPro-Back
 set "PGSVC=postgresql-x64-18"
 set "PGDATA=D:\PostgreSQL\data"
 set "PGCTL=D:\PostgreSQL\bin\pg_ctl.exe"
+set "PGISREADY=D:\PostgreSQL\bin\pg_isready.exe"
 set "FE_PORT=5300"
 set "BE_PORT=3001"
 
@@ -32,52 +33,39 @@ echo   后端 : %COSTPRO_BACKEND_V2%   (端口 %BE_PORT%)
 echo.
 
 call :ENSURE_PG
-echo.
-call :ENSURE_BACKEND
-echo.
-call :ENSURE_FRONTEND
-echo.
-
-rem 等后端就绪再开浏览器（首次启动后端要建表，慢几秒）
-if defined PGREADY call :WAIT_PORT %BE_PORT% 20
-
-echo 启动完成，浏览器稍后自动打开。
-echo 关闭弹出的两个黑窗口 = 停止前后端（也可以用「一键停止.bat」）。
-echo 数据库由系统服务托管，关这两个窗口不会停库。
-start http://127.0.0.1:%FE_PORT%
-echo.
-echo （本窗口可以关掉）
-pause
-exit /b
-
-
-rem ===== 1. PostgreSQL（5432）=====
-:ENSURE_PG
 set "PGREADY="
+rem pg_isready 才分得清"端口在监听"和"真的能连"：恢复模式下端口也会监听，但会拒绝连接（57P03）。
+call :PG_ACCEPTING
+if defined PGOK (
+  set "PGREADY=1"
+  echo [跳过] 数据库已就绪 5432
+  exit /b
+)
 call :PORT_UP 5432
 if defined PORTUP (
+  echo [等待] 5432 已在监听，但数据库还在启动或恢复中，等它就绪...
+) else (
+  echo [检查] 数据库没在跑，尝试用 Windows 服务 %PGSVC% 拉起 ...
+  net start %PGSVC% >nul 2>&1
+  if errorlevel 1 (
+    echo [检查] 需要管理员权限，会弹一下授权框...
+    powershell -NoProfile -Command "Start-Process -FilePath net -ArgumentList 'start','%PGSVC%' -Verb RunAs -Wait" >nul 2>&1
+  )
+)
+call :WAIT_PG 60
+if defined PGOK (
   set "PGREADY=1"
-  echo [跳过] 数据库已在运行 5432
+  echo [完成] 数据库已就绪，可以连接
   exit /b
 )
-echo [启动] 数据库没起，启动 Windows 服务 %PGSVC% ...
-net start %PGSVC% >nul 2>&1
-if errorlevel 1 (
-  echo [启动] 需要管理员权限，会弹一次授权框...
-  powershell -NoProfile -Command "Start-Process -FilePath net -ArgumentList 'start','%PGSVC%' -Verb RunAs -Wait" >nul 2>&1
-)
-call :WAIT_PORT 5432 20
-if defined PORTUP (
-  set "PGREADY=1"
-  echo [完成] 数据库服务已启动
-  exit /b
-)
-echo [警告] 数据库服务启动失败。请用「以管理员身份运行」的命令提示符执行：
-echo     net start %PGSVC%
-echo 若 5432 仍被旧的用户会话 postgres 占用，先干净停掉再启动服务：
-echo     "%PGCTL%" stop -D "%PGDATA%" -m fast
-echo     net start %PGSVC%
-echo 不要再用 pg_ctl start 与系统服务混跑（两者共用 %PGDATA%）。
+echo [错误] 等了 60 秒，数据库仍不接受连接，已跳过启动后端，否则后端会因连不上数据库而退出。
+echo     请用管理员 PowerShell 执行：
+echo       Restart-Service %PGSVC%
+echo     再用下面命令确认显示 accepting connections，然后重新双击本脚本：
+echo       "%PGISREADY%" -h 127.0.0.1 -p 5432
+echo     若 5432 被旧的用户会话 postgres 占着，先停掉再启动服务：
+echo       "%PGCTL%" stop -D "%PGDATA%" -m fast
+echo       net start %PGSVC%
 exit /b
 
 
@@ -128,6 +116,30 @@ for /l %%i in (1,1,%2) do (
   if not defined PORTUP (
     call :PORT_UP %1
     if not defined PORTUP ping -n 2 127.0.0.1 >nul
+  )
+)
+exit /b
+
+rem ===== 工具：数据库是不是真的能连上（用 pg_isready，没有它就退回只看端口），结果在 PGOK =====
+:PG_ACCEPTING
+set "PGOK="
+if exist "%PGISREADY%" (
+  "%PGISREADY%" -h 127.0.0.1 -p 5432 -t 3 >nul 2>&1
+  if not errorlevel 1 set "PGOK=1"
+) else (
+  call :PORT_UP 5432
+  if defined PORTUP set "PGOK=1"
+)
+exit /b
+
+
+rem ===== 工具：等数据库能连上：%1=最多等待秒数，每秒探测一次，结果在 PGOK =====
+:WAIT_PG
+set "PGOK="
+for /l %%i in (1,1,%1) do (
+  if not defined PGOK (
+    call :PG_ACCEPTING
+    if not defined PGOK ping -n 2 127.0.0.1 >nul
   )
 )
 exit /b
