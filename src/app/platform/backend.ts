@@ -690,6 +690,38 @@ export function getBackendUrl(): string {
     return (saved && saved.trim()) || DEFAULT_BACKEND_URL;
 }
 
+/**
+ * 访问后端的**唯一 fetch 入口**（requestBase / 登录 / 附件 / SSE / 排样 / 上传都走它）。
+ *
+ * 为什么要包一层（实测 2026-12-15）：后端没启动 / 端口不通时，浏览器的 fetch 抛的是
+ *   `TypeError: Failed to fetch`，登录页直接把这句英文原样显示，用户看不出是"后端没开"。
+ *   这里把"网络层失败"统一翻成明确的中文提示；HTTP 错误（4xx/5xx）不经过这里，口径不变。
+ *
+ * ⚠ 只转换 TypeError（fetch 连不上的唯一形态；Firefox 的 NetworkError、Safari 的 Load failed 也是 TypeError）。
+ *   主动取消（AbortError，SSE 订阅 / 排样中止）和其它错误**原样抛出**，不被误报成"后端没开"。
+ *   status 记 0：没有任何 HTTP 响应（调用方里只有 409/401 有特殊分支，0 不会命中）。
+ */
+export async function backendFetch(input: string, init?: RequestInit): Promise<Response> {
+    try {
+        return await fetch(input, init);
+    } catch (reason) {
+        if (reason instanceof TypeError) {
+            throw new CanvasApiError(`无法连接后端（${describeBackendHost()}），请确认后端已启动`, 0);
+        }
+        throw reason;
+    }
+}
+
+/** 提示里显示的后端地址：只要 host:port（取不出来就原样显示） */
+function describeBackendHost(): string {
+    const url = getBackendUrl();
+    try {
+        return new URL(url).host || url;
+    } catch {
+        return url;
+    }
+}
+
 export function setBackendUrl(url: string): void {
     localStorage.setItem(URL_KEY, url.trim().replace(/\/$/, ""));
 }
@@ -728,7 +760,7 @@ export async function fetchAttachmentBytes(path: string): Promise<Uint8Array> {
     if (!token) throw new CanvasApiError("未登录：请先登录", 401);
     const rel = toAttachmentRelPath(path);
     if (!rel) throw new CanvasApiError("附件路径为空", 400);
-    const res = await fetch(`${getBackendUrl()}/uploads/${rel}`, {
+    const res = await backendFetch(`${getBackendUrl()}/uploads/${rel}`, {
         headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) throw new CanvasApiError(`附件读取失败（HTTP ${res.status}）`, res.status);
@@ -1031,7 +1063,7 @@ export function createMockBackend(): Backend {
 export async function requestBase<T>(base: string, path: string, init: RequestInit = {}): Promise<T> {
     const token = getToken();
     if (!token) throw new CanvasApiError("未登录：请先登录", 401);
-    const res = await fetch(`${getBackendUrl()}${base}${path}`, {
+    const res = await backendFetch(`${getBackendUrl()}${base}${path}`, {
         ...init,
         headers: {
             "Content-Type": "application/json",
@@ -1102,7 +1134,7 @@ export async function subscribeRecognitionTask(
 ): Promise<void> {
     const token = getToken();
     if (!token) throw new CanvasApiError("未登录：请先登录", 401);
-    const res = await fetch(`${getBackendUrl()}/api/ai/recognize/${encodeURIComponent(taskId)}/events`, {
+    const res = await backendFetch(`${getBackendUrl()}/api/ai/recognize/${encodeURIComponent(taskId)}/events`, {
         headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
         ...(signal ? { signal } : {}),
     });
@@ -1192,7 +1224,7 @@ export async function streamNesting(
 ): Promise<void> {
     const token = getToken();
     if (!token) throw new CanvasApiError("未登录：请先登录", 401);
-    const res = await fetch(`${getBackendUrl()}/api/nesting-stream`, {
+    const res = await backendFetch(`${getBackendUrl()}/api/nesting-stream`, {
         method: "POST",
         headers: {
             "Content-Type": "application/json",
@@ -1254,7 +1286,7 @@ async function requestUpload<T>(path: string, file: File, field = "file"): Promi
     if (!token) throw new CanvasApiError("未登录：请先登录", 401);
     const fd = new FormData();
     fd.append(field, file);
-    const res = await fetch(`${getBackendUrl()}${path}`, {
+    const res = await backendFetch(`${getBackendUrl()}${path}`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
         body: fd,
@@ -1540,7 +1572,7 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
 
         async login(username: string, password: string) {
             // 照抄源项目 canvas-api.ts L110-121：只负责请求，token 落盘由调用方做
-            const res = await fetch(`${getBackendUrl()}/api/auth/login`, {
+            const res = await backendFetch(`${getBackendUrl()}/api/auth/login`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ username, password }),

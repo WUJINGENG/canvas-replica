@@ -70,7 +70,8 @@
         "check:rowsplit": "esbuild scripts/assert-row-split.ts --bundle --platform=node --format=esm --outfile=scripts/assert-row-split.mjs --alias:@=./src && node scripts/assert-row-split.mjs",
         "check:cover": "esbuild scripts/assert-product-cover.ts --bundle --platform=node --format=esm --outfile=scripts/assert-product-cover.mjs --alias:@=./src && node scripts/assert-product-cover.mjs",
         "check:utilcontract": "esbuild scripts/assert-layout-util-contract.ts --bundle --platform=node --format=esm --outfile=scripts/assert-layout-util-contract.mjs --alias:@=./src --external:react --external:react-dom --external:../../CostPro-Backend-V2/* --loader:.css=empty && node scripts/assert-layout-util-contract.mjs",
-        "check:contourspread": "node scripts/assert-contour-spread.mjs"
+        "check:contourspread": "node scripts/assert-contour-spread.mjs",
+        "check:backendfetch": "esbuild scripts/assert-backend-fetch.ts --bundle --platform=node --format=esm --outfile=scripts/assert-backend-fetch.mjs --alias:@=./src --external:react --external:react-dom --loader:.css=empty && node scripts/assert-backend-fetch.mjs"
     },
     "dependencies": {
         "fflate": "^0.8.3",
