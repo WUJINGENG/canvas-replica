@@ -446,5 +446,29 @@ div.editor.canvas-director-workspace>aside.canvas-agent-panel.director-agent-pan
 /* ── ② 本项目补充 ── */
 /* 回答是纯文本（标的是 Markdown 组件），保留模型给的换行 */
 .agent-answer>p.agent-answer-plain{white-space:pre-wrap}
-/* caption 右侧放本项目的 任务/对话 + 识别模型（标的此处是「参数」开关）；沿用 .agent-mode-row 的控件样式 */
-.agent-composer-caption>.agent-mode-row{flex:none;justify-content:flex-end;padding-bottom:0}
+/* 「模型」折叠区：标的 slot generation-parameters 的外观（.agent-preference-settings.node-params 8a1dc621 规则 +
+   .np-pill / .np-pop / .np-choice-list），颜色用本项目已有的 --canvas-param-* tokens。
+   本项目列表短、弹层要向上盖住输入区，所以折叠区不做内部滚动（标的 overflow:auto 会把弹层裁掉）。 */
+.agent-composer .agent-generation-preference-dock{overflow:visible;max-height:none}
+.agent-preference-settings.node-params{position:relative;z-index:2;width:100%;margin:0;padding:0;display:block;overflow:visible;border:0;border-radius:0;background:transparent;box-shadow:none}
+.agent-preference-settings .np-bar{width:100%;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.agent-preference-settings .np-field{position:relative;min-width:0;flex:0 1 auto;max-width:100%}
+.agent-preference-settings .np-pill{position:relative;display:inline-flex;align-items:center;gap:5px;width:auto;max-width:100%;height:30px;padding:0 20px 0 8px;border:0;border-radius:7px;background:transparent;color:var(--ink);box-shadow:none;font:500 10.5px/1 var(--font);white-space:nowrap;box-sizing:border-box;cursor:pointer;transition:background-color .12s ease,color .12s ease}
+.agent-preference-settings .np-pill:hover:not(:disabled){background:var(--canvas-param-fill)}
+.agent-preference-settings .np-pill:disabled{opacity:.5;cursor:default}
+.agent-preference-settings .np-pill>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.agent-preference-settings .np-menu-pill:after{content:"";position:absolute;z-index:1;right:8px;top:50%;width:5px;height:5px;border-right:1px solid currentColor;border-bottom:1px solid currentColor;opacity:.5;transform:translateY(-70%) rotate(45deg);transition:transform .16s ease}
+.agent-preference-settings .np-menu-pill.on:after{transform:translateY(-25%) rotate(225deg)}
+.agent-preference-settings .np-icon{display:grid;place-items:center;width:14px;height:14px;flex:none;font-style:normal;color:var(--ink-soft)}
+.agent-preference-settings .np-icon img,.agent-preference-settings .np-icon svg{display:block;width:14px;height:14px;border-radius:4px;object-fit:contain;fill:currentColor}
+.agent-preference-settings .np-pop{position:absolute;z-index:80;left:0;right:auto;bottom:calc(100% + 7px);display:flex;flex-direction:column;gap:2px;width:max-content;min-width:180px;max-width:min(300px,calc(100vw - 24px));max-height:min(260px,calc(100vh - 96px));overflow-y:auto;box-sizing:border-box;padding:6px;border:1px solid var(--canvas-composer-line,var(--line));border-radius:11px;background:var(--canvas-param-popover);box-shadow:0 18px 44px -14px #0000005c}
+.agent-preference-settings .np-pop-title{margin:1px 3px 5px;color:var(--ink-faint);font-size:9px}
+.agent-preference-settings .np-choice-list{display:flex;flex-direction:column;gap:1px}
+.agent-preference-settings .np-choice-list button{position:relative;display:flex;align-items:center;gap:6px;min-height:27px;padding:4px 25px 4px 7px;border:0;border-radius:7px;background:transparent;color:var(--ink-soft);font:400 10px/1.2 var(--font);text-align:left;cursor:pointer}
+.agent-preference-settings .np-choice-list button>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agent-preference-settings .np-choice-list button:hover{background:var(--canvas-param-hover);color:var(--ink)}
+.agent-preference-settings .np-choice-list button.on{background:var(--canvas-param-active);color:var(--canvas-param-active-text)}
+.agent-preference-settings .np-choice-list button.on:after{content:"✓";position:absolute;right:9px;top:50%;font-size:10px;transform:translateY(-50%)}
+.agent-preference-settings .np-hint{margin:6px 2px 0;color:var(--ink-faint);font-size:10px;line-height:1.5}
+/* header 头像是厂商图片时（标的鲸鱼 svg 31px）*/
+.agent-brand-icon img{display:block;width:31px;height:31px;object-fit:contain;border-radius:9px}

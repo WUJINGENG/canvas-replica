@@ -6,7 +6,11 @@
  *   v2 照的是旧版 scope 925294b3（居中会话切换器、蓝色用户气泡、助手头像），已换成新版结构：
  *   header = .agent-brand（图标 + 画布助手 + 状态）+ .agent-header-actions（聊天记录 / 新建 / 收起）；
  *   助手消息 = .agent-tool-group（活动折叠）+ .agent-reply-bubble > .agent-answer + .agent-answer-actions（复制）；
- *   composer 顶部 = .agent-composer-caption（状态语 + 本项目的任务/对话、识别模型）。
+ *   composer 顶部 = .agent-composer-caption（状态语 + 右侧「模型」开关，位置/样式 = 标的「参数」）；
+ *   开关展开 composer 下方折叠区（标的 .agent-generation-preference-dock）：对话模型 / 识别模型。
+ *   header 头像 + 副标题「<对话模型> · 与灵感同行」跟随对话模型（agent/modelBrand.ts）。
+ *   【v4 用户 2026-12-16】取消「任务 / 对话」切换：始终按任务模式（带画布工具）跑，
+ *   当前模型不支持工具调用时仍自动降级为只回答（原 probe 降级逻辑不变）。
  *   标的里本项目没有的能力（DeepSeek 品牌文案、连接诊断扳手、吉祥物、@ 素材 / Skill、参数、添加文本节点、
  *   重新连接任务）不做假按钮，待用户确认方案。
  *
@@ -19,13 +23,13 @@
  *   ├─ .agent-history（heading 图标 o3 + 聊天记录 + N 个 / current / 其它 / 空提示）  = 标的
  *   ├─ main.agent-messages（welcome / message / activities / p / confirmation / ul / pending）= 标的
  *   └─ section.agent-composer
- *       ├─ .agent-mode-row
- *       │   ├─ .agent-interaction-mode [任务 $v][对话 o3]                         = 标的
- *       │   └─ .agent-generation-modes > label>select+箭头                        ≈ 标的位置/结构；内容换成「识别模型」
+ *       ├─ .agent-composer-caption > span + label.agent-parameter-toggle「模型」     = 标的（参数 → 模型）
  *       ├─ .agent-files（本地附件：图标 + 名 + ×）                                = 标的
  *       ├─ .agent-canvas-node-references（缩略/字 + 名 + 移除节点）                = 标的（来源 = 框选批次 nodeSelectionBatch）
  *       ├─ D0 编辑器（key 自增重建；placeholder 原文）                             = 标的
- *       └─ footer [框选画布节点][添加文件] spacer [发送|停止]                     = 标的去掉 素材库/Skill（无后端）
+ *       ├─ footer [框选画布节点][添加文件] spacer [发送|停止]                     = 标的去掉 素材库/Skill（无后端）
+ *       └─ .agent-generation-preference-dock > .agent-parameter-kinds [对话模型][识别模型]
+ *            + .agent-preference-settings.node-params > .np-bar > 模型 pill + 弹出列表     = 标的折叠区
  *
  *   面板右上角「收起助手」= 标的 1.0.5 header 的关闭键（emit close → 父层 onAgentToggle）；顶栏 Agent 按钮仍可切换。
  *
@@ -50,6 +54,7 @@ import { importFiles, type ImportFile } from "./agent/tools/import";
 import { runAgentTurn } from "./agent/orchestrator";
 import { agentProbe, agentStepStream, type ProbeResult } from "./agent/client";
 import { buildSnapshot, snapshotText, titleOfCard, roleOfCard, ROLE_LABEL } from "./agent/snapshot";
+import { brandOfModel } from "./agent/modelBrand";
 import type { StageAgentApi } from "./agent/stageApi";
 
 /** 待发送附件 */
@@ -165,7 +170,6 @@ export function AgentPanel({
     const [editorKey, setEditorKey] = useState(0);
     /** 本轮引用的画布节点（标的 dt：框选批次并入、× 移除 L11484、发送后清空 L11609）*/
     const [refIds, setRefIds] = useState<string[]>([]);
-    const [mode, setMode] = useState<AgentInteractionMode>("task");
     const [attachments, setAttachments] = useState<Attach[]>([]);
     const [busy, setBusy] = useState(false);
     const busyRef = useRef(busy);
@@ -177,6 +181,16 @@ export function AgentPanel({
     /* ── 模型（识别用视觉模型保持原有选择；Agent 用文本模型）── */
     const [visionModels, setVisionModels] = useState<AiModelOption[]>([]);
     const [visionModel, setVisionModel] = useState("");
+    /** 上游全部模型（对话模型可选任意一个；识别模型只列 vision）*/
+    const [allModels, setAllModels] = useState<AiModelOption[]>([]);
+    /** 画布助手实际用的对话模型 = 后端 buildModelMetaForUser(use:'text') 口径：text_model，没配回退 vision_model */
+    const [textModel, setTextModel] = useState("");
+    /** 「模型」折叠区（标的「参数」开关 Re）*/
+    const [modelDockOpen, setModelDockOpen] = useState(false);
+    const [modelDockTab, setModelDockTab] = useState<"text" | "vision">("text");
+    /** 折叠区里模型 pill 的弹出列表 */
+    const [modelPopOpen, setModelPopOpen] = useState(false);
+    const modelFieldRef = useRef<HTMLDivElement | null>(null);
     const [probe, setProbe] = useState<ProbeResult | null>(null);
 
     const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -203,8 +217,10 @@ export function AgentPanel({
                 const list = await getBackend().listAiModels();
                 if (!alive) return;
                 const vision = list.filter((m) => m.kind === "vision");
+                setAllModels(list);
                 setVisionModels(vision);
                 setVisionModel(vision.find((m) => m.id === cfg.vision_model)?.id ?? vision[0]?.id ?? "");
+                setTextModel(cfg.text_model || cfg.vision_model || "");
             } catch {
                 /* 未登录 / 未配置 Key：保持空列表 */
             }
@@ -259,6 +275,16 @@ export function AgentPanel({
         lastBatchRev.current = nodeSelectionBatch.revision;
         setRefIds((prev) => [...prev, ...nodeSelectionBatch.ids.filter((id) => !prev.includes(id))]);
     }, [nodeSelectionBatch]);
+
+    /* 模型弹出列表：点外面收起（标的 np-pop 同口径）。在 early return 之前（hooks 顺序）*/
+    useEffect(() => {
+        if (!modelPopOpen) return;
+        const onDown = (e: PointerEvent) => {
+            if (!modelFieldRef.current?.contains(e.target as Node)) setModelPopOpen(false);
+        };
+        window.addEventListener("pointerdown", onDown, true);
+        return () => window.removeEventListener("pointerdown", onDown, true);
+    }, [modelPopOpen]);
 
     /* 「复制」回答后的已复制态（标的 nn：按消息 id，1.6s 后复原）。必须在 early return 之前（hooks 顺序）*/
     const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -329,6 +355,14 @@ export function AgentPanel({
             return prev.filter((a) => a.id !== id);
         });
 
+    /** 换了对话模型 → 重新检测工具能力（不支持则本轮自动降级为只回答）*/
+    const reprobe = () => {
+        setProbe(null);
+        agentProbe()
+            .then((r) => setProbe(r))
+            .catch((e) => setProbe({ supportsTools: false, reason: e instanceof Error ? e.message : String(e) }));
+    };
+
     /** 识别模型选中即保存（识别时后端只读已保存的 vision_model）*/
     const chooseVisionModel = async (id: string) => {
         setVisionModel(id);
@@ -341,6 +375,29 @@ export function AgentPanel({
                 temperature: cfg.temperature,
                 max_tokens: cfg.max_tokens,
             });
+            /* 原来没配对话模型时，后端会回退到识别模型 → 画布助手的模型也跟着变 */
+            if (!cfg.text_model) {
+                setTextModel(id);
+                reprobe();
+            }
+        } catch {
+            /* 保存失败不打断对话 */
+        }
+    };
+
+    /** 对话模型选中即保存（画布助手 /agent/step 读已保存的 text_model；vision_model 原样带回）*/
+    const chooseTextModel = async (id: string) => {
+        setTextModel(id);
+        try {
+            const cfg = await getBackend().getAiConfig();
+            await getBackend().saveAiConfig({
+                vision_model: cfg.vision_model,
+                text_model: id,
+                api_base_url: cfg.api_base_url,
+                temperature: cfg.temperature,
+                max_tokens: cfg.max_tokens,
+            });
+            reprobe();
         } catch {
             /* 保存失败不打断对话 */
         }
@@ -409,8 +466,8 @@ export function AgentPanel({
                 if (!text) return;
             }
 
-            /* ② 模型（任务模式需要工具能力；不支持则降级为对话并说明）*/
-            const effectiveMode: AgentInteractionMode = mode === "task" && probe && !probe.supportsTools ? "chat" : mode;
+            /* ② 模型：始终按任务模式（带画布工具）；当前模型不支持工具调用则降级为只回答并说明 */
+            const effectiveMode: AgentInteractionMode = probe && !probe.supportsTools ? "chat" : "task";
             const live = docRef.current;
             const snapshot = snapshotText(
                 buildSnapshot({
@@ -472,7 +529,7 @@ export function AgentPanel({
                     });
                 },
             });
-            const downgraded = effectiveMode !== mode ? `（当前模型不支持工具调用，已按对话模式回答：${probe?.reason || "未知原因"}）\n` : "";
+            const downgraded = effectiveMode === "chat" ? `（当前模型不支持工具调用，已按对话模式回答：${probe?.reason || "未知原因"}）\n` : "";
             lines.push(downgraded + (out.message || ""));
             patchMessage(asstId, (m) => ({ ...m, text: lines.filter(Boolean).join("\n\n"), ...(out.confirmation ? { confirmation: out.confirmation } : {}) }));
             setPending(out.confirmation ?? null);
@@ -504,12 +561,6 @@ export function AgentPanel({
         }
     };
 
-    /** 切模式：运行中不能切（标的 Be L11215）*/
-    const switchMode = (m: AgentInteractionMode) => {
-        if (busy) return;
-        setMode(m);
-        if (m === "chat") setPending(null);
-    };
 
     
 
@@ -525,6 +576,18 @@ export function AgentPanel({
               ? "我在认真处理，稍等一下…"
               : "我在，继续你的想法。"
           : "从一个想法开始";
+    /** header 头像 / 副标题跟随画布助手实际用的对话模型 */
+    const textModelOption = allModels.find((m) => m.id === textModel);
+    const textModelName = textModelOption?.name || textModel;
+    const textBrand = brandOfModel(textModel);
+    const visionModelOption = visionModels.find((m) => m.id === visionModel);
+    const dockModels = modelDockTab === "text" ? allModels : visionModels;
+    const dockValue = modelDockTab === "text" ? textModel : visionModel;
+    const dockName = (modelDockTab === "text" ? textModelName : visionModelOption?.name || visionModel) || "未配置模型";
+    const chooseDockModel = (id: string) => {
+        setModelPopOpen(false);
+        void (modelDockTab === "text" ? chooseTextModel(id) : chooseVisionModel(id));
+    };
     const copyAnswer = (id: string, text: string) => {
         void navigator.clipboard?.writeText(text).then(
             () => setCopiedId(id),
@@ -542,13 +605,20 @@ export function AgentPanel({
                 onContextMenu={(e) => e.stopPropagation()}
             >
                 <div className="agent-brand">
-                    <span className="agent-brand-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: AVATAR }} />
+                    {/* 头像 = 对话模型厂商的标识（agent/modelBrand.ts：DXOS 1.0.5 自带 + LobeHub 官方标识）；认不出厂商的模型 id 才用项目机器人图标 */}
+                    {textBrand.logo ? (
+                        <span className="agent-brand-icon" title={textBrand.vendor}>
+                            <img src={textBrand.logo} alt={textBrand.vendor} draggable={false} />
+                        </span>
+                    ) : (
+                        <span className="agent-brand-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: AVATAR }} />
+                    )}
                     <div>
                         <strong>画布助手</strong>
-                        {/* 标的闲时文案是「DeepSeek · 与灵感同行」（他家品牌，待确认）；先用标的导演模式的中性文案 */}
-                        <small>
+                        {/* 标的「DeepSeek · 与灵感同行」：DeepSeek 换成当前对话模型（用户 2026-12-16：选什么模型就与谁同行）*/}
+                        <small title={textModel || undefined}>
                             <i className={busy ? "busy" : undefined} />
-                            {busy ? "正在为你处理" : "随时开始"}
+                            {busy ? "正在为你处理" : `${textModelName || "未配置模型"} · 与灵感同行`}
                         </small>
                     </div>
                 </div>
@@ -785,55 +855,22 @@ export function AgentPanel({
 
             {/* ── 输入区（标的 section.agent-composer L12122–12523）── */}
             <section className="agent-composer">
-                {/* 标的 1.0.5 .agent-composer-caption：左 状态语，右 标的是「参数」；本项目放 任务/对话 + 识别模型 */}
+                {/* 标的 1.0.5 .agent-composer-caption：左 状态语，右 label.agent-parameter-toggle（标的「参数」→ 本项目「模型」）*/}
                 <div className="agent-composer-caption">
-                <span>{captionText}</span>
-                <div className="agent-mode-row">
-                    <div className="agent-interaction-mode" aria-label="Agent 工作模式">
-                        <button
-                            type="button"
-                            className={mode === "task" ? "on" : ""}
-                            disabled={busy}
-                            title={probe && !probe.supportsTools ? `任务模式（当前模型不支持工具调用：${probe.reason || ""}）` : "任务模式"}
-                            onClick={() => switchMode("task")}
-                           
-                        >
-                            <span dangerouslySetInnerHTML={{ __html: AVATAR }} />
-                            <b>任务</b>
-                        </button>
-                        <button type="button" className={mode === "chat" ? "on" : ""} disabled={busy} title="对话模式" onClick={() => switchMode("chat")}>
-                            <span dangerouslySetInnerHTML={{ __html: CHATS }} />
-                            <b>对话</b>
-                        </button>
-                    </div>
-                    {/*
-                      标的此处是 .agent-generation-modes（自动/图片/视频/音频 下拉 + 参数开关，L12154–12199）。
-                      本项目没有媒体生成；同一位置、同一结构放「识别模型」下拉（label > select + 箭头 span），
-                      直接吃标的 .agent-mode-row label/select 的 CSS，不另造外观。
-                    */}
-                    <div className="agent-generation-modes">
-                        <label title={visionModel ? `识别模型：${visionModel}` : "未配置识别模型"}>
-                            <select
-                                aria-label="识别模型"
-                                value={visionModel}
-                                disabled={busy || visionModels.length === 0}
-                                onChange={(e) => void chooseVisionModel(e.target.value)}
-                               
-                            >
-                                {visionModels.length === 0 ? (
-                                    <option value="">未配置模型</option>
-                                ) : (
-                                    visionModels.map((vm) => (
-                                        <option key={vm.id} value={vm.id}>
-                                            {vm.name || vm.id}
-                                        </option>
-                                    ))
-                                )}
-                            </select>
-                            <span dangerouslySetInnerHTML={{ __html: CHEVRON }} />
-                        </label>
-                    </div>
-                </div>
+                    <span>{captionText}</span>
+                    <label className="agent-parameter-toggle" title={modelDockOpen ? "收起模型选择" : "展开模型选择"}>
+                        <input
+                            type="checkbox"
+                            checked={modelDockOpen}
+                            aria-label="模型选择"
+                            onChange={() => {
+                                setModelDockOpen((v) => !v);
+                                setModelPopOpen(false);
+                            }}
+                        />
+                        <i aria-hidden="true" />
+                        <b>模型</b>
+                    </label>
                 </div>
 
                 {/* 本地附件（标的 .agent-files L12201：i 图标 + b 文件名 + × 移除）*/}
@@ -875,7 +912,7 @@ export function AgentPanel({
                     scope="agent-composer"
                     className="agent-prompt-editor"
                     text={draft}
-                    placeholder={mode === "chat" ? "讨论需求与方案…" : "描述要执行的任务；可框选画布节点或添加文件…"}
+                    placeholder="描述要执行的任务；可框选画布节点或添加文件…"
                     onChange={setDraft}
                     onKeyDown={(e) => {
                         /* Enter 发送 / Shift+Enter 换行 / 输入法组合中不发（标的 $n L11795）*/
@@ -926,7 +963,91 @@ export function AgentPanel({
                         </button>
                     )}
                 </footer>
+
+                {/*
+                  模型折叠区（标的 .agent-generation-preference-dock：tabs .agent-parameter-kinds + slot generation-parameters
+                  = .agent-preference-settings.node-params > .np-bar > .np-field > .np-pill.np-menu-pill + .np-pop）。
+                  标的 tabs 是 图片/视频/音频（媒体生成参数）；本项目没有媒体生成，tabs 换成实有的两个模型槽位。
+                */}
+                {modelDockOpen ? (
+                    <div className="agent-generation-preference-dock">
+                        <div className="agent-parameter-kinds" role="tablist" aria-label="模型类型">
+                            {(["text", "vision"] as const).map((k) => (
+                                <button
+                                    key={k}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={modelDockTab === k}
+                                    onClick={() => {
+                                        setModelDockTab(k);
+                                        setModelPopOpen(false);
+                                    }}
+                                >
+                                    {k === "text" ? "对话模型" : "识别模型"}
+                                </button>
+                            ))}
+                        </div>
+                        <div className="agent-preference-settings node-params">
+                            <div className="np-bar">
+                                <div className="np-field np-model-field" ref={modelFieldRef}>
+                                    <button
+                                        type="button"
+                                        className={`np-pill np-menu-pill ellipsis${modelPopOpen ? " on" : ""}`}
+                                        disabled={busy || dockModels.length === 0}
+                                        title={dockValue || "未配置模型"}
+                                        aria-haspopup="listbox"
+                                        aria-expanded={modelPopOpen}
+                                        onClick={() => setModelPopOpen((v) => !v)}
+                                    >
+                                        <ModelBrandIcon modelId={dockValue} />
+                                        <span>{dockName}</span>
+                                    </button>
+                                    {modelPopOpen ? (
+                                        <div className="np-pop np-model-pop" role="listbox" aria-label={modelDockTab === "text" ? "对话模型" : "识别模型"}>
+                                            <div className="np-pop-title">{modelDockTab === "text" ? "对话模型" : "识别模型"}</div>
+                                            <div className="np-choice-list">
+                                                {dockModels.map((m) => (
+                                                    <button
+                                                        key={m.id}
+                                                        type="button"
+                                                        role="option"
+                                                        aria-selected={m.id === dockValue}
+                                                        className={m.id === dockValue ? "on" : undefined}
+                                                        title={m.id}
+                                                        onClick={() => chooseDockModel(m.id)}
+                                                    >
+                                                        <ModelBrandIcon modelId={m.id} />
+                                                        <span>{m.name || m.id}</span>
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    ) : null}
+                                </div>
+                            </div>
+                            <p className="np-hint">
+                                {modelDockTab === "vision"
+                                    ? "识别图纸时使用；选中即保存。"
+                                    : probe && !probe.supportsTools
+                                      ? `当前模型不支持工具调用，只能回答、不能操作画布${probe.reason ? `（${probe.reason}）` : ""}。`
+                                      : "画布助手用它理解需求、调用画布工具；选中即保存。"}
+                            </p>
+                        </div>
+                    </div>
+                ) : null}
             </section>
         </aside>
+    );
+}
+
+/** 模型选项前的小头像（厂商标识；认不出厂商才用机器人图标）*/
+function ModelBrandIcon({ modelId }: { modelId: string }) {
+    const brand = brandOfModel(modelId);
+    return brand.logo ? (
+        <i className="np-icon" title={brand.vendor}>
+            <img src={brand.logo} alt="" draggable={false} />
+        </i>
+    ) : (
+        <i className="np-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: AVATAR }} />
     );
 }

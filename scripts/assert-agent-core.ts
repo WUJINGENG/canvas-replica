@@ -227,9 +227,9 @@ await (async () => {
         ok("F9 底栏只有一个添加文件入口（标的 footer）", (panel.match(/title="添加文件"/g) || []).length === 1 && !/title="上传图片"/.test(panel));
         ok("F10 无自加关闭按钮（与标的一致）", !/关闭 Agent 面板/.test(panel));
         ok("F11 附件用 .agent-files（标的），不用缩略图 .agent-input-assets", /className="agent-files"/.test(panel) && !/className="agent-input-assets"/.test(panel));
-        ok("F12 模型下拉在 .agent-mode-row 的 .agent-generation-modes 位置", /className="agent-generation-modes"/.test(panel) && !/agent-model-button/.test(panel));
+        ok("F12 模型选择在「模型」折叠 .agent-generation-preference-dock 内，且无任务/对话切换", /className="agent-generation-preference-dock"/.test(panel) && /<b>模型<\/b>/.test(panel) && !/agent-interaction-mode/.test(panel) && !/agent-model-button/.test(panel));
         ok("F13 对话模式 / 聊天记录用 o3 图标", (panel.match(/__html: CHATS/g) || []).length >= 2);
-        ok("F14 placeholder 原文", /描述要执行的任务；可框选画布节点或添加文件…/.test(panel) && /讨论需求与方案…/.test(panel));
+        ok("F14 placeholder 原文（已取消对话模式占位）", /描述要执行的任务；可框选画布节点或添加文件…/.test(panel) && !/讨论需求与方案…/.test(panel));
         ok("F15 编辑器发送后重建（key）", /key=\{editorKey\}/.test(panel) && /setEditorKey\(\(k\) => k \+ 1\)/.test(panel));
         ok("F16 节点 chip 可移除（标的 移除节点）", /title="移除节点"/.test(panel));
         const shell = readFileSync("src/app/editor/EditorShell.tsx", "utf8");
