@@ -15,7 +15,7 @@
  *   ⚠ 既有代码里 `layoutNode` / `contourNode` 的写入恰好都不带 role，
  *     照抄它们就照抄了这个坑（它们的 business 同样读不出来，只因靠派生模型 + 默认值工作而未暴露）。
  */
-import { withBusiness, type BusinessData, type BusinessRole } from "../types";
+import { withBusiness, type BusinessBom, type BusinessData, type BusinessRole } from "../types";
 import type { NodeModel } from "../../nodes/nodeModel";
 
 /** BOM 节点的业务角色（BusinessRole 里的 "bom"）*/
@@ -28,4 +28,17 @@ export const BOM_ROLE: BusinessRole = "bom";
  */
 export function withBom(node: NodeModel, patch: Omit<Partial<BusinessData>, "role">): NodeModel {
     return withBusiness(node, { role: BOM_ROLE, ...patch });
+}
+
+/** 空 BOM（还没核算过时的底；原 BomNode.emptyBom，2026-12-16 收到这里供 Agent 共用）*/
+export function emptyBom(scheme: "A" | "B"): BusinessBom {
+    return { scheme, at: 0, sourceCount: 0, items: [], anomalies: [], errors: [], stats: [] } as BusinessBom;
+}
+
+/**
+ * 切换核算方案（原 BomNode.pickScheme 的写法）。只改 scheme，**不动旧结果**：
+ *   结果里的 scheme 仍是上次核算的口径（BOM 卡据此判"方案已变、需重新核算"）—— 与卡片行为一致。
+ */
+export function withBomScheme(node: NodeModel, scheme: "A" | "B", current: BusinessBom | null | undefined): NodeModel {
+    return withBom(node, { bom: { ...(current ?? emptyBom(scheme)), scheme } });
 }

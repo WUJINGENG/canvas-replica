@@ -91,8 +91,44 @@ export class CanvasHistory {
     /** 源码 TA() L50287：280ms 内连续改动静默 */
     schedule(state: HistorySnapshot): void {
         if (this.applying) return;
+        /* ★ 2026-12-16 Agent 一轮期间不落中间快照，只记下最新状态（resume 时一次提交）*/
+        if (this.suspended) {
+            this.pendingState = state;
+            return;
+        }
         if (this.timer) window.clearTimeout(this.timer);
         this.timer = window.setTimeout(() => this.commit(state), 280);
+    }
+
+    /* ══════ ★ 2026-12-16 画布 Agent：一轮 = 一次撤销（设计 v3 B5/F5）══════
+     *
+     * suspend(current)：先把"Agent 开始前"的状态立刻落一份（基线），之后的 schedule 只记最新状态；
+     * resume()       ：把这一轮最后的状态 commit 一次 → 撤销栈里只多一步。
+     * 可嵌套计数：中途异常没 resume 也不会永久卡住 —— 调用方必须 try/finally（AgentPanel 这样做）。
+     * 不调用时与原来完全一样。
+     */
+    private suspended = 0;
+    private pendingState: HistorySnapshot | null = null;
+
+    suspend(current: HistorySnapshot): void {
+        if (this.suspended === 0) {
+            this.commit(current);
+            this.pendingState = null;
+        }
+        this.suspended += 1;
+    }
+
+    resume(): void {
+        if (this.suspended === 0) return;
+        this.suspended -= 1;
+        if (this.suspended > 0) return;
+        const last = this.pendingState;
+        this.pendingState = null;
+        if (last) this.commit(last);
+    }
+
+    isSuspended(): boolean {
+        return this.suspended > 0;
     }
 
     /** 源码 Uy() L50254：清空（切画布时调） */

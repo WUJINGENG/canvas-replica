@@ -28,7 +28,7 @@ import { useStageMetrics } from "../panel/useStageMetrics";
 import { QUICK_MENU_ICONS } from "../../quickMenuIcons";
 import { GENERATOR_ICONS } from "../../nodes/generatorIcons";
 import { businessOf } from "../types";
-import { withBom } from "./bomBusiness";
+import { withBom, withBomScheme } from "./bomBusiness";
 import { sourcesAtPortOf } from "../flow/queries";
 import { productSpecFromRows, productSpecFromImage } from "../productSpecOf";
 import type { ReviewRow } from "../reviewRows";
@@ -340,7 +340,7 @@ export function BomNode({ node }: NodeBodyProps) {
 
     const pickScheme = (next: CostingScheme) => {
         if (!editable || next === scheme) return;
-        doc.updateNode(node.id, (cur) => withBom(cur, { bom: { ...(businessOf(cur)?.bom ?? emptyBom(next)), scheme: next } }));
+        doc.updateNode(node.id, (cur) => withBomScheme(cur, next, businessOf(cur)?.bom));
     };
 
     /*
@@ -673,9 +673,6 @@ export function BomNode({ node }: NodeBodyProps) {
     );
 }
 
-function emptyBom(scheme: CostingScheme) {
-    return { scheme, at: 0, sourceCount: 0, items: [], anomalies: [], errors: [], stats: [] };
-}
 function money(n: number): string {
     const v = Number(n) || 0;
     return v >= 100 ? v.toFixed(2) : v.toFixed(4);

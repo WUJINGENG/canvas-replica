@@ -1,104 +1,183 @@
 /**
- * 画布 Agent 面板 —— 内置业务 Agent（只做图纸识别 / DXF 解析）。
+ * 画布 Agent 面板 —— 照标的 `CanvasAgentPanel`（app-deobfuscated.js `ZV` L11024–L12562）复刻（2026-12-16 v2）
  *
- * 【结构与样式来源】反编译 app-deobfuscated.js
- *   `ZV = Do({ __name: "CanvasAgentPanel" })`  L11024–L12562
- *   根元素   aside.canvas-agent-panel（L11853）
- *   header   .agent-header > .agent-thread-switcher > button.agent-thread-current / .agent-thread-new
- *   消息区   .agent-messages（L11976 起）；空态 .agent-welcome + .agent-suggestions
- *   输入区   .agent-composer（L12424）> .agent-prompt-editor + footer
- *   消息气泡 .agent-message / .agent-message.user / .agent-avatar（标的 CSS 已移植）
- *   附件缩略 .agent-input-assets（标的 CSS 已移植）
- *   面板 CSS 全部挂在 [data-v-925294b3] 上 → 本文件每个元素都带该属性
+ * 【v2：按标的前端还原】早期复刻时不用 Agent，面板被改造成"上传识别专用"（两个上传按钮、
+ *   发送键旁模型按钮、自加关闭按钮、待发附件缩略图）。现在要用 Agent，结构回到标的，
+ *   只在**本项目确实没有的功能**处替换，替换点都标在原位：
  *
- * 【能力来源】CanvasStudio 的 builtin 引擎（lib/agent/builtin-agent.ts）：
- *   内置 Agent 只做两件事 —— 上传图片 → 建「模板图片」节点 → 触发识别；DXF → 本地解析 → 建节点。
- *   识别之后全走纯函数流程，不需要通用聊天能力。
+ *   aside.canvas-agent-panel
+ *   ├─ header.agent-header > .agent-thread-switcher（当前标题▾ / ＋新建）            = 标的
+ *   ├─ .agent-history（heading 图标 o3 + 聊天记录 + N 个 / current / 其它 / 空提示）  = 标的
+ *   ├─ main.agent-messages（welcome / message / activities / p / confirmation / ul / pending）= 标的
+ *   └─ section.agent-composer
+ *       ├─ .agent-mode-row
+ *       │   ├─ .agent-interaction-mode [任务 $v][对话 o3]                         = 标的
+ *       │   └─ .agent-generation-modes > label>select+箭头                        ≈ 标的位置/结构；内容换成「识别模型」
+ *       ├─ .agent-files（本地附件：图标 + 名 + ×）                                = 标的
+ *       ├─ .agent-canvas-node-references（缩略/字 + 名 + 移除节点）                = 标的（来源 = 框选批次 nodeSelectionBatch）
+ *       ├─ D0 编辑器（key 自增重建；placeholder 原文）                             = 标的
+ *       └─ footer [框选画布节点][添加文件] spacer [发送|停止]                     = 标的去掉 素材库/Skill（无后端）
  *
- * 【本轮改动（用户 2026-11-06 要求）】
- *   · 工具条只留「上传图片 / 上传文件」两个按钮，其余（框选画布节点 / 素材库 / Skill）删除
- *   · 发送键旁边加「模型选择」（识别用视觉模型，选中即写回后端配置）
- *   · 消息流：用户消息 + Agent 回执（含错误），附件以缩略图呈现
- *   · 会话历史不存（用户口径：先不存）
+ *   面板无自带关闭按钮：与标的一致，由顶栏 Agent 按钮切换（onClose 由父层持有）。
  *
- * 【节点创建】用户口径选 B：直接用本项目 creation 的 createCanvasNodeByType，
- *   不引入源项目的 ops 通道。画布状态由 EditorShell 提升后以 doc prop 传入。
- *
- * 【型号】照源项目 extractModelNumber（逐字抄自 CostPro-AI/src/utils/aiTools.js）：
- *   从用户输入里提取，识别时必填（后端强制）。
- *
- * 【未做】会话历史、附件拖拽、Skill、素材库
+ * 【行为】照标的 setup L11066–L11850：线程本地持久化（每画布 30 个）、任务/对话（运行中不能切）、
+ *   "再/继续/接着…"沿用上一轮节点、活动卡原位更新、候选确认（直接打字 = 确认失效）、停止 = abort、
+ *   Enter 发送 / Shift+Enter 换行 / 输入法组合中不发、卸载/切画布 = 存线程 + abort。
+ *   附件（图片 / DXF / 评审报告）→ agent/tools/import（与原面板同一份逻辑），**不经过模型**。
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import "../../styles/agent-panel.css";
 import { PromptRichEditor } from "./nodes/prompt/PromptRichEditor";
-import { nextFreePosition } from "./placement";
 import { kindOfPicked, REPORT_ACCEPT } from "./business/upload";
-import { AVATAR, CHEVRON, CLOSE, FILE, IMAGE, PLUS, SEND, WELCOME } from "./nodes/agentIcons";
+import { AVATAR, CHATS, CHEVRON, CLOSE, FILE, IMAGE, PICK_NODES, PLUS, SEND, STOP, WELCOME } from "./nodes/agentIcons";
 import { extractModelNumber } from "./business/extractModelNumber";
-import { buildDxfBusiness } from "./business/dxf/dxf-business";
-import { withBusiness } from "./business/types";
-import { writeRowsIntoReviewNode } from "./business/sync";
-import { runBatchRecognition, type CanvasOps, type RecognitionImageInput } from "./business/recognition";
-import { applyReviewReport, type ReportCanvasUpdate } from "./business/reviewReport";
-import { detectFromFileName } from "./business/dxf/name-category.js";
-import { autoLinkConnections } from "./business/relations";
-import { BUSINESS_NODE_TYPES } from "./business/plugin";
-import { createCardOfRegisteredType } from "./creation";
-import { getBackend, type AiModelOption } from "../platform/backend";
+import type { ReportCanvasUpdate } from "./business/reviewReport";
+import { getBackend, requestBase, type AiModelOption } from "../platform/backend";
 import type { CanvasDocState } from "./state/useCanvasDoc";
-import type { NodeModel } from "./nodes/nodeModel";
-
-/** 面板内所有元素都要带标的面板的 scopeId（CSS 规则全部形如 `.agent-xxx[data-v-925294b3]`） */
-const S = { "data-v-925294b3": "" } as const;
-
-/** 消息 */
-type Msg = {
-    id: string;
-    role: "user" | "assistant" | "error";
-    text: string;
-    files?: { name: string; url?: string }[];
-};
+import type { AgentActivity, AgentConfirmation, AgentInteractionMode, AgentMessage, AgentThread } from "./agent/types";
+import { loadThreads, removeThread, saveThreads, threadTitleOf, upsertThread } from "./agent/threads";
+import { createThreadStore, mergeThreads } from "./agent/threadStore";
+import { warnAgentPanelScope } from "./agent/runtime/scopeCheck";
+import { importFiles, type ImportFile } from "./agent/tools/import";
+import { runAgentTurn } from "./agent/orchestrator";
+import { agentProbe, agentStepStream, type ProbeResult } from "./agent/client";
+import { buildSnapshot, snapshotText, titleOfCard, roleOfCard, ROLE_LABEL } from "./agent/snapshot";
+import type { StageAgentApi } from "./agent/stageApi";
 
 /** 待发送附件 */
-type Attach = {
-    id: string;
-    file: File;
-    /** 预览用的 object URL（仅图片） */
-    url: string;
-    kind: "image" | "dxf" | "report" | "file";
-};
+type Attach = ImportFile & { id: string };
 
-const newId = () => crypto.randomUUID?.() || `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+/** 上下文轮数（标的 oe 默认 10；history 取 max(4, 轮数×2) 条）*/
+const CONTEXT_TURNS = 10;
+/** "接着上一轮"的开头词（标的 L11563）*/
+const CONTINUE_RE = /^(再|继续|接着|另外|还要|再来|同样|基于上次|沿用)/;
 
-/* 类型判定已提到公共口 business/upload.kindOfPicked —— 产品主图卡的"一个上传入口"
-   也要按同一把尺子分流（图片 / 报告），这里不再留第二份。 */
+const newId = () => globalThis.crypto?.randomUUID?.() || `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
-/** 读图片原始像素尺寸（照源项目 lib/image-utils.ts readImageMeta 的口径） */
-function readImageMeta(url: string): Promise<{ width: number; height: number }> {
-    return new Promise((resolve) => {
-        const img = new window.Image();
-        img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
-        img.onerror = () => resolve({ width: 1024, height: 1024 });
-        img.src = url;
-    });
+/** 活动状态 → 图标 / 文案（标的 L12027 / L12030）*/
+const STATUS_ICON: Record<AgentActivity["status"], string> = { running: "···", success: "✓", "needs-confirmation": "?", error: "!" };
+const STATUS_TEXT: Record<AgentActivity["status"], string> = { running: "执行中", success: "已完成", "needs-confirmation": "等待确认", error: "失败" };
+const KIND_TEXT: Record<AgentActivity["kind"], string> = { "canvas-tool": "画布工具", "system-capability": "系统能力", "functional-skill": "功能 Skill" };
+
+/** 调用参数 / 返回结果的展示文本（>12000 字截断，标的 ln L11503）*/
+function prettyOf(v: unknown): string {
+    if (v === undefined) return "";
+    try {
+        const t = typeof v === "string" ? v : JSON.stringify(v, null, 2);
+        return t.length > 12000 ? `${t.slice(0, 12000)}\n…内容过长，已截断` : t;
+    } catch {
+        return String(v);
+    }
 }
 
-export function AgentPanel({ open, onClose, doc, canvasId, onReportCanvasUpdated }: { open: boolean; onClose: () => void; canvasId: string; onReportCanvasUpdated: (u: ReportCanvasUpdate) => void; doc: CanvasDocState }) {
+export function AgentPanel({
+    open,
+    doc,
+    canvasId,
+    canvasTitle = "无限画布",
+    canEdit = true,
+    onReportCanvasUpdated,
+    stageApi = null,
+    nodePicking = false,
+    onPickCanvasNodes,
+    nodeSelectionBatch = null,
+}: {
+    open: boolean;
+    /** 由父层持有（顶栏 Agent 按钮切换）；面板自身不渲染关闭按钮、不读它，与标的一致（标的 emit close 也只在父层用）*/
+    onClose?: () => void;
+    canvasId: string;
+    canvasTitle?: string;
+    /** 只读画布：不给任何写工具（设计 B1）*/
+    canEdit?: boolean;
+    onReportCanvasUpdated: (u: ReportCanvasUpdate) => void;
+    doc: CanvasDocState;
+    /** ★ P1：EditorStage 上报的画布操作能力（agent/stageApi.ts）；null = 编辑器未就绪，写工具会报未就绪 */
+    stageApi?: StageAgentApi | null;
+    /** 框选模式开着（标的 prop nodePicking；按钮高亮、title 变「正在框选画布节点」）*/
+    nodePicking?: boolean;
+    /** 点「框选画布节点」（标的 emit pick-canvas-nodes → 宿主 onPickCanvasNodes 切换）*/
+    onPickCanvasNodes?: () => void;
+    /** 宿主框选完交来的一批节点（标的 nodeSelectionBatch {revision, nodes}；revision 变才并入）*/
+    nodeSelectionBatch?: { revision: number; ids: readonly string[] } | null;
+}) {
+    /* ── 线程（标的 z / q / G）── */
+    const storage = typeof window !== "undefined" ? window.localStorage : null;
+    const [threads, setThreads] = useState<AgentThread[]>(() => loadThreads(storage, canvasId));
+    const [threadId, setThreadId] = useState<string>(() => threads[0]?.id ?? newId());
+    /** 当前线程 id 的最新值（异步拉消息回来时判断用户是否已切走）*/
+    const threadIdRef = useRef(threadId);
+    threadIdRef.current = threadId;
+    const [messages, setMessages] = useState<AgentMessage[]>(() => threads[0]?.messages ?? []);
+    const [historyOpen, setHistoryOpen] = useState(false);
+    /**
+     * ★ 2026-12-16 线程存后端（/api/ai/sessions，scope=canvas-agent + canvasId）。
+     *   localStorage 仍写一份当离线缓存；后端可达时以后端为准，本机旧线程首次上传一次。
+     */
+    const store = useMemo(() => createThreadStore((path, init) => requestBase("/api", path, init ?? {}), canvasId), [canvasId]);
+    const [syncNote, setSyncNote] = useState("");
+    useEffect(() => {
+        let alive = true;
+        (async () => {
+            try {
+                const local = loadThreads(storage, canvasId);
+                const remote = await store.list();
+                const uploaded = await store.migrateLocal(local);
+                if (!alive) return;
+                setThreads(mergeThreads(remote, local));
+                setSyncNote(uploaded ? `已把本机 ${uploaded} 个历史对话同步到账号` : "");
+                /* 当前空白、本机也没有 → 打开最近的后端线程 */
+                if (!messagesRef.current.length && !local.length && remote[0]) {
+                    const msgs = await store.messages(remote[0].id);
+                    if (!alive) return;
+                    setThreadId(remote[0].id);
+                    setMessages(msgs);
+                }
+            } catch (e) {
+                if (alive) setSyncNote(`对话记录暂存本机（连不上服务器：${e instanceof Error ? e.message : String(e)}）`);
+            }
+        })();
+        return () => {
+            alive = false;
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [store]);
+
+    /* ── 输入 / 模式 / 运行态 ── */
     const [draft, setDraft] = useState("");
-    const [messages, setMessages] = useState<Msg[]>([]);
+    /** 编辑器重建 key（标的 x L11074：发送后 +1，D0 以 key 重建 → 清空并聚焦）*/
+    const [editorKey, setEditorKey] = useState(0);
+    /** 本轮引用的画布节点（标的 dt：框选批次并入、× 移除 L11484、发送后清空 L11609）*/
+    const [refIds, setRefIds] = useState<string[]>([]);
+    const [mode, setMode] = useState<AgentInteractionMode>("task");
     const [attachments, setAttachments] = useState<Attach[]>([]);
-    /** 识别用视觉模型（来自后端 /ai/models，kind=vision） */
-    const [visionModels, setVisionModels] = useState<AiModelOption[]>([]);
-    const [visionModel, setVisionModel] = useState("");
     const [busy, setBusy] = useState(false);
-    /** 上次提取到的型号（后端识别必填，本次会话内记住） */
+    const busyRef = useRef(busy);
+    busyRef.current = busy;
+    /** 待确认（标的 dn）*/
+    const [pending, setPending] = useState<AgentConfirmation | null>(null);
     const [modelNumber, setModelNumber] = useState("");
 
-    const imageInputRef = useRef<HTMLInputElement | null>(null);
+    /* ── 模型（识别用视觉模型保持原有选择；Agent 用文本模型）── */
+    const [visionModels, setVisionModels] = useState<AiModelOption[]>([]);
+    const [visionModel, setVisionModel] = useState("");
+    const [probe, setProbe] = useState<ProbeResult | null>(null);
+
     const fileInputRef = useRef<HTMLInputElement | null>(null);
     const scrollRef = useRef<HTMLDivElement | null>(null);
+    const abortRef = useRef<AbortController | null>(null);
+    const panelRootRef = useRef<HTMLElement | null>(null);
+    const startedNestingRef = useRef<{ nodeId: string; bucketKey: string }[]>([]);
+    /** 实时 doc（工具执行时读最新值，不读闭包里的旧值 —— 设计 B6）*/
+    const docRef = useRef(doc);
+    docRef.current = doc;
+    /** 画布操作能力（最新值）*/
+    const stageRef = useRef(stageApi);
+    stageRef.current = stageApi;
+    /** 当前线程的最新消息（异步回调里用）*/
+    const messagesRef = useRef(messages);
+    messagesRef.current = messages;
 
-    /* 打开时拉一次模型列表（没配 API Key 会失败，静默忽略 —— 发送时会给出明确报错） */
+    /* ── 打开时：拉视觉模型列表 + 检测文本模型是否支持工具（用户 2026-12-16 定：P0 自动检测）── */
     useEffect(() => {
         if (!open) return;
         let alive = true;
@@ -114,10 +193,33 @@ export function AgentPanel({ open, onClose, doc, canvasId, onReportCanvasUpdated
                 /* 未登录 / 未配置 Key：保持空列表 */
             }
         })();
+        if (!probe) {
+            agentProbe()
+                .then((r) => alive && setProbe(r))
+                .catch((e) => alive && setProbe({ supportsTools: false, reason: e instanceof Error ? e.message : String(e) }));
+        }
         return () => {
             alive = false;
         };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open]);
+
+    /* ── 线程持久化（标的 $t/Dt）：消息变了就并入并存盘 ── */
+    const persist = useCallback(
+        (id: string, list: AgentMessage[]) => {
+            setThreads((prev) => {
+                const next = upsertThread(prev, id, list);
+                saveThreads(storage, canvasId, next);
+                return next;
+            });
+            /* 后端增量写（只写变了的消息；失败只提示、不打断）*/
+            void store.save(id, list).then(() => setSyncNote(store.lastError ? `对话记录暂存本机（同步失败：${store.lastError}）` : ""));
+        },
+        [storage, canvasId, store],
+    );
+
+    /* 卸载 / 切画布：中止运行（标的 ld L11847）。EditorShell 按 canvasId 作 key 重挂载 → 天然隔离 */
+    useEffect(() => () => abortRef.current?.abort(), []);
 
     /* 新消息滚到底 */
     useEffect(() => {
@@ -125,11 +227,85 @@ export function AgentPanel({ open, onClose, doc, canvasId, onReportCanvasUpdated
         if (el) el.scrollTop = el.scrollHeight;
     }, [messages, busy]);
 
+    /**
+     * 本轮引用的节点（标的 dt）—— 只来自「框选画布节点」，不再跟随普通选中
+     *   （普通选中仍在快照里给模型看，只是不算"用户指定"）。
+     *   按引用顺序；卡被删了自然消失（按 id 取最新节点）。
+     */
+    const pickedNodes = useMemo(() => {
+        const byId = new Map(doc.nodes.map((n) => [n.id, n] as const));
+        return refIds.map((id) => byId.get(id)).filter((n): n is NonNullable<typeof n> => !!n);
+    }, [refIds, doc.nodes]);
+    /* 框选批次并入（标的 L11835：revision 变了才并；同 id 不重复，追加到末尾）*/
+    const lastBatchRev = useRef(nodeSelectionBatch?.revision ?? 0);
+    useEffect(() => {
+        if (!nodeSelectionBatch || nodeSelectionBatch.revision === lastBatchRev.current) return;
+        lastBatchRev.current = nodeSelectionBatch.revision;
+        setRefIds((prev) => [...prev, ...nodeSelectionBatch.ids.filter((id) => !prev.includes(id))]);
+    }, [nodeSelectionBatch]);
+
     if (!open) return null;
 
-    const addMsg = (m: Omit<Msg, "id">) => setMessages((prev) => [...prev, { ...m, id: newId() }]);
+    /* ══════ 线程操作（标的 C / Ge / vt / Je）══════ */
+    const startNewThread = () => {
+        if (busy) return;
+        persist(threadId, messagesRef.current);
+        setThreadId(newId());
+        setMessages([]);
+        setPending(null);
+        setDraft("");
+        setHistoryOpen(false);
+    };
+    const openThread = (t: AgentThread) => {
+        if (busy) return;
+        persist(threadId, messagesRef.current);
+        setThreadId(t.id);
+        setMessages(t.messages.map((m) => ({ ...m })));
+        setPending(null);
+        setHistoryOpen(false);
+        /* 后端有记录 → 拉最新（别的电脑 / 标签页可能续写过）；拉不到就用本机缓存 */
+        if (t.remoteCount !== undefined) {
+            void store
+                .messages(t.id)
+                .then((msgs) => {
+                    /* 还停在这个线程、且这期间没发新消息 → 用后端的；否则保留本机正在进行的 */
+                    if (msgs.length && threadIdRef.current === t.id && !busyRef.current) setMessages(msgs);
+                })
+                .catch(() => undefined);
+        }
+    };
+    const deleteThread = (id: string) => {
+        setThreads((prev) => {
+            const next = removeThread(prev, id);
+            saveThreads(storage, canvasId, next);
+            return next;
+        });
+        void store.remove(id);
+        if (id === threadId) {
+            setThreadId(newId());
+            setMessages([]);
+            setPending(null);
+        }
+    };
 
-    /* 选中的模型写回后端（识别时后端只读已保存的 vision_model，所以选中即保存） */
+    /* ══════ 附件 ══════ */
+    const addFiles = (files: FileList | null) => {
+        if (!files?.length) return;
+        const next: Attach[] = [];
+        for (const file of Array.from(files)) {
+            const kind = kindOfPicked(file);
+            next.push({ id: newId(), file, url: kind === "image" ? URL.createObjectURL(file) : "", kind });
+        }
+        if (next.length) setAttachments((prev) => [...prev, ...next].slice(0, 12));
+    };
+    const removeAttach = (id: string) =>
+        setAttachments((prev) => {
+            const hit = prev.find((a) => a.id === id);
+            if (hit?.url) URL.revokeObjectURL(hit.url);
+            return prev.filter((a) => a.id !== id);
+        });
+
+    /** 识别模型选中即保存（识别时后端只读已保存的 vision_model）*/
     const chooseVisionModel = async (id: string) => {
         setVisionModel(id);
         try {
@@ -141,465 +317,519 @@ export function AgentPanel({ open, onClose, doc, canvasId, onReportCanvasUpdated
                 temperature: cfg.temperature,
                 max_tokens: cfg.max_tokens,
             });
-        } catch (reason) {
-            addMsg({ role: "error", text: `保存模型选择失败：${reason instanceof Error ? reason.message : String(reason)}` });
+        } catch {
+            /* 保存失败不打断对话 */
         }
     };
 
-    /** 收附件 */
-    const addFiles = async (files: FileList | null, onlyImage: boolean) => {
-        if (!files?.length) return;
-        const next: Attach[] = [];
-        for (const file of Array.from(files)) {
-            const kind = kindOfPicked(file);
-            if (onlyImage && kind !== "image") continue;
-            if (!onlyImage && kind === "image") continue;
-            const url = kind === "image" ? URL.createObjectURL(file) : "";
-            next.push({ id: newId(), file, url, kind });
-        }
-        if (next.length) setAttachments((prev) => [...prev, ...next]);
-    };
+    /* ══════ 消息更新（按 id 原位替换，标的 onActivity L11659）══════ */
+    const patchMessage = (id: string, fn: (m: AgentMessage) => AgentMessage) =>
+        setMessages((prev) => prev.map((m) => (m.id === id ? fn(m) : m)));
 
-    const removeAttach = (id: string) => {
-        setAttachments((prev) => {
-            const hit = prev.find((a) => a.id === id);
-            if (hit?.url) URL.revokeObjectURL(hit.url);
-            return prev.filter((a) => a.id !== id);
-        });
-    };
-
-    /** 画布落点：规则本身在 placement.nextFreePosition（与卡片入口共用同一份）*/
-    const nextPosition = () => nextFreePosition(doc.nodes);
-
-    /**
-     * 上传图片 → 建「模板图片」业务节点（照源项目 `builtin-agent.ts`）：
-     *   原图存后端附件仓库，节点只存 path；建完由关系层自动连到产品主图。
-     *
-     * 【为什么改】原来建 `builtin.image-asset` 走 `createCanvasNodeByType` ——
-     *   那个函数等价标的 Qg，**只收 plugin 节点**，对内置类型返回 null，
-     *   于是每次上传都报「画布不支持图片节点（注册表里找不到 builtin.image-asset）」。
-     *   同时它写的 `params.businessRole/businessAttachment` 是**旧契约**，
-     *   没有任何读取方会读到（DXF 卡/核对表/下游全读不到）。
-     *   现在与 DXF 上传走同一套：createCardOfRegisteredType + withBusiness。
-     */
-    const handleImages = async (list: Attach[]): Promise<RecognitionImageInput[]> => {
-        const inputs: RecognitionImageInput[] = [];
-        const created: NodeModel[] = [];
-        for (const a of list) {
-            const meta = a.url ? await readImageMeta(a.url) : { width: 1024, height: 1024 };
-            const up = await getBackend().uploadAttachment(a.file);
-            if (!up.path) throw new Error(`${a.file.name} 上传失败：后端没有返回附件路径`);
-            // 类别：文件名推（7 类闭集），认不出传空 —— 后端据此决定注入哪一类的专属识别规则
-
-            const pos = nextPosition();
-            /*
-             * ★ 2026-11-20 批量建卡必须带 title（用户实测：一次传多张，标题全是默认"模板图片"）。
-             *   口径与单张上传路径统一（ImageBizNode.uploadImage 的 title: file.name）；
-             *   不去扩展名（用户定）—— 保留 .png/.jpg 便于认出是哪张原图。
-             */
-            const base = createCardOfRegisteredType(BUSINESS_NODE_TYPES.templateImage, pos.x, pos.y, {
-                title: a.file.name,
-                w: 340,
-                h: 240,
-                result: { kind: "image", url: a.url, w: meta.width, h: meta.height },
-            });
-            if (!base) throw new Error("画布不支持模板图片节点（注册表里找不到 infinite-canvas.template-image）");
-
-            const nodeWithBiz = withBusiness(base, {
-                    role: "template",
-                    attachment: {
-                        path: String(up.path),
-                        fileName: a.file.name,
-                        mimeType: a.file.type || "image/png",
-                        width: meta.width,
-                        height: meta.height,
-                    },
-                });
-            created.push(nodeWithBiz);
-            inputs.push({
-                node: nodeWithBiz,
-                ref: String(up.path),
-                category: detectFromFileName(a.file.name).category,
-            });
-        }
-        if (created.length) doc.setNodes((prev) => [...prev, ...created]);
-        return inputs;
-    };
-
-    /**
-     * DXF：本地解析（纯前端）→ 原图存后端 → 建**业务 DXF 节点**。
-     *
-     * 【为什么不再建 builtin.file-asset】两处错：
-     *   ① `createCanvasNodeByType` 只对**插件节点**有效，对内置类型恒返回 null
-     *      → 一上传就报「注册表里找不到 builtin.file-asset」（用户实测截图）
-     *   ② 即使建出来，`builtin.file-asset` 也不是业务图纸卡，写进去的
-     *      `params.businessRole/businessDxf` 是旧契约，与现在的 `params.business` 不通
-     *
-     * 现在与「DXF 卡自己上传」走**同一条路**：
-     *   `buildDxfBusiness`（解析口径唯一实现）+ `withBusiness`（业务命名空间唯一入口）
-     *   + `createCardOfRegisteredType`（业务节点唯一建卡入口）
-     */
-    const handleDxf = async (list: Attach[]) => {
-        const summary: string[] = [];
-        for (const a of list) {
-            const bytes = new Uint8Array(await a.file.arrayBuffer());
-            const up = await getBackend().uploadAttachment(a.file);
-            if (!up.path) throw new Error(`${a.file.name} 上传失败：后端没有返回附件路径`);
-
-            // 解析 + 预热几何缓存（与卡片上传共用同一份逻辑，不另写一套）
-            const parsed = await buildDxfBusiness({
-                bytes,
-                fileName: a.file.name,
-                mimeType: a.file.type || "application/dxf",
-                path: String(up.path),
-            });
-
-            const pos = nextPosition();
-            // ⚠ createCardOfRegisteredType 的坐标是**中心点**（内部 x = worldX - w/2），
-            //   所以这里额外用 patch 覆盖 x/y，保证按「左上角」落位、两张卡不重叠。
-            const base = createCardOfRegisteredType(BUSINESS_NODE_TYPES.dxf, pos.x, pos.y, { x: pos.x, y: pos.y });
-            if (!base) throw new Error("画布不支持 DXF 图纸节点（注册表里找不到 infinite-canvas.dxf）");
-            const dxfNode = withBusiness(base, { role: "dxf", ...parsed });
-
-            /**
-             * 源项目 `dxf-import.ts` L128-150：上传 DXF 后**自动在右侧建核对表并连线**，
-             * 行是一次性落库的（DXF 本地解析，零 token）。
-             * 这里同样自动建，并把行**直接写进核对表**（写的是标准表格模型）。
-             * 连线若宿主提供 setConnections 就补上（图谱整洁），没有则只保证数据到位。
-             */
-            const GAP = 80;
-            const reviewX = pos.x + (base.w ?? 360) + GAP;
-            const reviewBase = createCardOfRegisteredType(BUSINESS_NODE_TYPES.review, reviewX, pos.y, {
-                x: reviewX,
-                y: pos.y,
-            });
-            const reviewNode = reviewBase
-                ? writeRowsIntoReviewNode(
-                      withBusiness(reviewBase, { role: "review" }),
-                      parsed.rows.map((r) => r.c),
-                      { fromCardId: base.id, fromSha: parsed.dxf.sourceSha256, at: Date.now() },
-                  )
-                : null;
-
-            const added = reviewNode ? [dxfNode, reviewNode] : [dxfNode];
-            doc.setNodes((prev) => [...prev, ...added]);
-            /**
-             * 一次性事件补线（源项目 dxf-import.ts L150 的 connect_nodes）。
-             *
-             * ⚠ 刻意**不在视图层每帧补**：连线是业务语义开关（连上=自动解析、删线=数据消失），
-             *   每帧补会让用户删不掉线。规则本身仍只在 business/relations.ts 定义一处。
-             */
-            doc.setConnections?.((prev) => autoLinkConnections([...doc.nodes, ...added], prev) ?? prev);
-
-            const partCount = parsed.dxf.stats?.partCount ?? 0;
-            summary.push(
-                `${a.file.name}：${partCount} 个裁片${parsed.dxf.warnings?.length ? `（${parsed.dxf.warnings.join("；")}）` : ""}`,
-            );
-        }
-        return summary;
-    };
-
-
-
-    const send = async () => {
+    /* ══════ 发送（标的 Eo L11539）══════ */
+    const send = async (opts?: { confirmNodeId?: string; text?: string }) => {
         if (busy) return;
-        const text = draft.trim();
+        const text = (opts?.text ?? draft).trim();
         if (!text && !attachments.length) return;
 
-        addMsg({
+        /* 只有点候选才算确认；直接打字发送 → 确认失效（标的 L11546-11550）*/
+        const confirmation = opts?.confirmNodeId && pending ? pending : null;
+        if (!confirmation) setPending(null);
+
+        /* 指定节点：本轮选中；没有且以"再/继续…"开头 → 沿用上一条用户消息的节点 */
+        const lastUser = [...messagesRef.current].reverse().find((m) => m.role === "user" && m.canvasNodeIds?.length);
+        const nodeIds = pickedNodes.length ? pickedNodes.map((n) => n.id) : CONTINUE_RE.test(text) ? [...(lastUser?.canvasNodeIds ?? [])] : [];
+
+        const sendingFiles = attachments;
+        const userMsg: AgentMessage = {
+            id: newId(),
             role: "user",
-            text: text || `（${attachments.length} 个附件）`,
-            files: attachments.map((a) => ({ name: a.file.name, url: a.url || undefined })),
-        });
+            text: text || "请处理这些文件",
+            attachments: [
+                ...sendingFiles.map((a) => a.file.name),
+                ...pickedNodes.map((n) => `节点 · ${titleOfCard(n)}`),
+            ],
+            canvasNodeIds: nodeIds,
+        };
+        const asstId = newId();
+        const asstMsg: AgentMessage = { id: asstId, role: "assistant", text: "", activities: [] };
+        const nextMessages = [...messagesRef.current, userMsg, asstMsg];
+        setMessages(nextMessages);
         setDraft("");
-        const pending = attachments;
+        setEditorKey((k) => k + 1);
         setAttachments([]);
+        setRefIds([]);
         setBusy(true);
 
+        startedNestingRef.current = [];
+        const ctrl = new AbortController();
+        abortRef.current = ctrl;
+        const lines: string[] = [];
+        let suspended = false;
         try {
-            /**
-             * 型号（2026-11-07 用户裁定）：**不再必填** —— 识别任务的归属由 canvasId 决定，
-             * 型号只是随任务存一下的文档标签。用户消息里写了就带上（extractModelNumber），没写照常识别。
-             */
-            const fromText = extractModelNumber(text);
-            const effectiveModel = fromText || modelNumber;
-            if (fromText) setModelNumber(fromText);
-
-            const images = pending.filter((a) => a.kind === "image");
-            const dxfs = pending.filter((a) => a.kind === "dxf");
-            const reports = pending.filter((a) => a.kind === "report");
-            const others = pending.filter((a) => a.kind === "file");
-
-            if (others.length) {
-                addMsg({ role: "error", text: `暂不支持这类文件：${others.map((o) => o.file.name).join("、")}` });
+            /* ① 附件导入（不经过模型；与原面板同一份逻辑）*/
+            if (sendingFiles.length) {
+                const fromText = extractModelNumber(text);
+                const effective = fromText || modelNumber;
+                if (fromText) setModelNumber(fromText);
+                const notes = await importFiles(sendingFiles, {
+                    doc: docRef.current,
+                    getNodes: () => docRef.current.nodes,
+                    canvasId,
+                    modelNumber: effective,
+                    onReportCanvasUpdated,
+                });
+                for (const n of notes) lines.push(n.ok ? n.text : `⚠️ ${n.text}`);
+                patchMessage(asstId, (m) => ({ ...m, text: lines.join("\n") }));
+                /* 只传了文件、没写要求 → 到此为止（与原面板行为一致）*/
+                if (!text) return;
             }
 
-            // DXF：本地解析建节点
-            if (dxfs.length) {
-                const lines = await handleDxf(dxfs);
-                addMsg({ role: "assistant", text: `已解析 ${dxfs.length} 个 DXF 并放入画布。\n${lines.join("\n")}` });
-            }
+            /* ② 模型（任务模式需要工具能力；不支持则降级为对话并说明）*/
+            const effectiveMode: AgentInteractionMode = mode === "task" && probe && !probe.supportsTools ? "chat" : mode;
+            const live = docRef.current;
+            const snapshot = snapshotText(
+                buildSnapshot({
+                    canvasId,
+                    canvasTitle,
+                    canEdit,
+                    nodes: live.nodes,
+                    connections: live.connections,
+                    selection: live.selection,
+                    request: text,
+                }),
+            );
+            const history = nextMessages
+                .filter((m) => m.id !== asstId && !!m.text)
+                .slice(-Math.max(4, CONTEXT_TURNS * 2))
+                .map((m) => ({ role: m.role, content: m.text }));
 
-            // 评审报告（.xlsx）：解析 → 写画布级身份 + 建/更新产品主图节点（**不建报告卡**）
-            if (reports.length) {
-                for (const rpt of reports) {
-                    const applied = await applyReviewReport({
-                        file: rpt.file,
-                        canvasId,
-                        ops: {
-                            getNodes: () => doc.nodes,
-                            getConnections: () => doc.connections ?? [],
-                            patchNodes: (fn) => doc.setNodes(fn),
-                            patchConnections: (fn) => doc.setConnections?.(fn),
-                        },
-                        position: nextPosition(),
-                        onCanvasUpdated: (u) => onReportCanvasUpdated(u),
-                    });
-                    addMsg({ role: applied.ok ? "assistant" : "error", text: applied.message });
-                }
-            }
-
-            // 图片：上传建节点 + 触发识别
-            if (images.length) {
-                const inputs = await handleImages(images);
-                addMsg({ role: "assistant", text: `已放入 ${inputs.length} 张图纸，正在识别…` });
-                /**
-                 * 识别整条链路交给 business/recognition（一处收口）：
-                 *   每张图各自建核对表 → 一个任务提交 → 按 itemId 分发回各自的表。
-                 * canvasId = 任务归属；型号只作文档标签（可空，不参与行身份）。
+            /* 一轮 Agent = 一次撤销（设计 v3 B5）：开始前落基线，结束时一次提交；finally 保证恢复 */
+            stageRef.current?.historySuspend();
+            suspended = true;
+            const out = await runAgentTurn(agentStepStream, {
+                request: text,
+                mode: effectiveMode,
+                history,
+                nodeIds,
+                snapshot,
+                ctx: {
+                    getNodes: () => docRef.current.nodes,
+                    getConnections: () => docRef.current.connections,
+                    getSelection: () => docRef.current.selection,
+                    canEdit,
+                    signal: ctrl.signal,
+                    stage: stageRef.current,
+                    /* 函数式写（在最新值上算）；与表格编辑器一样一次 setNodes 落整批 */
+                    patchNodes: (fn) => docRef.current.setNodes((prev) => fn(prev)),
+                },
+                pendingConfirmation: confirmation,
+                confirmationNodeId: opts?.confirmNodeId,
+                signal: ctrl.signal,
+                /*
+                 * 流式文字（标的 vG 也是边生成边显示）：本轮已有的导入提示在前，模型当前这一步的文字接在后面。
+                 *   每步重新开始（工具调用之间模型的旁白会被下一步替换）；结束后以最终结果为准。
                  */
-                const ops: CanvasOps = {
-                    getNodes: () => doc.nodes,
-                    getConnections: () => doc.connections ?? [],
-                    patchNodes: (fn) => doc.setNodes(fn),
-                    patchConnections: (fn) => doc.setConnections?.(fn),
-                };
-                const summary = await runBatchRecognition({ images: inputs, ops, canvasId, modelNumber: effectiveModel });
-                addMsg({ role: "assistant", text: summary.message });
-            }
-        } catch (reason) {
-            addMsg({ role: "error", text: reason instanceof Error ? reason.message : String(reason) });
+                onText: (t) => patchMessage(asstId, (m) => ({ ...m, text: [...lines, t].filter(Boolean).join("\n\n") })),
+                onActivity: (a) => {
+                    if (a.name === "canvas_start_nesting" && a.status === "success") {
+                        const nodeId = String((a.args as { nodeId?: string } | undefined)?.nodeId || "");
+                        const keys = Array.isArray((a.args as { bucketKeys?: unknown } | undefined)?.bucketKeys)
+                            ? ((a.args as { bucketKeys: unknown[] }).bucketKeys.map(String))
+                            : [];
+                        for (const bucketKey of keys) if (nodeId && bucketKey) startedNestingRef.current.push({ nodeId, bucketKey });
+                    }
+                    patchMessage(asstId, (m) => {
+                        const list = m.activities ? m.activities.slice() : [];
+                        const at = list.findIndex((x) => x.id === a.id);
+                        if (at >= 0) list.splice(at, 1, a);
+                        else list.push(a);
+                        return { ...m, activities: list };
+                    });
+                },
+            });
+            const downgraded = effectiveMode !== mode ? `（当前模型不支持工具调用，已按对话模式回答：${probe?.reason || "未知原因"}）\n` : "";
+            lines.push(downgraded + (out.message || ""));
+            patchMessage(asstId, (m) => ({ ...m, text: lines.filter(Boolean).join("\n\n"), ...(out.confirmation ? { confirmation: out.confirmation } : {}) }));
+            setPending(out.confirmation ?? null);
+        } catch (error) {
+            const aborted = (error as { name?: string })?.name === "AbortError";
+            lines.push(aborted ? "已停止。" : `⚠️ ${error instanceof Error ? error.message : String(error)}`);
+            patchMessage(asstId, (m) => ({ ...m, text: lines.filter(Boolean).join("\n\n"), ...(aborted ? {} : { error: true }) }));
         } finally {
+            if (suspended) stageRef.current?.historyResume();
+            if (abortRef.current === ctrl) abortRef.current = null;
             setBusy(false);
+            /* 存盘用最新消息（patchMessage 是异步 setState，下一帧再取）*/
+            window.setTimeout(() => persist(threadId, messagesRef.current), 0);
         }
     };
 
+    /** 点候选（标的 gn L11776）：自动发"确认所选节点" */
+    const pickCandidate = (c: AgentConfirmation, nodeId: string) => {
+        if (busy || pending?.id !== c.id) return;
+        void send({ confirmNodeId: nodeId, text: "确认所选节点" });
+    };
+
+    /** 停止（标的 go L11787）*/
+    const stop = () => {
+        abortRef.current?.abort();
+        const api = stageRef.current;
+        for (const item of startedNestingRef.current.splice(0)) {
+            try { api?.stopNesting(item.nodeId, item.bucketKey, "discard"); } catch { /* ignore */ }
+        }
+    };
+
+    /** 切模式：运行中不能切（标的 Be L11215）*/
+    const switchMode = (m: AgentInteractionMode) => {
+        if (busy) return;
+        setMode(m);
+        if (m === "chat") setPending(null);
+    };
+
+    
+    useEffect(() => {
+        if (!open) return;
+        warnAgentPanelScope(panelRootRef.current);
+    }, [open, messages.length]);
+
     const canSend = !busy && (draft.trim().length > 0 || attachments.length > 0);
+    const title = threadTitleOf(messages);
+    const lastIsEmptyAssistant = busy && messages.at(-1)?.role === "assistant" && !messages.at(-1)?.text && !messages.at(-1)?.activities?.length;
 
     return (
-        <aside className="canvas-agent-panel" aria-label="画布 Agent" {...S}>
-            <header className="agent-header" {...S} onPointerDown={(e) => e.stopPropagation()}>
-                <div className="agent-thread-switcher" {...S}>
-                    <button type="button" className="agent-thread-current" title="新的对话" {...S}>
-                        <b {...S}>新的对话</b>
-                        <i dangerouslySetInnerHTML={{ __html: CHEVRON }} {...S} />
-                    </button>
+        <aside ref={panelRootRef as never} className="canvas-agent-panel" aria-label="画布 Agent">
+            {/* ── header（标的 L11858–11898）── */}
+            <header
+                className="agent-header"
+                onPointerDown={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onContextMenu={(e) => e.stopPropagation()}
+               
+            >
+                <div className="agent-thread-switcher">
                     <button
                         type="button"
-                        className="agent-thread-new"
-                        title="新建对话"
-                        onClick={() => setMessages([])}
-                        {...S}
+                        className={`agent-thread-current${historyOpen ? " on" : ""}`}
+                        title={title}
+                        onClick={() => setHistoryOpen((v) => !v)}
+                       
                     >
-                        <span dangerouslySetInnerHTML={{ __html: PLUS }} {...S} />
+                        <b>{title}</b>
+                        <i dangerouslySetInnerHTML={{ __html: CHEVRON }} />
+                    </button>
+                    <button type="button" className="agent-thread-new" title="新建对话" onClick={startNewThread}>
+                        <span dangerouslySetInnerHTML={{ __html: PLUS }} />
                     </button>
                 </div>
             </header>
 
-            <div className="agent-messages" ref={scrollRef} {...S}>
+            {/* ── 聊天记录（标的 L11906–11972）── */}
+            {historyOpen ? (
+                <div
+                    className="agent-history"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onContextMenu={(e) => e.stopPropagation()}
+                   
+                >
+                    <div className="agent-history-heading">
+                        <span dangerouslySetInnerHTML={{ __html: CHATS }} />
+                        <b>聊天记录</b>
+                        <small>{threads.length} 个</small>
+                    </div>
+                    {syncNote ? <p>{syncNote}</p> : null}
+                    <div className="agent-history-item current">
+                        <span>
+                            <b>{title}</b>
+                            <small>{messages.length ? `当前对话 · ${messages.length} 条消息` : "当前对话 · 尚未发送消息"}</small>
+                        </span>
+                        {messages.length ? (
+                            <button type="button" title="删除当前对话" onClick={(e) => { e.stopPropagation(); deleteThread(threadId); }}>
+                                <span dangerouslySetInnerHTML={{ __html: CLOSE }} />
+                            </button>
+                        ) : null}
+                    </div>
+                    {threads
+                        .filter((t) => t.id !== threadId)
+                        .map((t) => (
+                            <div
+                                key={t.id}
+                                className="agent-history-item"
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => openThread(t)}
+                                onKeyDown={(e) => e.key === "Enter" && openThread(t)}
+                               
+                            >
+                                <span>
+                                    <b>{t.title}</b>
+                                    <small>{new Date(t.updatedAt).toLocaleString()}</small>
+                                </span>
+                                <button type="button" title="删除对话" onClick={(e) => { e.stopPropagation(); deleteThread(t.id); }}>
+                                    <span dangerouslySetInnerHTML={{ __html: CLOSE }} />
+                                </button>
+                            </div>
+                        ))}
+                    {threads.some((t) => t.id !== threadId) ? null : <p>还没有其他历史对话。</p>}
+                </div>
+            ) : null}
+
+            {/* ── 消息区（标的 L11973–12121）── */}
+            <main className="agent-messages" ref={scrollRef}>
                 {messages.length === 0 ? (
-                    <section className="agent-welcome" {...S}>
-                        <span dangerouslySetInnerHTML={{ __html: WELCOME }} {...S} />
-                        <h2 {...S}>直接告诉我想在画布上完成什么</h2>
-                        <p {...S}>上传图纸图片或 DXF，写上型号（如「型号：KS1267」），我会识别并生成核对表。</p>
-                        <div className="agent-suggestions" {...S}>
-                            <button type="button" onClick={() => setDraft("型号：KS1267 识别这批图纸")} {...S}>
+                    <section className="agent-welcome">
+                        <span dangerouslySetInnerHTML={{ __html: WELCOME }} />
+                        {/* 文案照标的 h2/p；p 里"拖入图片…@ 素材库 / Skill"换成本项目实有的入口 */}
+                        <h2>直接告诉我想在画布上完成什么</h2>
+                        <p>可以添加图纸图片、DXF 或评审报告；先在画布上选中卡片，再说要对它做什么。</p>
+                        <div className="agent-suggestions">
+                            <button type="button" onClick={() => setDraft("概览当前画布：有哪些卡，每张核对表各有多少行")}>
+                                概览当前画布
+                            </button>
+                            <button type="button" onClick={() => setDraft("型号：KS1267 识别这批图纸")}>
                                 识别图纸生成核对表
                             </button>
-                            <button type="button" onClick={() => setDraft("解析 DXF 图纸")} {...S}>
-                                解析 DXF 图纸
+                            <button type="button" onClick={() => setDraft("选中的这张卡连着哪些上下游？")}>
+                                查看选中卡的上下游
                             </button>
                         </div>
                     </section>
-                ) : (
-                    messages.map((m) => (
-                        <article key={m.id} className={`agent-message ${m.role === "user" ? "user" : ""}`} {...S}>
-                            {m.role !== "user" ? (
-                                <span className="agent-avatar" {...S}>
-                                    <span dangerouslySetInnerHTML={{ __html: AVATAR }} {...S} />
-                                </span>
-                            ) : null}
-                            <div {...S}>
-                                {m.files?.length ? (
-                                    <div className="agent-files" {...S}>
-                                        {m.files.map((f, i) => (
-                                            <span key={i} {...S}>
-                                                <i dangerouslySetInnerHTML={{ __html: IMAGE }} {...S} />
-                                                {f.name}
-                                            </span>
+                ) : null}
+
+                {messages.map((m) =>
+                    /* 标的 v-show：assistant 没文字也没活动时不显示（L12106）*/
+                    m.role === "assistant" && !m.text && !m.activities?.length ? null : (
+                        <article key={m.id} className={`agent-message ${m.role}`}>
+                            {m.role === "assistant" ? <span className="agent-avatar" dangerouslySetInnerHTML={{ __html: AVATAR }} /> : null}
+                            <div>
+                                {m.activities?.length ? (
+                                    <div className="agent-activities">
+                                        {m.activities.map((a) => (
+                                            <details key={a.id} className={`agent-activity ${a.kind} ${a.status}`}>
+                                                <summary>
+                                                    <i>{STATUS_ICON[a.status]}</i>
+                                                    <span>
+                                                        <b>{a.title}</b>
+                                                        <small>{`${KIND_TEXT[a.kind]} · ${STATUS_TEXT[a.status]}`}</small>
+                                                    </span>
+                                                    <em>查看</em>
+                                                </summary>
+                                                {a.args && Object.keys(a.args).length ? (
+                                                    <section>
+                                                        <b>调用参数</b>
+                                                        <pre>{prettyOf(a.args)}</pre>
+                                                    </section>
+                                                ) : null}
+                                                {a.result !== undefined ? (
+                                                    <section>
+                                                        <b>返回结果</b>
+                                                        <pre>{prettyOf(a.result)}</pre>
+                                                    </section>
+                                                ) : null}
+                                                {a.error ? (
+                                                    <section>
+                                                        <b>错误</b>
+                                                        <pre>{a.error}</pre>
+                                                    </section>
+                                                ) : null}
+                                            </details>
                                         ))}
                                     </div>
                                 ) : null}
-                                <span
-                                    style={
-                                        m.role === "error"
-                                            ? { color: "var(--danger)", whiteSpace: "pre-wrap" }
-                                            : { whiteSpace: "pre-wrap" }
-                                    }
-                                    {...S}
-                                >
-                                    {m.text}
-                                </span>
+                                {/* 标的 L12049：纯 p，样式交给 CSS（错误消息正文以 ⚠️ 开头，与标的同口径，不另着色）*/}
+                                {m.text ? <p>{m.text}</p> : null}
+                                {m.confirmation ? (
+                                    <div className="agent-confirmation-choices">
+                                        {m.confirmation.candidates.map((c) => (
+                                            <button
+                                                key={c.nodeId}
+                                                type="button"
+                                                className={c.previewUrl ? "has-preview" : undefined}
+                                                disabled={busy || pending?.id !== m.confirmation!.id}
+                                                onClick={() => pickCandidate(m.confirmation!, c.nodeId)}
+                                               
+                                            >
+                                                {c.previewUrl ? <img src={c.previewUrl} alt={c.title} loading="lazy" decoding="async" /> : null}
+                                                <span>
+                                                    <b>{c.title}</b>
+                                                    <small>
+                                                        {c.kind === "confirm" || m.confirmation?.kind === "confirm-risk" ? "点击确认执行" : ROLE_LABEL[c.kind] ?? c.kind}
+                                                        {c.summary ? ` · ${c.summary}` : ""}
+                                                    </small>
+                                                    {c.kind === "confirm" ? null : <em>{c.nodeId}</em>}
+                                                </span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                ) : null}
+                                {m.attachments?.length ? (
+                                    <ul>
+                                        {m.attachments.map((t, i) => (
+                                            <li key={`${t}-${i}`}>
+                                                <span dangerouslySetInnerHTML={{ __html: FILE }} />
+                                                {t}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                ) : null}
                             </div>
                         </article>
-                    ))
+                    ),
                 )}
-            </div>
 
-            <div className="agent-composer" {...S}>
-                {/* 待发送附件缩略图 */}
-                {attachments.length ? (
-                    <div className="agent-input-assets" {...S}>
-                        {attachments.map((a) => (
-                            <article key={a.id} title={a.file.name} {...S}>
-                                {a.url ? (
-                                    <img src={a.url} alt="" {...S} />
+                {lastIsEmptyAssistant ? (
+                    <article className="agent-message assistant pending">
+                        <span className="agent-avatar" dangerouslySetInnerHTML={{ __html: AVATAR }} />
+                        <div>
+                            <i />
+                            <i />
+                            <i />
+                        </div>
+                    </article>
+                ) : null}
+            </main>
+
+            {/* ── 输入区（标的 section.agent-composer L12122–12523）── */}
+            <section className="agent-composer">
+                <div className="agent-mode-row">
+                    <div className="agent-interaction-mode" aria-label="Agent 工作模式">
+                        <button
+                            type="button"
+                            className={mode === "task" ? "on" : ""}
+                            disabled={busy}
+                            title={probe && !probe.supportsTools ? `任务模式（当前模型不支持工具调用：${probe.reason || ""}）` : "任务模式"}
+                            onClick={() => switchMode("task")}
+                           
+                        >
+                            <span dangerouslySetInnerHTML={{ __html: AVATAR }} />
+                            <b>任务</b>
+                        </button>
+                        <button type="button" className={mode === "chat" ? "on" : ""} disabled={busy} title="对话模式" onClick={() => switchMode("chat")}>
+                            <span dangerouslySetInnerHTML={{ __html: CHATS }} />
+                            <b>对话</b>
+                        </button>
+                    </div>
+                    {/*
+                      标的此处是 .agent-generation-modes（自动/图片/视频/音频 下拉 + 参数开关，L12154–12199）。
+                      本项目没有媒体生成；同一位置、同一结构放「识别模型」下拉（label > select + 箭头 span），
+                      直接吃标的 .agent-mode-row label/select 的 CSS，不另造外观。
+                    */}
+                    <div className="agent-generation-modes">
+                        <label title={visionModel ? `识别模型：${visionModel}` : "未配置识别模型"}>
+                            <select
+                                aria-label="识别模型"
+                                value={visionModel}
+                                disabled={busy || visionModels.length === 0}
+                                onChange={(e) => void chooseVisionModel(e.target.value)}
+                               
+                            >
+                                {visionModels.length === 0 ? (
+                                    <option value="">未配置模型</option>
                                 ) : (
-                                    <i {...S}>{a.kind === "dxf" ? "DXF" : a.kind === "report" ? "报告" : "FILE"}</i>
+                                    visionModels.map((vm) => (
+                                        <option key={vm.id} value={vm.id}>
+                                            {vm.name || vm.id}
+                                        </option>
+                                    ))
                                 )}
-                                <button
-                                    type="button"
-                                    aria-label={`移除 ${a.file.name}`}
-                                    onClick={() => removeAttach(a.id)}
-                                    style={{
-                                        position: "absolute",
-                                        top: 0,
-                                        right: 0,
-                                        width: 15,
-                                        height: 15,
-                                        border: 0,
-                                        borderRadius: "0 8px 0 8px",
-                                        background: "var(--ink)",
-                                        color: "var(--solid)",
-                                        fontSize: 9,
-                                        lineHeight: 1,
-                                        cursor: "pointer",
-                                    }}
-                                    {...S}
-                                >
+                            </select>
+                            <span dangerouslySetInnerHTML={{ __html: CHEVRON }} />
+                        </label>
+                    </div>
+                </div>
+
+                {/* 本地附件（标的 .agent-files L12201：i 图标 + b 文件名 + × 移除）*/}
+                {attachments.length ? (
+                    <div className="agent-files">
+                        {attachments.map((a) => (
+                            <span key={a.id}>
+                                <i dangerouslySetInnerHTML={{ __html: a.kind === "image" ? IMAGE : FILE }} />
+                                <b>{a.file.name}</b>
+                                <button type="button" title="移除" onClick={() => removeAttach(a.id)}>
                                     ×
                                 </button>
-                            </article>
+                            </span>
                         ))}
                     </div>
                 ) : null}
 
+                {/* 本轮画布节点（标的 .agent-canvas-node-references L12218：缩略/字 + 名 + × 移除节点）*/}
+                {pickedNodes.length ? (
+                    <div className="agent-canvas-node-references" aria-label="已框选画布节点">
+                        {pickedNodes.slice(0, 12).map((n) => {
+                            const thumb = (n.result as { kind?: string; url?: string } | undefined)?.kind === "image" ? (n.result as { url?: string }).url : "";
+                            return (
+                                <span key={n.id} title={titleOfCard(n)}>
+                                    <i>{thumb ? <img src={thumb} alt="" /> : <em>{(ROLE_LABEL[roleOfCard(n)] ?? "点").slice(0, 1)}</em>}</i>
+                                    <b>{titleOfCard(n)}</b>
+                                    <button type="button" title="移除节点" onClick={() => setRefIds((prev) => prev.filter((id) => id !== n.id))}>
+                                        ×
+                                    </button>
+                                </span>
+                            );
+                        })}
+                    </div>
+                ) : null}
+
+                {/* 编辑器（标的 D0：key 自增重建 L12424；placeholder 原文随模式 L12431）*/}
                 <PromptRichEditor
+                    key={editorKey}
                     scope="agent-composer"
                     className="agent-prompt-editor"
                     text={draft}
-                    placeholder="描述要执行的任务，写上型号后发送…"
+                    placeholder={mode === "chat" ? "讨论需求与方案…" : "描述要执行的任务；可框选画布节点或添加文件…"}
                     onChange={setDraft}
-                />
-
-                <footer {...S}>
-                    {/* 上传图片 */}
-                    <button type="button" title="上传图片" onClick={() => imageInputRef.current?.click()} {...S}>
-                        <span dangerouslySetInnerHTML={{ __html: IMAGE }} {...S} />
-                    </button>
-                    {/* 上传文件（DXF 等） */}
-                    <button type="button" title="上传文件（DXF / 评审报告 xlsx）" onClick={() => fileInputRef.current?.click()} {...S}>
-                        <span dangerouslySetInnerHTML={{ __html: FILE }} {...S} />
-                    </button>
-                    <i className="agent-toolbar-spacer" {...S} />
-
-                    {/*
-                      模型选择：与旁边「上传图片 / 上传文件」**同款按钮**（footer 的直接子级 button，
-                      现有 .agent-composer footer>button 规则直接生效：无边框、透明底、hover 变底色），
-                      不另造外观。下拉用一层透明原生 select 覆盖按钮实现（点按钮即开原生列表）。
-                      按钮内**只显示模型名、不放图标**（用户口径 2026-11-06）。
-                    */}
-                    <button
-                        type="button"
-                        className="agent-model-button"
-                        title={visionModel ? `识别模型：${visionModel}` : "未配置识别模型"}
-                        disabled={busy || visionModels.length === 0}
-                        {...S}
-                    >
-                        <b {...S}>{visionModel || "未配置模型"}</b>
-                        <select
-                            className="agent-model-overlay"
-                            aria-label="识别模型"
-                            value={visionModel}
-                            disabled={busy || visionModels.length === 0}
-                            onChange={(e) => void chooseVisionModel(e.target.value)}
-                            {...S}
-                        >
-                            {visionModels.length === 0 ? (
-                                <option value="">未配置模型</option>
-                            ) : (
-                                visionModels.map((m) => (
-                                    <option key={m.id} value={m.id} {...S}>
-                                        {m.name || m.id}
-                                    </option>
-                                ))
-                            )}
-                        </select>
-                    </button>
-
-                    <button
-                        type="button"
-                        className="agent-send"
-                        title={busy ? "处理中" : "发送"}
-                        disabled={!canSend}
-                        onClick={() => void send()}
-                        {...S}
-                    >
-                        <span dangerouslySetInnerHTML={{ __html: SEND }} {...S} />
-                    </button>
-                </footer>
-
-                {/* 隐藏的文件选择器 */}
-                <input
-                    ref={imageInputRef}
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    hidden
-                    onChange={(e) => {
-                        void addFiles(e.target.files, true);
-                        e.target.value = "";
+                    onKeyDown={(e) => {
+                        /* Enter 发送 / Shift+Enter 换行 / 输入法组合中不发（标的 $n L11795）*/
+                        if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent as KeyboardEvent).isComposing) {
+                            e.preventDefault();
+                            void send();
+                        }
                     }}
                 />
+
                 {/*
-                  * 评审报告（.xlsx/.xls）以前选不到：kindOf 认它、发送链也处理它，
-                  * 但这个 input 的 accept 只写 .dxf → 文件框里根本点不中报告（用户 2026-11-12 指出入口没做）。
-                  */}
-                <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept={`.dxf,${REPORT_ACCEPT}`}
-                    multiple
-                    hidden
-                    onChange={(e) => {
-                        void addFiles(e.target.files, false);
-                        e.target.value = "";
-                    }}
-                />
-            </div>
-
-            {/*
-              关闭按钮：源码里关闭由父层 onClose 把 Yo.value 置 false（L76041），
-              面板自身没有关闭按钮 —— 这里的按钮是**复刻版自有**，用于鼠标上能收起。
-            */}
-            <button
-                type="button"
-                aria-label="关闭 Agent 面板"
-                onClick={onClose}
-                {...S}
-                style={{ position: "absolute", top: 10, right: 8, width: 28, height: 28, border: 0, background: "transparent", color: "var(--ink-faint)", cursor: "pointer" }}
-                dangerouslySetInnerHTML={{ __html: CLOSE }}
-            />
+                  底栏（标的 L12441–12517）：[框选画布节点][添加文件][调用素材库][/] spacer [发送|停止]
+                  本项目：素材库 / Skill 无后端接口（隐藏）；
+                         "添加文件"一个入口收图片 + DXF + 评审报告（标的也是一个 multiple 文件框）。
+                */}
+                <footer>
+                    <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept={`image/*,.dxf,${REPORT_ACCEPT}`}
+                        multiple
+                        hidden
+                        onChange={(e) => {
+                            addFiles(e.target.files);
+                            e.target.value = "";
+                        }}
+                    />
+                    <button
+                        type="button"
+                        className={nodePicking ? "on" : undefined}
+                        title={nodePicking ? "正在框选画布节点" : "框选画布节点"}
+                        onClick={() => onPickCanvasNodes?.()}
+                       
+                    >
+                        <span dangerouslySetInnerHTML={{ __html: PICK_NODES }} />
+                    </button>
+                    <button type="button" title="添加文件" onClick={() => fileInputRef.current?.click()}>
+                        <span dangerouslySetInnerHTML={{ __html: FILE }} />
+                    </button>
+                    <i className="agent-toolbar-spacer" />
+                    {busy ? (
+                        <button type="button" className="agent-send stop" title="停止" onClick={stop}>
+                            <span dangerouslySetInnerHTML={{ __html: STOP }} />
+                        </button>
+                    ) : (
+                        <button type="button" className="agent-send" title="发送" disabled={!canSend} onClick={() => void send()}>
+                            <span dangerouslySetInnerHTML={{ __html: SEND }} />
+                        </button>
+                    )}
+                </footer>
+            </section>
         </aside>
     );
 }

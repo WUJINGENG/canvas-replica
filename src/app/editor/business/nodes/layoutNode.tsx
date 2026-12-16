@@ -51,6 +51,8 @@ import { resultFreshnessOf, staleText, type Freshness } from "../layout/freshnes
 import { exportNesting } from "../layout/exportNesting";
 import { normalizePolygonToOrigin } from "../layout/virtualStrip";
 import { runKeyOf, type NestingUiState } from "../layout/types";
+/* ★ 2026-12-16 写规则收到 layoutWrites（卡片与画布 Agent 共用；设计 v3 R6）*/
+import { withBucketExcluded, withRowSelection, withGeometryPick, withPartOverride, withBucketParams, withBucketParamsReset, withMaterialKind, withContainers } from "../layout/layoutWrites";
 import { useLayoutModel } from "../layout/useLayoutModel";
 import { linkedRidsOf, trueRidOf } from "../flow/commit";
 
@@ -241,15 +243,8 @@ export function LayoutNode({ node }: NodeBodyProps) {
     const toggleBucketExcluded = (key: string) => {
         if (!editable) return;
         const nextExcluded = toggleExcluded(businessOf(node)?.layout?.excludedBuckets, key);
-        const nowExcluded = nextExcluded.includes(key);
-        doc.updateNode(node.id, (n) => {
-            const prev = businessOf(n)?.layout ?? {};
-            const nextResults = { ...(prev.results ?? {}) };
-            if (nowExcluded) delete nextResults[key];
-            return withBusiness(n, {
-                layout: { ...prev, excludedBuckets: nextExcluded, results: nextResults },
-            });
-        });
+        /* 规则（排除时删该桶 results）在 layoutWrites.withBucketExcluded */
+        doc.updateNode(node.id, (n) => withBucketExcluded(n, key, nextExcluded));
         /* 不另造提示通道（本卡只有 containerNotice，语义不同）：桶变灰 + title 已是反馈 */
     };
 
@@ -267,15 +262,8 @@ export function LayoutNode({ node }: NodeBodyProps) {
      */
     const applyRowSelection = (key: string, next: RowSelection) => {
         if (!editable) return;
-        doc.updateNode(node.id, (n) => {
-            const prev = businessOf(n)?.layout ?? {};
-            const nextResults = { ...(prev.results ?? {}) };
-            /* 该桶原来有结果 → 范围变了就作废（重排才有新结果）*/
-            if (nextResults[key]) delete nextResults[key];
-            return withBusiness(n, {
-                layout: { ...prev, rowSelection: next, results: nextResults },
-            });
-        });
+        /* 该桶原来有结果 → 范围变了就作废（规则在 layoutWrites.withRowSelection）*/
+        doc.updateNode(node.id, (n) => withRowSelection(n, key, next));
     };
 
     /** 勾一行 / 取消一行 */
@@ -295,14 +283,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
      */
     const pickGeometry = (bucketKey: string, key: string, candidateId: string) => {
         if (!editable) return;
-        doc.updateNode(node.id, (n) => {
-            const prev = businessOf(n)?.layout ?? {};
-            const nextResults = { ...(prev.results ?? {}) };
-            if (nextResults[bucketKey]) delete nextResults[bucketKey];
-            return withBusiness(n, {
-                layout: { ...prev, geometryPick: { ...(prev.geometryPick ?? {}), [key]: candidateId }, results: nextResults },
-            });
-        });
+        doc.updateNode(node.id, (n) => withGeometryPick(n, bucketKey, key, candidateId));
     };
 
     /**
@@ -312,42 +293,21 @@ export function LayoutNode({ node }: NodeBodyProps) {
      */
     const setPartOverride = (key: string, p: BusinessLayoutPartOverride) => {
         if (!editable) return;
-        doc.updateNode(node.id, (n) => {
-            const prev = businessOf(n)?.layout ?? {};
-            const all = { ...(prev.partOverrides ?? {}) };
-            const merged: BusinessLayoutPartOverride = { ...(all[key] ?? {}), ...p };
-            const next: BusinessLayoutPartOverride = {
-                ...(merged.rotations ? { rotations: merged.rotations } : {}),
-                ...(merged.mirror ? { mirror: true } : {}),
-            };
-            if (next.rotations || next.mirror) all[key] = next;
-            else delete all[key];
-            return withBusiness(n, { layout: { ...prev, partOverrides: all } });
-        });
+        doc.updateNode(node.id, (n) => withPartOverride(n, key, p));
     };
 
     /** ★ GB-16 P3 改参数 = 改**当前桶**（只存手改过的字段，其余继续跟料种 / 备注默认走）*/
     const patch = (p: Partial<BusinessLayoutParams>) => {
         if (!editable || !group) return;
         const key = group.key;
-        doc.updateNode(node.id, (n) => {
-            const prev = businessOf(n)?.layout ?? {};
-            const byBucket = { ...(prev.paramsByBucket ?? {}) };
-            byBucket[key] = { ...(byBucket[key] ?? {}), ...p };
-            return withBusiness(n, { layout: { ...prev, paramsByBucket: byBucket } });
-        });
+        doc.updateNode(node.id, (n) => withBucketParams(n, key, p));
     };
 
     /** ★ GB-16 P3 恢复当前桶的默认参数（删掉手改）*/
     const resetBucketParams = () => {
         if (!editable || !group) return;
         const key = group.key;
-        doc.updateNode(node.id, (n) => {
-            const prev = businessOf(n)?.layout ?? {};
-            const byBucket = { ...(prev.paramsByBucket ?? {}) };
-            delete byBucket[key];
-            return withBusiness(n, { layout: { ...prev, paramsByBucket: byBucket } });
-        });
+        doc.updateNode(node.id, (n) => withBucketParamsReset(n, key));
     };
 
     /**
@@ -356,13 +316,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
      */
     const assignMaterialKind = (category: string, kind: MaterialKind | "") => {
         if (!editable) return;
-        doc.updateNode(node.id, (n) => {
-            const prev = businessOf(n)?.layout ?? {};
-            const next = { ...(prev.materialKinds ?? {}) };
-            if (kind) next[category] = kind;
-            else delete next[category];
-            return withBusiness(n, { layout: { ...prev, materialKinds: next } });
-        });
+        doc.updateNode(node.id, (n) => withMaterialKind(n, category, kind));
     };
 
 
@@ -379,11 +333,7 @@ export function LayoutNode({ node }: NodeBodyProps) {
 
     const patchContainers = (next: BusinessLayoutContainer[]) => {
         if (!editable) return;
-        doc.updateNode(node.id, (n) =>
-            withBusiness(n, {
-                layout: { ...(businessOf(n)?.layout ?? {}), containers: next },
-            }),
-        );
+        doc.updateNode(node.id, (n) => withContainers(n, next));
     };
 
     /**

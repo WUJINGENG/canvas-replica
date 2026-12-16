@@ -84,6 +84,8 @@ import { reparseDxfNode } from "./business/dxf/reparse";
 import { migrateAllBusiness } from "./business/migrate";
 import { BUSINESS_ROLE_LABEL, type BusinessRole } from "./business/types";
 import { pickLinkPorts, upstreamTypeOf, upstreamPortsOf, downstreamPortsOf } from "./business/connectionSnap";
+import type { StageAgentApi } from "./agent/stageApi";
+
 /* ★ 2026-11-20：business/groupLinks.ts（折叠成员出边）已整体删除 —— 容器语义下
  *   打组/入组/出组不碰连线，折叠函数失去存在意义（一对一连线被折叠会丢路由、串数据）。
  *   归属变化的传播走 flow/canvasChange.ts 的 diffGroupMembership（见下方传播 effect）。 */
@@ -92,6 +94,7 @@ import { canvasAutoLayout } from "./business/canvasAutoLayout";
 import { fitViewportOf } from "./business/viewportFit";
 /* ★ GB-16 P5 排版编排（排队 / 运行态 / 落库 / 停止放弃 / 刷新后接管）全在服务里 */
 import { browserPendingStore, createLayoutService, HTTP_NESTING_TRANSPORT, type CancelMode } from "./business/layout/service";
+import { runKeyOf } from "./business/layout/types";
 import { MediaViewer, type ViewerItem } from "./view/MediaViewer";
 import { Connections } from "./nodes/Connections";
 import { type ConnectionModel } from "./nodes/demoConnections";
@@ -147,6 +150,9 @@ export function EditorStage({
     onReportCanvasUpdated,
     onOpenCanvas,
     onOpenAssetLibrary,
+    onAgentApi,
+    nodePicking = false,
+    onNodesPicked,
 }: {
     doc: CanvasDocState;
     /** 画布 id —— 识别任务的归属（连线触发识别时提交给后端） */
@@ -178,6 +184,12 @@ export function EditorStage({
     onOpenCanvas?: (canvasId: string) => void;
     /** 工具条「资产库」按钮（原来是空函数）*/
     onOpenAssetLibrary?: () => void;
+    /** ★ 2026-12-16 把画布操作能力交给 Agent 面板（agent/stageApi.ts；设计 v3 R1）*/
+    onAgentApi?: (api: StageAgentApi) => void;
+    /** ★ Agent「框选画布节点」模式（标的 Ra）：舞台十字光标；下一次点选 / 框选的结果交给 onNodesPicked 后退出 */
+    nodePicking?: boolean;
+    /** 框选完成（标的 mC L64491）：ids 已去掉"所在组也被选中"的成员；空数组 = 点了空白，只退出 */
+    onNodesPicked?: (ids: string[]) => void;
 }) {
     const stageRef = useRef<HTMLDivElement | null>(null);
     /** 历史面板（列画布）是否打开 —— 入口就是工具条那个「历史」按钮 */
@@ -815,6 +827,37 @@ export function EditorStage({
         );
     };
 
+    /**
+     * ★ 2026-12-16 连线的两道判据抽成函数：**拖线与画布 Agent 共用同一份**（设计 v3 F8）。
+     *   · isSingleInputOf：单值入口只能接一根线（12-09 金额翻倍修复的判据）
+     *   · wouldCycleIn   ：从目标沿现有线能走回源 = 成环
+     */
+    const isSingleInputOf = (list: readonly NodeModel[], nodeId: string, portId: string): boolean => {
+        const target = list.find((x) => x.id === nodeId);
+        const def = definitionOfNode(target);
+        if (!def) return false;
+        const port = def.inputs?.find((p) => p.id === portId);
+        if (!port) return false;
+        return port.multiple !== true;
+    };
+    const wouldCycleIn = (list: readonly ConnectionModel[], fromId: string, toId: string): boolean => {
+        const adj = new Map<string, string[]>();
+        for (const c of list) {
+            if (!adj.has(c.from)) adj.set(c.from, []);
+            adj.get(c.from)!.push(c.to);
+        }
+        const seen = new Set<string>();
+        const queue = [toId];
+        while (queue.length) {
+            const cur = queue.shift() as string;
+            if (cur === fromId) return true;
+            if (seen.has(cur)) continue;
+            seen.add(cur);
+            for (const nxt of adj.get(cur) ?? []) queue.push(nxt);
+        }
+        return false;
+    };
+
     const connDrag = useConnectionDrag({
         stageEl: () => stageRef.current,
         viewport: () => viewport,
@@ -837,14 +880,7 @@ export function EditorStage({
                      *
                      * 内置卡（definitionOfNode 返回 null）/ 未知端口 → 放行，不误伤。
                      */
-                    isSingleInput: (nodeId, portId) => {
-                        const target = nodes.find((x) => x.id === nodeId);
-                        const def = definitionOfNode(target);
-                        if (!def) return false;
-                        const port = def.inputs?.find((p) => p.id === portId);
-                        if (!port) return false;
-                        return port.multiple !== true;
-                    },
+                    isSingleInput: (nodeId, portId) => isSingleInputOf(nodes, nodeId, portId),
                 },
                 { type: "connection.add", connection: c },
             ).then((added) => {
@@ -869,23 +905,7 @@ export function EditorStage({
          * 注意：自动连线（relations.ts 的业务关系线）**不受影响** ——
          *   它走 patchConnections，不经过拖拽入口，保持源项目口径。
          */
-        wouldCycle: (fromId, toId) => {
-            const adj = new Map<string, string[]>();
-            for (const c of connections) {
-                if (!adj.has(c.from)) adj.set(c.from, []);
-                adj.get(c.from)!.push(c.to);
-            }
-            const seen = new Set<string>();
-            const queue = [toId];
-            while (queue.length) {
-                const cur = queue.shift() as string;
-                if (cur === fromId) return true;
-                if (seen.has(cur)) continue;
-                seen.add(cur);
-                for (const nxt of adj.get(cur) ?? []) queue.push(nxt);
-            }
-            return false;
-        },
+        wouldCycle: (fromId, toId) => wouldCycleIn(connections, fromId, toId),
         /**
          * ★ 2026-11-17：**连线契约校验用的上游角色** —— 也是靠穿透，不是给组编角色。
          *
@@ -1538,7 +1558,12 @@ export function EditorStage({
      * ⚠ 这里算 bottom 用的是 `n.h`，而标的用视觉高度 `rn(M)`（折叠态/媒体比例会变）。
      *   统一走 groupBoundsOf 属于 S4-b（组框自适应），不在本步范围。
      */
-    const groupSelection = () => {
+    /**
+     * ★ 2026-12-16 R2：打组改成**按 id**的纯操作（返回结果，不直接弹提示），
+     *   键盘/菜单的 groupSelection 用当前选中调用它并负责提示；画布 Agent 用 id 调用它。
+     *   逻辑一行未改，只是把 selection / setToast 换成参数 / 返回值。
+     */
+    const groupCards = (ids: readonly string[], title?: string): { ok: boolean; message: string; groupId?: string; notice?: string } => {
         /*
          * ★ 2026-11-23 **组卡也能被打进新组**（嵌套，用户定稿）。
          *
@@ -1549,8 +1574,9 @@ export function EditorStage({
          *
          * 便签/图片仍被 evaluateGroupMembers 排除（用户选的 A 方案：只有业务卡）。
          */
-        const rawSelected = nodes.filter((n) => selection.includes(n.id));
-        if (!rawSelected.length) return;
+        const idSet0 = new Set(ids);
+        const rawSelected = nodes.filter((n) => idSet0.has(n.id));
+        if (!rawSelected.length) return { ok: false, message: "没有可以打组的卡片" };
         /*
          * ★ 2026-11-23 **选中归一**（不是校验）。
          *
@@ -1584,7 +1610,7 @@ export function EditorStage({
             return false;
         };
         const selected = rawSelected.filter((n) => !hasSelectedAncestor(n));
-        if (!selected.length) return;
+        if (!selected.length) return { ok: false, message: "没有可以打组的卡片" };
 
         /*
          * 归一后仍跨层级 → 拒绝（照标的 L43776 同层级校验，唯一一道）。
@@ -1594,19 +1620,17 @@ export function EditorStage({
          */
         const levels = new Set(selected.map((n) => n.groupId || ""));
         if (levels.size > 1) {
-            setToast("只能把同一层级的卡片放进新组（不能把组里的卡和外面的卡混着选）；请分开打组");
-            return;
+            return { ok: false, message: "只能把同一层级的卡片放进新组（不能把组里的卡和外面的卡混着选）；请分开打组" };
         }
         /* ★ 必须传全量 nodes：组卡"掀到底"要靠它找组内成员（成员不在选中集里）*/
         const verdict = evaluateGroupMembers(selected, nodes);
         if (!verdict.ok) {
-            setToast(verdict.message);
-            return;
+            return { ok: false, message: verdict.message };
         }
         const picked = verdict.included;
-        if (verdict.excluded.length) {
-            setToast(`已排除 ${verdict.excluded.length} 张非业务卡（分组只收业务节点：核对表/用料表/轮廓/排版…）`);
-        }
+        const notice = verdict.excluded.length
+            ? `已排除 ${verdict.excluded.length} 张非业务卡（分组只收业务节点：核对表/用料表/轮廓/排版…）`
+            : undefined;
         /* 新组的父组 = 成员的共同父组（标的 `if (ct) xt.groupId = ct`，L43791-43794）*/
         const parentGroupId = picked[0]?.groupId || undefined;
         /*
@@ -1616,15 +1640,15 @@ export function EditorStage({
          *   公式与常量收在 business/groupRules（唯一实现），这里只传 measured 视觉高度。
          */
         const bounds = groupBoundsOf(picked, (n) => visualHeightOf(n, measured[n.id] ?? null));
-        if (!bounds) return;
+        if (!bounds) return { ok: false, message: "无法计算组框" };
         const { x, y, w, h } = bounds;
         // createCardAt 会把卡居中到落点 → 反推落点让左上角落在 (x, y)
         const created = createCardAt("group", x + w / 2, y + h / 2);
-        if (!created) return;
+        if (!created) return { ok: false, message: "分组卡创建失败" };
         /* 标题带上成员类型：一组都是同角色（上面已校验），所以这个名字永远准确 */
         const group: NodeModel = {
             ...created,
-            title: `${BUSINESS_ROLE_LABEL[verdict.role as BusinessRole] ?? "分组"}`,
+            title: (title && title.trim()) || `${BUSINESS_ROLE_LABEL[verdict.role as BusinessRole] ?? "分组"}`,
             /* ★ 2026-11-23 嵌套：新组挂到成员的共同父组下（空则顶层）*/
             groupId: parentGroupId,
             w,
@@ -1654,6 +1678,16 @@ export function EditorStage({
          */
         setNodes((prev) => [...prev.map((n) => (childIds.has(n.id) ? { ...n, groupId: group.id, updatedAt: Date.now() } : n)), group]);
         setSelection([group.id]);
+        return { ok: true, message: `已把 ${picked.length} 张卡放进「${group.title}」`, groupId: group.id, ...(notice ? { notice } : {}) };
+    };
+    /** 键盘 / 菜单入口（行为与改动前一致：结果用轻提示说出来）*/
+    const groupSelection = () => {
+        const r = groupCards(selection);
+        if (!r.ok) {
+            if (r.message !== "没有可以打组的卡片") setToast(r.message);
+            return;
+        }
+        if (r.notice) setToast(r.notice);
     };
     /**
      * 解散选中分组 —— 源码 `KA` L51420-51448 六步逐条对应：
@@ -1674,9 +1708,11 @@ export function EditorStage({
      *   还原后每张成员就该接同一个口。挑不出合法端口时**明确 toast 报出来**，
      *   不静默丢线（本项目最忌讳"连了线、没报错、数据却没动"）。
      */
-    const ungroupSelection = () => {
-        const groups = nodes.filter((n) => selection.includes(n.id) && n.kind === "group");
-        if (!groups.length) return;
+    /** ★ 2026-12-16 R2：解散按 id（逻辑未改）；ungroupSelection 用当前选中调用它 */
+    const ungroupCards = (groupIds: readonly string[]): { ok: boolean; message: string; freed: string[] } => {
+        const want = new Set(groupIds);
+        const groups = nodes.filter((n) => want.has(n.id) && n.kind === "group");
+        if (!groups.length) return { ok: false, message: "指定的节点里没有分组", freed: [] };
         const ids = new Set(groups.map((g) => g.id));
         const freed = nodes.filter((n) => n.groupId && ids.has(n.groupId)).map((n) => n.id);
 
@@ -1722,6 +1758,10 @@ export function EditorStage({
                 }),
         );
         setSelection(freed);
+        return { ok: true, message: `已解散 ${groups.length} 个分组，${freed.length} 张卡移出`, freed };
+    };
+    const ungroupSelection = () => {
+        ungroupCards(selection);
     };
 
     /**
@@ -1948,14 +1988,19 @@ export function EditorStage({
      *   · 端口走 `pickLinkPorts`（连线端口的唯一实现），挑不出就不连线并提示
      *   · 建卡走 `createCardOfRegisteredType`（业务节点唯一建卡入口）
      */
-    const createAndConnectDownstream = (type: string, label: string) => {
-        const src = selection.length === 1 ? nodes.find((n) => n.id === selection[0]) : null;
+    /**
+     * ★ 2026-12-16 R1：「建卡（可选接在某张卡后面）」的**纯操作版**，新建下游菜单与画布 Agent 共用。
+     *   逻辑与原 createAndConnectDownstream 逐行一致，只把 选中源 / 提示 / 关菜单 换成 参数 / 返回值。
+     */
+    const createCardCore = (
+        type: string,
+        label: string,
+        opts: { fromNodeId?: string | null; x?: number; y?: number; title?: string; autoPlace?: boolean } = {},
+    ): { ok: boolean; message: string; nodeId?: string; connected: boolean } => {
+        const src = opts.fromNodeId ? nodes.find((n) => n.id === opts.fromNodeId) ?? null : null;
+        if (opts.fromNodeId && !src) return { ok: false, message: `上游节点不存在：${opts.fromNodeId}`, connected: false };
         const created = createCardOfRegisteredType(type, 0, 0);
-        if (!created) {
-            setToast(`「${label}」未注册，无法创建`);
-            closeMenu();
-            return;
-        }
+        if (!created) return { ok: false, message: `「${label}」未注册，无法创建`, connected: false };
         /*
          * ★ 2026-11-18 修「线连上了但数据没过去」。
          *
@@ -1967,7 +2012,15 @@ export function EditorStage({
          */
         const role = businessRoleOfType(type);
         const withRole = role ? withBusiness(created, { role }) : created;
-        const placed = src ? { ...withRole, x: src.x + src.w + 56, y: src.y + 120 } : withRole;
+        const titled = opts.title && opts.title.trim() ? { ...withRole, title: opts.title.trim().slice(0, 120) } : withRole;
+        const placed =
+            Number.isFinite(opts.x) && Number.isFinite(opts.y)
+                ? { ...titled, x: Number(opts.x), y: Number(opts.y) }
+                : src
+                  ? { ...titled, x: src.x + src.w + 56, y: src.y + 120 }
+                  : opts.autoPlace
+                    ? { ...titled, ...nextFreePosition(nodes) }
+                    : titled; /* 菜单入口无源时保持原行为 */
         let conn: ConnectionModel | null = null;
         if (src) {
             /*
@@ -2063,10 +2116,17 @@ export function EditorStage({
             recomputeNode(ops, placed.id, { canvasId, ...(modelNumber ? { modelNumber } : {}) });
         }
         setSelection([placed.id]);
+        return {
+            ok: true,
+            nodeId: placed.id,
+            connected: !!conn,
+            message: src ? (conn ? `已添加并连接「${label}」` : `已添加「${label}」，但端口不兼容，未自动连线`) : `已添加「${label}」`,
+        };
+    };
+    const createAndConnectDownstream = (type: string, label: string) => {
+        const r = createCardCore(type, label, { fromNodeId: selection.length === 1 ? selection[0] : null });
         closeMenu();
-        if (src) {
-            setToast(conn ? `已添加并连接「${label}」` : `已添加「${label}」，但端口不兼容，未自动连线`);
-        }
+        if (!r.ok || selection.length === 1) setToast(r.message);
     };
 
     /**
@@ -2140,7 +2200,8 @@ export function EditorStage({
      * 旧实现为什么错：它只移动组卡（organizeCanvas 的作用域是"没有 groupId 的卡"），
      *   成员一个不动 → 每点一次整理，组框就与成员分开一格。
      */
-    const runOrganize = (scopeIds?: string[]) => {
+    const runOrganize = (scopeIds?: string[], opts?: { silent?: boolean }): { ok: boolean; message: string; moved: number } => {
+        const say = (m: string) => { if (!opts?.silent) setToast(m); };
         const scope = scopeIds !== undefined
             ? scopeIds
             : (connectivityScopeOf(selection, connections, nodes) ?? undefined);
@@ -2163,8 +2224,8 @@ export function EditorStage({
             "horizontal",
         );
         if (!positions || !positions.size) {
-            setToast("没有需要整理的节点。");
-            return;
+            say("没有需要整理的节点。");
+            return { ok: false, message: "没有需要整理的节点。", moved: 0 };
         }
 
         setNodes((prev) => {
@@ -2197,13 +2258,14 @@ export function EditorStage({
                 return dx || dy ? { ...n, x: n.x + dx, y: n.y + dy, updatedAt: Date.now() } : n;
             });
         });
-        setToast(`已整理 ${positions.size} 个节点`);
+        say(`已整理 ${positions.size} 个节点`);
         /*
          * ★ 整理后视口适配（小云雀紧接着 fitView）。目标 = 所有**顶层**节点，
          *   不是本次整理的作用域 —— 源码里就是 `filter(parentId === null)` 全集。
          */
         fitViewToCards(nodes.filter((n) => !n.groupId).map((n) => n.id));
         onSave();
+        return { ok: true, message: `已整理 ${positions.size} 个节点`, moved: positions.size };
     };
 
     /**
@@ -2714,6 +2776,25 @@ export function EditorStage({
     const onMinimapOrganize = useCallback(() => minimapHandlers.current.organize(), []);
     const onMinimapPanTo = useCallback((x: number, y: number) => minimapHandlers.current.panTo(x, y), []);
 
+    /**
+     * 框选结果交给 Agent（标的 mC）：只交最外层 —— 组被选中时去掉它的成员（与打组"选中归一"同一口径）。
+     *   交完由宿主关掉框选模式（onNodesPicked 里 setNodePicking(false)）。
+     */
+    const reportPicked = (ids: readonly string[]) => {
+        const set = new Set(ids);
+        const byId = new Map(nodes.map((n) => [n.id, n] as const));
+        const outer = ids.filter((id) => {
+            let g = byId.get(id)?.groupId;
+            const seen = new Set<string>();
+            while (g && !seen.has(g)) {
+                if (set.has(g)) return false;
+                seen.add(g);
+                g = byId.get(g)?.groupId;
+            }
+            return true;
+        });
+        onNodesPicked?.(outer);
+    };
     useViewportInteraction(stageRef, viewport, setViewport, tool, {
         /*
          * ★ 2026-11-25 交互态 → 连线 DPR（标的 Qm :45772）。
@@ -2745,12 +2826,16 @@ export function EditorStage({
          */
         onSelection: (ids) => {
             setSelection(ids);
+            if (nodePicking) reportPicked(ids);
             /* 选中被清空 → 同时退出核对模式（清高亮 = 门关闭）*/
             if (ids.length === 0) setHighlightedRid(null);
             /* 选中被清空 → 同时关标签面板 */
             if (ids.length === 0) setLabelPanelCardId(null);
         },
-        onSelect: setSelection,
+        onSelect: (ids) => {
+            setSelection(ids);
+            if (nodePicking) reportPicked(ids);
+        },
         onDragStart: (ids) => {
             dragBase.current = Object.fromEntries(
                 ids.map((id) => [id, positions[id] ?? { x: 0, y: 0 }]),
@@ -3125,10 +3210,161 @@ export function EditorStage({
     const dpr = Math.max(0.75, Math.min(4, window.devicePixelRatio || 1));
     const gridVars = { "--canvas-grid-step": `${Math.round(16 * dpr) / dpr}px` };
 
+
+    /* ══════ ★ 2026-12-16 画布 Agent 能力上报（设计 v3 R1）══════
+     *
+     * 每个方法都只调本组件里**已有的唯一实现**（groupCards / ungroupCards / deleteCards / runOrganize /
+     *   createCardCore / commitGroupMembership / isSingleInputOf / wouldCycleIn / pickLinkPorts），不新写规则。
+     * 用 ref 持有最新闭包：Agent 一轮跨多次渲染，必须调到"当前这一帧"的实现（读的是最新 nodes/connections）。
+     */
+    const agentApiImplRef = useRef<StageAgentApi | null>(null);
+    agentApiImplRef.current = {
+        createCard: ({ nodeType, title, x, y, fromNodeId }) => {
+            const label = BUSINESS_ROLE_LABEL[businessRoleOfType(nodeType) as BusinessRole] ?? nodeType;
+            const r = createCardCore(nodeType, label, { fromNodeId: fromNodeId ?? null, x, y, title, autoPlace: true });
+            return { ok: r.ok, message: r.message, ...(r.nodeId ? { nodeId: r.nodeId, nodeIds: [r.nodeId] } : {}) };
+        },
+        deleteCards: (ids) => {
+            const exist = ids.filter((id) => nodes.some((n) => n.id === id));
+            if (!exist.length) return { ok: false, message: "要删除的节点都不存在" };
+            deleteCards(exist);
+            return { ok: true, message: `已删除 ${exist.length} 个节点，并清理相关连线`, nodeIds: exist };
+        },
+        connect: async ({ from, to, toPort, fromPort }) => {
+            const a = nodes.find((n) => n.id === from);
+            const b = nodes.find((n) => n.id === to);
+            if (!a || !b) return { ok: false, message: `节点不存在：${!a ? from : to}` };
+            if (from === to) return { ok: false, message: "不能把节点连到自己" };
+            if (wouldCycleIn(connections, from, to)) return { ok: false, message: "这条线会形成环（下游又回到上游），已拒绝" };
+            const isGroup = a.kind === "group";
+            const chosen = pickLinkPorts(
+                upstreamTypeOf(a, nodes),
+                String(b.nodeType ?? ""),
+                upstreamPortsOf(a, nodes),
+                downstreamPortsOf(b),
+                { ...(fromPort ? { fromPort } : {}), ...(toPort ? { toPort } : {}) },
+            );
+            if (!chosen) return { ok: false, message: `「${a.title || a.id}」不能连到「${b.title || b.id}」：没有合法的端口（业务连线规则不允许）` };
+            const dup = connections.some((c) => c.from === from && c.to === to && (c.toPort ?? "") === chosen.toPort);
+            if (dup) return { ok: true, message: "这条线已经存在", nodeIds: [from, to] };
+            const conn = makeConnection({ from, to, fromPort: isGroup ? "" : chosen.fromPort, toPort: chosen.toPort });
+            const added = await dispatchIntent(
+                {
+                    getNode: () => undefined,
+                    updateNode: () => {},
+                    getConnections: () => connections,
+                    updateConnections: (updater) => setConnections((prev) => updater(prev) as ConnectionModel[]),
+                    isSingleInput: (nodeId, portId) => isSingleInputOf(nodes, nodeId, portId),
+                },
+                { type: "connection.add", connection: conn },
+            );
+            if (!added) return { ok: false, message: "这个入口只能接一个来源：请先断开已有的那根线，再连新的" };
+            return { ok: true, message: `已连接「${a.title || a.id}」→「${b.title || b.id}」（${chosen.toPort}）`, nodeIds: [from, to] };
+        },
+        disconnect: ({ from, to, toPort }) => {
+            const hit = connections.filter((c) => c.from === from && c.to === to && (!toPort || (c.toPort ?? "") === toPort));
+            if (!hit.length) return { ok: false, message: "这两张卡之间没有连线" };
+            const ids = new Set(hit.map((c) => c.id));
+            setConnections((prev) => prev.filter((c) => !ids.has(c.id)));
+            return { ok: true, message: `已断开 ${hit.length} 条连线（下游会按"断线数据消失"重算）`, nodeIds: [from, to] };
+        },
+        group: (ids, title) => groupCards(ids, title),
+        ungroup: (groupIds) => ungroupCards(groupIds),
+        move: (id, x, y) => {
+            const n = nodes.find((m) => m.id === id);
+            if (!n) return { ok: false, message: `节点不存在：${id}` };
+            if (!Number.isFinite(x) || !Number.isFinite(y)) return { ok: false, message: "移动坐标必须是有效数字" };
+            const item = { id, x: Math.round(x), y: Math.round(y) };
+            /* 与拖拽松手同一路径（onDragMove 带 items 分支）：先归属/组框，再写位置 */
+            commitGroupMembership([item]);
+            setNodes((prev) => prev.map((m) => (m.id === id ? { ...m, x: item.x, y: item.y, updatedAt: Date.now() } : m)));
+            return { ok: true, message: `已移动「${n.title || id}」到 (${item.x}, ${item.y})`, nodeIds: [id] };
+        },
+        resize: (id, w, h) => {
+            const n = nodes.find((m) => m.id === id);
+            if (!n) return { ok: false, message: `节点不存在：${id}` };
+            if (!Number.isFinite(w) || !Number.isFinite(h)) return { ok: false, message: "尺寸必须是有效数字" };
+            const W = Math.max(120, Math.min(2400, Math.round(w)));
+            const H = Math.max(80, Math.min(2400, Math.round(h)));
+            setNodes((prev) => prev.map((m) => (m.id === id ? { ...m, w: W, h: H, updatedAt: Date.now() } : m)));
+            /* 组内卡：位置不变也走一次组框收敛（标的 L43756 Kg）*/
+            if (n.groupId) commitGroupMembership([{ id, x: n.x, y: n.y }]);
+            return { ok: true, message: `已把「${n.title || id}」调整为 ${W}×${H}`, nodeIds: [id] };
+        },
+        rename: (id, title) => {
+            const n = nodes.find((m) => m.id === id);
+            if (!n) return { ok: false, message: `节点不存在：${id}` };
+            const t = String(title ?? "").trim().slice(0, 120);
+            if (!t) return { ok: false, message: "新名称不能为空" };
+            setNodes((prev) => prev.map((m) => (m.id === id ? { ...m, title: t, updatedAt: Date.now() } : m)));
+            return { ok: true, message: `已将「${n.title || "未命名节点"}」重命名为「${t}」`, nodeIds: [id] };
+        },
+        arrange: (ids) => {
+            const r = runOrganize(ids && ids.length ? [...ids] : [], { silent: true });
+            return { ok: r.ok, message: r.message };
+        },
+        startNesting: (nodeId, bucketKeys) => {
+            if (!nodes.some((n) => n.id === nodeId)) return { ok: false, message: `节点不存在：${nodeId}`, added: 0, skipped: 0 };
+            const r = layoutService.enqueue(nodeId, bucketKeys);
+            return {
+                ok: r.added > 0,
+                added: r.added,
+                skipped: r.skipped,
+                message: r.added
+                    ? `已把 ${r.added} 个桶放进排版队列${r.skipped ? `（${r.skipped} 个已在排或排队，跳过）` : ""}；排版在后台进行，结果出来后会写回排版卡`
+                    : "这些桶都已经在排或在排队",
+                nodeIds: [nodeId],
+            };
+        },
+        stopNesting: (nodeId, bucketKey, mode) => {
+            const r = layoutService.cancel(nodeId, bucketKey, mode);
+            return r.ok ? { ok: true, message: mode === "keepBest" ? "已停止，并采纳截至目前的最优可行解" : "已放弃本次排版（旧结果保留）", nodeIds: [nodeId] } : { ok: false, message: r.reason };
+        },
+        nestingStatus: (nodeId, bucketKey) => {
+            const st = layoutService.snapshot()[runKeyOf(nodeId, bucketKey)];
+            if (!st) return null;
+            const detail = st.status === "running" ? st.phase : st.status === "error" ? st.message : undefined;
+            return { status: st.status, ...(detail ? { detail } : {}) };
+        },
+        historySuspend: () => historyRef.current?.suspend(takeSnapshot()),
+        historyResume: () => historyRef.current?.resume(),
+    };
+    /* 对外只给一个**稳定**的转发对象（引用不变 → 面板不会因为每帧新对象而重跑）*/
+    const agentApiStable = useMemo<StageAgentApi>(
+        () => ({
+            createCard: (i) => agentApiImplRef.current!.createCard(i),
+            deleteCards: (i) => agentApiImplRef.current!.deleteCards(i),
+            connect: (i) => agentApiImplRef.current!.connect(i),
+            disconnect: (i) => agentApiImplRef.current!.disconnect(i),
+            group: (i, t) => agentApiImplRef.current!.group(i, t),
+            ungroup: (i) => agentApiImplRef.current!.ungroup(i),
+            move: (i, x, y) => agentApiImplRef.current!.move(i, x, y),
+            resize: (i, w, h) => agentApiImplRef.current!.resize(i, w, h),
+            rename: (i, t) => agentApiImplRef.current!.rename(i, t),
+            arrange: (i) => agentApiImplRef.current!.arrange(i),
+            startNesting: (i, k) => agentApiImplRef.current!.startNesting(i, k),
+            stopNesting: (i, k, m) => agentApiImplRef.current!.stopNesting(i, k, m),
+            nestingStatus: (i, k) => agentApiImplRef.current!.nestingStatus(i, k),
+            historySuspend: () => agentApiImplRef.current!.historySuspend(),
+            historyResume: () => agentApiImplRef.current!.historyResume(),
+        }),
+        [],
+    );
+    useEffect(() => {
+        onAgentApi?.(agentApiStable);
+    }, [onAgentApi, agentApiStable]);
+    /* 进入框选模式（标的 onPickCanvasNodes L64460）：切到选择工具、清空选中 */
+    useEffect(() => {
+        if (!nodePicking) return;
+        changeTool("select");
+        setSelection([]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [nodePicking]);
+
     return (
         <div
             ref={stageRef}
-            className={["stage", `tool-${effectiveTool}`, spaceHeld ? "space-pan" : "", expandedCardId ? "composer-expanded" : "", overview ? "canvas-far-overview" : ""].join(" ")}
+            className={["stage", `tool-${effectiveTool}`, spaceHeld ? "space-pan" : "", expandedCardId ? "composer-expanded" : "", nodePicking ? "agent-node-picking" : "", overview ? "canvas-far-overview" : ""].join(" ")}
             /*
              * ★ 2026-11-16（用户实测截图证实）：标的在**画布空白处右键**会弹出
              *   创建菜单（添加卡片 / 生成节点 / 创作工具），同时底部工具条的「+」变蓝进入选中态。
