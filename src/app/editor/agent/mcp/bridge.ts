@@ -2,12 +2,11 @@
  * agent/mcp/bridge.ts — register open canvas with backend MCP gateway; poll & executeTool
  * Only the currently open canvas is registered (D4).
  */
-import { requestBase, getToken } from "../../platform/backend";
+import { requestBase, getToken } from "../../../platform/backend";
 import { executeTool } from "../runtime/executeTool";
 import { createIdempotencyStore } from "../runtime/idempotency";
 import { ALL_TOOLS } from "../orchestrator";
 import { toolsFor, toolSpecsOf, type AgentToolContext } from "../tools/registry";
-import type { StageAgentApi } from "../stageApi";
 
 export type McpBridgeHandles = {
     canvasId: string;

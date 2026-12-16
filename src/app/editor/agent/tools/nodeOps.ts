@@ -17,7 +17,6 @@ import type { AgentToolDef, AgentToolContext } from "./registry";
 import { resolveNode } from "../locate";
 import { roleOfCard, titleOfCard, summarizeCard } from "../snapshot";
 import { CanvasNodeAmbiguityError, type AgentToolResult } from "../types";
-import { CONFIRM_ARG, CONFIRM_TOKEN } from "./canvas";
 import { requireRiskConfirm } from "../runtime/confirmation";
 import { appendRow, deleteRowsByRid, isRowTable, readRows, setCellByRid } from "../../business/table/rowEdits";
 import { transformOpsOf, setTransformOps } from "../../business/transform/transformParams";
@@ -335,7 +334,7 @@ function runLayoutOp(n: NodeModel, op: string, input: Record<string, unknown>, c
         }
         if (!Object.keys(patch).length) return { ok: false, message: "params 是空的。" };
         write((prev) => prev.map((x) => (x.id === n.id ? withBucketParams(x, key, patch) : x)));
-        const hadResult = !!bucket.result;
+        const hadResult = bucketHadResult(n, key);
         return done(`已修改桶「${key}」的参数：${Object.keys(patch).join("、")}${hadResult ? "。原有排版结果已过期，需要重新排版（不会再反写利用率）" : ""}`);
     }
     if (op === "reset_params") {

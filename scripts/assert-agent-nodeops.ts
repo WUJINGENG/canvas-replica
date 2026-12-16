@@ -11,6 +11,7 @@
 import { readFileSync } from "node:fs";
 import { appendRow, columnIndexOf, deleteRowsByRid, readRows, setCellByRid } from "@/app/editor/business/table/rowEdits";
 import { commitTableRows } from "@/app/editor/business/flow/commit";
+import { withBusiness } from "@/app/editor/business/types";
 import { NODE_OP_TOOLS } from "@/app/editor/agent/tools/nodeOps";
 import { CONFIRM_ARG, CONFIRM_TOKEN } from "@/app/editor/agent/tools/canvas";
 import { runAgentTurn } from "@/app/editor/agent/orchestrator";
@@ -122,7 +123,29 @@ await (async () => {
         ok("A19 删行成功", r6.ok);
         if (r6.ok) {
             eq("A20 本表删掉 b", rowsOfNode(r6.nodes, "rv1").map((r) => r.rid), ["a", "u-own"]);
-            eq("A21 真身同步删 b", imgRows(r6.nodes).map((r) => r.rid), ["a"]);
+            /*
+             * A21 真身同步删 b：真身里 b 必须没了。u-own 出现在真身里是 commitTableRows ②b 的既定规则
+             *   （本表无 src 的行统一落到源头真身，只增不删；flow/commit.ts appendRowsIntoRoot），
+             *   表格编辑器 TableEditorCore.deleteRows 同样先 commit 再删真身 → 结果相同。旧期望 ["a"] 与该规则矛盾。
+             */
+            eq("A21 真身同步删 b", imgRows(r6.nodes).map((r) => r.rid), ["a", "u-own"]);
+            /* A21b 与表格编辑器删行逐步同构：① commitTableRows(去掉 b) ② 真身按 rid 删 b */
+            {
+                const realNow = Date.now;
+                Date.now = () => 1_700_000_000_000;
+                try {
+                    const again = deleteRowsByRid(BASE, "rv1", ["b"]);
+                    const step1 = commitTableRows(BASE, "rv1", rowsOfNode(BASE, "rv1").filter((r) => r.rid !== "b"));
+                    const editorWay = step1.map((n) => {
+                        if (n.id !== "img1") return n;
+                        const biz = (n.params as { business: { rows: { rid: string }[] } }).business;
+                        return withBusiness(n, { rows: biz.rows.filter((r) => r.rid !== "b") } as never);
+                    });
+                    ok("A21b 删行与表格编辑器删行逐字节一致", again.ok && JSON.stringify(again.nodes) === JSON.stringify(editorWay));
+                } finally {
+                    Date.now = realNow;
+                }
+            }
         }
         const r7 = deleteRowsByRid(BASE, "rv1", ["u-own"]);
         ok("A22 删自有行不动真身", r7.ok && imgRows(r7.nodes).length === 2);
@@ -136,12 +159,19 @@ await (async () => {
 
     /* ══════ B 与表格编辑器同一个提交口 ══════ */
     await run("B", () => {
+        /* withBusiness 会写 updatedAt = Date.now()；两次调用跨毫秒就会不同（B1 偶发失败的原因）→ 固定时钟再比逐字节 */
+        const realNow = Date.now;
+        Date.now = () => 1_700_000_000_000;
+        try {
         const viaAgent = setCellByRid(BASE, "rv1", "b", "利用率", "0.9");
         const rows = rowsOfNode(BASE, "rv1").map((r) => ({ ...r, c: r.c.slice() }));
         const at = rows.findIndex((r) => r.rid === "b");
         rows[at] = { ...rows[at], c: rows[at].c.map((v, i) => (i === COL.utilization ? "0.9" : v)), touched: [COL.utilization] };
         const viaEditor = commitTableRows(BASE, "rv1", rows);
         ok("B1 改格结果与表格编辑器提交逐字节一致", viaAgent.ok && JSON.stringify(viaAgent.nodes) === JSON.stringify(viaEditor));
+        } finally {
+            Date.now = realNow;
+        }
     });
 
     /* ══════ C canvas_operate_node ══════ */
@@ -162,7 +192,7 @@ await (async () => {
         ok("C6 删行先要确认", confirm);
         ok("C7 未确认没删", rowsOfNode(d.get(), "rv1").length === 3);
         r = await op.run({ nodeId: "rv1", operationId: "delete_row", input: { rids: ["b"] }, [CONFIRM_ARG]: CONFIRM_TOKEN }, d.ctx());
-        ok("C8 确认后删除", r.ok && rowsOfNode(d.get(), "rv1").length === 2, r);
+        ok("C8 确认后删除（本表与真身都没了 b）", r.ok && rowsOfNode(d.get(), "rv1").length === 2 && !imgRows(d.get()).some((x) => x.rid === "b"), r);
 
         r = await op.run({ nodeId: "tf1", operationId: "add_op", input: { op: { type: "setPrice", category: "夹板", price: 2.5 } } }, d.ctx());
         ok("C9 变换加操作", r.ok && transformOpsOf(d.get().find((n) => n.id === "tf1")!).length === 1, r);

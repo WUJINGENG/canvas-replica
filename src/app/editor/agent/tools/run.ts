@@ -18,8 +18,7 @@
 import type { AgentToolDef, AgentToolContext } from "./registry";
 import { resolveNode } from "../locate";
 import { roleOfCard, titleOfCard, summarizeCard } from "../snapshot";
-import { CanvasNodeAmbiguityError, type AgentToolResult } from "../types";
-import { CONFIRM_ARG, CONFIRM_TOKEN } from "./canvas";
+import type { AgentToolResult } from "../types";
 import { requireRiskConfirm } from "../runtime/confirmation";
 import { layoutModelOf, sourcesAtPortOf, sourcesOfNode, rowsGroupsOf } from "../../business/flow/queries";
 import { businessOf } from "../../business/types";

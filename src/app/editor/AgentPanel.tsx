@@ -495,7 +495,8 @@ export function AgentPanel({
 
     const canSend = !busy && (draft.trim().length > 0 || attachments.length > 0);
     const title = threadTitleOf(messages);
-    const lastIsEmptyAssistant = busy && messages.at(-1)?.role === "assistant" && !messages.at(-1)?.text && !messages.at(-1)?.activities?.length;
+    const lastMessage = messages.length ? messages[messages.length - 1] : undefined;
+    const lastIsEmptyAssistant = busy && lastMessage?.role === "assistant" && !lastMessage.text && !lastMessage.activities?.length;
 
     return (
         <aside ref={panelRootRef as never} className="canvas-agent-panel" aria-label="画布 Agent">

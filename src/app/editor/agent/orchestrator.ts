@@ -53,8 +53,6 @@ export type TurnOutput = {
     confirmation?: AgentConfirmation;
 };
 
-const newId = () => globalThis.crypto?.randomUUID?.() || `agent_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-
 export const ALL_TOOLS: readonly AgentToolDef[] = [...AGENT_TOOLS, ...CANVAS_TOOLS, ...NODE_OP_TOOLS, ...RUN_TOOLS];
 
 /** 系统提示（规则取自标的 L21486–21515 + 面板 L11684–11687，按本项目业务改写）*/

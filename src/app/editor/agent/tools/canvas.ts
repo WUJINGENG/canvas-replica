@@ -11,7 +11,6 @@
 import type { AgentToolDef, AgentToolContext } from "./registry";
 import { resolveNode } from "../locate";
 import { titleOfCard, roleOfCard, summarizeCard, ROLE_LABEL } from "../snapshot";
-import { CanvasNodeAmbiguityError } from "../types";
 import { requireRiskConfirm, RISK_CONFIRM_ARG, RISK_CONFIRM_TOKEN } from "../runtime/confirmation";
 import { BUSINESS_NODE_TYPES } from "../../business/plugin";
 
