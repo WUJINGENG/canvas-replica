@@ -31,6 +31,7 @@ import { V } from "@/shared/scopes";
 import { GALLERY_ICONS, GALLERY_LOGO } from "./galleryIcons";
 import { GALLERY_EXTRA_ICONS } from "./galleryExtraIcons";
 import { NEW_API_ICON } from "./newApiIcon";
+import { MCP_ICON } from "./mcpIcon";
 import type { CanvasGroup } from "../platform/backend";
 
 export type NavKey = "all" | "assets" | "recent" | "shared" | "trash" | "newApi" | "mcp";
@@ -235,6 +236,7 @@ export function GallerySidebar({
                     {...V}
                 >
                     <span className="nav-item-main" {...V}>
+                        <i dangerouslySetInnerHTML={{ __html: MCP_ICON }} {...V} />
                         <b {...V}>MCP</b>
                     </span>
                 </button>
