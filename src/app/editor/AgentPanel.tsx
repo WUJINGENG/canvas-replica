@@ -37,7 +37,6 @@ import type { CanvasDocState } from "./state/useCanvasDoc";
 import type { AgentActivity, AgentConfirmation, AgentInteractionMode, AgentMessage, AgentThread } from "./agent/types";
 import { loadThreads, removeThread, saveThreads, threadTitleOf, upsertThread } from "./agent/threads";
 import { createThreadStore, mergeThreads } from "./agent/threadStore";
-import { warnAgentPanelScope } from "./agent/runtime/scopeCheck";
 import { importFiles, type ImportFile } from "./agent/tools/import";
 import { runAgentTurn } from "./agent/orchestrator";
 import { agentProbe, agentStepStream, type ProbeResult } from "./agent/client";
@@ -165,7 +164,6 @@ export function AgentPanel({
     const fileInputRef = useRef<HTMLInputElement | null>(null);
     const scrollRef = useRef<HTMLDivElement | null>(null);
     const abortRef = useRef<AbortController | null>(null);
-    const panelRootRef = useRef<HTMLElement | null>(null);
     const startedNestingRef = useRef<{ nodeId: string; bucketKey: string }[]>([]);
     /** 实时 doc（工具执行时读最新值，不读闭包里的旧值 —— 设计 B6）*/
     const docRef = useRef(doc);
@@ -488,10 +486,6 @@ export function AgentPanel({
     };
 
     
-    useEffect(() => {
-        if (!open) return;
-        warnAgentPanelScope(panelRootRef.current);
-    }, [open, messages.length]);
 
     const canSend = !busy && (draft.trim().length > 0 || attachments.length > 0);
     const title = threadTitleOf(messages);
@@ -499,7 +493,7 @@ export function AgentPanel({
     const lastIsEmptyAssistant = busy && lastMessage?.role === "assistant" && !lastMessage.text && !lastMessage.activities?.length;
 
     return (
-        <aside ref={panelRootRef as never} className="canvas-agent-panel" aria-label="画布 Agent">
+        <aside className="canvas-agent-panel" aria-label="画布 Agent">
             {/* ── header（标的 L11858–11898）── */}
             <header
                 className="agent-header"
