@@ -1,12 +1,21 @@
 /**
  * 画布 Agent 面板 —— 照标的 `CanvasAgentPanel`（app-deobfuscated.js `ZV` L11024–L12562）复刻（2026-12-16 v2）
  *
+ * 【v3 2026-12-16：外观对齐 DXOS runtime 1.0.5「画布助手」】
+ *   源：CanvasApp-DHCUYfC0.js 组件 scope data-v-e0d58ec9（样式 C81vKEZw.css），外层 data-v-8a1dc621 覆盖底色。
+ *   v2 照的是旧版 scope 925294b3（居中会话切换器、蓝色用户气泡、助手头像），已换成新版结构：
+ *   header = .agent-brand（图标 + 画布助手 + 状态）+ .agent-header-actions（聊天记录 / 新建 / 收起）；
+ *   助手消息 = .agent-tool-group（活动折叠）+ .agent-reply-bubble > .agent-answer + .agent-answer-actions（复制）；
+ *   composer 顶部 = .agent-composer-caption（状态语 + 本项目的任务/对话、识别模型）。
+ *   标的里本项目没有的能力（DeepSeek 品牌文案、连接诊断扳手、吉祥物、@ 素材 / Skill、参数、添加文本节点、
+ *   重新连接任务）不做假按钮，待用户确认方案。
+ *
  * 【v2：按标的前端还原】早期复刻时不用 Agent，面板被改造成"上传识别专用"（两个上传按钮、
  *   发送键旁模型按钮、自加关闭按钮、待发附件缩略图）。现在要用 Agent，结构回到标的，
  *   只在**本项目确实没有的功能**处替换，替换点都标在原位：
  *
  *   aside.canvas-agent-panel
- *   ├─ header.agent-header > .agent-thread-switcher（当前标题▾ / ＋新建）            = 标的
+ *   ├─ header.agent-header > .agent-brand + .agent-header-actions（记录/新建/收起）   = 标的 1.0.5（无扳手）
  *   ├─ .agent-history（heading 图标 o3 + 聊天记录 + N 个 / current / 其它 / 空提示）  = 标的
  *   ├─ main.agent-messages（welcome / message / activities / p / confirmation / ul / pending）= 标的
  *   └─ section.agent-composer
@@ -18,7 +27,7 @@
  *       ├─ D0 编辑器（key 自增重建；placeholder 原文）                             = 标的
  *       └─ footer [框选画布节点][添加文件] spacer [发送|停止]                     = 标的去掉 素材库/Skill（无后端）
  *
- *   面板无自带关闭按钮：与标的一致，由顶栏 Agent 按钮切换（onClose 由父层持有）。
+ *   面板右上角「收起助手」= 标的 1.0.5 header 的关闭键（emit close → 父层 onAgentToggle）；顶栏 Agent 按钮仍可切换。
  *
  * 【行为】照标的 setup L11066–L11850：线程本地持久化（每画布 30 个）、任务/对话（运行中不能切）、
  *   "再/继续/接着…"沿用上一轮节点、活动卡原位更新、候选确认（直接打字 = 确认失效）、停止 = abort、
@@ -29,7 +38,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "../../styles/agent-panel.css";
 import { PromptRichEditor } from "./nodes/prompt/PromptRichEditor";
 import { kindOfPicked, REPORT_ACCEPT } from "./business/upload";
-import { AVATAR, CHATS, CHEVRON, CLOSE, FILE, IMAGE, PICK_NODES, PLUS, SEND, STOP, WELCOME } from "./nodes/agentIcons";
+import { AVATAR, CHATS, CHECK, CHEVRON, CLOSE, COPY, FILE, IMAGE, PICK_NODES, PLUS, SEND, STOP, WELCOME } from "./nodes/agentIcons";
 import { extractModelNumber } from "./business/extractModelNumber";
 import type { ReportCanvasUpdate } from "./business/reviewReport";
 import { getBackend, requestBase, type AiModelOption } from "../platform/backend";
@@ -58,6 +67,14 @@ const STATUS_ICON: Record<AgentActivity["status"], string> = { running: "···"
 const STATUS_TEXT: Record<AgentActivity["status"], string> = { running: "执行中", success: "已完成", "needs-confirmation": "等待确认", error: "失败" };
 const KIND_TEXT: Record<AgentActivity["kind"], string> = { "canvas-tool": "画布工具", "system-capability": "系统能力", "functional-skill": "功能 Skill" };
 
+/** 活动折叠组的摘要（标的 1.0.5 `qi()` 原文）*/
+function toolGroupSummary(list: readonly AgentActivity[]): string {
+    if (list.some((a) => a.status === "needs-confirmation")) return "等待你的确认";
+    if (list.some((a) => a.status === "running")) return "正在处理画布…";
+    if (list.some((a) => a.status === "error")) return "有操作需要留意";
+    return `已完成 ${list.length} 项操作`;
+}
+
 /** 调用参数 / 返回结果的展示文本（>12000 字截断，标的 ln L11503）*/
 function prettyOf(v: unknown): string {
     if (v === undefined) return "";
@@ -71,6 +88,7 @@ function prettyOf(v: unknown): string {
 
 export function AgentPanel({
     open,
+    onClose,
     doc,
     canvasId,
     canvasTitle = "无限画布",
@@ -82,7 +100,7 @@ export function AgentPanel({
     nodeSelectionBatch = null,
 }: {
     open: boolean;
-    /** 由父层持有（顶栏 Agent 按钮切换）；面板自身不渲染关闭按钮、不读它，与标的一致（标的 emit close 也只在父层用）*/
+    /** 「收起助手」（标的 1.0.5 header 关闭键 emit close）；父层 = 顶栏 Agent 按钮同一个切换 */
     onClose?: () => void;
     canvasId: string;
     canvasTitle?: string;
@@ -241,6 +259,14 @@ export function AgentPanel({
         lastBatchRev.current = nodeSelectionBatch.revision;
         setRefIds((prev) => [...prev, ...nodeSelectionBatch.ids.filter((id) => !prev.includes(id))]);
     }, [nodeSelectionBatch]);
+
+    /* 「复制」回答后的已复制态（标的 nn：按消息 id，1.6s 后复原）。必须在 early return 之前（hooks 顺序）*/
+    const [copiedId, setCopiedId] = useState<string | null>(null);
+    useEffect(() => {
+        if (!copiedId) return;
+        const t = setTimeout(() => setCopiedId(null), 1600);
+        return () => clearTimeout(t);
+    }, [copiedId]);
 
     if (!open) return null;
 
@@ -491,31 +517,60 @@ export function AgentPanel({
     const title = threadTitleOf(messages);
     const lastMessage = messages.length ? messages[messages.length - 1] : undefined;
     const lastIsEmptyAssistant = busy && lastMessage?.role === "assistant" && !lastMessage.text && !lastMessage.activities?.length;
+    /** composer 状态语（标的 1.0.5 .agent-composer-caption 文案；"等待回答"一档换成本项目的候选确认）*/
+    const captionText = pending
+        ? "请在上方确认，助手会继续本轮。"
+        : messages.length
+          ? busy
+              ? "我在认真处理，稍等一下…"
+              : "我在，继续你的想法。"
+          : "从一个想法开始";
+    const copyAnswer = (id: string, text: string) => {
+        void navigator.clipboard?.writeText(text).then(
+            () => setCopiedId(id),
+            () => undefined,
+        );
+    };
 
     return (
         <aside className="canvas-agent-panel" aria-label="画布 Agent">
-            {/* ── header（标的 L11858–11898）── */}
+            {/* ── header（标的 1.0.5：.agent-brand + .agent-header-actions）── */}
             <header
                 className="agent-header"
                 onPointerDown={(e) => e.stopPropagation()}
                 onDoubleClick={(e) => e.stopPropagation()}
                 onContextMenu={(e) => e.stopPropagation()}
-               
             >
-                <div className="agent-thread-switcher">
+                <div className="agent-brand">
+                    <span className="agent-brand-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: AVATAR }} />
+                    <div>
+                        <strong>画布助手</strong>
+                        {/* 标的闲时文案是「DeepSeek · 与灵感同行」（他家品牌，待确认）；先用标的导演模式的中性文案 */}
+                        <small>
+                            <i className={busy ? "busy" : undefined} />
+                            {busy ? "正在为你处理" : "随时开始"}
+                        </small>
+                    </div>
+                </div>
+                <div className="agent-header-actions">
                     <button
                         type="button"
-                        className={`agent-thread-current${historyOpen ? " on" : ""}`}
-                        title={title}
+                        className={`agent-header-action${historyOpen ? " on" : ""}`}
+                        title="聊天记录"
+                        aria-label="聊天记录"
+                        aria-expanded={historyOpen}
                         onClick={() => setHistoryOpen((v) => !v)}
-                       
                     >
-                        <b>{title}</b>
-                        <i dangerouslySetInnerHTML={{ __html: CHEVRON }} />
+                        <span dangerouslySetInnerHTML={{ __html: CHATS }} />
                     </button>
-                    <button type="button" className="agent-thread-new" title="新建对话" onClick={startNewThread}>
+                    <button type="button" className="agent-header-action" title="新建对话" aria-label="新建对话" onClick={startNewThread}>
                         <span dangerouslySetInnerHTML={{ __html: PLUS }} />
                     </button>
+                    {onClose ? (
+                        <button type="button" className="agent-header-action" title="收起助手" aria-label="收起助手" onClick={onClose}>
+                            <span dangerouslySetInnerHTML={{ __html: CLOSE }} />
+                        </button>
+                    ) : null}
                 </div>
             </header>
 
@@ -571,7 +626,7 @@ export function AgentPanel({
             ) : null}
 
             {/* ── 消息区（标的 L11973–12121）── */}
-            <main className="agent-messages" ref={scrollRef}>
+            <main className={`agent-messages${messages.length ? "" : " is-empty"}`} ref={scrollRef}>
                 {messages.length === 0 ? (
                     <section className="agent-welcome">
                         <span dangerouslySetInnerHTML={{ __html: WELCOME }} />
@@ -580,13 +635,16 @@ export function AgentPanel({
                         <p>可以添加图纸图片、DXF 或评审报告；先在画布上选中卡片，再说要对它做什么。</p>
                         <div className="agent-suggestions">
                             <button type="button" onClick={() => setDraft("概览当前画布：有哪些卡，每张核对表各有多少行")}>
-                                概览当前画布
+                                <span>概览当前画布</span>
+                                <i>↗</i>
                             </button>
                             <button type="button" onClick={() => setDraft("型号：KS1267 识别这批图纸")}>
-                                识别图纸生成核对表
+                                <span>识别图纸生成核对表</span>
+                                <i>↗</i>
                             </button>
                             <button type="button" onClick={() => setDraft("选中的这张卡连着哪些上下游？")}>
-                                查看选中卡的上下游
+                                <span>查看选中卡的上下游</span>
+                                <i>↗</i>
                             </button>
                         </div>
                     </section>
@@ -596,9 +654,17 @@ export function AgentPanel({
                     /* 标的 v-show：assistant 没文字也没活动时不显示（L12106）*/
                     m.role === "assistant" && !m.text && !m.activities?.length ? null : (
                         <article key={m.id} className={`agent-message ${m.role}`}>
-                            {m.role === "assistant" ? <span className="agent-avatar" dangerouslySetInnerHTML={{ __html: AVATAR }} /> : null}
+                            {/* 标的 1.0.5：助手消息无头像、整行铺开；活动收进 .agent-tool-group 折叠 */}
                             <div>
                                 {m.activities?.length ? (
+                                    <details className="agent-tool-group">
+                                        <summary>
+                                            <i className={m.activities.some((a) => a.status === "error") ? "has-error" : undefined}>
+                                                {m.activities.some((a) => a.status === "running") ? "◌" : m.activities.some((a) => a.status === "error") ? "!" : "✓"}
+                                            </i>
+                                            <span>{toolGroupSummary(m.activities)}</span>
+                                            <b dangerouslySetInnerHTML={{ __html: CHEVRON }} />
+                                        </summary>
                                     <div className="agent-activities">
                                         {m.activities.map((a) => (
                                             <details key={a.id} className={`agent-activity ${a.kind} ${a.status}`}>
@@ -631,9 +697,40 @@ export function AgentPanel({
                                             </details>
                                         ))}
                                     </div>
+                                    </details>
                                 ) : null}
-                                {/* 标的 L12049：纯 p，样式交给 CSS（错误消息正文以 ⚠️ 开头，与标的同口径，不另着色）*/}
-                                {m.text ? <p>{m.text}</p> : null}
+                                {/* 标的 1.0.5：助手正文 = .agent-reply-bubble > .agent-answer（标的是 Markdown；本项目纯文本，保留换行）*/}
+                                {m.text && m.role === "assistant" ? (
+                                    <div className="agent-reply-bubble">
+                                        <div className="agent-answer">
+                                            <p className="agent-answer-plain">{m.text}</p>
+                                        </div>
+                                    </div>
+                                ) : null}
+                                {m.text && m.role === "assistant" ? (
+                                    <div
+                                        className="agent-answer-actions"
+                                        role="group"
+                                        aria-label="回答操作"
+                                        onPointerDown={(e) => e.stopPropagation()}
+                                        onDoubleClick={(e) => e.stopPropagation()}
+                                    >
+                                        <button
+                                            type="button"
+                                            className="agent-copy-answer"
+                                            aria-label={copiedId === m.id ? "已复制回答" : "复制回答"}
+                                            title={copiedId === m.id ? "已复制回答" : "复制回答"}
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                copyAnswer(m.id, m.text);
+                                            }}
+                                        >
+                                            <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: copiedId === m.id ? CHECK : COPY }} />
+                                            <b>{copiedId === m.id ? "已复制" : "复制"}</b>
+                                        </button>
+                                    </div>
+                                ) : null}
+                                {m.text && m.role !== "assistant" ? <p>{m.text}</p> : null}
                                 {m.confirmation ? (
                                     <div className="agent-confirmation-choices">
                                         {m.confirmation.candidates.map((c) => (
@@ -677,6 +774,7 @@ export function AgentPanel({
                     <article className="agent-message assistant pending">
                         <span className="agent-avatar" dangerouslySetInnerHTML={{ __html: AVATAR }} />
                         <div>
+                            <span className="agent-thinking-label">正在想办法</span>
                             <i />
                             <i />
                             <i />
@@ -687,6 +785,9 @@ export function AgentPanel({
 
             {/* ── 输入区（标的 section.agent-composer L12122–12523）── */}
             <section className="agent-composer">
+                {/* 标的 1.0.5 .agent-composer-caption：左 状态语，右 标的是「参数」；本项目放 任务/对话 + 识别模型 */}
+                <div className="agent-composer-caption">
+                <span>{captionText}</span>
                 <div className="agent-mode-row">
                     <div className="agent-interaction-mode" aria-label="Agent 工作模式">
                         <button
@@ -732,6 +833,7 @@ export function AgentPanel({
                             <span dangerouslySetInnerHTML={{ __html: CHEVRON }} />
                         </label>
                     </div>
+                </div>
                 </div>
 
                 {/* 本地附件（标的 .agent-files L12201：i 图标 + b 文件名 + × 移除）*/}
