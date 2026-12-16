@@ -6,6 +6,7 @@
 // CanvasReplica gateway is REST (/tools/list, /tools/call), not Streamable HTTP,
 // so this process translates instead of using the MCP HTTP client.
 import fs from 'node:fs';
+import path from 'node:path';
 
 function argValue(name) {
   const i = process.argv.indexOf(name);
@@ -69,6 +70,31 @@ async function http(pathname, init) {
   return body;
 }
 
+
+function expandImportFilePaths(args) {
+  if (!args || typeof args !== 'object') return args;
+  const next = { ...args };
+  const fill = (item) => {
+    if (!item || typeof item !== 'object') return item;
+    const out = { ...item };
+    const fp = typeof out.filePath === 'string' ? out.filePath.trim() : '';
+    if (fp && (out.contentBase64 == null || out.contentBase64 === '')) {
+      if (!path.isAbsolute(fp)) throw new Error('filePath 必须是绝对路径');
+      if (!fs.existsSync(fp)) throw new Error('找不到文件：' + fp);
+      const buf = fs.readFileSync(fp);
+      if (buf.length > 25 * 1024 * 1024) throw new Error('文件超过 25 MB：' + fp);
+      out.contentBase64 = buf.toString('base64');
+      if (!out.fileName) out.fileName = path.basename(fp);
+    }
+    delete out.filePath;
+    return out;
+  };
+  if (Array.isArray(next.files)) next.files = next.files.map(fill);
+  else Object.assign(next, fill(next));
+  delete next.filePath;
+  return next;
+}
+
 function toMcpTools(tools) {
   return (tools || []).map((t) => {
     const fn = t && t.function ? t.function : t;
@@ -126,7 +152,8 @@ async function handle(msg) {
     }
     if (method === 'tools/call') {
       const params = msg.params || {};
-      const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+      let args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+      if (params.name === 'canvas_import_files') args = expandImportFilePaths(args);
       const body = await http('/tools/call', {
         method: 'POST',
         body: JSON.stringify({

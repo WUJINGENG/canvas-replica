@@ -152,9 +152,12 @@ export function EditorShell({
     const mcpDocRef = useRef(doc);
     const mcpStageRef = useRef(stageApi);
     const mcpCanEditRef = useRef(persistence.canEdit);
+    const mcpIdentityRef = useRef(identity);
+    const mcpReportRef = useRef<(u: import("./business/reviewReport").ReportCanvasUpdate) => void>(() => {});
     mcpDocRef.current = doc;
     mcpStageRef.current = stageApi;
     mcpCanEditRef.current = persistence.canEdit;
+    mcpIdentityRef.current = identity;
     useEffect(() => {
         if (!stageApi) {
             stopMcpBridge();
@@ -170,6 +173,10 @@ export function EditorShell({
                 canEdit: mcpCanEditRef.current,
                 stage: mcpStageRef.current,
                 patchNodes: (fn) => mcpDocRef.current.setNodes((prev) => fn(prev)),
+                patchConnections: (fn) => mcpDocRef.current.setConnections((prev) => fn(prev)),
+                canvasId,
+                modelNumber: mcpIdentityRef.current.modelNumber || "",
+                onReportCanvasUpdated: (u) => mcpReportRef.current(u),
             }),
             historySuspend: () => mcpStageRef.current?.historySuspend(),
             historyResume: () => mcpStageRef.current?.historyResume(),
@@ -199,6 +206,7 @@ export function EditorShell({
         },
         [persistence],
     );
+    mcpReportRef.current = handleReportCanvasUpdated;
 
     /**
      * 首次渲染跳过自动保存：刚加载进来的内容原样存回没有意义，

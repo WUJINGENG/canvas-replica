@@ -29,6 +29,14 @@ export type AgentToolContext = {
     stage?: import("../stageApi").StageAgentApi | null;
     /** ★ P2a 函数式批量写节点（= doc.setNodes(prev => …)；卡片内容工具用，必须在最新值上算）*/
     patchNodes?: (fn: (prev: NodeModel[]) => NodeModel[]) => void;
+    /** 导入工具：当前画布 id（MCP / 面板共用 importFiles）*/
+    canvasId?: string;
+    /** 导入识别用的型号（可被工具参数覆盖）*/
+    modelNumber?: string;
+    /** 函数式写连线（DXF 导入补线）*/
+    patchConnections?: (fn: (prev: ConnectionModel[]) => ConnectionModel[]) => void;
+    /** 评审报告写入画布级身份 */
+    onReportCanvasUpdated?: (u: import("../../business/reviewReport").ReportCanvasUpdate) => void;
 };
 
 export type AgentToolDef = {

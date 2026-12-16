@@ -544,6 +544,10 @@ export function AgentPanel({
                     stage: stageRef.current,
                     /* 函数式写（在最新值上算）；与表格编辑器一样一次 setNodes 落整批 */
                     patchNodes: (fn) => docRef.current.setNodes((prev) => fn(prev)),
+                    patchConnections: (fn) => docRef.current.setConnections((prev) => fn(prev)),
+                    canvasId,
+                    modelNumber,
+                    onReportCanvasUpdated,
                 },
                 pendingConfirmation: confirmation,
                 confirmationNodeId: opts?.confirmNodeId,

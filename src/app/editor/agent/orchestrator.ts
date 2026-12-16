@@ -16,6 +16,7 @@ import { parseToolArgs, toolSpecsOf, toolsFor, TOOL_TITLES, type AgentToolContex
 import { CANVAS_TOOLS } from "./tools/canvas";
 import { NODE_OP_TOOLS } from "./tools/nodeOps";
 import { RUN_TOOLS } from "./tools/run";
+import { IMPORT_TOOLS } from "./tools/import";
 import {
     type AgentActivity,
     type AgentConfirmation,
@@ -53,7 +54,8 @@ export type TurnOutput = {
     confirmation?: AgentConfirmation;
 };
 
-export const ALL_TOOLS: readonly AgentToolDef[] = [...AGENT_TOOLS, ...CANVAS_TOOLS, ...NODE_OP_TOOLS, ...RUN_TOOLS];
+export const ALL_TOOLS: readonly AgentToolDef[] = [...AGENT_TOOLS, ...CANVAS_TOOLS, ...NODE_OP_TOOLS, ...RUN_TOOLS, ...IMPORT_TOOLS];
+for (const t of ALL_TOOLS) TOOL_TITLES[t.name] = t.title;
 
 /** 系统提示（规则取自标的 L21486–21515 + 面板 L11684–11687，按本项目业务改写）*/
 export function buildSystemPrompt(input: { mode: AgentInteractionMode; canEdit: boolean; nodeIds: string[]; snapshot: string; hasTools: boolean }): string {

@@ -20,4 +20,16 @@ if (fs.existsSync(backendCtl)) {
   ok('controller auth', /bearer/i.test(ctl));
   ok('controller register', ctl.includes('bridgeRegister'));
 } else console.warn('skip backend controller');
+
+const importTs = path.resolve(root, 'src/app/editor/agent/tools/import.ts');
+const orch = path.resolve(root, 'src/app/editor/agent/orchestrator.ts');
+const stdioSrc = fs.readFileSync(stdio, 'utf8');
+ok('import tool exported', fs.existsSync(importTs) && fs.readFileSync(importTs, 'utf8').includes('canvas_import_files'));
+ok('orchestrator wires IMPORT_TOOLS', fs.readFileSync(orch, 'utf8').includes('IMPORT_TOOLS'));
+ok('stdio expands filePath', stdioSrc.includes('expandImportFilePaths'));
+if (fs.existsSync(backendCtl)) {
+  const ctl2 = fs.readFileSync(backendCtl, 'utf8');
+  ok('backend catalog lists canvas_import_files', ctl2.includes('canvas_import_files'));
+}
+
 console.log('assert-mcp-surface done');

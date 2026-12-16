@@ -24,12 +24,27 @@ let stopped = true;
 let handles: McpBridgeHandles | null = null;
 const idempotency = createIdempotencyStore();
 
+async function reregister(): Promise<void> {
+    if (stopped || !handles || !getToken()) return;
+    try {
+        const res = await requestBase<{ success?: boolean; connectionId?: string }>("/api", "/mcp/bridge/register", {
+            method: "POST",
+            body: JSON.stringify({ canvasId: handles.canvasId, canEdit: handles.canEdit }),
+        });
+        connectionId = String(res?.connectionId || "");
+    } catch {
+        connectionId = "";
+    }
+}
+
 async function tick(): Promise<void> {
     if (stopped || !handles || !getToken()) return;
     try {
+        if (!connectionId) await reregister();
+        if (!connectionId) return;
         const res = await requestBase<{ success?: boolean; calls?: PendingCall[] }>(
             "/api",
-            `/mcp/bridge/poll?connectionId=${encodeURIComponent(connectionId)}&canvasId=${encodeURIComponent(handles.canvasId)}`,
+            `/mcp/bridge/poll?connectionId=${encodeURIComponent(connectionId)}&canvasId=${encodeURIComponent(handles.canvasId)}`,,
             { method: "GET" },
         );
         const calls = Array.isArray(res?.calls) ? res.calls : [];
@@ -37,7 +52,7 @@ async function tick(): Promise<void> {
             await runOne(call);
         }
     } catch {
-        /* gateway down — retry quietly */
+        connectionId = "";
     } finally {
         if (!stopped) timer = setTimeout(() => void tick(), 800);
     }
@@ -101,19 +116,12 @@ export async function startMcpBridge(next: McpBridgeHandles): Promise<void> {
     handles = next;
     stopped = false;
     idempotency.clear();
+    connectionId = "";
     if (!getToken()) return;
-    try {
-        const res = await requestBase<{ success?: boolean; connectionId?: string }>("/api", "/mcp/bridge/register", {
-            method: "POST",
-            body: JSON.stringify({ canvasId: next.canvasId, canEdit: next.canEdit }),
-        });
-        connectionId = String(res?.connectionId || "");
-        if (!connectionId) return;
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(() => void tick(), 200);
-    } catch {
-        /* MCP optional */
-    }
+    await reregister();
+    if (!connectionId) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => void tick(), 200);
 }
 
 export function stopMcpBridge(): void {
