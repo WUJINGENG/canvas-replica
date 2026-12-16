@@ -44,7 +44,7 @@ async function tick(): Promise<void> {
         if (!connectionId) return;
         const res = await requestBase<{ success?: boolean; calls?: PendingCall[] }>(
             "/api",
-            `/mcp/bridge/poll?connectionId=${encodeURIComponent(connectionId)}&canvasId=${encodeURIComponent(handles.canvasId)}`,,
+            `/mcp/bridge/poll?connectionId=${encodeURIComponent(connectionId)}&canvasId=${encodeURIComponent(handles.canvasId)}`,
             { method: "GET" },
         );
         const calls = Array.isArray(res?.calls) ? res.calls : [];
@@ -119,7 +119,6 @@ export async function startMcpBridge(next: McpBridgeHandles): Promise<void> {
     connectionId = "";
     if (!getToken()) return;
     await reregister();
-    if (!connectionId) return;
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => void tick(), 200);
 }
