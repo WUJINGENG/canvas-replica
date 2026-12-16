@@ -114,15 +114,17 @@ div.editor.canvas-director-workspace>aside.canvas-agent-panel.director-agent-pan
 .agent-files b{min-width:0;overflow:hidden;font-size:8.5px;font-weight:550;text-overflow:ellipsis;white-space:nowrap}
 .agent-files button{width:16px;height:16px;padding:0;border:0;border-radius:5px;background:transparent;color:var(--ink-faint);cursor:pointer}
 .agent-files button:hover{background:color-mix(in srgb,var(--danger) 10%,transparent);color:var(--danger)}
-.agent-canvas-node-references{display:flex;align-items:center;gap:5px;padding:3px 1px 7px;overflow-x:auto;scrollbar-width:none}
+.agent-canvas-node-references{display:flex;align-items:center;gap:6px;padding:4px 2px 7px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 .agent-canvas-node-references::-webkit-scrollbar{display:none}
-.agent-canvas-node-references>span{max-width:176px;height:29px;display:flex;flex:0 0 auto;align-items:center;gap:6px;padding:3px 5px 3px 3px;border:1px solid color-mix(in srgb,var(--accent) 18%,var(--line));border-radius:9px;background:color-mix(in srgb,var(--accent) 6%,var(--solid));box-sizing:border-box}
-.agent-canvas-node-references i{width:21px;height:21px;display:grid;flex:0 0 21px;overflow:hidden;place-items:center;border-radius:6px;background:color-mix(in srgb,var(--accent) 10%,var(--control-hover));color:var(--accent);font-style:normal}
+/* 对标 DXOS 画布助手引用胶囊（灰底圆角胶囊 + 圆形缩略），去掉蓝边/蓝底/蓝色字标方块 */
+.agent-canvas-node-references>span{position:relative;max-width:210px;height:29px;display:flex;flex:0 0 auto;align-items:center;gap:6px;box-sizing:border-box;padding:3px 10px 3px 3px;border:1px solid color-mix(in srgb,var(--ink) 14%,transparent);border-radius:999px;background:color-mix(in srgb,var(--canvas-param-fill) 88%,transparent);color:var(--ink);box-shadow:0 1px 2px #0f172a0a}
+.agent-canvas-node-references i{width:21px;height:21px;display:grid;flex:0 0 21px;overflow:hidden;place-items:center;border-radius:50%;background:var(--surface-subtle,var(--control-hover));color:var(--ink-soft);font-style:normal}
 .agent-canvas-node-references img,.agent-canvas-node-references video{width:100%;height:100%;display:block;object-fit:cover}
-.agent-canvas-node-references em{font:700 8px/1 var(--font);font-style:normal}
-.agent-canvas-node-references b{min-width:0;overflow:hidden;font-size:10px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
-.agent-canvas-node-references button{width:17px;height:17px;display:grid;flex:0 0 17px;padding:0;place-items:center;border:0;border-radius:5px;background:transparent;color:var(--ink-faint);cursor:pointer}
-.agent-canvas-node-references button:hover{background:color-mix(in srgb,var(--danger) 11%,transparent);color:var(--danger)}
+.agent-canvas-node-references em{font:700 8px/1 var(--font);font-style:normal;color:var(--ink-soft)}
+.agent-canvas-node-references b{min-width:0;overflow:hidden;font-size:10.5px;font-weight:650;text-overflow:ellipsis;white-space:nowrap}
+.agent-canvas-node-references button{position:absolute;top:-5px;right:-5px;width:16px;height:16px;display:grid;padding:0;place-items:center;border:0;border-radius:50%;background:var(--strong);color:var(--strong-text);opacity:0;pointer-events:none;font:600 10px/1 var(--font);cursor:pointer;transform:scale(.84);transition:opacity .12s ease,transform .12s ease,background .12s ease}
+.agent-canvas-node-references>span:hover>button,.agent-canvas-node-references>span:focus-within>button{opacity:1;pointer-events:auto;transform:scale(1)}
+.agent-canvas-node-references button:hover{background:var(--danger)}
 .agent-input-assets{display:flex;align-items:center;gap:6px;min-height:47px;padding:3px 2px 7px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 .agent-input-assets::-webkit-scrollbar{display:none}
 .agent-input-assets article{position:relative;width:42px;height:42px;flex:0 0 42px;overflow:hidden;border:1px solid color-mix(in srgb,var(--ink) 10%,transparent);border-radius:8px;background:var(--control-hover);box-sizing:border-box}
