@@ -1,11 +1,14 @@
 /**
- * 「MCP」侧栏图标 —— 与「新建 API」同一套画法。
+ * 「MCP」侧栏图标 —— 与「新建 API」同一套画法与视觉重量。
  *
- * 【图标库】Phosphor Icons Fill：viewBox "0 0 256 256"、fill="currentColor"、单 path。
- * 与 galleryIcons.ts / newApiIcon.ts（cube）同网格同填充，侧栏 currentColor 上色一致。
+ * 【来源】本仓库已有图标，不是网上另下的：
+ *   src/shared/icons.ts 的 APP_ICONS.EXTENSION
+ *   （生成器 gen-live-icons.mjs 从 DX OS 画布应用活体 DOM 抽出的 Phosphor Fill）。
  *
- * 【这一枚】Phosphor `plugs-connected` Fill（插头相连 = 外部 Agent 经 MCP 接入）。
- * 路径取自 @phosphor-icons/core@2.1.1 assets/fill/plugs-connected-fill.svg。
+ * 【为何换掉 plugs-connected】侧栏其它项（含新建 API 的 cube）是简洁几何块；
+ *   plugs-connected Fill 带四角火花短划，16×16 下显得更碎、更重。
+ *
+ * 【这一枚】Phosphor 几何窗格（EXTENSION），viewBox 0 0 256 256、fill=currentColor、单 path。
  */
 export const MCP_ICON =
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M88.57,35A8,8,0,0,1,103.43,29l8,20A8,8,0,0,1,96.57,55ZM29,103.43l20,8A8,8,0,1,0,55,96.57l-20-8A8,8,0,0,0,29,103.43ZM227,152.57l-20-8A8,8,0,1,0,201,159.43l20,8A8,8,0,0,0,227,152.57ZM159.43,201A8,8,0,0,0,144.57,207l8,20A8,8,0,1,0,167.43,221ZM237.91,18.52a8,8,0,0,0-11.5-.18L174,70.75l-5.38-5.38a32,32,0,0,0-45.28,0L106.14,82.54a4,4,0,0,0,0,5.66l61.7,61.66a4,4,0,0,0,5.66,0l16.74-16.74a32.76,32.76,0,0,0,9.81-22.52,31.82,31.82,0,0,0-9.37-23.17l-5.38-5.37,52.2-52.17A8.22,8.22,0,0,0,237.91,18.52ZM85.64,90.34a8,8,0,0,0-11.49.18,8.22,8.22,0,0,0,.41,11.37L80.67,108,65.34,123.31A31.82,31.82,0,0,0,56,146.47,32.75,32.75,0,0,0,65.77,169l5,4.94L18.49,226.13a8.21,8.21,0,0,0-.61,11.1,8,8,0,0,0,11.72.43L82,185.25l5.37,5.38a32.1,32.1,0,0,0,45.29,0L148,175.31l6.34,6.35a8,8,0,0,0,11.32-11.32Z"/></svg>';
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,16V96H40V56ZM40,112H96v88H40Zm176,88H112V112H216v88Z"/></svg>';
