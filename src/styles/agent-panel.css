@@ -133,6 +133,7 @@ div.editor.canvas-director-workspace>aside.canvas-agent-panel.director-agent-pan
 .agent-input-assets article>button{position:absolute;top:3px;right:3px;width:16px;height:16px;display:grid;padding:0;place-items:center;border:0;border-radius:5px;background:#111419b8;color:#fff;opacity:0;pointer-events:none;font:600 10px/1 var(--font);cursor:pointer;transition:opacity .12s ease,background .12s ease}
 .agent-input-assets article:hover>button{opacity:1;pointer-events:auto}
 .agent-input-assets article>button:hover{background:var(--danger)}
+.agent-input-assets.agent-picked-node-assets article>em{border-radius:50%;padding:0}
 .agent-references{display:flex;align-items:center;gap:6px;padding:4px 2px 7px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 .agent-references::-webkit-scrollbar{display:none}
 .agent-reference-chip{position:relative;min-width:0;max-width:210px;height:29px;display:flex;flex:0 0 auto;align-items:center;gap:6px;box-sizing:border-box;padding:3px 10px 3px 3px;border:1px solid color-mix(in srgb,var(--ink) 14%,transparent);border-radius:999px;background:color-mix(in srgb,var(--canvas-param-fill) 88%,transparent);color:var(--ink);box-shadow:0 1px 2px #0f172a0a}

@@ -41,7 +41,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "../../styles/agent-panel.css";
 import { PromptRichEditor } from "./nodes/prompt/PromptRichEditor";
-import { kindOfPicked, REPORT_ACCEPT } from "./business/upload";
+import { attachmentPreviewUrl, kindOfPicked, REPORT_ACCEPT } from "./business/upload";
 import { AVATAR, CHATS, CHECK, CHEVRON, CLOSE, COPY, FILE, IMAGE, PICK_NODES, PLUS, SEND, STOP, WELCOME } from "./nodes/agentIcons";
 import { extractModelNumber } from "./business/extractModelNumber";
 import type { ReportCanvasUpdate } from "./business/reviewReport";
@@ -53,9 +53,11 @@ import { createThreadStore, mergeThreads } from "./agent/threadStore";
 import { importFiles, type ImportFile } from "./agent/tools/import";
 import { runAgentTurn } from "./agent/orchestrator";
 import { agentProbe, agentStepStream, type ProbeResult } from "./agent/client";
-import { buildSnapshot, snapshotText, titleOfCard, roleOfCard, ROLE_LABEL } from "./agent/snapshot";
+import { buildSnapshot, snapshotText, titleOfCard, ROLE_LABEL } from "./agent/snapshot";
 import { brandOfModel } from "./agent/modelBrand";
 import type { StageAgentApi } from "./agent/stageApi";
+import { lodImageOf } from "./nodes/NodeLod";
+import { businessOf } from "./business/types";
 
 /** 待发送附件 */
 type Attach = ImportFile & { id: string };
@@ -268,6 +270,45 @@ export function AgentPanel({
         const byId = new Map(doc.nodes.map((n) => [n.id, n] as const));
         return refIds.map((id) => byId.get(id)).filter((n): n is NonNullable<typeof n> => !!n);
     }, [refIds, doc.nodes]);
+
+    /**
+     * 框选节点在输入框里的图（标的：缩略图 + 胶囊圆形预览）。
+     * 取图口径与卡片远景一致（lodImageOf）；业务主图/模板图的附件走 attachmentPreviewUrl，
+     * 因为 <img> 带不了 Bearer。没有图时不画字标。
+     */
+    const pickedImageKey = pickedNodes
+        .map((n) => {
+            const direct = lodImageOf(n) ?? "";
+            const att = businessOf(n)?.attachment;
+            return [n.id, direct, att?.path ?? "", att?.mimeType ?? ""].join("\t");
+        })
+        .join("\n");
+    const [pickedAttachUrls, setPickedAttachUrls] = useState<Record<string, string>>({});
+    useEffect(() => {
+        let alive = true;
+        const created: string[] = [];
+        const jobs = pickedImageKey
+            ? pickedImageKey.split("\n").map(async (row) => {
+                  const [id, direct, path, mime] = row.split("\t");
+                  if (!id || direct || !path) return;
+                  if (mime && !mime.startsWith("image/")) return;
+                  if (/\.dxf$/i.test(path)) return;
+                  try {
+                      const url = await attachmentPreviewUrl(path, mime || "image/png");
+                      created.push(url);
+                      if (alive) setPickedAttachUrls((prev) => (prev[id] === url ? prev : { ...prev, [id]: url }));
+                  } catch {
+                      /* 取不到图就保持中性圆，不补字 */
+                  }
+              })
+            : [];
+        void Promise.all(jobs);
+        return () => {
+            alive = false;
+            created.forEach((u) => URL.revokeObjectURL(u));
+        };
+    }, [pickedImageKey]);
+    const pickedImageOf = (n: (typeof pickedNodes)[number]): string => lodImageOf(n) || pickedAttachUrls[n.id] || "";
     /* 框选批次并入（标的 L11835：revision 变了才并；同 id 不重复，追加到末尾）*/
     const lastBatchRev = useRef(nodeSelectionBatch?.revision ?? 0);
     useEffect(() => {
@@ -888,14 +929,29 @@ export function AgentPanel({
                     </div>
                 ) : null}
 
-                {/* 本轮画布节点（标的 .agent-canvas-node-references L12218：缩略/字 + 名 + × 移除节点）*/}
+                {/* 框选节点有图时：输入框上方圆角缩略图 + 左下角序号（标的 .agent-input-assets）*/}
+                {pickedNodes.some((n) => pickedImageOf(n)) ? (
+                    <div className="agent-input-assets agent-picked-node-assets" aria-label="已框选节点图片">
+                        {pickedNodes
+                            .slice(0, 12)
+                            .filter((n) => pickedImageOf(n))
+                            .map((n, i) => (
+                                <article key={n.id} title={titleOfCard(n)}>
+                                    <img src={pickedImageOf(n)} alt="" />
+                                    <em>{i + 1}</em>
+                                </article>
+                            ))}
+                    </div>
+                ) : null}
+
+                {/* 本轮画布节点（标的 .agent-canvas-node-references：圆形预览 + 名；× 悬停才出现）*/}
                 {pickedNodes.length ? (
                     <div className="agent-canvas-node-references" aria-label="已框选画布节点">
                         {pickedNodes.slice(0, 12).map((n) => {
-                            const thumb = (n.result as { kind?: string; url?: string } | undefined)?.kind === "image" ? (n.result as { url?: string }).url : "";
+                            const thumb = pickedImageOf(n);
                             return (
                                 <span key={n.id} title={titleOfCard(n)}>
-                                    <i>{thumb ? <img src={thumb} alt="" /> : <em>{(ROLE_LABEL[roleOfCard(n)] ?? "点").slice(0, 1)}</em>}</i>
+                                    <i>{thumb ? <img src={thumb} alt="" /> : null}</i>
                                     <b>{titleOfCard(n)}</b>
                                     <button type="button" title="移除节点" onClick={() => setRefIds((prev) => prev.filter((id) => id !== n.id))}>
                                         ×
