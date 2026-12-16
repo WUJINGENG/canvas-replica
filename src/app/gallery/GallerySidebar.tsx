@@ -33,7 +33,7 @@ import { GALLERY_EXTRA_ICONS } from "./galleryExtraIcons";
 import { NEW_API_ICON } from "./newApiIcon";
 import type { CanvasGroup } from "../platform/backend";
 
-export type NavKey = "all" | "assets" | "recent" | "shared" | "trash" | "newApi";
+export type NavKey = "all" | "assets" | "recent" | "shared" | "trash" | "newApi" | "mcp";
 
 export type GallerySidebarProps = {
     version: string;
@@ -226,6 +226,16 @@ export function GallerySidebar({
                     <span className="nav-item-main" {...V}>
                         <i dangerouslySetInnerHTML={{ __html: NEW_API_ICON }} {...V} />
                         <b {...V}>新建 API</b>
+                    </span>
+                </button>
+                <button
+                    type="button"
+                    className={active === "mcp" ? "on" : ""}
+                    onClick={() => onNav("mcp")}
+                    {...V}
+                >
+                    <span className="nav-item-main" {...V}>
+                        <b {...V}>MCP</b>
                     </span>
                 </button>
 

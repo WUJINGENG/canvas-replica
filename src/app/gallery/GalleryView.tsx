@@ -19,6 +19,7 @@ import { V } from "@/shared/scopes";
 import { GallerySidebar, type NavKey } from "./GallerySidebar";
 import { GalleryMain } from "./GalleryMain";
 import { NewSitePage } from "./NewSitePage";
+import { McpSettingsPage } from "./McpSettingsPage";
 import { AssetLibraryPage } from "./AssetLibraryPage";
 import { LoginPage } from "./LoginPage";
 import type { GalleryProject } from "./types";
@@ -170,6 +171,8 @@ export function GalleryView({
                     /* ★ 2026-11-27 双击文件 / 「打开所在画布」：与画布卡同一个打开入口 */
                     onOpenCanvas={onOpenProject}
                 />
+            ) : active === "mcp" ? (
+                <McpSettingsPage />
             ) : active === "newApi" ? (
                 <NewSitePage onDone={() => onNav("all")} />
             ) : active === "trash" ? (

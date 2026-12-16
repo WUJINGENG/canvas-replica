@@ -23,6 +23,8 @@ import { EditorTopBar } from "./EditorTopBar";
 import { EditorTopActions } from "./EditorTopActions";
 import { EditorStage } from "./EditorStage";
 import { AgentPanel } from "./AgentPanel";
+import type { StageAgentApi } from "./agent/stageApi";
+import { startMcpBridge, stopMcpBridge } from "./agent/mcp/bridge";
 import { useCanvasDoc } from "./state/useCanvasDoc";
 import { useCanvasPersistence } from "./state/useCanvasPersistence";
 import type { ReportCanvasUpdate } from "./business/reviewReport";
@@ -119,6 +121,50 @@ export function EditorShell({
      * 只在报告上传时变，其它路径仍以 props 为准（EditorShell 按 canvasId 重挂载，不会串画布）。
      */
     const [identity, setIdentity] = useState({ title, modelNumber, supplier, meta });
+    /** ★ 2026-12-16 EditorStage 上报的画布操作能力，转交 Agent 面板（agent/stageApi.ts）*/
+    const [stageApi, setStageApi] = useState<StageAgentApi | null>(null);
+
+    // MCP：仅注册当前打开画布；ctx 用 ref，避免节点变更导致反复 register
+    const mcpDocRef = useRef(doc);
+    const mcpStageRef = useRef(stageApi);
+    const mcpCanEditRef = useRef(persistence.canEdit);
+    mcpDocRef.current = doc;
+    mcpStageRef.current = stageApi;
+    mcpCanEditRef.current = persistence.canEdit;
+    useEffect(() => {
+        if (!stageApi) {
+            stopMcpBridge();
+            return;
+        }
+        void startMcpBridge({
+            canvasId,
+            canEdit: persistence.canEdit,
+            getCtx: () => ({
+                getNodes: () => mcpDocRef.current.nodes,
+                getConnections: () => mcpDocRef.current.connections,
+                getSelection: () => mcpDocRef.current.selection,
+                canEdit: mcpCanEditRef.current,
+                stage: mcpStageRef.current,
+                patchNodes: (fn) => mcpDocRef.current.setNodes((prev) => fn(prev)),
+            }),
+            historySuspend: () => mcpStageRef.current?.historySuspend(),
+            historyResume: () => mcpStageRef.current?.historyResume(),
+        });
+        return () => stopMcpBridge();
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在舞台就绪 / 画布切换 / 权限变化时重绑
+    }, [stageApi, canvasId, persistence.canEdit]);
+
+    /** ★ Agent 框选画布节点（标的 Ra / Ec）：模式开关 + 交给面板的批次（revision 自增）*/
+    const [nodePicking, setNodePicking] = useState(false);
+    const [pickBatch, setPickBatch] = useState<{ revision: number; ids: string[] } | null>(null);
+    const handleNodesPicked = useCallback((ids: string[]) => {
+        setNodePicking(false);
+        if (ids.length) setPickBatch((prev) => ({ revision: (prev?.revision ?? 0) + 1, ids }));
+    }, []);
+    /* 面板关了 → 框选模式一起退出 */
+    useEffect(() => {
+        if (!agentOpen) setNodePicking(false);
+    }, [agentOpen]);
 
     const persistence = useCanvasPersistence({
         canvasId,
@@ -192,6 +238,9 @@ export function EditorShell({
                     onReportCanvasUpdated={handleReportCanvasUpdated}
                     onOpenCanvas={onOpenCanvas}
                     onOpenAssetLibrary={onOpenAssetLibrary}
+                    onAgentApi={setStageApi}
+                    nodePicking={nodePicking}
+                    onNodesPicked={handleNodesPicked}
                 />
             {/*
               Agent 面板（外壳）—— 源码 L76025 的挂载条件 `Yo.value && C.value && !bi.value`；
@@ -203,7 +252,14 @@ export function EditorShell({
                     onClose={onAgentToggle}
                     doc={doc}
                     canvasId={canvasId}
+                    canvasTitle={identity.title}
+                    /* 只读画布不给任何写工具（画布 Agent 设计 B1）*/
+                    canEdit={persistence.canEdit}
                     onReportCanvasUpdated={handleReportCanvasUpdated}
+                    stageApi={stageApi}
+                    nodePicking={nodePicking}
+                    onPickCanvasNodes={() => setNodePicking((v) => !v)}
+                    nodeSelectionBatch={pickBatch}
                 />
         </div>
     );
