@@ -1,6 +1,12 @@
 /**
  * 画廊「设置 → MCP」—— 本机 MCP 开关与配置复制（对标 Toonflow）
- * token 只在用户点击「复制」时写入剪贴板，不打日志、不落截图文案。
+ *
+ * 【和「新建 API」页的关系】
+ *   外壳同构：`div.gallery-main > header.gallery-head > gallery-title-row / gallery-eyebrow / h1 / gallery-sub`，
+ *   正文复用 `api-site-page` + `api-site-form`（new-site.css 已有 .ghost / .field / .field-actions），
+ *   不再使用未在样式表落地的 gallery-main-head / 裸 button。
+ *
+ * token 只在用户点击「复制配置」时写入剪贴板，不打日志、不落截图文案。
  */
 import { useCallback, useEffect, useState } from "react";
 import { V } from "@/shared/scopes";
@@ -88,18 +94,15 @@ export function McpSettingsPage() {
       setToken(t);
       await refresh();
     }
+    const bridgePath = "D:\\应用盘\\CanvasReplica\\scripts\\mcp-stdio-bridge.mjs";
     const snippet = JSON.stringify(
       {
         mcpServers: {
           "canvas-replica": {
-            url: url,
-            headers: { Authorization: "Bearer " + t },
+            command: "node",
+            args: [bridgePath],
+            env: { MCP_URL: url, MCP_TOKEN: t },
           },
-        },
-        stdio: {
-          command: "node",
-          args: ["scripts/mcp-stdio-bridge.mjs"],
-          env: { MCP_URL: url, MCP_TOKEN: t },
         },
       },
       null,
@@ -114,31 +117,63 @@ export function McpSettingsPage() {
 
   return (
     <div className="gallery-main" {...V}>
-      <header className="gallery-main-head" {...V}>
-        <p className="eyebrow" {...V}>SETTINGS</p>
-        <h1 {...V}>MCP</h1>
-        <p className="subtitle" {...V}>
-          本机网关（仅 127.0.0.1）。外部 Agent 只能操作浏览器当前已打开并注册的画布；高风险写入需二次 confirmToken。
-        </p>
-      </header>
-      <div className="gallery-main-body" style={{ padding: 24, maxWidth: 720 }} {...V}>
-        <p {...V}>状态：{enabled ? "已启用" : "未启用"}{status?.url ? ` · ${status.url}` : ""}</p>
-        <p {...V}>已注册画布：{bridges.length ? bridges.map((b) => b.canvasId).join("、") : "无（请先打开一张画布）"}</p>
-        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 16 }} {...V}>
-          <button type="button" disabled={busy || enabled} onClick={() => void enable()} {...V}>
-            启用
-          </button>
-          <button type="button" disabled={busy || !enabled} onClick={() => void disable()} {...V}>
-            关闭
-          </button>
-          <button type="button" disabled={busy || !enabled} onClick={() => void rotate()} {...V}>
-            轮换 token
-          </button>
-          <button type="button" disabled={busy || !enabled} onClick={() => void copyConfig()} {...V}>
-            复制配置
-          </button>
+      {/* 标题行：与「新建 API」同构，走 .gallery-head 样式 */}
+      <header className="gallery-head" {...V}>
+        <div {...V}>
+          <div className="gallery-title-row" {...V}>
+            <div {...V}>
+              <span className="gallery-eyebrow" {...V}>
+                SETTINGS
+              </span>
+              <h1 {...V}>MCP</h1>
+            </div>
+          </div>
+          <p className="gallery-sub" {...V}>
+            本机网关（仅 127.0.0.1）。外部 Agent 只能操作浏览器当前已打开并注册的画布；高风险写入需二次
+            confirmToken。
+          </p>
         </div>
-        {note ? <p style={{ marginTop: 16 }} {...V}>{note}</p> : null}
+      </header>
+
+      <div className="api-site-page" {...V}>
+        <div className="api-site-form" {...V}>
+          <div className="field" {...V}>
+            <label {...V}>状态</label>
+            <p className="field-hint" style={{ margin: 0 }} {...V}>
+              {enabled ? "已启用" : "未启用"}
+              {status?.url ? ` · ${status.url}` : ""}
+              {status?.hasToken ? " · 已有 token" : ""}
+            </p>
+          </div>
+
+          <div className="field" {...V}>
+            <label {...V}>已注册画布</label>
+            <p className="field-hint" style={{ margin: 0 }} {...V}>
+              {bridges.length ? bridges.map((b) => b.canvasId).join("、") : "无（请先打开一张画布）"}
+            </p>
+          </div>
+
+          <div className="field-actions" {...V}>
+            <button type="button" className="ghost" disabled={busy || enabled} onClick={() => void enable()} {...V}>
+              启用
+            </button>
+            <button type="button" className="ghost" disabled={busy || !enabled} onClick={() => void disable()} {...V}>
+              关闭
+            </button>
+            <button type="button" className="ghost" disabled={busy || !enabled} onClick={() => void rotate()} {...V}>
+              轮换 token
+            </button>
+            <button type="button" className="ghost" disabled={busy || !enabled} onClick={() => void copyConfig()} {...V}>
+              复制配置
+            </button>
+          </div>
+
+          {note ? (
+            <p className="field-hint" {...V}>
+              {note}
+            </p>
+          ) : null}
+        </div>
       </div>
     </div>
   );
