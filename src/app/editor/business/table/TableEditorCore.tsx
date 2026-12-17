@@ -52,7 +52,8 @@ import { splitCopyOf } from "../rowParts";
 import { businessOf, withBusiness } from "../types";
 import { tableRowSourceOf, type TableRowSource } from "./tableRowSource";
 import { resolveSelectionRect, type CellPosition, type SelectionRect } from "./selection-rect";
-import { candidatesFor, enterCompletes, type Vocab } from "./vocab";
+import { type Vocab } from "./vocab";
+import { TableCellEditor } from "./TableCellEditor";
 import { effectiveVocab, hydrateVocabEdits, loadCorpus, subscribeVocabEdits } from "./vocab-store";
 import { fillAfterCellEdit } from "./material-rules";
 import { getMaterialRules, materialRulesSync } from "./material-store";
@@ -420,25 +421,8 @@ export function TableEditorCore({
 
     // ══════════ 编辑态 ══════════
     const [editing, setEditing] = useState<EditState>(null);
-    const editInputRef = useRef<HTMLInputElement | null>(null);
-    /**
-     * 双击落点（caret）只**应用一次**：输入框每次挂载时把光标设到双击处，
-     * 但不能每次渲染都设（那会把用户正在移动的光标拽回去）。
-     * 进编辑/退出编辑时重置（见 editing 变化处）。
-     */
-    const caretAppliedRef = useRef(false);
     const editingRef = useRef<EditState>(null);
     editingRef.current = editing;
-    /** 光标定位只在切格时做一次（value 进依赖会每帧重置光标 —— 源项目实测坑，保留） */
-    useEffect(() => {
-        const element = editInputRef.current;
-        const current = editingRef.current;
-        if (!element || !current) return;
-        const caret = current.caret;
-        const offset = caret === undefined || caret < 0 ? element.value.length : Math.min(caret, element.value.length);
-        element.setSelectionRange(offset, offset);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [editing?.rid, editing?.col]);
 
     const caretOffsetFromPoint = useCallback((clientX: number, clientY: number) => {
         const doc2 = document as Document & {
@@ -491,7 +475,6 @@ export function TableEditorCore({
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps -- 见上方说明：doc/node/rowSource 不进依赖
     }, [rows]);
-    const [suggestIndex, setSuggestIndex] = useState(-1);
 
     // ══════════ 材料字典（首次挂载取一次；模块缓存多处共用）══════════
     useEffect(() => {
@@ -507,10 +490,9 @@ export function TableEditorCore({
      *   写在行上后，提交走 commitTableRows 时整行浅拷贝会把它带到真身，天然不漂移。
      */
     const commitCell = useCallback(
-        (overrideValue?: string) => {
+        (typed: string) => {
             if (!editing) return;
             const rules = materialRulesSync() ?? [];
-            const typed = typeof overrideValue === "string" ? overrideValue : editing.value;
             const nextRows = rows.map((row) => {
                 if (row.rid !== editing.rid) return row;
                 const c = [...row.c];
@@ -540,8 +522,6 @@ export function TableEditorCore({
             if (readOnly) return;
             const row = rows[rowIndex];
             if (!row) return; // 末尾留白不是数据行
-            /* 每次开始编辑都允许重新应用一次双击落点（否则第二次进编辑光标不会被设）*/
-            caretAppliedRef.current = false;
             setEditing({ rid: row.rid, col: colIndex, value: initialValue, caret });
         },
         [readOnly, rows],
@@ -570,9 +550,9 @@ export function TableEditorCore({
     );
 
     const commitAndMove = useCallback(
-        (rowDelta: number, colDelta: number) => {
+        (value: string, rowDelta: number, colDelta: number) => {
             const current = editing;
-            commitCell();
+            commitCell(value);
             if (!current) return;
             const rowIndex = rows.findIndex((row) => row.rid === current.rid);
             if (rowIndex < 0) return;
@@ -584,6 +564,8 @@ export function TableEditorCore({
         },
         [columns.length, commitCell, editing, focusTable, rows],
     );
+    /** 放弃本次编辑（Esc）：不提交，选区留在原格 */
+    const cancelEdit = useCallback(() => setEditing(null), []);
 
     /**
      * 键盘填充（Excel Ctrl+D 向下 / Ctrl+R 向右）：
@@ -1545,25 +1527,6 @@ export function TableEditorCore({
                                     {columns.map((column, colIndex) => {
                                         const value = row.c[colIndex] ?? "";
                                         const isEditing = editing?.rid === row.rid && editing?.col === colIndex;
-                                        /**
-                                         * 候选词的匹配依据：**光标前的输入前缀**，不是整格原文。
-                                         *
-                                         * ★2026-11-13 修的 bug：双击进编辑时 editing.value 是**该格原有全部内容**
-                                         *   （startEditAt 就是这么设的），拿它当 needle 去匹配会导致：
-                                         *     · rankCandidates 里 `value.trim() === raw.trim()` 直接跳过"自己"
-                                         *     · 其它词几乎不可能包含这整串 → 候选恒为空
-                                         *   实测正是这样：词表 6 列 / 名称 98 词 / isSuggestCol=true，
-                                         *   但 suggestions 永远是 []（用户在 Console 里看到的就是这组值）。
-                                         * 现在取「从行首到光标」作为匹配前缀（还没移动光标时就是原文，
-                                         * 与旧行为一致；一旦开始打字/定位，候选立刻跟着变）。
-                                         */
-                                        const suggestTyped = (() => {
-                                            if (!isEditing) return "";
-                                            const text = String(editing.value ?? "");
-                                            const caret = typeof editing.caret === "number" ? editing.caret : text.length;
-                                            return text.slice(0, Math.max(0, Math.min(caret, text.length)));
-                                        })();
-                                        const suggestions = isEditing ? candidatesFor(vocab, colIndex, suggestTyped) : [];
                                         const selected = inRect(selRect, rowIndex, colIndex);
                                         const marked = inRect(clipboard?.rect ?? null, rowIndex, colIndex);
                                         const fillPrev = fill && fillRef.current ? !(inRect(fill.from, rowIndex, colIndex)) && inRect(fill.preview, rowIndex, colIndex) : false;
@@ -1602,127 +1565,20 @@ export function TableEditorCore({
                                                     if (readOnly) return;
                                                     if (Date.now() < suppressDblRef.current) return;
                                                     startEditAt(rowIndex, colIndex, value, caretOffsetFromPoint(event.clientX, event.clientY));
-                                                    setSuggestIndex(-1);
                                                 }}
                                                 {...V}
                                             >
                                                 {isEditing ? (
-                                                    <div className="review-edit-wrap" {...V}>
-                                                        {/*
-                                                          * ★ 2026-11-20 去掉裸 autoFocus（用户实测：双击单元格画布会跳动）。
-                                                          *
-                                                          * 为什么：autoFocus 由浏览器把聚焦元素滚进视口（scrollIntoView 语义），
-                                                          *   而表格在可缩放画布里，一滚就整块画布跳动 —— 核对时无法接受。
-                                                          * 做法：改为手动 focus({ preventScroll: true })，
-                                                          *   与本文件 L757/L776 的既有写法保持一致（项目已有这个防护惯例）。
-                                                          */}
-                                                        <input
-                                                            ref={(el) => {
-                                                                editInputRef.current = el;
-                                                                if (!el) return;
-                                                                /* 聚焦但不滚动（只在这一元素首次拿到时做）*/
-                                                                if (!caretAppliedRef.current) {
-                                                                    try {
-                                                                        el.focus({ preventScroll: true });
-                                                                    } catch {
-                                                                        /* 忽略：某些浏览器对未挂载元素会抛 */
-                                                                    }
-                                                                }
-                                                                /**
-                                                                 * 把双击落点（caret）真正应用到输入框。
-                                                                 * 不应用的话光标位置由浏览器决定（通常在末尾或全选），
-                                                                 * 而候选词按"光标前的前缀"匹配 → 前缀会是整段原文 → 候选恒为空
-                                                                 * （2026-11-13 排查到的一处确定缺陷）。
-                                                                 * 只在**首次挂载**时设一次，避免每次渲染都重置用户光标。
-                                                                 */
-                                                                if (typeof editing.caret === "number" && !caretAppliedRef.current) {
-                                                                    caretAppliedRef.current = true;
-                                                                    const at = Math.max(0, Math.min(editing.caret, el.value.length));
-                                                                    try {
-                                                                        el.setSelectionRange(at, at);
-                                                                    } catch {
-                                                                        /* 忽略：某些浏览器对隐藏/未聚焦元素会抛 */
-                                                                    }
-                                                                }
-                                                            }}
-                                                            className="review-edit-input"
-                                                            style={{ userSelect: "text", WebkitUserSelect: "text" }}
-                                                            value={editing.value}
-                                                            onMouseDown={(event) => event.stopPropagation()}
-                                                            onChange={(event) => {
-                                                                /* caret 必须跟着更新：候选词按"光标前的输入前缀"匹配，
-                                                                   不同步的话前缀永远停在进编辑时的旧位置（2026-11-13 修）*/
-                                                                setEditing({ ...editing, value: event.target.value, caret: event.target.selectionStart ?? event.target.value.length });
-                                                                setSuggestIndex(-1);
-                                                            }}
-                                                            onBlur={() => commitCell()}
-                                                            onKeyDown={(event) => {
-                                                                if (suggestions.length) {
-                                                                    if (event.key === "ArrowDown") {
-                                                                        event.preventDefault();
-                                                                        setSuggestIndex((c) => (c + 1) % suggestions.length);
-                                                                        return;
-                                                                    }
-                                                                    if (event.key === "ArrowUp") {
-                                                                        event.preventDefault();
-                                                                        setSuggestIndex((c) => (c <= 0 ? suggestions.length - 1 : c - 1));
-                                                                        return;
-                                                                    }
-                                                                    if (event.key === "Enter" || event.key === "Tab") {
-                                                                        const picked = suggestions[suggestIndex] ?? suggestions[0];
-                                                                        /**
-                                                                         * ⚠ `!picked.fallback` 不能少（2026-11-14）：
-                                                                         *   中文输入法一次上屏整词 → 候选走"整词命中回退"，
-                                                                         *   回退第一条常是**以该词开头**的更长词（如打完「环保板材」
-                                                                         *   第一条是「环保板材-15MM」），`enterCompletes` 会判成"前缀扩展"
-                                                                         *   → 用户按回车提交自己打的词，却被顶成别的词。
-                                                                         *   所以：回退候选只有按 ↓/↑ 主动选中（suggestIndex >= 0）才替换。
-                                                                         */
-                                                                        if (picked && (suggestIndex >= 0 || (!picked.fallback && enterCompletes(picked, editing.value)))) {
-                                                                            event.preventDefault();
-                                                                            commitCell(picked.v);
-                                                                            return;
-                                                                        }
-                                                                    }
-                                                                }
-                                                                if (event.key === "Enter") {
-                                                                    event.preventDefault();
-                                                                    commitAndMove(1, 0);
-                                                                    return;
-                                                                }
-                                                                if (event.key === "Tab") {
-                                                                    event.preventDefault();
-                                                                    commitAndMove(0, event.shiftKey ? -1 : 1);
-                                                                    return;
-                                                                }
-                                                                if (event.key === "Escape") {
-                                                                    event.preventDefault();
-                                                                    event.stopPropagation();
-                                                                    setEditing(null);
-                                                                }
-                                                            }}
-                                                            {...V}
-                                                        />
-                                                        {suggestions.length ? (
-                                                            <div className="review-suggest-pop" onMouseDown={(event) => event.stopPropagation()} {...V}>
-                                                                {suggestions.map((item, index) => (
-                                                                    <button
-                                                                        type="button"
-                                                                        key={item.v}
-                                                                        className={index === suggestIndex ? "on" : ""}
-                                                                        onMouseDown={(event) => {
-                                                                            event.preventDefault();
-                                                                            event.stopPropagation();
-                                                                            commitCell(item.v);
-                                                                        }}
-                                                                        {...V}
-                                                                    >
-                                                                        {item.v}
-                                                                    </button>
-                                                                ))}
-                                                            </div>
-                                                        ) : null}
-                                                    </div>
+                                                    <TableCellEditor
+                                                        key={`${row.rid}:${colIndex}`}
+                                                        initialValue={editing.value}
+                                                        caret={editing.caret}
+                                                        vocab={vocab}
+                                                        col={colIndex}
+                                                        onCommit={commitCell}
+                                                        onCommitMove={commitAndMove}
+                                                        onCancel={cancelEdit}
+                                                    />
                                                 ) : (
                                                     <span className="review-cell-value" {...V}>
                                                         {value || <span className="review-cell-dash" {...V}>-</span>}
