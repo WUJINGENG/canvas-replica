@@ -433,6 +433,22 @@ export function AgentPanel({
         return () => clearTimeout(t);
     }, [copiedId]);
 
+    /* 「模型」列表按网关分组。
+       ★ 必须放在下面的 early return（if (!open) return null）之前：
+         面板关闭时提前返回，若 hook 在其后，打开面板时 hooks 数量变化 →
+         React 抛 "Rendered more hooks than during the previous render" → 整页白屏（2026-12-17 回归）。 */
+    const dockModels = modelDockTab === "text" ? allModels : visionModels;
+    const dockGroups = useMemo(() => {
+        const map = new Map<string, DockModel[]>();
+        for (const m of dockModels) {
+            const key = m.providerName || m.providerId || "网关";
+            const list = map.get(key) || [];
+            list.push(m);
+            map.set(key, list);
+        }
+        return [...map.entries()].map(([name, models]) => ({ name, models }));
+    }, [dockModels]);
+
     if (!open) return null;
 
     /* ══════ 线程操作（标的 C / Ge / vt / Je）══════ */
@@ -728,20 +744,9 @@ export function AgentPanel({
     const textModelName = textModelOption?.name || textModel;
     const textBrand = brandOfModel(textModel);
     const visionModelOption = visionModels.find((m) => m.id === visionModel && (!visionProviderId || m.providerId === visionProviderId));
-    const dockModels = modelDockTab === "text" ? allModels : visionModels;
     const dockProviderId = modelDockTab === "text" ? textProviderId : visionProviderId;
     const dockValue = modelDockTab === "text" ? textModel : visionModel;
     const dockName = (modelDockTab === "text" ? textModelName : visionModelOption?.name || visionModel) || "未配置模型";
-    const dockGroups = useMemo(() => {
-        const map = new Map<string, DockModel[]>();
-        for (const m of dockModels) {
-            const key = m.providerName || m.providerId || "网关";
-            const list = map.get(key) || [];
-            list.push(m);
-            map.set(key, list);
-        }
-        return [...map.entries()].map(([name, models]) => ({ name, models }));
-    }, [dockModels]);
     const chooseDockModel = (m: DockModel) => {
         setModelPopOpen(false);
         void (modelDockTab === "text" ? chooseTextModel(m.id, m.providerId) : chooseVisionModel(m.id, m.providerId));

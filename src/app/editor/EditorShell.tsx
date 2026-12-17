@@ -23,6 +23,7 @@ import { EditorTopBar } from "./EditorTopBar";
 import { EditorTopActions } from "./EditorTopActions";
 import { EditorStage } from "./EditorStage";
 import { AgentPanel } from "./AgentPanel";
+import { ErrorBoundary } from "./view/ErrorBoundary";
 import type { StageAgentApi } from "./agent/stageApi";
 import { startMcpBridge, stopMcpBridge } from "./agent/mcp/bridge";
 import { useCanvasDoc } from "./state/useCanvasDoc";
@@ -256,6 +257,7 @@ export function EditorShell({
               复刻版无"画布文档存在"判据（C.value 常真），只按 agentOpen 渲染。
               `.editor` 是 flex row（CSS：flex-direction:row）→ 面板作为 stage 的兄弟节点占 420px。
             */}
+            <ErrorBoundary label="画布助手">
             <AgentPanel
                     open={agentOpen}
                     onClose={onAgentToggle}
@@ -270,6 +272,7 @@ export function EditorShell({
                     onPickCanvasNodes={() => setNodePicking((v) => !v)}
                     nodeSelectionBatch={pickBatch}
                 />
+            </ErrorBoundary>
         </div>
     );
 }
