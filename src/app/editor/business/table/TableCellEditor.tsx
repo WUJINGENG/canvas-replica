@@ -13,6 +13,10 @@
  *   · ↑/↓ 选候选；Enter/Tab 只有主动选中或「前缀扩展」才采用候选（回退候选不自动采用）
  *   · Enter = 提交并下移；Tab = 提交并左右移；Esc = 放弃本次编辑；失焦 = 提交
  *   · 编辑态粘贴交给浏览器原生（插入到光标处）—— 由内核容器的 onPaste 判 editing 放行，这里不拦
+ *
+ * ★ 一次编辑只结束一次（doneRef）：Enter/Tab 提交后内核把焦点交回表格，输入框随即失焦 ——
+ *   原来失焦又提交一遍（同一格写两次画布，100 行时多卡约 300ms）；Esc 之后的失焦也不许再提交。
+ *   提交 / 取消 / 点候选 / 失焦，谁先到算谁，其余全部忽略。
  */
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { V } from "@/shared/scopes";
@@ -38,6 +42,13 @@ function TableCellEditorImpl({ initialValue, caret: initialCaret, vocab, col, on
     const [caret, setCaret] = useState<number | undefined>(initialCaret);
     const [suggestIndex, setSuggestIndex] = useState(-1);
     const inputRef = useRef<HTMLInputElement | null>(null);
+    const doneRef = useRef(false);
+    /** 结束本次编辑（只认第一次）*/
+    const finish = (end: () => void) => {
+        if (doneRef.current) return;
+        doneRef.current = true;
+        end();
+    };
 
     /* 挂载时：聚焦（不滚动）+ 把双击落点应用一次 */
     useEffect(() => {
@@ -79,7 +90,7 @@ function TableCellEditorImpl({ initialValue, caret: initialCaret, vocab, col, on
                     setCaret(event.target.selectionStart ?? event.target.value.length);
                     setSuggestIndex(-1);
                 }}
-                onBlur={() => onCommit(value)}
+                onBlur={() => finish(() => onCommit(value))}
                 onKeyDown={(event) => {
                     if (suggestions.length) {
                         if (event.key === "ArrowDown") {
@@ -97,25 +108,25 @@ function TableCellEditorImpl({ initialValue, caret: initialCaret, vocab, col, on
                             /* 回退候选（fallback）只有按 ↓/↑ 主动选中才替换（2026-11-14 口径）*/
                             if (picked && (suggestIndex >= 0 || (!picked.fallback && enterCompletes(picked, value)))) {
                                 event.preventDefault();
-                                onCommit(picked.v);
+                                finish(() => onCommit(picked.v));
                                 return;
                             }
                         }
                     }
                     if (event.key === "Enter") {
                         event.preventDefault();
-                        onCommitMove(value, 1, 0);
+                        finish(() => onCommitMove(value, 1, 0));
                         return;
                     }
                     if (event.key === "Tab") {
                         event.preventDefault();
-                        onCommitMove(value, 0, event.shiftKey ? -1 : 1);
+                        finish(() => onCommitMove(value, 0, event.shiftKey ? -1 : 1));
                         return;
                     }
                     if (event.key === "Escape") {
                         event.preventDefault();
                         event.stopPropagation();
-                        onCancel();
+                        finish(onCancel);
                     }
                 }}
                 {...V}
@@ -130,7 +141,7 @@ function TableCellEditorImpl({ initialValue, caret: initialCaret, vocab, col, on
                             onMouseDown={(event) => {
                                 event.preventDefault();
                                 event.stopPropagation();
-                                onCommit(item.v);
+                                finish(() => onCommit(item.v));
                             }}
                             {...V}
                         >
