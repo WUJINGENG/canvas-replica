@@ -110,18 +110,6 @@ export function useCanvasPersistence(input: CanvasPersistenceInput): CanvasPersi
             } catch {
                 /* 诊断自身出错不影响保存 */
             }
-            /* ⚠ 临时诊断：先本地序列化一次，失败时好对照 */
-            let diagJson = "";
-            try {
-                diagJson = JSON.stringify(body);
-                const bad = diagFindLoneSurrogate(body);
-                if (bad.length) {
-                    console.warn("[保存诊断] 坏字符 " + bad.length + " 处（前3）:");
-                    for (const b of bad.slice(0, 3)) console.warn("  " + b.path + " | " + b.code + " | " + b.around);
-                }
-            } catch (e) {
-                console.warn("[保存诊断] 本地序列化失败:", (e as Error).message);
-            }
             try {
                 const { revision } = await getBackend().saveCanvas(body);
                 const next = Number(revision);
@@ -155,7 +143,14 @@ export function useCanvasPersistence(input: CanvasPersistenceInput): CanvasPersi
                     }
                     setLastError("画布已被其它窗口修改：正在用最新版本重试保存");
                 } else {
-                    /* ⚠ 临时诊断：失败时看 body 是否可能被后端判为非法 JSON */
+                    /* ⚠ 临时诊断：失败时看 body 是否可能被后端判为非法 JSON。
+                       ★ 2026-12-17 只在失败时序列化（原来每次保存都把整份画布 stringify 一遍，白白占主线程）*/
+                    let diagJson = "";
+                    try {
+                        diagJson = JSON.stringify(body);
+                    } catch (e) {
+                        console.warn("[保存诊断] 本地序列化失败:", (e as Error).message);
+                    }
                     console.warn(
                         "[保存诊断] 保存失败:", (error as Error).message,
                         "| body长度=" + diagJson.length,

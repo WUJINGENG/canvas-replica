@@ -20,10 +20,10 @@
  * 【行身份 rid】暂不进数据（用户 2026-11-06：先不定）。
  *   将来按下标派生即可（源项目 `ridOfTaskRow(fileKey, i)` 就是这么来的）。
  */
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 
 import { V } from "@/shared/scopes";
-import { useBodyDoc } from "../../nodes/BodyContext";
+import { useBodyDocLite } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 // 编辑内核：核对表专属（源项目 table-editor-view 全量移植）—— 不再套多维表格 TableGrid
 import { TableEditorCore } from "../table/TableEditorCore";
@@ -40,7 +40,9 @@ import { runViewOf } from "../run";
 import { RunBadge, RunOverlay } from "../panel/RunChrome";
 
 export function ReviewNode({ node }: NodeBodyProps) {
-    const doc = useBodyDoc();
+    /* ★ 2026-12-17 轻量上下文：别的卡改动不再让核对表重渲染（渲染里读图的只有上游识别进度，
+       它随连线 / recognizeState 变化，这两样都在轻量 doc 的依赖里）*/
+    const doc = useBodyDocLite();
     const editable = doc.editable(node.id);
     const cfg = tableConfigOf(node);
     const linkedRowIds = useLinkedRowIds(doc, node, reviewRowSource);
@@ -85,6 +87,41 @@ export function ReviewNode({ node }: NodeBodyProps) {
         });
     }, [cfg.columns, doc, node.id]);
 
+    /**
+     * 提交（方案 C）：内核把编辑后的整表行上报，这里用**纯函数**一次算出整张画布
+     * （本节点 + 上游真身），再 setNodes 一次 —— 没有"先写本地再补真身"的中间态。
+     * ★ 2026-12-17 useCallback：内核是 memo 组件，回调引用稳定它才能跳过重渲染。
+     */
+    const onCommitRows = useCallback(
+        (rows: Parameters<typeof commitTableRows>[2], patch?: Record<string, unknown>) =>
+            doc.patchNodes?.((prev) => commitTableRows(prev, node.id, rows, patch)),
+        [doc, node.id],
+    );
+    /**
+     * 行选中变化 → 让画布高亮"这行的来源"（图片卡据此在图上亮出文字框）。
+     *
+     * ★ 2026-11-21 语义扩成"选中变化"（用户定甲：highlightedRid 为唯一真相）：
+     *   · rowIndex = 数字 → 选中了这一行（进入核对模式）
+     *   · rowIndex = null → 选中被清空/多选（**退出核对模式**）
+     *
+     * ⚠ 用 highlightRid 的"设值"语义，不要用 toggle（null = 清空，与"再点同一行"是两条路径）。
+     */
+    const onRowClick = useCallback(
+        (rowIndex: number | null) => {
+            /* null = 退出核对（清空画布高亮）*/
+            if (rowIndex === null) {
+                doc.highlightRid?.("");
+                return;
+            }
+            const card = tableConfigOf(node).rowCards[rowIndex];
+            if (!card) return;
+            /* 溯源到真身（可能上面还有别的表）：真身行 id 就是高亮身份 */
+            const owner = resolveTrueOwner(doc.allNodes(), { nodeId: node.id, rowId: card.rid });
+            doc.highlightRid?.(owner.rowId);
+        },
+        [doc, node],
+    );
+
     return (
         <div className={["table-node", editable ? "" : "table-passive"].filter(Boolean).join(" ")} {...V}>
             {/* 标题栏：结构照标的表格卡（图标 + 标题 + 行列摘要）；右侧「放大」= 全屏显式入口
@@ -123,40 +160,8 @@ export function ReviewNode({ node }: NodeBodyProps) {
                 node={node}
                 variant="card"
                 linkedRowIds={linkedRowIds}
-                /**
-                 * 提交（方案 C）：内核把编辑后的整表行上报，这里用**纯函数**一次算出整张画布
-                 * （本节点 + 上游真身），再 setNodes 一次 —— 没有"先写本地再补真身"的中间态。
-                 */
-                onCommitRows={(rows, patch) =>
-                    doc.patchNodes?.((prev) => commitTableRows(prev, node.id, rows, patch))
-                }
-                /**
-                 * 行选中变化 → 让画布高亮"这行的来源"（图片卡据此在图上亮出文字框）。
-                 *
-                 * ★ 2026-11-21 语义扩成"选中变化"（用户定甲：highlightedRid 为唯一真相）：
-                 *   · rowIndex = 数字 → 选中了这一行（进入核对模式）
-                 *   · rowIndex = null → 选中被清空/多选（**退出核对模式**）
-                 *
-                 * 为什么 null 也要处理：表格里取消选中（Esc / 点别处 / 删行后清空）时，
-                 *   若不上报 null，画布会一直挂着高亮 + 放大窗 —— 表格里早就没选中了。
-                 *   这就是用户问的「选中行取消后，是不是也就退出核对模式」的正解。
-                 *
-                 * ⚠ 用 highlightRid 的"设值"语义，不要用 toggle：
-                 *   highlightRid 内部是 `prev === rid ? null : rid`（画布侧 toggle），
-                 *   这里传 null 表示清空，与"再点同一行"是两条不同路径，不会互相抵消。
-                 */
-                onRowClick={(rowIndex) => {
-                    /* null = 退出核对（清空画布高亮）*/
-                    if (rowIndex === null) {
-                        doc.highlightRid?.("");
-                        return;
-                    }
-                    const card = tableConfigOf(node).rowCards[rowIndex];
-                    if (!card) return;
-                    /* 溯源到真身（可能上面还有别的表）：真身行 id 就是高亮身份 */
-                    const owner = resolveTrueOwner(doc.allNodes(), { nodeId: node.id, rowId: card.rid });
-                    doc.highlightRid?.(owner.rowId);
-                }}
+                onCommitRows={onCommitRows}
+                onRowClick={onRowClick}
             />
             ) : (
                 // 低缩放：只读预览；核对表 12 列要全显示，所以把预览列上限放到 12

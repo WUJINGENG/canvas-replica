@@ -37,13 +37,13 @@
  * 【样式】视觉基线 = 标的 .table-node-grid 既有 35 条规则（根类同名吃到）；
  *   增量只加 .review-table-* 类，颜色全走令牌。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { rowHeightOf } from "./tableMetrics";
 import { createPortal } from "react-dom";
 
 import { V } from "@/shared/scopes";
 import type { NodeModel } from "../../nodes/nodeModel";
-import { useBodyDoc } from "../../nodes/BodyContext";
+import { useBodyDocLite } from "../../nodes/BodyContext";
 import { columnWidth, protocolParamsOf } from "../../nodes/table/tableModel";
 import { beginResizeDrag } from "../../interaction/tableResize";
 import type { ReviewRow } from "../reviewRows";
@@ -101,7 +101,14 @@ type ClipboardMark = { rect: SelectionRect; mode: "copy" | "cut" } | null;
 type FillRects = { from: SelectionRect; preview: SelectionRect };
 type FillState = FillRects | null;
 
-export function TableEditorCore({
+/**
+ * ★ 2026-12-17 记忆化 + 轻量上下文：内核渲染里只读 editable（随 editableEpoch 更新），
+ *   读图（allNodes）都在事件 / effect 里 —— 所以用 useBodyDocLite，别的卡改动不再牵动表格重渲染。
+ *   卡片层传进来的回调都已 useCallback，node 不变就整块跳过。
+ */
+export const TableEditorCore = memo(TableEditorCoreImpl);
+
+function TableEditorCoreImpl({
     node,
     source,
     variant = "card",
@@ -142,7 +149,7 @@ export function TableEditorCore({
     /** 不传就按 nodeType 选；两种表格卡走同一内核，只是数据源不同 */
     const rowSource = source ?? tableRowSourceOf(node);
     if (!rowSource) throw new Error(`表格内核：节点类型 "${node.nodeType}" 没有对应的数据源`);
-    const doc = useBodyDoc();
+    const doc = useBodyDocLite();
     const editable = doc.editable(node.id);
     const readOnly = !editable;
 
@@ -275,6 +282,12 @@ export function TableEditorCore({
     }, []);
 
     const selRect = useMemo(() => resolveSelectionRect(anchor, selEnd, null), [anchor, selEnd]);
+    const selRectRef = useRef(selRect);
+    selRectRef.current = selRect;
+    /** 填充柄悬停判定：mousemove 只记坐标，下一帧量一次（见容器 onMouseMove）*/
+    const hoverPtRef = useRef<{ x: number; y: number } | null>(null);
+    const hoverRafRef = useRef(0);
+    useEffect(() => () => cancelAnimationFrame(hoverRafRef.current), []);
 
     /** 统一入口：设矩形选区（行列范围自动夹到数据区内） */
     const setRect = useCallback(
@@ -855,6 +868,19 @@ export function TableEditorCore({
     const [fill, setFill] = useState<FillState>(null);
     const fillRef = useRef<FillState>(null);
     fillRef.current = fill;
+    /** 下一帧量一次：鼠标是否靠近选区（或填充预览）右下角 */
+    const measureFillCorner = () => {
+        hoverRafRef.current = 0;
+        const pt = hoverPtRef.current;
+        const sel = selRectRef.current;
+        const wrap = tableWrapRef.current;
+        if (!pt || !sel || !wrap) return;
+        const rect = fillRef.current?.preview ?? sel;
+        const cell = wrap.querySelector(`td[data-cell="${rect.r2}:${rect.c2}"]`) as HTMLElement | null;
+        if (!cell) return;
+        const cr = cell.getBoundingClientRect();
+        setNearFillCorner(Math.abs(pt.x - cr.right) <= 12 && Math.abs(pt.y - cr.bottom) <= 12);
+    };
 
     /** 数值 / 日期识别（序列用；认不出就退化成复制） */
     const parseNum = (s: string): number | null => {
@@ -1388,15 +1414,16 @@ export function TableEditorCore({
              */
             onMouseMove={(event) => {
                 if (!selRect) return;
-                const wrap = tableWrapRef.current;
-                if (!wrap) return;
-                const rect = fill?.preview ?? selRect;
-                const cell = wrap.querySelector(`td[data-cell="${rect.r2}:${rect.c2}"]`) as HTMLElement | null;
-                if (!cell) return;
-                const cr = cell.getBoundingClientRect();
-                setNearFillCorner(Math.abs(event.clientX - cr.right) <= 12 && Math.abs(event.clientY - cr.bottom) <= 12);
+                /* ★ 2026-12-17 每帧最多量一次（mousemove 一秒几十次，每次 querySelector + 布局读取）*/
+                hoverPtRef.current = { x: event.clientX, y: event.clientY };
+                if (hoverRafRef.current) return;
+                hoverRafRef.current = requestAnimationFrame(measureFillCorner);
             }}
-            onMouseLeave={() => setNearFillCorner(false)}
+            onMouseLeave={() => {
+                cancelAnimationFrame(hoverRafRef.current);
+                hoverRafRef.current = 0;
+                setNearFillCorner(false);
+            }}
             onKeyDown={(event) => {
                 if (handleTableKey(event)) {
                     event.preventDefault();

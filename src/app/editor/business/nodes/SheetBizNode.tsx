@@ -10,10 +10,10 @@
  * 与核对表共用同一个编辑内核（TableEditorCore）—— 只是数据源不同（sheetRowSource），
  * 所以选区/粘贴/撤销/填充/候选词/材料补全**手感天然一致**。
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { V } from "@/shared/scopes";
-import { useBodyDoc } from "../../nodes/BodyContext";
+import { useBodyDocLite } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 import { TableEditorCore } from "../table/TableEditorCore";
 import { sheetRowSource } from "../table/sheetRowSource";
@@ -30,7 +30,8 @@ import { hasReviewColumns, seedReviewTable } from "../reviewTable";
 
 
 export function SheetBizNode({ node }: NodeBodyProps) {
-    const doc = useBodyDoc();
+    /* ★ 2026-12-17 轻量上下文：渲染里不读图（读图都在回调里），别的卡改动不再牵动用料表 */
+    const doc = useBodyDocLite();
     /*
      * ★ 2026-11-20 判据分工（对齐标的三判据，用户实测"按钮要放大才能点"查出）：
      *   · editable   = 缩放门（标的 x1）→ **只管表格格内编辑**（L196 的 table-passive
@@ -40,7 +41,7 @@ export function SheetBizNode({ node }: NodeBodyProps) {
      */
     const editable = doc.editable(node.id);
     const canOperate = doc.canEdit;
-    const rows = sheetRowSource.rowsOf(node);
+    const rows = useMemo(() => sheetRowSource.rowsOf(node), [node]);
     const linkedRowIds = useLinkedRowIds(doc, node, sheetRowSource);
     const cfg = tableConfigOf(node);
 
