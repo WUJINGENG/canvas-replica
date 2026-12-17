@@ -50,6 +50,7 @@ import type { ReviewRow } from "../reviewRows";
 import { ridOfUserRow, newUserRow } from "../../nodes/table/tableModel";
 import { splitCopyOf } from "../rowParts";
 import { businessOf, withBusiness } from "../types";
+import { commitTableRows } from "../flow/commit";
 import { tableRowSourceOf, type TableRowSource } from "./tableRowSource";
 import { resolveSelectionRect, type CellPosition, type SelectionRect } from "./selection-rect";
 import { type Vocab } from "./vocab";
@@ -115,7 +116,6 @@ function TableEditorCoreImpl({
     rootClassName,
     onRowClick,
     onAfterCommit,
-    onCommitRows,
     linkedRowIds,
 }: {
     node: NodeModel;
@@ -136,15 +136,6 @@ function TableEditorCoreImpl({
      * 内核不关心回写规则 —— 只负责在**数据真的写下去之后**通知一次。
      */
     onAfterCommit?: (previous: ReviewRow[], next: ReviewRow[]) => void;
-    /**
-     * 提交行（方案 C）：给了它，内核**不再自己写节点**，
-     * 而是把"编辑后的整表行"上报给卡片层 —— 由 flow/commit 一次性算出整张画布
-     * （本节点 + 上游真身），再 setNodes 一次。
-     *
-     * 为什么这样：编辑一行可能同时要改"本表"和"上游真身"，
-     * 分两次命令式写入会有中间不一致态，也无法纯函数断言。
-     */
-    onCommitRows?: (rows: ReviewRow[], patch?: Record<string, unknown>) => void;
 }) {
     /** 不传就按 nodeType 选；两种表格卡走同一内核，只是数据源不同 */
     const rowSource = source ?? tableRowSourceOf(node);
@@ -164,17 +155,25 @@ function TableEditorCoreImpl({
     const columns = rowSource.columns;
 
     // ══════════ 写库：一切数据改动经这里（快照→落库，可撤可重做）══════════
+    /**
+     * ★ 2026-12-17 提交的唯一出口（内核自己负责，卡片 / 全屏不再各写各的）：
+     *   flow/commit.commitTableRows 一次算出整张画布（本表 + 上游真身 + 源头追加），再 setNodes 一次。
+     *   以前只有卡片传了 onCommitRows 走这条路；全屏面板没传，退回 rowSource.commitRows 只写本表 ——
+     *   用料表在全屏里改的值不回写核对表 / 源头（实测确认），下次上游重算就被冲掉。
+     */
+    const writeRows = useCallback(
+        (next: ReviewRow[]) => {
+            if (doc.patchNodes) doc.patchNodes((prev) => commitTableRows(prev, node.id, next));
+            else doc.updateNode(node.id, (cur) => rowSource.commitRows(cur, next));
+        },
+        [doc, node.id, rowSource],
+    );
     const commitRows = useCallback(
         (next: ReviewRow[]) => {
-            if (onCommitRows) {
-                // 上报：卡片层用 flow/commit 一次算完（本表 + 上游真身）后 setNodes
-                onCommitRows(next);
-            } else {
-                doc.updateNode(node.id, (cur) => rowSource.commitRows(cur, next));
-            }
+            writeRows(next);
             onAfterCommit?.(rows, next);
         },
-        [doc, node.id, rowSource, onAfterCommit, onCommitRows, rows],
+        [writeRows, onAfterCommit, rows],
     );
     /**
      * 表内撤销/重做栈（组件内存，不写文档 —— Excel 语义：编辑栈归表格）。
@@ -194,7 +193,7 @@ function TableEditorCoreImpl({
      * 追加一行空行（用户口径 2026-11-10：新建的表没有上游时也要能人工编辑）。
      * 照标的 w8(t)：rows.push(columns.map(()=>""))。
      * · 号由 newUserRow 在**出生地**发（tableModel 纪律：别处不许自己拼 {rid,c}）
-     * · 走 commitWithHistory → 自动进撤销栈、自动触发 onCommitRows（用料表回写核对表、
+     * · 走 commitWithHistory → 自动进撤销栈、自动经 commitTableRows 回写真身（用料表回写核对表、
      *   连体同步都靠它），不需要额外接线
      */
     const appendEmptyRow = useCallback(() => {
@@ -524,16 +523,11 @@ function TableEditorCoreImpl({
             /** 编辑提交也进撤销栈（Excel：改一格撤得回一格 —— 与粘贴/填充同纪律） */
             historyRef.current = [...historyRef.current.slice(-49), rows];
             futureRef.current = [];
-            if (onCommitRows) {
-                // 上报（同 commitRows 的口径）：一次算出整张画布
-                onCommitRows(nextRows);
-            } else {
-                doc.updateNode(node.id, (cur) => rowSource.commitRows(cur, nextRows));
-            }
+            writeRows(nextRows);
             onAfterCommit?.(rows, nextRows);
             setEditing(null);
         },
-        [columns.length, doc, editing, node.id, rows, rowSource, onAfterCommit, onCommitRows],
+        [columns.length, editing, rows, writeRows, onAfterCommit],
     );
 
     const startEditAt = useCallback(
@@ -1166,7 +1160,7 @@ function TableEditorCoreImpl({
         (rids: readonly string[]) => {
             const doomed = new Set(rids.map((r) => String(r ?? "")).filter(Boolean));
             if (!doomed.size) return;
-            /* ① 本表删掉（走 commitWithHistory：进撤销栈 + 触发 onCommitRows）*/
+            /* ① 本表删掉（走 commitWithHistory：进撤销栈 + 经 commitTableRows 回写真身）*/
             commitWithHistory(rows.filter((row) => !doomed.has(row.rid)));
 
             /*

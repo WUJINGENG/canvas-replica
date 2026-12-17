@@ -27,7 +27,7 @@ import { useBodyDocLite } from "../../nodes/BodyContext";
 import type { NodeBodyProps } from "../../nodes/bodyRegistry";
 // 编辑内核：核对表专属（源项目 table-editor-view 全量移植）—— 不再套多维表格 TableGrid
 import { TableEditorCore } from "../table/TableEditorCore";
-import { commitTableRows, resolveTrueOwner } from "../flow/commit";
+import { resolveTrueOwner } from "../flow/commit";
 import { useLinkedRowIds } from "../table/useLinkedRowIds";
 import { reviewRowSource } from "../table/reviewRowSource";
 import { upstreamImageIdOf } from "../flow/queries";
@@ -87,16 +87,6 @@ export function ReviewNode({ node }: NodeBodyProps) {
         });
     }, [cfg.columns, doc, node.id]);
 
-    /**
-     * 提交（方案 C）：内核把编辑后的整表行上报，这里用**纯函数**一次算出整张画布
-     * （本节点 + 上游真身），再 setNodes 一次 —— 没有"先写本地再补真身"的中间态。
-     * ★ 2026-12-17 useCallback：内核是 memo 组件，回调引用稳定它才能跳过重渲染。
-     */
-    const onCommitRows = useCallback(
-        (rows: Parameters<typeof commitTableRows>[2], patch?: Record<string, unknown>) =>
-            doc.patchNodes?.((prev) => commitTableRows(prev, node.id, rows, patch)),
-        [doc, node.id],
-    );
     /**
      * 行选中变化 → 让画布高亮"这行的来源"（图片卡据此在图上亮出文字框）。
      *
@@ -160,7 +150,6 @@ export function ReviewNode({ node }: NodeBodyProps) {
                 node={node}
                 variant="card"
                 linkedRowIds={linkedRowIds}
-                onCommitRows={onCommitRows}
                 onRowClick={onRowClick}
             />
             ) : (

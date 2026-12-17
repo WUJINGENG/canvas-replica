@@ -52,7 +52,7 @@ export function columnIndexOf(columns: readonly string[], column: unknown): numb
 
 /** 工作视图的行（与 TableEditorCore 的 rowSource.rowsOf 同一读法）*/
 const rowsOf = (node: NodeModel): ReviewRow[] => (tableRowSourceOf(node)?.rowsOf(node) ?? []).map((r) => ({ ...r, c: r.c.slice() }));
-/** 提交口（唯一）：与表格编辑器的 onCommitRows 同一个函数 */
+/** 提交口（唯一）：与表格编辑器（TableEditorCore.writeRows）同一个函数 */
 const commit = (nodes: readonly NodeModel[], tableId: string, rows: readonly ReviewRow[]): NodeModel[] => commitTableRows(nodes, tableId, rows);
 
 /** 行快照（返回给模型看的形状）*/
