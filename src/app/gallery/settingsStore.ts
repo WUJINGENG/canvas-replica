@@ -1,13 +1,10 @@
 /**
- * API 站点的数据层 —— 内存 + localStorage（本轮只做界面，不接线）。
+ * API 站点的本地缓存 —— 内存 + localStorage。
  *
- * 【字段来源】标的真实存储 `data/providers.json`（已读）：
- *   id / name / base_url / api_key / protocol / models[{model, name, caps[]}] / enabled / sort
- *
- * 【将来接线点】服务端 index.ts（已核对行号）：
- *   GET  /api/providers L2425 · POST /api/providers L2594
- *   POST /api/providers/:id/enabled L2642 · DELETE /api/providers/:id L2646
- *   GET  /api/canvas/engines L3866（画布读引擎列表）
+ * ★ 2026-12-17：网关真相在后端 user_ai_providers（密钥只在服务端）。
+ *   本层只缓存 name / base_url / protocol / models，便于「新建 API」表单回显，
+ *   以及把曾存过的站点 import 到服务端（同 URL 不覆盖 Key）。
+ *   保存成功后应清空 api_key 字段，避免明文留在浏览器。
  */
 import { useSyncExternalStore } from "react";
 

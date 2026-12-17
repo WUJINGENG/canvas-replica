@@ -46,6 +46,7 @@ import { AVATAR, CHATS, CHECK, CHEVRON, CLOSE, COPY, FILE, IMAGE, PICK_NODES, PL
 import { extractModelNumber } from "./business/extractModelNumber";
 import type { ReportCanvasUpdate } from "./business/reviewReport";
 import { getBackend, requestBase, type AiModelOption } from "../platform/backend";
+import { getSettingsSnapshot, saveSite } from "../gallery/settingsStore";
 import type { CanvasDocState } from "./state/useCanvasDoc";
 import type { AgentActivity, AgentConfirmation, AgentInteractionMode, AgentMessage, AgentThread } from "./agent/types";
 import { loadThreads, removeThread, saveThreads, threadTitleOf, upsertThread } from "./agent/threads";
@@ -179,13 +180,16 @@ export function AgentPanel({
     const [pending, setPending] = useState<AgentConfirmation | null>(null);
     const [modelNumber, setModelNumber] = useState("");
 
-    /* ── 模型（识别用视觉模型保持原有选择；Agent 用文本模型）── */
-    const [visionModels, setVisionModels] = useState<AiModelOption[]>([]);
+    /* ── 模型（按网关分组；选中时带 providerId，不覆盖其他网关）── */
+    type DockModel = AiModelOption & { providerId: string; providerName: string };
+    const [visionModels, setVisionModels] = useState<DockModel[]>([]);
     const [visionModel, setVisionModel] = useState("");
-    /** 上游全部模型（对话模型可选任意一个；识别模型只列 vision）*/
-    const [allModels, setAllModels] = useState<AiModelOption[]>([]);
-    /** 画布助手实际用的对话模型 = 后端 buildModelMetaForUser(use:'text') 口径：text_model，没配回退 vision_model */
+    const [visionProviderId, setVisionProviderId] = useState("");
+    /** 各网关汇总后的模型（对话可选全部；识别只列 vision）*/
+    const [allModels, setAllModels] = useState<DockModel[]>([]);
+    /** 画布助手实际用的对话模型 = 后端 buildModelMetaForUser(use:'text') 口径 */
     const [textModel, setTextModel] = useState("");
+    const [textProviderId, setTextProviderId] = useState("");
     /** 「模型」折叠区（标的「参数」开关 Re）*/
     const [modelDockOpen, setModelDockOpen] = useState(false);
     const [modelDockTab, setModelDockTab] = useState<"text" | "vision">("text");
@@ -208,20 +212,73 @@ export function AgentPanel({
     const messagesRef = useRef(messages);
     messagesRef.current = messages;
 
-    /* ── 打开时：拉视觉模型列表 + 检测文本模型是否支持工具（用户 2026-12-16 定：P0 自动检测）── */
+    /* ── 打开时：导入本地网关 → 拉各网关模型 → 检测当前对话模型是否支持工具 ── */
     useEffect(() => {
         if (!open) return;
         let alive = true;
         (async () => {
             try {
+                const localSites = getSettingsSnapshot().sites;
+                if (localSites.length) {
+                    try {
+                        await getBackend().importLocalAiProviders(
+                            localSites.map((s) => ({
+                                name: s.name,
+                                base_url: s.base_url,
+                                api_key: s.api_key,
+                                protocol: s.protocol,
+                                enabled: s.enabled,
+                                models: s.models,
+                            })),
+                        );
+                        // 导入后清掉本地明文 Key（服务端已有密文）
+                        for (const s of localSites) {
+                            if (s.api_key) saveSite({ ...s, api_key: "" });
+                        }
+                    } catch {
+                        /* 导入失败不阻断：仍用服务端已有网关 */
+                    }
+                }
                 const cfg = await getBackend().getAiConfig();
-                const list = await getBackend().listAiModels();
+                const providers = (await getBackend().listAiProviders()).filter((p) => p.enabled !== false);
                 if (!alive) return;
-                const vision = list.filter((m) => m.kind === "vision");
-                setAllModels(list);
-                setVisionModels(vision);
-                setVisionModel(vision.find((m) => m.id === cfg.vision_model)?.id ?? vision[0]?.id ?? "");
+                setTextProviderId(cfg.text_provider_id || "");
+                setVisionProviderId(cfg.vision_provider_id || "");
                 setTextModel(cfg.text_model || cfg.vision_model || "");
+                setVisionModel(cfg.vision_model || "");
+
+                const collected: DockModel[] = [];
+                await Promise.all(
+                    providers.map(async (p) => {
+                        try {
+                            const list = await getBackend().listAiModels({ providerId: p.id });
+                            for (const m of list) {
+                                collected.push({ ...m, providerId: p.id, providerName: p.name });
+                            }
+                        } catch {
+                            // 上游失败时退回该网关已存的 models 缓存
+                            for (const sm of p.models || []) {
+                                const id = sm.model;
+                                if (!id) continue;
+                                const caps = sm.caps || [];
+                                const kind = caps.includes("image") ? "vision" : "text";
+                                collected.push({ id, name: sm.name || id, kind, providerId: p.id, providerName: p.name });
+                            }
+                        }
+                    }),
+                );
+                if (!alive) return;
+                // 同一网关内按 id 去重
+                const seen = new Set<string>();
+                const uniq = collected.filter((m) => {
+                    const key = m.providerId + "::" + m.id;
+                    if (seen.has(key)) return false;
+                    seen.add(key);
+                    return true;
+                });
+                setAllModels(uniq);
+                setVisionModels(uniq.filter((m) => m.kind === "vision"));
+                // 若当前选用不在列表里，保持原 id（用户仍看得到 pill 上的名字）
             } catch {
                 /* 未登录 / 未配置 Key：保持空列表 */
             }
@@ -445,21 +502,23 @@ export function AgentPanel({
             .catch((e) => setProbe({ supportsTools: false, reason: e instanceof Error ? e.message : String(e) }));
     };
 
-    /** 识别模型选中即保存（识别时后端只读已保存的 vision_model）*/
-    const chooseVisionModel = async (id: string) => {
+    /** 识别模型选中即保存（带所属网关；不改其他网关）*/
+    const chooseVisionModel = async (id: string, providerId: string) => {
         setVisionModel(id);
+        setVisionProviderId(providerId);
         try {
             const cfg = await getBackend().getAiConfig();
             await getBackend().saveAiConfig({
                 vision_model: id,
                 text_model: cfg.text_model || id,
-                api_base_url: cfg.api_base_url,
                 temperature: cfg.temperature,
                 max_tokens: cfg.max_tokens,
+                vision_provider_id: providerId,
+                text_provider_id: cfg.text_provider_id || (cfg.text_model ? undefined : providerId),
             });
-            /* 原来没配对话模型时，后端会回退到识别模型 → 画布助手的模型也跟着变 */
             if (!cfg.text_model) {
                 setTextModel(id);
+                setTextProviderId(providerId);
                 reprobe();
             }
         } catch {
@@ -467,17 +526,19 @@ export function AgentPanel({
         }
     };
 
-    /** 对话模型选中即保存（画布助手 /agent/step 读已保存的 text_model；vision_model 原样带回）*/
-    const chooseTextModel = async (id: string) => {
+    /** 对话模型选中即保存（带所属网关；画布助手走该网关的 Key）*/
+    const chooseTextModel = async (id: string, providerId: string) => {
         setTextModel(id);
+        setTextProviderId(providerId);
         try {
             const cfg = await getBackend().getAiConfig();
             await getBackend().saveAiConfig({
                 vision_model: cfg.vision_model,
                 text_model: id,
-                api_base_url: cfg.api_base_url,
                 temperature: cfg.temperature,
                 max_tokens: cfg.max_tokens,
+                text_provider_id: providerId,
+                vision_provider_id: cfg.vision_provider_id,
             });
             reprobe();
         } catch {
@@ -663,16 +724,27 @@ export function AgentPanel({
               : "我在，继续你的想法。"
           : "从一个想法开始";
     /** header 头像 / 副标题跟随画布助手实际用的对话模型 */
-    const textModelOption = allModels.find((m) => m.id === textModel);
+    const textModelOption = allModels.find((m) => m.id === textModel && (!textProviderId || m.providerId === textProviderId));
     const textModelName = textModelOption?.name || textModel;
     const textBrand = brandOfModel(textModel);
-    const visionModelOption = visionModels.find((m) => m.id === visionModel);
+    const visionModelOption = visionModels.find((m) => m.id === visionModel && (!visionProviderId || m.providerId === visionProviderId));
     const dockModels = modelDockTab === "text" ? allModels : visionModels;
+    const dockProviderId = modelDockTab === "text" ? textProviderId : visionProviderId;
     const dockValue = modelDockTab === "text" ? textModel : visionModel;
     const dockName = (modelDockTab === "text" ? textModelName : visionModelOption?.name || visionModel) || "未配置模型";
-    const chooseDockModel = (id: string) => {
+    const dockGroups = useMemo(() => {
+        const map = new Map<string, DockModel[]>();
+        for (const m of dockModels) {
+            const key = m.providerName || m.providerId || "网关";
+            const list = map.get(key) || [];
+            list.push(m);
+            map.set(key, list);
+        }
+        return [...map.entries()].map(([name, models]) => ({ name, models }));
+    }, [dockModels]);
+    const chooseDockModel = (m: DockModel) => {
         setModelPopOpen(false);
-        void (modelDockTab === "text" ? chooseTextModel(id) : chooseVisionModel(id));
+        void (modelDockTab === "text" ? chooseTextModel(m.id, m.providerId) : chooseVisionModel(m.id, m.providerId));
     };
     const copyAnswer = (id: string, text: string) => {
         void navigator.clipboard?.writeText(text).then(
@@ -1103,20 +1175,32 @@ export function AgentPanel({
                                         <div className="np-pop np-model-pop" role="listbox" aria-label={modelDockTab === "text" ? "对话模型" : "识别模型"}>
                                             <div className="np-pop-title">{modelDockTab === "text" ? "对话模型" : "识别模型"}</div>
                                             <div className="np-choice-list">
-                                                {dockModels.map((m) => (
-                                                    <button
-                                                        key={m.id}
-                                                        type="button"
-                                                        role="option"
-                                                        aria-selected={m.id === dockValue}
-                                                        className={m.id === dockValue ? "on" : undefined}
-                                                        title={m.id}
-                                                        onClick={() => chooseDockModel(m.id)}
-                                                    >
-                                                        <ModelBrandIcon modelId={m.id} />
-                                                        <span>{m.name || m.id}</span>
-                                                    </button>
-                                                ))}
+                                                {dockGroups.length === 0 ? (
+                                                    <div className="np-choice-empty">还没有可用模型。请先在「新建 API」添加网关。</div>
+                                                ) : (
+                                                    dockGroups.map((g) => (
+                                                        <div key={g.name} className="np-choice-group">
+                                                            <div className="np-choice-group-title">{g.name}</div>
+                                                            {g.models.map((m) => {
+                                                                const selected = m.id === dockValue && m.providerId === dockProviderId;
+                                                                return (
+                                                                    <button
+                                                                        key={m.providerId + "::" + m.id}
+                                                                        type="button"
+                                                                        role="option"
+                                                                        aria-selected={selected}
+                                                                        className={selected ? "on" : undefined}
+                                                                        title={m.providerName + " · " + m.id}
+                                                                        onClick={() => chooseDockModel(m)}
+                                                                    >
+                                                                        <ModelBrandIcon modelId={m.id} />
+                                                                        <span>{m.name || m.id}</span>
+                                                                    </button>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    ))
+                                                )}
                                             </div>
                                         </div>
                                     ) : null}
@@ -1124,7 +1208,7 @@ export function AgentPanel({
                             </div>
                             <p className="np-hint">
                                 {modelDockTab === "vision"
-                                    ? "识别图纸时使用；选中即保存。"
+                                    ? "识别图纸时使用；按网关分组，选中即保存到对应网关。"
                                     : probe && !probe.supportsTools
                                       ? `当前模型不支持工具调用，只能回答、不能操作画布${probe.reason ? `（${probe.reason}）` : ""}。`
                                       : "画布助手用它理解需求、调用画布工具；选中即保存。"}

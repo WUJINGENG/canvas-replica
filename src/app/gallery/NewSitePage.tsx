@@ -26,15 +26,15 @@
  *   api.quickTest=快速测试 · api.testPlaceholder=输入测试内容…
  *   api.enable=启用 · api.save=保存 · api.cancel=取消
  *
- * 【接线状态（本轮）】
- *   拉取模型 → POST /api/ai/models（后端返回 kind=vision|text，前端映射为 caps）
+ * 【接线状态（2026-12-17 多网关）】
+ *   拉取模型 → POST /api/ai/models（带本页草稿 Base URL + Key；返回 kind=vision|text → caps）
  *   验证协议 → 同样调 /api/ai/models 探活（通即协议可用）
- *   保存     → POST /api/ai/config（vision_model / text_model / api_key / api_base_url）
- *              name 与 protocol 后端没有对应字段，只存本地（settingsStore）
+ *   保存     → POST /api/ai/providers（新建网关；不切换当前正在用的网关）
+ *              本地 settingsStore 只留名称/模型缓存，不再存明文 Key
  *
- * 【字段映射】后端只有两个模型槽位，本页多模型靠 caps 归类：
- *   caps 含 image → 作为 vision_model（识别用）
- *   caps 含 llm   → 作为 text_model（对话用）
+ * 【字段映射】模型列表按 caps 归类展示；真正选用在画布助手「模型」里按网关点选：
+ *   caps 含 image → 可作识别模型
+ *   caps 含 llm   → 可作对话模型
  *
  * 【输入框状态】所有输入框统一用本项目的 focus 样式（--accent 边框 + 13% 光晕），
  *   **不使用**标的的绿色引导态 `.field.guide-focus`（那是协议引导流程的当前焦点，
@@ -80,12 +80,16 @@ export function NewSitePage({ onDone }: { onDone: () => void }) {
   /** 后端 kind → 本页 caps（vision 对应「图像」，text 对应「LLM」） */
   const capsOfKind = (kind: "vision" | "text"): ModelCap[] => (kind === "vision" ? ["image"] : ["llm"]);
 
-  /** 拉取模型：POST /api/ai/models */
+  /** 拉取模型：用本页草稿凭证探上游（尚未保存的新网关） */
   const pullModels = async () => {
+    if (!baseUrl.trim() || !apiKey.trim()) {
+      setNotice("拉取模型前请先填写 Base URL 和 API Key。");
+      return;
+    }
     setBusy("pull");
     setNotice("");
     try {
-      const list = await getBackend().listAiModels();
+      const list = await getBackend().listAiModels({ apiBaseUrl: baseUrl.trim(), apiKey: apiKey.trim() });
       if (!list.length) {
         setNotice("上游没有返回模型。检查 Base URL 与 API Key 是否正确。");
         return;
@@ -105,12 +109,16 @@ export function NewSitePage({ onDone }: { onDone: () => void }) {
     }
   };
 
-  /** 验证协议：同样调 /api/ai/models 探活 */
+  /** 验证协议：同样用本页草稿凭证探活 */
   const verifyProtocol = async () => {
+    if (!baseUrl.trim() || !apiKey.trim()) {
+      setNotice("验证前请先填写 Base URL 和 API Key。");
+      return;
+    }
     setBusy("verify");
     setNotice("");
     try {
-      const list = await getBackend().listAiModels();
+      const list = await getBackend().listAiModels({ apiBaseUrl: baseUrl.trim(), apiKey: apiKey.trim() });
       setNotice(`协议可用：成功读取到 ${list.length} 个模型。`);
     } catch (reason) {
       setNotice(reason instanceof Error ? reason.message : String(reason));
@@ -139,33 +147,28 @@ export function NewSitePage({ onDone }: { onDone: () => void }) {
     }
     // Base URL 必填：留空会把后端已存的地址覆盖成空串，接口直接不可用
     if (!baseUrl.trim()) {
-      setNotice("请填写 Base URL（例如 https://api.deepseek.com/v1）。留空会覆盖后端已存的地址。");
+      setNotice("请填写 Base URL（例如 https://api.xiaomimimo.com/v1）。");
       return;
     }
-    // 后端只有两个模型槽位：识别必须有一个视觉模型
-    const vision = models.find((m) => m.caps.includes("image"));
-    if (!vision) {
-      setNotice("识别需要至少一个视觉模型（分类选「图像」）。可点「拉取模型」自动识别。");
+    if (!apiKey.trim()) {
+      setNotice("请填写 API Key（新建网关必须提供密钥，密钥只保存在服务端）。");
       return;
     }
-    // 文本模型优先选真正的对话模型：后端把 asr/tts/embed/rerank 也归为 text，
-    // 但那些不是对话模型，不能拿来当 text_model（否则对话链路会挂）
-    const TEXT_EXCLUDE = /asr|tts|embed|rerank|voiceclone|speech/i;
-    const textCandidates = models.filter((m) => m.caps.includes("llm") && !TEXT_EXCLUDE.test(m.model));
-    // 没有任何「非语音」文本模型时，回退到视觉模型（视觉模型通常也能对话），
-    // 不要回退到 asr/tts 这类语音专用模型 —— 那样对话链路会挂
-    const text = textCandidates[0] ?? vision;
+    // 模型列表可空：保存网关后可在画布助手里再拉；有列表则一并存到该网关
     setBusy("save");
     setNotice("");
     try {
-      await getBackend().saveAiConfig({
-        vision_model: vision.model,
-        text_model: text.model,
-        api_key: apiKey.trim() || undefined,
+      // ★ 2026-12-17：只新建网关，不调用 saveAiConfig，避免覆盖当前正在用的网关
+      await getBackend().createAiProvider({
+        name: name.trim(),
         api_base_url: baseUrl.trim(),
+        api_key: apiKey.trim(),
+        protocol,
+        enabled,
+        models,
       });
-      // name / protocol 后端没有对应字段，只存本地
-      saveSite({ name, base_url: baseUrl, api_key: apiKey, protocol, enabled, models });
+      // 本地只留展示缓存（不再存明文 Key；Key 已在服务端）
+      saveSite({ name, base_url: baseUrl, api_key: "", protocol, enabled, models });
       onDone();
     } catch (reason) {
       setNotice(reason instanceof Error ? reason.message : String(reason));

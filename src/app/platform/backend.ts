@@ -153,9 +153,9 @@ export type GenerationTask = { id: string; status: "queued" | "running" | "succe
 /* ══════════════ AI 配置（照抄源项目 canvas-api.ts L177-206 与后端 aiController.js） ══════════════ */
 
 /**
- * 用户 AI 配置（后端 user_ai_configs 表口径）
- *   注意：**没有** name / protocol / models 数组 —— 后端只有 vision_model + text_model 两个槽位。
- *   name / protocol 是本项目页面自己的展示字段，只存本地。
+ * 用户 AI 配置（当前选用：模型 + 所属网关）
+ *   ★ 2026-12-17 多网关：text_provider_id / vision_provider_id 指向 user_ai_providers。
+ *   旧字段 api_base_url / has_api_key 仍返回，兼容只读单行配置的旧逻辑。
  */
 export type AiModelConfig = {
     vision_model: string;
@@ -165,6 +165,10 @@ export type AiModelConfig = {
     max_tokens: number;
     /** 是否已保存过 API Key（后端不回传密文，只回这个布尔） */
     has_api_key: boolean;
+    /** 当前对话模型所属网关（可空） */
+    text_provider_id?: string | null;
+    /** 当前识别模型所属网关（可空） */
+    vision_provider_id?: string | null;
 };
 
 /** 后端 /api/ai/models 返回的模型项（kind 由 modelKind.js 判定） */
@@ -177,15 +181,40 @@ export type AiModelOption = {
     maxTokens?: number;
 };
 
-/** 保存 AI 配置的入参（照后端 saveAIConfig 收的字段） */
+/** 一个已保存的模型网关（密钥只在服务端，前端只有 has_api_key） */
+export type AiProvider = {
+    id: string;
+    name: string;
+    api_base_url: string;
+    protocol: string;
+    enabled: boolean;
+    models: { model: string; name?: string; caps?: string[] }[];
+    sort: number;
+    has_api_key: boolean;
+};
+
+/** 保存「当前选用」的入参。选模型时传 provider id，不要传其他网关的 url/key。 */
 export type AiConfigInput = {
     vision_model: string;
     text_model: string;
-    /** 可选：留空则沿用已存密文 */
+    /** 可选：留空则沿用已存密文（旧单行写法） */
     api_key?: string;
-    api_base_url: string;
+    /** 可选：与 text/vision_provider_id 二选一场景下可不传 */
+    api_base_url?: string;
     temperature?: number;
     max_tokens?: number;
+    text_provider_id?: string | null;
+    vision_provider_id?: string | null;
+};
+
+/** 新建网关（不切换当前选用） */
+export type AiProviderInput = {
+    name: string;
+    api_base_url: string;
+    api_key: string;
+    protocol?: string;
+    enabled?: boolean;
+    models?: { model: string; name?: string; caps?: string[] }[];
 };
 
 /* ══════════════ 业务数据契约（照抄源项目） ══════════════ */
@@ -359,10 +388,16 @@ export interface Backend {
 
     /** 读当前用户的 AI 配置（GET /api/ai/config） */
     getAiConfig(): Promise<AiModelConfig>;
-    /** 存 AI 配置（POST /api/ai/config）；api_key 留空沿用已存密文 */
+    /** 存当前选用（POST /api/ai/config）；选模型时带 provider id，不覆盖其他网关 */
     saveAiConfig(input: AiConfigInput): Promise<void>;
     /** 列出上游可用模型（POST /api/ai/models），kind = vision | text */
-    listAiModels(): Promise<AiModelOption[]>;
+    listAiModels(input?: { apiBaseUrl?: string; apiKey?: string; providerId?: string }): Promise<AiModelOption[]>;
+    /** 列出已保存网关（GET /api/ai/providers），不含密钥 */
+    listAiProviders(): Promise<AiProvider[]>;
+    /** 新建网关（POST /api/ai/providers），不切换当前选用 */
+    createAiProvider(input: AiProviderInput): Promise<AiProvider>;
+    /** 把本地曾存的站点导入为网关（同 URL 不改 Key） */
+    importLocalAiProviders(sites: { name?: string; base_url: string; api_key?: string; protocol?: string; enabled?: boolean; models?: { model: string; name?: string; caps?: string[] }[] }[]): Promise<{ created: number; skipped: number; providers: AiProvider[] }>;
 
     /** 按附件相对路径取回原始字节（照抄源项目 canvas-api.ts L339-353） */
     fetchAttachmentBytes(path: string): Promise<Uint8Array>;
@@ -917,9 +952,23 @@ export function createMockBackend(): Backend {
             temperature: 0.3,
             max_tokens: 8000,
             has_api_key: false,
+            text_provider_id: null,
+            vision_provider_id: null,
         }),
         saveAiConfig: async () => {},
         listAiModels: async () => [],
+        listAiProviders: async () => [],
+        createAiProvider: async () => ({
+            id: "mock",
+            name: "",
+            api_base_url: "",
+            protocol: "openai",
+            enabled: true,
+            models: [],
+            sort: 0,
+            has_api_key: false,
+        }),
+        importLocalAiProviders: async () => ({ created: 0, skipped: 0, providers: [] }),
         uploadAttachment: async () => ({ path: "" }),
         uploadReviewReport: async () => {
             throw new Error("演示模式没有评审报告解析");
@@ -1686,7 +1735,7 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
         },
 
         async getAiConfig() {
-            // 后端 routes/api.js L95：GET /ai/config
+            // 后端 routes/api.js：GET /ai/config
             const res = await requestBase<{ data?: AiModelConfig }>("/api", "/ai/config");
             return (
                 res.data ?? {
@@ -1696,12 +1745,14 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
                     temperature: 0.3,
                     max_tokens: 8000,
                     has_api_key: false,
+                    text_provider_id: null,
+                    vision_provider_id: null,
                 }
             );
         },
 
         async saveAiConfig(input: AiConfigInput) {
-            // 后端 routes/api.js L96：POST /ai/config
+            // 后端 routes/api.js：POST /ai/config（选模型带 provider id，不覆盖其他网关）
             await requestBase("/api", "/ai/config", {
                 method: "POST",
                 body: JSON.stringify({
@@ -1711,17 +1762,53 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
                     api_base_url: input.api_base_url,
                     temperature: input.temperature ?? 0.3,
                     max_tokens: input.max_tokens ?? 8000,
+                    text_provider_id: input.text_provider_id,
+                    vision_provider_id: input.vision_provider_id,
                 }),
             });
         },
 
-        async listAiModels() {
-            // 后端 routes/api.js L109：POST /ai/models（不传 key 就用库里已存的）
+        async listAiModels(input) {
+            // 后端 routes/api.js：POST /ai/models；可带 providerId 或草稿凭证
             const res = await requestBase<{ data?: { models?: AiModelOption[] } }>("/api", "/ai/models", {
                 method: "POST",
-                body: JSON.stringify({}),
+                body: JSON.stringify({
+                    apiBaseUrl: input?.apiBaseUrl,
+                    apiKey: input?.apiKey,
+                    providerId: input?.providerId,
+                }),
             });
             return res.data?.models ?? [];
+        },
+
+        async listAiProviders() {
+            const res = await requestBase<{ data?: AiProvider[] }>("/api", "/ai/providers");
+            return Array.isArray(res.data) ? res.data : [];
+        },
+
+        async createAiProvider(input: AiProviderInput) {
+            const res = await requestBase<{ data?: AiProvider }>("/api", "/ai/providers", {
+                method: "POST",
+                body: JSON.stringify({
+                    name: input.name,
+                    api_base_url: input.api_base_url,
+                    api_key: input.api_key,
+                    protocol: input.protocol ?? "openai",
+                    enabled: input.enabled !== false,
+                    models: input.models ?? [],
+                }),
+            });
+            if (!res.data) throw new CanvasApiError("创建网关失败", 500);
+            return res.data;
+        },
+
+        async importLocalAiProviders(sites) {
+            const res = await requestBase<{ data?: { created: number; skipped: number; providers: AiProvider[] } }>(
+                "/api",
+                "/ai/providers/import-local",
+                { method: "POST", body: JSON.stringify({ sites }) },
+            );
+            return res.data ?? { created: 0, skipped: 0, providers: [] };
         },
 
         async fetchAttachmentBytes(path: string) {

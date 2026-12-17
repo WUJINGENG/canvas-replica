@@ -450,6 +450,11 @@ div.editor.canvas-director-workspace>aside.canvas-agent-panel.director-agent-pan
 /* ── ② 本项目补充 ── */
 /* 回答是纯文本（标的是 Markdown 组件），保留模型给的换行 */
 .agent-answer>p.agent-answer-plain{white-space:pre-wrap}
+/* 多网关：模型列表按网关分组（沿用 --canvas-param-* tokens） */
+.agent-preference-settings .np-choice-group{display:flex;flex-direction:column;gap:2px;padding:4px 0}
+.agent-preference-settings .np-choice-group + .np-choice-group{border-top:1px solid var(--canvas-param-border, rgba(127,127,127,.18));margin-top:4px;padding-top:8px}
+.agent-preference-settings .np-choice-group-title{padding:2px 10px 4px;font-size:11px;line-height:1.2;opacity:.62;user-select:none}
+.agent-preference-settings .np-choice-empty{padding:10px 12px;font-size:12px;opacity:.7}
 /* 「模型」折叠区：标的 slot generation-parameters 的外观（.agent-preference-settings.node-params 8a1dc621 规则 +
    .np-pill / .np-pop / .np-choice-list），颜色用本项目已有的 --canvas-param-* tokens。
    本项目列表短、弹层要向上盖住输入区，所以折叠区不做内部滚动（标的 overflow:auto 会把弹层裁掉）。 */
