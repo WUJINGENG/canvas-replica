@@ -1196,6 +1196,8 @@ function TableEditorCoreImpl({
             // 点行=焦点换行不换列；Shift/Ctrl 点选是「扩选/多选」语义，不许动锚点。
             // 不在这里上报 onRowClick（选中变化统一由 selectedRows effect 上报，2026-11-21 口径）
             if (event.shiftKey || event.ctrlKey || event.metaKey) return;
+            // 双击保护（detail>1）：双击进入编辑时不动锚点（拆行组件前就有，原样保留）
+            if (event.detail > 1) return;
             if (anchor && !selectedRows.has(rid)) setAnchor({ row: rowIndex, col: anchor.col });
         },
         rowContextMenu: (event, rid) => {

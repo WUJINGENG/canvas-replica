@@ -38,7 +38,9 @@ const strip = (s: string) =>
 const TSX = "src/app/editor/business/table/TableEditorCore.tsx";
 const CSS = "src/styles/canvas-app.css";
 const tsx = read(TSX);
-const tsxCode = strip(tsx);
+const ROW_TSX = "src/app/editor/business/table/TableEditorRow.tsx";
+/* 2026-12-17 行/格拆到 TableEditorRow（memo 行组件），两处一起查 */
+const tsxCode = strip(tsx) + "\n" + strip(read(ROW_TSX));
 const css = read(CSS);
 
 /* ═══ A 坐标系：offset 系，不再混用 ═══ */
@@ -57,7 +59,7 @@ const css = read(CSS);
 
 /* ═══ B 刷新触发：滚动 + 尺寸 ═══ */
 {
-    ok("B1 有滚动监听", /onScroll=\{\(\) => setScrollTick/.test(tsxCode));
+    ok("B1 有滚动监听", /onScroll=\{\(\) => \{?\s*setScrollTick/.test(tsxCode));
     ok("B2 有 ResizeObserver（拖列宽不触发 window.resize）", /new ResizeObserver/.test(tsxCode));
     ok("B3 handlePos 依赖含 scrollTick", /\}, \[[^\]]*scrollTick[^\]]*\]\)/.test(tsxCode));
     ok("B4 handlePos 依赖含 sizeTick", /\}, \[[^\]]*sizeTick[^\]]*\]\)/.test(tsxCode));
@@ -74,8 +76,8 @@ const css = read(CSS);
 /* ═══ D 悬停才显（用户定乙）═══ */
 {
     ok("D1 有 nearFillCorner 状态", /const \[nearFillCorner, setNearFillCorner\] = useState\(false\)/.test(tsxCode));
-    ok("D2 鼠标移动时判定距离", /Math\.abs\(event\.clientX - cr\.right\) <= 12/.test(tsxCode));
-    ok("D3 鼠标离开容器时隐藏", /onMouseLeave=\{\(\) => setNearFillCorner\(false\)\}/.test(tsxCode));
+    ok("D2 鼠标移动时判定距离", /Math\.abs\((event\.clientX|pt\.x) - cr\.right\) <= 12/.test(tsxCode));
+    ok("D3 鼠标离开容器时隐藏", /onMouseLeave=\{\(\) => (setNearFillCorner\(false\)\}|\{[\s\S]{0,200}?setNearFillCorner\(false\))/.test(tsxCode));
     ok("D4 ★拖动期间强制显示（否则手柄消失就没法拖）", /\{\(nearFillCorner \|\| fill\) && handlePos/.test(tsxCode));
     ok("D5 未选中时不显示", /if \(!selRect\) return;/.test(tsxCode));
 }

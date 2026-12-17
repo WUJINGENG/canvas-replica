@@ -35,6 +35,8 @@ const strip = (s: string) =>
     s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\*.*$/gm, "");
 
 const tsx = strip(read("src/app/editor/business/table/TableEditorCore.tsx"));
+/* 2026-12-17 数据行渲染拆到 TableEditorRow（memo 行组件），行事件经 api 委托回内核的 rowImpl */
+const rowTsx = strip(read("src/app/editor/business/table/TableEditorRow.tsx"));
 
 /*
  * ⚠ 定位必须精确（我第一次写错过）：
@@ -43,12 +45,14 @@ const tsx = strip(read("src/app/editor/business/table/TableEditorCore.tsx"));
  *   所以：数据行 tr 用 key={row.rid} 锚定；行号格必须匹配 `<td ... className="review-row-head"`。
  */
 const trBlock = (() => {
-    const m = tsx.match(/<tr\s+key=\{row\.rid\}[\s\S]*?onContextMenu=\{[\s\S]*?\n\s*\}\}/);
-    return m ? m[0] : "";
+    /* 数据行 <tr> 只把 click 委托给 api.rowClick；职责在内核 rowImpl.rowClick 里 */
+    const tr = rowTsx.match(/<tr\b[\s\S]*?onClick=\{\(event\) => api\.rowClick\([\s\S]*?\}/);
+    const impl = tsx.match(/rowClick: \(event, rowIndex, rid\) => \{[\s\S]*?\n\s*\},/);
+    return tr && impl ? tr[0] + "\n" + impl[0] : "";
 })();
 
 const headBlock = (() => {
-    const m = tsx.match(/<td\s+className="review-row-head"[\s\S]*?\{\.\.\.V\}/);
+    const m = rowTsx.match(/<td\s+className="review-row-head"[\s\S]*?\{\.\.\.V\}/);
     return m ? m[0] : "";
 })();
 
@@ -87,7 +91,7 @@ const headBlock = (() => {
     );
 
     /* 行号格的 mousedown（选行）必须还在 —— 触发点上移不能破坏原职责 */
-    ok("C2 行号格仍有 onMouseDown（选整行）", /onMouseDown=\{\(event\) => handleRowHeadDown/.test(headBlock));
+    ok("C2 行号格仍有 onMouseDown（选整行）", /onMouseDown=\{\(event\) => (handleRowHeadDown|api\.rowHeadDown)/.test(headBlock) && /rowHeadDown: \(event, rid\) => handleRowHeadDown/.test(tsx));
     /* 整行选中的语义仍在：handleRowHeadDown 里 setRect 到最后一列 */
     ok("C3 选中整行的判定仍覆盖全部列", /setRect\([^)]*columns\.length - 1\)/.test(tsx));
 }
