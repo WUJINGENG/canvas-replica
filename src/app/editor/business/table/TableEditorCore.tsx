@@ -53,7 +53,7 @@ import { businessOf, withBusiness } from "../types";
 import { tableRowSourceOf, type TableRowSource } from "./tableRowSource";
 import { resolveSelectionRect, type CellPosition, type SelectionRect } from "./selection-rect";
 import { type Vocab } from "./vocab";
-import { TableCellEditor } from "./TableCellEditor";
+import { TableEditorRow, type TableRowApi } from "./TableEditorRow";
 import { effectiveVocab, hydrateVocabEdits, loadCorpus, subscribeVocabEdits } from "./vocab-store";
 import { fillAfterCellEdit } from "./material-rules";
 import { getMaterialRules, materialRulesSync } from "./material-store";
@@ -147,7 +147,13 @@ export function TableEditorCore({
     const readOnly = !editable;
 
     /** 工作视图：带 rid 的行（读法由 rowSource 决定，内核不关心存在哪） */
-    const rows = useMemo(() => rowSource.rowsOf(node), [rowSource, node]);
+    /**
+     * ★ 2026-12-17 行对象复用：rowsOf 每次都新建行对象 → 一次提交会让全部记忆化行重渲染。
+     *   内容没变的行沿用上一轮的对象（按 rid 比对），只有真改了的行才重画。
+     */
+    const prevRowsRef = useRef<ReviewRow[] | null>(null);
+    const rows = useMemo(() => reuseUnchangedRows(prevRowsRef.current, rowSource.rowsOf(node)), [rowSource, node]);
+    prevRowsRef.current = rows;
     const columns = rowSource.columns;
 
     // ══════════ 写库：一切数据改动经这里（快照→落库，可撤可重做）══════════
@@ -1173,10 +1179,49 @@ export function TableEditorCore({
         [deleteRows, rows],
     );
 
-    // ══════════ 单元格统一外观（唯一出处；数据行/留白共用）══════════
-    const cellProps = (rowIndex: number, colIndex: number) => ({
-        "data-cell": `${rowIndex}:${colIndex}`,
-        onMouseDown: (event: React.MouseEvent<HTMLTableCellElement>) => {
+    // ══════════ 行事件（TableEditorRow 的唯一出口）══════════
+    /**
+     * ★ 2026-12-17 行记忆化：实现每次渲染刷新（读最新 anchor / rows / 选中集），
+     *   但交给行的 rowApi **引用永远不变** —— 否则 memo 行每次都会因"新函数"重渲染。
+     */
+    const rowImpl: TableRowApi = {
+        rowClick: (event, rowIndex, rid) => {
+            // 点行=焦点换行不换列；Shift/Ctrl 点选是「扩选/多选」语义，不许动锚点。
+            // 不在这里上报 onRowClick（选中变化统一由 selectedRows effect 上报，2026-11-21 口径）
+            if (event.shiftKey || event.ctrlKey || event.metaKey) return;
+            if (anchor && !selectedRows.has(rid)) setAnchor({ row: rowIndex, col: anchor.col });
+        },
+        rowContextMenu: (event, rid) => {
+            if (readOnly) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (!selectedRows.has(rid)) {
+                setSelectedRows(new Set([rid]));
+                rowShiftRef.current = rid;
+            }
+            const MENU_W = 200;
+            const MENU_H = 160;
+            const x = Math.min(event.clientX, Math.max(0, window.innerWidth - MENU_W - 8));
+            const y = Math.min(event.clientY, Math.max(0, window.innerHeight - MENU_H - 8));
+            setRowMenu({ x, y, rid });
+        },
+        rowHeadDown: (event, rid) => handleRowHeadDown(event, rid),
+        rowResizeDown: (e, rowIndex, height) => {
+            e.stopPropagation();
+            const grid = (e.currentTarget as HTMLElement).closest(".table-node-grid") as HTMLElement | null;
+            if (!grid) return;
+            beginResizeDrag({
+                gridEl: grid,
+                startClient: e.clientY,
+                axis: "y",
+                startValue: height,
+                clamp: (v) => Math.max(32, Math.min(1200, v)),
+                onMove: (h) => doc.runIntent({ type: "table.setRowHeight", id: node.id, index: rowIndex, height: h }),
+                onEnd: () => {},
+            });
+        },
+        rowResizeReset: (rowIndex) => doc.runIntent({ type: "table.resetSize", id: node.id, kind: "row", index: rowIndex }),
+        cellMouseDown: (event, rowIndex, colIndex) => {
             if (event.button !== 0) return;
             if ((event.target as HTMLElement | null)?.closest("input")) return;
             event.stopPropagation();
@@ -1195,10 +1240,40 @@ export function TableEditorCore({
             }
             focusTable();
         },
-        onMouseEnter: () => {
+        cellMouseEnter: (rowIndex, colIndex) => {
             if (selectingRef.current) setSelEnd({ row: rowIndex, col: colIndex });
         },
-    });
+        cellDoubleClick: (event, rowIndex, colIndex, value) => {
+            if (readOnly) return;
+            if (Date.now() < suppressDblRef.current) return;
+            startEditAt(rowIndex, colIndex, value, caretOffsetFromPoint(event.clientX, event.clientY));
+        },
+        duplicateRow: (rowIndex) => duplicateRow(rowIndex),
+        deleteRow: (rowIndex) => deleteRow(rowIndex),
+        commit: (value) => commitCell(value),
+        commitMove: (value, rowDelta, colDelta) => commitAndMove(value, rowDelta, colDelta),
+        cancel: () => cancelEdit(),
+    };
+    const rowImplRef = useRef(rowImpl);
+    rowImplRef.current = rowImpl;
+    const rowApi = useMemo<TableRowApi>(
+        () => ({
+            rowClick: (...a) => rowImplRef.current.rowClick(...a),
+            rowContextMenu: (...a) => rowImplRef.current.rowContextMenu(...a),
+            rowHeadDown: (...a) => rowImplRef.current.rowHeadDown(...a),
+            rowResizeDown: (...a) => rowImplRef.current.rowResizeDown(...a),
+            rowResizeReset: (...a) => rowImplRef.current.rowResizeReset(...a),
+            cellMouseDown: (...a) => rowImplRef.current.cellMouseDown(...a),
+            cellMouseEnter: (...a) => rowImplRef.current.cellMouseEnter(...a),
+            cellDoubleClick: (...a) => rowImplRef.current.cellDoubleClick(...a),
+            duplicateRow: (...a) => rowImplRef.current.duplicateRow(...a),
+            deleteRow: (...a) => rowImplRef.current.deleteRow(...a),
+            commit: (...a) => rowImplRef.current.commit(...a),
+            commitMove: (...a) => rowImplRef.current.commitMove(...a),
+            cancel: () => rowImplRef.current.cancel(),
+        }),
+        [],
+    );
 
     const widthOf = (i: number) => columnWidth(node, i, false, true);
     /**
@@ -1436,193 +1511,25 @@ export function TableEditorCore({
                             </td>
                         </tr>
                     ) : (
-                        rows.map((row, rowIndex) => {
-                            return (
-                                <tr
-                                    key={row.rid}
-                                    data-rid={row.rid}
-                                    className={selectedRows.has(row.rid) ? "review-row-selected" : linkedRowIds?.has(row.rid) ? "review-row-linked" : ""}
-                                    style={{ height: `${rowHOf(row.c, rowIndex)}px` }}
-                                    onClick={(event) => {
-                                        // 点行=焦点换行不换列；但 Shift/Ctrl 点选是「扩选/多选」语义，不许动锚点
-                                        if (event.shiftKey || event.ctrlKey || event.metaKey) return;
-                                        if (anchor && !selectedRows.has(row.rid)) setAnchor({ row: rowIndex, col: anchor.col });
-                                        /**
-                                         * ★ 2026-11-21 这里**不再**上报"点行"（用户实测反馈）。
-                                         *
-                                         * 原来 `onRowClick` 挂在本 <tr> 上 → 点**任何单元格**都会冒泡上来
-                                         * → 画布高亮 + 放大窗弹出，而那个窗的位置又不够准，
-                                         * 于是「会误导用户，而且点击每个单元格都跳出来会影响用户输入操作」。
-                                         *
-                                         * 现在只保留本行自己的职责（换行不换列），
-                                         * "上报点行"移到**行号格**（见下面 <td className="review-row-head">）：
-                                         * 只有**选中整行**才出放大窗，点单元格完全不打扰输入。
-                                         *
-                                         * 双层击保护（detail>1）仍保留：双击进入编辑时不该动锚点。
-                                         */
-                                        if (event.detail > 1) return;
-                                    }}
-                                    onContextMenu={(event) => {
-                                        if (readOnly) return;
-                                        event.preventDefault();
-                                        event.stopPropagation();
-                                        if (!selectedRows.has(row.rid)) {
-                                            setSelectedRows(new Set([row.rid]));
-                                            rowShiftRef.current = row.rid;
-                                        }
-                                        const MENU_W = 200;
-                                        const MENU_H = 160;
-                                        const x = Math.min(event.clientX, Math.max(0, window.innerWidth - MENU_W - 8));
-                                        const y = Math.min(event.clientY, Math.max(0, window.innerHeight - MENU_H - 8));
-                                        setRowMenu({ x, y, rid: row.rid });
-                                    }}
-                                    {...V}
-                                >
-                                    <td
-                                        className="review-row-head"
-                                        data-row-head=""
-                                        /**
-                                         * ★ 2026-11-21 这里**不再直接**上报点行。
-                                         *
-                                         * 上报已收敛到 `selectedRows` 的 effect（见文件上方）：
-                                         *   行选中的 6 个写入口（行号点选/Ctrl/Shift/右键/删行清空/关菜单清空）
-                                         *   都会经过那一个 effect，一处不漏。
-                                         *
-                                         * 若这里再报一次，会出现"同一行报两次"：
-                                         *   第一次是 click，第二次是 effect 观察到 selectedRows 变化 ——
-                                         *   而画布的 highlightRid 是 toggle 语义，报两次 = 开了又关。
-                                         * 所以行号格的 click 只负责"选整行"（由 handleRowHeadDown 做），
-                                         * 不再自己上报。
-                                         */
-                                        onMouseDown={(event) => handleRowHeadDown(event, row.rid)}
-                                        {...V}
-                                    >
-                                        {rowIndex + 1}
-                                        {editable ? (
-                                            <span
-                                                className="table-row-resize"
-                                                title="拖动调整行高，双击恢复自动"
-                                                onPointerDown={(e) => {
-                                                    e.stopPropagation();
-                                                    const grid = (e.currentTarget as HTMLElement).closest(".table-node-grid") as HTMLElement | null;
-                                                    if (!grid) return;
-                                                    beginResizeDrag({
-                                                        gridEl: grid,
-                                                        startClient: e.clientY,
-                                                        axis: "y",
-                                                        startValue: rowHOf(row.c, rowIndex),
-                                                        clamp: (v) => Math.max(32, Math.min(1200, v)),
-                                                        onMove: (h) => doc.runIntent({ type: "table.setRowHeight", id: node.id, index: rowIndex, height: h }),
-                                                        onEnd: () => {},
-                                                    });
-                                                }}
-                                                onDoubleClick={(e) => {
-                                                    e.stopPropagation();
-                                                    doc.runIntent({ type: "table.resetSize", id: node.id, kind: "row", index: rowIndex });
-                                                }}
-                                                {...V}
-                                            />
-                                        ) : null}
-                                    </td>
-                                    {columns.map((column, colIndex) => {
-                                        const value = row.c[colIndex] ?? "";
-                                        const isEditing = editing?.rid === row.rid && editing?.col === colIndex;
-                                        const selected = inRect(selRect, rowIndex, colIndex);
-                                        const marked = inRect(clipboard?.rect ?? null, rowIndex, colIndex);
-                                        const fillPrev = fill && fillRef.current ? !(inRect(fill.from, rowIndex, colIndex)) && inRect(fill.preview, rowIndex, colIndex) : false;
-                                        return (
-                                            <td
-                                                key={column.key}
-                                                {...cellProps(rowIndex, colIndex)}
-                                                className={[
-                                                    "review-cell",
-                                                    selected ? "review-cell-selected" : "",
-                                                    selected && anchor?.row === rowIndex && anchor?.col === colIndex ? "review-cell-anchor" : "",
-                                                    isEditing ? "review-cell-editing" : "",
-                                                    marked ? "review-cell-mark" : "",
-                                                    fillPrev ? "review-cell-fill" : "",
-                                                ]
-                                                    .filter(Boolean)
-                                                    .join(" ")}
-                                                /**
-                                                 * 选区描边只画**外沿**（Excel 手感：整块一个框，不是每格一个框）。
-                                                 * · 当前选区 / 填充预览：box-shadow 四边（实线，标的蓝）
-                                                 * · 复制来源区：改用 clipboardDashStyle（1px 虚线，最浅令牌，不铺底）
-                                                 *   —— 用户 2026-11-13 反馈原来的 ink35% 2px 实线 + 5% 铺底"太重、
-                                                 *      没对齐令牌"；box-shadow 本身画不出虚线，故换成渐变描边。
-                                                 */
-                                                style={
-                                                    selected
-                                                        ? { boxShadow: selectionEdgeShadow(rowIndex, colIndex, selRect!) }
-                                                        : fillPrev
-                                                          ? { boxShadow: selectionEdgeShadow(rowIndex, colIndex, fill!.preview) }
-                                                          : marked
-                                                            ? clipboardDashStyle(rowIndex, colIndex, clipboard!.rect)
-                                                            : undefined
-                                                }
-                                                title={value}
-                                                onDoubleClick={(event) => {
-                                                    if (readOnly) return;
-                                                    if (Date.now() < suppressDblRef.current) return;
-                                                    startEditAt(rowIndex, colIndex, value, caretOffsetFromPoint(event.clientX, event.clientY));
-                                                }}
-                                                {...V}
-                                            >
-                                                {isEditing ? (
-                                                    <TableCellEditor
-                                                        key={`${row.rid}:${colIndex}`}
-                                                        initialValue={editing.value}
-                                                        caret={editing.caret}
-                                                        vocab={vocab}
-                                                        col={colIndex}
-                                                        onCommit={commitCell}
-                                                        onCommitMove={commitAndMove}
-                                                        onCancel={cancelEdit}
-                                                    />
-                                                ) : (
-                                                    <span className="review-cell-value" {...V}>
-                                                        {value || <span className="review-cell-dash" {...V}>-</span>}
-                                                    </span>
-                                                )}
-                                            </td>
-                                        );
-                                    })}
-                                    <td className="review-actions" {...V}>
-                                        {readOnly ? null : (
-                                            <div className="review-row-btns" {...V}>
-                                                <button
-                                                    type="button"
-                                                    title="复制行"
-                                                    aria-label="复制行"
-                                                    onMouseDown={(event) => event.stopPropagation()}
-                                                    onClick={(event) => {
-                                                        event.stopPropagation();
-                                                        duplicateRow(rowIndex);
-                                                    }}
-                                                    {...V}
-                                                >
-                                                    ⧉
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className="danger"
-                                                    title="删除行"
-                                                    aria-label="删除行"
-                                                    onMouseDown={(event) => event.stopPropagation()}
-                                                    onClick={(event) => {
-                                                        event.stopPropagation();
-                                                        deleteRow(rowIndex);
-                                                    }}
-                                                    {...V}
-                                                >
-                                                    ×
-                                                </button>
-                                            </div>
-                                        )}
-                                    </td>
-                                </tr>
-                            );
-                        })
+                        rows.map((row, rowIndex) => (
+                            <TableEditorRow
+                                key={row.rid}
+                                row={row}
+                                rowIndex={rowIndex}
+                                columns={columns}
+                                height={rowHOf(row.c, rowIndex)}
+                                rowClass={selectedRows.has(row.rid) ? "review-row-selected" : linkedRowIds?.has(row.rid) ? "review-row-linked" : ""}
+                                readOnly={readOnly}
+                                editable={editable}
+                                sel={selRect && rowIndex >= selRect.r1 && rowIndex <= selRect.r2 ? selRect : null}
+                                anchorCol={anchor && anchor.row === rowIndex ? anchor.col : -1}
+                                mark={clipboard && rowIndex >= clipboard.rect.r1 && rowIndex <= clipboard.rect.r2 ? clipboard.rect : null}
+                                fill={fill && rowIndex >= fill.preview.r1 && rowIndex <= fill.preview.r2 ? fill : null}
+                                edit={editing && editing.rid === row.rid ? editing : null}
+                                vocab={editing && editing.rid === row.rid ? vocab : null}
+                                api={rowApi}
+                            />
+                        ))
                     )}
                 </tbody>
             </table>
@@ -1736,58 +1643,18 @@ export function TableEditorCore({
     );
 }
 
-/**
- * 选区外沿描边（Excel 口径）：只给矩形四条外边画线，内部格子不画。
- * @param color 线色（选区=标的蓝；剪贴板来源区=弱化的 ink-soft）
- */
-function selectionEdgeShadow(row: number, col: number, rect: SelectionRect, color = "var(--review-selection)"): string {
-    const parts: string[] = [];
-    if (row === rect.r1) parts.push(`inset 0 2px 0 0 ${color}`);
-    if (row === rect.r2) parts.push(`inset 0 -2px 0 0 ${color}`);
-    if (col === rect.c1) parts.push(`inset 2px 0 0 0 ${color}`);
-    if (col === rect.c2) parts.push(`inset -2px 0 0 0 ${color}`);
-    return parts.join(", ");
+/** 内容相同的行沿用旧对象（行是不可变值；记忆化行据此跳过重渲染）*/
+function reuseUnchangedRows(prev: readonly ReviewRow[] | null, next: ReviewRow[]): ReviewRow[] {
+    if (!prev || !prev.length) return next;
+    const byRid = new Map(prev.map((row) => [row.rid, row]));
+    let reused = 0;
+    const out = next.map((row) => {
+        const old = byRid.get(row.rid);
+        if (old && JSON.stringify(old) === JSON.stringify(row)) {
+            reused += 1;
+            return old;
+        }
+        return row;
+    });
+    return reused ? out : next;
 }
-
-/**
- * 复制来源区的**虚线**外沿（只画矩形四条外边）。
- *
- * 为什么不用 selectionEdgeShadow：box-shadow 画不出虚线，而用户 2026-11-13 反馈
- * 原来的标记"太重、没对齐令牌"（当时是 --ink 35% 的 2px 实线 + 5% 铺底）。
- * 这里改用标的自己的虚线语言（.upload-dropzone / .new-project-tile 都是
- * `1px dashed var(--line)` 那一档），用 repeating-linear-gradient 逐边画：
- *   · 线宽 1px、颜色取最浅的文字令牌 --ink-faint，不铺底色
- *   · 横向边用 90deg 渐变、纵向边用 0deg 渐变，3px 实 / 3px 空 = 虚线节奏
- * 只设 background-image/size/position/repeat，不动 background-color，
- * 因此不会盖掉单元格自身的底色。
- */
-function clipboardDashStyle(row: number, col: number, rect: SelectionRect): React.CSSProperties | undefined {
-    const color = "var(--ink-faint)";
-    /** 虚线段：3px 实 + 3px 空 */
-    const dash = (deg: number) => `repeating-linear-gradient(${deg}, ${color} 0 3px, transparent 3px 6px)`;
-    const images: string[] = [];
-    const sizes: string[] = [];
-    const positions: string[] = [];
-    const push = (img: string, size: string, pos: string) => {
-        images.push(img);
-        sizes.push(size);
-        positions.push(pos);
-    };
-    if (row === rect.r1) push(dash(90), "100% 1px", "0 0");          // 上边
-    if (row === rect.r2) push(dash(90), "100% 1px", "0 100%");       // 下边
-    if (col === rect.c1) push(dash(0), "1px 100%", "0 0");           // 左边
-    if (col === rect.c2) push(dash(0), "1px 100%", "100% 0");        // 右边
-    if (!images.length) return undefined;
-    return {
-        backgroundImage: images.join(", "),
-        backgroundSize: sizes.join(", "),
-        backgroundPosition: positions.join(", "),
-        backgroundRepeat: "no-repeat",
-    };
-}
-
-/**
- * 说明：本内核对**任何具体业务类型零依赖**（不导出某张表的表头、不 import 任何行存储）。
- * 需要"12 列表头"的地方请直接用 `business/reviewRows` 的 REVIEW_HEADERS，
- * 或从 `tableRowSourceOf(node).headers` 取 —— 那两处才是唯一来源。
- */
