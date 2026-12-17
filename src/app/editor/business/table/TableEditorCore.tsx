@@ -37,7 +37,7 @@
  * 【样式】视觉基线 = 标的 .table-node-grid 既有 35 条规则（根类同名吃到）；
  *   增量只加 .review-table-* 类，颜色全走令牌。
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { rowHeightOf } from "./tableMetrics";
 import { createPortal } from "react-dom";
 
@@ -224,22 +224,6 @@ function TableEditorCoreImpl({
     const selectingRef = useRef(false);
     const downPosRef = useRef<{ x: number; y: number } | null>(null);
     const tableWrapRef = useRef<HTMLDivElement | null>(null);
-    /* 联动高亮的行滚进可见区（只滚本表自己的滚动容器，不动画布；按容器的缩放比换算，画布缩放下也准）*/
-    useEffect(() => {
-        const wrap = tableWrapRef.current;
-        if (!wrap || !linkedRowIds?.size) return;
-        const tr = wrap.querySelector<HTMLElement>("tr.review-row-linked");
-        if (!tr) return;
-        const box = wrap.getBoundingClientRect();
-        const scale = wrap.offsetHeight > 0 ? box.height / wrap.offsetHeight : 1;
-        if (!(scale > 0)) return;
-        const head = wrap.querySelector<HTMLElement>("thead")?.offsetHeight ?? 0;
-        const r = tr.getBoundingClientRect();
-        const top = (r.top - box.top) / scale;
-        const bottom = (r.bottom - box.top) / scale;
-        if (top < head) wrap.scrollTop += top - head;
-        else if (bottom > wrap.clientHeight) wrap.scrollTop += bottom - wrap.clientHeight;
-    }, [linkedRowIds]);
     /**
      * ★ 2026-11-20：填充柄重算的两个触发器（原来完全没有 —— 漂移主因②）
      *   · scrollTick：表格内部滚动 → 柄要跟着单元格走
@@ -263,7 +247,10 @@ function TableEditorCoreImpl({
     useEffect(() => {
         const wrap = tableWrapRef.current;
         if (!wrap || typeof ResizeObserver === "undefined") return;
-        const ro = new ResizeObserver(() => setSizeTick((n) => n + 1));
+        const ro = new ResizeObserver(() => {
+            setSizeTick((n) => n + 1);
+            syncRangeRef.current();
+        });
         ro.observe(wrap);
         return () => ro.disconnect();
     }, []);
@@ -1315,6 +1302,84 @@ function TableEditorCoreImpl({
     const totalPx = ROW_HEAD_W + pxW.reduce((a, w) => a + w, 0) + ACTIONS_W;
     const pct = (w: number) => `${((w / totalPx) * 100).toFixed(4)}%`;
 
+    // ══════════ 长表只渲染可见行（★ 2026-12-17 虚拟滚动）══════════
+    /*
+     * 超过 VIRT_MIN_ROWS 行时只渲染「可见区 ± OVERSCAN」的行，上下用两条占位行撑出总高度，
+     * 滚动条长度与原来一致。选区 / 复制粘贴 / Ctrl+A / 填充都按**数据行号**工作，与是否渲染无关；
+     * 正在编辑的那一行始终渲染（滚远了编辑框也不丢）。
+     * 行高 = rowHeightOf（与 tr 的 height 同源）+ 实测边框差 rowExtra。
+     */
+    const theadRef = useRef<HTMLTableSectionElement | null>(null);
+    const virtual = rows.length > VIRT_MIN_ROWS;
+    const [rowExtra, setRowExtra] = useState(0);
+    const rowTops = useMemo(() => {
+        const tops = new Array<number>(rows.length + 1);
+        tops[0] = 0;
+        for (let i = 0; i < rows.length; i++) tops[i + 1] = tops[i] + rowHeightOf(storedRowHeights, i) + rowExtra;
+        return tops;
+    }, [rows.length, storedRowHeights, rowExtra]);
+    const [vRange, setVRange] = useState<readonly [number, number]>(() => [0, VIRT_MIN_ROWS + OVERSCAN_ROWS]);
+    const syncRangeRef = useRef<() => void>(() => {});
+    syncRangeRef.current = () => {
+        if (!virtual) return;
+        const wrap = tableWrapRef.current;
+        if (!wrap) return;
+        const head = theadRef.current?.offsetHeight ?? 0;
+        const top = wrap.scrollTop - head;
+        const bottom = top + (wrap.clientHeight || 800);
+        const a = Math.max(0, upperBound(rowTops, top) - 1 - OVERSCAN_ROWS);
+        const b = Math.min(rows.length, upperBound(rowTops, bottom) + OVERSCAN_ROWS);
+        setVRange((prev) => (prev[0] === a && prev[1] === b ? prev : [a, b]));
+    };
+    useLayoutEffect(() => {
+        syncRangeRef.current();
+    }, [virtual, rowTops]);
+    /* 实测一行真实高度与 rowHeightOf 的差（边框），让占位高度与真实行严丝合缝 */
+    useLayoutEffect(() => {
+        if (!virtual) return;
+        const tr = tableWrapRef.current?.querySelector<HTMLElement>("tr[data-rid]");
+        const cell = tr?.querySelector<HTMLElement>("td[data-cell]");
+        if (!tr || !cell) return;
+        const r = Number(cell.getAttribute("data-cell")!.split(":")[0]);
+        const extra = Math.max(0, Math.min(4, tr.offsetHeight - rowHeightOf(storedRowHeights, r)));
+        setRowExtra((prev) => (prev === extra ? prev : extra));
+    }, [virtual, storedRowHeights]);
+    let vStart = virtual ? Math.min(vRange[0], rows.length) : 0;
+    let vEnd = virtual ? Math.min(vRange[1], rows.length) : rows.length;
+    if (vStart > vEnd) vStart = vEnd;
+    if (virtual && editing) {
+        const ei = rows.findIndex((r) => r.rid === editing.rid);
+        if (ei >= 0) {
+            vStart = Math.min(vStart, ei);
+            vEnd = Math.max(vEnd, ei + 1);
+        }
+    }
+    /* 联动高亮的行滚进可见区（只滚本表自己的滚动容器，不动画布；按容器的缩放比换算，画布缩放下也准）。
+       行已渲染 → 按真实 DOM 量；长表里没渲染的行 → 按行偏移算（scrollTop 系，不受缩放影响）*/
+    useEffect(() => {
+        const wrap = tableWrapRef.current;
+        if (!wrap || !linkedRowIds?.size) return;
+        const head = theadRef.current?.offsetHeight ?? 0;
+        const tr = wrap.querySelector<HTMLElement>("tr.review-row-linked");
+        if (tr) {
+            const box = wrap.getBoundingClientRect();
+            const scale = wrap.offsetHeight > 0 ? box.height / wrap.offsetHeight : 1;
+            if (!(scale > 0)) return;
+            const r = tr.getBoundingClientRect();
+            const top = (r.top - box.top) / scale;
+            const bottom = (r.bottom - box.top) / scale;
+            if (top < head) wrap.scrollTop += top - head;
+            else if (bottom > wrap.clientHeight) wrap.scrollTop += bottom - wrap.clientHeight;
+            return;
+        }
+        const i = rows.findIndex((r) => linkedRowIds.has(r.rid) && !selectedRows.has(r.rid));
+        if (i < 0) return;
+        const top = head + rowTops[i] - wrap.scrollTop;
+        const bottom = top + (rowTops[i + 1] - rowTops[i]);
+        if (top < head) wrap.scrollTop += top - head;
+        else if (bottom > wrap.clientHeight) wrap.scrollTop += bottom - wrap.clientHeight;
+    }, [linkedRowIds]);
+
     /**
      * 填充柄位置：选区（含预览）右下角。
      *
@@ -1338,6 +1403,7 @@ function TableEditorCoreImpl({
         const wrap = tableWrapRef.current;
         if (!wrap) return null;
         const cell = wrap.querySelector(`td[data-cell="${rect.r2}:${rect.c2}"]`) as HTMLElement | null;
+        if (rect.r2 < vStart || rect.r2 >= vEnd) return null; // 长表：右下角那行没渲染（滚远了）→ 不显示柄
         if (!cell) return lastHandlePosRef.current; // 滚出视口：保持上一帧位置，不闪没
         /*
          * offset 系相对 offsetParent。td 的 offsetParent 是最近的定位祖先，
@@ -1357,7 +1423,7 @@ function TableEditorCoreImpl({
         lastHandlePosRef.current = pos;
         return pos;
         /* scrollTick/sizeTick：滚动与容器尺寸变化时重算（原来漏了这两项 = 漂移主因）*/
-    }, [fill, selRect, rows.length, scrollTick, sizeTick]);
+    }, [fill, selRect, rows.length, scrollTick, sizeTick, vStart, vEnd]);
 
     /** 拖动中的填充计数徽标（Excel 的「填充 N 个单元格」反馈 —— 用户此前以为没生效就因缺它） */
     const fillBadgeText = useMemo(() => {
@@ -1401,7 +1467,10 @@ function TableEditorCoreImpl({
              * ★ 2026-11-20：滚动 / 尺寸变化 → 让填充柄重算位置（原来没有任何监听 = 漂移主因②）。
              *   只递增一个数字：handlePos 的依赖含它，值一变就重算（成本仅一次 useMemo）。
              */
-            onScroll={() => setScrollTick((n) => n + 1)}
+            onScroll={() => {
+                setScrollTick((n) => n + 1);
+                syncRangeRef.current(); // 长表：滚到哪渲染到哪
+            }}
             /**
              * ★ 2026-11-20（用户定乙：悬停才显）：鼠标**靠近选区右下角**才显示填充柄，移开隐藏。
              *   判定用屏幕距离（12px 容差），不做 DOM 测量 —— 避免又一次坐标系统混用。
@@ -1473,7 +1542,7 @@ function TableEditorCoreImpl({
                     ))}
                     <col style={{ width: pct(ACTIONS_W) }} {...V} />
                 </colgroup>
-                <thead {...V}>
+                <thead ref={theadRef} {...V}>
                     <tr {...V}>
                         <th className="review-row-head" {...V}>
                             #
@@ -1532,25 +1601,40 @@ function TableEditorCoreImpl({
                             </td>
                         </tr>
                     ) : (
-                        rows.map((row, rowIndex) => (
-                            <TableEditorRow
-                                key={row.rid}
-                                row={row}
-                                rowIndex={rowIndex}
-                                columns={columns}
-                                height={rowHOf(row.c, rowIndex)}
-                                rowClass={selectedRows.has(row.rid) ? "review-row-selected" : linkedRowIds?.has(row.rid) ? "review-row-linked" : ""}
-                                readOnly={readOnly}
-                                editable={editable}
-                                sel={selRect && rowIndex >= selRect.r1 && rowIndex <= selRect.r2 ? selRect : null}
-                                anchorCol={anchor && anchor.row === rowIndex ? anchor.col : -1}
-                                mark={clipboard && rowIndex >= clipboard.rect.r1 && rowIndex <= clipboard.rect.r2 ? clipboard.rect : null}
-                                fill={fill && rowIndex >= fill.preview.r1 && rowIndex <= fill.preview.r2 ? fill : null}
-                                edit={editing && editing.rid === row.rid ? editing : null}
-                                vocab={editing && editing.rid === row.rid ? vocab : null}
-                                api={rowApi}
-                            />
-                        ))
+                        <>
+                        {vStart > 0 ? (
+                            <tr className="review-row-spacer" aria-hidden="true" {...V}>
+                                <td colSpan={columns.length + 2} style={{ height: rowTops[vStart], padding: 0, border: 0 }} {...V} />
+                            </tr>
+                        ) : null}
+                        {rows.slice(vStart, vEnd).map((row, k) => {
+                                const rowIndex = vStart + k;
+                                return (
+                                <TableEditorRow
+                                    key={row.rid}
+                                    row={row}
+                                    rowIndex={rowIndex}
+                                    columns={columns}
+                                    height={rowHOf(row.c, rowIndex)}
+                                    rowClass={selectedRows.has(row.rid) ? "review-row-selected" : linkedRowIds?.has(row.rid) ? "review-row-linked" : ""}
+                                    readOnly={readOnly}
+                                    editable={editable}
+                                    sel={selRect && rowIndex >= selRect.r1 && rowIndex <= selRect.r2 ? selRect : null}
+                                    anchorCol={anchor && anchor.row === rowIndex ? anchor.col : -1}
+                                    mark={clipboard && rowIndex >= clipboard.rect.r1 && rowIndex <= clipboard.rect.r2 ? clipboard.rect : null}
+                                    fill={fill && rowIndex >= fill.preview.r1 && rowIndex <= fill.preview.r2 ? fill : null}
+                                    edit={editing && editing.rid === row.rid ? editing : null}
+                                    vocab={editing && editing.rid === row.rid ? vocab : null}
+                                    api={rowApi}
+                                />
+                                );
+                            })}
+                        {vEnd < rows.length ? (
+                            <tr className="review-row-spacer" aria-hidden="true" {...V}>
+                                <td colSpan={columns.length + 2} style={{ height: rowTops[rows.length] - rowTops[vEnd], padding: 0, border: 0 }} {...V} />
+                            </tr>
+                        ) : null}
+                        </>
                     )}
                 </tbody>
             </table>
@@ -1678,4 +1762,20 @@ function reuseUnchangedRows(prev: readonly ReviewRow[] | null, next: ReviewRow[]
         return row;
     });
     return reused ? out : next;
+}
+
+/** 超过这么多行才启用「只渲染可见行」（短表全量渲染，行为与原来完全一致）*/
+const VIRT_MIN_ROWS = 60;
+/** 可见区上下各多渲染几行（快速滚动不露白）*/
+const OVERSCAN_ROWS = 12;
+/** 升序数组里第一个 > x 的下标 */
+function upperBound(arr: readonly number[], x: number): number {
+    let lo = 0;
+    let hi = arr.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (arr[mid] <= x) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
 }
