@@ -56,8 +56,7 @@ import { agentProbe, agentStepStream, type ProbeResult } from "./agent/client";
 import { buildSnapshot, snapshotText, titleOfCard, ROLE_LABEL } from "./agent/snapshot";
 import { brandOfModel } from "./agent/modelBrand";
 import type { StageAgentApi } from "./agent/stageApi";
-import { lodImageOf } from "./nodes/NodeLod";
-import { businessOf } from "./business/types";
+import { pickedImageSourceOf, pickedImageSourceKey, type PickedImageSource } from "./agent/pickedNodeImage";
 
 /** 待发送附件 */
 type Attach = ImportFile & { id: string };
@@ -272,43 +271,85 @@ export function AgentPanel({
     }, [refIds, doc.nodes]);
 
     /**
-     * 框选节点在输入框里的图（标的：缩略图 + 胶囊圆形预览）。
-     * 取图口径与卡片远景一致（lodImageOf）；业务主图/模板图的附件走 attachmentPreviewUrl，
-     * 因为 <img> 带不了 Bearer。没有图时不画字标。
+     * 框选节点在输入框胶囊里的圆形预览。
+     * 「这张卡自己有没有图」由 pickedImageSourceOf 判定（不借用远景 lodImageOf：它会把
+     * 核对表 inputs 里抄来的上游 blob: 地址当成图，刷新后失效 → 破图）。
+     * 产品主图/模板图片的附件走 attachmentPreviewUrl，因为 <img> 带不了 Bearer。
+     * 预览只在图片确实加载成功后才画；加载失败或没有图 → 胶囊只显示名字。
      */
-    const pickedImageKey = pickedNodes
-        .map((n) => {
-            const direct = lodImageOf(n) ?? "";
-            const att = businessOf(n)?.attachment;
-            return [n.id, direct, att?.path ?? "", att?.mimeType ?? ""].join("\t");
-        })
-        .join("\n");
+    const pickedSources = useMemo(() => {
+        const m = new Map<string, PickedImageSource>();
+        for (const n of pickedNodes) {
+            const src = pickedImageSourceOf(n);
+            if (src) m.set(n.id, src);
+        }
+        return m;
+    }, [pickedNodes]);
+    const pickedImageKey = [...pickedSources].map(([id, src]) => id + "\t" + pickedImageSourceKey(src)).join("\n");
     const [pickedAttachUrls, setPickedAttachUrls] = useState<Record<string, string>>({});
+    /** 已加载成功 / 已失败的预览地址（按 src 记，地址变了自然重新判定） */
+    const [pickedThumbState, setPickedThumbState] = useState<Record<string, "ok" | "fail">>({});
+    const pickedAttachRef = useRef<Record<string, { key: string; url: string }>>({});
     useEffect(() => {
         let alive = true;
-        const created: string[] = [];
-        const jobs = pickedImageKey
-            ? pickedImageKey.split("\n").map(async (row) => {
-                  const [id, direct, path, mime] = row.split("\t");
-                  if (!id || direct || !path) return;
-                  if (mime && !mime.startsWith("image/")) return;
-                  if (/\.dxf$/i.test(path)) return;
-                  try {
-                      const url = await attachmentPreviewUrl(path, mime || "image/png");
-                      created.push(url);
-                      if (alive) setPickedAttachUrls((prev) => (prev[id] === url ? prev : { ...prev, [id]: url }));
-                  } catch {
-                      /* 取不到图就保持中性圆，不补字 */
-                  }
-              })
-            : [];
-        void Promise.all(jobs);
+        const wanted = new Map<string, { key: string; path: string; mimeType: string }>();
+        for (const row of pickedImageKey ? pickedImageKey.split("\n") : []) {
+            const [id, key] = row.split("\t");
+            if (!id || !key || !key.startsWith("att:")) continue;
+            const body = key.slice(4);
+            const cut = body.lastIndexOf("|");
+            wanted.set(id, { key, path: cut >= 0 ? body.slice(0, cut) : body, mimeType: (cut >= 0 ? body.slice(cut + 1) : "") || "image/png" });
+        }
+        // 不再需要、或附件已换的预览：释放并从状态里去掉（仍在用的不动，避免把正在显示的地址释放掉）
+        const kept: Record<string, { key: string; url: string }> = {};
+        for (const [id, hit] of Object.entries(pickedAttachRef.current)) {
+            if (wanted.get(id)?.key === hit.key) kept[id] = hit;
+            else URL.revokeObjectURL(hit.url);
+        }
+        pickedAttachRef.current = kept;
+        const urlsOf = (m: Record<string, { key: string; url: string }>) => Object.fromEntries(Object.entries(m).map(([id, h]) => [id, h.url]));
+        setPickedAttachUrls((prev) => {
+            const next = urlsOf(kept);
+            const ids = Object.keys(prev);
+            return ids.length === Object.keys(next).length && ids.every((id) => prev[id] === next[id]) ? prev : next;
+        });
+        for (const [id, att] of wanted) {
+            if (kept[id]) continue;
+            attachmentPreviewUrl(att.path, att.mimeType)
+                .then((url) => {
+                    /* 已卸载，或这个节点已经不需要这份附件（期间又换了）→ 直接释放 */
+                    if (!alive || wanted.get(id)?.key !== att.key) {
+                        URL.revokeObjectURL(url);
+                        return;
+                    }
+                    const old = pickedAttachRef.current[id];
+                    if (old && old.url !== url) URL.revokeObjectURL(old.url);
+                    pickedAttachRef.current = { ...pickedAttachRef.current, [id]: { key: att.key, url } };
+                    setPickedAttachUrls((prev) => ({ ...prev, [id]: url }));
+                })
+                .catch(() => {
+                    /* 取不到图 → 胶囊只显示名字 */
+                });
+        }
         return () => {
             alive = false;
-            created.forEach((u) => URL.revokeObjectURL(u));
         };
     }, [pickedImageKey]);
-    const pickedImageOf = (n: (typeof pickedNodes)[number]): string => lodImageOf(n) || pickedAttachUrls[n.id] || "";
+    /* 面板卸载时释放附件预览 */
+    useEffect(
+        () => () => {
+            Object.values(pickedAttachRef.current).forEach((h) => URL.revokeObjectURL(h.url));
+            pickedAttachRef.current = {};
+        },
+        [],
+    );
+    const pickedImageOf = (n: (typeof pickedNodes)[number]): string => {
+        const src = pickedSources.get(n.id);
+        if (!src) return "";
+        return src.kind === "url" ? src.url : pickedAttachUrls[n.id] || "";
+    };
+    const markPickedThumb = (src: string, state: "ok" | "fail") =>
+        setPickedThumbState((prev) => (prev[src] === state ? prev : { ...prev, [src]: state }));
     /* 框选批次并入（标的 L11835：revision 变了才并；同 id 不重复，追加到末尾）*/
     const lastBatchRev = useRef(nodeSelectionBatch?.revision ?? 0);
     useEffect(() => {
@@ -933,29 +974,25 @@ export function AgentPanel({
                     </div>
                 ) : null}
 
-                {/* 框选节点有图时：输入框上方圆角缩略图 + 左下角序号（标的 .agent-input-assets）*/}
-                {pickedNodes.some((n) => pickedImageOf(n)) ? (
-                    <div className="agent-input-assets agent-picked-node-assets" aria-label="已框选节点图片">
-                        {pickedNodes
-                            .slice(0, 12)
-                            .filter((n) => pickedImageOf(n))
-                            .map((n, i) => (
-                                <article key={n.id} title={titleOfCard(n)}>
-                                    <img src={pickedImageOf(n)} alt="" />
-                                    <em>{i + 1}</em>
-                                </article>
-                            ))}
-                    </div>
-                ) : null}
-
                 {/* 本轮画布节点（标的 .agent-canvas-node-references：圆形预览 + 名；× 悬停才出现）*/}
                 {pickedNodes.length ? (
                     <div className="agent-canvas-node-references" aria-label="已框选画布节点">
                         {pickedNodes.slice(0, 12).map((n) => {
                             const thumb = pickedImageOf(n);
+                            const shown = !!thumb && pickedThumbState[thumb] === "ok";
                             return (
-                                <span key={n.id} title={titleOfCard(n)}>
-                                    <i>{thumb ? <img src={thumb} alt="" /> : null}</i>
+                                <span key={n.id} title={titleOfCard(n)} className={shown ? undefined : "is-name-only"}>
+                                    {thumb && pickedThumbState[thumb] !== "fail" ? (
+                                        /* display:grid 的样式会盖掉 hidden 属性，所以用内联 display 控制 */
+                                        <i style={shown ? undefined : { display: "none" }}>
+                                            <img
+                                                src={thumb}
+                                                alt=""
+                                                onLoad={() => markPickedThumb(thumb, "ok")}
+                                                onError={() => markPickedThumb(thumb, "fail")}
+                                            />
+                                        </i>
+                                    ) : null}
                                     <b>{titleOfCard(n)}</b>
                                     <button type="button" title="移除节点" onClick={() => setRefIds((prev) => prev.filter((id) => id !== n.id))}>
                                         ×

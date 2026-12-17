@@ -121,6 +121,8 @@ div.editor.canvas-director-workspace>aside.canvas-agent-panel.director-agent-pan
 .agent-canvas-node-references i{width:21px;height:21px;display:grid;flex:0 0 21px;overflow:hidden;place-items:center;border-radius:50%;background:var(--surface-subtle,var(--control-hover));color:var(--ink-soft);font-style:normal}
 .agent-canvas-node-references img,.agent-canvas-node-references video{width:100%;height:100%;display:block;object-fit:cover}
 .agent-canvas-node-references em{font:700 8px/1 var(--font);font-style:normal;color:var(--ink-soft)}
+/* 没有圆形预览（无图或图加载失败）时左右留白对称，胶囊只放名字也平衡 */
+.agent-canvas-node-references>span.is-name-only{padding-left:10px}
 .agent-canvas-node-references b{min-width:0;overflow:hidden;font-size:10.5px;font-weight:650;text-overflow:ellipsis;white-space:nowrap}
 .agent-canvas-node-references button{position:absolute;top:-5px;right:-5px;width:16px;height:16px;display:grid;padding:0;place-items:center;border:0;border-radius:50%;background:var(--strong);color:var(--strong-text);opacity:0;pointer-events:none;font:600 10px/1 var(--font);cursor:pointer;transform:scale(.84);transition:opacity .12s ease,transform .12s ease,background .12s ease}
 .agent-canvas-node-references>span:hover>button,.agent-canvas-node-references>span:focus-within>button{opacity:1;pointer-events:auto;transform:scale(1)}
@@ -133,7 +135,6 @@ div.editor.canvas-director-workspace>aside.canvas-agent-panel.director-agent-pan
 .agent-input-assets article>button{position:absolute;top:3px;right:3px;width:16px;height:16px;display:grid;padding:0;place-items:center;border:0;border-radius:5px;background:#111419b8;color:#fff;opacity:0;pointer-events:none;font:600 10px/1 var(--font);cursor:pointer;transition:opacity .12s ease,background .12s ease}
 .agent-input-assets article:hover>button{opacity:1;pointer-events:auto}
 .agent-input-assets article>button:hover{background:var(--danger)}
-.agent-input-assets.agent-picked-node-assets article>em{border-radius:50%;padding:0}
 .agent-references{display:flex;align-items:center;gap:6px;padding:4px 2px 7px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 .agent-references::-webkit-scrollbar{display:none}
 .agent-reference-chip{position:relative;min-width:0;max-width:210px;height:29px;display:flex;flex:0 0 auto;align-items:center;gap:6px;box-sizing:border-box;padding:3px 10px 3px 3px;border:1px solid color-mix(in srgb,var(--ink) 14%,transparent);border-radius:999px;background:color-mix(in srgb,var(--canvas-param-fill) 88%,transparent);color:var(--ink);box-shadow:0 1px 2px #0f172a0a}
