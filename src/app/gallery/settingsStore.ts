@@ -8,10 +8,34 @@
  */
 import { useSyncExternalStore } from "react";
 
-/** 模型分类 —— 源码 tc("api.llm"/"api.image"/"api.video"/"api.audio"/"api.other") */
-export type ModelCap = "llm" | "image" | "video" | "audio" | "other";
+/**
+ * 模型分类 —— 源码 tc("api.llm"/"api.image"/"api.video"/"api.audio"/"api.other")。
+ * ★ 2026-12-20 扩展（模型识别修复 + 新建 API 页重做）：新增 "vision"/"image-gen"/
+ *   "video-gen" 三个更细的值，和后端 services/modelKind.js 的 inferModelCaps() 输出
+ *   对齐，也是 imageGenNode.tsx 已经在用的标记（caps.includes("image-gen")）——
+ *   不是新概念，只是把之前只在后端/Agent 生图节点里出现的值补进前端这个联合类型，
+ *   省得到处用裸字符串。
+ *   "image" 仍然保留：表示"这个模型能处理图片"的宽口径（看图或生图都算），
+ *   "image-gen"/"video-gen" 是更强的"确认能生成"信号。
+ */
+export type ModelCap = "llm" | "image" | "video" | "audio" | "other" | "vision" | "image-gen" | "video-gen";
 
-export type SiteModel = { model: string; name?: string; caps: ModelCap[] };
+/**
+ * ★ 2026-12-20 模型识别修复 + 新建 API 页重做：
+ *   userConfirmed —— 这个模型的 caps 是否被用户在页面上手动确认/修改过（或手动添加）。
+ *     true  = 「重新拉取模型」合并时保留原样，不被自动识别结果覆盖。
+ *     false/未设 = 自动识别得到的"默认建议值"，下次拉取可以被新的识别结果刷新。
+ *   protocolOverride —— 该模型的独立协议（占位：目前只有 "default" 一个选项）。
+ *   pricingEnabled —— 「输出规格与价格」区的计价开关占位，不做真实计价逻辑。
+ */
+export type SiteModel = {
+    model: string;
+    name?: string;
+    caps: ModelCap[];
+    userConfirmed?: boolean;
+    protocolOverride?: string;
+    pricingEnabled?: boolean;
+};
 
 export type ApiSite = {
     id: string;
@@ -22,6 +46,14 @@ export type ApiSite = {
     enabled: boolean;
     models: SiteModel[];
     sort: number;
+    /**
+     * ★ 2026-12-20 新建 API 页重做：站点 Logo 的本地预览（data URL）。
+     * 后端 user_ai_providers 表目前没有 logo 字段，这里只做前端本地缓存
+     * （和本文件头部注释里"只缓存展示用数据"的既有原则一致）——换一台设备/
+     * 清空 localStorage 会丢失，这是已知的简化点，不是数据丢失风险（Logo 本身
+     * 不是业务数据）。
+     */
+    logo?: string;
 };
 
 /**
@@ -97,6 +129,7 @@ export function saveSite(input: Omit<ApiSite, "id" | "sort"> & { id?: string }):
         enabled: input.enabled,
         models: input.models,
         sort: idx >= 0 ? sites[idx].sort : sites.length,
+        logo: input.logo ?? (idx >= 0 ? sites[idx].logo : undefined),
     };
     sites = idx >= 0 ? sites.map((s) => (s.id === site.id ? site : s)) : [...sites, site];
     persist();
@@ -114,4 +147,17 @@ export function setSiteEnabled(id: string, enabled: boolean): void {
     sites = sites.map((s) => (s.id === id ? { ...s, enabled } : s));
     persist();
     publish();
+}
+
+/** 只更新某站点的本地 Logo 预览，不动其他字段（上传 Logo 按钮用） */
+export function setSiteLogo(id: string, logo: string): void {
+    sites = sites.map((s) => (s.id === id ? { ...s, logo } : s));
+    persist();
+    publish();
+}
+
+/** 按 base_url 找本地缓存的 Logo（保存/编辑时站点 id 还没定下来也能查） */
+export function findSiteLogoByBaseUrl(baseUrl: string): string | undefined {
+    const target = baseUrl.trim().replace(/\/+$/, "");
+    return sites.find((s) => s.base_url.trim().replace(/\/+$/, "") === target)?.logo;
 }

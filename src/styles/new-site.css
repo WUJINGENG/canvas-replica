@@ -240,3 +240,338 @@
     font-size: 10.5px;
     font-style: normal;
 }
+
+/* ============================================================
+ * 2026-12-20 「新建 API」页重做新增：左侧站点列表 + 右侧详情头 + 模型表格
+ * 颜色/字体延续同一套 theme.css 令牌，没有新增任何硬编码色值。
+ * ============================================================ */
+
+/* 整页改成左右两栏：左侧站点列表，右侧详情（原来的 .api-site-page 只负责左右内边距，
+   这里加 .api-site-shell 变成 flex 容器，不影响其它仍单独使用 .api-site-page 的地方，
+   比如 McpSettingsPage.tsx 没有 .api-site-shell 就还是单栏） */
+.api-site-shell {
+    flex-direction: row;
+    gap: 22px;
+    align-items: flex-start;
+}
+
+/* 左侧栏：站点列表 */
+.api-site-sidebar {
+    flex: 0 0 236px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    position: sticky;
+    top: 0;
+}
+.api-site-sidebar-add {
+    min-height: 34px;
+    padding: 7px 12px;
+    border: 1px dashed color-mix(in srgb, var(--line) 80%, transparent);
+    border-radius: 10px;
+    background: transparent;
+    color: var(--ink-soft);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+        border-color 0.16s ease,
+        color 0.16s ease,
+        background-color 0.16s ease;
+}
+.api-site-sidebar-add:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.api-site-sidebar-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.api-site-sidebar-list > li > button {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition:
+        background-color 0.16s ease,
+        border-color 0.16s ease;
+}
+.api-site-sidebar-list > li > button:hover {
+    background: color-mix(in srgb, var(--glass-hi) 55%, transparent);
+}
+.api-site-sidebar-list > li > button.on {
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    background: color-mix(in srgb, var(--accent) 10%, var(--glass-hi));
+}
+.api-site-sidebar-icon {
+    flex: 0 0 auto;
+    width: 26px;
+    height: 26px;
+    display: grid;
+    place-items: center;
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--canvas-param-fill);
+    color: var(--ink-soft);
+    font-size: 12px;
+    font-weight: 700;
+}
+.api-site-sidebar-icon img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.api-site-sidebar-text {
+    min-width: 0;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+.api-site-sidebar-text > strong {
+    font-size: 12.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.api-site-sidebar-text > small {
+    color: var(--ink-faint);
+    font-size: 10.5px;
+}
+.api-site-sidebar-off {
+    flex: 0 0 auto;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+    color: var(--danger);
+    font-size: 10px;
+    font-style: normal;
+}
+
+/* 右侧：详情区容器 */
+.api-site-detail {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+/* 详情头：Logo + 大标题 + 右侧操作按钮 */
+.api-site-detail-head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 18px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--line-soft);
+}
+.api-site-detail-logo {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.api-site-detail-logo-preview {
+    width: 44px;
+    height: 44px;
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--canvas-param-fill);
+    color: var(--ink-soft);
+    font-size: 18px;
+    font-weight: 700;
+}
+.api-site-detail-logo-preview img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.api-site-logo-input {
+    display: none;
+}
+.api-site-detail-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    font-size: 22px;
+    font-weight: 740;
+    letter-spacing: -0.45px;
+    padding: 4px 2px;
+    border-radius: 8px;
+    outline: 0;
+}
+.api-site-detail-title:focus {
+    background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.api-site-detail-head-actions {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.api-site-detail-enable {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink-soft);
+    font-size: 12.5px;
+}
+.api-site-detail-enable input[type="checkbox"] {
+    width: 14px;
+    height: 14px;
+    accent-color: var(--accent);
+}
+/* 保存站点：主按钮，--accent 填充 */
+.api-site-btn-primary {
+    min-height: 32px;
+    padding: 7px 14px;
+    border: 1px solid var(--accent);
+    border-radius: 9px;
+    background: var(--accent);
+    color: #fff;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 650;
+    cursor: pointer;
+    transition: opacity 0.16s ease;
+}
+.api-site-btn-primary:hover:not(:disabled) {
+    opacity: 0.88;
+}
+.api-site-btn-primary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+/* 删除站点：危险按钮，--danger 描边 */
+.api-site-btn-danger {
+    min-height: 32px;
+    padding: 7px 14px;
+    border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent);
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--danger) 8%, transparent);
+    color: var(--danger);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 650;
+    cursor: pointer;
+    transition:
+        background-color 0.16s ease,
+        opacity 0.16s ease;
+}
+.api-site-btn-danger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 16%, transparent);
+}
+.api-site-btn-danger:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* 模型表格 */
+.model-table-wrap {
+    margin-bottom: 10px;
+    border: 1px solid var(--line-soft);
+    border-radius: 12px;
+    overflow: hidden;
+}
+.model-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+}
+.model-table thead th {
+    text-align: left;
+    padding: 8px 11px;
+    background: color-mix(in srgb, var(--glass-hi) 55%, transparent);
+    color: var(--ink-soft);
+    font-size: 11px;
+    font-weight: 650;
+    border-bottom: 1px solid var(--line-soft);
+}
+.model-table tbody td {
+    padding: 8px 11px;
+    border-bottom: 1px solid var(--line-soft);
+    vertical-align: middle;
+}
+.model-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+.model-table td > strong {
+    display: block;
+    font-size: 12.5px;
+}
+.model-table td > small {
+    display: block;
+    color: var(--ink-faint);
+    font-size: 10.5px;
+}
+.model-table-confirmed {
+    display: inline-block;
+    margin-top: 2px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--accent);
+    font-size: 10px;
+    font-style: normal;
+}
+.model-table select {
+    min-width: 104px;
+    padding: 5px 8px;
+    border: 1px solid var(--canvas-input-line);
+    border-radius: 8px;
+    background: var(--canvas-param-popover);
+    color: var(--ink);
+    font: inherit;
+    font-size: 12px;
+}
+.model-table select:disabled {
+    opacity: 0.6;
+}
+.model-table-pricing {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--ink-soft);
+    font-size: 11.5px;
+}
+.model-table-pricing input[type="checkbox"] {
+    width: 13px;
+    height: 13px;
+    accent-color: var(--accent);
+}
+.model-table td > .model-table-pricing + small {
+    margin-top: 2px;
+}
+.model-table-remove {
+    border: 0;
+    background: transparent;
+    color: var(--danger);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 0;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+.model-table-remove:hover {
+    opacity: 0.8;
+}

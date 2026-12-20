@@ -179,6 +179,13 @@ export type AiModelOption = {
     kind: "vision" | "text";
     contextWindow?: number;
     maxTokens?: number;
+    /**
+     * 更细的能力数组（2026-12-20 模型识别修复新增）——后端 services/modelKind.js 的
+     * inferModelCaps() 给出的"默认建议值"，形状与 AiProvider.models[].caps 一致
+     * （比如 ["image-gen","image"]、["video-gen","video"]、["vision","image"]、["llm"]）。
+     * 前端拉取模型时优先用这个字段，而不是只靠 kind 做二选一映射。
+     */
+    caps?: string[];
 };
 
 /** 一个已保存的模型网关（密钥只在服务端，前端只有 has_api_key） */
@@ -188,7 +195,7 @@ export type AiProvider = {
     api_base_url: string;
     protocol: string;
     enabled: boolean;
-    models: { model: string; name?: string; caps?: string[] }[];
+    models: { model: string; name?: string; caps?: string[]; userConfirmed?: boolean; protocolOverride?: string; pricingEnabled?: boolean }[];
     sort: number;
     has_api_key: boolean;
 };
@@ -214,7 +221,21 @@ export type AiProviderInput = {
     api_key: string;
     protocol?: string;
     enabled?: boolean;
-    models?: { model: string; name?: string; caps?: string[] }[];
+    models?: { model: string; name?: string; caps?: string[]; userConfirmed?: boolean; protocolOverride?: string; pricingEnabled?: boolean }[];
+};
+
+/**
+ * 更新已存在网关的入参（新建 API 页面重做新增，2026-12-20）。所有字段可选——
+ * 留空/不传＝沿用服务端已存值，和后端 updateProviderForUser 的部分更新语义一致
+ * （尤其 api_key：留空就不改密文，不是"清空密钥"）。
+ */
+export type AiProviderUpdateInput = {
+    name?: string;
+    api_base_url?: string;
+    api_key?: string;
+    protocol?: string;
+    enabled?: boolean;
+    models?: { model: string; name?: string; caps?: string[]; userConfirmed?: boolean; protocolOverride?: string; pricingEnabled?: boolean }[];
 };
 
 /* ========== Agent image-generate node (added 2026-12-20) ========== */
@@ -418,6 +439,10 @@ export interface Backend {
     listAiProviders(): Promise<AiProvider[]>;
     /** 新建网关（POST /api/ai/providers），不切换当前选用 */
     createAiProvider(input: AiProviderInput): Promise<AiProvider>;
+    /** 更新已存在网关（PUT /api/ai/providers/:id）——重做「新建 API」页新增的增删改查之一 */
+    updateAiProvider(id: string, input: AiProviderUpdateInput): Promise<AiProvider>;
+    /** 删除网关（DELETE /api/ai/providers/:id） */
+    deleteAiProvider(id: string): Promise<void>;
     /** 把本地曾存的站点导入为网关（同 URL 不改 Key） */
     importLocalAiProviders(sites: { name?: string; base_url: string; api_key?: string; protocol?: string; enabled?: boolean; models?: { model: string; name?: string; caps?: string[] }[] }[]): Promise<{ created: number; skipped: number; providers: AiProvider[] }>;
 
@@ -995,6 +1020,17 @@ export function createMockBackend(): Backend {
             sort: 0,
             has_api_key: false,
         }),
+        updateAiProvider: async () => ({
+            id: "mock",
+            name: "",
+            api_base_url: "",
+            protocol: "openai",
+            enabled: true,
+            models: [],
+            sort: 0,
+            has_api_key: false,
+        }),
+        deleteAiProvider: async () => {},
         importLocalAiProviders: async () => ({ created: 0, skipped: 0, providers: [] }),
         uploadAttachment: async () => ({ path: "" }),
         uploadReviewReport: async () => {
@@ -1827,6 +1863,26 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
             });
             if (!res.data) throw new CanvasApiError("创建网关失败", 500);
             return res.data;
+        },
+
+        async updateAiProvider(id: string, input: AiProviderUpdateInput) {
+            const res = await requestBase<{ data?: AiProvider }>("/api", `/ai/providers/${id}`, {
+                method: "PUT",
+                body: JSON.stringify({
+                    name: input.name,
+                    api_base_url: input.api_base_url,
+                    api_key: input.api_key,
+                    protocol: input.protocol,
+                    enabled: input.enabled,
+                    models: input.models,
+                }),
+            });
+            if (!res.data) throw new CanvasApiError("更新网关失败", 500);
+            return res.data;
+        },
+
+        async deleteAiProvider(id: string) {
+            await requestBase<{ data?: { id: string } }>("/api", `/ai/providers/${id}`, { method: "DELETE" });
         },
 
         async importLocalAiProviders(sites) {
