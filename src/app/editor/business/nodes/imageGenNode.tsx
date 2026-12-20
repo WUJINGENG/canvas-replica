@@ -47,7 +47,13 @@ function asConnections(list: { from: string; to: string; toPort?: string; kind?:
     }));
 }
 
-type ModelOption = { providerId: string; providerName: string; model: string; modelName?: string };
+type ModelOption = { 
+    providerId: string; 
+    providerName: string; 
+    model: string; 
+    modelName?: string;
+    hasImageGenCap?: boolean;
+};
 
 const FIELD_STYLE = { display: "flex", flexDirection: "column" as const, gap: 4, marginBottom: 8 };
 
@@ -62,9 +68,10 @@ export function ImageGenNode({ node }: NodeBodyProps) {
     const [promptDraft, setPromptDraft] = useState(gen.prompt ?? "");
     useEffect(() => setPromptDraft(gen.prompt ?? ""), [node.id]);
 
-    /** Models with caps including "image-gen", pulled from GET /api/ai/providers. */
+    /** Models with vision capability (relaxed filter), pulled from GET /api/ai/providers. */
     const [options, setOptions] = useState<ModelOption[]>([]);
     const [optionsError, setOptionsError] = useState("");
+    const [selectedModelHasImageGen, setSelectedModelHasImageGen] = useState(false);
     useEffect(() => {
         let alive = true;
         getBackend()
@@ -74,11 +81,20 @@ export function ImageGenNode({ node }: NodeBodyProps) {
                 const out: ModelOption[] = [];
                 for (const p of providers) {
                     for (const m of p.models ?? []) {
-                        if ((m.caps ?? []).includes("image-gen")) {
-                            out.push({ providerId: p.id, providerName: p.name, model: m.model, modelName: m.name });
+                        // 放宽筛选：默认展示有 vision 能力的模型（能生图的模型几乎必然支持视觉理解）
+                        if ((m.caps ?? []).includes("vision") || (m.caps ?? []).includes("image")) {
+                            out.push({ 
+                                providerId: p.id, 
+                                providerName: p.name, 
+                                model: m.model, 
+                                modelName: m.name,
+                                hasImageGenCap: (m.caps ?? []).includes("image-gen")
+                            });
                         }
                     }
                 }
+                // 按是否有 image-gen 标签排序：有的在前，没有的在后
+                out.sort((a, b) => (b.hasImageGenCap ? 1 : 0) - (a.hasImageGenCap ? 1 : 0));
                 setOptions(out);
             })
             .catch((e: unknown) => {
@@ -89,6 +105,14 @@ export function ImageGenNode({ node }: NodeBodyProps) {
         };
     }, []);
     const selectedKey = gen.providerId && gen.modelId ? `${gen.providerId}::${gen.modelId}` : "";
+
+    // 当options加载完成后，检查已选中的模型是否有image-gen能力
+    useEffect(() => {
+        if (selectedKey && options.length > 0) {
+            const selectedOption = options.find(opt => `${opt.providerId}::${opt.model}` === selectedKey);
+            setSelectedModelHasImageGen(selectedOption?.hasImageGenCap ?? false);
+        }
+    }, [selectedKey, options]);
 
     /** Preview of the current result (same attachmentPreviewUrl pattern as ImageBizNode). */
     const [src, setSrc] = useState("");
@@ -147,6 +171,8 @@ export function ImageGenNode({ node }: NodeBodyProps) {
 
     const pickModel = (key: string) => {
         const [providerId, modelId] = key.split("::");
+        const selectedOption = options.find(opt => `${opt.providerId}::${opt.model}` === key);
+        setSelectedModelHasImageGen(selectedOption?.hasImageGenCap ?? false);
         patchGen({ providerId, modelId });
     };
 
@@ -226,13 +252,22 @@ export function ImageGenNode({ node }: NodeBodyProps) {
                             </option>
                             {options.map((o) => (
                                 <option key={`${o.providerId}::${o.model}`} value={`${o.providerId}::${o.model}`} {...V}>
-                                    {o.providerName} · {o.modelName || o.model}
+                                    {o.providerName} · {o.modelName || o.model}{o.hasImageGenCap ? " ✓" : ""}
                                 </option>
                             ))}
                         </select>
                     </label>
                     {!options.length ? (
-                        <small {...V}>还没有可用的生图模型：去「模型」网关设置里给某个模型打上 image-gen 能力标签，就能在这里选到。</small>
+                        <small {...V}>还没有配置视觉模型：去「模型」设置里给某个模型打上 vision 或 image 能力标签。</small>
+                    ) : null}
+                    {selectedKey && !selectedModelHasImageGen ? (
+                        <small style={{ color: "var(--text-warning)" }} {...V}>
+                            ⚠ 该模型未确认支持生图，调用可能失败
+                        </small>
+                    ) : selectedModelHasImageGen ? (
+                        <small style={{ color: "var(--text-success)" }} {...V}>
+                            ✓ 该模型已确认支持生图
+                        </small>
                     ) : null}
                     <small {...V}>
                         {inboundImagePaths.length ? `已连接 ${inboundImagePaths.length} 张输入图（图生图）` : "未连接输入图——将作为文生图调用"}
