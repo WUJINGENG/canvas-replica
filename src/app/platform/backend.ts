@@ -217,6 +217,28 @@ export type AiProviderInput = {
     models?: { model: string; name?: string; caps?: string[] }[];
 };
 
+/* ========== Agent image-generate node (added 2026-12-20) ========== */
+
+/**
+ * Input for POST /api/ai/image-gen.
+ * providerId/modelId: pick a provider + one of its models tagged with
+ * caps including "image-gen" (see AiProvider.models[].caps) — there is no
+ * stored "default image-gen model", every call must pass these explicitly
+ * (mirrors the backend's aiModelMeta.js image-gen branch).
+ * inputPaths: attachment-relative paths of the upstream images this node is
+ * connected to (same shape as business.attachment.path); omit/empty = pure
+ * text-to-image.
+ */
+export type ImageGenRequest = {
+    prompt: string;
+    providerId: string;
+    modelId: string;
+    inputPaths?: string[];
+    size?: string;
+};
+/** Success shape mirrors uploadAttachment's return — caller can drop it straight into business.attachment. */
+export type ImageGenResult = { path: string; mimeType?: string };
+
 /* ══════════════ 业务数据契约（照抄源项目） ══════════════ */
 
 /**
@@ -402,7 +424,9 @@ export interface Backend {
     /** 按附件相对路径取回原始字节（照抄源项目 canvas-api.ts L339-353） */
     fetchAttachmentBytes(path: string): Promise<Uint8Array>;
 
-    /* ── 业务链路（照抄源项目 canvas-api.ts） ── */
+    generateImage(input: ImageGenRequest): Promise<ImageGenResult>;
+
+
 
     /**
      * 上传附件到后端附件仓库（照抄源项目 uploadAttachment）。
@@ -945,6 +969,9 @@ export function createMockBackend(): Backend {
         isLoggedIn: () => Boolean(getToken()),
         logout: () => setToken(""),
         fetchAttachmentBytes: async () => new Uint8Array(),
+        generateImage: async () => {
+            throw new CanvasApiError("mock backend: image-gen not implemented", 501);
+        },
         getAiConfig: async () => ({
             vision_model: "",
             text_model: "",
@@ -1813,6 +1840,16 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
 
         async fetchAttachmentBytes(path: string) {
             return fetchAttachmentBytes(path);
+        },
+
+        async generateImage(input: ImageGenRequest) {
+            const res = await requestBase<{ success?: boolean; data?: ImageGenResult; message?: string; code?: string }>(
+                "/api",
+                "/ai/image-gen",
+                { method: "POST", body: JSON.stringify(input) },
+            );
+            if (!res?.success || !res.data?.path) throw new CanvasApiError(res?.message || "generate failed", 200);
+            return res.data;
         },
 
         async cancelRecognition(taskId: string) {

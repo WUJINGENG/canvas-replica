@@ -96,6 +96,8 @@ export const BUSINESS_ROLE_OF_TYPE: Record<string, BusinessRole> = {
      *   （由「BOM 是终点没有下游，但两张 BOM 打组完全合理」这条口径测出来的。）
      */
     [FUTURE_NODE_TYPES.bom]: "bom",
+    /** Agent 生图：接模板图片/产品主图作为生图输入，输出复用 image 这种数据形态（2026-12-20 新增）。 */
+    [BUSINESS_NODE_TYPES.imageGenerate]: "image-generate",
 };
 
 /** 按节点类型查业务角色（没有 = 不是业务节点，返回 null，不猜） */
@@ -120,8 +122,18 @@ export const BUSINESS_FLOW: Record<string, readonly string[]> = {
      * （每行 payload 带 spec）随「数据」口一起传给 BOM —— 所以 BOM 只需要
      * 一根数据线 + 一根图片线，不会出现"同两张卡两根规格线"。
      */
-    [BUSINESS_NODE_TYPES.productImage]: [BUSINESS_NODE_TYPES.transform, FUTURE_NODE_TYPES.bom],
-    [BUSINESS_NODE_TYPES.templateImage]: [BUSINESS_NODE_TYPES.review, FUTURE_NODE_TYPES.contour],
+    /**
+     * ★ 2026-12-20 两条下游都追加了 imageGenerate（Agent 生图卡）——纯增量，
+     *   不删除/不替换原有条目：产品主图/模板图片直连轮廓卡的流程完全不受影响，
+     *   生图卡只是多出来的一个可选下游。
+     */
+    [BUSINESS_NODE_TYPES.productImage]: [BUSINESS_NODE_TYPES.transform, FUTURE_NODE_TYPES.bom, BUSINESS_NODE_TYPES.imageGenerate],
+    [BUSINESS_NODE_TYPES.templateImage]: [BUSINESS_NODE_TYPES.review, FUTURE_NODE_TYPES.contour, BUSINESS_NODE_TYPES.imageGenerate],
+    /**
+     * ★ 2026-12-20 新增：生图卡的下游——可以接着连轮廓卡（输出的是 sourceKind:"image"，
+     *   与模板图片同形态）。
+     */
+    [BUSINESS_NODE_TYPES.imageGenerate]: [FUTURE_NODE_TYPES.contour],
     /**
      * DXF 的下游。
      *

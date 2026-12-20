@@ -787,6 +787,9 @@ export const SOURCE_PRODUCERS: ReadonlyMap<string, SourceProducer> = new Map<str
     /* ★ 2026-12-09 产品主图只产规格数据（它只有一个出口）；模板图片产图片 + 行 */
     ["product-image", productImageProducer],
     ["template-image", imageProducer],
+    /** ★ 2026-12-20 Agent 生图卡：直接复用 imageProducer——它只读 biz.attachment.path
+     *  产出 sourceKind:"image"，生图卡把结果写进同一个字段，天然适配，不需要新 producer。*/
+    ["image-generate", imageProducer],
     ["dxf", dxfProducer],
     ["review", rowsProducer],
     ["sheet", rowsProducer],

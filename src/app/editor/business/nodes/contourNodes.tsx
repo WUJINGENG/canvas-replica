@@ -81,7 +81,13 @@ export const CONTOUR_BUSINESS_NODES: BusinessNodeSpec[] = [
          */
         ports: {
             inputs: {
-                image: { accepts: ["template"] },
+                /**
+                 * ★ 2026-12-20 追加 "image-generate"（Agent 生图卡）——纯增量，不删除
+                 *   "template"。生图卡写的是同一套 business.attachment 形状、产出同一个
+                 *   sourceKind:"image"，轮廓卡这边不需要再加任何读图逻辑，只是端口契约的
+                 *   角色白名单要把新角色放进来，否则拉线会被 pickLinkPorts 判定为不合法连接。
+                 */
+                image: { accepts: ["template", "image-generate"] },
                 /**
                  * ★2026-11-14 撤销一次错误改动：这里曾补过 `"dxf"`，**已退回**。
                  *

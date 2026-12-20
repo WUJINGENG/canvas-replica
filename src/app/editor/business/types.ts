@@ -56,7 +56,14 @@ export type BusinessRole =
      * 依据：bomNodes.tsx 注释「BOM 输入允许来自用料表 或 变换」；
      *      businessFlow.ts 注释「将来加变换后是 变换 → BOM」。
      */
-    | "transform";
+    | "transform"
+    /**
+     * Agent image-generate node (added 2026-12-20).
+     * The node takes template-image / product-image as input, calls the backend
+     * to generate a new image, and writes it into its own business.attachment —
+     * so it exposes sourceKind:"image" to downstream via the existing imageProducer.
+     */
+    | "image-generate";
 
 /**
  * 业务角色的**中文名**（唯一一份）。
@@ -76,6 +83,7 @@ export const BUSINESS_ROLE_LABEL: Record<BusinessRole, string> = {
     nesting: "排版",
     bom: "BOM",
     contour: "轮廓",
+    "image-generate": "Agent 生图",
     transform: "变换",
 };
 
@@ -237,6 +245,31 @@ export type BusinessData = {
      * 读取唯一入口：business/productSpecOf.productSpecOf。
      */
     spec?: BusinessProductSpec;
+    /**
+     * Agent image-generate node's own state (added 2026-12-20).
+     * Why kept separate from `attachment`: the node also needs to remember what
+     * prompt/model the user picked and whether a run is in progress/failed —
+     * `attachment` only describes the *result* image, same shape every other
+     * image card uses so the existing imageProducer can be reused as-is.
+     */
+    imageGen?: BusinessImageGen;
+};
+
+/**
+ * Agent image-generate node's local UI/run state.
+ * Not a new SourceKind, not read by any producer — purely for the node's own
+ * body component to render prompt/model picker/status, and for the backend
+ * call to know which provider+model to use.
+ */
+export type BusinessImageGen = {
+    /** Prompt text typed by the user. */
+    prompt?: string;
+    /** Which gateway (user_ai_providers row) + which of its models to call. */
+    providerId?: string;
+    modelId?: string;
+    status?: "idle" | "running" | "done" | "failed";
+    error?: string;
+    startedAt?: number;
 };
 
 /**

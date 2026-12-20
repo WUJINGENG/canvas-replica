@@ -30,6 +30,7 @@ import { TRANSFORM_BUSINESS_NODES } from "./transformNodes";
 import { IMAGE_BUSINESS_NODES } from "./imageNodes";
 import { PANEL_BUSINESS_NODES } from "./panelNodes";
 import { TABLE_BUSINESS_NODES } from "./tableNodes";
+import { IMAGE_GEN_BUSINESS_NODES } from "./imageGenNodes";
 
 /**
  * 业务节点声明表（**汇总处**）。
@@ -37,6 +38,7 @@ import { TABLE_BUSINESS_NODES } from "./tableNodes";
  */
 export const BUSINESS_NODE_SPECS: readonly BusinessNodeSpec[] = [
     ...IMAGE_BUSINESS_NODES,
+    ...IMAGE_GEN_BUSINESS_NODES,
     ...PANEL_BUSINESS_NODES,
     ...TABLE_BUSINESS_NODES,
     ...CONTOUR_BUSINESS_NODES,

@@ -59,6 +59,18 @@ export const BUSINESS_NODE_TYPES = {
      * 算法逐字移植自 CostPro-AI/src/labor-test/costingTransform.js。
      */
     transform: `${BUSINESS_PLUGIN_ID}.transform`,
+    /**
+     * Agent image-generate node (added 2026-12-20).
+     * User types a prompt and picks a generation model on this card; it calls the
+     * backend image-gen API and writes the result into its own business.attachment,
+     * so it can reuse the existing sourceKind:"image" producer as-is (no 7th
+     * SourceKind — confirmed constraint). Input: template-image / product-image
+     * (roles template/product). Output: can feed the contour card's "image" port
+     * (contourNodes.tsx accepts list includes "image-generate"). Connecting this
+     * card is optional — the existing template-image -> contour flow is unaffected
+     * (see BUSINESS_FLOW in businessFlow.ts).
+     */
+    imageGenerate: `${BUSINESS_PLUGIN_ID}.image-generate`,
 } as const;
 
 /** 判断一张卡是不是业务插件节点（按命名空间，不看 kind） */
