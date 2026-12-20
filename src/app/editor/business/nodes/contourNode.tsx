@@ -18,7 +18,7 @@
  *   · 底部按钮用项目现成运行键配色与图标（RUN / GRAPH_RUN）
  *   · 轮廓列表要显示轮廓形状；列表按钮用图标（自绘，见 contourIcons.ts）
  */
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { V } from "@/shared/scopes";
 import { useBodyDoc, useSelectedIds } from "../../nodes/BodyContext";
@@ -46,7 +46,7 @@ import { findPart, mergePartRows, partBreakdownText, type MergedPart } from "../
 import { C_NAME, C_QTY, C_SIZE, C_SUB } from "../contour/algo/aiRead";
 import { contourPathD, contourThumbViewBox, contourVisible } from "../contour/render";
 import { contourSizeText, patchContour, patchContours, removeContour, removeContours, resizeContourMm, type ContourPropPatch } from "../contour/patch";
-import { applyContourGeometry, contourIsClosed, createCopiedContour, resizeContourGeometry, translateContourGeometry } from "../contour/writeback";
+import { applyContourGeometry, contourIsClosed, createCopiedContour, largestAsTarget, mergeContoursAsHoles, resizeContourGeometry, translateContourGeometry } from "../contour/writeback";
 import { anomaliesOf, anomalyLabel } from "../contour/anomaly";
 import { nearestOnContour } from "../contour/algo/edge";
 import { spreadContour as spreadContourPts, deltaPxOf as spreadDeltaPxOf, longAxisOf } from "../contour/algo/spread";
@@ -193,6 +193,8 @@ export function ContourNode({ node }: NodeBodyProps) {
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState("");
     const [confirmCleanup, setConfirmCleanup] = useState(false);
+    /** ★ 2026-12-19 手动「拉伸到参考尺寸」待确认的轮廓 id（逐条确认，不是全局强制；用户明确选的方案）*/
+    const [confirmStretchId, setConfirmStretchId] = useState<string | null>(null);
     const [exporting, setExporting] = useState(false);
     /** ★ GB-16 本图校准输入框（选中轮廓摆正后长边的实际 mm；只是输入草稿，不落库）*/
     const [calibDraft, setCalibDraft] = useState("");
@@ -246,6 +248,7 @@ export function ContourNode({ node }: NodeBodyProps) {
      *   导出 DXF、可导出条数、部件面板的尺寸核对都吃它 —— 与排版卡按行算的是同一个 partShapeOf。
      */
     const partInputOf = (c: ContourData) => contourPartInputOf(c, rows, frameOfContour(frames, c.id)?.calibration?.mmPerPx);
+    useEffect(() => setConfirmStretchId(null), [activeId]);
     /** ★ 2026-11-27 卡上显示的名称（列表 / 部件标题 / 校准提示 / 删除提示）：与件数、尺寸同一个口径 */
     const nameOf = (c: ContourData, index: number) => contourName(partInputOf(c).label, index);
     /* 能出真实尺寸（有校准或有参考尺寸）且没隐藏 = 可导出 */
@@ -470,6 +473,35 @@ export function ContourNode({ node }: NodeBodyProps) {
         const res = removeContour(list, id, activeId);
         writeFrameContours(frame.id, res.contours, { activeId: res.activeContourId });
         setNotice("已删除该条轮廓");
+    };
+
+    /**
+     * ★ 2026-12-19「设为孔」（钢笔挖孔，行业标准做法：画独立轮廓 + 事后合并，不是特殊手势）。
+     *   ids 是面板传来的全部选中轮廓；谁当外环不让面板猜（点击顺序用户自己都记不住），
+     *   按 writeback.largestAsTarget 取面积最大的那条（"大的包小的"，与用户心智模型一致）。
+     */
+    const mergeAsHole = (ids: readonly string[]) => {
+        if (!editable || ids.length < 2) return;
+        const frame = frameOfContour(frames, ids[0]);
+        if (!frame) {
+            setNotice("找不到这些轮廓所在的图");
+            return;
+        }
+        /* 必须同一帧：孔是同一张图里的几何关系，跨帧传进来直接按"找不到"处理，不猜 */
+        const list = (frame.contours ?? []) as ContourData[];
+        const targetId = largestAsTarget(list, ids);
+        if (!targetId) {
+            setNotice("选中的轮廓都没有有效几何，不能设为孔");
+            return;
+        }
+        const holeIds = ids.filter((id) => id !== targetId);
+        const res = mergeContoursAsHoles(list, targetId, holeIds);
+        if (!res.ok) {
+            setNotice(res.reason);
+            return;
+        }
+        writeFrameContours(frame.id, res.contours, { activeId: targetId });
+        setNotice(`已把 ${holeIds.length} 条轮廓设为「${partInputOf(list.find((c) => c.id === targetId)!).label}」的孔`);
     };
 
     const deleteContours = (ids: readonly string[]) => {
@@ -1348,6 +1380,51 @@ export function ContourNode({ node }: NodeBodyProps) {
                                                 </b>
                                             );
                                         })()}
+                                        {/* ★ 2026-12-19 手动「拉伸到参考尺寸」：独占一整行（与 em.warn 同网格布局），逐条确认 */}
+                                        {(() => {
+                                            const res = partShapeOf(active, partInputOf(active).opts);
+                                            if (!res.ok || !res.shape.check || res.shape.check.ok) return null;
+                                            const { shape } = res;
+                                            const chk = shape.check!;
+                                            const target = shape.wMm >= shape.hMm ? { w: chk.refLong, h: chk.refShort } : { w: chk.refShort, h: chk.refLong };
+                                            const r = (v: number) => Math.round(v * 10) / 10;
+                                            if (confirmStretchId !== active.id) {
+                                                return (
+                                                    <button
+                                                        type="button"
+                                                        className="contour-stretch-ask"
+                                                        disabled={!editable}
+                                                        title="把这条轮廓的真实几何非等比拉伸到参考尺寸（逐条手动确认，不是全局强制）"
+                                                        onClick={() => setConfirmStretchId(active.id)}
+                                                        {...V}
+                                                    >
+                                                        拉伸到参考尺寸
+                                                    </button>
+                                                );
+                                            }
+                                            return (
+                                                <div className="contour-stretch-confirm" {...V}>
+                                                    <em className="warn" {...V}>
+                                                        {`会把这条轮廓非等比拉伸成 ${r(target.w)} × ${r(target.h)} mm —— 圆角/孔/斜边会跟着变形失真，仅用于你已确认参考尺寸对、轮廓形状可以牺牲精度的个例`}
+                                                    </em>
+                                                    <button
+                                                        type="button"
+                                                        disabled={!editable}
+                                                        onClick={() => {
+                                                            resizeContours(active.id, target.w, target.h);
+                                                            setConfirmStretchId(null);
+                                                            setNotice(`已把这条轮廓拉伸到 ${r(target.w)} × ${r(target.h)} mm（非等比，几何已改变）`);
+                                                        }}
+                                                        {...V}
+                                                    >
+                                                        确认拉伸
+                                                    </button>
+                                                    <button type="button" onClick={() => setConfirmStretchId(null)} {...V}>
+                                                        取消
+                                                    </button>
+                                                </div>
+                                            );
+                                        })()}
                                         {String((active as { sizeHint?: string }).sizeHint ?? "").trim() ? (
                                             <em className="warn" {...V}>{String((active as { sizeHint?: string }).sizeHint)}</em>
                                         ) : null}
@@ -1553,6 +1630,7 @@ export function ContourNode({ node }: NodeBodyProps) {
                 onCleanup: cleanupAnomalies,
                 onResize: resizeContours,
                 onSpread: spreadContours,
+                onMergeAsHole: mergeAsHole,
             }}
             mmPerPx={(() => {
                 const cal = Number(activeFrame?.calibration?.mmPerPx) || 0;

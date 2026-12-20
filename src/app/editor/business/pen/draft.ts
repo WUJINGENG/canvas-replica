@@ -280,12 +280,23 @@ export type PenEvent =
     /** 装配层要给一句提示（例如"这条轮廓带孔，暂不能编辑"）*/
     | { type: "notice"; text: string | null }
     | { type: "delete" }
+    | { type: "deleteRing" }
     | { type: "nudge"; dx: number; dy: number }
     | { type: "beginEdit"; targetId: string; points: Anchor[]; closed: boolean; holes?: readonly Anchor[][] }
     | { type: "exitEdit" };
 
 /** 状态机上下文 */
-export type PenContext = { zoom: number; autoClose: boolean };
+export type PenContext = {
+    zoom: number;
+    autoClose: boolean;
+    /**
+     * 网格吸附的间距（图像像素，未摆正/未校准前的原始图像坐标系，与 points 同一单位）。
+     * 不传 / undefined → 不吸附（向后兼容：旧调用点行为不变）。
+     * 由面板按当前缩放算出当前显示的网格疏密后传入（见 PenDrawOverlay gridStepOf）——
+     * 吸附总是吸到"画面上正在画的那套网格线"上，不会出现"网格看着是 A，吸附却按 B"的错位。
+     */
+    gridStep?: number;
+};
 
 /** 输出 */
 export type PenOutcome = {
@@ -326,6 +337,51 @@ export function snap45(from: Vec2, to: Vec2): Vec2 {
     const snapped = Math.round(ang / SNAP_STEP) * SNAP_STEP;
     const len = Math.hypot(dx, dy);
     return { x: from.x + Math.cos(snapped) * len, y: from.y + Math.sin(snapped) * len };
+}
+
+/** 吸附到网格交点（step ≤ 0 → 原样返回，不吸附） */
+export function snapToGrid(p: Vec2, step: number | undefined): Vec2 {
+    if (!(Number(step) > 0)) return p;
+    return { x: Math.round(p.x / step!) * step!, y: Math.round(p.y / step!) * step! };
+}
+
+/** 网格基准间距（图像像素）。疏密自适应从这个数开始按 2 的幂次放大/缩小。 */
+export const GRID_BASE_STEP_PX = 20;
+/** 网格线在屏幕上的目标间距区间（CSS 像素）：小于下限就调粗一档，大于上限就调细一档。 */
+const GRID_SCREEN_MIN_PX = 8;
+const GRID_SCREEN_MAX_PX = 80;
+
+/**
+ * 当前该用多大的网格间距（图像像素），使网格线在屏幕上的间距落在
+ * [GRID_SCREEN_MIN_PX, GRID_SCREEN_MAX_PX] 区间内——避免放大很多时网格消失在视野外、
+ * 缩小很多时网格线挤成一片糊住画面。
+ *
+ * ★ 画网格（视觉）与网格吸附（手感）必须用同一个函数算出同一个数，
+ *   否则会出现"眼睛看到的格子"和"手感吸到的格子"不一致——所以这是唯一入口，
+ *   PenDrawOverlay 画线、usePenTool 算吸附都调用它，不各自重算。
+ *
+ * @param zoom 1 图像像素 = 多少屏幕像素（= ctx.zoom，= 1/unitPerScreenPx）
+ */
+export function gridStepOf(zoom: number): number {
+    if (!(zoom > 0)) return GRID_BASE_STEP_PX;
+    let step = GRID_BASE_STEP_PX;
+    // 屏幕间距太小（画面缩得很小）→ 格子调大（图像像素间距变大，撑住屏幕间距下限）
+    while (step * zoom < GRID_SCREEN_MIN_PX) step *= 2;
+    // 屏幕间距太大（画面放得很大）→ 格子调小
+    while (step * zoom > GRID_SCREEN_MAX_PX) step /= 2;
+    return step;
+}
+
+/**
+ * 落点吸附：**网格优先，Shift 时改用 45°**（用户 2026-12-19 口径）。
+ *   · 没按 Shift、网格已启用 → 吸到网格交点；
+ *   · 按住 Shift → 按原有角度吸附（45° 整数倍），网格让位——这是用户要"精确斜线"时的手动覆盖；
+ *   · 网格未启用（ctx.gridStep 为空）且没按 Shift → 原样不动。
+ * `from` 只在 45° 分支用得上（角度吸附要锚一个起点）；网格吸附是绝对坐标，不需要起点。
+ */
+function snapPoint(from: Vec2, to: Vec2, mods: Pick<PenMods, "shift">, ctx: PenContext): Vec2 {
+    if (mods.shift) return snap45(from, to);
+    return snapToGrid(to, ctx.gridStep);
 }
 
 /**
@@ -491,6 +547,8 @@ export function keyToPenEvent(key: { key: string; shift: boolean; mod: boolean }
     const k = key.key;
     if (k === "Escape") return { type: "esc" };
     if (k === "Enter") return { type: "enter" };
+    /* Ctrl/⌘ + Delete/Backspace （用户明确要求的“整条删除”。普通 Delete 仍是删选中的点，不加修饰键不改行为）*/
+    if (key.mod && (k === "Backspace" || k === "Delete")) return { type: "deleteRing" };
     if (k === "Backspace" || k === "Delete") return { type: "delete" };
     if (key.mod && k.toLowerCase() === "z") return { type: key.shift ? "redo" : "undo" };
     if (key.mod && k.toLowerCase() === "y") return { type: "redo" };
@@ -540,6 +598,8 @@ export function reducePen(draft: PenDraft, event: PenEvent, ctx: PenContext): Pe
         case "delete":
             if (draft.mode === "draw" || event.type === "undo") return undoStep(draft);
             return deleteSelected(draft);
+        case "deleteRing":
+            return deleteSelectedRing(draft);
         case "redo":
             return redoStep(draft);
         case "notice":
@@ -554,11 +614,11 @@ export function reducePen(draft: PenDraft, event: PenEvent, ctx: PenContext): Pe
         case "move": {
             const next: PenDraft = { ...draft, hover: event.at };
             if (!next.drag) return { draft: { ...next, hoverHit: hitOf(next, event.at, zoom) } };
-            return { draft: dragTo(next, event.at, event.mods, zoom) };
+            return { draft: dragTo(next, event.at, event.mods, ctx) };
         }
         case "mods":
             if (!draft.drag || !draft.hover) return { draft };
-            return { draft: dragTo(draft, draft.hover, event.mods, zoom) };
+            return { draft: dragTo(draft, draft.hover, event.mods, ctx) };
         case "up":
             return release(draft);
         default:
@@ -663,6 +723,44 @@ function deleteSelected(draft: PenDraft): PenOutcome {
     return commitEdit(draft, draft.points, next, []);
 }
 
+/**
+ * ★ 2026-12-19 整条整环删除（用户明确要求：提取出来的孔是错的，要整条删掉）。
+ *
+ * 与 deleteSelected 的区别：deleteSelected 是“删选中的点”，每个环都强制保留≥minAnchors(true)
+ * 个点，故意不让你把一个环删成残渣；这里是明确意图“整环一起走”，不受那条保护规则约束。
+ *
+ * 规则：
+ *   · 必须多子路径（带孔），否则没有“环”概念可说
+ *   · 选中的点必须全都在同一条子路径上（跨环选中时语义不明，拒绝并提示，不猜哪一个）
+ *   · 不能删外环（第 0 段）——删整条轮廓是另一个已有的操作，不由这条路径负责
+ *   · 无选中时回退到 hoverHit 所在的子路径（鼠标停在哪条孔的边/锚点上就删哪条，不必先框选）
+ */
+function deleteSelectedRing(draft: PenDraft): PenOutcome {
+    if (draft.drag) return { draft };
+    if (draft.subpaths.length <= 1) return { draft: { ...draft, notice: "这条轮廓没有孔，没有环可以整条删" } };
+
+    let ringIndex: number;
+    if (draft.selected.length) {
+        const rings = new Set(draft.selected.map((i) => subpathIndexOf(draft.subpaths, i)));
+        if (rings.size > 1) return { draft: { ...draft, notice: "选中的点跨了多个环，请只选哪一个孔的点再删" } };
+        ringIndex = [...rings][0]!;
+    } else if (draft.hoverHit) {
+        ringIndex = subpathIndexOf(draft.subpaths, draft.hoverHit.index);
+    } else {
+        return { draft: { ...draft, notice: "先选中或指到要删的那个孔的任一点" } };
+    }
+    if (ringIndex < 0) return { draft };
+    if (ringIndex === 0) return { draft: { ...draft, notice: "外环不能这样删，要删整条轮廓请用删除轮廓" } };
+
+    const s = draft.subpaths[ringIndex];
+    const drop = new Set<number>();
+    for (let i = s.start; i < s.end; i++) drop.add(i);
+    const points = draft.points.filter((_, i) => !drop.has(i)).map((p) => ({ ...p }));
+    const subpaths = remapSubpaths(draft.subpaths, drop);
+    const selected = draft.selected.filter((i) => !drop.has(i)).map((i) => (i > s.end ? i - (s.end - s.start) : i));
+    return commitEdit(draft, draft.points, points, selected, subpaths);
+}
+
 function nudge(draft: PenDraft, dx: number, dy: number): PenOutcome {
     if (draft.mode !== "edit" || draft.drag || draft.selected.length === 0) return { draft };
     return commitEdit(draft, draft.points, translateAnchors(draft.points, draft.selected, dx, dy), draft.selected);
@@ -714,8 +812,8 @@ function downDraw(draft: PenDraft, event: Extract<PenEvent, { type: "down" }>, c
         return { draft: { ...base, dragBefore: clone(pts), drag: { kind: "lastOut", index: pts.length - 1, start: at, active: false } } };
     }
 
-    /* ⑤ 其余（包括点在中间已有点上）→ 加新点，准备拖柄 */
-    const p = mods.shift && pts.length > 0 ? snap45(pts[pts.length - 1], at) : at;
+    /* ⑤ 其余（包括点在中间已有点上）→ 加新点，准备拖柄（落点：网格优先，Shift 时 45°，见 snapPoint） */
+    const p = pts.length > 0 ? snapPoint(pts[pts.length - 1], at, mods, ctx) : snapToGrid(at, ctx.gridStep);
     const nextPoints = [...clone(pts), { x: p.x, y: p.y }];
     return {
         draft: {
@@ -728,7 +826,6 @@ function downDraw(draft: PenDraft, event: Extract<PenEvent, { type: "down" }>, c
     };
 }
 
-/* ── 编辑态按下 ── */
 function downEdit(draft: PenDraft, event: Extract<PenEvent, { type: "down" }>, zoom: number): PenOutcome {
     const { at, mods, now } = event;
     const pts = draft.points;
@@ -778,7 +875,8 @@ function downEdit(draft: PenDraft, event: Extract<PenEvent, { type: "down" }>, z
 }
 
 /* ── 拖动（move 与 mods 共用）── */
-function dragTo(draft: PenDraft, at: Vec2, mods: PenMods, zoom: number): PenDraft {
+function dragTo(draft: PenDraft, at: Vec2, mods: PenMods, ctx: PenContext): PenDraft {
+    const zoom = ctx.zoom;
     const d = draft.drag!;
     const moved = dist(at, d.start);
     const active = d.active || moved >= screenToUnits(DRAG_THRESHOLD_PX, zoom);
@@ -829,6 +927,13 @@ function dragTo(draft: PenDraft, at: Vec2, mods: PenMods, zoom: number): PenDraf
             if (mods.shift) {
                 const s = snap45({ x: 0, y: 0 }, delta);
                 delta = { x: s.x, y: s.y };
+            } else if (Number(ctx.gridStep) > 0 && d.origin.length > 0) {
+                /* 网格吸附整组平移：只吸附一个基准锚点（d.origin[0] 原始位置 + 本次位移后的目标点），
+                   再把"基准点吸到网格所需的位移"套用到全部选中锚点——这样形状/相对间距不变，
+                   只是整组对齐到网格；绝不能逐点各自吸附，那会把形状拉变形。*/
+                const ref = d.origin[0];
+                const target = snapToGrid({ x: ref.x + delta.x, y: ref.y + delta.y }, ctx.gridStep);
+                delta = { x: target.x - ref.x, y: target.y - ref.y };
             }
             return { ...draft, points: translateAnchors(d.origin, d.indices, delta.x, delta.y), drag: { ...d, active: true } };
         }

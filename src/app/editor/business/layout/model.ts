@@ -32,6 +32,12 @@ export type LayoutPart = {
     /** 几何（mm 点集）；null = 这行没匹配到几何（不能排）*/
     points: Array<[number, number]> | null;
     /**
+     * ★ 2026-12-19 挖孔的孔（mm 点集，与 points 同一个坐标系—— partShapeOf 算出来的 shape.outer/shape.holes 本来就是同一个）。
+     *   只给画布显示和发给 NestFab 用，sparrow 协议没有孔的位置，发请求时不带。
+     *   points 为 null 或没有孔时 undefined，不写空数组（老存档没这个字段，行为一致）。
+     */
+    holes?: Array<Array<[number, number]>>;
+    /**
      * ★ 2026-11-24 缺几何的原因（points 为 null 时才有）—— 给红点提示用，不参与任何计算。
      *   hidden  = 有轮廓绑着这一行，但轮廓被隐藏（隐藏的轮廓不进排样）
      *   unbound = 几何来自轮廓，但没有轮廓绑定这一行
@@ -360,18 +366,31 @@ export function layoutModelFromSources(
         const byDxf = dxfCands.find((g) => g.id === pickedId);
         /* 轮廓 → 真实形状：本图校准优先，否则按**这一行**的尺寸长边定比例，再核对短边 */
         const shaped = byRid ? partShapeOf(byRid.contour, { mmPerPx: byRid.mmPerPx, ref: rowSizeRefOf(cells) }) : null;
-        const found: { points: Array<[number, number]> } | undefined = shaped
+        /**
+         * ★ 2026-12-19 孔只来自轮廓来源（partShapeOf 的 shape.holes）—— DXF 来源（byDxf）从不解析孔，
+         *   DxfLayoutPart 本来就没这个字段，不是这里漏接。
+         */
+        const found: { points: Array<[number, number]>; holes?: Array<Array<[number, number]>> } | undefined = shaped
             ? shaped.ok
-                ? { points: shaped.shape.outer.map((p) => [p.x, p.y] as [number, number]) }
+                ? {
+                      points: shaped.shape.outer.map((p) => [p.x, p.y] as [number, number]),
+                      ...(shaped.shape.holes.length ? { holes: shaped.shape.holes.map((h) => h.map((p) => [p.x, p.y] as [number, number])) } : {}),
+                  }
                 : undefined
             : byDxf?.points
               ? { points: byDxf.points }
               : undefined;
         /* ★ 2026-11-27 DXF 还在解析：不算缺几何，带上存档几何指纹（判新鲜用）*/
         const loading = !shaped && !!byDxf && !byDxf.points;
-        /* ★ GB-16 P6 D6 单件朝向：镜像在这里一次翻好（左右翻），之后求解 / 画图 / 导出 / 指纹全吃这份点 */
+        /*
+         * ★ GB-16 P6 D6 单件朝向：镜像在这里一次翻好（左右翻），之后求解 / 画图 / 导出 / 指纹全吃这份点。
+         * 孔跟着外轮廓一起翻（左右镜像只改 x 符号，不改绕向）—— 不翻孔就是孔跟着零件一起被镜像了但孔自己没动，位置就错了。
+         */
         const override: BusinessLayoutPartOverride = partOverrides[pickKey] ?? {};
-        const hit = found && override.mirror ? { points: found.points.map(([x, y]) => [-x, y] as [number, number]) } : found;
+        const mirrorRing = (ring: Array<[number, number]>) => ring.map(([x, y]) => [-x, y] as [number, number]);
+        const hit = found && override.mirror
+            ? { points: mirrorRing(found.points), ...(found.holes ? { holes: found.holes.map(mirrorRing) } : {}) }
+            : found;
 
         let group = groups.get(key);
         if (!group) {
@@ -386,6 +405,7 @@ export function layoutModelFromSources(
             size,
             qty,
             points: hit ? hit.points : null,
+            ...(hit?.holes ? { holes: hit.holes } : {}),
             ...(shaped?.ok ? { sizeCheck: shaped.shape.check } : {}),
             ...(conflict ? { conflict } : {}),
             ...(loading ? { geoLoading: true as const, ...(byDxf?.digest ? { geoDigest: byDxf.digest } : {}) } : {}),

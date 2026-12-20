@@ -24,7 +24,16 @@ import polygonClipping from "polygon-clipping";
 export type Ring = [number, number][];
 
 /** 一个已排实例的世界多边形（y-up mm）*/
-export type WorldItem = { key: string; outer: Ring };
+export type WorldItem = {
+    key: string;
+    outer: Ring;
+    /**
+     * ★ 2026-12-19 孔（世界坐标，与 outer 同一套变换）。
+     *   有孔时这片区域不算"这个零件占的地方"——NestFab 往洞里塞别的零件是正确排版，
+     *   不该被当成撞车标红。不传 = 沿用老行为（纯外环实心件）。
+     */
+    holes?: Ring[];
+};
 
 /** 局部点 → 世界点（照 validate.ts:transform 逐式）*/
 export function toWorldRing(
@@ -61,11 +70,25 @@ const MAX_ERRORS = 20;
  * 两两求交，返回所有重叠区域（每个区域 = 若干环）。
  * 复杂度 O(n²) 但有包围盒预筛；live 帧件数通常几十到几百，够用。
  */
+/**
+ * 一个零件在 polygon-clipping 眼里的"真实材料区域"。
+ *   该库的 Polygon 本来就是 Ring[]（第一环=外轮廓，其余环=孔）——不用先单独
+ *   difference 挖洞再求交，直接把 [outer, ...holes] 整体交给 intersection，
+ *   求交算法自己就会把孔排除在外（这是 polygon-clipping 对带孔多边形的标准用法）。
+ *   ★ 2026-12-19：这是本次修复的核心——以前这里只有 outer，孔洞区域被当成实心，
+ *     NestFab 把别的零件正确摆进孔里也会被这里误判成"撞车"标红。
+ */
+const polygonOf = (it: WorldItem): [number, number][][] => [
+    it.outer as [number, number][],
+    ...((it.holes ?? []) as [number, number][][]),
+];
+
 export function computeOverlaps(items: readonly WorldItem[]): {
     overlaps: Ring[][];
     errors: string[];
 } {
     const world = items.filter((it) => it.outer.length >= 3);
+    /* 包围盒预筛仍然只用外轮廓（孔只会让真实占地变小，不会让包围盒变大，预筛不受影响）*/
     const boxes = world.map((it) => boundsOf(it.outer));
     const overlaps: Ring[][] = [];
     const errors: string[] = [];
@@ -78,8 +101,8 @@ export function computeOverlaps(items: readonly WorldItem[]): {
             if (a[0] >= b[2] || b[0] >= a[2] || a[1] >= b[3] || b[1] >= a[3]) continue;
             try {
                 const cut = polygonClipping.intersection(
-                    [world[i].outer as [number, number][]],
-                    [world[j].outer as [number, number][]],
+                    [polygonOf(world[i])],
+                    [polygonOf(world[j])],
                 );
                 for (const poly of cut) overlaps.push(poly as Ring[]);
             } catch (error) {

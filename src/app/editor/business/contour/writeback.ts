@@ -29,6 +29,8 @@ import { convertToSimplePoints, hasHandle, toSmoothFlags, type BezierPoint } fro
 import { simplifyPolyline, simplifyRing } from "./algo/simplify";
 import { getMinAreaRect } from "./algo/vision";
 import { isCommandsClosed } from "./algo/pathModel";
+import { flattenContour, pointInPolygon } from "../pen/hitTest";
+import type { Anchor } from "../pen/geometry";
 
 /** 复制轮廓时的错位偏移（底图像素）。完全不重叠会看不出"到底复制出第二条没有"。 */
 export const COPY_OFFSET_PX = 12;
@@ -322,3 +324,78 @@ function simplifyAnchorList(list: readonly BezierPoint[], closed: boolean, epsil
     if (dup && out.length) out.push({ ...out[0] });
     return out;
 }
+
+/**
+ * ★ 2026-12-19「钢笔挖孔」—— 按行业标准做法（Illustrator「建立复合路径」/ PS 路径查找器 subtract）：
+ *   画孔不需要任何特殊手势，就是正常新建一条独立轮廓；画完之后，选中「目标轮廓 + 这条新轮廓」，
+ *   点一下「设为孔」，新轮廓的几何原样搬进目标轮廓的 holes，自己从独立轮廓列表里消失。
+ *
+ *   不做实时边界拦截、不裁剪、不求交（用户口径：这次只做挖孔，不引入多边形布尔运算）——
+ *   判定挪到这一步：candidate 的每一个锚点都必须落在 target 外环内部，一个点出界就整体拒绝，
+ *   不自动夹、不自动裁，是不是要改形状由用户自己决定（去钢笔编辑态调整后再试一次）。
+ *
+ * @param contours   本帧全部轮廓（必须同一帧——孔是同一张图里的几何关系，跨帧没有意义）
+ * @param targetId   谁是外环（通常是选中的第一条，由调用方决定顺序）
+ * @param holeIds    谁要变成孔（≥1 条；已经是某条轮廓的孔、或本身是带孔轮廓都不收，见下方拒绝原因）
+ * @returns ok:true  → 新的 contours 数组（candidate 已从独立轮廓里摘除，几何原样并入 target.holes）
+ *          ok:false → 原数组不变 + 拒绝原因（整单失败：要么全部成孔，要么一个都不改，不做"部分成功"）
+ */
+/**
+ * ★ 2026-12-19 选中一批轮廓时谁当外环：面积最大的那条（用户心智模型是"大的包小的"，
+ *   比按点击顺序更直观——点击顺序用户自己都记不住谁先谁后，面积一眼就能看出来）。
+ *   平局（面积几乎相等）→ 取 ids 里排在前面的那个，结果稳定、不随机。
+ */
+export function largestAsTarget(contours: readonly ContourData[], ids: readonly string[]): string | null {
+    let best: { id: string; area: number } | null = null;
+    for (const id of ids) {
+        const c = contours.find((x) => x.id === id);
+        const pts = (c?.points ?? []) as BezierPoint[];
+        if (pts.length < 3) continue;
+        const ring = flattenContour(pts as unknown as Anchor[], true);
+        let area = 0;
+        for (let i = 0; i < ring.length; i += 1) {
+            const a = ring[i];
+            const b = ring[(i + 1) % ring.length];
+            area += a.x * b.y - b.x * a.y;
+        }
+        area = Math.abs(area) / 2;
+        if (!best || area > best.area) best = { id, area };
+    }
+    return best?.id ?? null;
+}
+
+export function mergeContoursAsHoles(
+    contours: readonly ContourData[],
+    targetId: string,
+    holeIds: readonly string[],
+): { ok: true; contours: ContourData[] } | { ok: false; reason: string } {
+    const target = contours.find((c) => c.id === targetId);
+    if (!target) return { ok: false, reason: "找不到目标轮廓" };
+    if (holeIds.includes(targetId)) return { ok: false, reason: "目标轮廓不能把自己设为孔" };
+    if (!holeIds.length) return { ok: false, reason: "请再选一条轮廓作为孔" };
+
+    const targetPts = (target.points ?? []) as BezierPoint[];
+    if (targetPts.length < 3) return { ok: false, reason: "目标轮廓点数不足，不能挖孔" };
+    const targetRing = flattenContour(targetPts as unknown as Anchor[], true);
+
+    const candidates: ContourData[] = [];
+    for (const id of holeIds) {
+        const c = contours.find((x) => x.id === id);
+        if (!c) return { ok: false, reason: `找不到轮廓 ${id}` };
+        if (c.locked) return { ok: false, reason: `「${c.label || id}」已锁定，先解锁再设为孔` };
+        if (((c.holes ?? []) as BezierPoint[][]).length) return { ok: false, reason: `「${c.label || id}」自己带着孔，不能再被设为别的轮廓的孔（先把它自己的孔处理掉）` };
+        const pts = (c.points ?? []) as BezierPoint[];
+        if (pts.length < 3) return { ok: false, reason: `「${c.label || id}」点数不足，不能设为孔` };
+        /* 整条逐点校验在外环内部（不裁剪、不求交——一个点出界就整单拒绝）*/
+        const outOfBounds = pts.some((p) => !pointInPolygon(targetRing, { x: p.x, y: p.y }));
+        if (outOfBounds) return { ok: false, reason: `「${c.label || id}」超出了「${target.label || targetId}」的范围，不能设为孔（先在钢笔编辑态把它调整到范围内再试）` };
+        candidates.push(c);
+    }
+
+    const nextHoles = [...((target.holes ?? []) as BezierPoint[][]), ...candidates.map((c) => (c.points ?? []) as BezierPoint[])];
+    const nextTarget = withSyncedGeometry(target, { ...target, holes: nextHoles } as ContourData);
+    const dropIds = new Set(holeIds);
+    const next = contours.map((c) => (c.id === targetId ? nextTarget : c)).filter((c) => !dropIds.has(c.id));
+    return { ok: true, contours: next };
+}
+

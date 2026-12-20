@@ -249,6 +249,7 @@ export const PenOverlay = memo(function PenOverlay({ draft, unitPerScreenPx: H }
                     {...V}
                 />
             ) : null}
+
         </g>
     );
 });

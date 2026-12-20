@@ -90,6 +90,21 @@ export function orientOf(part: Pick<LayoutPart, "orientation">): string {
     return o && (o.rotations || o.mirror) ? `${o.rotations ?? ""}|${o.mirror ? "mirror" : ""}` : "";
 }
 
+/**
+ * ★ 2026-12-19 孔按外轮廓自己的 min 平移（与 normalizePolygonToOrigin 对 outer 用的是同一个偏移量）。
+ *   outer 用来算偏移，不对孔自己另求 min——否则孔相对外轮廓的位置会错。
+ */
+function holesShiftedLike(outer: ReadonlyArray<readonly [number, number]>, holes: ReadonlyArray<ReadonlyArray<readonly [number, number]>>): Array<Array<[number, number]>> {
+    let minX = Infinity;
+    let minY = Infinity;
+    for (const [x, y] of outer) {
+        if (Number.isFinite(x) && x < minX) minX = x;
+        if (Number.isFinite(y) && y < minY) minY = y;
+    }
+    if (!Number.isFinite(minX) || !Number.isFinite(minY)) return [];
+    return holes.map((h) => h.map(([x, y]) => [x - minX, y - minY] as [number, number]));
+}
+
 /** 镜像件的 points 是 model 层翻过的 → 翻回原形取形状指纹（镜像只记在 o）。按点串身份缓存，翻一次 */
 const unmirroredCache = new WeakMap<ReadonlyArray<readonly [number, number]>, Array<[number, number]>>();
 function shapePointsOf(part: Pick<LayoutPart, "points" | "orientation">): ReadonlyArray<readonly [number, number]> {
@@ -113,6 +128,11 @@ export function partSignatureOf(part: LayoutPart): PartSignature | null {
     if (part.points && part.points.length >= 3) g = shapeDigestOf(shapePointsOf(part));
     else if (part.geoLoading && isCurrentDigest(part.geoDigest)) g = part.geoDigest;
     if (!g) return null;
+    /*
+     * ★ 2026-12-19 孔变了也要让签名跟着变——否则只改孔、外轮廓不动时，旧结果会被误判仍然新鲜。
+     *   持持编码成 g 本身的后缀（不改 PartSignature 的字段形状，老数据/无孔零件的签名逻辑一字不动）。
+     */
+    if (part.holes?.length) g += `|h:${part.holes.map((h) => shapeDigestOf(h)).join(",")}`;
     const o = orientOf(part);
     return { g, q: Math.max(1, Math.round(Number(part.qty) || 1)), s: String(part.size ?? "").trim(), ...(o ? { o } : {}) };
 }
@@ -342,6 +362,12 @@ export function buildNestingRequest(input: BuildNestingInput): BuildNestingResul
     const parts: NestingPartInput[] = ordered.map((p) => ({
         name: p.rid, /* nestfab 会生成 `${rid}#${copyIndex}`，回来能 split('#') 反查 */
         points: normalizePolygonToOrigin(p.points ?? []),
+        /**
+         * ★ 2026-12-19 孔跟着外轮廓用**同一个**平移量归零（holesShiftedLike 取外轮廓自己的 min 并应用到每个孔上），
+         *   不能各自调 normalizePolygonToOrigin—— 那样每个孔会被按自己的 min 归零，跟外轮廓的相对位置就错了。
+         *   只对 NestFab 有意义（sparrow 协议没有孔的位置，不带）。
+         */
+        ...(p.holes?.length ? { holes: holesShiftedLike(p.points ?? [], p.holes) } : {}),
         qty: Math.max(1, Math.round(p.qty)) * sets,
         /* ★ GB-16 P6 D6 单件旋转覆盖（跟卡片走就不带，请求与以前逐字节相同）*/
         ...(p.orientation?.rotations ? { rotations: rotationsOf(p.orientation.rotations) } : {}),

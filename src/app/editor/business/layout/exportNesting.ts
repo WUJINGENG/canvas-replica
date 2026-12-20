@@ -28,7 +28,16 @@ import { platesOfResult } from "./resultPlates";
 import type { NestingPlateBox, NestingPlateMeta } from "./types";
 import { normalizePolygonToOrigin } from "./virtualStrip";
 
-export type NestingPiece = { rid: string; name: string; size: string; copyIndex: number; ring: Ring; areaMm2: number };
+export type NestingPiece = {
+    rid: string;
+    name: string;
+    size: string;
+    copyIndex: number;
+    ring: Ring;
+    /** ★ 2026-12-19 挖孔的孔（与 ring 同一个世界坐标——已经跟着外轮廓一起走过 toWorldRing）*/
+    holes?: Ring[];
+    areaMm2: number;
+};
 export type NestingSheet = {
     /** 板序号（0 基，= placement.bin）*/
     index: number;
@@ -57,7 +66,19 @@ export function nestingSheetsOf(input: Omit<NestingExportInput, "staleText">): {
     const outlines = (result.costproContainers?.length ?? 0) > 0 && containers.length ? containers.map((c) => normalizePolygonToOrigin(c.points)) : null;
     const partByRid = new Map(group.parts.map((p) => [p.rid, p]));
     const localByRid = new Map<string, Array<[number, number]>>();
-    for (const p of group.parts) if (p.points && p.points.length >= 3) localByRid.set(p.rid, normalizePolygonToOrigin(p.points));
+    /** ★ 2026-12-19 孔跟着外轮廓用同一个平移量归零（与 layout/params.ts 的 holesShiftedLike 同规矩）*/
+    const localHolesByRid = new Map<string, Array<[number, number]>[]>();
+    for (const p of group.parts) {
+        if (!p.points || p.points.length < 3) continue;
+        let minX = Infinity;
+        let minY = Infinity;
+        for (const [x, y] of p.points) {
+            if (Number.isFinite(x) && x < minX) minX = x;
+            if (Number.isFinite(y) && y < minY) minY = y;
+        }
+        localByRid.set(p.rid, normalizePolygonToOrigin(p.points));
+        if (p.holes?.length) localHolesByRid.set(p.rid, p.holes.map((h) => h.map(([x, y]) => [x - minX, y - minY] as [number, number])));
+    }
 
     const sheets: NestingSheet[] = boxes.map((box, i) => ({
         index: i,
@@ -77,7 +98,9 @@ export function nestingSheetsOf(input: Omit<NestingExportInput, "staleText">): {
             continue;
         }
         const ring = toWorldRing(local, pl.xMm - sheet.box.x, pl.yMm, pl.angleDeg);
-        sheet.pieces.push({ rid: pl.rid, name: part.name, size: part.size, copyIndex: pl.copyIndex, ring, areaMm2: netAreaOf(local) });
+        const localHoles = localHolesByRid.get(pl.rid);
+        const holes = localHoles?.length ? localHoles.map((h) => toWorldRing(h, pl.xMm - sheet.box.x, pl.yMm, pl.angleDeg)) : undefined;
+        sheet.pieces.push({ rid: pl.rid, name: part.name, size: part.size, copyIndex: pl.copyIndex, ring, ...(holes ? { holes } : {}), areaMm2: netAreaOf(local) });
     }
     return { sheets: sheets.filter((s) => s.pieces.length > 0), missing };
 }
@@ -96,6 +119,9 @@ export function sheetDxfBytes(sheet: NestingSheet): Uint8Array {
             layerByName.set(piece.name, layer);
         }
         polylines.push({ layer, points: closed(piece.ring) });
+        /* ★ 2026-12-19 孔和外轮廓同一图层（与 exportContourDxf.ts 轮廓导出、nestfabStreamService.writePartDXF 同一约定），
+           让终端 CAM 软件按图层认片名时这两条线一起认成同一个零件 */
+        for (const h of piece.holes ?? []) polylines.push({ layer, points: closed(h) });
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
         for (const [x, y] of piece.ring) {
             minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);

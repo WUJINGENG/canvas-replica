@@ -32,6 +32,8 @@ import {
     contourStroke,
     contourStrokeWidth,
     contourVisible,
+    GRID_STYLE,
+    gridLinesOf,
 } from "./render";
 
 /**
@@ -501,6 +503,44 @@ function FrameView({
                         </text>
                     ) : null}
 
+                    {/* 网格参考线（用户 2026-12-19：钢笔画图要有网格方便对齐）。
+                        画在底图之上、轮廓之下——不挡线，只当底纹。
+                        间距用 pen.gridStep：与锚点吸附走的是**同一个数**（draft.ts gridStepOf），
+                        眼睛看到的格子和手感吸到的格子保证一致，不会各自为政。 */}
+                    {pen && hasGeometry ? (() => {
+                        const visible = view ?? { x: 0, y: 0, w: W, h: H };
+                        const { vertical, horizontal } = gridLinesOf(visible, pen.gridStep);
+                        if (!vertical.length && !horizontal.length) return null;
+                        return (
+                            <g style={{ pointerEvents: "none" }}>
+                                {vertical.map((v) => (
+                                    <line
+                                        key={`gv-${v.x}`}
+                                        x1={v.x}
+                                        y1={visible.y}
+                                        x2={v.x}
+                                        y2={visible.y + visible.h}
+                                        stroke={v.major ? GRID_STYLE.major : GRID_STYLE.minor}
+                                        strokeWidth={1}
+                                        vectorEffect="non-scaling-stroke"
+                                    />
+                                ))}
+                                {horizontal.map((h) => (
+                                    <line
+                                        key={`gh-${h.y}`}
+                                        x1={visible.x}
+                                        y1={h.y}
+                                        x2={visible.x + visible.w}
+                                        y2={h.y}
+                                        stroke={h.major ? GRID_STYLE.major : GRID_STYLE.minor}
+                                        strokeWidth={1}
+                                        vectorEffect="non-scaling-stroke"
+                                    />
+                                ))}
+                            </g>
+                        );
+                    })() : null}
+
                     {/* 轮廓（先画，矩形压在它上面 —— 源项目里矩形是最后画的） */}
                     {(frame.contours || []).map((contour) => {
                         const id = String((contour as { id?: unknown }).id ?? "");
@@ -556,9 +596,10 @@ function FrameView({
                     })}
 
                     {/* 外接矩形（虚线框 + 中心点 + 文字），尺寸单位与底图一致 → 随缩放同比
-                        ★钢笔态不画：源项目口径（本文件头 L9「有 rect 且不是钢笔工具」）。
-                          画着外接框会盖住正在描的线，且那框对绘制没有帮助。 */}
-                    {bbox && !pen ? (
+                        ★钢笔**画线**态不画（源项目口径）：画着外接框会盖住正在描的线，且那框对绘制没有帮助。
+                        ★钢笔**编辑**态例外（用户 2026-12-19）：编辑锚点时外接矩形留着当参照，
+                          不会跟画线那样挡住正在描的线——编辑态改的是已有形状，不是从空白开始落笔。 */}
+                    {bbox && (!pen || pen.mode === "edit") ? (
                         <g style={{ pointerEvents: "none" }}>
                             <polygon
                                 points={bbox.corners.map((p) => `${p.x},${p.y}`).join(" ")}

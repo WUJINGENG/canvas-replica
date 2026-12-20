@@ -35,6 +35,69 @@ const MIN_RECT_STEP_DEG = 0.25;
 /** 角度精修步长（度）——吸附后的长宽由这个角度决定，粗扫的 0.25° 不够准 */
 const FINE_STEP_DEG = 0.01;
 
+/**
+ * 凸包（Andrew monotone chain，O(n log n)）—— 方向扫描前的降噪预处理。
+ * 行业常见做法：最小外接矩形必有一边与凸包共线（旋转卡壳定理），
+ * 所以角度扫描只需要在凸包上做：内凹缺口/毛刺尖点自然被滤掉，
+ * 不参与包围盒面积计算，比直接对所有原始点扫描更抗毛刺、也更快。
+ */
+function convexHull(points: Pt[]): Pt[] {
+  const seen = new Set<string>();
+  const pts: Pt[] = [];
+  for (const p of points) {
+    const key = `${p.x},${p.y}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    pts.push(p);
+  }
+  if (pts.length < 3) return pts;
+  pts.sort((a, b) => (a.x === b.x ? a.y - b.y : a.x - b.x));
+  const cross = (o: Pt, a: Pt, b: Pt) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const lower: Pt[] = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  const upper: Pt[] = [];
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  upper.pop();
+  lower.pop();
+  return lower.concat(upper);
+}
+
+/**
+ * 角度稳定性校验：真正的矩形在最优角度附近，包围盒面积曲线平缓（宽谷底）；
+ * 被毛刺带偏的错误最优角，往往是个孤立尖峰——离开一点点面积就迅速回升。
+ * 在最优角 ±(2×stepDeg) 处取样，若面积相对最优值暴涨，判定该角度不可信。
+ */
+function isAngleStable(hull: Pt[], angleDeg: number, bestArea: number, stepDeg: number = MIN_RECT_STEP_DEG): boolean {
+  if (bestArea <= 1e-9) return false;
+  const areaAt = (deg: number) => {
+    const rad = (deg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
+    for (const p of hull) {
+      const rx = p.x * cos - p.y * sin;
+      const ry = p.x * sin + p.y * cos;
+      if (rx < minX) minX = rx;
+      if (rx > maxX) maxX = rx;
+      if (ry < minY) minY = ry;
+      if (ry > maxY) maxY = ry;
+    }
+    return (maxX - minX) * (maxY - minY);
+  };
+  const neighborSpan = stepDeg * 2;
+  const ratio1 = areaAt(angleDeg - neighborSpan) / bestArea;
+  const ratio2 = areaAt(angleDeg + neighborSpan) / bestArea;
+  // 谷底平缓判定：邻域面积相对最优值的增幅 ≤ 15% 才算稳定。
+  return ratio1 <= 1.15 && ratio2 <= 1.15;
+}
+
 /** 多边形面积（绝对值，鞋带公式） */
 export function polygonArea(poly: Pt[]): number {
   if (!poly || poly.length < 3) return 0;
@@ -68,6 +131,18 @@ function bboxOf(poly: Pt[]) {
     if (p.y > maxY) maxY = p.y;
   }
   return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
+}
+
+/**
+ * 点集的算术质心（简单平均，不是面积加权质心）——够用：这里只是"边长投票"选出旋转
+ * 角度之后找一个稳定、自然的旋转中心，转哪个点都不影响吸附/判定结果，只影响转正后
+ * 零件留在原处的具体位置。用平均点比面积质心实现简单、对退化/自相交形状更鲁棒。
+ */
+function centroidOf(poly: Pt[]): Pt {
+  if (!poly.length) return { x: 0, y: 0 };
+  let sx = 0; let sy = 0;
+  for (const p of poly) { sx += p.x; sy += p.y; }
+  return { x: sx / poly.length, y: sy / poly.length };
 }
 
 /** 最小外接矩形（角度按 stepDeg 扫描，与 vision.ts 的 getMinAreaRect 同构但更细） */
@@ -309,7 +384,13 @@ export function alignContour<T extends BezierPointLike>(
 export type RightAngleAlignResult<T extends BezierPointLike> = {
   aligned: boolean;
   reason: 'ok' | 'no-right-angle' | 'degenerate';
-  /** 找到的基准直角：顶点 + 直角误差（|转折角 − 90°|，度；越小越像直角） */
+  /**
+   * ★ 2026-12-20：选角方式换回"最小外接矩形"（凸包降噪版）后，同样没有
+   * "某条边的直角顶点"这个概念——该字段当前恒为旋转中心（形状质心）+ errorDeg=0 的占位值，
+   * 纯粹为了不破坏返回类型形状。代码库里目前没有任何调用方读取这个字段
+   * （autoAlignContours 只用 aligned/snapped/points/rect/holes），如果以后要重新展示
+   * "找到的基准点"，不要凭空再造语义，先确认有没有真实展示需求。
+   */
   corner: { x: number; y: number; errorDeg: number } | null;
   rotationDeg: number;
   /** 转正后的矩形度（轮廓面积 ÷ 包围盒面积）—— 诊断用 */
@@ -321,65 +402,45 @@ export type RightAngleAlignResult<T extends BezierPointLike> = {
   /** 是否吸附成了矩形四角（外凸是"毛刺级" **且** 覆盖度达标才吸附；否则只转正、保留原形状） */
   snapped: boolean;
   points: T[];
+  /** 孔跟着外环绕同一个顶点、同一个角度转正（不吸附——孔不是矩形角）；无孔传入则为空数组 */
+  holes: T[][];
   /** 沿两条边的跨度（= 用户读出的长边 × 宽边；angle 归零） */
   rect: RectLike;
 };
 
-/** 闭合折线等距重采样（count 个点）：这样"前后各取 k 个点"就是固定的弧长探针，索引简单可靠 */
-function resampleClosed(poly: Pt[], count: number): Pt[] {
-  const n = poly.length;
-  if (n < 2 || count < 3) return poly.slice();
-  const cum: number[] = [0];
-  for (let i = 1; i <= n; i++) {
-    const a = poly[i - 1];
-    const b = poly[i % n];
-    cum.push(cum[i - 1] + Math.hypot(b.x - a.x, b.y - a.y));
-  }
-  const perim = cum[n];
-  if (!(perim > 0)) return poly.slice();
-  const out: Pt[] = [];
-  let seg = 0;
-  for (let k = 0; k < count; k++) {
-    const target = (perim * k) / count;
-    while (seg < n - 1 && cum[seg + 1] < target) seg += 1;
-    const segLen = cum[seg + 1] - cum[seg];
-    const t = segLen > 0 ? (target - cum[seg]) / segLen : 0;
-    const a = poly[seg];
-    const b = poly[(seg + 1) % n];
-    out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-  }
-  return out;
-}
-
 /**
- * 由"直角的两条边方向"求旋转角（度，归一化到 [-45°, +45°) = 最小旋转）。
- * 用**倍角向量平均**：90° 周期映射到 360° 后取平均，
- * 于是"一条边偏 +5°、另一条边偏 −5°"会互相抵消（两条边都不精确正交时不偏向任何一条）。
+ * ★ 2026-12-20：convexHull / isAngleStable 定义在文件上方（minAreaRect 之前），
+ * 是本次"换回最小外接矩形"新增的抗毛刺工具函数——凸包做扫描前降噪，
+ * 角度稳定性校验识别被毛刺带偏的孤立尖峰最优角。详见各自函数体注释。
+ * 上一版"边长投票找主导方向"的专用工具函数（resampleClosed / rotationFromDirections 的
+ * 继任者、以及投票分桶逻辑本身）已随这次改版移除，不再保留。
  */
-function rotationFromDirections(d1: Pt, d2: Pt): number {
-  const a1 = Math.atan2(d1.y, d1.x);
-  const a2 = Math.atan2(d2.y, d2.x);
-  const c = Math.cos(a1 * 4) + Math.cos(a2 * 4);
-  const s = Math.sin(a1 * 4) + Math.sin(a2 * 4);
-  const meanA = Math.atan2(s, c) / 4;
-  return ((((((-meanA * 180) / Math.PI) + 45) % 90) + 90) % 90) - 45;
-}
 
 /**
- * 「直角对齐」——模拟用户把实物模板靠进 90° 三角尺、沿尺边读长宽的测量动作。
+ * 「直角对齐」——模拟用户实际测量习惯：「找直边，不分长短」，顺着这条直边摆正再读长宽。
  *
- *   ① 找角：沿轮廓等距重采样，对每个点取"前后各 ≈probeFrac 周长"算转折角；合格的
- *      （误差 ≤ maxCornerErrorDeg，默认 20°）按位置**聚类**成若干候选直角；再在候选里选
- *      "**两条边连成的矩形面积最小**"的那个（用户口径 2026-10-05：用户靠角尺量时，就是让
- *      模板贴住那个角、框出来的矩形最小）。一个候选都没有 → no-right-angle（圆 / 纯弧边件）。
- *   ② 摆正：把这个角当作"顶进角尺的角" —— 用它的两条边方向做**最小二乘正交平均**
- *      （两条边都不是精确 90° 时取折中，不让其中一条把整体带偏），绕**该角顶点**旋转。
- *   ③ 取长宽：转正后的包围盒宽高 = 沿这两条边的跨度（用户读的长边 / 宽边）。
- *   ④ 吸附与否：**三条判据同时满足**才吸附成矩形四角（前提：抠图干净、毛刺很少）——
+ * ★ 2026-12-20 选角方式改回「最小外接矩形」（凸包降噪 + 角度稳定性校验版）：
+ *   中间试过"边长加权投票找主导方向"（2026-12-19），但实测跑不出自动拉直效果，换回面积法；
+ *   同时针对面积法最早暴露的老问题（80 条真实 DXF 数据验证过：直接对全部点做面积扫描，
+ *   约一半会被犄角旮旯的小豁口/毛刺的瞬时转折角带偏）补两层抗毛刺处理：
+ *   ① 定向：角度扫描只在**凸包**上做（旋转卡壳定理：最小外接矩形必有一边与凸包共线）——
+ *      内凹缺口/毛刺尖点不参与凸包，自然被滤掉，比对全部原始点扫描更抗干扰。
+ *      仍是 0.25° 粗扫（minAreaRect）+ 0.01° 精修（refineMinAreaAngle），逻辑复用现成函数。
+ *   ② 稳定性校验：选出最优角后，在 ±(2×粗扫步长) 处取样包围盒面积——真矩形的面积谷底
+ *      平缓，被毛刺带偏的假最优角往往是孤立尖峰（邻域面积暴涨）。不稳定就标记
+ *      `angleTrustworthy=false`，强制不吸附（只转正、保留原形状），不会把异形件拉歪。
+ *   ③ 摆正：绕形状质心（不锚定某个"直角顶点"）按校验后的角度旋转。
+ *   ④ 取长宽：转正后的包围盒宽高 = 该方向上的跨度。
+ *   ⑤ 吸附与否：**角度稳定性 + 三条形状判据全部满足**才吸附成矩形四角（前提：抠图干净、
+ *      毛刺很少）——
+ *      · 角度稳定（见②）；
  *      · 外凸量 ≤ 短边跨度 × 2%（且 ≤ 2px）：没有局部凸起 / 粘连物；
  *      · 中位弯曲量 ≤ 短边跨度 × 1%（且 ≤ 1px）：整条边不是弯的（扇形圆弧被这一条挡住）；
  *      · 覆盖度（轮廓面积 ÷ 稳健矩形面积）≥ 99%：内部没有缺口（三角形 / L 形 / 切角被这一条挡住）；
- *      否则**只转正、保留原形状** —— 绝不把真实形状抹掉。
+ *      否则**只转正、保留原形状** —— 绝不把真实形状抹掉（这一步逻辑未变）。
+ *   ⚠ `no-right-angle` 这个 reason 分支目前仍没有产生路径（面积法总能给出一个角度，哪怕是
+ *     圆形），留在联合类型里只是为了不破坏调用方已有的 switch/比较逻辑；圆形这类真的没有
+ *     方向意义的形状，由吸附判据兜底：覆盖度/弯曲量不达标就 `snapped=false`，只摆正不吸附。
  *
  * ⚠ 不做透视矫正（用户口径：透视不用管）：斜拍造成的梯形失真这里不处理。
  * ⚠ 方向估计只用"锚点"（贝塞尔手柄不参与）；旋转与吸附仍作用于**原始点**（保住曲线与手柄）。
@@ -387,10 +448,12 @@ function rotationFromDirections(d1: Pt, d2: Pt): number {
  */
 export function alignByRightAngle<T extends BezierPointLike>(
   points: T[],
-  opts: { probeFrac?: number; maxCornerErrorDeg?: number; bulgeMax?: number; coverMin?: number; bendMax?: number } = {}
+  opts: { probeFrac?: number; maxCornerErrorDeg?: number; bulgeMax?: number; coverMin?: number; bendMax?: number } = {},
+  /** 孔 —— 只跟着转正（绕同一顶点、同一角度），不参与矩形判定/不被吸附（用户点名的"关联"缺陷同款修法） */
+  holes: readonly T[][] = []
 ): RightAngleAlignResult<T> {
-  const probeFrac = opts.probeFrac ?? 0.08;
-  const maxErr = opts.maxCornerErrorDeg ?? 20;
+  // probeFrac/maxCornerErrorDeg 是旧"找候选直角"算法的参数，换成边长投票选角后不再使用；
+  // 继续保留在 opts 类型里（没删字段）是为了不破坏调用方已经传的参数对象的类型兼容性。
   // 阈值按"抠图干净、毛刺很少"的真实前提设定（用户口径 2026-10-05）：
   //   原来给毛刺留的 6% 外凸容差太宽 —— 真实弧边/异形会被当成"毛刺级"放行、拉成矩形；收紧到 2%。
   const bulgeMax = opts.bulgeMax ?? 0.02;   // 外凸量 > 短边跨度 2%（且 > 2px）→ 判为局部凸起/异形，不吸附
@@ -399,7 +462,7 @@ export function alignByRightAngle<T extends BezierPointLike>(
   const emptyRect: RectLike = { cx: 0, cy: 0, width: 0, height: 0, angle: 0 };
   const anchors: Pt[] = (Array.isArray(points) ? points : []).map((p) => ({ x: p.x, y: p.y }));
   if (anchors.length < 4) {
-    return { aligned: false, reason: 'degenerate', corner: null, rotationDeg: 0, fillRatio: 0, coverRatio: 0, bendRatio: 0, snapped: false, points, rect: emptyRect };
+    return { aligned: false, reason: 'degenerate', corner: null, rotationDeg: 0, fillRatio: 0, coverRatio: 0, bendRatio: 0, snapped: false, points, holes: holes.map((h) => h.slice()), rect: emptyRect };
   }
   // 去重：相邻重复点会让方向向量变成 0
   const clean: Pt[] = [];
@@ -408,97 +471,56 @@ export function alignByRightAngle<T extends BezierPointLike>(
     if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 1e-6) clean.push(p);
   }
   if (clean.length < 4) {
-    return { aligned: false, reason: 'degenerate', corner: null, rotationDeg: 0, fillRatio: 0, coverRatio: 0, bendRatio: 0, snapped: false, points, rect: emptyRect };
+    return { aligned: false, reason: 'degenerate', corner: null, rotationDeg: 0, fillRatio: 0, coverRatio: 0, bendRatio: 0, snapped: false, points, holes: holes.map((h) => h.slice()), rect: emptyRect };
   }
 
-  const rs = resampleClosed(clean, 360);
-  const k = Math.max(2, Math.round(rs.length * probeFrac));
-
-  // ① 每个采样点的"转折角"与 90° 的偏差（直行 = 180°，直角转弯 = 90°）
-  const errOf: number[] = new Array(rs.length).fill(Infinity);
-  const dirOf: ({ p: Pt; d1: Pt; d2: Pt } | null)[] = new Array(rs.length).fill(null);
-  for (let i = 0; i < rs.length; i++) {
-    const p = rs[i];
-    const a = rs[(i - k + rs.length) % rs.length];
-    const b = rs[(i + k) % rs.length];
-    const v1 = { x: p.x - a.x, y: p.y - a.y };   // 进入这个点的方向
-    const v2 = { x: b.x - p.x, y: b.y - p.y };   // 离开这个点的方向
-    const l1 = Math.hypot(v1.x, v1.y);
-    const l2 = Math.hypot(v2.x, v2.y);
-    if (l1 < 1e-6 || l2 < 1e-6) continue;
-    const cosT = (v1.x * v2.x + v1.y * v2.y) / (l1 * l2);
-    const turnDeg = (Math.acos(Math.max(-1, Math.min(1, cosT))) * 180) / Math.PI;
-    errOf[i] = Math.abs(turnDeg - 90);
-    dirOf[i] = { p, d1: v1, d2: v2 };
-  }
-
-  // ② 候选聚类：相邻（索引差 ≤ 2k ≈ 一个角的宽度）的合格点属于**同一个角**，
-  //    每个角只留"最像 90°"的那个点作代表（一个矩形件因此得到 ≤ 4 个候选）。
-  const cands: { i: number; err: number; p: Pt; d1: Pt; d2: Pt }[] = [];
-  for (let i = 0; i < rs.length; i++) {
-    if (!(errOf[i] <= maxErr) || !dirOf[i]) continue;
-    const last = cands[cands.length - 1];
-    const d = dirOf[i] as { p: Pt; d1: Pt; d2: Pt };
-    if (last && i - last.i <= 2 * k) {
-      if (errOf[i] < last.err) { last.i = i; last.err = errOf[i]; last.p = d.p; last.d1 = d.d1; last.d2 = d.d2; }
-    } else {
-      cands.push({ i, err: errOf[i], p: d.p, d1: d.d1, d2: d.d2 });
-    }
-  }
-  // 环形首尾其实同簇（跨越 i=0 的那个角）→ 合并，避免同一个角被数两次
-  if (cands.length > 1) {
-    const first = cands[0];
-    const last = cands[cands.length - 1];
-    if (first.i + rs.length - last.i <= 2 * k) {
-      if (last.err < first.err) cands[0] = last;
-      cands.pop();
-    }
-  }
-  if (!cands.length) {
-    // 没有任何"够像直角"的点：把**最接近**的那个角的误差带回去，提示文案才说得准
-    // （否则界面上会显示"偏了 0°"，等于没信息）。
-    let near: { x: number; y: number; errorDeg: number } | null = null;
-    for (let i = 0; i < rs.length; i++) {
-      if (!dirOf[i] || !Number.isFinite(errOf[i])) continue;
-      if (!near || errOf[i] < near.errorDeg) near = { x: rs[i].x, y: rs[i].y, errorDeg: errOf[i] };
-    }
+  // ══════ 主导方向：最小外接矩形 + 凸包降噪 + 角度稳定性校验（换回面积法，2026-12-20）══════
+  // 背景：边长投票法在实测中出不了自动拉直效果，改回业内常规的"最小外接矩形选角"，
+  //   但补两层抗毛刺处理，避免退回最早"直接选面积最小"被毛刺带偏的老问题：
+  //   ① 角度扫描只在凸包上做（旋转卡壳定理：最小外接矩形必有一边与凸包共线）——
+  //      内凹缺口/毛刺尖点天然不参与包围盒面积计算，比对全部原始点扫描更抗干扰；
+  //   ② 选出最优角后做"角度稳定性校验"：真矩形的面积谷底平缓，被毛刺带偏的假最优角
+  //      往往是孤立尖峰（邻域面积暴涨）。不稳定就判定为不可信，退化为只转正不吸附
+  //      （留给后面的三指标吸附判据兜底，不会把异形件强行拉成矩形）。
+  const hull = convexHull(clean);
+  const hullForScan = hull.length >= 3 ? hull : clean;
+  const coarseRect = minAreaRect(hullForScan);
+  if (!coarseRect || !coarseRect.width || !coarseRect.height) {
     return {
-      aligned: false, reason: 'no-right-angle', corner: near,
-      rotationDeg: 0, fillRatio: 0, coverRatio: 0, bendRatio: 0, snapped: false, points, rect: emptyRect,
+      aligned: false, reason: 'degenerate', corner: null, rotationDeg: 0, fillRatio: 0, coverRatio: 0, bendRatio: 0, snapped: false, points,
+      holes: holes.map((h) => h.slice()), rect: emptyRect,
     };
   }
-
-  // ③ 在候选直角里选"**两条边连成的矩形面积最小**"的那个（用户口径 2026-10-05）：
-  //    用户靠角尺量时，就是让模板贴住那个角、框出来的矩形最小；选错角会让长宽偏大。
-  //    面积相同（差 < 1e-9）时取"更像直角"的（err 小）。面积用 360 点重采样算（比锚点更完整）。
-  let best = cands[0];
-  let rotationDeg = rotationFromDirections(best.d1, best.d2);
-  let bestArea = Infinity;
-  for (const cand of cands) {
-    const rot = rotationFromDirections(cand.d1, cand.d2);
-    const rotatedRs = rotatePoints(rs as BezierPointLike[], rot, cand.p.x, cand.p.y) as Pt[];
-    const bb = bboxOf(rotatedRs);
-    const area = bb.width * bb.height;
-    if (area < bestArea - 1e-9 || (area <= bestArea + 1e-9 && cand.err < best.err)) {
-      bestArea = area;
-      best = cand;
-      rotationDeg = rot;
-    }
-  }
-
-  // ④ 在选中角附近细扫精修（±2°、步长 0.05°）：直角本身有零点几度的量测误差，
-  //    精修把"面积最小"做到该角附近的真正最小（与"保证最小面积"同义，尺寸再省千分之几）。
-  for (let d = -2; d <= 2 + 1e-9; d += 0.05) {
-    const rot = rotationDeg + d;
-    const rotatedRs = rotatePoints(rs as BezierPointLike[], rot, best.p.x, best.p.y) as Pt[];
-    const bb = bboxOf(rotatedRs);
-    const area = bb.width * bb.height;
-    if (area < bestArea - 1e-9) { bestArea = area; rotationDeg = rot; }
-  }
+  let rotationDeg = refineMinAreaAngle(hullForScan, coarseRect.angle);
+  // 归一化到 [-45°, 45°)（矩形转 90° 等价，取最小旋转量）
   rotationDeg = ((((rotationDeg + 45) % 90) + 90) % 90) - 45;
 
+  // 角度稳定性校验：邻域面积暴涨 → 这个角大概率被毛刺带偏，不可信
+  const bestAreaAtAngle = (() => {
+    const rad = (rotationDeg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
+    for (const p of hullForScan) {
+      const rx = p.x * cos - p.y * sin;
+      const ry = p.x * sin + p.y * cos;
+      if (rx < minX) minX = rx;
+      if (rx > maxX) maxX = rx;
+      if (ry < minY) minY = ry;
+      if (ry > maxY) maxY = ry;
+    }
+    return (maxX - minX) * (maxY - minY);
+  })();
+  const angleTrustworthy = isAngleStable(hullForScan, rotationDeg, bestAreaAtAngle);
+
+  // 旋转中心：用形状质心（不锚定某个"直角顶点"，质心是最自然的"原地转正"基准——
+  //   转哪个点都不影响吸附结果，只影响转完之后零件留在原处的具体位置，质心最符合直觉）。
+  const centroid = centroidOf(clean);
+  const best = { p: centroid, err: 0 };
   // 绕"基准直角顶点"转正（顶住角尺的那个角不动，整体转过来）
   const rotated = rotatePoints(points as BezierPointLike[], rotationDeg, best.p.x, best.p.y) as T[];
+  // 孔跟着同一个顶点、同一个角度转正 —— 只转不吸附（孔不是外环，不能被吸附成矩形四角）
+  const rotatedHoles = holes.map((h) => rotatePoints(h as unknown as BezierPointLike[], rotationDeg, best.p.x, best.p.y) as unknown as T[]);
   const bb = bboxOf(rotated as Pt[]);
   const boxW = bb.width;
   const boxH = bb.height;
@@ -582,7 +604,8 @@ export function alignByRightAngle<T extends BezierPointLike>(
   // 小件（短边只有几十像素）上那点误差占比很大，只按百分比判会把正常矩形也拦掉。
   const bulgeLimit = Math.max(bulgeMax * refSpan, 2);    // 外凸：至少容忍 2px
   const bendLimit = Math.max(bendMax * refSpan, 0.5);    // 弯曲：至少容忍 0.5px（纯像素锯齿对"中位偏离"几乎无影响）
-  const snapped = bulge <= bulgeLimit
+  const snapped = angleTrustworthy
+    && bulge <= bulgeLimit
     && bend <= bendLimit
     && coverRatio >= coverMin;
 
@@ -624,6 +647,8 @@ export function alignByRightAngle<T extends BezierPointLike>(
     bendRatio,
     snapped,
     points: outPoints,
+    // 孔只转正、不吸附 —— 与 outPoints 是否被吸附成矩形四角无关，孔的点集形状始终保留
+    holes: rotatedHoles,
     rect,
   };
 }
@@ -640,7 +665,7 @@ export function alignByRightAngle<T extends BezierPointLike>(
  * ⚠ 调用时机必须在"配对回填"**之后**：拉直会把轮廓绕角顶点转走，
  *   先拉直再配对，图纸上原位的文字框就对不上了（老注释里的同一条口径）。
  */
-export function autoAlignContours<T extends { locked?: boolean; points?: BezierPointLike[] }>(
+export function autoAlignContours<T extends { locked?: boolean; points?: BezierPointLike[]; holes?: BezierPointLike[][] }>(
   contours: T[],
   opts: Parameters<typeof alignByRightAngle>[1] = {}
 ): { contours: T[]; aligned: number; rotated: number; skipped: number } {
@@ -653,13 +678,18 @@ export function autoAlignContours<T extends { locked?: boolean; points?: BezierP
       skipped += 1;
       return c;
     }
-    const res = alignByRightAngle(c.points as BezierPointLike[], opts);
+    // 孔必须和外环一起转正——漏传会让孔留在旋转前的老坐标系里，与外环错位
+    // （手动拉直 alignContourAtPoint 早就这么做了，这里补齐自动拉直同一处缺口）。
+    const holesIn = Array.isArray(c.holes) ? (c.holes as BezierPointLike[][]) : [];
+    const res = alignByRightAngle(c.points as BezierPointLike[], opts, holesIn);
     if (!res.aligned) {
       skipped += 1;
       return c;
     }
     if (res.snapped) aligned += 1; else rotated += 1;
-    return { ...(c as any), points: res.points, rect: res.rect } as T;
+    const next: any = { ...(c as any), points: res.points, rect: res.rect };
+    if (holesIn.length) next.holes = res.holes;
+    return next as T;
   });
   return { contours: out, aligned, rotated, skipped };
 }

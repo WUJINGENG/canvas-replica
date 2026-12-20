@@ -45,6 +45,13 @@ export type StripContext = {
      * 后端 sparrowNativeService.js:384 也是先 normalizeToOrigin 再排 → 这里同口径。
      */
     partPoints?: ReadonlyArray<readonly [number, number][]>;
+    /**
+     * ★ 2026-12-19 每个零件的孔（与 partPoints 同一下标对齐，同一个本地归零坐标系——
+     *   用外环自己的 min 归零，不各自求 min，否则孔相对外环的位置会错）。
+     *   给 live 帧重叠判定用：孔洞区域不算占地，不该被当成撞车标红。
+     *   没有孔的零件该下标为 undefined（数组整体仍按下标对齐 ridByIndex）。
+     */
+    partHoles?: ReadonlyArray<ReadonlyArray<readonly [number, number][]> | undefined>;
 };
 
 /** 从请求构造上下文（照 solver.worker.ts:363-394 的板尺寸规则）*/
@@ -73,6 +80,20 @@ export function stripContextOf(request: NestingRequest): StripContext {
      *   宁可少画一层红，也不能让整帧归一化挂掉（断言链实测过这个崩点）。
      */
     const partPoints = (request.parts ?? []).map((p) => normalizePolygonToOrigin((p.points ?? []) as [number, number][]));
+    /* 孔跟着外环同一个偏移归零（与 layout/params.ts holesShiftedLike、exportNesting.ts 同一规矩）*/
+    const partHoles = (request.parts ?? []).map((p) => {
+        const holes = (p.holes ?? []) as [number, number][][];
+        if (!holes.length) return undefined;
+        const outer = (p.points ?? []) as [number, number][];
+        let minX = Infinity;
+        let minY = Infinity;
+        for (const [x, y] of outer) {
+            if (Number.isFinite(x) && x < minX) minX = x;
+            if (Number.isFinite(y) && y < minY) minY = y;
+        }
+        if (!Number.isFinite(minX) || !Number.isFinite(minY)) return undefined;
+        return holes.map((h) => h.map(([x, y]) => [x - minX, y - minY] as [number, number]));
+    });
     return {
         mode: request.mode,
         plateL: isSheets ? request.binLength : (request.materialLengthMm ?? request.binLength),
@@ -81,6 +102,7 @@ export function stripContextOf(request: NestingRequest): StripContext {
         ...(perContainerW ? { perContainerW } : {}),
         /* sparrow 不返回官方 offsets（后端只有 NestFab 的 refX）→ 这里不给，走兜底 */
         ...(partPoints.length ? { partPoints } : {}),
+        ...(partHoles.some((h) => h) ? { partHoles } : {}),
     };
 }
 
@@ -271,10 +293,15 @@ export function normalizePreview(
                           const idx = ridByIndex.indexOf(pl.rid);
                           const pts = idx >= 0 ? ctx.partPoints![idx] : undefined;
                           if (!pts || pts.length < 3) return [];
+                          /* ★ 2026-12-19 孔也带上——否则中间镂空件的洞里排了别的零件，live 帧会被误判"撞车"标红 */
+                          const holes = idx >= 0 ? ctx.partHoles?.[idx] : undefined;
                           return [
                               {
                                   key: `${pl.rid}:${pl.copyIndex}`,
                                   outer: toWorldRing(pts, pl.xMm, pl.yMm, pl.angleDeg),
+                                  ...(holes?.length
+                                      ? { holes: holes.filter((h) => h.length >= 3).map((h) => toWorldRing(h, pl.xMm, pl.yMm, pl.angleDeg)) }
+                                      : {}),
                               },
                           ];
                       }),

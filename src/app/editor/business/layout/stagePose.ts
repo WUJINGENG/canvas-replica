@@ -49,6 +49,8 @@ export function overlapInputOf(
     items: ReadonlyArray<{
         key: string;
         points: ReadonlyArray<readonly [number, number]>;
+        /** ★ 2026-12-19 孔（与 points 同一个本地归零坐标系）：带孔零件的洞不算占地，不该参与重叠判定 */
+        holes?: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
         xMm: number;
         yMm: number;
         angleDeg: number;
@@ -57,9 +59,13 @@ export function overlapInputOf(
     const out: WorldItem[] = [];
     for (const item of items) {
         if (item.points.length < 3) continue;
+        const holes = (item.holes ?? [])
+            .filter((h) => h.length >= 3)
+            .map((h) => toWorldRing(h, item.xMm, item.yMm, item.angleDeg));
         out.push({
             key: item.key,
             outer: toWorldRing(item.points, item.xMm, item.yMm, item.angleDeg),
+            ...(holes.length ? { holes } : {}),
         });
     }
     return out;

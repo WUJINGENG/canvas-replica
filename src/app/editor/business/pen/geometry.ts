@@ -354,6 +354,7 @@ export function translateAnchors(points: Anchor[], indices: Iterable<number>, dx
  *     长度 = 到较近邻点距离的 1/3（开放路径端点只有一个邻点，就沿那一段）
  *   · 没有邻点或邻点重合（退化）→ 原样返回
  */
+
 export function toggleAnchorSmooth(points: Anchor[], closed: boolean, index: number): Anchor[] {
     const n = points.length;
     const p = points[index];

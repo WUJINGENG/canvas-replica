@@ -51,6 +51,12 @@ export type NestingPartInput = {
     /** 该种类总件数 */
     qty: number;
     /**
+     * ★ 2026-12-19 挖孔零件的孔（mm，与 points 同一个坐标系/同一个平移量）。
+     *   只对 NestFab 有意义—— 它的两条后端路径（不规则容器的 NFB / 板材模式的 writePartDXF）都认孔。
+     *   sparrow 引擎协议只有 simple_polygon（单环），没有孔的位置，发请求时不带这个字段。
+     */
+    holes?: number[][][];
+    /**
      * ★ GB-16 P6 D6 这件自己的旋转规则（缺省 = 请求级 rotations）。
      *   后端：sparrow 写进该 item 的 orientation；NestFab 写进 parts.csv 该件各行的 Rotation 列。
      *   镜像不在这里 —— 点集已是镜像后的（model 层翻好）。

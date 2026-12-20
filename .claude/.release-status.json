@@ -1,0 +1,13 @@
+{
+  "last_release": "2026-12-06T12:52:00+08:00",
+  "version": "v0.0.1",
+  "release_type": "push",
+  "status": "SUCCESS",
+  "git": { "branch": "master", "remote": "https://github.com/WUJINGENG/canvas-replica.git", "target_branch": "master", "commit": "166ad67", "tag": "", "pr_url": "" },
+  "build": { "command": "npm run build", "success": true },
+  "test": { "command": "check:pen + assert-contour-spread", "success": true },
+  "deploy": { "environment": null, "url": "", "success": false },
+  "review": { "conclusion": "skipped", "last_review": "" },
+  "release_notes_path": ["docs/releaseNote.md"],
+  "failure_reason": ""
+}

@@ -49,10 +49,29 @@ const PAD_MM = 12;
 /** 未排态零件铺开间距（mm）*/
 const LOOSE_GAP_MM = 30;
 
-type LocalShape = { d: string; w: number; h: number; points: [number, number][] };
+type LocalShape = {
+    d: string;
+    /** ★ 2026-12-19 不带孔的路径（只有外轮廓）—— 按引擎判要不要画洞时用它换掉 d */
+    outerD: string;
+    w: number;
+    h: number;
+    points: [number, number][];
+    /**
+     * ★ 2026-12-19（二）归零后的孔点集，与 points 同一个 minX/minY 偏移。
+     *   给重叠判定用（overlaps.ts）：孔洞区域不是"这个零件占的地方"，
+     *   NestFab 往孔里塞别的零件是正确排版，不该被当成撞车标红——
+     *   没有这份点集，重叠计算只能拿 outer 当实心件，洞里塞了什么都会被误判重叠。
+     *   不带孔时 undefined（老行为/无孔零件不变）。
+     */
+    holes?: [number, number][][];
+};
 
-/** 一条轮廓 → 归零的 SVG 路径（后端排样时把轮廓归一化到原点，画的时候也要同口径）*/
-function localShapeOf(points: ReadonlyArray<readonly [number, number]>): LocalShape | null {
+/**
+ * 一条轮廓 → 归零的 SVG 路径（后端排样时把轮廓归一化到原点，画的时候也要同口径）。
+ * ★ 2026-12-19 holes 非空时把每个孔当成另一条环拼进同一个 d，配合 <path fillRule="evenodd"> 渲染成洞。
+ *   孔的坐标跟外轮廓用同一个 minX/minY 归零（和 layout/params.ts 的 holesShiftedLike 同样规矩），不各自归零。
+ */
+function localShapeOf(points: ReadonlyArray<readonly [number, number]>, holes?: ReadonlyArray<ReadonlyArray<readonly [number, number]>>): LocalShape | null {
     if (points.length < 3) return null;
     let minX = Infinity;
     let minY = Infinity;
@@ -66,16 +85,37 @@ function localShapeOf(points: ReadonlyArray<readonly [number, number]>): LocalSh
         if (y > maxY) maxY = y;
     }
     if (!Number.isFinite(minX)) return null;
-    let d = "";
-    for (const [x, y] of points) {
-        d += (d ? "L" : "M") + (x - minX).toFixed(2) + "," + (y - minY).toFixed(2);
+    const ringD = (ring: ReadonlyArray<readonly [number, number]>) => {
+        let r = "";
+        for (const [x, y] of ring) {
+            if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+            r += (r ? "L" : "M") + (x - minX).toFixed(2) + "," + (y - minY).toFixed(2);
+        }
+        return r ? `${r}Z` : "";
+    };
+    const outerD = ringD(points);
+    let d = outerD;
+    for (const h of holes ?? []) {
+        if (h.length < 3) continue;
+        d += " " + ringD(h);
     }
     const local: [number, number][] = [];
     for (const [x, y] of points) {
         if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
         local.push([x - minX, y - minY]);
     }
-    return { d: `${d}Z`, w: maxX - minX, h: maxY - minY, points: local };
+    /* 孔也按外轮廓同一个 minX/minY 归零（与 ringD 用的偏移一致），给重叠判定用 */
+    const localHoles: [number, number][][] = [];
+    for (const h of holes ?? []) {
+        if (h.length < 3) continue;
+        const ring: [number, number][] = [];
+        for (const [x, y] of h) {
+            if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+            ring.push([x - minX, y - minY]);
+        }
+        if (ring.length >= 3) localHoles.push(ring);
+    }
+    return { d, outerD, w: maxX - minX, h: maxY - minY, points: local, ...(localHoles.length ? { holes: localHoles } : {}) };
 }
 
 /**
@@ -160,7 +200,7 @@ export function LayoutStage({
         const map = new Map<string, LocalShape>();
         for (const p of group?.parts ?? []) {
             if (!p.points || p.points.length < 3) continue;
-            const shape = localShapeOf(p.points);
+            const shape = localShapeOf(p.points, p.holes);
             if (shape) map.set(p.rid, shape);
         }
         return map;
@@ -266,7 +306,15 @@ export function LayoutStage({
             | "sheets"
             | "strip";
 
-        return { mode: planMode, placements, plates, used, partsRight, stats, isLive: !!preview };
+        /**
+         * ★ 2026-12-19 这一份数据是哪个引擎排的，和上面 placements 取哪份数据是同一条分支（有 preview 用 preview、没有用 result），
+         *   确保“用哪份数据”和“按哪个引擎判”永远绑在一起。preview 是当前这次正在跑/刚跑完的，按当前卡片的引擎（params.engine）判；
+         *   result 是已落库的旧结果，必须用落库那一刻的引擎（result.engine）——用户切过引擎后 params.engine 已经变了，不能拿新引擎去解读旧结果。
+         *   没有引擎信息（老数据）按最保守的假设处理：不显示孔（宁可漏不误导）。
+         */
+        const planEngine = preview ? params.engine : result?.engine;
+        const showHoles = planEngine === "nestfab";
+        return { mode: planMode, placements, plates, used, partsRight, stats, isLive: !!preview, showHoles };
     }, [preview, result, params, shapes]);
 
     /* 未排：把零件铺开（世界坐标，y 取负后由外层 viewBox 处理）*/
@@ -440,7 +488,8 @@ export function LayoutStage({
                 const key = `${part.rid}-${part.copyIndex}-${part.bin}`;
                 const ix = drag && drag.keys.includes(key) ? drag.dx : 0;
                 const iy = drag && drag.keys.includes(key) ? drag.dy : 0;
-                return [{ key, points: shape.points, xMm: part.xMm + ix, yMm: part.yMm + iy, angleDeg: part.angleDeg }];
+                /* ★ 2026-12-19 孔也传给重叠判定——否则中间镂空件的洞里排了别的零件会被误判"撞车"标红 */
+                return [{ key, points: shape.points, holes: shape.holes, xMm: part.xMm + ix, yMm: part.yMm + iy, angleDeg: part.angleDeg }];
             }),
         );
     }, [plan, shapes, drag, preview?.overlapInput]);
@@ -1071,6 +1120,12 @@ export function LayoutStage({
                 {plan?.placements.map((p) => {
                     const shape = shapes.get(p.rid);
                     if (!shape) return null;
+                    /**
+                     * ★ 2026-12-19 已排结果是否画洞按 plan.showHoles 判（见上方 plan 的注释），不是改 shapes 本身——
+                     *   shapes 同时也给“未排铺开”用，那里展示的是零件本身的形状，不涉及哪次排版、必须照常带孔。
+                     *   shape.w/h/points（外轮廓包围盒/点集）不受影响——孔不改外轮廓范围，只重算 d（路径字符串）。
+                     */
+                    const d = plan?.showHoles ? shape.d : shape.outerD;
                     const key = placementKeyOf(p.rid, p.copyIndex, p.bin);
                     const active = selected.has(key);
                     /* 拖动中的位移只作用在**本次拖的零件**上 */
@@ -1089,7 +1144,8 @@ export function LayoutStage({
                         >
                             <path
                                 className={["nest-part", active ? "is-selected" : "", !active && hoverId === key ? "is-hover" : "", linked ? "is-linked" : ""].filter(Boolean).join(" ")}
-                                d={shape.d}
+                                d={d}
+                                fillRule="evenodd"
                                 vectorEffect="non-scaling-stroke"
                                 pointerEvents="all"
                                 {...V}
@@ -1154,6 +1210,7 @@ export function LayoutStage({
                         <path
                             className="nest-part"
                             d={it.d}
+                            fillRule="evenodd"
                             vectorEffect="non-scaling-stroke"
                             {...V}
                         />

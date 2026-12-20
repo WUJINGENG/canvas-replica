@@ -14,8 +14,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type Anchor, type Vec2 } from "./geometry";
 import {
+    GRID_BASE_STEP_PX,
     NO_MODS,
     emptyDraft,
+    gridStepOf,
     keyToPenEvent,
     penCursorKind,
     penHitAt,
@@ -76,6 +78,11 @@ export type PenController = {
     onKey: (key: { key: string; shift: boolean; mod: boolean }) => { handled: boolean; idleEsc: boolean };
     /** 修饰键变化（按下/松开 Shift、Alt、Ctrl、空格）——拖动中实时生效 */
     onModsChange: (mods: PenMods) => void;
+    /**
+     * ★ 2026-12-19 整条删除当前选中/鼠标所在的那个孔（不是删点）。
+     *   对外环无效（外环不能这样删）；谁能点这个按钮由 draftRef.hoverHit/selected 自己判，调用方不用先查。
+     */
+    onDeleteRing: () => void;
     /** 有没有进行中的东西（草稿点 / 编辑态）*/
     isBusy: () => boolean;
     shapeType: ShapeAnchorType | null;
@@ -83,6 +90,11 @@ export type PenController = {
     autoClose: boolean;
     setAutoClose: (on: boolean) => void;
     setShapeSizePx: (size: { width: number; height: number } | null) => void;
+    /** 当前网格“显示”间距（图像像素，0 = 不显示；按 gridVisible 开关决定，与吸附的按住态解耦）。画网格的一方用它，不自己重算。 */
+    gridStep: number;
+    /** 网格是否显示（UI 按钮控制，默认关闭）。吸附不受它影响——吸附始终是“按住 Ctrl/⌘ 才生效”。 */
+    gridVisible: boolean;
+    setGridVisible: (on: boolean) => void;
 };
 
 const zoomOf = (unitPerScreenPx: number) => 1 / Math.max(unitPerScreenPx, 1e-6);
@@ -106,6 +118,36 @@ export function usePenTool({ onCommit, onPersist, editables, preferredEditId }: 
     const modsRef = useRef<PenMods>(NO_MODS);
     const [mods, setMods] = useState<PenMods>(NO_MODS);
     const zoomRef = useRef(1);
+    /** 当前网格吸附间距（图像像素）——与 PenOverlay 画网格线用的是**同一个函数**算出来的同一个数 */
+    const gridStepRef = useRef(GRID_BASE_STEP_PX);
+    const [gridStep, setGridStep] = useState(GRID_BASE_STEP_PX);
+    /** 统一入口：更新 zoomRef 的地方都要跟着重算 gridStep，两者必须同步，不能只改一个 */
+    const setZoom = (unitPerScreenPx: number) => {
+        zoomRef.current = zoomOf(unitPerScreenPx);
+        const next = gridStepOf(zoomRef.current);
+        if (gridStepRef.current !== next) {
+            gridStepRef.current = next;
+            setGridStep(next);
+        }
+    };
+    /**
+     * 网格吸附默认关闭，按住 Ctrl/⌘（PenMods.mod）时才临时打开（用户 2026-12-20 反馈：
+     * 原来网格吸附常开，画自由曲线时不方便操作）。
+     * 按住判定直接读 modsRef（updateMods 维护，键盘/指针修饰键合并后的最新值），
+     * 不需要再接一路新的键盘监听——Ctrl 在“命中已放下的锚点/手柄”时另有“临时移动”的含义
+     *（见 draft.ts 顶部交互标准），但那只发生在命中点/手柄的分支；这里覆盖的是新建点、
+     * 画线、空白处整体拖拽等没命中点的场景，两者分支不重叠，可以安全共用同一个键。
+     * 返回 undefined（而不是 0）以复用 gridStepOf 里"不传 = 不吸附"的既有契约。
+     */
+    const gridSnapActiveGridStep = (): number | undefined => (modsRef.current.mod ? gridStepRef.current : undefined);
+
+    /**
+     * 网格“显示”开关（用户 2026-12-20：改成 UI 按钮控制，与“吸附”的快捷键彻底解耦）——
+     * 按钮勾上就一直画着网格线，不需要按住任何键；吸附仍然只在按住 Ctrl/⌘ 时才生效
+     *（见 gridSnapActiveGridStep）。两者互不影响：可以看着网格画自由线不被吸附，
+     * 也可以网格不显示时临时按 Ctrl 吸附一下。
+     */
+    const [gridVisible, setGridVisibleState] = useState(false);
 
     const [autoClose, setAutoCloseState] = useState(true);
     const autoCloseRef = useRef(true);
@@ -123,7 +165,7 @@ export function usePenTool({ onCommit, onPersist, editables, preferredEditId }: 
 
     /** 跑一步状态机，并把落库/回写交出去 */
     const step = useCallback((event: PenEvent) => {
-        const out = reducePen(draftRef.current, event, { zoom: zoomRef.current, autoClose: autoCloseRef.current });
+        const out = reducePen(draftRef.current, event, { zoom: zoomRef.current, autoClose: autoCloseRef.current, gridStep: gridSnapActiveGridStep() });
         draftRef.current = out.draft;
         setDraft(out.draft);
         if (out.commit) commitRef.current({ points: out.commit.points, closed: out.commit.closed });
@@ -214,7 +256,7 @@ export function usePenTool({ onCommit, onPersist, editables, preferredEditId }: 
         },
 
         onDown: (p, m, unitPerScreenPx) => {
-            zoomRef.current = zoomOf(unitPerScreenPx);
+            setZoom(unitPerScreenPx);
             const mm = fromPointer(m);
             updateMods(mm);
             const shape = shapeTypeRef.current;
@@ -239,7 +281,7 @@ export function usePenTool({ onCommit, onPersist, editables, preferredEditId }: 
         },
 
         onMove: (p, m, unitPerScreenPx) => {
-            zoomRef.current = zoomOf(unitPerScreenPx);
+            setZoom(unitPerScreenPx);
             const mm = fromPointer(m);
             updateMods(mm);
             const shape = shapeTypeRef.current;
@@ -269,7 +311,7 @@ export function usePenTool({ onCommit, onPersist, editables, preferredEditId }: 
         },
 
         onDblClick: (p, unitPerScreenPx) => {
-            zoomRef.current = zoomOf(unitPerScreenPx);
+            setZoom(unitPerScreenPx);
             if (shapeTypeRef.current && draftRef.current.mode === "draw") return;
             step({ type: "dblclick", at: p });
         },
@@ -291,6 +333,10 @@ export function usePenTool({ onCommit, onPersist, editables, preferredEditId }: 
 
         onModsChange: (next) => {
             if (updateMods(next)) step({ type: "mods", mods: next });
+        },
+
+        onDeleteRing: () => {
+            step({ type: "deleteRing" });
         },
 
         isBusy: () => draftRef.current.points.length > 0 || draftRef.current.mode === "edit",
@@ -316,5 +362,15 @@ export function usePenTool({ onCommit, onPersist, editables, preferredEditId }: 
         setShapeSizePx: (size) => {
             shapeSizePxRef.current = size && size.width > 0 && size.height >= 0 ? size : null;
         },
+        /**
+         * 当前网格“显示”间距（图像像素，0 = 不显示）。画网格线的一方读这个值。
+         * 2026-12-20 起显示由 gridVisible（UI 按钮）单独控制，不再跟吸附是否按住绑在一起——
+         * 吸附用的间距走 gridSnapActiveGridStep（按住 Ctrl/⌘ 才生效），两者是两件事：
+         * 按钮开着网格可以一直显示着画自由线，不会被强制吸附；按钮关着时临时按 Ctrl 仍能吸附一下，
+         * 只是那一刻看不到网格线（这是显示开关本身没开，不是 bug）。
+         */
+        gridStep: gridVisible ? gridStep : 0,
+        gridVisible,
+        setGridVisible: setGridVisibleState,
     };
 }

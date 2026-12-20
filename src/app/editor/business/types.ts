@@ -524,6 +524,14 @@ export type BusinessLayoutParams = {
 export type BusinessLayoutResult = {
     /** 分类名（核对表「类别」列；一组一料，不同材料不混排） */
     category: string;
+    /**
+     * ★ 2026-12-19 这次结果是哪个引擎排的（BusinessLayoutEngine）。
+     *   为什么要存：带孔零件在画布上要不要画成洞，得看这次结果到底是哪个引擎排的：
+     *     sparrow 协议没有孔的位置，把整个外轮廓当实心占位，这片区域其实被占满了，画成洞是在误导；
+     *     NestFab 协议认孔，排版时真正把这里留空，画成洞才是对的。
+     *   老结果没这个字段 → undefined → 按最保守的假设处理（不画洞，宁可漏不误导），见 LayoutStage.tsx 的消费处。
+     */
+    engine?: BusinessLayoutEngine;
     /** 桶的名称 / 描述（与类别一起是桶身份；persistOutcome 一并存下，空则不存）*/
     name?: string;
     desc?: string;

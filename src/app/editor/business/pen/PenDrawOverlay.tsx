@@ -32,6 +32,7 @@ import { applyItemClick, applyMarquee, primaryIdOf } from "../stageChrome/stageS
 import { contourBounds, contoursInRect, hitRadius, pickContourObjectAt, type ContourPick } from "./hitTest";
 import { penAnchorsOf } from "./commitContour";
 import { SHAPE_OPTIONS } from "./shapeAnchors";
+import { subpathIndexOf } from "./draft";
 import { ShapeSizeFields, parseSizeMm } from "./ShapeSizeFields";
 import { PEN_NIB_PATH } from "@/shared/penIcon";
 import { penShapeIconSvg } from "@/shared/penShapeIcons";
@@ -58,6 +59,11 @@ export type ContourStageActions = {
      *   卡片侧的 setNotice 渲染在卡片底部 —— 用户根本看不见，表现就是"点了完全没反应"。
      */
     onSpread?: (id: string, deltaMm: number) => string | null;
+    /**
+     * ★ 2026-12-19「设为孔」（钢笔挖孔）：传全部选中 id，其中面积最大的一条当外环（不让调用方猜），
+     *   其余并进它的孔、自己从独立轮廓列表消失。行业标准做法（画独立轮廓 + 事后合并），不需要任何特殊手势。
+     */
+    onMergeAsHole?: (ids: readonly string[]) => void;
 };
 
 type Props = {
@@ -498,6 +504,14 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                         onClick: () => actions?.onDelete(ids),
                     },
                     {
+                        id: "hole",
+                        label: "设为孔",
+                        title: ids.length < 2 ? "先选中两条以上轮廓（第一条是外环，其余都设为它的孔）" : "把除第一条外的其余轮廓设为第一条的孔（会检查是否都在范围内）",
+                        icon: CONTOUR_ICONS.LAYERS,
+                        disabled: !editable || !actions?.onMergeAsHole || ids.length < 2,
+                        onClick: () => actions?.onMergeAsHole?.(ids),
+                    },
+                    {
                         id: "edit",
                         label: "锚点",
                         title: canEditAnchors ? "编辑锚点" : "一次只能编辑一条轮廓的锚点",
@@ -602,13 +616,32 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
             ? "单击选中 · Shift 加选 · 拖空白框选 · 拖动移动 · Delete 删除 · 双击进入编辑锚点 · V 选择 / P 绘制 / M 编辑锚点 · Esc = 取消选中，再按关面板 · Ctrl+Z 撤销"
             : pen.mode === "edit"
               ? pen.draft.targetId
-                  ? "点锚点 = 选中（Shift 多选）· 拖空白 = 框选 · 点线段 = 加点 · 双击锚点 = 尖角/平滑 · Alt 拖柄 = 断开 · Delete = 删点 · 方向键 = 微调 · Ctrl+Z 撤销 / Ctrl+Shift+Z 重做 · Esc = 结束并保留"
+                  ? "点锚点 = 选中（Shift 多选）· 拖空白 = 框选 · 点线段 = 加点 · 双击锚点 = 尖角/平滑 · Alt 拖柄 = 断开 · Delete = 删点 · Ctrl+Delete = 整条孔一起删 · 方向键 = 微调 · Ctrl+Z 撤销 / Ctrl+Shift+Z 重做 · Esc = 结束并保留"
                   : "点一条轮廓开始编辑（锁定 / 带孔 / 布尔组的不能编辑）· P = 回到绘制 · Esc = 退出"
               : pen.shapeType === null
                 ? "点 = 尖角点 · 拖 = 曲线（Alt 断开手柄 · 空格移点）· 点回起点 = 闭合 · 双击/回车/Esc = 完成并保留 · Backspace = 撤一个点 · Ctrl 拖 = 移已放的点 · V = 选择 · M = 编辑锚点"
                 : "拖动 = 画形状（松手完成）· 原地单击 = 默认尺寸 · Esc = 放弃")
         + " · 滚轮 = 缩放 · 中键/空格拖 = 平移 · 适应窗口 / ± 在底栏"
     );
+    /**
+     * ★ 2026-12-19 当前能不能整条删孔：选中或悬停的点要落在同一个孔的环上（不能跨环、不能是外环）。
+     *   与 draft.ts 的 deleteSelectedRing 是同一份判定，这里只是提前算一遍给按钮判可不可点（真正拒绝仍由那一份函数做）。
+     */
+    const ringToDelete = (() => {
+        if (pen.mode !== "edit" || pen.draft.subpaths.length <= 1) return null;
+        if (pen.draft.selected.length) {
+            const rings = new Set(pen.draft.selected.map((i) => subpathIndexOf(pen.draft.subpaths, i)));
+            if (rings.size !== 1) return null;
+            const only = [...rings][0]!;
+            return only > 0 ? only : null;
+        }
+        if (pen.draft.hoverHit) {
+            const ri = subpathIndexOf(pen.draft.subpaths, pen.draft.hoverHit.index);
+            return ri > 0 ? ri : null;
+        }
+        return null;
+    })();
+
     const shortHint = actionNotice
         ? actionNotice
         : pen.draft.notice
@@ -685,7 +718,18 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                     onChange: (id) => pen.setTool(id as "select" | "draw" | "edit"),
                 }}
                 extras={
-                    pen.tool === "draw" ? (
+                    <>
+                        {/* 网格“显示”开关（用户 2026-12-20：从吸附快捷键里拆出来，按钮控制，跟用哪个工具无关） */}
+                        <label className="stage-chrome-check" title="勾上：画布上常显网格参考线；吸附仍只在按住 Ctrl/⌘ 时才生效，互不影响" {...V}>
+                            <input
+                                type="checkbox"
+                                checked={pen.gridVisible}
+                                onChange={(e) => pen.setGridVisible(e.target.checked)}
+                                {...V}
+                            />
+                            显示网格
+                        </label>
+                        {pen.tool === "draw" ? (
                     <>
                         <div className="pen-draw-shape" {...V}>
                             <button
@@ -767,7 +811,20 @@ export function PenDrawOverlay({ open, frames, activeFrameId, pen, note, onClose
                             />
                         ) : null}
                     </>
-                    ) : null
+                    ) : pen.mode === "edit" && ringToDelete !== null ? (
+                        <button
+                            type="button"
+                            className="pen-draw-delete-ring"
+                            disabled={!editable}
+                            title="把这个孔整条删掉（不是删点，是整条子路径——对外环无效），Ctrl+Delete 同效"
+                            onClick={() => pen.onDeleteRing()}
+                            {...V}
+                        >
+                            <span dangerouslySetInnerHTML={{ __html: CONTOUR_ICONS.TRASH }} {...V} />
+                            删除这个孔
+                        </button>
+                    ) : null}
+                    </>
                 }
                 shortcuts={shortcutText}
                 hint={confirmCleanup ? undefined : shortHintWithAnomaly}

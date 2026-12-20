@@ -233,3 +233,56 @@ export const BOUNDING_BOX_STYLE = {
 export function contourBaseWidth(imageWidth: number): number {
     return Math.max(2, Number(imageWidth || 0) / 500);
 }
+
+/**
+ * 钢笔网格参考线（用户 2026-12-19：编辑/绘制时要有网格方便画图，间距按图像像素）。
+ *
+ * 【只画可见范围】视口缩放很大时整张图可能有成千上万条网格线，全画性能会很差——
+ *   只算 `visible`（当前 viewBox）范围内、且落在该范围一定余量内的线，随平移/缩放重算。
+ * 【主线】每隔 MAJOR_EVERY 条普通线画一条主线（颜色深一点），方便肉眼数格子，
+ *   同一能力常见于 Figma / Illustrator 的网格实现。
+ *
+ * @param visible 当前可见范围（图像像素坐标系，= ContourPreview 的 view，缺省时用整图 0,0,W,H）
+ * @param step    网格间距（图像像素），通常取 pen.gridStep（与吸附用的同一个数）
+ */
+export type GridLines = {
+    /** 竖线：每条的 x 坐标 + 是否为主线 */
+    vertical: { x: number; major: boolean }[];
+    /** 横线：每条的 y 坐标 + 是否为主线 */
+    horizontal: { y: number; major: boolean }[];
+};
+
+const GRID_MAJOR_EVERY = 5;
+
+export function gridLinesOf(
+    visible: { x: number; y: number; w: number; h: number },
+    step: number,
+): GridLines {
+    if (!(step > 0) || !(visible.w > 0) || !(visible.h > 0)) return { vertical: [], horizontal: [] };
+    // 从"可见范围左/上边界往外扩一条网格线"开始，保证边缘贴着视口也有线（不会露出一条没画到的缝）
+    const firstCol = Math.floor(visible.x / step) - 1;
+    const lastCol = Math.ceil((visible.x + visible.w) / step) + 1;
+    const firstRow = Math.floor(visible.y / step) - 1;
+    const lastRow = Math.ceil((visible.y + visible.h) / step) + 1;
+    // 安全上限：极端情况下（比如 step 算错成极小值）也不生成失控数量的线
+    const MAX_LINES = 4000;
+    const colCount = Math.min(MAX_LINES, Math.max(0, lastCol - firstCol + 1));
+    const rowCount = Math.min(MAX_LINES, Math.max(0, lastRow - firstRow + 1));
+    const vertical: { x: number; major: boolean }[] = [];
+    for (let i = 0; i < colCount; i++) {
+        const col = firstCol + i;
+        vertical.push({ x: col * step, major: col % GRID_MAJOR_EVERY === 0 });
+    }
+    const horizontal: { y: number; major: boolean }[] = [];
+    for (let i = 0; i < rowCount; i++) {
+        const row = firstRow + i;
+        horizontal.push({ y: row * step, major: row % GRID_MAJOR_EVERY === 0 });
+    }
+    return { vertical, horizontal };
+}
+
+/** 网格线样式：浅、细，不与轮廓/外接矩形争视觉焦点 */
+export const GRID_STYLE = {
+    minor: "oklch(85% 0.004 70 / 0.5)",
+    major: "oklch(78% 0.006 70 / 0.6)",
+} as const;

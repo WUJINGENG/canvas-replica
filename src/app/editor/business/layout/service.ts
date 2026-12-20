@@ -115,6 +115,8 @@ export function prepareRun(
 export function layoutResultOf(meta: RunMeta, outcome: NestingOutcome, at: number): BusinessLayoutResult {
     return {
         category: meta.category,
+        /* ★ 2026-12-19 这次用哪个引擎排的（画布渲染按它判要不要画孔，见 types.ts BusinessLayoutResult.engine 注释）*/
+        engine: meta.engine,
         ...(meta.name ? { name: meta.name } : {}),
         ...(meta.desc ? { desc: meta.desc } : {}),
         sheets: outcome.sheets,
