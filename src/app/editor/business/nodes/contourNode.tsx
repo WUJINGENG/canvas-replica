@@ -1196,6 +1196,8 @@ export function ContourNode({ node }: NodeBodyProps) {
                                 {paramCell("threshold")}
                                 {paramCell("minArea")}
                                 {paramCell("simplifyPx")}
+                                {paramCell("matteTolerance")}
+                                {paramCell("matteFeather")}
                             </div>
                         </Block>
 

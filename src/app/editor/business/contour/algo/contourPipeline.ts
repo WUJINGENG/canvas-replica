@@ -18,6 +18,7 @@ import { rowsToParts, buildFillRows } from './autoFillRun';
 // 图片指纹（旧项目在 utils/pendingItems.js；我们只需指纹部分，见 lib/fingerprint.ts）
 import { itemFingerprint } from './fingerprint';
 import type { ReadUnit } from './aiRead';
+import { hasAlphaChannel, matteSolidBackground } from './whiteBgMatte';
 
 export type ContourData = {
   id: string;
@@ -377,10 +378,56 @@ export function buildContoursFromMask(job: JobState): ContourData[] {
 
 /** 交接里的一项（一张图） → 可用的作业对象（解码图片 + 建蒙版画布 + 生成蒙版）。
  *  原样搬自 ImageProcessor.buildHandoffJob；新增的是把像素宽高一起记在作业上（imgW/imgH）。 */
-export async function buildHandoffJob(item: any, index: number): Promise<JobState> {
+export async function buildHandoffJob(
+  item: any,
+  index: number,
+  /** \u2605 2026-12-20\uff1a\u767d\u5e95\u62a0\u56fe\u7684\u5bb9\u5dee/\u7fbd\u5316\u53c2\u6570\uff0c\u7531\u8c03\u7528\u65b9\uff08extract.ts\uff09\u4ece\u9762\u677f\u53c2\u6570\u4f20\u8fdb\u6765\u3002
+   *  \u7f3a\u7701\u65f6\u56de\u843d\u5230 whiteBgMatte.ts \u81ea\u5df1\u7684\u9ed8\u8ba4\u503c\uff08\u51fd\u6570\u5185\u90e8\u5df2\u6709\u9ed8\u8ba4\uff09\u3002\u4e0e threshold \u4e09\u65cb\u94ae\u4e0d\u540c\uff1a
+   *  \u8fd9\u4e24\u4e2a\u5fc5\u987b\u5728 buildHandoffJob \u8fd0\u884c\u671f\u95f4\u5c31\u7528\u4e0a\uff08\u51b3\u5b9a alpha \u600e\u4e48\u751f\u6210\uff09\uff0c\u4e0d\u80fd\u7528\"\u8dd1\u5b8c\u518d\u8986\u76d6\"\u7684\u5957\u8def\u3002 */
+  matteOpts?: { tolerance?: number; feather?: number },
+): Promise<JobState> {
   const img = new Image();
+  let matteApplied = false; // 防重入：处理成功后会重新赋值 img.src 触发第二次 onload，这次要直接放行
   await new Promise<void>((resolve, reject) => {
-    img.onload = () => resolve();
+    img.onload = () => {
+      if (matteApplied) {
+        // 第二轮 onload（上一轮把 img.src 换成了处理后的 data URL）：直接完成，不再探测——
+        // 否则会重复 toDataURL/重新赋值 img.src，造成 onload 死循环。
+        resolve();
+        return;
+      }
+      // ★ 2026-12-20（白底抠图预处理）：大模型生图稳定产出的是「纯白背景」而非真正透明
+      //   背景——generateMask() 只认 alpha 通道，不处理就会把整张图当成一块前景。这里在
+      //   图片刚解码完成、还没进入 mask 流程之前，检测一次：已经带真实 alpha 的图（用户
+      //   自己上传的、本来就抠好的 PNG）直接跳过，不重复处理、不误伤已有素材；没有 alpha
+      //   的图尝试用「已知纯色背景」的确定性算法（flood fill + 颜色距离 + 边缘羽化）抠出
+      //   近似透明背景，成功就把结果画回同一张图（img.src 替换成处理后的 data URL），后续
+      //   generateMask()/buildContoursFromMask() 完全不用改，天然吃到这份 alpha。
+      //   识别不到可信的纯色背景（复杂背景照片）时按兜底原样放行，不强行处理、不破坏原图。
+      try {
+        const probe = document.createElement('canvas');
+        probe.width = img.width;
+        probe.height = img.height;
+        const pctx = probe.getContext('2d', { willReadFrequently: true });
+        if (pctx && img.width > 0 && img.height > 0) {
+          pctx.drawImage(img, 0, 0);
+          const probeData = pctx.getImageData(0, 0, img.width, img.height);
+          if (!hasAlphaChannel(probeData.data, img.width, img.height)) {
+            const matted = matteSolidBackground(probeData.data, img.width, img.height, matteOpts);
+            if (matted) {
+              pctx.putImageData(probeData, 0, 0);
+              matteApplied = true;
+              img.src = probe.toDataURL('image/png');
+              return; // 等待新一轮 onload；这次会命中下面的 matteApplied 分支直接完成，不再重复探测
+            }
+          }
+          // 已经有 alpha，或者没能识别出可信的纯色背景：原图不用动，直接完成。
+        }
+      } catch {
+        // 探测/处理失败：原样使用这张图，不阻断主流程。
+      }
+      resolve();
+    };
     img.onerror = () => reject(new Error('图片解码失败（交接数据可能已损坏）'));
     img.src = String(item?.image || '');
   });

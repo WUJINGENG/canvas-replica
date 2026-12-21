@@ -95,7 +95,11 @@ export async function extractContoursIntoNode(args: {
         let objectUrl = "";
         try {
             objectUrl = await attachmentPreviewUrl(frame.source.path, frame.source.mimeType);
-            const job = await buildHandoffJob({ image: objectUrl, name: frame.source.path }, 0);
+            const job = await buildHandoffJob(
+                { image: objectUrl, name: frame.source.path },
+                0,
+                { tolerance: params.matteTolerance, feather: params.matteFeather },
+            );
             // 参数在 buildHandoffJob 之后覆盖：蒙版只读 alpha，这三个旋钮都不影响蒙版，
             // 所以不必让它重算（覆盖后 buildContoursFromMask 立刻按新值走）。
             job.threshold = params.threshold;

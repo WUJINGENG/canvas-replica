@@ -25,11 +25,12 @@
  *   老存档里残留的 smoothingIterations / cornerDeg 键：contourParamsOf 只读本表的键，自然忽略。
  */
 import { DEFAULT_MIN_AREA, DEFAULT_SIMPLIFY_PX, DEFAULT_THRESHOLD } from "./algo/contourPipeline";
+import { DEFAULT_MATTE_TOLERANCE, DEFAULT_MATTE_FEATHER } from "./algo/whiteBgMatte";
 
 /** 面板旋钮的规格 */
 export type ContourParamSpec = {
     /** 存进节点 metadata 的键名（唯一真相，别处不许自造键名） */
-    key: "threshold" | "minArea" | "simplifyPx";
+    key: "threshold" | "minArea" | "simplifyPx" | "matteTolerance" | "matteFeather";
     /** 界面标题 */
     label: string;
     /** 一句大白话说明（用户是编程小白，术语必须解释） */
@@ -88,6 +89,26 @@ export const CONTOUR_PARAM_SPECS: readonly ContourParamSpec[] = [
         control: "number",
         unit: "px",
     },
+    {
+        key: "matteTolerance",
+        label: "白底抠图容差",
+        hint: "判定“这个颜色算背景”的宽松程度（与背景参考色的色彩距离）。调大→更多浅色/灰色区域被当成背景抠掉，连带风险是零件本身浅色细节被误抠；调小→更严格，只有非常接近背景色的像素才被抠。只在图片本身没有透明背景、且背景是单一纯色（通常是白色）时才会生效。",
+        default: DEFAULT_MATTE_TOLERANCE,
+        min: 0,
+        max: 80,
+        step: 1,
+        control: "slider",
+    },
+    {
+        key: "matteFeather",
+        label: "白底抠图羽化",
+        hint: "背景与前景交界处的过渡宽度。调大→边缘更柔和、不易留白边，但可能让贴近背景色的边缘细节变虚；调小→边缘更硬朗分明，细节保留更多但容易留一圈浅色毛边。",
+        default: DEFAULT_MATTE_FEATHER,
+        min: 0,
+        max: 80,
+        step: 1,
+        control: "slider",
+    },
 ];
 
 /** 参数集合（存进 metadata / 传给算法的形状）—— 只在这里定义一次 */
@@ -95,6 +116,8 @@ export type ContourParams = {
     threshold: number;
     minArea: number;
     simplifyPx: number;
+    matteTolerance: number;
+    matteFeather: number;
 };
 
 /** 默认参数（全部取算法层常量 → 与源项目逐值等价） */
