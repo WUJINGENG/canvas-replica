@@ -270,6 +270,26 @@ export type BusinessImageGen = {
     status?: "idle" | "running" | "done" | "failed";
     error?: string;
     startedAt?: number;
+    /**
+     * 最近一次生成的真实执行过程（后端 POST /api/ai/image-gen 返回的 trace，2026-12-21）。
+     * 成功和失败都会记录；开始新一次生成时清掉，避免把上一次的过程当成本次的。
+     */
+    trace?: ImageGenTraceStep[];
+    /** 模型返回的改写后提示词（revised_prompt），只在非空时记录。 */
+    revisedPrompt?: string;
+};
+
+/**
+ * 生图执行过程中的一步（与后端 imageGenController.js 的 trace 步骤同形）。
+ * 步骤顺序固定：start 开始生成 → network 网络通道 → model 调用生图模型 → download 下载结果图 → save 保存图片。
+ */
+export type ImageGenTraceStep = {
+    id: string;
+    label: string;
+    status: "done" | "error" | "skipped";
+    detail?: string;
+    durationMs?: number;
+    at: string;
 };
 
 /**

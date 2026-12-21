@@ -134,6 +134,7 @@ export type CanvasMeta = {
  */
 export type { CanvasGraph } from "../editor/state/canvasDocContract";
 import { graphFromUnknown, graphToWire as toWireGraph, type CanvasGraph } from "../editor/state/canvasDocContract";
+import type { ImageGenTraceStep } from "../editor/business/types";
 export type CanvasDoc = CanvasDocMeta & {
     access: CanvasAccess;
     /** 画布图（严格契约：见 editor/state/canvasDocContract.ts） */
@@ -257,8 +258,17 @@ export type ImageGenRequest = {
     inputPaths?: string[];
     size?: string;
 };
-/** Success shape mirrors uploadAttachment's return — caller can drop it straight into business.attachment. */
-export type ImageGenResult = { path: string; mimeType?: string };
+/**
+ * Success shape mirrors uploadAttachment's return — caller can drop it straight into business.attachment.
+ * 2026-12-21：附带后端真实执行过程 trace 与模型改写提示词 revisedPrompt（两者都可能没有）。
+ */
+export type ImageGenResult = {
+    path: string;
+    mimeType?: string;
+    trace?: ImageGenTraceStep[];
+    revisedPrompt?: string;
+};
+
 
 /* ══════════════ 业务数据契约（照抄源项目） ══════════════ */
 
@@ -450,6 +460,11 @@ export interface Backend {
     fetchAttachmentBytes(path: string): Promise<Uint8Array>;
 
     generateImage(input: ImageGenRequest): Promise<ImageGenResult>;
+    /**
+     * 删除一张生图结果（"像抽卡"口径：生成新图后清掉节点之前绑定的旧图）。
+     * 调用方应当把这个当成"尽力而为"的清理——失败不应阻挡新图的显示，只是磁盘没清干净，不是功能性问题。
+     */
+    deleteGeneratedImage(path: string): Promise<void>;
 
 
 
@@ -753,12 +768,71 @@ export type MaterialRuleInput = {
 export class CanvasApiError extends Error {
     status: number;
     currentRevision?: number;
-    constructor(message: string, status: number, currentRevision?: number) {
+    /**
+     * 出错响应的原始 JSON 体（2026-12-21）。requestBase 出错时只把 message 放进 Error，
+     * 其余字段会丢；需要读错误体里附加信息（如生图失败的 trace）的调用方从这里取。
+     */
+    payload?: unknown;
+    constructor(message: string, status: number, currentRevision?: number, payload?: unknown) {
         super(message);
         this.name = "CanvasApiError";
         this.status = status;
         this.currentRevision = currentRevision;
+        this.payload = payload;
     }
+}
+
+/**
+ * 生图失败：message/status 与原来的 CanvasApiError 完全一致（调用方照旧读 message），
+ * 额外带上后端失败响应里的 trace / revisedPrompt / code，供生图卡展示「生成过程」。
+ * 早期校验失败（HTTP 400）后端不返回 trace，此时 trace 为 undefined。
+ */
+export class ImageGenError extends CanvasApiError {
+    code?: string;
+    trace?: ImageGenTraceStep[];
+    revisedPrompt?: string;
+    constructor(message: string, status: number, extra: { code?: string; trace?: ImageGenTraceStep[]; revisedPrompt?: string } = {}) {
+        super(message, status);
+        this.name = "ImageGenError";
+        this.code = extra.code;
+        this.trace = extra.trace;
+        this.revisedPrompt = extra.revisedPrompt;
+    }
+}
+
+/** 只保留形状合法的步骤，防止旧后端/异常响应把脏数据写进节点。 */
+function parseImageGenTrace(value: unknown): ImageGenTraceStep[] | undefined {
+    if (!Array.isArray(value)) return undefined;
+    const out: ImageGenTraceStep[] = [];
+    for (const raw of value) {
+        if (!raw || typeof raw !== "object") continue;
+        const r = raw as Record<string, unknown>;
+        if (typeof r.id !== "string" || typeof r.label !== "string") continue;
+        if (r.status !== "done" && r.status !== "error" && r.status !== "skipped") continue;
+        const step: ImageGenTraceStep = {
+            id: r.id,
+            label: r.label,
+            status: r.status,
+            at: typeof r.at === "string" ? r.at : "",
+        };
+        if (typeof r.detail === "string" && r.detail) step.detail = r.detail;
+        if (typeof r.durationMs === "number" && Number.isFinite(r.durationMs)) step.durationMs = r.durationMs;
+        out.push(step);
+    }
+    return out.length ? out : undefined;
+}
+
+/** 从成功或失败响应体里取出 trace / revisedPrompt / code（revisedPrompt 顶层优先，其次 data 内）。 */
+function imageGenExtrasOf(body: unknown): { code?: string; message?: string; trace?: ImageGenTraceStep[]; revisedPrompt?: string } {
+    const rec = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+    const data = rec.data && typeof rec.data === "object" ? (rec.data as Record<string, unknown>) : {};
+    const pick = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined);
+    return {
+        code: typeof rec.code === "string" ? rec.code : undefined,
+        message: typeof rec.message === "string" && rec.message ? rec.message : undefined,
+        trace: parseImageGenTrace(rec.trace),
+        revisedPrompt: pick(rec.revisedPrompt) ?? pick(data.revisedPrompt),
+    };
 }
 
 /* ══════════════ token（照抄源项目 canvas-api.ts L11-33） ══════════════ */
@@ -997,6 +1071,7 @@ export function createMockBackend(): Backend {
         generateImage: async () => {
             throw new CanvasApiError("mock backend: image-gen not implemented", 501);
         },
+        deleteGeneratedImage: async () => {},
         getAiConfig: async () => ({
             vision_model: "",
             text_model: "",
@@ -1192,7 +1267,7 @@ export async function requestBase<T>(base: string, path: string, init: RequestIn
     }
     if (!res.ok) {
         const rec = json as { message?: string; currentRevision?: number } | null;
-        throw new CanvasApiError(rec?.message || `请求失败（HTTP ${res.status}）`, res.status, rec?.currentRevision);
+        throw new CanvasApiError(rec?.message || `请求失败（HTTP ${res.status}）`, res.status, rec?.currentRevision, json);
     }
     return json as T;
 }
@@ -1899,13 +1974,35 @@ export function createCostProBackend(fetchImpl: typeof fetch = fetch): Backend {
         },
 
         async generateImage(input: ImageGenRequest) {
-            const res = await requestBase<{ success?: boolean; data?: ImageGenResult; message?: string; code?: string }>(
-                "/api",
-                "/ai/image-gen",
-                { method: "POST", body: JSON.stringify(input) },
-            );
-            if (!res?.success || !res.data?.path) throw new CanvasApiError(res?.message || "generate failed", 200);
-            return res.data;
+            let res: { success?: boolean; data?: ImageGenResult; message?: string; code?: string; trace?: unknown; revisedPrompt?: string };
+            try {
+                res = await requestBase<typeof res>("/api", "/ai/image-gen", { method: "POST", body: JSON.stringify(input) });
+            } catch (e) {
+                // HTTP 非 2xx（如下载/保存失败的 500、校验失败的 400）：错误体在 CanvasApiError.payload 里。
+                if (e instanceof CanvasApiError) {
+                    const extra = imageGenExtrasOf(e.payload);
+                    throw new ImageGenError(e.message, e.status, extra);
+                }
+                throw e;
+            }
+            const extra = imageGenExtrasOf(res);
+            // HTTP 200 但 success:false（模型调用失败）：原来就抛错，这里保持同样的 message 与 status。
+            if (!res?.success || !res.data?.path) throw new ImageGenError(res?.message || "generate failed", 200, extra);
+            return {
+                ...res.data,
+                ...(extra.trace ? { trace: extra.trace } : {}),
+                ...(extra.revisedPrompt ? { revisedPrompt: extra.revisedPrompt } : {}),
+            };
+        },
+
+        async deleteGeneratedImage(path: string) {
+            // 尽力而为：后端删不掉（路径过期/权限问题/网络抖动）只是磁盘没清理干净，
+            // 不应让调用方（生图节点的重新生成流程）因此报错或卡住。
+            try {
+                await requestBase("/api", "/ai/image-gen/attachment", { method: "DELETE", body: JSON.stringify({ path }) });
+            } catch (e) {
+                console.warn("[image-gen] 清理旧生图失败（不影响新图显示）:", path, e);
+            }
         },
 
         async cancelRecognition(taskId: string) {
