@@ -5396,3 +5396,27 @@ button.bom-alert:disabled {
     overflow: hidden;
     word-break: break-all;
 }
+
+/* ── Agent 生图卡「生成过程」（2026-12-21）：折叠外观复用 Agent 面板 .agent-tool-group（agent-panel.css），
+   这里只补卡内排版；颜色全部用已有令牌 ── */
+.image-gen-trace.agent-tool-group{margin:0;min-width:0;flex:1 1 auto;width:100%}
+.image-gen-trace>summary{min-width:0}
+.image-gen-trace>summary>span{flex:0 0 auto;color:var(--ink-soft)}
+.image-gen-trace>summary>small{flex:1 1 auto;min-width:0;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:var(--ink-faint);font-size:9px}
+.image-gen-trace>summary>small.is-error{color:var(--danger)}
+.image-gen-trace>summary>b{flex:0 0 auto;transition:transform .15s ease}
+.image-gen-trace .image-gen-trace-steps{list-style:none;margin:6px 0 0;padding:0 0 0 10px;border-left:1px solid var(--line);display:grid;gap:2px;max-height:150px;overflow-y:auto;overflow-x:hidden}
+.image-gen-trace-step{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:6px;align-items:start;padding:3px 2px;font-size:10px;line-height:1.35;color:var(--ink-soft)}
+.image-gen-trace-step>i{display:grid;place-items:center;width:16px;height:16px;border-radius:5px;font:750 9px/1 var(--font);font-style:normal;background:color-mix(in srgb,#76a38c 14%,transparent);color:#76a38c}
+.image-gen-trace-step.is-error>i{background:color-mix(in srgb,var(--danger) 12%,transparent);color:var(--danger)}
+.image-gen-trace-step.is-skipped>i{background:var(--canvas-param-fill);color:var(--ink-faint)}
+.image-gen-trace-step>div{min-width:0}
+.image-gen-trace-step b{display:block;font-weight:500;color:var(--ink-soft)}
+.image-gen-trace-step.is-error b{color:var(--danger)}
+.image-gen-trace-step.is-skipped b{color:var(--ink-faint)}
+.image-gen-trace-step small{display:block;color:var(--ink-faint);font-size:9px;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
+.image-gen-trace-step.is-error small{color:var(--ink-soft)}
+.image-gen-trace-step>em{font-style:normal;color:var(--ink-faint);font-size:9px;white-space:nowrap;line-height:16px}
+.image-gen-revised{margin:6px 0 0;padding:6px 8px;border-radius:8px;background:var(--canvas-param-fill);min-width:0}
+.image-gen-revised>span{display:block;color:var(--ink-faint);font-size:9px;margin-bottom:3px}
+.image-gen-revised>p{margin:0;color:var(--ink-soft);font-size:10px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;max-height:96px;overflow-y:auto;-webkit-user-select:text;user-select:text}

@@ -52,6 +52,8 @@
 import { useEffect, useRef, useState } from "react";
 import { V } from "@/shared/scopes";
 import { getBackend, type AiModelOption, type AiProvider } from "@/app/platform/backend";
+import { brandOfModel } from "@/app/editor/agent/modelBrand";
+import { AVATAR } from "@/app/editor/nodes/agentIcons";
 import {
     SITE_PROTOCOLS,
     saveSite,
@@ -433,7 +435,11 @@ export function NewSitePage({ onDone }: { onDone: () => void }) {
                     ) : providers.length ? (
                         <ul className="api-site-sidebar-list" {...V}>
                             {providers.map((p) => {
-                                const logo = findSiteLogoByBaseUrl(p.api_base_url);
+                                {/* 2026-12-20 用户反馈：不用手动传 Logo，直接复用 Agent 对话框模型下拉已有的
+                                    brandOfModel 识别逻辑——拿这个站点第一个模型的 id 去识别厂商，认不出来
+                                    （比如 Agnes AI 这种自定义服务商）就用通用机器人头像兜底，不再用字母占位 */}
+                                const firstModelId = p.models?.[0]?.model || p.name || "";
+                                const brand = brandOfModel(firstModelId);
                                 return (
                                     <li key={p.id} {...V}>
                                         <button
@@ -443,10 +449,10 @@ export function NewSitePage({ onDone }: { onDone: () => void }) {
                                             {...V}
                                         >
                                             <span className="api-site-sidebar-icon" {...V}>
-                                                {logo ? (
-                                                    <img src={logo} alt="" {...V} />
+                                                {brand.logo ? (
+                                                    <img src={brand.logo} alt="" {...V} />
                                                 ) : (
-                                                    <span {...V}>{(p.name || "?").slice(0, 1).toUpperCase()}</span>
+                                                    <span dangerouslySetInnerHTML={{ __html: AVATAR }} {...V} />
                                                 )}
                                             </span>
                                             <span className="api-site-sidebar-text" {...V}>
@@ -474,11 +480,15 @@ export function NewSitePage({ onDone }: { onDone: () => void }) {
                 <div className="api-site-detail" {...V}>
                     <div className="api-site-detail-head" {...V}>
                         <div className="api-site-detail-logo" {...V}>
+                            {/* 同侧边栏：优先用用户手动传的 logoDraft；没传就按当前第一个模型的 id
+                                识别厂商（brandOfModel），认不出来用机器人头像，不再用字母占位 */}
                             <span className="api-site-detail-logo-preview" {...V}>
                                 {logoDraft ? (
                                     <img src={logoDraft} alt="" {...V} />
+                                ) : brandOfModel(models[0]?.model || name).logo ? (
+                                    <img src={brandOfModel(models[0]?.model || name).logo!} alt="" {...V} />
                                 ) : (
-                                    <span {...V}>{(name || "?").slice(0, 1).toUpperCase()}</span>
+                                    <span dangerouslySetInnerHTML={{ __html: AVATAR }} {...V} />
                                 )}
                             </span>
                             <button
@@ -664,8 +674,10 @@ export function NewSitePage({ onDone }: { onDone: () => void }) {
                                             return (
                                                 <tr key={m.model} {...V}>
                                                     <td {...V}>
-                                                        <strong {...V}>{m.name || m.model}</strong>
-                                                        <small {...V}>{m.model}</small>
+                                                        {/* 2026-12-20 用户给了真实对比截图：参照设计模型名只有一行、
+                                                            字重不加粗、没有图标——上一版按"侧栏同款图标"加的图标和
+                                                            重复的第二行都是画蛇添足，这次照对比图改回纯文本单行 */}
+                                                        <span className="model-table-name" {...V}>{m.name || m.model}</span>
                                                         {m.userConfirmed ? (
                                                             <em className="model-table-confirmed" {...V}>
                                                                 已确认

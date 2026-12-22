@@ -103,6 +103,36 @@ const imageProducer: SourceProducer = (node) => {
 };
 
 /**
+ * ★ 2026-12-21（修复）：Agent 生图卡专属 producer，不再复用 imageProducer。
+ *
+ * 【为什么要拆出来】：2026-12-20 接入时的判断是“imageProducer 只读 attachment.path，天然适配”——
+ *   这个判断不完整：imageProducer 其实还会读这个节点的 `biz.rows`，只要有值就会额外产出
+ *   `sourceKind:"rows"`（ownerNodeId 指向生图卡自己）。`BusinessImageGen`（types.ts）根本没声明
+ *   rows 字段，但 imageProducer 内部用 `as {...; rows?: ...}` 做的是宽松类型断言，不是真正的类
+ *   型约束——如果节点的 business 对象上实际残留着一份 rows（常见于由已识别过的图片卡复制/
+ *   转化而来，但生图卡界面从不读写这个字段），imageProducer 依然会把它广播出去，轮廓卡不需要
+ *   连核对表就能摸到行数据——这正是 2026-12-21 实测复现的问题。
+ *
+ * 【边界】生图卡的语义永远是“产一张图”，不承载任何行数据：行的唯一合法来源是核对表/用料表
+ *   （rowsProducer）或图纸（dxfProducer）。证据轮廓卡要配哪一组行靠 imagePath 匹配
+ *   （rowsGroupsOf/rowsOfFrame），与生图卡是否产行无关。
+ */
+const imageGenProducer: SourceProducer = (node) => {
+    const biz = businessOf(node) as { attachment?: { path?: string; mimeType?: string } } | undefined;
+    const path = String(biz?.attachment?.path ?? "").trim();
+    if (!path) return [];
+    return [
+        {
+            fromNodeId: node.id,
+            fromPort: "image",
+            sourceKind: "image",
+            identity: path,
+            payload: { path, mimeType: String(biz?.attachment?.mimeType ?? "image/png") },
+        },
+    ];
+};
+
+/**
  * 产品主图：产出**两种**原始数据（对应卡片上的两个出口）。
  *
  *   ① `image`「产品主图」—— 图片本身（type media.image）→ **BOM 卡**导出嵌图
@@ -787,9 +817,9 @@ export const SOURCE_PRODUCERS: ReadonlyMap<string, SourceProducer> = new Map<str
     /* ★ 2026-12-09 产品主图只产规格数据（它只有一个出口）；模板图片产图片 + 行 */
     ["product-image", productImageProducer],
     ["template-image", imageProducer],
-    /** ★ 2026-12-20 Agent 生图卡：直接复用 imageProducer——它只读 biz.attachment.path
-     *  产出 sourceKind:"image"，生图卡把结果写进同一个字段，天然适配，不需要新 producer。*/
-    ["image-generate", imageProducer],
+    /** ★ 2026-12-21 修复：换成专属的 imageGenProducer，不再复用 imageProducer——
+     *  后者会一并读 biz.rows 对外广播成 sourceKind:"rows"，生图卡不该有这条能力（见上面注释）。*/
+    ["image-generate", imageGenProducer],
     ["dxf", dxfProducer],
     ["review", rowsProducer],
     ["sheet", rowsProducer],

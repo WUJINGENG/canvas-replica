@@ -492,23 +492,62 @@ export function ImageBizNode({ node }: NodeBodyProps) {
     }, [activeBox, lensZoom, lensPref.offsetX, lensPref.offsetY, otherCards]);
 
     /** 拖动框（手动微调；拖动时停掉悬停跟随）*/
-    const marqueeDragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null);
+    const marqueeDragRef = useRef<{ sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
+    /**
+     * 锁定/解锁的核心逻辑（供"点在框外"的 onWrapClick 和"点在框上"的 onMarqueeUp 共用）。
+     *
+     * ★ 2026-12-22 抽出来的原因：原来只有 onWrapClick 处理锁定，而它开头会把
+     *   .closest(".image-highlight-box, button") 命中的点击整体吞掉——这是为了不
+     *   误把"拖框/点关闭"算成"点图片"，但代价是用户拖完框、原地点一下想锁定时，
+     *   这次点击的 target 恰好落在框内，也被一起吞掉了，锁不上。拆成共享函数后，
+     *   onMarqueeUp 可以在"这次按下没有发生拖拽位移"时单独调用它，让"点在框上"
+     *   也能生效，同时不影响 onWrapClick 原有"点在框外"的路径。
+     *
+     * @param fallbackPoint 没有 lastHoverRef 记录时的兜底坐标（容器内相对坐标）。
+     */
+    const toggleLockAt = useCallback(
+        (fallbackPoint: { x: number; y: number }) => {
+            if (!inReviewMode) return;
+            if (!(displayRect.w > 0)) return;
+            /* 窗被关掉过 → 点图片重新开窗（并顺手钉住，符合"我要看这块"的意图）*/
+            if (!lensOpen) {
+                setLensOpen(true);
+                setPinnedAt(lastHoverRef.current ?? null);
+                return;
+            }
+            if (pinnedAt) {
+                /* 解除：立刻接管鼠标当前位置，视觉上无缝 */
+                setPinnedAt(null);
+                setHoverAt(lastHoverRef.current);
+                return;
+            }
+            /* 钉住：优先用鼠标当前位置；没有（从没动过鼠标）就用点击点 */
+            setPinnedAt(lastHoverRef.current ?? fallbackPoint);
+        },
+        [displayRect.w, pinnedAt, inReviewMode, lensOpen],
+    );
+
     const onMarqueeDown = useCallback(
         (e: React.PointerEvent<HTMLDivElement>) => {
             e.stopPropagation();
             e.preventDefault();
             (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-            marqueeDragRef.current = { sx: e.clientX, sy: e.clientY, ox: marqueeRect.x, oy: marqueeRect.y };
+            marqueeDragRef.current = { sx: e.clientX, sy: e.clientY, ox: marqueeRect.x, oy: marqueeRect.y, moved: false };
             setHoverAt(null);
         },
         [marqueeRect.x, marqueeRect.y],
     );
+    /** 按下后累计位移超过这个门槛才算"拖动"，否则算"点击"（常见的点击容差）。*/
+    const DRAG_THRESHOLD_PX = 3;
     const onMarqueeMove = useCallback(
         (e: React.PointerEvent<HTMLDivElement>) => {
             const d = marqueeDragRef.current;
             if (!d) return;
             e.stopPropagation();
             if (!(displayRect.w > 0 && displayRect.h > 0)) return;
+            if (!d.moved && (Math.abs(e.clientX - d.sx) > DRAG_THRESHOLD_PX || Math.abs(e.clientY - d.sy) > DRAG_THRESHOLD_PX)) {
+                d.moved = true;
+            }
             /* 夹在图片显示区内（框拖不出图）*/
             const nx = Math.min(
                 Math.max(displayRect.x, d.ox + (e.clientX - d.sx)),
@@ -522,14 +561,29 @@ export function ImageBizNode({ node }: NodeBodyProps) {
         },
         [displayRect, marqueeRect.w, marqueeRect.h],
     );
-    const onMarqueeUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-        marqueeDragRef.current = null;
-        try {
-            (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
-        } catch {
-            /* 已释放 */
-        }
-    }, []);
+    /**
+     * ★ 2026-12-22：松手时如果这次按下没有发生过真实拖拽（moved 仍是 false），
+     *   就当成一次"点在框上的点击"，走跟 onWrapClick 一样的锁定/解锁逻辑——
+     *   否则用户拖完框原地点一下想锁定，这次点击会被外层 onWrapClick 的
+     *   .closest(".image-highlight-box") 排除判断直接吞掉，锁不上（真实复现的问题）。
+     *   真的拖动过（moved=true）则维持原样，不触发锁定，避免和拖拽意图冲突。
+     */
+    const onMarqueeUp = useCallback(
+        (e: React.PointerEvent<HTMLDivElement>) => {
+            const wasRealDrag = marqueeDragRef.current?.moved ?? false;
+            marqueeDragRef.current = null;
+            try {
+                (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+            } catch {
+                /* 已释放 */
+            }
+            if (!wasRealDrag) {
+                const r = e.currentTarget.getBoundingClientRect();
+                toggleLockAt({ x: e.clientX - r.left, y: e.clientY - r.top });
+            }
+        },
+        [toggleLockAt],
+    );
 
     /**
      * 鼠标在图片上移动 → 框跟随（钉住时**不更新**，但记下位置备用）。
@@ -580,29 +634,13 @@ export function ImageBizNode({ node }: NodeBodyProps) {
             if (!inReviewMode) return;
             /* 点在框/按钮/关闭键上 → 不是"点图片"，交给它们自己处理 */
             if ((e.target as HTMLElement | null)?.closest(".image-highlight-box, button")) return;
-            if (!(displayRect.w > 0)) return;
-
-            /* 窗被关掉过 → 点图片重新开窗（并顺手钉住，符合"我要看这块"的意图）*/
-            if (!lensOpen) {
-                setLensOpen(true);
-                setPinnedAt(lastHoverRef.current ?? null);
-                return;
-            }
-            if (pinnedAt) {
-                /* 解除：立刻接管鼠标当前位置，视觉上无缝 */
-                setPinnedAt(null);
-                setHoverAt(lastHoverRef.current);
-                return;
-            }
-            /* 钉住：优先用鼠标当前位置；没有（从没动过鼠标）就用点击点 */
             const r = e.currentTarget.getBoundingClientRect();
-            const at = lastHoverRef.current ?? {
+            toggleLockAt({
                 x: e.clientX - r.left,
                 y: e.clientY - r.top,
-            };
-            setPinnedAt(at);
+            });
         },
-        [displayRect.w, pinnedAt, inReviewMode, lensOpen],
+        [inReviewMode, toggleLockAt],
     );
 
     /**

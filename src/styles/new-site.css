@@ -411,9 +411,11 @@
     background: transparent;
     color: var(--ink);
     font: inherit;
-    font-size: 22px;
-    font-weight: 740;
-    letter-spacing: -0.45px;
+    /* 2026-12-20 用户反馈：22px/740 是整页大标题（.gallery-head h1）同款，
+       放在站点详情这个次级标题上偏重，对照参照截图收窄到更克制的字号/字重 */
+    font-size: 16px;
+    font-weight: 650;
+    letter-spacing: -0.2px;
     padding: 4px 2px;
     border-radius: 8px;
     outline: 0;
@@ -513,6 +515,14 @@
 .model-table tbody tr:last-child td {
     border-bottom: 0;
 }
+/* 2026-12-20 用户给了真实对比截图改回来：参照设计里模型名没有图标、不加粗、
+   只有一行——去掉上一版的图标 + 重复第二行，改成普通字重的单行文本 */
+.model-table-name {
+    display: block;
+    color: var(--ink);
+    font-size: 12.5px;
+    font-weight: 400;
+}
 .model-table td > strong {
     display: block;
     font-size: 12.5px;
@@ -565,8 +575,9 @@
     background: transparent;
     color: var(--danger);
     font: inherit;
-    font-size: 12px;
-    font-weight: 600;
+    /* 2026-12-20 用户反馈字号太大，对照参照截图收窄 */
+    font-size: 11px;
+    font-weight: 500;
     cursor: pointer;
     padding: 0;
     text-decoration: underline;
